@@ -17,6 +17,8 @@ failures=0
 pass() { printf '  ok   %s\n' "$1"; }
 fail() { printf '  FAIL %s\n' "$1"; failures=$((failures + 1)); }
 yes() { if eval "$1"; then pass "$2"; else fail "$2"; fi; }
+# Every stamp in this file is twelve digits (CCYYMMDDhhmm): BSD's touch also takes eight, GNU's does not, and a
+# stamp it refuses leaves the file looking modified a moment ago — which this script never removes (2026-12-25, CI).
 OLD="touch -t 202512230000"
 
 FIX="$(mktemp -d "${TMPDIR:-/tmp}/prune-hub-test.XXXXXX")" || exit 1
@@ -35,12 +37,12 @@ done
 for i in 0 1 2 3 4 5 6 7 8 9; do
     mkdir -p "$FIX/root/berry-stage-$i"; echo x > "$FIX/root/berry-stage-$i/berry-bot"
     $OLD "$FIX/root/berry-stage-$i/berry-bot"; $OLD "$FIX/root/berry-stage-$i"
-    touch -t "20251223$(printf '%02d' "$i")" "$FIX/root/berry-stage-$i"
+    touch -t "2025122300$(printf '%02d' "$i")" "$FIX/root/berry-stage-$i"
 done
-printf 'version=0.2.78\nstage_dir=%s\n' "$FIX/root/berry-stage-9" > "$FIX/root/deploy/CURRENT"
+printf 'version=0.2.79\nstage_dir=%s\n' "$FIX/root/berry-stage-9" > "$FIX/root/deploy/CURRENT"
 # Staged binaries and backups (the database's older backups are a day older, under the name it had before 2026-12-25).
 for i in 0 1 2 3 4 5 6; do
-    echo x > "$FIX/root/deploy/berry-bot-0.2.7$i.new"; $OLD "$FIX/root/deploy/berry-bot-0.2.7$i.new"; touch -t "20251223$(printf '%02d' "$i")" "$FIX/root/deploy/berry-bot-0.2.7$i.new"
+    echo x > "$FIX/root/deploy/berry-bot-0.2.7$i.new"; $OLD "$FIX/root/deploy/berry-bot-0.2.7$i.new"; touch -t "2025122300$(printf '%02d' "$i")" "$FIX/root/deploy/berry-bot-0.2.7$i.new"
     echo x > "$FIX/usr/local/bin/berry-bot.bak.0$i"; touch -t "20251223000$i" "$FIX/usr/local/bin/berry-bot.bak.0$i"
     echo x > "$FIX/root/.berry-bot/berry.db.bak.0$i"; touch -t "20251223000$i" "$FIX/root/.berry-bot/berry.db.bak.0$i"
     echo x > "$FIX/root/.berry-bot/hapi.db.bak.1$i"; touch -t "20251222001$i" "$FIX/root/.berry-bot/hapi.db.bak.1$i"
@@ -67,7 +69,7 @@ for b in 075-ddddddd 076-aaaaaaa 077-bbbbbbb 078-ccccccc; do
     mkdir -p "$FIX/var/www/berry-web-published/$b"; echo x > "$FIX/var/www/berry-web-published/$b/index.html"
     $OLD "$FIX/var/www/berry-web-published/$b/index.html"
 done
-touch -t 2025122300 "$FIX/var/www/berry-web-published/075-ddddddd"; touch -t 2025122301 "$FIX/var/www/berry-web-published/076-aaaaaaa"; touch -t 2025122302 "$FIX/var/www/berry-web-published/077-bbbbbbb"; touch -t 2025122303 "$FIX/var/www/berry-web-published/078-ccccccc"
+touch -t 202512230000 "$FIX/var/www/berry-web-published/075-ddddddd"; touch -t 202512230100 "$FIX/var/www/berry-web-published/076-aaaaaaa"; touch -t 202512230200 "$FIX/var/www/berry-web-published/077-bbbbbbb"; touch -t 202512230300 "$FIX/var/www/berry-web-published/078-ccccccc"
 ln -s 078-ccccccc "$FIX/var/www/berry-web-published/current"
 # A mirror download that never finished, and one that is still going.
 mkdir -p "$FIX/var/www/berry-ota/.incoming-old" "$FIX/var/www/berry-ota/.incoming-fresh"; $OLD "$FIX/var/www/berry-ota/.incoming-old"
@@ -99,7 +101,7 @@ yes '[ -d "$FIX/var/www/berry-ota/.incoming-fresh" ] && [ -d "$FIX/var/www/berry
 yes 'grep -q "nothing to remove" <(bash "$SCRIPT" --keep 5 --apply 2>&1)' "running it again finds nothing to do"
 
 printf '\n--keep 2 takes the published builds too, never the one current names (which takes no slot from the rest)\n'
-touch -t 2025122304 "$FIX/var/www/berry-web-published/077-bbbbbbb"; touch -t 2025122305 "$FIX/var/www/berry-web-published/078-ccccccc"
+touch -t 202512230400 "$FIX/var/www/berry-web-published/077-bbbbbbb"; touch -t 202512230500 "$FIX/var/www/berry-web-published/078-ccccccc"
 run --keep 2 --apply; code=$?
 yes '[ "$code" = 0 ]' "exit 0 (got $code)"
 yes '[ -d "$FIX/var/www/berry-web-published/077-bbbbbbb" ] && [ -d "$FIX/var/www/berry-web-published/076-aaaaaaa" ] && [ -d "$FIX/var/www/berry-web-published/078-ccccccc" ] && [ ! -d "$FIX/var/www/berry-web-published/075-ddddddd" ]' "the two newest builds besides the live one stay; the one before them goes"
@@ -111,7 +113,7 @@ yes '[ "$code" = 0 ] && [ ! -e "$FIX/var/www/berry-ota/.incoming-old" ] && [ -d 
 
 printf '\nsomething modified in the last hour is left alone, whatever its age among its kind\n'
 mkdir -p "$FIX/root/berry-stage-fresh"; echo x > "$FIX/root/berry-stage-fresh/berry-bot"
-touch -t 2025122300 "$FIX/root/berry-stage-fresh"
+touch -t 202512230000 "$FIX/root/berry-stage-fresh"
 touch "$FIX/root/berry-stage-fresh/berry-bot"
 run --keep 1 --apply; code=$?
 yes '[ "$code" = 0 ] && [ -d "$FIX/root/berry-stage-fresh" ]' "a directory something wrote to in the last hour stays"

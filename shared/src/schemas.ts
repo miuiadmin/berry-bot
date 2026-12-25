@@ -785,7 +785,7 @@ export const SessionSchema = z.object({
     // hub's inactivity tick; covers autonomous rounds the CLI's turn-scoped
     // `thinking` flag misses.
     derivedToolWork: z.boolean().optional(),
-    // Hub-derived too (0.2.78): what a prompt waiting in the session's queue is waiting for. Transient, never
+    // Hub-derived too (0.2.79): what a prompt waiting in the session's queue is waiting for. Transient, never
     // persisted. It rides with the session's detail and its list row, and changes as its own event
     // (`prompt-wait-changed`) — never inside a `session-updated` patch, whose keys the clients whitelist.
     promptWait: QueuedPromptWaitSchema.nullable().optional(),

@@ -138,8 +138,8 @@ cd android
 ## 5. 打包与线上发布流程
 
 1. **自动化发版（推荐）**：在 `main` 推送统一版本标签 `vX.Y.Z`（或手动触发 `.github/workflows/build.yml`），CI 自动执行全部门禁、编译 5 平台可执行文件（源码已不含 WireGuard/tunwg）及签名 `berry-bot-android-<version>-<versionCode>.apk` 并生成 `checksums.sha256`。
-2. **线上 Hub 升级（0.2.78 起两条命令）**：
+2. **线上 Hub 升级（0.2.79 起两条命令）**：
    - 发布出来之后，在本机执行 `deploy/scripts/stage-release.sh --version <版本>`：下载 Release 的归档与 `checksums.sha256`、核对哈希、写 `PROVENANCE.txt`，连同部署脚本发到 Hub 宿主机；
    - 在宿主机先 `bash /root/deploy/deploy-release.sh --version <版本> --dry-run` 看计划，再去掉 `--dry-run`：候选隔离启动、`swap-hub.sh` 换中枢、`/health` 核对构建身份、`swap-web.sh --adopt-core` 让 nginx 提供中枢自己发布的网页并经公网逐文件校验、`acceptance-restart.sh` 验收——每一步不过就停在那一步，全部通过才算交付完成；
-   - 0.2.78 之前的 hub 与回滚仍直接用 `swap-hub.sh` / `swap-web.sh`。
+   - 0.2.79 之前的 hub 与回滚仍直接用 `swap-hub.sh` / `swap-web.sh`。
 3. **详情参考**：[RELEASE.md](RELEASE.md) 与 `deploy/scripts/`。

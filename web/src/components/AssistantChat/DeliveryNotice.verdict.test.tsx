@@ -102,7 +102,7 @@ describe('delivery notice after a verification', () => {
 /**
  * What a prompt waits for is the hub's to say.
  *
- * Until 0.2.78 the row guessed from its own age: a minute after it was sent, every waiting prompt read "the server has
+ * Until 0.2.79 the row guessed from its own age: a minute after it was sent, every waiting prompt read "the server has
  * the message, the agent has not confirmed receipt — if stuck, restart the session". On 2026-12-25 a scheduled prompt
  * read that for nineteen minutes behind a turn that was working the whole time. The hub knew, and now says.
  */

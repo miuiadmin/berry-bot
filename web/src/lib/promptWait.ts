@@ -4,9 +4,9 @@ import type { QueuedPromptWait } from '@berry/protocol'
  * What a prompt waiting in a session's queue is waiting for, as the hub sees it (`shared/src/queuedWait.ts`), in the
  * words a row says under a message.
  *
- * Until 0.2.78 a waiting row guessed from its own age: after sixty seconds every one of them read "the server has the
+ * Until 0.2.79 a waiting row guessed from its own age: after sixty seconds every one of them read "the server has the
  * message, the agent has not confirmed receipt — if stuck, restart the session". On 2026-12-25 a scheduled prompt read
- * that for nineteen minutes while the turn it waited for was working the whole time. The hub knew; from 0.2.78 it
+ * that for nineteen minutes while the turn it waited for was working the whole time. The hub knew; from 0.2.79 it
  * says, with every list, detail and change, and the row repeats it from the moment the prompt is queued.
  *
  * Nothing is inferred from age here either, with one exception: a prompt being handed to an agent that is there and

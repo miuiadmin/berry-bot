@@ -61,7 +61,7 @@ sealed interface SyncEvent {
 
     /**
      * What a prompt waiting in the session's queue is waiting for changed
-     * (`prompt-wait-changed`, 0.2.78). It names the session and says the whole
+     * (`prompt-wait-changed`, 0.2.79). It names the session and says the whole
      * of it: [wait] is null once the last prompt of the queue is taken. Both
      * connections deliver it; a store writes only a change.
      */

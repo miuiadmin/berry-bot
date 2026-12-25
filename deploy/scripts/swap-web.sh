@@ -14,7 +14,7 @@
 #   --adopt-core              nginx's first `/assets/` root becomes `<publish dir>/current`, the page the running Core
 #                             wrote out at startup (`BERRY_WEB_PUBLISH_DIR`, hub `publishEmbeddedWeb`). Done once, it
 #                             lasts: every later hub swap turns `current` itself, so the page cannot lag the hub.
-#   --tag T --dist D          (a Core older than 0.2.78) install a web build at `/var/www/berry-web-<T>` as the first
+#   --tag T --dist D          (a Core older than 0.2.79) install a web build at `/var/www/berry-web-<T>` as the first
 #                             root, keeping the previous one as the fallback so an older tab's chunks keep loading.
 #   --check                   change nothing: say whether nginx serves what the running Core's HTML asks for.
 #
@@ -132,8 +132,8 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
 fi
 
 if [ "$ADOPT_CORE" -eq 1 ]; then
-    [ -z "$TAG" ] && [ -z "$DIST" ] || die "--adopt-core takes the page the Core published; --tag and --dist are for a Core older than 0.2.78"
-    [ -d "$PUBLISH_DIR/current" ] || die "$PUBLISH_DIR/current is missing: the Core has published no page (is BERRY_WEB_PUBLISH_DIR set for it, and is it 0.2.78 or newer?)"
+    [ -z "$TAG" ] && [ -z "$DIST" ] || die "--adopt-core takes the page the Core published; --tag and --dist are for a Core older than 0.2.79"
+    [ -d "$PUBLISH_DIR/current" ] || die "$PUBLISH_DIR/current is missing: the Core has published no page (is BERRY_WEB_PUBLISH_DIR set for it, and is it 0.2.79 or newer?)"
     TARGET="$PUBLISH_DIR/current"
     [ -f "$TARGET/index.html" ] || die "$TARGET/index.html is missing"
     TARGET_CHUNK="$(chunk_of "$TARGET/index.html")"

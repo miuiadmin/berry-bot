@@ -95,7 +95,7 @@ echo "prune-hub $*" >> "$FAKE_FIX/calls"
 STUB
     chmod +x "$FIX/scripts/"*
     # The candidate, its PROVENANCE, and the hub before it.
-    printf '#!/bin/sh\necho "berry-bot version: 0.2.78 (api v1)"\n' > "$FIX/stage/berry-bot"
+    printf '#!/bin/sh\necho "berry-bot version: 0.2.79 (api v1)"\n' > "$FIX/stage/berry-bot"
     chmod +x "$FIX/stage/berry-bot"
     provenance "$(shasum -a 256 "$FIX/stage/berry-bot" | cut -d' ' -f1)"
     echo '{"status":"ok","version":"v0.2.77"}' > "$FIX/health.old"
@@ -105,19 +105,19 @@ STUB
 }
 
 provenance() {
-    printf 'version=0.2.78\ntag=v0.2.78\ncommit=%s\ntag_object=\nsource=ci\nexecutable=berry-bot\nexecutable_sha256=%s\n' "$COMMIT" "$1" > "$FIX/stage/PROVENANCE.txt"
+    printf 'version=0.2.79\ntag=v0.2.79\ncommit=%s\ntag_object=\nsource=ci\nexecutable=berry-bot\nexecutable_sha256=%s\n' "$COMMIT" "$1" > "$FIX/stage/PROVENANCE.txt"
 }
 
 # What the swapped hub will answer: build.commit, build.source, whether its page was published.
 health_new() {
-    printf '{"status":"ok","version":"v0.2.78","apiVersion":1,"build":{"commit":"%s","source":"%s","builtAt":"2026-12-25T00:00:00.000Z"},"webBuild":{"id":"v0.2.78","dir":"/var/www/berry-web-published/v0.2.78","published":%s,"files":120}}\n' \
+    printf '{"status":"ok","version":"v0.2.79","apiVersion":1,"build":{"commit":"%s","source":"%s","builtAt":"2026-12-25T00:00:00.000Z"},"webBuild":{"id":"v0.2.79","dir":"/var/www/berry-web-published/v0.2.79","published":%s,"files":120}}\n' \
         "$1" "$2" "$3" > "$FIX/health.new"
 }
 
 # Attached, as the nohup'd run is: every scenario looks at the run's own output.
-run() { BERRY_DEPLOY_ATTACHED=1 bash "$SCRIPT" --version 0.2.78 --stage-dir "$FIX/stage" --public-url "$PUBLIC" "$@" > "$FIX/out" 2>&1; }
+run() { BERRY_DEPLOY_ATTACHED=1 bash "$SCRIPT" --version 0.2.79 --stage-dir "$FIX/stage" --public-url "$PUBLIC" "$@" > "$FIX/out" 2>&1; }
 # From outside: what a person (or stage-release.sh's last two lines) types.
-run_detached() { env -u BERRY_DEPLOY_ATTACHED bash "$SCRIPT" --version 0.2.78 --stage-dir "$FIX/stage" --public-url "$PUBLIC" "$@" > "$FIX/out" 2>&1; }
+run_detached() { env -u BERRY_DEPLOY_ATTACHED bash "$SCRIPT" --version 0.2.79 --stage-dir "$FIX/stage" --public-url "$PUBLIC" "$@" > "$FIX/out" 2>&1; }
 calls() { cut -d' ' -f1 "$FIX/calls" | tr '\n' ' '; }
 called() { grep -q "^$1 " "$FIX/calls"; }
 line_of() { grep -n "^$1 " "$FIX/calls" | head -1 | cut -d: -f1; }
@@ -135,12 +135,12 @@ yes '[ "$(calls)" = "verify-candidate swap-hub swap-web acceptance prune-hub " ]
 yes 'order verify-candidate swap-hub' "the candidate boots before anything is swapped"
 yes 'order swap-hub swap-web' "the hub before nginx"
 yes 'order swap-web acceptance' "nginx before acceptance"
-yes 'called "swap-hub --tag v0.2.78 --expect-app-version 0.2.78 --asset $FIX/stage/berry-bot --sha256"' "swap-hub gets the tag, the version and the staged executable"
+yes 'called "swap-hub --tag v0.2.79 --expect-app-version 0.2.79 --asset $FIX/stage/berry-bot --sha256"' "swap-hub gets the tag, the version and the staged executable"
 yes 'grep -q "^swap-web --adopt-core --publish-dir $FIX/publish --hub-url $HUB --public-url $PUBLIC$" "$FIX/calls"' "nginx adopts the page the hub published, checked through the public URL"
-yes 'grep -q "^acceptance --url $PUBLIC --expect-version v0.2.78 --token-stdin stdin_bytes=14$" "$FIX/calls"' "acceptance runs through the public URL, its token from settings.json on stdin"
+yes 'grep -q "^acceptance --url $PUBLIC --expect-version v0.2.79 --token-stdin stdin_bytes=14$" "$FIX/calls"' "acceptance runs through the public URL, its token from settings.json on stdin"
 yes 'called "prune-hub" && ! called "prune-hub --apply"' "what the host piled up is listed, not removed"
 yes 'grep -qx "Environment=BERRY_WEB_PUBLISH_DIR=$FIX/publish" "$FIX/dropins/60-web-publish.conf"' "the service is told where to publish its page"
-yes 'grep -qx "version=0.2.78" "$FIX/deploy/CURRENT" && grep -qx "commit=$COMMIT" "$FIX/deploy/CURRENT" && grep -qx "acceptance=passed" "$FIX/deploy/CURRENT" && grep -qx "publish_dir=$FIX/publish" "$FIX/deploy/CURRENT"' "CURRENT names the release"
+yes 'grep -qx "version=0.2.79" "$FIX/deploy/CURRENT" && grep -qx "commit=$COMMIT" "$FIX/deploy/CURRENT" && grep -qx "acceptance=passed" "$FIX/deploy/CURRENT" && grep -qx "publish_dir=$FIX/publish" "$FIX/deploy/CURRENT"' "CURRENT names the release"
 yes '[ ! -e "$FIX/deploy/.deploy-release.lock.d" ]' "the lock is released"
 yes 'grep -q "is live: hub ci $COMMIT" "$FIX/out"' "the last line says what is live"
 
@@ -171,7 +171,7 @@ yes '[ "$code" = 2 ] && changed_nothing && grep -q "only 900 MB free" "$FIX/out"
 setup; printf '#!/bin/sh\necho "berry-bot version: 0.2.77 (api v1)"\n' > "$FIX/stage/berry-bot"; chmod +x "$FIX/stage/berry-bot"
 provenance "$(shasum -a 256 "$FIX/stage/berry-bot" | cut -d' ' -f1)"
 run; code=$?
-yes '[ "$code" = 2 ] && changed_nothing && grep -q "reports .berry-bot version: 0.2.77 (api v1)., not 0.2.78" "$FIX/out"' "an executable of another version than its PROVENANCE says (exit $code)"
+yes '[ "$code" = 2 ] && changed_nothing && grep -q "reports .berry-bot version: 0.2.77 (api v1)., not 0.2.79" "$FIX/out"' "an executable of another version than its PROVENANCE says (exit $code)"
 setup
 bash "$SCRIPT" --version 0.2 --stage-dir "$FIX/stage" --public-url "$PUBLIC" > "$FIX/out" 2>&1; code=$?
 yes '[ "$code" = 2 ] && changed_nothing' "--version 0.2 is no version (exit $code)"
@@ -193,9 +193,9 @@ yes '[ "$code" = 3 ] && ! called "swap-web" && grep -q "the build is .local." "$
 setup; health_new "$COMMIT" ci false
 run; code=$?
 yes '[ "$code" = 3 ] && ! called "swap-web" && ! called "acceptance" && grep -q "could not publish its page" "$FIX/out"' "a hub that published no page: nginx keeps the previous build (exit $code)"
-setup; echo '{"status":"ok","version":"v0.2.78"}' > "$FIX/health.new"; sed -i.bak 's/^commit=.*/commit=/' "$FIX/stage/PROVENANCE.txt"; rm -f "$FIX/stage/PROVENANCE.txt.bak"
+setup; echo '{"status":"ok","version":"v0.2.79"}' > "$FIX/health.new"; sed -i.bak 's/^commit=.*/commit=/' "$FIX/stage/PROVENANCE.txt"; rm -f "$FIX/stage/PROVENANCE.txt.bak"
 run; code=$?
-yes '[ "$code" = 3 ] && ! called "swap-web" && grep -q "older than 0.2.78" "$FIX/out"' "a hub that does not say whether it published (exit $code)"
+yes '[ "$code" = 3 ] && ! called "swap-web" && grep -q "older than 0.2.79" "$FIX/out"' "a hub that does not say whether it published (exit $code)"
 setup; FAKE_SWAP_WEB_RC=1 run; code=$?
 yes '[ "$code" = 3 ] && called "swap-web" && ! called "acceptance" && ! called "prune-hub" && [ ! -e "$FIX/deploy/CURRENT" ]' "nginx does not serve the page: no acceptance, nothing named current (exit $code)"
 setup; FAKE_ACCEPT_RC=1 run; code=$?
@@ -212,10 +212,10 @@ yes '[ "$code" = 0 ] && grep -q "answers an unauthenticated write with 403" "$FI
 
 printf '\nwhat a run is asked to do\n'
 setup; run_detached; code=$?
-yes '[ "$code" = 0 ] && grep -q "running under nohup (pid " "$FIX/out" && [ -f "$FIX/deploy/deploy-release-0.2.78.log" ] && grep -q "^\[deploy-release\] swapping the hub" "$FIX/deploy/deploy-release-0.2.78.log"' "a real run goes on under nohup, its output in a log (exit $code)"
-yes '[ "$(grep -c "^\[deploy-release\] v0.2.78 is live" "$FIX/deploy/deploy-release-0.2.78.log")" = 1 ]' "the log holds the whole run, once"
+yes '[ "$code" = 0 ] && grep -q "running under nohup (pid " "$FIX/out" && [ -f "$FIX/deploy/deploy-release-0.2.79.log" ] && grep -q "^\[deploy-release\] swapping the hub" "$FIX/deploy/deploy-release-0.2.79.log"' "a real run goes on under nohup, its output in a log (exit $code)"
+yes '[ "$(grep -c "^\[deploy-release\] v0.2.79 is live" "$FIX/deploy/deploy-release-0.2.79.log")" = 1 ]' "the log holds the whole run, once"
 setup; run_detached --dry-run; code=$?
-yes '[ "$code" = 0 ] && ! grep -q "running under nohup" "$FIX/out" && [ ! -e "$FIX/deploy/deploy-release-0.2.78.log" ]' "a dry run stays attached (exit $code)"
+yes '[ "$code" = 0 ] && ! grep -q "running under nohup" "$FIX/out" && [ ! -e "$FIX/deploy/deploy-release-0.2.79.log" ]' "a dry run stays attached (exit $code)"
 setup; run --prune; code=$?
 yes '[ "$code" = 0 ] && grep -q "^prune-hub --apply$" "$FIX/calls"' "--prune removes past the keep count (exit $code)"
 setup; run --skip-acceptance; code=$?
@@ -249,9 +249,9 @@ yes '[ "$code" = 0 ] && grep -q "lock left behind" "$FIX/out"' "a lock left behi
 
 printf '\nfrom outside: the exit code is that of the run\n'
 setup; FAKE_ACCEPT_RC=1 run_detached; code=$?
-yes '[ "$code" = 3 ] && grep -q "^\[deploy-release\] acceptance exited 1" "$FIX/deploy/deploy-release-0.2.78.log"' "a run that fails under nohup fails for the one who asked (exit $code)"
+yes '[ "$code" = 3 ] && grep -q "^\[deploy-release\] acceptance exited 1" "$FIX/deploy/deploy-release-0.2.79.log"' "a run that fails under nohup fails for the one who asked (exit $code)"
 setup; FAKE_VERIFY_RC=1 run_detached; code=$?
-yes '[ "$code" = 3 ] && [ ! -e "$FIX/deploy/CURRENT" ] && grep -q "did not boot cleanly" "$FIX/deploy/deploy-release-0.2.78.log"' "and one refused before anything changed changes nothing (exit $code)"
+yes '[ "$code" = 3 ] && [ ! -e "$FIX/deploy/CURRENT" ] && grep -q "did not boot cleanly" "$FIX/deploy/deploy-release-0.2.79.log"' "and one refused before anything changed changes nothing (exit $code)"
 
 rm -rf "$FIX"
 printf '\n%s\n' "$( [ "$failures" -eq 0 ] && echo 'deploy-release.test.sh: every scenario held' || echo "deploy-release.test.sh: $failures FAILED" )"

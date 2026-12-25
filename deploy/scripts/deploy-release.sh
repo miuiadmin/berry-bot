@@ -20,10 +20,10 @@
 #      names the release;
 #   7. what the host has piled up is listed — removed only with --prune (prune-hub.sh).
 #
-# A hub older than 0.2.78 publishes no page; deploy one of those with swap-hub.sh and swap-web.sh --tag --dist.
+# A hub older than 0.2.79 publishes no page; deploy one of those with swap-hub.sh and swap-web.sh --tag --dist.
 #
 # Usage (after stage-release.sh has put the release on the host, or the files are in place by hand):
-#   bash /root/deploy/deploy-release.sh --version 0.2.78 [--stage-dir /root/berry-stage-v0.2.78] [--dry-run]
+#   bash /root/deploy/deploy-release.sh --version 0.2.79 [--stage-dir /root/berry-stage-v0.2.79] [--dry-run]
 #        [--allow-local-build] [--require-idle] [--prune] [--skip-acceptance] [--min-free-mb 1500] [--force]
 #        [--public-url https://berry.ucyy.cn]
 #   --dry-run does everything that touches nothing (pre-flight, the isolated boot, swap-hub.sh's own dry run, the
@@ -261,7 +261,7 @@ if [ -n "$COMMIT" ]; then
         || failed "/health reports build.commit '$live_commit'; the release was built at $COMMIT"
 fi
 [ "$(health_field webBuild)" != null ] \
-    || failed "this hub does not say whether it published its page (/health has no webBuild): it is older than 0.2.78. Deploy it with swap-hub.sh and swap-web.sh --tag --dist, as before this script"
+    || failed "this hub does not say whether it published its page (/health has no webBuild): it is older than 0.2.79. Deploy it with swap-hub.sh and swap-web.sh --tag --dist, as before this script"
 [ "$(health_field webBuild.published)" = true ] \
     || failed "the hub could not publish its page ($(health_field webBuild.error)). nginx still answers /assets/ from the previous build, so the page is broken until this is fixed: free or create $PUBLISH_DIR, restart the service, run swap-web.sh --adopt-core — or roll back with the line in $STAGE_DIR/RECEIPT.txt"
 say "/health: $TAG, built by $live_source at $(health_field build.commit), page $(health_field webBuild.id) published"

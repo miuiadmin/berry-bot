@@ -896,7 +896,7 @@ web 第一遍有 1 条失败：`PendingPanel.test.tsx` 在一天的最后五分�
 - **真实构建里构建身份是空的——这一轮自己的缺陷。** 构建脚本打印了正确的身份，编出来的二进制在 `/health` 上答
   `commit: null, source: unknown`：`bun build --define` 和 `--compile` 一起用时不生效（1.3.14），而单元测试、类型检查、
   4316 条中枢测试全绿，因为它们跑的都是源码。改走 `Bun.build({ define, compile })`，并让每次构建自己按字节找构建时间、找不到就失败。
-  没有这一步，发出去的 0.2.78 会在 `deploy-release.sh` 的第 4 步（核对 `/health.build.commit`）上停下——发现得比那更早。
+  没有这一步，发出去的 0.2.79 会在 `deploy-release.sh` 的第 4 步（核对 `/health.build.commit`）上停下——发现得比那更早。
 - cli 全量里 `compactSummaryLookup.test.ts` 一条用例失败，单独连跑 25 次全过。用例的假 `sleep` 立即返回，满负载时剩下四次尝试会在
   写入落盘前跑完。改成第一次等待之后才写文件、写完才放行等待。第二遍全量 8578 条通过。
 - 真实 Claude 演练第一遍在第 4 种情形超时（见下面"已知边界"），之后 13 次里没有再出现。
@@ -904,8 +904,26 @@ web 第一遍有 1 条失败：`PendingPanel.test.tsx` 在一天的最后五分�
 第二遍里门禁自己拦下一次：`prune-hub.sh` 为了认出改名前的数据库备份写出了旧名字，`no-new-legacy-hapi-identifier` 不许——
 改成不认名字的 `*.db.bak.*`，新旧备份算同一种、共用保留数。
 
-没在本机验证的：Android 单测与 instrumentation（本机没有 JDK / SDK，只在 CI 里跑）、iOS；nginx 上真实的 `adopt`（首次部署 0.2.78 时才见真章）；
-真机弱网与线上观测。
+**第三处失败在 CI 上，标签 `v0.2.78` 因此作废，本版改为 0.2.79。** `release-continuity / imports` 在 ubuntu 上跑
+`prune-hub.test.sh`：夹具里 `touch -t 2025122300` 这样的 8 位时间戳，BSD 的 `touch` 接受，GNU 的拒绝，那些文件于是还是
+"刚改过"，脚本按规则不删它们。本机的全套门禁都绿，是因为本机是 macOS。时间戳全部改成 12 位；之后的规矩：改过
+`deploy/scripts/` 先推 `main`，等 `Architecture` 在 ubuntu 上跑绿，再打标签。同一次运行里五个平台的二进制都用新的构建接口
+编了出来（`binaries` 通过）。
+
+**第四处也在 CI 上**——推 `main` 的那一次，不在标签上：`berry-bot-android` 的 `:core:protocol:compileTestKotlin` 倒在
+`PromptWaitDecodingTest.kt` 第 63、66 行。普通字符串字面量里直接夹着 JSON 的双引号，字面量在第一个引号处就结束了，编译器报的
+是 `promptWait` 找不到。改成三引号原始字符串。
+
+**安卓在本机跑了一遍 CI 的完整清单。** 此前记的"本机没有 JDK / Android SDK"只对标准路径成立：JDK 21 在 `~/.gradle/jdks/`
+（Gradle 的工具链自动下载的），SDK 在 `~/android-sdk`。用它们跑 CI 的那一条命令——
+`./gradlew :core:protocol:test :core:data:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug :app:lintDebug`
+（另加 `--max-workers=4`）：`BUILD SUCCESSFUL in 3m 19s`，`:core:protocol:test` 1049 条、`:core:data:testDebugUnitTest` 813 条、
+`:app:testDebugUnitTest` 5203 条，0 失败 0 错误——其中有 `PromptWaitDecodingTest` 4 条、`PromptWaitRoutingTest` 2 条、
+`SessionStoreTest` 46 条、`PendingRowUnsettledWordsTest` 13 条、`ContractCoverageTest` 7 条；debug APK 产出，lint 通过。
+跑的是修过第四处之后、也就是要打标签的这棵树。
+
+没在本机验证的：Android 的 instrumentation（`connectedDebugAndroidTest`，要模拟器，只在 CI 里跑）、iOS；nginx 上真实的 `adopt`
+（首次部署 0.2.79 时才见真章）；真机弱网与线上观测。
 
 ### 已知边界
 
@@ -913,6 +931,6 @@ web 第一遍有 1 条失败：`PendingPanel.test.tsx` 在一天的最后五分�
   Agent 的记录里没有这条提示，会话进程一个也不在；那是在门禁脚本里、旁边有我自己的 vitest 循环在跑的时候。之后在本提交上
   7 次、基线上 6 次都没有再出现，其中各 2 次是压着 8 个忙循环跑的。这一轮没有动 CLI 的运行时代码，所以没有证据说它由这一轮引入，
   也没有证据说不是。再出现时用 `BERRY_E2E_KEEP=1` 跑，现场会留着。
-- nginx 上真实的 `adopt`（57 个 root 的链收到 6 个、`current` 软链、兜底块）要等 0.2.78 部署时才第一次在真 nginx 上跑。
+- nginx 上真实的 `adopt`（57 个 root 的链收到 6 个、`current` 软链、兜底块）要等 0.2.79 部署时才第一次在真 nginx 上跑。
 - `deploy-local.sh` 仍从本机的树编译上传；它的产物在 `/health` 上是 `local`。
 - OTA 镜像的暂存要不要清，取决于 CI 的增量以什么为基准——没有核对，`prune-hub.sh` 只在 `--ota-staging` 时才列它。

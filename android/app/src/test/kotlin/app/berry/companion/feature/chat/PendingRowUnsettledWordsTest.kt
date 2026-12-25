@@ -149,7 +149,7 @@ class PendingRowUnsettledWordsTest {
     }
 
     /**
-     * What a prompt waits for is the hub's to say (0.2.78). Until then the row guessed from its age: a minute after it
+     * What a prompt waits for is the hub's to say (0.2.79). Until then the row guessed from its age: a minute after it
      * was sent, every waiting prompt read "the server has the message, the agent has not confirmed receipt — if stuck,
      * restart". On 2026-12-25 one read that for nineteen minutes behind a turn that was working the whole time.
      */

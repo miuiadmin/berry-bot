@@ -21,8 +21,8 @@
 # deploy-release.sh on the host then reads PROVENANCE.txt and holds the hub to it.
 #
 # Usage:
-#   deploy/scripts/stage-release.sh --version 0.2.78 [--host hub] [--ssh-config PATH] [--platform linux-x64-baseline]
-#        [--repo owner/name] [--stage-dir /root/berry-stage-v0.2.78] [--deploy-dir /root/deploy] [--work-dir DIR]
+#   deploy/scripts/stage-release.sh --version 0.2.79 [--host hub] [--ssh-config PATH] [--platform linux-x64-baseline]
+#        [--repo owner/name] [--stage-dir /root/berry-stage-v0.2.79] [--deploy-dir /root/deploy] [--work-dir DIR]
 #        [--keep-work] [--dry-run]
 #   --ssh-config   a private ssh config to use instead of the user's (the hub is reached through a jump host).
 #   --dry-run      download, verify and write PROVENANCE.txt; touch no host.

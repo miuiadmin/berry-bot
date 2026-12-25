@@ -92,7 +92,7 @@ fun SessionSummary.jobClaim(nowMs: Long?): AttachedJobPrimaryState? =
  * ([SessionSummary.attachedJob]) stays: it is a fact from the moment it was written,
  * and the meter chip draws it without claiming anything about now.
  *
- * [SessionSummary.promptWait] goes for the same reason (0.2.78): it is the hub's account of a
+ * [SessionSummary.promptWait] goes for the same reason (0.2.79): it is the hub's account of a
  * queue at the moment it was read, and a restored row has no way to know whether that queue is
  * still there — a waiting row would read it as the truth. The first list read brings the truth.
  */

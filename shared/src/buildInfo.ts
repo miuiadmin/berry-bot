@@ -1,7 +1,7 @@
-export const APP_VERSION = '0.2.78'
+export const APP_VERSION = '0.2.79'
 
 /**
- * Which commit this executable was built from, and who built it (0.2.78).
+ * Which commit this executable was built from, and who built it (0.2.79).
  *
  * `cli/scripts/build-executable.ts` writes these three into the file as it compiles (`--define`): CI builds a pushed
  * commit and knows its hash; a build on a workstation knows none. Run from source, or by an older executable, they

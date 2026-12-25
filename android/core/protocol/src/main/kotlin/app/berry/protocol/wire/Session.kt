@@ -51,7 +51,7 @@ data class Session(
     /** Transient, hub-derived "open tool work in the tail"; never persisted. */
     val derivedToolWork: Boolean? = null,
     /**
-     * Transient too (0.2.78): what a prompt waiting in the session's queue is
+     * Transient too (0.2.79): what a prompt waiting in the session's queue is
      * waiting for. Rides with `GET /api/sessions/:id` and changes as its own
      * `prompt-wait-changed` event — never inside a `session-updated` patch.
      */

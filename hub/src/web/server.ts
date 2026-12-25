@@ -620,7 +620,7 @@ export function createWebApp(options: {
             // (the web assets are embedded), so this is also the page's version. Null when nothing set BERRY_BUILD_TAG —
             // the answer to "which build is live" then still needs the file's hash (2026-12-11 audit, D8).
             version: readHubEnv('BERRY_BUILD_TAG') ?? null,
-            // Which commit this file was built from, and whether CI or a workstation built it (0.2.78). `version` is
+            // Which commit this file was built from, and whether CI or a workstation built it (0.2.79). `version` is
             // the installer's label; this is in the executable. A production hub answering `local` is a release that
             // was never made (2026-12-25: one ran a workstation build under the release's tag).
             build: BUILD,

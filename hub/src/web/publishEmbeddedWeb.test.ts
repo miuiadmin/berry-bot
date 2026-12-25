@@ -61,13 +61,13 @@ describe('publishEmbeddedWeb', () => {
         const before = process.umask(0o077)
         try {
             const assets = await build(base, 'closed', { '/index.html': '<html>closed</html>', '/assets/index-c.js': 'c' })
-            expect(await publishEmbeddedWeb({ assets, dir, buildTag: 'v0.2.78', log: () => {} })).toMatchObject({ published: true })
+            expect(await publishEmbeddedWeb({ assets, dir, buildTag: 'v0.2.79', log: () => {} })).toMatchObject({ published: true })
             // The chain takes nothing away from the directory an operator made; the build's own files are set outright.
             expect((await lstat(dir)).mode & 0o777).toBe(0o705)
-            expect((await lstat(join(dir, 'v0.2.78'))).mode & 0o777).toBe(0o755)
-            expect((await lstat(join(dir, 'v0.2.78', 'assets'))).mode & 0o777).toBe(0o755)
-            expect((await lstat(join(dir, 'v0.2.78', 'index.html'))).mode & 0o777).toBe(0o644)
-            expect((await lstat(join(dir, 'v0.2.78', 'assets', 'index-c.js'))).mode & 0o777).toBe(0o644)
+            expect((await lstat(join(dir, 'v0.2.79'))).mode & 0o777).toBe(0o755)
+            expect((await lstat(join(dir, 'v0.2.79', 'assets'))).mode & 0o777).toBe(0o755)
+            expect((await lstat(join(dir, 'v0.2.79', 'index.html'))).mode & 0o777).toBe(0o644)
+            expect((await lstat(join(dir, 'v0.2.79', 'assets', 'index-c.js'))).mode & 0o777).toBe(0o644)
         } finally {
             process.umask(before)
         }

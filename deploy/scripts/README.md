@@ -26,15 +26,15 @@
 
 每个脚本的自测都在 CI 的 `architecture.yml`（`imports` 一步）里跑；发布标签触发的那次也跑。
 
-## 一次发布（0.2.78 起）
+## 一次发布（0.2.79 起）
 
 ```bash
 # 本机（仓库内；hub 的别名在一份私有 ssh 配置里时带上 --ssh-config）
-deploy/scripts/stage-release.sh --version 0.2.78 --ssh-config <私有配置>
+deploy/scripts/stage-release.sh --version 0.2.79 --ssh-config <私有配置>
 
 # 主机：先看，再换。两条都由上一步的输出原样给出。
-ssh -F <私有配置> hub 'bash /root/deploy/deploy-release.sh --version 0.2.78 --dry-run'
-ssh -F <私有配置> hub 'bash /root/deploy/deploy-release.sh --version 0.2.78'
+ssh -F <私有配置> hub 'bash /root/deploy/deploy-release.sh --version 0.2.79 --dry-run'
+ssh -F <私有配置> hub 'bash /root/deploy/deploy-release.sh --version 0.2.79'
 ```
 
 `deploy-release.sh` 把每一步的检查放在下一步之前：
@@ -72,9 +72,9 @@ bash deploy/scripts/acceptance-restart.test.sh   # 自测（假 curl，不碰任
 
 `review` 只返回未结类别、负责方与下一步，不含账号、设备名、会话正文或凭据。`pending_*` 需要从 Core 查询原命令或创建回执。`unresolved_commands` 要由 Core 对照原操作与投递记录，`unresolved_creations` 要由设备核实预留会话身份。未确认消息应核实原消费确认，未完轮次应核实原任务；只有原会话所有者能决定待审批请求。`unknown`、未识别状态和空状态都不会通过空闲检查。请勿为满足门禁重发、删除或改写现有数据。数据库备份仅供人工灾难恢复，应用回滚保留新写入。
 
-## 手动换装（0.2.78 之前的中枢，或回滚）
+## 手动换装（0.2.79 之前的中枢，或回滚）
 
-0.2.78 起走上面的 `stage-release.sh` + `deploy-release.sh`。给不发布网页的旧中枢换装、或按 `RECEIPT.txt` 里的那行回滚时，
+0.2.79 起走上面的 `stage-release.sh` + `deploy-release.sh`。给不发布网页的旧中枢换装、或按 `RECEIPT.txt` 里的那行回滚时，
 才直接用 `swap-hub.sh`：
 
 ```bash
@@ -154,7 +154,7 @@ The Core embeds its own `index.html`, and nginx answers `/assets/` from a direct
 not have (2026-12-17: `0.2.16` served `index-DVAlZa5Z.js` while nginx answered 500, which reads to a person as "nothing
 was updated"; 2026-12-25, twice more, the second time for about four and a half hours).
 
-**0.2.78 起，网页跟着中枢走。** 服务设了 `BERRY_WEB_PUBLISH_DIR`（`deploy-release.sh` 写的 `60-web-publish.conf`）时，中枢
+**0.2.79 起，网页跟着中枢走。** 服务设了 `BERRY_WEB_PUBLISH_DIR`（`deploy-release.sh` 写的 `60-web-publish.conf`）时，中枢
 每次启动把内嵌的网页原样写到 `<目录>/<构建号>/`，核对每个文件的大小，再把 `current` 软链原子地转过去（`hub/src/web/publishEmbeddedWeb.ts`；
 最新的 3 个构建目录留着，`current` 指向的那个另外保留、永不清理）。`swap-web.sh --adopt-core` 做一次：nginx include 里 `/assets/` 的第一个
 `root` 改成 `<目录>/current`，原先排第一的那个降为兜底（还开着旧标签页的浏览器要的旧块仍能拿到）。此后每次换中枢，

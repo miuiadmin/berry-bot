@@ -175,7 +175,7 @@ above then reports the un-opted-in answer as the same one, and its own
 ### Prompt wait
 
 What a prompt waiting in a session's queue is waiting for is the hub's to say
-(`hub/src/sync/promptWait.ts`, 0.2.78). Until then a client guessed from the prompt's age, and a
+(`hub/src/sync/promptWait.ts`, 0.2.79). Until then a client guessed from the prompt's age, and a
 minute after it was sent every waiting prompt read "the agent has not confirmed receipt — if
 stuck, restart the session"; on 2026-12-25 one read that for nineteen minutes behind a turn that
 was working the whole time.

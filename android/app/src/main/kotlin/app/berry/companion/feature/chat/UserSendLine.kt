@@ -156,7 +156,7 @@ internal fun QueuedRowUi.deliveryWordsAt(now: Long, promptWait: PromptWait?): De
     }
     if (indeterminate) return DeliveryWords(R.string.queued_delivery_uncertain)
     // A prompt the hub holds in the session's queue: what it waits for is the hub's to say, and it says it from the
-    // moment the prompt is queued (0.2.78). Until then the row guessed from its age, and a minute after it was sent
+    // moment the prompt is queued (0.2.79). Until then the row guessed from its age, and a minute after it was sent
     // every waiting prompt read "the agent has not confirmed receipt — if stuck, restart the session" (2026-12-25: one
     // read it for nineteen minutes behind a turn that was working the whole time). A steer is not a queued prompt.
     if (promptWait != null && !steerPending && !deliveryPending) promptWaitWords(promptWait, now)?.let { return it }

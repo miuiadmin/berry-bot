@@ -374,7 +374,7 @@ export function taskStatus(
             return { text, tone: 'normal', live: text }
         }
         // The prompt is out and nothing is the matter with it: what the hub says it waits for, when the hub says
-        // (0.2.78) — a prompt behind a working turn waits for that turn, and the row under the message says so too.
+        // (0.2.79) — a prompt behind a working turn waits for that turn, and the row under the message says so too.
         // A wait that has gone wrong is the task's own to report (`waitingReason`, `lastError`), not this.
         if (promptWait) {
             const notice = promptWaitNotice(promptWait, now)

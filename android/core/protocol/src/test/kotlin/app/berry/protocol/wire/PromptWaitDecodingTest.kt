@@ -60,10 +60,10 @@ class PromptWaitDecodingTest {
 
     @Test
     fun `the session's detail and its list row carry it, and a hub that omits it decodes`() {
-        val detail = BerryJson.decodeFromString<Session>("{$sessionJson,"promptWait":{"reason":"dispatching","since":7,"attempts":2}}")
+        val detail = BerryJson.decodeFromString<Session>("""{$sessionJson,"promptWait":{"reason":"dispatching","since":7,"attempts":2}}""")
         assertEquals(PromptWait(reason = "dispatching", since = 7, attempts = 2), detail.promptWait)
         assertNull(BerryJson.decodeFromString<Session>("{$sessionJson}").promptWait)
-        assertNull(BerryJson.decodeFromString<Session>("{$sessionJson,"promptWait":null}").promptWait)
+        assertNull(BerryJson.decodeFromString<Session>("""{$sessionJson,"promptWait":null}""").promptWait)
 
         val row = BerryJson.decodeFromString<SessionSummary>("""{"id":"s1","promptWait":{"reason":"agent_offline","since":1}}""")
         assertEquals(PromptWait(reason = "agent_offline", since = 1), row.promptWait)

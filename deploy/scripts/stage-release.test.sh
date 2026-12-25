@@ -15,7 +15,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly HERE
 readonly SCRIPT="$HERE/stage-release.sh"
 readonly REPO_SLUG="berry/berry-bot"
-readonly ARCHIVE="berry-bot-linux-x64-baseline-v0.2.78.tar.gz"
+readonly ARCHIVE="berry-bot-linux-x64-baseline-v0.2.79.tar.gz"
 
 failures=0
 pass() { printf '  ok   %s\n' "$1"; }
@@ -86,30 +86,30 @@ exit 1
 STUB
     chmod +x "$FIX/bin/curl" "$FIX/bin/ssh" "$FIX/bin/gh"
     # The release: an archive holding an executable, and the checksums beside it.
-    printf '#!/bin/sh\necho "berry-bot version: 0.2.78 (api v1)"\n' > "$FIX/release/src/berry-bot"; chmod +x "$FIX/release/src/berry-bot"
+    printf '#!/bin/sh\necho "berry-bot version: 0.2.79 (api v1)"\n' > "$FIX/release/src/berry-bot"; chmod +x "$FIX/release/src/berry-bot"
     tar -czf "$FIX/release/$ARCHIVE" -C "$FIX/release/src" berry-bot
-    printf '%064d  berry-bot-darwin-arm64-v0.2.78.tar.gz\n' 0 > "$FIX/release/checksums.sha256"
+    printf '%064d  berry-bot-darwin-arm64-v0.2.79.tar.gz\n' 0 > "$FIX/release/checksums.sha256"
     (cd "$FIX/release" && shasum -a 256 "$ARCHIVE") >> "$FIX/release/checksums.sha256"
-    # The repository: main carries version 0.2.78, tagged with an annotated tag.
+    # The repository: main carries version 0.2.79, tagged with an annotated tag.
     git init -q -b main "$FIX/repo"
     mkdir -p "$FIX/repo/cli"
-    echo '{"name":"berry-bot","version":"0.2.78"}' > "$FIX/repo/cli/package.json"
+    echo '{"name":"berry-bot","version":"0.2.79"}' > "$FIX/repo/cli/package.json"
     G add -A
-    G -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm "0.2.78"
-    G tag -a v0.2.78 -m "release 0.2.78"
+    G -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm "0.2.79"
+    G -c user.name=t -c user.email=t@example.invalid tag -a v0.2.79 -m "release 0.2.79"
     # What the host has: a swap-hub.sh of another day, and the prune-hub.sh of this release.
     echo "# an older swap-hub.sh" > "$FIX/remote/root/deploy/swap-hub.sh"
     cp "$HERE/prune-hub.sh" "$FIX/remote/root/deploy/prune-hub.sh"
     : > "$FIX/downloads"
     rm -f "$FIX/ssh.calls"
-    STAGED="$FIX/remote/root/berry-stage-v0.2.78"
-    COMMIT="$(G rev-parse 'v0.2.78^{commit}')"
-    TAG_OBJECT="$(G rev-parse v0.2.78)"
+    STAGED="$FIX/remote/root/berry-stage-v0.2.79"
+    COMMIT="$(G rev-parse 'v0.2.79^{commit}')"
+    TAG_OBJECT="$(G rev-parse v0.2.79)"
     EXE_SHA="$(shasum -a 256 "$FIX/release/src/berry-bot" | cut -d' ' -f1)"
     ARCHIVE_SHA="$(shasum -a 256 "$FIX/release/$ARCHIVE" | cut -d' ' -f1)"
 }
 
-run() { bash "$SCRIPT" --version 0.2.78 --host hubtest --repo "$REPO_SLUG" --deploy-dir /root/deploy \
+run() { bash "$SCRIPT" --version 0.2.79 --host hubtest --repo "$REPO_SLUG" --deploy-dir /root/deploy \
     --work-dir "$FIX/work" "$@" > "$FIX/out" 2>&1; }
 
 # ---------------------------------------------------------------- the release, from its tag to the host
@@ -119,7 +119,7 @@ run --ssh-config "$FIX/ssh-config"; code=$?
 yes '[ "$code" = 0 ]' "exit 0 (got $code): $(tail -3 "$FIX/out" | tr '\n' ' ')"
 yes 'grep -qx "commit=$COMMIT" "$FIX/work/upload/PROVENANCE.txt" && grep -qx "tag_object=$TAG_OBJECT" "$FIX/work/upload/PROVENANCE.txt" && grep -qx "source=ci" "$FIX/work/upload/PROVENANCE.txt"' "PROVENANCE names the commit the tag points to, the annotated tag's own object, and CI"
 yes 'grep -qx "archive_sha256=$ARCHIVE_SHA" "$FIX/work/upload/PROVENANCE.txt" && grep -qx "executable_sha256=$EXE_SHA" "$FIX/work/upload/PROVENANCE.txt"' "both hashes: the archive against checksums.sha256, the executable as extracted"
-yes '[ "$(wc -l < "$FIX/downloads" | tr -dc 0-9)" = 2 ] && grep -q "^https://github.com/$REPO_SLUG/releases/download/v0.2.78/checksums.sha256$" "$FIX/downloads" && grep -q "^https://github.com/$REPO_SLUG/releases/download/v0.2.78/$ARCHIVE$" "$FIX/downloads"' "exactly the archive and the checksums were downloaded, from the release"
+yes '[ "$(wc -l < "$FIX/downloads" | tr -dc 0-9)" = 2 ] && grep -q "^https://github.com/$REPO_SLUG/releases/download/v0.2.79/checksums.sha256$" "$FIX/downloads" && grep -q "^https://github.com/$REPO_SLUG/releases/download/v0.2.79/$ARCHIVE$" "$FIX/downloads"' "exactly the archive and the checksums were downloaded, from the release"
 yes '[ -x "$STAGED/berry-bot" ] && [ "$(shasum -a 256 "$STAGED/berry-bot" | cut -d" " -f1)" = "$EXE_SHA" ] && [ "$(ls -A "$STAGED" | wc -l | tr -dc 0-9)" = 3 ]' "the host holds the executable — executable, and the same bytes"
 yes '[ -f "$STAGED/PROVENANCE.txt" ] && [ -f "$STAGED/$ARCHIVE" ] && [ -z "$(ls -d "$STAGED"/.incoming-* 2>/dev/null)" ] && [ "$(mode_of "$STAGED")" = 700 ]' "its archive and provenance beside it, nothing left half-way, the directory closed to others"
 yes 'for s in deploy-release.sh swap-hub.sh swap-web.sh prune-hub.sh verify-candidate.py acceptance-restart.sh check-cutover.py; do [ -f "$FIX/remote/root/deploy/$s" ] || exit 1; done' "the seven scripts a release on the host is made of are there"
@@ -127,7 +127,7 @@ yes 'cmp -s "$HERE/swap-hub.sh" "$FIX/remote/root/deploy/swap-hub.sh" && ls "$FI
 yes '! ls "$FIX/remote/root/deploy/" | grep -q "^prune-hub.sh.bak-"' "a script that is the same is not backed up"
 yes '[ -x "$FIX/remote/root/deploy/deploy-release.sh" ] && [ -x "$FIX/remote/root/deploy/swap-hub.sh" ]' "the shell scripts are executable there"
 yes '[ "$(wc -l < "$FIX/ssh.calls" | tr -d " ")" = 3 ]' "three calls to the host: make room, one stream, finish"
-yes 'grep -q "look first, then deploy" "$FIX/out" && grep -q "^  ssh -F $FIX/ssh-config hubtest bash /root/deploy/deploy-release.sh --version 0.2.78 --dry-run$" "$FIX/out"' "it says what to look at first, through the ssh config it was given"
+yes 'grep -q "look first, then deploy" "$FIX/out" && grep -q "^  ssh -F $FIX/ssh-config hubtest bash /root/deploy/deploy-release.sh --version 0.2.79 --dry-run$" "$FIX/out"' "it says what to look at first, through the ssh config it was given"
 
 printf '\nnothing is sent anywhere before the hashes hold\n'
 setup; FAKE_CORRUPT=1 run; code=$?
@@ -140,29 +140,29 @@ run; code=$?
 yes '[ "$code" = 3 ] && [ ! -e "$FIX/ssh.calls" ] && grep -q "answered 404" "$FIX/out"' "a release without the archive (exit $code)"
 
 printf '\nthe tag has to be the release\n'
-setup; bash "$SCRIPT" --version 0.2.79 --host hubtest --repo "$REPO_SLUG" --work-dir "$FIX/work" > "$FIX/out" 2>&1; code=$?
-yes '[ "$code" = 2 ] && [ ! -e "$FIX/ssh.calls" ] && grep -q "no tag v0.2.79" "$FIX/out"' "no such tag (exit $code)"
+setup; bash "$SCRIPT" --version 0.2.80 --host hubtest --repo "$REPO_SLUG" --work-dir "$FIX/work" > "$FIX/out" 2>&1; code=$?
+yes '[ "$code" = 2 ] && [ ! -e "$FIX/ssh.calls" ] && grep -q "no tag v0.2.80" "$FIX/out"' "no such tag (exit $code)"
 setup
 G checkout -q -b side
-echo '{"name":"berry-bot","version":"0.2.79"}' > "$FIX/repo/cli/package.json"
-G add -A; G -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm "0.2.79 on a side branch"
-G tag -a v0.2.79 -m "side"
-bash "$SCRIPT" --version 0.2.79 --host hubtest --repo "$REPO_SLUG" --work-dir "$FIX/work" > "$FIX/out" 2>&1; code=$?
-yes '[ "$code" = 2 ] && [ ! -e "$FIX/ssh.calls" ] && grep -q "v0.2.79 is not on refs/heads/main" "$FIX/out"' "a tag on no branch of main's line (exit $code)"
+echo '{"name":"berry-bot","version":"0.2.80"}' > "$FIX/repo/cli/package.json"
+G add -A; G -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm "0.2.80 on a side branch"
+G -c user.name=t -c user.email=t@example.invalid tag -a v0.2.80 -m "side"
+bash "$SCRIPT" --version 0.2.80 --host hubtest --repo "$REPO_SLUG" --work-dir "$FIX/work" > "$FIX/out" 2>&1; code=$?
+yes '[ "$code" = 2 ] && [ ! -e "$FIX/ssh.calls" ] && grep -q "v0.2.80 is not on refs/heads/main" "$FIX/out"' "a tag on no branch of main's line (exit $code)"
 setup
 G checkout -q -b other
-echo '{"name":"berry-bot","version":"0.2.80"}' > "$FIX/repo/cli/package.json"
-G add -A; G -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm "0.2.80"
-G tag v0.2.79
+echo '{"name":"berry-bot","version":"0.2.81"}' > "$FIX/repo/cli/package.json"
+G add -A; G -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm "0.2.81"
+G tag v0.2.80
 G checkout -q main; G merge -q --ff-only other
-bash "$SCRIPT" --version 0.2.79 --host hubtest --repo "$REPO_SLUG" --work-dir "$FIX/work" > "$FIX/out" 2>&1; code=$?
-yes '[ "$code" = 2 ] && [ ! -e "$FIX/ssh.calls" ] && grep -q "carries version 0.2.80, not 0.2.79" "$FIX/out"' "a tag whose tree carries another version (exit $code)"
+bash "$SCRIPT" --version 0.2.80 --host hubtest --repo "$REPO_SLUG" --work-dir "$FIX/work" > "$FIX/out" 2>&1; code=$?
+yes '[ "$code" = 2 ] && [ ! -e "$FIX/ssh.calls" ] && grep -q "carries version 0.2.81, not 0.2.80" "$FIX/out"' "a tag whose tree carries another version (exit $code)"
 
 printf '\n--dry-run, and no ssh config\n'
 setup; run --dry-run; code=$?
 yes '[ "$code" = 0 ] && [ -f "$FIX/work/upload/PROVENANCE.txt" ] && [ ! -e "$FIX/ssh.calls" ] && grep -q "dry run — nothing was sent" "$FIX/out"' "downloaded, verified, provenance written; no host touched (exit $code)"
 setup; run; code=$?
-yes '[ "$code" = 0 ] && grep -q "^  ssh hubtest bash /root/deploy/deploy-release.sh --version 0.2.78$" "$FIX/out"' "without an ssh config the next commands use the user's own (exit $code)"
+yes '[ "$code" = 0 ] && grep -q "^  ssh hubtest bash /root/deploy/deploy-release.sh --version 0.2.79$" "$FIX/out"' "without an ssh config the next commands use the user's own (exit $code)"
 
 rm -rf "$FIX"
 printf '\n%s\n' "$( [ "$failures" -eq 0 ] && echo 'stage-release.test.sh: every scenario held' || echo "stage-release.test.sh: $failures FAILED" )"

@@ -469,7 +469,7 @@ Codex 的正文怎么存还没对着真实数据核过，所以 Codex 的回合�
 - 0.2.73 的 CI 第一遍挂在一条测试时序缺陷上（OpenCode 用例"提示计数一变就断言已确认"）。确认的时刻挪到了 Agent 表示
   拿到之后，这类断言都是竞态；已改成等确认本身（5 处，全库扫过没有别的）。标签没有动，重跑通过后发布。
 
-## 彻底（十二）：排队的提示说清在等什么；发布是一条命令（0.2.78）
+## 彻底（十二）：排队的提示说清在等什么；发布是一条命令（0.2.79）
 
 2026-12-25 的两张截图。一张是安卓上的自动化会话：一条定时任务的提示写着"服务端已收到，Agent 尚未确认接收。请勿重发。
 若会话卡住，可在会话菜单选「重启会话」"，任务卡写着"已发送，但代理尚未接走这条消息"——其实它排在一个**一直在干活**的
@@ -544,7 +544,8 @@ Agent 自己开的回合和它替空闲 Agent 捧着的提示——等的原因�
 - Web：`promptWait.test.ts`、`DeliveryNotice.verdict.test.tsx`（裁决优先、原因立刻说、3 分钟静默、认不出的原因不说话）、
   `useSSE.test.ts`（事件写入详情与列表行）、`sessionTasks.test.ts`（任务卡）。
 - 安卓：`PromptWaitDecodingTest`、`PromptWaitRoutingTest`、`SessionStoreTest`（读取期间到达的事件不丢）、`PendingRowUnsettledWordsTest`；
-  本机没有 JDK / Android SDK，编译与这些测试只在 CI 里跑。
+  CI 的那条 Gradle 命令在本机也跑了一遍（1049 + 813 + 5203 条全过，debug APK 与 lint 也过）——JDK 与 SDK 其实在本机，
+  只是不在标准路径上，见"教训"最后一条。
 - 部署：`swap-web.test.sh`（假 nginx 按 include 的链回答，含"中枢答 200 而 nginx 答 500"那一夜的情形）、`prune-hub.test.sh`、
   `deploy-release.test.sh`（顺序、每一步失败停在哪、写闸、`nohup`、单飞锁）、`stage-release.test.sh`（主机那一段在带前缀的
   本机目录里真跑）、`check-cutover.test.py`（`lost` 不算到期）；七个脚本的自测都进了 CI 的 `architecture.yml`。
@@ -568,13 +569,20 @@ Agent 自己开的回合和它替空闲 Agent 捧着的提示——等的原因�
   正确的身份，编出来的文件里一个字都没有，四千多条中枢测试和类型检查全绿——因为它们跑的都是源码。把这个二进制真的启动
   起来读 `/health`，才看见 `commit: null, source: unknown`。改走 `Bun.build` 的接口（它的 `define` 生效，跨平台目标、
   `.env` 不自动加载、特性开关都核对过），并让每一次构建自己按字节找构建时间，找不到就失败。
+- **只在一种系统上跑过的自测，只在那一种系统上算数。** `prune-hub.test.sh` 的夹具用 8 位的时间戳把文件"变旧"：BSD 的
+  `touch` 接受，GNU 的报 `invalid date format`——于是在 Linux 上那些文件还是"刚改过"，脚本按规则不删它们，两条断言倒下，
+  发布任务被跳过，`v0.2.78` 这个标签作废（本版是 0.2.79）。本机没有 Linux 可跑，但 CI 的 `Architecture` 在每次推 `main` 时
+  就会在 ubuntu 上跑这七个自测——**改过 `deploy/scripts/` 就先推 `main`，等它绿了再打标签。** 时间戳一律写成 12 位。
+- **"本机没有"要先查再写。** 安卓这一侧一直记成"本机没有 JDK / SDK，只能靠 CI"，于是 `PromptWaitDecodingTest.kt` 里一个
+  字符串字面量的错误只能等 CI 来报。其实 JDK 21 在 `~/.gradle/jdks/`（Gradle 的工具链下载的），SDK 在 `~/android-sdk`，CI 的
+  整条 Gradle 命令在本机 3 分 19 秒跑完，七千条单测全过。查工具链要查它实际在的地方，不能只看 `PATH` 和 `/usr/libexec/java_home`。
 
 ### 还没关上的（十二）
 
-- 安卓这一侧只有 CI 能编译；弱网真机、真实 Agent 上的效果都还没有人看过。
+- 安卓的 instrumentation 测试（`connectedDebugAndroidTest`）只在 CI 里跑；弱网真机、真实 Agent 上的效果都还没有人看过。
 - nginx 上真实的 `adopt`（57 个 root 的链收到 6 个、`current` 软链、兜底块）第一次在主机上跑时才见真章；自测里的假 nginx
   按同一份 include 的链回答，但它不是 nginx。
-- `deploy-local.sh`（另一个会话的脚本）仍从本机的树编译上传；0.2.78 起它的产物在 `/health` 上是 `local`，
+- `deploy-local.sh`（另一个会话的脚本）仍从本机的树编译上传；0.2.79 起它的产物在 `/health` 上是 `local`，
   `deploy-release.sh` 不收，但 `swap-hub.sh` 直接调用时仍然会装。
 - 有库结构变更的版本，"对着真库的副本启动一次"没有进脚本：那会跑定时任务，得由人决定。
 - runner 的运行时目录（每台机器上按版本的目录）不在 `prune-hub.sh` 的范围内——它在每台机器上，不在主机上；主机上中枢自己的
