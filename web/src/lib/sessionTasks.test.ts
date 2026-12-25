@@ -383,6 +383,23 @@ describe('taskStatus', () => {
         expect(taskStatus({ ...base, kind: 'queue', pending: true }, t)).toEqual({ text: 'sent, waiting', tone: 'normal', live: 'sent, waiting' })
         expect(taskStatus({ ...base, nextRunAt: Date.now() - MINUTE }, t).text).toBe('Due now')
     })
+
+    it('says what a prompt out for the task waits for, as the hub says of the session, in place of "waiting"', () => {
+        const now = Date.now()
+        const sent = { ...base, pending: true }
+        // The night of 2026-12-25: the prompt was behind a turn that was working, and the task said "not taken".
+        expect(taskStatus(sent, t, now, { reason: 'agent_turn', since: now - 19 * MINUTE, turnStartedAt: now - 20 * MINUTE, lastProgressAt: now - 5_000 }))
+            .toEqual({ text: 'queuedMessages.waitTurn', tone: 'normal', live: 'queuedMessages.waitTurn' })
+        expect(taskStatus(sent, t, now, { reason: 'awaiting_user', since: now - MINUTE, lastProgressAt: null }).text).toBe('queuedMessages.waitUser')
+        expect(taskStatus(sent, t, now, { reason: 'dispatching', since: now - 5_000 }).text).toBe('queuedMessages.waitDispatch')
+        // A wait that has gone wrong is the task's own to report, in its own words with its deadline.
+        expect(taskStatus(sent, t, now, { reason: 'dispatching', since: now - 5 * MINUTE })).toEqual({ text: 'sent, waiting', tone: 'normal', live: 'sent, waiting' })
+        // And a hub that does not say, or a task with a reason of its own, is answered as before.
+        expect(taskStatus(sent, t, now, undefined).text).toBe('sent, waiting')
+        expect(taskStatus(sent, t, now, null).text).toBe('sent, waiting')
+        expect(taskStatus({ ...sent, waitingReason: 'prompt_not_taken', deadlineAt: now + MINUTE }, t, now, { reason: 'agent_turn', since: now - MINUTE }).text)
+            .toBe('tasks.waitingUntil')
+    })
 })
 
 describe('run history lines', () => {

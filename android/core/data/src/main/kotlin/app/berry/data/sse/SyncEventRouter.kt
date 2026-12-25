@@ -74,6 +74,14 @@ interface SyncTargets {
      */
     fun onSessionTasksChanged(scope: SseSubscriptionKey, event: SyncEvent.SessionTasksChanged, eventId: String? = null) {}
 
+    /**
+     * `prompt-wait-changed`: what a prompt waiting in the session's queue is
+     * waiting for changed, or nothing waits any more (`event.wait == null`).
+     * The event says the whole of it — nothing is read again. Default no-op:
+     * only a store that holds the session's row and detail does something.
+     */
+    fun onPromptWaitChanged(scope: SseSubscriptionKey, event: SyncEvent.PromptWaitChanged) {}
+
     /** `bots-changed`: bot list or counts changed (`GET /api/bots`). */
     fun onBotsChanged(scope: SseSubscriptionKey, event: SyncEvent.BotsChanged) {}
 
@@ -129,6 +137,8 @@ class SyncEventRouter(private val targets: SyncTargets) {
             is SyncEvent.AgyModelsUpdated -> targets.onAgyModelsUpdated(event.machineId)
 
             is SyncEvent.SessionTasksChanged -> targets.onSessionTasksChanged(scope, event, eventId)
+
+            is SyncEvent.PromptWaitChanged -> targets.onPromptWaitChanged(scope, event)
 
             is SyncEvent.BotsChanged -> targets.onBotsChanged(scope, event)
 

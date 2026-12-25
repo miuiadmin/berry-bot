@@ -1,10 +1,13 @@
 package app.berry.companion.feature.chat
 
 import app.berry.protocol.wire.DeliveryVerdicts
+import app.berry.protocol.wire.PromptWait
+import app.berry.protocol.wire.QueuedPromptWaitReasons
 import app.berry.protocol.wire.SessionTaskErrorCodes
 import app.berry.protocol.wire.SessionTaskWaitingReasons
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -45,5 +48,29 @@ class ContractCoverageTest {
     @Test
     fun `a reason this build does not know still says something`() {
         assertNotEquals(0, waitingReasonRes("a_reason_from_a_newer_hub"))
+    }
+
+    @Test
+    fun `the prompt wait reasons are the protocol's, in its order`() {
+        assertEquals(
+            listOf("agent_turn", "awaiting_user", "agent_starting", "agent_offline", "dispatching"),
+            QueuedPromptWaitReasons.ALL,
+        )
+    }
+
+    @Test
+    fun `every reason a prompt can wait has its own sentence`() {
+        val sentences = QueuedPromptWaitReasons.ALL.associateWith { reason ->
+            promptWaitWords(PromptWait(reason = reason, since = 1_000L), now = 2_000L)?.res ?: 0
+        }
+        assertTrue("a reason has no sentence: $sentences", sentences.values.none { it == 0 })
+        assertEquals("two reasons share one sentence: $sentences", QueuedPromptWaitReasons.ALL.size, sentences.values.toSet().size)
+    }
+
+    @Test
+    fun `a reason this build does not know says nothing, so the row reads its age as before`() {
+        val unknown = PromptWait(reason = "a_reason_from_a_newer_hub", since = 1_000L)
+        assertNull(promptWaitWords(unknown, now = 2_000L))
+        assertNull(promptWaitNextChangeAt(unknown, now = 2_000L))
     }
 }

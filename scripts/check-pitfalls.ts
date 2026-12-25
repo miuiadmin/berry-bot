@@ -45,6 +45,7 @@ function protocolValues(file: string, marker: string): string[] {
 
 const TASK_ERROR_CODES = protocolValues('shared/src/sessionTasks.ts', 'SessionTaskErrorCodeSchema = z.enum([')
 const DELIVERY_VERDICTS = protocolValues('shared/src/deliveryVerify.ts', 'export const DELIVERY_VERDICTS')
+const PROMPT_WAIT_REASONS = protocolValues('shared/src/queuedWait.ts', 'QUEUED_PROMPT_WAIT_REASONS = [')
 
 /**
  * Does this `else` belong to a `when` that already names every value of the protocol enum? If it does, the `else` is
@@ -293,6 +294,17 @@ export const RULES: Rule[] = [
             if (!/^\s*else\s*->/.test(line)) return false
             // Only inside a `when` whose subject is the verdict, and only when it is missing one.
             return elseHidesACase(context.text, context.offset, 'deliveryVerdict', DELIVERY_VERDICTS)
+        },
+    },
+    {
+        id: 'no-else-on-prompt-wait-reason',
+        why: 'a `when` over the reasons a queued prompt waits ended in `else ->`, so a reason the hub started sending fell through to the sentence about a stuck session — the very sentence these reasons exist to replace (2026-12-25)',
+        dirs: ['android/app/src/main/kotlin', 'android/core'],
+        extensions: ['.kt'],
+        matches: (line, _file, context) => {
+            if (!/^\s*else\s*->/.test(line)) return false
+            // Only inside a `when` whose subject is the prompt-wait reason, and only when it is missing one.
+            return elseHidesACase(context.text, context.offset, 'promptWaitReason', PROMPT_WAIT_REASONS)
         },
     },
 ]

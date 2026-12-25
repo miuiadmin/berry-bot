@@ -1,3 +1,4 @@
+import type { QueuedPromptWait } from '@berry/protocol'
 import type { AgentState, AgentStateCompletedRequest, Metadata, Session, SyncEvent } from '@berry/protocol/types'
 import { computeWeakEtag } from './weakEtag'
 
@@ -167,8 +168,10 @@ export function toClientSession(session: Session): Session {
  * O(1) weak ETag for `GET /api/sessions/:id` derived strictly from version
  * stamps and scalar runtime fields (no `JSON.stringify` of metadata/agentState).
  * Excludes the 20s heartbeat `activeAt` so keep-alives preserve 304 cache hits.
+ * The wait of a queued prompt is part of the body when there is one, so it is part of the validator: a `304` is a
+ * promise about the bytes, and a queue that came to wait for something else is different bytes.
  */
-export function computeSessionDetailWeakEtag(session: Session): string {
+export function computeSessionDetailWeakEtag(session: Session, promptWait?: QueuedPromptWait | null): string {
     const bgTasksSig = session.backgroundTasks?.length
         ? `${session.backgroundTasks.length}:${session.backgroundTasks.map((t) => `${t.id}:${t.type}`).join(',')}`
         : ''
@@ -206,6 +209,9 @@ export function computeSessionDetailWeakEtag(session: Session): string {
         session.permissionMode ?? '',
         session.collaborationMode ?? '',
         session.copilotAgentMode ?? '',
+        promptWait
+            ? `wait:${promptWait.reason}:${promptWait.since}:${promptWait.turnStartedAt ?? ''}:${promptWait.lastProgressAt ?? ''}:${promptWait.attempts ?? ''}`
+            : ''
     ].join('|')
     return computeWeakEtag(rawKey)
 }

@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import zlib from 'node:zlib'
 import { API_VERSION, API_VERSION_HEADER } from '@berry/protocol'
+import { BUILD } from '@berry/protocol/buildInfo'
+import { publishedWebBuild } from './publishEmbeddedWeb'
 import { createConfiguration } from '../configuration'
 import { Store } from '../store'
 import type { EmbeddedWebAsset } from './embeddedAssets'
@@ -327,6 +329,19 @@ describe('/health names what this hub can do', () => {
         } finally {
             relay.stopTimers()
         }
+    })
+
+    it('says which commit it was built from and who built it, and of a published page exactly when there is one', async () => {
+        const body = await (await build(null).request('/health')).json() as {
+            build: { commit: string | null; source: string; builtAt: string | null }
+            webBuild?: unknown
+        }
+        // Run from source, as here, none of the three is known — and that is said, rather than a release's name.
+        expect(body.build).toEqual({ commit: null, source: 'unknown', builtAt: null })
+        expect(BUILD.source).toBe('unknown')
+        // The publish module's own tests may have published in this process; either way the answer is the same one.
+        expect('webBuild' in body).toBe(publishedWebBuild() !== null)
+        if (publishedWebBuild()) expect(body.webBuild).toEqual(publishedWebBuild())
     })
 })
 

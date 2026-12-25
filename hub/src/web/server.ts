@@ -1,6 +1,8 @@
 import { createUnifiedUsage } from './unifiedUsage'
 import { enrolled, rolloutPercent } from './apiRollout'
 import { readHubEnv } from '../config/environment'
+import { BUILD } from '@berry/protocol/buildInfo'
+import { publishEmbeddedWeb, publishedWebBuild } from './publishEmbeddedWeb'
 import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import { compress } from 'hono/compress'
 import { cors } from 'hono/cors'
@@ -618,6 +620,12 @@ export function createWebApp(options: {
             // (the web assets are embedded), so this is also the page's version. Null when nothing set BERRY_BUILD_TAG —
             // the answer to "which build is live" then still needs the file's hash (2026-12-11 audit, D8).
             version: readHubEnv('BERRY_BUILD_TAG') ?? null,
+            // Which commit this file was built from, and whether CI or a workstation built it (0.2.78). `version` is
+            // the installer's label; this is in the executable. A production hub answering `local` is a release that
+            // was never made (2026-12-25: one ran a workstation build under the release's tag).
+            build: BUILD,
+            // The page this Core embeds, written out for nginx (`BERRY_WEB_PUBLISH_DIR`); absent when that is off.
+            ...(publishedWebBuild() ? { webBuild: publishedWebBuild() } : {}),
             capabilities: {
                 workGraph: true,
                 titleSuggestion: readTitleProviderConfig() !== null,
@@ -929,6 +937,17 @@ export async function startWebServer(options: {
 }): Promise<BunServer<WebSocketData>> {
     const isCompiled = isBunCompiled()
     const embeddedAssetMap = isCompiled ? await loadEmbeddedAssetMap() : null
+    // The page this Core embeds is published for nginx before the port opens (web `publishEmbeddedWeb`): nginx's
+    // `/assets/` root follows `current`, so the page that loads is the one this build answers `/api` for.
+    const webPublishDir = embeddedAssetMap ? readHubEnv('BERRY_WEB_PUBLISH_DIR')?.trim() : undefined
+    if (embeddedAssetMap && webPublishDir) {
+        await publishEmbeddedWeb({
+            assets: [...embeddedAssetMap.values()],
+            dir: webPublishDir,
+            buildTag: readHubEnv('BERRY_BUILD_TAG') ?? null,
+            keep: Number(readHubEnv('BERRY_WEB_PUBLISH_KEEP')) || undefined
+        })
+    }
     // A relay socket's frames are not events to be done again: a lock error in one is let go of there (store/writeGate.ts).
     const writeGate = options.store.writeGate
     // Where a call to the entry came from, as this server sees the connection — which behind the hub's

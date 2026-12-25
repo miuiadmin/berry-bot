@@ -181,6 +181,24 @@ describe('toClientSession / toClientSessionMetadata / toClientAgentState (R3-05)
         expect(computeSessionDetailWeakEtag({ ...base, model: 'claude-opus-4-6' })).not.toBe(tagBase)
     })
 
+    it('computeSessionDetailWeakEtag moves with what a waiting prompt waits for, and only when there is one', () => {
+        const base = makeSession({ thinking: true })
+        const tagBase = computeSessionDetailWeakEtag(base)
+        // Nothing waits, in either way of saying it.
+        expect(computeSessionDetailWeakEtag(base, undefined)).toBe(tagBase)
+        expect(computeSessionDetailWeakEtag(base, null)).toBe(tagBase)
+
+        const waiting = computeSessionDetailWeakEtag(base, { reason: 'agent_turn', since: 1_000, lastProgressAt: 2_000 })
+        expect(waiting).not.toBe(tagBase)
+        // Every fact the body would carry moves the validator with it.
+        expect(computeSessionDetailWeakEtag(base, { reason: 'awaiting_user', since: 1_000, lastProgressAt: 2_000 })).not.toBe(waiting)
+        expect(computeSessionDetailWeakEtag(base, { reason: 'agent_turn', since: 1_001, lastProgressAt: 2_000 })).not.toBe(waiting)
+        expect(computeSessionDetailWeakEtag(base, { reason: 'agent_turn', since: 1_000, lastProgressAt: 2_001 })).not.toBe(waiting)
+        expect(computeSessionDetailWeakEtag(base, { reason: 'agent_turn', since: 1_000, turnStartedAt: 500, lastProgressAt: 2_000 })).not.toBe(waiting)
+        expect(computeSessionDetailWeakEtag(base, { reason: 'dispatching', since: 1_000 })).not.toBe(waiting)
+        expect(computeSessionDetailWeakEtag(base, { reason: 'dispatching', since: 1_000, attempts: 1 })).not.toBe(waiting)
+    })
+
     it('toSummaryOnlySessionUpdatedEvent slims both full Session and versioned SessionPatch payloads', () => {
         const fullSessionEvent: Extract<SyncEvent, { type: 'session-updated' }> = {
             type: 'session-updated',

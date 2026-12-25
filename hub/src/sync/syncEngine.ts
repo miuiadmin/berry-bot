@@ -29,7 +29,7 @@ import { RPC_METHODS, type SessionStopPreparationLease } from '@berry/protocol/r
 import type { ListLocalSessionsRpcResponse, LocalSessionFlavor } from '@berry/protocol/localTranscript'
 import type { CopilotReasoningEffortResponse, ImplementCodexPlanResult, KimiReasoningEffortResponse } from '@berry/protocol/apiTypes'
 import type { AgentFlavor, BackgroundTask, CodexCollaborationMode, CopilotAgentMode, DecryptedMessage, ExternalRef, PermissionMode, Session, SyncEvent } from '@berry/protocol/types'
-import type { AttachedJob, StreamBaselineEvent } from '@berry/protocol'
+import type { AttachedJob, QueuedPromptWait, StreamBaselineEvent } from '@berry/protocol'
 import {
     getLiveReasoningStreamId,
     getReasoningStreamId,
@@ -110,6 +110,7 @@ import type {
 } from './sessionTaskTypes'
 import { SessionWakeGate, type SessionWakeResult, type WakeableSession } from './sessionWakeGate'
 import { TurnNotices } from './turnNotices'
+import { PromptWaitTracker } from './promptWait'
 import { getSessionName } from '../notifications/sessionInfo'
 import { SessionReceiptService } from './sessionReceiptService'
 import { BotService } from '../bots/botService'
@@ -826,6 +827,8 @@ export class SyncEngine {
     private readonly machineCache: MachineCache
     /** What the hub says itself about a turn: that it ended with no text reply, or that it is open and quiet. */
     private readonly turnNotices: TurnNotices
+    /** What each session's waiting prompt is waiting for, told to the clients when it changes. */
+    private readonly promptWaitTracker: PromptWaitTracker
     private agentModelConfigCoordinator: AgentModelConfigCoordinator | null = null
     private get agentModelConfig(): AgentModelConfigCoordinator {
         this.agentModelConfigCoordinator ??= new AgentModelConfigCoordinator({
@@ -1289,6 +1292,18 @@ export class SyncEngine {
             turnSilences: (now) => this.sessionCache.agentTurnSilences(now),
             publish: (event) => this.eventPublisher.emit(event)
         })
+        this.promptWaitTracker = new PromptWaitTracker({
+            sessionsWithQueuedPrompts: () => this.store.messages.listSessionsWithDeliverableQueuedMessages(),
+            queuedPromptsOf: (sessionId) => {
+                const queued = this.store.messages.getImmediateQueuedLocalMessages(sessionId)
+                return { count: queued.length, oldestCreatedAt: queued.length ? Math.min(...queued.map((row) => row.createdAt)) : null }
+            },
+            sessionFactsOf: (sessionId) => {
+                const session = this.sessionCache.getSession(sessionId) ?? this.sessionCache.refreshSession(sessionId)
+                return session ? this.sessionCache.promptWaitFacts(session, this.queuedRedeliveryAttempts(sessionId)) : null
+            },
+            publish: (event) => this.eventPublisher.emit(event)
+        })
         this.eventPublisher.subscribe((event) => {
             if (event.type === 'message-received') {
                 if (isUserInputMessage(event.message.content)) {
@@ -1299,8 +1314,20 @@ export class SyncEngine {
                     && hasConversationMessageContent(event.message.content)) {
                     this.sessionCache.refreshConversationContent(event.sessionId)
                 }
+                // A prompt joining a queue, or a turn ending under one: what the queue waits for may have changed.
+                if (isUserInputMessage(event.message.content) || extractMessageEventType(event) === 'ready') {
+                    this.promptWaitTracker.refresh(event.sessionId)
+                }
             } else if (event.type === 'message-cancelled' || event.type === 'messages-invalidated') {
                 this.sessionCache.refreshConversationContent(event.sessionId)
+                this.promptWaitTracker.refresh(event.sessionId)
+            } else if (event.type === 'messages-consumed' || event.type === 'messages-requeued' || event.type === 'delivery-verified') {
+                this.promptWaitTracker.refresh(event.sessionId)
+            } else if (event.type === 'session-updated'
+                && event.data && typeof event.data === 'object'
+                && ('thinking' in event.data || 'active' in event.data)) {
+                // The process attached or left, or a turn began or ended.
+                this.promptWaitTracker.refresh(event.sessionId)
             }
         })
         this.machineCache = new MachineCache(store, this.eventPublisher)
@@ -1377,6 +1404,9 @@ export class SyncEngine {
             // A turn the agent holds open and has stopped adding to: said on the tick, for processes whose launcher
             // does not say it themselves. Last, so it sees the state the tick left behind.
             this.turnNotices.sweep()
+            // What each waiting prompt is waiting for, told when it changes; the events refresh it at the turns, the
+            // tick covers whatever changed without one (a process going quiet, a redelivery attempt).
+            this.promptWaitTracker.sweep()
         }), INACTIVITY_SWEEP_MS)
         // Hub start: undelivered opt-in wakes survive process restart as eligible
         // SQLite rows — requeue after caches are warm.
@@ -1386,6 +1416,8 @@ export class SyncEngine {
         this.sessionReceipts.sweep()
         // And bots whose creation that process did not live to finish.
         this.botService.sweep()
+        // Hub start: what each waiting prompt is waiting for, so the first list a client reads already says it.
+        this.promptWaitTracker.sweep()
         // Hub start: sessions a previous process was restarting when it went — see `resumeInterruptedRestarts` (it
         // never throws: a stale mark must not keep the hub from starting).
         void this.resumeInterruptedRestarts()
@@ -3941,6 +3973,19 @@ export class SyncEngine {
     /** Active tasks and their earliest next run, per session (for `activeTaskCount` / `nextTaskRunAt`). */
     getSessionTaskSummaries(sessionIds: string[]): Map<string, SessionTaskSummary> {
         return this.store.sessionTasks.summarizeActiveBySessionIds(sessionIds)
+    }
+
+    /**
+     * What the session's waiting prompt is waiting for, as of the last sweep — for the session list, which must not
+     * query per row (`promptWait.ts`). Undefined when nothing waits, or nothing was swept yet.
+     */
+    getPromptWait(sessionId: string): QueuedPromptWait | undefined {
+        return this.promptWaitTracker.currentOf(sessionId)
+    }
+
+    /** The same, read from the store and the cache now (one query): for the one session a client opened. */
+    readPromptWait(sessionId: string): QueuedPromptWait | null {
+        return this.promptWaitTracker.read(sessionId)
     }
 
     createSessionTask(sessionId: string, request: CreateSessionTaskRequest): CreateSessionTaskResult {
@@ -12360,6 +12405,16 @@ export class SyncEngine {
             this.redeliverQueuedBounded(sessionId, localId, now, handOver.deliverQueuedMessageNow.bind(handOver))
         }
         return { verdicts, unsupported: false }
+    }
+
+    /** The most times the hub has handed one of the session's prompts over again because the agent did not take it. */
+    private queuedRedeliveryAttempts(sessionId: string): number {
+        let most = 0
+        const prefix = `${sessionId}:`
+        for (const [key, record] of this.queuedRedeliveries ?? []) {
+            if (key.startsWith(prefix)) most = Math.max(most, record.attempts)
+        }
+        return most
     }
 
     /**

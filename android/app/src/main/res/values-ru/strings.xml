@@ -1314,6 +1314,14 @@
     <string name="queued_awaiting_pickup">Сервер получил сообщение. Агент ещё не подтвердил получение.</string>
     <string name="queued_delivery_uncertain">Проверяем, выполнено ли это сообщение. Система обработает это сама.</string>
     <string name="queued_pickup_guidance">Не отправляйте повторно. При зависании перезапустите сессию из меню. Если мешают фоновые задачи, проверьте условия принудительного перезапуска.</string>
+    <string name="queued_wait_turn">Отправлено. Ждёт окончания текущего хода агента.</string>
+    <string name="queued_wait_turn_silent">Отправлено. Ждёт окончания текущего хода агента. Агент ничего не выводил уже %1$d мин; если так и пойдёт, остановите этот ход.</string>
+    <string name="queued_wait_user">Отправлено. Ждёт вашего ответа или подтверждения запроса выше.</string>
+    <string name="queued_wait_starting">Отправлено. Ждёт запуска агента.</string>
+    <string name="queued_wait_offline">Отправлено. Ждёт возвращения агента на этой машине.</string>
+    <string name="queued_wait_dispatch">Отправлено. Передаётся агенту.</string>
+    <string name="queued_wait_dispatch_retry">Отправлено. Агент ещё не принял сообщение, сервер пробует снова (попытка %1$d). Не отправляйте повторно.</string>
+    <string name="queued_wait_stuck">Отправлено, но прошло %1$d мин, и сообщение не дошло до агента. Не отправляйте повторно. Если сессия зависла, перезапустите её из меню.</string>
     <string name="queued_pickup_confirmed">Агент подтвердил получение. Это не означает завершение задачи.</string>
     <string name="chat_notice_send_cancelled_unconfirmed">Удалено из очереди, но агент недоступен. Если сообщение уже дошло до него, оно может быть выполнено.</string>
     <string name="chat_notice_send_cancel_unconfirmed">Не удалось подтвердить отмену — проверите разговор</string>

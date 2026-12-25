@@ -89,6 +89,7 @@ function build() {
         getFutureScheduledMessageCounts: (ids: string[]) => new Map(ids.map((id) => [id, 0])),
         getNextScheduledAtBySessionIds: () => new Map<string, number>(),
         getSessionTaskSummaries: () => new Map(),
+        getPromptWait: () => undefined,
         allocateAttachedJobVersion: () => 7,
         getPrimaryAttachedJobsBySessionIds: readPrimaryJobs,
         getOnlineMachinesByNamespace: () => [],

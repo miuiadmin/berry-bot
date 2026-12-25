@@ -372,6 +372,56 @@ describe('TurnNotices.sweep', () => {
         notices.sweep()
         expect(storedNotices(store, session.id)).toEqual([])
     })
+
+    it('speaks of a turn that had gone quiet before the hub restarted, for as long as it has really been quiet', () => {
+        const { store, session, advance } = setupAndTrack()
+        // A command ran for thirty minutes without a message, then the hub restarted — and every deployment restarts it.
+        const startedAt = Date.now() - 30 * MINUTE
+        store.turns.open(session.id, 'default', startedAt, 'agent')
+        store.messages.addMessage(session.id, { role: 'agent', content: { type: 'text', text: 'running tests' } }, undefined, null, startedAt + MINUTE)
+        const restarted = new SessionCache(store, createCapturingPublisher([]))
+        restarted.closeTurnsLeftOpen()
+        restarted.reloadAll()
+        const published: SyncEvent[] = []
+        const notices = new TurnNotices({
+            store,
+            getSession: (id) => restarted.getSession(id),
+            turnSilences: (at) => restarted.agentTurnSilences(at),
+            publish: (event) => { published.push(event) },
+            now: () => Date.now()
+        })
+        const heartbeat = () => { restarted.handleSessionAlive({ sid: session.id, time: Date.now(), thinking: true }) }
+
+        // 0.2.76 said nothing here: this process had seen no progress of a turn that began before it did.
+        heartbeat()
+        notices.sweep()
+        expect(storedNotices(store, session.id)).toEqual([turnStallNotice(DSH, 29 * MINUTE)])
+
+        // The silence is counted from what the agent last produced, not from the restart.
+        advance(4 * MINUTE)
+        heartbeat()
+        notices.sweep()
+        expect(storedNotices(store, session.id)).toHaveLength(1)
+        advance(MINUTE)
+        heartbeat()
+        notices.sweep()
+        const lines = storedNotices(store, session.id)
+        expect(lines).toHaveLength(2)
+        expect(lines[1]).toContain('for 34 minutes')
+
+        // Something the agent produces starts the clock over, by the process that restarted as by the one before it:
+        // the next silence of this turn is a repeat's worth, so nothing is said at four minutes, and something at five.
+        restarted.recordAgentProgress(session.id, Date.now())
+        advance(4 * MINUTE)
+        heartbeat()
+        notices.sweep()
+        expect(storedNotices(store, session.id)).toHaveLength(2)
+        advance(MINUTE)
+        heartbeat()
+        notices.sweep()
+        expect(storedNotices(store, session.id)).toHaveLength(3)
+        expect(storedNotices(store, session.id)[2]).toContain('for 5 minutes')
+    })
 })
 
 describe('turnEndNotice', () => {

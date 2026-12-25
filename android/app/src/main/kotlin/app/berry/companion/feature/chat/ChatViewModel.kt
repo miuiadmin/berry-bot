@@ -207,6 +207,7 @@ import app.berry.protocol.wire.CopilotModelSummary
 import app.berry.protocol.wire.KimiModelSummary
 import app.berry.protocol.wire.LastModelError
 import app.berry.protocol.wire.ModelErrorBridgeFailure
+import app.berry.protocol.wire.PromptWait
 import app.berry.protocol.wire.Session
 import app.berry.data.store.agentProfileHints
 import app.berry.data.store.matchingCapabilities
@@ -693,6 +694,13 @@ data class ChatUiState(
      * mid-resume says "restoring" instead of "stopped" — the same fact web reads with `isResumeInFlight`.
      */
     val inactiveResuming: Boolean = false,
+    /**
+     * What a prompt waiting in this session's queue is waiting for, as the hub
+     * says (`prompt-wait-changed` keeps it current); null when nothing waits or
+     * on a hub that does not say. The rows under waiting messages repeat it
+     * (`UserSendLine.promptWaitWords`) instead of guessing from their age.
+     */
+    val promptWait: PromptWait? = null,
     /**
      * The conversation could be picked up again were its process ended now
      * (web `canEndProcess`): only then may a stop end it — the session is
@@ -11051,6 +11059,7 @@ class ChatViewModel internal constructor(
             inactiveArchived = inputs.detail?.metadata?.lifecycleState == "archived",
             inactiveResuming = inputs.detail?.metadata?.resumingSince != null
                 || inputs.detail?.metadata?.lifecycleState == "resuming",
+            promptWait = inputs.detail?.promptWait,
             canEndProcess = buildCanEndProcess(inputs, normalization.visibleMessageCount),
             historyGate = buildHistoryGate(inputs, visibleBlocks),
             canDeleteMessages = buildCanDeleteMessages(inputs),

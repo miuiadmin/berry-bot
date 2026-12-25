@@ -81,13 +81,16 @@ export function createBootstrapRoutes(getSyncEngine: () => SyncEngine | null): H
             const scheduledAt = nextScheduledAt.get(session.id) ?? null
             const activeTaskCount = taskSummaries.get(session.id)?.activeTaskCount ?? 0
             const nextTaskRunAt = taskSummaries.get(session.id)?.nextTaskRunAt ?? null
+            // What a prompt waiting in the session's queue is waiting for, as of the last sweep — the same as the list it seeds.
+            const promptWait = engine.getPromptWait(session.id)
             return {
                 ...toSlimSessionSummary(session, extras),
                 ...(scheduledCount > 0 ? { futureScheduledMessageCount: scheduledCount } : {}),
                 ...(scheduledAt !== null ? { nextScheduledAt: scheduledAt } : {}),
                 ...(activeTaskCount > 0 ? { activeTaskCount } : {}),
                 ...(nextTaskRunAt !== null ? { nextTaskRunAt } : {}),
-                ...(jobStates ? jobStateFields(attachedJob, now) : {})
+                ...(jobStates ? jobStateFields(attachedJob, now) : {}),
+                ...(promptWait ? { promptWait } : {})
             }
         })
 

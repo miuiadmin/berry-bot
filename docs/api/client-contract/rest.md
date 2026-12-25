@@ -44,12 +44,12 @@ Source: `hub/src/web/routes/sessions.ts`; shapes `SessionSchema` (`shared/src/sc
 
 | Method & path | Request | Response |
 |---|---|---|
-| `GET /api/sessions` | Query: `limit?` (1–500), `order?=updatedAt`, `jobStates?=true` (opt-in: each row also carries `attachedJobState` / `attachedJobLiveUntil`, see [List job verdict](#list-job-verdict)) | `{sessions: (SessionSummary & {futureScheduledMessageCount, nextScheduledAt, activeTaskCount, nextTaskRunAt})[], serverTime: number}` — Hub epoch milliseconds at response time; use this clock to age job heartbeats. — The two task fields are described under [Session tasks](#session-tasks). — Conditional `GET` (`ETag` / `304`, and the clock a `304` carries in `X-Berry-Server-Time`) is described under [Conditional requests](#conditional-requests-etag-304-and-the-hub-clock). |
+| `GET /api/sessions` | Query: `limit?` (1–500), `order?=updatedAt`, `jobStates?=true` (opt-in: each row also carries `attachedJobState` / `attachedJobLiveUntil`, see [List job verdict](#list-job-verdict)) | `{sessions: (SessionSummary & {futureScheduledMessageCount, nextScheduledAt, activeTaskCount, nextTaskRunAt})[], serverTime: number}` — Hub epoch milliseconds at response time; use this clock to age job heartbeats. — The two task fields are described under [Session tasks](#session-tasks); `promptWait?`, under [Prompt wait](#prompt-wait). — Conditional `GET` (`ETag` / `304`, and the clock a `304` carries in `X-Berry-Server-Time`) is described under [Conditional requests](#conditional-requests-etag-304-and-the-hub-clock). |
 | `GET /api/sessions/content-search` | Query: `query`, `limit?` (1–100, default 50), repeated `sessionId?` to scope | `SessionContentSearchResponse` `{results: [{session: SessionSummary, match}], hasPotentiallyIncompleteResults}` — message-text search across sessions; each `session` carries the same `futureScheduledMessageCount` / `nextScheduledAt` / `activeTaskCount` / `nextTaskRunAt` as the list rows. **No job verdict here** (see [List job verdict](#list-job-verdict)): the `?jobStates=true` switch this route once accepted had no reader and was removed (2026-12-12); a client derives the word from the row's `attachedJob` with `attachedJobPrimaryState` |
 | `POST /api/sessions/content-search` | `{query, limit?, sessionIds?: string[]}` | Same as `GET`; use for long `sessionIds` scopes (`413` above the body limit) |
 | `GET /api/sessions/:id/content-search` | Query: `query`, `limit?` (1–1000) | `SessionContentMatchesResponse` `{matches, total, hasPotentiallyIncompleteResults}` — matches inside one session; empty `query` returns no matches |
 | `PUT /api/sessions/:id/read-state` | `{type: "read", readRevision, expectedVersion}` or `{type: "unread", expectedVersion}` | `{status, contentRevision, readState}`; see [Read state](./read-state.md) |
-| `GET /api/sessions/:id` | — | `{session: Session}` (full record incl. `metadata`, `agentState`, `todos`, versions) |
+| `GET /api/sessions/:id` | — | `{session: Session}` (full record incl. `metadata`, `agentState`, `todos`, versions, and `promptWait?` — [Prompt wait](#prompt-wait); the `ETag` covers it) |
 | `GET /api/sessions/scratchlist-status` | — | `{sessionIds: string[]}` — session IDs in the caller's namespace with at least one scratchlist entry |
 
 Default list order is `globalPinned` → `pinned` →
@@ -171,6 +171,32 @@ still move the `ETag`, or a revalidating client is handed the old answer forever
 Deleting the gate also deletes `jobStateFields`' `{}` branch: the acceptance step
 above then reports the un-opted-in answer as the same one, and its own
 "no key without the switch" assertion retires with it.
+
+### Prompt wait
+
+What a prompt waiting in a session's queue is waiting for is the hub's to say
+(`hub/src/sync/promptWait.ts`, 0.2.78). Until then a client guessed from the prompt's age, and a
+minute after it was sent every waiting prompt read "the agent has not confirmed receipt — if
+stuck, restart the session"; on 2026-12-25 one read that for nineteen minutes behind a turn that
+was working the whole time.
+
+- `GET /api/sessions` (every `view`), `GET /api/sessions/:id` and `GET /api/bootstrap` carry
+  `promptWait?: QueuedPromptWait` on a session that has a prompt in its queue, and no key on one
+  that has none. `shared/src/queuedWait.ts` is the schema: `reason` is `agent_turn` (the agent's
+  own turn is open; `turnStartedAt?` and `lastProgressAt` say how long it has run and when it last
+  produced something), `awaiting_user` (a question or an approval is pending), `agent_starting`
+  (the session is being resumed), `agent_offline` (no process is attached) or `dispatching` (a
+  process is there and idle; `attempts?` counts the hub's re-deliveries); `since` is when the
+  oldest prompt of the queue arrived. Every timestamp is on the hub's clock.
+- A change to it arrives as [`prompt-wait-changed`](./sse.md), which says the whole of it.
+- Nothing is inferred from age: the wait is described by what will end it. A client repeats the
+  reason under the waiting prompt; a reason it does not know means nothing, and is never read as
+  "stuck". The one age a client may read is its own: a hand-over to an idle process that has
+  taken a minute is said to be stuck, and a turn that has produced nothing for three minutes is
+  said to be quiet.
+- It is never inside a `Session` record or a `SessionPatch` on the stream — only on these
+  answers and on its own event — so clients that whitelist patch keys need no change.
+- `GET /api/sessions/:id`'s `ETag` moves with it: a `304` is a promise about the bytes.
 
 ### Conditional requests: `ETag`, `304`, and the hub clock
 

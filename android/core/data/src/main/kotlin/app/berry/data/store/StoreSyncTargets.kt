@@ -176,6 +176,11 @@ class StoreSyncTargets(
         tasks?.onTasksChanged(event.sessionId, eventId)
     }
 
+    /** The event says the whole of the wait, on both pipes: the store writes it to the row and the detail once per change. */
+    override fun onPromptWaitChanged(scope: SseSubscriptionKey, event: SyncEvent.PromptWaitChanged) {
+        sessions.applyPromptWait(event.sessionId, event.wait)
+    }
+
     override fun onMessageEvent(scope: SseSubscriptionKey, event: SyncEvent) =
         onMessageEvent(scope, event, eventId = null)
 

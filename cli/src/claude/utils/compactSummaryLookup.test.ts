@@ -98,16 +98,21 @@ describe('findLatestCompactSummary', () => {
             const sleeps: number[] = [];
             // The lookup is under way and has found nothing yet (it is on its first wait): only now does the entry
             // appear. Without waiting for that, a slow first attempt could read the file after it was written, and
-            // nothing would be waited for.
+            // nothing would be waited for. The waits then stay open until the entry is on disk: they are fake, and
+            // resolved at once the four attempts left could all run before the write landed whenever the rest of the
+            // suite kept the thread pool busy (2026-12-25: failed once in a full run, never in 25 runs alone).
             let firstWait: () => void = () => undefined;
             const waiting = new Promise<void>((resolve) => { firstWait = resolve; });
+            let onDisk: () => void = () => undefined;
+            const written = new Promise<void>((resolve) => { onDisk = resolve; });
             const pending = findLatestCompactSummary(filePath, {
                 attempts: 5,
                 intervalMs: 7,
-                sleep: async (ms) => { sleeps.push(ms); firstWait(); }
+                sleep: async (ms) => { sleeps.push(ms); firstWait(); await written; }
             });
             await waiting;
             await writeFile(filePath, entry('late summary') + '\n');
+            onDisk();
             await expect(pending).resolves.toBe('late summary');
             expect(sleeps.length).toBeGreaterThan(0);
         } finally {

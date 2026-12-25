@@ -194,5 +194,22 @@ with tempfile.TemporaryDirectory() as tmp:
     payload = run_check(rich, 2)
     assert payload['status'] == 'unavailable' and payload['error']
     rdb.close()
+
+    # A `lost` row is the Core's own verdict and will not be resent: it is not due (2026-12-25 — counted, it kept
+    # the hub busy forever). What a device still owes an answer for is the row waiting and the one in flight.
+    lost_db = Path(tmp)/'lost.db'
+    ldb = sqlite3.connect(lost_db)
+    ldb.executescript('''CREATE TABLE session_turns(ended_at); CREATE TABLE sessions(agent_state);
+      CREATE TABLE session_jobs(status, heartbeat_at);
+      CREATE TABLE messages(local_id, invoked_at, scheduled_at, created_at,
+        delivery_state TEXT NOT NULL DEFAULT 'queued');''')
+    for state, due in [('lost', 0), ('lost', 0), ('queued', 1), ('dispatching', 2), ('lost', 2)]:
+        ldb.execute('INSERT INTO messages VALUES(?,NULL,NULL,?,?)', (state + '-row', now, state))
+        ldb.commit()
+        payload = run_check(lost_db, 1 if due else 0)
+        assert payload['counts']['due_messages'] == due, (state, payload['counts'])
+    assert {'kind': 'due_messages', 'owner': 'device', 'next': 'verify_consumption_ack'} in payload['review']
+    ldb.close()
     print('PASS: absent DB, old schema, scheduled rows, six busy conditions, malformed state, fences, '
-          'rewind phases, normal inactive lifecycle, lifecycle anomalies, malformed metadata, no writes')
+          'rewind phases, normal inactive lifecycle, lifecycle anomalies, malformed metadata, no writes, '
+          'lost rows are not due')

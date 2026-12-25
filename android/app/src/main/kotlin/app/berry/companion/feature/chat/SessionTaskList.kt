@@ -1,6 +1,7 @@
 package app.berry.companion.feature.chat
 
 import app.berry.companion.feature.chat.composer.ScheduleSend
+import app.berry.protocol.wire.PromptWait
 import app.berry.protocol.wire.SessionTaskWaitingReasons
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
@@ -233,6 +234,20 @@ internal fun taskCadenceLabel(task: SessionTask): String {
 }
 
 /**
+ * What the prompt out for the task waits for, as the hub says of the session (web `taskStatus`): the same sentence
+ * the row under the message says (`promptWaitWords`). A wait that has gone wrong is the task's own to report, in its
+ * own words with its deadline (`waitingReason`, `lastError`), so the stuck sentence says nothing here; and nothing
+ * is said on a hub that does not say.
+ */
+@Composable
+private fun taskPromptWaitText(promptWait: PromptWait?, now: Long): String? {
+    val wait = promptWait ?: return null
+    val words = promptWaitWords(wait, now) ?: return null
+    if (words.res == R.string.queued_wait_stuck) return null
+    return stringResource(words.res, *words.args.toTypedArray())
+}
+
+/**
  * One task (web `SessionTaskRow`): the card the waiting rows use, with what
  * kind of task it is, how many of its prompts went out and how often it runs;
  * the prompt — the one it just sent while that waits, else the next one — and
@@ -253,6 +268,8 @@ private fun SessionTaskRow(
 ) {
     val tokens = MaterialTheme.berryTokens
     var confirming by remember(task.id) { mutableStateOf(false) }
+    // What a prompt out for the task waits for, as the hub says of the session (the rows under messages say the same).
+    val promptWait = LocalPromptWait.current
     val question = stringResource(R.string.tasks_confirm_delete)
     val shape = RoundedCornerShape(8.dp)
     // The web's `li`: the card, holding the row and — while the task is edited — the editor under it (`flex flex-col gap-1`).
@@ -302,7 +319,7 @@ private fun SessionTaskRow(
                             task.deadlineAt?.let { deadline ->
                                 stringResource(R.string.tasks_waiting_until, words, ScheduleSend.formatScheduledTime(deadline))
                             } ?: words
-                        } ?: stringResource(R.string.tasks_sent_waiting)
+                        } ?: taskPromptWaitText(promptWait, now) ?: stringResource(R.string.tasks_sent_waiting)
                         TaskStatusKind.STARTING -> stringResource(R.string.tasks_starting)
                         TaskStatusKind.DUE_NOW -> stringResource(R.string.tasks_due_now)
                         TaskStatusKind.NEXT_RUN -> stringResource(R.string.tasks_next_run, formatFutureRelativeTime(task.nextRunAt ?: now, now))

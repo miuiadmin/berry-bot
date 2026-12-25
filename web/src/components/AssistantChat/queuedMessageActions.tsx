@@ -16,6 +16,7 @@ import { useToast } from '@/lib/toast-context'
 import { isRowParked } from '@/lib/parked-messages'
 import type { PendingSchedule } from '@/components/AssistantChat/ScheduleTimePicker'
 import { isSessionTaskMessageLocalId } from '@berry/protocol'
+import type { QueuedPromptWait } from '@berry/protocol'
 import { requestFailureMessage } from '@/lib/requestFailure'
 import {
     beginQueuedOperation,
@@ -135,6 +136,11 @@ export type QueuedMessageActions = {
      * (see useWaitingPlacement).
      */
     sessionOffline: boolean
+    /**
+     * What a prompt waiting in this session's queue is waiting for, as the hub sees it: the agent's own turn, the
+     * person's answer, a process that is not there (`lib/promptWait`). Undefined on a hub that does not say.
+     */
+    promptWait?: QueuedPromptWait | null
 }
 
 const QueuedMessageActionsContext = createContext<QueuedMessageActions | null>(null)
@@ -158,6 +164,8 @@ function useQueuedMessageActions(input: {
     sharedNative?: boolean
     /** The session is not online. A parked row is sent by resuming it (the hub replays its queue to the session once it is back). */
     sessionOffline?: boolean
+    /** What the session's waiting prompts are waiting for; the rows repeat it instead of guessing from their age. */
+    promptWait?: QueuedPromptWait | null
     sessionVersion?: string | null
     resumeSession?: (sessionId: string) => Promise<string>
     onCancelSending?: (localId: string) => 'dropped' | 'dropped-again' | 'aborted' | 'aborted-again' | false
@@ -844,7 +852,8 @@ function useQueuedMessageActions(input: {
     // The functions themselves are the same objects from mount to unmount; they change only when
     // a queued operation starts or ends, which is what the flags depend on.
     const sessionOffline = input.sessionOffline === true
-    return useMemo<QueuedMessageActions>(() => ({ row, deliverRows, sessionOffline }), [row, deliverRows, sessionOffline])
+    const promptWait = input.promptWait
+    return useMemo<QueuedMessageActions>(() => ({ row, deliverRows, sessionOffline, promptWait }), [row, deliverRows, sessionOffline, promptWait])
 }
 
 export function QueuedMessageActionsProvider(props: {
@@ -859,6 +868,7 @@ export function QueuedMessageActionsProvider(props: {
     deliveryActive?: boolean
     sharedNative?: boolean
     sessionOffline?: boolean
+    promptWait?: QueuedPromptWait | null
     sessionVersion?: string | null
     resumeSession?: (sessionId: string) => Promise<string>
     onCancelSending?: (localId: string) => 'dropped' | 'dropped-again' | 'aborted' | 'aborted-again' | false

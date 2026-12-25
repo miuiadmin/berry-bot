@@ -119,6 +119,33 @@ describe('SessionCache turn recording', () => {
         }
     })
 
+    it('says when a turn a restart interrupted began, and when the agent last produced something in it', () => {
+        const { store, session } = setup()
+        try {
+            const startedAt = Date.now() - 30 * 60_000
+            store.turns.open(session.id, 'default', startedAt, 'agent')
+            store.messages.addMessage(session.id, { role: 'agent', content: { type: 'text', text: 'running tests' } }, undefined, null, startedAt + 60_000)
+
+            const restarted = restart(store)
+            restarted.handleSessionAlive({ sid: session.id, time: Date.now(), thinking: true })
+            // The cache's copy of the start did not survive; the turn's own row did.
+            expect(restarted.getSession(session.id)?.activeTurnStartedAt).toBeNull()
+            expect(restarted.promptWaitFacts(restarted.getSession(session.id)!, 0)).toMatchObject({
+                active: true, agentTurnOpen: true, turnStartedAt: startedAt, lastProgressAt: startedAt + 60_000
+            })
+            const [silence] = restarted.agentTurnSilences()
+            expect(silence?.sessionId).toBe(session.id)
+            expect(silence?.silentMs).toBeGreaterThanOrEqual(29 * 60_000)
+            expect(silence?.silentMs).toBeLessThan(30 * 60_000)
+            // Something the agent produces is heard of at once, and nothing is read from the store again.
+            restarted.recordAgentProgress(session.id, Date.now())
+            expect(restarted.promptWaitFacts(restarted.getSession(session.id)!, 0).lastProgressAt).toBe(Date.now())
+            expect(restarted.agentTurnSilences()).toEqual([{ sessionId: session.id, silentMs: 0 }])
+        } finally {
+            store.close()
+        }
+    })
+
     it('starts a new turn once the agent was seen idle after a restart', () => {
         const { store, session } = setup()
         try {

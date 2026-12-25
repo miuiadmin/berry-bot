@@ -24,6 +24,7 @@ function makeEngine(): SyncEngine {
         getFutureScheduledMessageCounts: () => new Map(),
         getNextScheduledAtBySessionIds: () => new Map(),
         getSessionTaskSummaries: () => new Map(),
+        getPromptWait: () => undefined,
         allocateAttachedJobVersion: () => 1,
         getPrimaryAttachedJobsBySessionIds: () => new Map(),
         getOnlineMachinesByNamespace: () => []

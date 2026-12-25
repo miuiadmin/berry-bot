@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { updateReleaseVersions } from './release-version';
+import { checkReleaseVersions, updateReleaseVersions } from './release-version';
 
 const sourceRoot = fileURLToPath(new URL('../..', import.meta.url));
 const paths = {
@@ -24,7 +24,15 @@ describe('updateReleaseVersions', () => {
             expect(JSON.parse(read(paths[key])).version).toBe('1.2.3');
         }
         // gradle.properties wins over build.gradle.kts's orElse fallback, so it must move with the release too.
-        expect(read(paths.gradleProps)).toContain('berryVersionName=1.2.3');
+        // The whole line: `toContain` passed while the value was `1.2.3` followed by the match's offset in the
+        // file (2026-12-25, 0.2.78 came out of a real bump as `0.2.78273`).
+        expect(read(paths.gradleProps)).toMatch(/^berryVersionName=1\.2\.3\r?$/m);
+    });
+
+    it('leaves every version source agreeing, as the release gate reads them', () => {
+        updateReleaseVersions(repoRoot, '1.2.4');
+
+        expect(checkReleaseVersions(repoRoot)).toEqual([]);
     });
 
 

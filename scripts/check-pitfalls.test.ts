@@ -212,6 +212,21 @@ describe('no-else-on-task-error-code', () => {
     })
 })
 
+describe('no-else-on-prompt-wait-reason', () => {
+    it('catches a prompt-wait `when` whose else would read as a stuck session', () => {
+        const kotlin = 'fun notice(promptWaitReason: String) = when (promptWaitReason) {\n'
+            + '    QueuedPromptWaitReasons.AGENT_TURN -> 1\n    else -> 2\n}\n'
+        expect(hits('no-else-on-prompt-wait-reason', 'android/app/src/main/kotlin/x.kt', kotlin)).toHaveLength(1)
+    })
+
+    it('accepts a `when` that names every reason the protocol defines', () => {
+        const kotlin = 'fun notice(promptWaitReason: String) = when (promptWaitReason) {\n'
+            + '    QueuedPromptWaitReasons.AGENT_TURN -> 1\n    QueuedPromptWaitReasons.AWAITING_USER -> 2\n'
+            + '    QueuedPromptWaitReasons.AGENT_STARTING -> 3\n    QueuedPromptWaitReasons.AGENT_OFFLINE -> 4\n'
+            + '    QueuedPromptWaitReasons.DISPATCHING -> 5\n    else -> 6\n}\n'
+        expect(hits('no-else-on-prompt-wait-reason', 'android/app/src/main/kotlin/x.kt', kotlin)).toHaveLength(0)
+    })
+})
 
 describe('no-new-legacy-hapi-identifier', () => {
     it('catches a new launchd label, unit name or data path spelled with the pre-rename hapi name', () => {

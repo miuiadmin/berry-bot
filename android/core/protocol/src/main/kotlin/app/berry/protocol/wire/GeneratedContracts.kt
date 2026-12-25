@@ -1,5 +1,5 @@
 // GENERATED FILE — do not edit by hand.
-// Source: shared/src/deliveryVerify.ts (DELIVERY_VERDICTS), shared/src/sessionTasks.ts (limits and error codes).
+// Source: shared/src/deliveryVerify.ts (DELIVERY_VERDICTS), shared/src/sessionTasks.ts (limits and error codes), shared/src/queuedWait.ts.
 // Regenerate with `bun run gen:contracts`; CI runs `bun run gen:contracts:check` so a missing case fails the build instead
 // of falling through to a sentence about something else.
 package app.berry.protocol.wire
@@ -36,6 +36,17 @@ object SessionTaskWaitingReasons {
     const val DELIVERY_UNRESOLVED = "delivery_unresolved"
 
     val ALL: List<String> = listOf("prompt_not_taken", "cancel_unconfirmed", "delivery_unresolved")
+}
+
+/** What a prompt in the queue is waiting for (QUEUED_PROMPT_WAIT_REASONS) — a new reason must be named here, not fall into an else. */
+object QueuedPromptWaitReasons {
+    const val AGENT_TURN = "agent_turn"
+    const val AWAITING_USER = "awaiting_user"
+    const val AGENT_STARTING = "agent_starting"
+    const val AGENT_OFFLINE = "agent_offline"
+    const val DISPATCHING = "dispatching"
+
+    val ALL: List<String> = listOf("agent_turn", "awaiting_user", "agent_starting", "agent_offline", "dispatching")
 }
 
 /** The task limits of `shared/src/sessionTasks.ts` — the hub enforces these; the client must offer the same bounds. */

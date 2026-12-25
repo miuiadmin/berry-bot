@@ -1,0 +1,245 @@
+#!/usr/bin/env bash
+#
+# swap-web.test.sh — the self-test for `swap-web.sh`.
+#
+# Every command that would touch the machine is a stub on `PATH`:
+#   nginx, systemctl — recorded, and answer as a flag says
+#   curl             — the Core answers from a file and 200 for its own chunk; the public URL answers as nginx
+#                      would, through the include's chain of roots, with the faults a scenario asks for
+# That last one is the point of the test. The old check asked the Core for the entry chunk and the Core serves the
+# page it embeds: it answered 200 while nginx answered 500 (2026-12-25), and the script called the swap verified.
+# Run: bash deploy/scripts/swap-web.test.sh        (exit 0 = every scenario held)
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly HERE
+readonly SCRIPT="$HERE/swap-web.sh"
+readonly CORE="http://core.test"
+readonly PUBLIC="https://berry.test"
+
+failures=0
+pass() { printf '  ok   %s\n' "$1"; }
+fail() { printf '  FAIL %s\n' "$1"; failures=$((failures + 1)); }
+check() { if [ "$1" = 0 ]; then pass "$2"; else fail "$2"; fi; }
+
+FIX=""
+setup() {
+    FIX="$(mktemp -d "${TMPDIR:-/tmp}/swap-web-test.XXXXXX")" || exit 1
+    mkdir -p "$FIX/bin" "$FIX/receipts" "$FIX/pub" "$FIX/www" "$FIX/core" || exit 1
+    : > "$FIX/calls"
+    export FAKE_INC="$FIX/inc" FAKE_HUB_URL="$CORE" FAKE_NGINX_FAULT="" FAKE_NGINX_T=0 FAKE_HIDE=""
+    export PATH="$FIX/bin:$PATH"
+    cat > "$FIX/bin/nginx" <<'STUB'
+#!/bin/sh
+echo "nginx $*" >> "${FAKE_FIX:?}/calls"
+[ "$1" = -t ] || exit 0
+exit "${FAKE_NGINX_T:-0}"
+STUB
+    cat > "$FIX/bin/systemctl" <<'STUB'
+#!/bin/sh
+echo "systemctl $*" >> "${FAKE_FIX:?}/calls"
+STUB
+    cat > "$FIX/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+# curl as swap-web.sh uses it. Without -w it fetches the Core's page; with -w it prints a status code.
+set -uo pipefail
+url="" format=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -m) shift 2 ;;
+        -o|-w) [ "$1" = -w ] && format="$2"; shift 2 ;;
+        -*) shift ;;
+        *) url="$1"; shift ;;
+    esac
+done
+core="${FAKE_HUB_URL:?}"
+public="${PUBLIC_URL:?}"
+if [ -z "$format" ]; then
+    [ "$url" = "$core/" ] || exit 22
+    cat "${FAKE_CORE_HTML:?}"
+    exit 0
+fi
+if [[ "$url" == "$core"/* ]]; then echo 200; exit 0; fi
+[[ "$url" == "$public"/* ]] || { echo 000; exit 0; }
+path="${url#"$public"}"; path="${path#/}"
+python3 - "$FAKE_INC" "$path" "${FAKE_NGINX_FAULT:-}" "${FAKE_HIDE:-}" <<'PY'
+import os, re, sys
+inc, path, fault, hide = sys.argv[1:5]
+if (fault == 'assets' and path.startswith('assets/')) or fault == 'all' or path == hide:
+    print('500' if fault else '404'); sys.exit()
+try:
+    source = open(inc).read()
+except OSError:
+    print('404'); sys.exit()
+block = re.search(r"location \^~ /assets/ \{\n.*?\n\}\n", source, re.S)
+if not path.startswith('assets/'):
+    # Not a static path: nginx hands it to the Core, which serves the page it embeds.
+    print('200'); sys.exit()
+roots, seen = [], set()
+while block:
+    text = block.group(0)
+    root = re.search(r"root ([^;]+);", text)
+    if root:
+        roots.append(root.group(1))
+    jump = re.search(r"try_files \$uri (@\S+);", text)
+    if not jump or jump.group(1) in seen:
+        break
+    seen.add(jump.group(1))
+    block = re.search(r"location " + re.escape(jump.group(1)) + r" \{\n.*?\n\}\n", source, re.S)
+for root in roots:
+    if os.path.isfile(os.path.join(root, path)):
+        print('200'); break
+else:
+    print('404')
+PY
+STUB
+    chmod +x "$FIX/bin/nginx" "$FIX/bin/systemctl" "$FIX/bin/curl"
+    export FAKE_FIX="$FIX"
+}
+
+# A web build: index.html naming its entry chunk, the chunk, and one more file under assets/.
+web_build() {
+    local dir="$1" chunk="$2"
+    mkdir -p "$dir/assets"
+    printf '<html><script type="module" src="/assets/index-%s.js"></script></html>\n' "$chunk" > "$dir/index.html"
+    printf 'entry %s\n' "$chunk" > "$dir/assets/index-$chunk.js"
+    printf 'other\n' > "$dir/assets/other-1.js"
+}
+
+core_html() { printf '<html><script type="module" src="/assets/index-%s.js"></script></html>\n' "$1" > "$FIX/core/index.html"; export FAKE_CORE_HTML="$FIX/core/index.html"; }
+
+# The include as swaps leave it: the first root, then one fallback per older build.
+chain_inc() {
+    local first="$1"; shift
+    {
+        printf 'location ^~ /assets/ {\n    root %s;\n' "$first"
+        if [ $# -eq 0 ]; then printf '    try_files $uri =404;\n'; else printf '    try_files $uri @f0;\n'; fi
+        printf '    expires 1y;\n}\n\n'
+        local i=0
+        for root in "$@"; do
+            printf 'location @f%d {\n    root %s;\n    try_files $uri ' "$i" "$root"
+            if [ "$i" -eq $(( $# - 1 )) ]; then printf '=404'; else printf '@f%d' $((i + 1)); fi
+            printf ';\n    expires 1y;\n}\n\n'
+            i=$((i + 1))
+        done
+        printf 'location / {\n    proxy_pass http://127.0.0.1:3006;\n}\n'
+    } > "$FIX/inc"
+}
+
+first_root() { awk '/location \^~ \/assets\/ \{/{found=1} found && /root /{print $2; exit}' "$FIX/inc" | tr -d ';'; }
+root_count() { grep -c '    root ' "$FIX/inc" | tr -d ' '; }
+reloads() { grep -c 'systemctl reload nginx' "$FIX/calls" | tr -d ' '; }
+
+adopt() { bash "$SCRIPT" --adopt-core --publish-dir "$FIX/pub" --inc "$FIX/inc" --receipt-dir "$FIX/receipts" --hub-url "$CORE" --public-url "$PUBLIC" >"$FIX/out" 2>&1; }
+
+# ---------------------------------------------------------------- scenarios
+printf 'the Core published its page; nginx follows it\n'
+setup
+web_build "$FIX/pub/078-aaaaaaa" NEW
+ln -s 078-aaaaaaa "$FIX/pub/current"
+web_build "$FIX/www/berry-web-077-x" OLD7; web_build "$FIX/www/berry-web-076-x" OLD6; web_build "$FIX/www/berry-web-075-x" OLD5
+web_build "$FIX/www/berry-web-074-x" OLD4; web_build "$FIX/www/berry-web-073-x" OLD3; web_build "$FIX/www/berry-web-072-x" OLD2; web_build "$FIX/www/berry-web-071-x" OLD1
+chain_inc "$FIX/www/berry-web-077-x" "$FIX/www/berry-web-076-x" "$FIX/www/berry-web-075-x" "$FIX/www/berry-web-074-x" "$FIX/www/berry-web-073-x" "$FIX/www/berry-web-072-x" "$FIX/www/berry-web-071-x"
+cp "$FIX/inc" "$FIX/inc.before"
+core_html NEW
+adopt; code=$?
+check $code "--adopt-core succeeds (exit $code): $(tail -1 "$FIX/out")"
+[ "$(first_root)" = "$FIX/pub/current" ] && pass "the first asset root is the Core's published page" || fail "first root is $(first_root)"
+[ "$(root_count)" -eq 6 ] && pass "the chain keeps exactly 6 roots: the page and five before it ($(root_count))" || fail "the chain has $(root_count) roots"
+grep -q 'root .*073-x' "$FIX/inc" && ! grep -q 'root .*072-x' "$FIX/inc" && ! grep -q 'root .*071-x' "$FIX/inc" \
+    && grep -q 'try_files \$uri =404;' "$FIX/inc" && pass "the builds past the sixth left the chain, and the last one kept answers 404" || fail "the chain was not cut where it should be"
+grep -q 'root .*077-x' "$FIX/inc" && pass "the build that was first stays as the fallback for older tabs" || fail "the displaced build is gone"
+[ "$(reloads)" = 1 ] && pass "nginx was reloaded once" || fail "nginx was reloaded $(reloads) times"
+[ -f "$FIX/receipts/swap-web-adopt-078-aaaaaaa-RECEIPT.txt" ] && pass "a receipt names the build" || fail "no receipt"
+
+printf '\ndoing it again changes nothing and still verifies\n'
+cp "$FIX/inc" "$FIX/inc.after"
+adopt; code=$?
+check $code "--adopt-core again succeeds (exit $code)"
+cmp -s "$FIX/inc" "$FIX/inc.after" && [ "$(reloads)" = 2 ] && pass "the include is not rewritten, and nginx is reloaded for the check's sake" || fail "the include was rewritten"
+
+printf '\na missing file through nginx rolls the include back\n'
+setup
+web_build "$FIX/pub/078-aaaaaaa" NEW; ln -s 078-aaaaaaa "$FIX/pub/current"
+web_build "$FIX/www/berry-web-077-x" OLD
+chain_inc "$FIX/www/berry-web-077-x"
+cp "$FIX/inc" "$FIX/inc.before"
+core_html NEW
+# The file is in the build, but nginx does not answer it (a permission, a mount, a typo in a map).
+FAKE_HIDE="assets/other-1.js" adopt; code=$?
+[ "$code" != 0 ] && pass "one file not served fails the swap (exit $code)" || fail "a missing file was accepted"
+cmp -s "$FIX/inc" "$FIX/inc.before" && pass "the include is back to what it was" || fail "the include was left changed"
+
+printf '\nthe night of 2026-12-25: the Core answers 200 for its own chunk while nginx answers 500\n'
+setup
+web_build "$FIX/pub/078-aaaaaaa" NEW; ln -s 078-aaaaaaa "$FIX/pub/current"
+web_build "$FIX/www/berry-web-077-x" OLD
+chain_inc "$FIX/www/berry-web-077-x"
+cp "$FIX/inc" "$FIX/inc.before"
+core_html NEW
+FAKE_NGINX_FAULT=assets adopt; code=$?
+[ "$code" != 0 ] && pass "the swap fails although the Core serves its chunk (exit $code)" || fail "the swap passed while nginx answered 500"
+cmp -s "$FIX/inc" "$FIX/inc.before" && pass "the include is back to what it was" || fail "the include was left changed"
+grep -q 'nginx does not serve' "$FIX/out" && pass "it says how many files nginx did not serve" || fail "it does not say what nginx did"
+
+printf '\na published page of another build than the Core is refused before anything changes\n'
+setup
+web_build "$FIX/pub/077-bbbbbbb" OLDB; ln -s 077-bbbbbbb "$FIX/pub/current"
+web_build "$FIX/www/berry-web-076-x" OLD
+chain_inc "$FIX/www/berry-web-076-x"
+cp "$FIX/inc" "$FIX/inc.before"
+core_html NEW
+adopt; code=$?
+[ "$code" != 0 ] && cmp -s "$FIX/inc" "$FIX/inc.before" && pass "refused (exit $code), the include untouched" || fail "a page of another build was adopted"
+grep -q 'not the same build' "$FIX/out" && pass "it says the two are not the same build" || fail "it does not say why"
+
+printf '\nwithout a URL that goes through nginx there is nothing to verify against\n'
+setup
+web_build "$FIX/pub/078-aaaaaaa" NEW; ln -s 078-aaaaaaa "$FIX/pub/current"
+chain_inc "$FIX/www/berry-web-077-x"
+cp "$FIX/inc" "$FIX/inc.before"
+core_html NEW
+bash "$SCRIPT" --adopt-core --publish-dir "$FIX/pub" --inc "$FIX/inc" --hub-url "$CORE" >"$FIX/out" 2>&1; code=$?
+[ "$code" != 0 ] && grep -q -- '--public-url is required' "$FIX/out" && cmp -s "$FIX/inc" "$FIX/inc.before" && pass "refused (exit $code), the include untouched" || fail "it ran with nothing to verify against"
+
+printf '\n--check asks nginx, and changes nothing\n'
+setup
+web_build "$FIX/pub/078-aaaaaaa" NEW; ln -s 078-aaaaaaa "$FIX/pub/current"
+chain_inc "$FIX/pub/current" "$FIX/www/gone"
+cp "$FIX/inc" "$FIX/inc.before"
+core_html NEW
+bash "$SCRIPT" --check --publish-dir "$FIX/pub" --inc "$FIX/inc" --hub-url "$CORE" --public-url "$PUBLIC" >"$FIX/out" 2>&1; code=$?
+check $code "--check passes when nginx serves the whole build (exit $code)"
+cmp -s "$FIX/inc" "$FIX/inc.before" && [ "$(reloads)" = 0 ] && pass "--check changed nothing" || fail "--check changed something"
+FAKE_NGINX_FAULT=assets bash "$SCRIPT" --check --publish-dir "$FIX/pub" --inc "$FIX/inc" --hub-url "$CORE" --public-url "$PUBLIC" >"$FIX/out" 2>&1; code=$?
+[ "$code" != 0 ] && pass "--check fails when nginx does not serve the entry chunk (exit $code)" || fail "--check passed with nginx answering 500"
+
+printf '\nnginx refusing the include rolls it back\n'
+setup
+web_build "$FIX/pub/078-aaaaaaa" NEW; ln -s 078-aaaaaaa "$FIX/pub/current"
+web_build "$FIX/www/berry-web-077-x" OLD
+chain_inc "$FIX/www/berry-web-077-x"
+cp "$FIX/inc" "$FIX/inc.before"
+core_html NEW
+FAKE_NGINX_T=1 adopt; code=$?
+[ "$code" != 0 ] && cmp -s "$FIX/inc" "$FIX/inc.before" && [ "$(reloads)" = 0 ] && pass "failed (exit $code), the include restored, nginx not reloaded" || fail "a refused include was kept"
+
+printf '\nan older Core: --tag and --dist\n'
+setup
+web_build "$FIX/dist-076" OLD
+web_build "$FIX/www/berry-web-075-x" OLDER
+chain_inc "$FIX/www/berry-web-075-x"
+core_html OLD
+bash "$SCRIPT" --tag 076-abc --dist "$FIX/dist-076" --root "$FIX/www" --inc "$FIX/inc" --receipt-dir "$FIX/receipts" --hub-url "$CORE" --public-url "$PUBLIC" >"$FIX/out" 2>&1; code=$?
+check $code "--tag/--dist succeeds for the build the Core's HTML names (exit $code): $(tail -1 "$FIX/out")"
+[ "$(first_root)" = "$FIX/www/berry-web-076-abc" ] && [ -f "$FIX/www/berry-web-076-abc/assets/other-1.js" ] && pass "installed and made the first root" || fail "not installed or not first: $(first_root)"
+[ -f "$FIX/receipts/swap-web-076-abc-RECEIPT.txt" ] && pass "a receipt names the tag" || fail "no receipt"
+# …and refused when it is another build than the Core's.
+web_build "$FIX/dist-other" ANOTHER
+cp "$FIX/inc" "$FIX/inc.before"
+bash "$SCRIPT" --tag 077-zzz --dist "$FIX/dist-other" --root "$FIX/www" --inc "$FIX/inc" --receipt-dir "$FIX/receipts" --hub-url "$CORE" --public-url "$PUBLIC" >"$FIX/out" 2>&1; code=$?
+[ "$code" != 0 ] && cmp -s "$FIX/inc" "$FIX/inc.before" && pass "a dist of another build than the Core's is refused (exit $code), the include untouched" || fail "a dist of another build was swapped in"
+
+rm -rf "$FIX"
+printf '\n%s\n' "$( [ "$failures" -eq 0 ] && echo 'swap-web.test.sh: every scenario held' || echo "swap-web.test.sh: $failures FAILED" )"
+[ "$failures" -eq 0 ]

@@ -2779,6 +2779,8 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
                     && !controlledByUser}
                 sharedNative={props.session.metadata?.capabilities?.concurrentClients === true}
                 sessionOffline={!props.session.active}
+                // What a waiting prompt waits for, as the hub says of this session; kept current by `prompt-wait-changed`.
+                promptWait={props.session.promptWait}
                 sessionVersion={props.session.metadata?.version}
                 resumeSession={props.resolveSessionIdForUpload}
                 compactionPendingMessageIds={agentFlavor === 'codex' && props.session.active

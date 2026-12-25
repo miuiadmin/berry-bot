@@ -12,8 +12,12 @@ export function updateReleaseVersions(repoRoot: string, version: string, dryRun 
         const path = join(repoRoot, relativePath);
         const content = readFileSync(path, 'utf-8');
         let matched = false;
-        const updated = content.replace(pattern, (_match, prefix: string, suffix: string) => {
+        // `replace` hands the callback (match, …capture groups, offset, string). A pattern with one group has
+        // no suffix to keep, and the second parameter it used to read as one was the offset: 0.2.78 came out of
+        // `berryVersionName=0.2.77` as `0.2.78273` (2026-12-25), and a `toContain` test let it through.
+        const updated = content.replace(pattern, (...args: [string, ...string[], number, string]) => {
             matched = true;
+            const [prefix, suffix = ''] = args.slice(1, -2) as string[];
             return `${prefix}${version}${suffix}`;
         });
         // An already-current version is valid (e.g. when retrying a release).

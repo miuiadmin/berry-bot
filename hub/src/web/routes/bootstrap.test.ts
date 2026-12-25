@@ -33,6 +33,7 @@ function makeEngine(overrides: Partial<SyncEngine> = {}): SyncEngine {
         getFutureScheduledMessageCounts: () => new Map(),
         getNextScheduledAtBySessionIds: () => new Map(),
         getSessionTaskSummaries: () => new Map(),
+        getPromptWait: () => undefined,
         allocateAttachedJobVersion: () => 1,
         getPrimaryAttachedJobsBySessionIds: () => new Map(),
         getOnlineMachinesByNamespace: () => [{ id: 'machine-1', namespace: 'default', active: true } as never],
@@ -96,7 +97,8 @@ describe('bootstrap routes', () => {
             getSessionTaskSummaries: (ids: string[]) => {
                 asked.push(ids)
                 return new Map([['sess-1', { activeTaskCount: 2, nextTaskRunAt: 1_700_000_000_000 }]])
-            }
+            },
+            getPromptWait: () => undefined
         }))
         const response = await app.request('/api/bootstrap')
         const body = await response.json() as { sessions: Array<{ id: string; activeTaskCount?: number; nextTaskRunAt?: number | null }> }

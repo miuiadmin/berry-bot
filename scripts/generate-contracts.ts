@@ -52,10 +52,11 @@ const tasksSource = read('shared/src/sessionTasks.ts')
 const limits = numberConstants(tasksSource, 'SESSION_TASK_')
 const errorCodes = stringTuple(tasksSource, 'SessionTaskErrorCodeSchema = z.enum([')
 const waitingReasons = stringTuple(tasksSource, 'SESSION_TASK_WAITING_REASONS = [')
+const promptWaitReasons = stringTuple(read('shared/src/queuedWait.ts'), 'QUEUED_PROMPT_WAIT_REASONS = [')
 
 const target = 'android/core/protocol/src/main/kotlin/app/berry/protocol/wire/GeneratedContracts.kt'
 const body = `// GENERATED FILE — do not edit by hand.
-// Source: shared/src/deliveryVerify.ts (DELIVERY_VERDICTS), shared/src/sessionTasks.ts (limits and error codes).
+// Source: shared/src/deliveryVerify.ts (DELIVERY_VERDICTS), shared/src/sessionTasks.ts (limits and error codes), shared/src/queuedWait.ts.
 // Regenerate with \`bun run gen:contracts\`; CI runs \`bun run gen:contracts:check\` so a missing case fails the build instead
 // of falling through to a sentence about something else.
 package app.berry.protocol.wire
@@ -82,6 +83,13 @@ ${waitingReasons.map((reason) => kotlinConst(reason.toUpperCase(), reason)).join
     val ALL: List<String> = listOf(${waitingReasons.map((reason) => `"${reason}"`).join(', ')})
 }
 
+/** What a prompt in the queue is waiting for (QUEUED_PROMPT_WAIT_REASONS) — a new reason must be named here, not fall into an else. */
+object QueuedPromptWaitReasons {
+${promptWaitReasons.map((reason) => kotlinConst(reason.toUpperCase(), reason)).join('\n')}
+
+    val ALL: List<String> = listOf(${promptWaitReasons.map((reason) => `"${reason}"`).join(', ')})
+}
+
 /** The task limits of \`shared/src/sessionTasks.ts\` — the hub enforces these; the client must offer the same bounds. */
 object SessionTaskLimits {
 ${limits.map(({ name, value }) => kotlinNumber(name.replace(/_/g, '_'), value)).join('\n')}
@@ -94,9 +102,9 @@ if (check) {
         console.error(`generate-contracts: ${target} is stale — run \`bun run gen:contracts\``)
         process.exit(1)
     }
-    console.log(`generate-contracts: ${target} is up to date (${verdicts.length} verdicts, ${errorCodes.length} codes, ${waitingReasons.length} wait reasons, ${limits.length} limits)`)
+    console.log(`generate-contracts: ${target} is up to date (${verdicts.length} verdicts, ${errorCodes.length} codes, ${waitingReasons.length} wait reasons, ${promptWaitReasons.length} prompt wait reasons, ${limits.length} limits)`)
 } else {
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, body)
-    console.log(`generate-contracts: wrote ${target} (${verdicts.length} verdicts, ${errorCodes.length} codes, ${waitingReasons.length} wait reasons, ${limits.length} limits)`)
+    console.log(`generate-contracts: wrote ${target} (${verdicts.length} verdicts, ${errorCodes.length} codes, ${waitingReasons.length} wait reasons, ${promptWaitReasons.length} prompt wait reasons, ${limits.length} limits)`)
 }

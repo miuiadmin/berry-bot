@@ -50,6 +50,12 @@ data class Session(
     val backgroundTaskCount: Int? = null,
     /** Transient, hub-derived "open tool work in the tail"; never persisted. */
     val derivedToolWork: Boolean? = null,
+    /**
+     * Transient too (0.2.78): what a prompt waiting in the session's queue is
+     * waiting for. Rides with `GET /api/sessions/:id` and changes as its own
+     * `prompt-wait-changed` event — never inside a `session-updated` patch.
+     */
+    val promptWait: PromptWait? = null,
     val todos: List<TodoItem>? = null,
     val teamState: JsonElement? = null,
     val todosUpdatedAt: Long? = null,

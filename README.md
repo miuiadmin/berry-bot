@@ -44,7 +44,7 @@ berry-bot/
 ├── web/           # React + Vite Web / PWA 前端（内嵌进 Hub 单二进制）
 ├── android/       # Berry Bot 原生 Android 客户端（Kotlin + Jetpack Compose）
 ├── ios/           # 原生 iOS / macOS Catalyst 客户端
-├── deploy/        # 生产 Hub 原子换装（swap-hub.sh）与六步验收脚本（acceptance-restart.sh）
+├── deploy/        # 发布脚本：stage-release（本机暂存）、deploy-release（主机一键发布）、swap-hub / swap-web（换装与网页）、prune-hub、验收脚本
 └── docs/          # 协议契约、版本规范与架构设计文档
 ```
 

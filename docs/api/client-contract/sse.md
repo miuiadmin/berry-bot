@@ -139,7 +139,7 @@ Hub-side delivery (`SSEManager.shouldSend`):
 | `heartbeat` | every connection |
 | `toast` | every **visible** connection in the namespace, regardless of filter (no `id`, never replayed) |
 | `message-received`, `scheduled-matured` | `all=true` connections + matching `sessionId` connections |
-| `session-added` / `session-updated` / `session-removed` / `session-ended` / `messages-invalidated` / `messages-consumed` / `messages-indeterminate` / `messages-requeued` / `message-cancelled` / `session-tasks-changed` | `all=true` connections + matching `sessionId` connections |
+| `session-added` / `session-updated` / `session-removed` / `session-ended` / `messages-invalidated` / `messages-consumed` / `messages-indeterminate` / `messages-requeued` / `message-cancelled` / `session-tasks-changed` / `prompt-wait-changed` | `all=true` connections + matching `sessionId` connections |
 | `machine-updated`, `machine-agy-models-updated` | `all=true` connections + matching `machineId` connections |
 
 **The global connection must also handle the message-stream events** (`message-received`, `messages-consumed`, `messages-indeterminate`, `messages-requeued`, `message-cancelled`, `scheduled-matured`): while a session connection is down (reconnect gap) or the session isn't open, the global pipe is the only one alive, and it must still keep queued/optimistic bookkeeping correct — mark local messages consumed, remove cancelled rows, and refresh session-list scheduled counts. The session-scoped connection additionally ingests `message-received` into the message window.
@@ -148,9 +148,9 @@ The two connections have **no ordering relationship with each other** — the sa
 
 ---
 
-## SyncEvent union (17 types)
+## SyncEvent union (18 types)
 
-Schema: `SyncEventSchema` in `shared/src/schemas.ts` (discriminated on `type`). All events except `connection-changed` carry `namespace?: string`. Ignore unknown event types.
+Schema: `SyncEventSchema` in `shared/src/schemas.ts` (discriminated on `type`). All events except `connection-changed` carry `namespace?: string`. Ignore unknown event types. The schema also carries `bots-changed`, `bot-items-changed`, `delivery-verified` and the three `stream-*` events, which are documented with the features they belong to.
 
 | `type` | Payload (beyond `type`, `namespace?`) | Client handling |
 |---|---|---|
@@ -161,6 +161,7 @@ Schema: `SyncEventSchema` in `shared/src/schemas.ts` (discriminated on `type`). 
 | `messages-invalidated` | `sessionId`; rewind may also include `reason: 'rewind'` and `truncateFromLocalId` | Message history changed **structurally** (rewind, fork, import, clear). For a rewind, retain only the known prefix through the client boundary before tail-syncing; for every other invalidation, discard the whole window and run a fresh tail sync. Global scope: refetch the session list. |
 | `scheduled-matured` | `sessionId` | A scheduled message came due and was released toward the agent; the hub resumes an inactive session so it can take the message. Refetch list/queue indicators. |
 | `session-tasks-changed` | `sessionId` | A repeat/queue task of the session was created, edited, paused, resumed, ran, skipped a slot, hit an error, was deleted or finished, or moved into the session through a merge or an OpenCode `/clear`; also when the hub's follow-up of a cancelled prompt settles its run-history row (see Delete under [Session tasks](./rest.md#session-tasks)). Refetch `GET /api/sessions/:id/tasks` and the run history if it is shown (see [REST](./rest.md#session-tasks)); the list row's `activeTaskCount` / `nextTaskRunAt` change too, so invalidate the session list for that id. |
+| `prompt-wait-changed` | `sessionId`, `wait: QueuedPromptWait \| null` | What a prompt waiting in the session's queue is waiting for changed — or `null`, once the last prompt of the queue is taken (0.2.78). `wait` is the whole of it, so nothing is read again: write it to the session's row and its detail. `reason` is one of `agent_turn` (the agent's own turn is open; `turnStartedAt`, `lastProgressAt` say how long it has run and how long it has produced nothing), `awaiting_user` (a question or an approval is pending), `agent_starting` (the session is being resumed), `agent_offline` (no process is attached), `dispatching` (a process is there and idle; `attempts` counts the hub's re-deliveries); `since` is when the oldest prompt arrived. A reason a client does not know means nothing: read nothing into it, and never into a prompt's age. A full `Session` or a patch never carries this. |
 | `session-ended` | `sessionId`, `reason?: 'completed'\|'terminated'\|'error'\|'handoff'\|'cleared'` | Session lifecycle signal (the `session-updated` flow still carries the state change). |
 | `machine-updated` | `machineId`, `data?: Machine \| MachinePatch \| null` | Full `Machine`: upsert (remove when `active:false`). `null`: machine removed. Patch `{active?, activeAt?, updatedAt?}`: `active:false` ⇒ remove, otherwise refetch machines. `data` absent ⇒ refetch. |
 | `machine-agy-models-updated` | `machineId` | The machine's `agy models` listing changed on a background re-check. Refetch `GET /api/machines/:id/agy-models` for that machine (answered from the machine's cache; it starts no `agy` run and produces no further event). Emitted when the re-check changes what that route would answer — a different listing, or a sign-in warning that appeared or cleared — never for the machine's first listing. |

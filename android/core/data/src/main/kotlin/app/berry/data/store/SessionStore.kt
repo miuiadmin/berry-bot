@@ -11,6 +11,7 @@ import app.berry.protocol.wire.BerryJson
 import app.berry.protocol.wire.AttachedJob
 import app.berry.protocol.wire.AttachedJobPrimaryState
 import app.berry.protocol.wire.MetadataSummary
+import app.berry.protocol.wire.PromptWait
 import app.berry.protocol.wire.ReopenSessionResponse
 import app.berry.protocol.wire.Session
 import app.berry.protocol.wire.SessionMetadata
@@ -62,6 +63,14 @@ interface SessionListStore {
 
     /** Routes `session-added/updated/removed/ended` into the caches. */
     fun applySessionEvent(scope: SseSubscriptionKey, event: SyncEvent)
+
+    /**
+     * `prompt-wait-changed`: what a prompt waiting in the session's queue is
+     * waiting for now, or that nothing waits ([wait] null). Written to the
+     * session's row and its cached detail — nothing is read again. A store
+     * that keeps no such row does nothing.
+     */
+    fun applyPromptWait(sessionId: String, wait: PromptWait?) {}
 
     /** `PUT /sessions/:id/pin`, optimistic. [mode] is `none|project|global`. */
     suspend fun setPinMode(sessionId: String, mode: String)
@@ -258,6 +267,14 @@ class SessionStore(
     /** Warm cached details whose screen closed; kept in LRU without driving background refetches. */
     private val unobservedDetails = HashSet<String>()
 
+    /**
+     * What the stream last said of each session's waiting prompts, and when it said it (web
+     * `notePromptWaitSaid`). A detail read that was on the wire at that moment carries the answer from before it:
+     * without this, a read that began before the turn ended would land saying the prompt still waits for it, and
+     * nothing would correct it until the next change. Guarded by [detailLock].
+     */
+    private val promptWaitSaid = HashMap<String, Pair<PromptWait?, Long>>()
+
     /** All cached details; per-id observation via [sessionDetail]. */
     val details: StateFlow<Map<String, Session>> = _details.asStateFlow()
 
@@ -282,7 +299,11 @@ class SessionStore(
 
     override suspend fun loadSessionDetail(sessionId: String): Session {
         synchronized(detailLock) { unobservedDetails.remove(sessionId) }
-        val session = api.getSession(sessionId).session
+        val startedAt = System.currentTimeMillis()
+        val read = api.getSession(sessionId).session
+        // What the stream said of the session's wait while this read was out is newer than what the read brought.
+        val said = synchronized(detailLock) { promptWaitSaid[sessionId] }
+        val session = if (said != null && said.second >= startedAt) read.copy(promptWait = said.first) else read
         putCachedDetail(sessionId, session)
         return _details.value[sessionId] ?: session
     }
@@ -433,7 +454,10 @@ class SessionStore(
             is SyncEvent.SessionAdded -> upsertOrPatch(event.sessionId, event.data)
             is SyncEvent.SessionUpdated -> upsertOrPatch(event.sessionId, event.data)
             is SyncEvent.SessionRemoved -> {
-                synchronized(detailLock) { unobservedDetails.remove(event.sessionId) }
+                synchronized(detailLock) {
+                    unobservedDetails.remove(event.sessionId)
+                    promptWaitSaid.remove(event.sessionId)
+                }
                 _details.update { it - event.sessionId }
                 updateSummaries { list ->
                     val next = list.filter { it.id != event.sessionId }
@@ -445,6 +469,19 @@ class SessionStore(
             is SyncEvent.SessionEnded -> Unit
             else -> Unit
         }
+    }
+
+    override fun applyPromptWait(sessionId: String, wait: PromptWait?) {
+        synchronized(detailLock) {
+            if (promptWaitSaid.size >= PROMPT_WAIT_SAID_LIMIT) promptWaitSaid.clear()
+            promptWaitSaid[sessionId] = wait to System.currentTimeMillis()
+        }
+        // Both pipes say it, and the same answer is no change: the row keeps its identity, and nothing is written.
+        updateSummaries { list ->
+            val index = list.indexOfFirst { it.id == sessionId }
+            if (index < 0 || list[index].promptWait == wait) list else list.toMutableList().also { it[index] = it[index].copy(promptWait = wait) }
+        }
+        updateDetailLocal(sessionId) { it.copy(promptWait = wait) }
     }
 
     override suspend fun setPinMode(sessionId: String, mode: String) {
@@ -821,7 +858,10 @@ class SessionStore(
         // parse, then the REST fallback.
         val full = parseFullSession(data)?.takeIf { it.id == sessionId }
         if (full != null) {
-            putCachedDetail(sessionId, full)
+            // A record does not say what the session's prompts wait for: the detail's last answer stands until the
+            // event or a read says otherwise (web `useSSE.ts`, the full-record write).
+            val known = if (full.promptWait == null) _details.value[sessionId]?.promptWait else null
+            putCachedDetail(sessionId, known?.let { full.copy(promptWait = it) } ?: full)
             upsertSummary(full)
             return
         }
@@ -894,6 +934,8 @@ class SessionStore(
                 // projection) keeps carrying none.
                 attachedJobState = existing?.attachedJobState,
                 attachedJobLiveUntil = existing?.attachedJobLiveUntil,
+                // Nor what the session's prompts wait for: said by its own event, carried by a list read.
+                promptWait = session.promptWait ?: existing?.promptWait,
             )
             val next = list.toMutableList()
             if (index >= 0) next[index] = summary else next.add(summary)
@@ -959,6 +1001,9 @@ class SessionStore(
 
         /** Warm session details retained across chat exits to prevent re-entry layout jumps. */
         const val MAX_CACHED_DETAILS: Int = 24
+
+        /** Sessions whose last-said wait is remembered; past it the table starts over (a read then trusts the hub's own answer). */
+        const val PROMPT_WAIT_SAID_LIMIT: Int = 512
     }
 }
 

@@ -611,6 +611,43 @@ describe('useSSE scratchlist status invalidation', () => {
         unmount()
     })
 
+    it('writes what a session\'s prompts wait for into its row and its detail when the hub says it changed, once per change', () => {
+        const { queryClient, unmount } = renderUseSSE()
+        const record = (seq: number) => ({
+            ...makeSummary({ id: 'session-1' }), id: 'session-1', namespace: 'default', seq, createdAt: 1, agentState: null, thinkingAt: 0
+        })
+        queryClient.setQueryData(queryKeys.sessions, { sessions: [makeSummary({ id: 'session-1' })] })
+        queryClient.setQueryData(queryKeys.session('session-1'), { session: record(1) })
+        const list = () => queryClient.getQueryData<{ sessions: SessionSummary[] }>(queryKeys.sessions)
+        const detail = () => queryClient.getQueryData<{ session: Session }>(queryKeys.session('session-1'))
+
+        const wait = { reason: 'agent_turn', since: 1_000, turnStartedAt: 500, lastProgressAt: 2_000 }
+        // Both connections say it: the second is not a change, and does not hand React a new row.
+        act(() => {
+            FakeEventSource.instances[0]?.simulateMessage({ type: 'prompt-wait-changed', sessionId: 'session-1', wait })
+            FakeEventSource.instances[0]?.simulateMessage({ type: 'prompt-wait-changed', sessionId: 'session-1', wait })
+        })
+        expect(list()?.sessions[0]?.promptWait).toEqual(wait)
+        expect(detail()?.session.promptWait).toEqual(wait)
+        const listAfterEvent = list()
+        const detailAfterEvent = detail()
+
+        act(() => { FakeEventSource.instances[0]?.simulateMessage({ type: 'prompt-wait-changed', sessionId: 'session-1', wait }) })
+        expect(list()).toBe(listAfterEvent)
+        expect(detail()).toBe(detailAfterEvent)
+
+        // A record does not carry it, and does not drop it either.
+        act(() => FakeEventSource.instances[0]?.simulateMessage({ type: 'session-updated', sessionId: 'session-1', data: record(2) }))
+        expect(list()?.sessions[0]?.promptWait).toEqual(wait)
+        expect(detail()?.session).toMatchObject({ seq: 2, promptWait: wait })
+
+        // The last prompt taken: nothing waits, said once.
+        act(() => FakeEventSource.instances[0]?.simulateMessage({ type: 'prompt-wait-changed', sessionId: 'session-1', wait: null }))
+        expect(list()?.sessions[0]?.promptWait).toBeNull()
+        expect(detail()?.session.promptWait).toBeNull()
+        unmount()
+    })
+
     it('invalidates both the session scratchlist and batch status queries', () => {
         const { unmount, queryClient } = renderUseSSE()
         const invalidateQueries = vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue(undefined)
@@ -1020,6 +1057,26 @@ describe('useSSE user-activity ordering', () => {
             data: { active: false, activeAt: 10, thinking: false, activeTurnStartedAt: null } }))
         resolve({ session: { active: true, activeAt: 10, thinking: true, activeTurnStartedAt: 5 } as Session })
         expect((await read).session).toMatchObject({ active: false, activeAt: 10, thinking: false, activeTurnStartedAt: null })
+        unmount()
+    })
+
+    it('carries what the stream said of a session\'s waiting prompts into a detail read that was on the wire', async () => {
+        const { queryClient, unmount } = renderUseSSE()
+        const id = 'cold-wait-' + Math.random().toString(36).slice(2, 8)
+        let resolve!: (value: { session: Session }) => void
+        const fetch = vi.fn().mockImplementationOnce(() => new Promise(done => { resolve = done }))
+        const read = readSessionWithLiveUpdates(queryClient, id, fetch)
+        // The turn ended while the read was out: what its prompt waits for is no longer that turn.
+        act(() => FakeEventSource.instances[0]?.simulateMessage({
+            type: 'prompt-wait-changed', sessionId: id, wait: { reason: 'dispatching', since: 1 }
+        }))
+        resolve({ session: { active: true, activeAt: 10, thinking: false, promptWait: { reason: 'agent_turn', since: 1 } } as Session })
+        expect((await read).session.promptWait).toEqual({ reason: 'dispatching', since: 1 })
+
+        // A read that began after the stream spoke takes the hub's own answer.
+        await new Promise(done => setTimeout(done, 5))
+        const later = await readSessionWithLiveUpdates(queryClient, id, async () => ({ session: { active: true, promptWait: null } as Session }))
+        expect(later.session.promptWait).toBeNull()
         unmount()
     })
 

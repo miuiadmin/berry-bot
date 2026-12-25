@@ -20,6 +20,13 @@ def inspect(db, now):
             'due_messages': """SELECT COUNT(*) FROM messages WHERE local_id IS NOT NULL AND invoked_at IS NULL
                                       AND (scheduled_at IS NULL OR scheduled_at<=:now)""",
         }
+        # `lost` is the Core's own verdict: the process that held the prompt is gone, it may have run, and it will
+        # not be resent — no device can acknowledge it. Counted as due, it kept every hub that had one busy
+        # forever (2026-12-25: a night of restarts left a few, and --require-idle could not pass again).
+        # Pre-fence schemas have no delivery_state column and stay inspectable as they are.
+        message_columns = {row[1] for row in db.execute('PRAGMA table_info(messages)')}
+        if 'delivery_state' in message_columns:
+            queries['due_messages'] += " AND delivery_state!='lost'"
         # Durable resume/fork fences on inactive rows are exactly the state
         # that looks quiet to turn/permission counts. Skip them on old schemas
         # (no metadata/active columns) so pre-fence DBs stay inspectable.

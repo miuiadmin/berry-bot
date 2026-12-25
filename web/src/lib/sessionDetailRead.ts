@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query'
 import type { Session, SessionPatch } from '@/types/api'
+import { promptWaitSaidSince } from '@/lib/promptWait'
 
 // A fetch may begin with no detail cache, or with exactly the value a later
 // expiry reaffirms. Observe the wire event, not a change of cache identity.
@@ -13,7 +14,22 @@ export function observeSessionDetail(client: QueryClient, id: string, patch: Ses
     pending.get(client)?.get(id)?.forEach(observe => observe(patch))
 }
 
+/**
+ * A read of a session's detail, corrected by whatever the stream said of the session while it was on the wire.
+ *
+ * The live patches a read can miss are applied by `readSessionWithLivePatches`. One thing more is said only on the
+ * stream and has no patch: what the session's waiting prompts are waiting for (`prompt-wait-changed`). There is no
+ * detail cached to write it to while the first read of a session is out, so without this a read that began before
+ * the turn ended would land saying the prompt still waits for it — and nothing would correct it until the next change.
+ */
 export async function readSessionWithLiveUpdates<T extends { session: Session }>(client: QueryClient, id: string, read: () => Promise<T>): Promise<T> {
+    const startedAt = Date.now()
+    const result = await readSessionWithLivePatches(client, id, read)
+    const said = promptWaitSaidSince(id, startedAt)
+    return said === undefined ? result : { ...result, session: { ...result.session, promptWait: said } }
+}
+
+async function readSessionWithLivePatches<T extends { session: Session }>(client: QueryClient, id: string, read: () => Promise<T>): Promise<T> {
     const sessions = pending.get(client) ?? new Map<string, Set<Observer>>()
     pending.set(client, sessions)
     const observers = sessions.get(id) ?? new Set<Observer>()

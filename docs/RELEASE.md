@@ -18,8 +18,10 @@
 - 应用内更新读 `GET /repos/miuiadmin/berry-bot/releases/latest`；release **不要**是
   draft / prerelease，客户端会把它们当成“没有更新”
 
-服务端（hub / CLI）与客户端统一使用 `v<major>.<minor>.<patch>`，由 `build.yml` 产出二进制，
-`deploy/scripts/swap-hub.sh` 上线。
+服务端（hub / CLI）与客户端统一使用 `v<major>.<minor>.<patch>`，由 `build.yml` 产出二进制。上线是两条命令（0.2.78 起）：
+本机 `deploy/scripts/stage-release.sh --version <版本>` 下载 CI 的归档、核对哈希、写明来历后放上 hub 主机；
+主机上 `deploy/scripts/deploy-release.sh --version <版本>` 按一个顺序换中枢、让 nginx 跟上内嵌的网页、核对 `/health` 的
+构建身份、验收。`swap-hub.sh` / `swap-web.sh` 仍在，给 0.2.78 之前的 hub 和回滚用；详见 `deploy/scripts/README.md`。
 
 ## 当前交付范围
 

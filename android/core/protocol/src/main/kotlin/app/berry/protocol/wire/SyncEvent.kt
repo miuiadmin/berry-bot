@@ -59,6 +59,19 @@ sealed interface SyncEvent {
         val sessionId: String,
     ) : SyncEvent
 
+    /**
+     * What a prompt waiting in the session's queue is waiting for changed
+     * (`prompt-wait-changed`, 0.2.78). It names the session and says the whole
+     * of it: [wait] is null once the last prompt of the queue is taken. Both
+     * connections deliver it; a store writes only a change.
+     */
+    @Serializable
+    data class PromptWaitChanged(
+        override val namespace: String? = null,
+        val sessionId: String,
+        val wait: PromptWait? = null,
+    ) : SyncEvent
+
     /** A bot was created, changed, paused, or archived (`bots-changed`). */
     @Serializable
     data class BotsChanged(
@@ -379,6 +392,7 @@ object SyncEvents {
             "machine-updated" -> return parseMachineUpdated(obj)
             "machine-agy-models-updated" -> SyncEvent.AgyModelsUpdated.serializer()
             "session-tasks-changed" -> SyncEvent.SessionTasksChanged.serializer()
+            "prompt-wait-changed" -> SyncEvent.PromptWaitChanged.serializer()
             "bots-changed" -> SyncEvent.BotsChanged.serializer()
             "bot-items-changed" -> SyncEvent.BotItemsChanged.serializer()
             "toast" -> SyncEvent.Toast.serializer()

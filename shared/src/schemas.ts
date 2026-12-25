@@ -5,6 +5,7 @@ import { CODEX_COLLABORATION_MODES, PERMISSION_MODES } from './modes'
 import { AgentConfigDescriptorSchema } from './agentConfig'
 import { githubPrIdentityKey, isValidGitHubHost } from './projectRegistry'
 import { StreamBaselineEventSchema, StreamDeltaEventSchema, StreamEndEventSchema } from './sse'
+import { QueuedPromptWaitSchema } from './queuedWait'
 
 export const PermissionModeSchema = z.enum(PERMISSION_MODES)
 
@@ -784,6 +785,10 @@ export const SessionSchema = z.object({
     // hub's inactivity tick; covers autonomous rounds the CLI's turn-scoped
     // `thinking` flag misses.
     derivedToolWork: z.boolean().optional(),
+    // Hub-derived too (0.2.78): what a prompt waiting in the session's queue is waiting for. Transient, never
+    // persisted. It rides with the session's detail and its list row, and changes as its own event
+    // (`prompt-wait-changed`) — never inside a `session-updated` patch, whose keys the clients whitelist.
+    promptWait: QueuedPromptWaitSchema.nullable().optional(),
     todos: TodosSchema.optional(),
     teamState: TeamStateSchema.optional(),
     // Watermarks for structured SSE patches (PR #897). Dual EventSource
@@ -1142,6 +1147,15 @@ export const SyncEventSchema = z.discriminatedUnion('type', [
     /** A session's tasks changed; clients refetch `GET /sessions/:id/tasks`. */
     SessionChangedSchema.extend({
         type: z.literal('session-tasks-changed')
+    }),
+    /**
+     * What a prompt waiting in this session's queue is waiting for changed (`shared/src/queuedWait.ts`); `wait` is null
+     * once nothing waits. Sent only on a change. An event of its own, and not a key on `session-updated`: a client whose
+     * patch parser does not know the key drops the whole patch to refetch (the `attachedJobState` rule).
+     */
+    SessionChangedSchema.extend({
+        type: z.literal('prompt-wait-changed'),
+        wait: QueuedPromptWaitSchema.nullable()
     }),
     /** A bot was created, changed, paused or archived; clients refetch `GET /bots`. */
     SessionEventBaseSchema.extend({

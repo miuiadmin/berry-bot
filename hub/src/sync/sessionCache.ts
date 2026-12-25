@@ -10,6 +10,7 @@ import { extractTodoWriteTodosFromMessageContent, TodosSchema } from './todos'
 import { InvalidExternalRefsError } from './externalRefErrors'
 import { SessionDeleteConflict, SESSION_DELETE_CONFLICT_MESSAGES } from './sessionDeleteConflict'
 import { resolveSessionIdleTimeoutMs, shouldClearKeepaliveIdle, shouldMarkKeepaliveIdle } from './sessionIdle'
+import { promptWaitSessionFacts, type PromptWaitSessionFacts } from './promptWait'
 import { waitBlocks, waitExpired, waitFor, type Wait } from '@berry/protocol/wait'
 
 export { InvalidExternalRefsError } from './externalRefErrors'
@@ -1082,21 +1083,69 @@ export class SessionCache {
      * Every session whose turn the agent itself holds open, with how long it has produced nothing — no stored
      * row, no stream fragment. For the hub's own notice about a turn gone quiet (`turnNotices`).
      *
-     * Only the agent's own turn counts: `thinking` that is on because the hub is holding a queued prompt for
-     * the session is a prompt waiting to be picked up, not an agent at work. A turn this hub process has seen
-     * nothing of (open before a restart) has no measure here and is left out rather than guessed at.
+     * Only the agent's own turn counts (`agentTurnOpen`): `thinking` that is on because the hub is holding a queued
+     * prompt for the session is a prompt waiting to be picked up, not an agent at work. A turn this process has seen
+     * nothing of is measured from the transcript (`observedAgentProgressAt`) rather than left out: 0.2.76 left it out, so
+     * a turn that had gone quiet before a hub restart — and every deployment restarts the hub — was never spoken of.
      * `updatedAt` is deliberately not a floor, unlike `getAgentProgressAt`: a settings or todos write says
      * nothing about the agent.
      */
     agentTurnSilences(now: number = Date.now()): Array<{ sessionId: string; silentMs: number }> {
         const out: Array<{ sessionId: string; silentMs: number }> = []
         for (const session of this.sessions.values()) {
-            if (!session.thinking || this.queuedThinkingOnlySessionIds.has(session.id)) continue
-            const observed = this.agentProgressAtBySessionId.get(session.id)
-            if (observed === undefined) continue
-            out.push({ sessionId: session.id, silentMs: Math.max(0, now - observed) })
+            if (!this.agentTurnOpen(session)) continue
+            const startedAt = this.agentTurnStartedAt(session)
+            out.push({ sessionId: session.id, silentMs: Math.max(0, now - this.observedAgentProgressAt(session, startedAt)) })
         }
         return out
+    }
+
+    /** When the agent's open turn began. The cache's copy does not survive a restart; the turn's own row does. */
+    private agentTurnStartedAt(session: Session): number | null {
+        return session.activeTurnStartedAt ?? this.store.turns.openStartedAt(session.id)
+    }
+
+    /**
+     * The turn open on the session is the agent's own: it is thinking, and not because the hub is holding a queued
+     * prompt for it (`markMessageQueued` turns `thinking` on so the spinner holds until the prompt is picked up). The one
+     * judgement `turnNotices` and `promptWait` share.
+     */
+    agentTurnOpen(session: Session): boolean {
+        return session.thinking && !this.queuedThinkingOnlySessionIds.has(session.id)
+    }
+
+    /**
+     * What a prompt waiting in the session's queue is waiting for, as far as this cache can tell — the half the store
+     * cannot: whether the process is there, whether the turn open is the agent's own, and whether it is the person's
+     * answer that is holding it. `promptWait.ts` reads the whole of it.
+     */
+    promptWaitFacts(session: Session, attempts: number): PromptWaitSessionFacts {
+        const agentTurnOpen = this.agentTurnOpen(session)
+        const turnStartedAt = agentTurnOpen ? this.agentTurnStartedAt(session) : null
+        const lastProgressAt = agentTurnOpen ? this.observedAgentProgressAt(session, turnStartedAt) : null
+        return promptWaitSessionFacts(session, agentTurnOpen, turnStartedAt, lastProgressAt, attempts)
+    }
+
+    /**
+     * When the agent last produced something in the session. A turn that was open before this process started has no
+     * such moment of its own, so it is read from the transcript: the newest stored row is the last thing put there.
+     * That is the seed `getAgentProgressAt` takes too, so the two never disagree about what the map holds.
+     *
+     * `updatedAt` is not a floor, unlike `getAgentProgressAt`: a settings or todos write says nothing about the agent.
+     * It is the last resort only, for a session nothing else says anything about.
+     */
+    private observedAgentProgressAt(session: Session, turnStartedAt: number | null): number {
+        let observed = this.agentProgressAtBySessionId.get(session.id)
+        if (observed === undefined) {
+            const newest = this.store.messages.getNewestMessagePosition(session.id)?.at
+            if (newest !== undefined) {
+                observed = newest
+                this.agentProgressAtBySessionId.set(session.id, newest)
+            }
+        }
+        // Progress in a turn cannot predate the turn.
+        const known = Math.max(observed ?? 0, turnStartedAt ?? 0)
+        return known > 0 ? known : (session.updatedAt || Date.now())
     }
 
     /**

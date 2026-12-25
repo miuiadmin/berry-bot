@@ -1,6 +1,7 @@
 package app.berry.companion.feature.chat
 
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -8,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import app.berry.companion.R
+import app.berry.protocol.wire.PromptWait
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import app.berry.companion.ui.theme.BerryTheme
@@ -142,6 +144,101 @@ class PendingRowUnsettledWordsTest {
     fun `settled delivery verdicts never append do-not-resend or offer check-delivery`() {
         mount(row(indeterminate = true).copy(deliveryVerdict = "unknown"))
         compose.onNodeWithText("Checking whether this message has run. The system handles it on its own.").assertExists()
+        compose.onNodeWithText("Do not resend", substring = true).assertDoesNotExist()
+        compose.onNodeWithTag("queued-delivery-check").assertDoesNotExist()
+    }
+
+    /**
+     * What a prompt waits for is the hub's to say (0.2.78). Until then the row guessed from its age: a minute after it
+     * was sent, every waiting prompt read "the server has the message, the agent has not confirmed receipt — if stuck,
+     * restart". On 2026-12-25 one read that for nineteen minutes behind a turn that was working the whole time.
+     */
+    @Test
+    fun `what a prompt waits for is the hub's to say, from the moment it is queued`() {
+        val task = row().copy(createdAt = 1_000L)
+        val now = 1_000L + 19 * 60_000L + 30_000L
+        val behindTurn = PromptWait(reason = "agent_turn", since = 1_000L, turnStartedAt = 500L, lastProgressAt = now - 5_000L)
+        // The night of 2026-12-25: by its age alone the row pointed at a restart; the hub says it waits for the turn.
+        assertEquals(DeliveryWords(R.string.queued_awaiting_pickup), task.deliveryWordsAt(now, null))
+        assertEquals(DeliveryWords(R.string.queued_wait_turn), task.deliveryWordsAt(now, behindTurn))
+        // Five seconds in the hub's answer is already the sentence: no minute of "sending" first.
+        assertEquals(DeliveryWords(R.string.queued_wait_turn), task.deliveryWordsAt(6_000L, behindTurn.copy(lastProgressAt = 5_000L)))
+        // A turn gone quiet is said to be, in minutes; one the hub has no measure of is not called quiet.
+        assertEquals(
+            DeliveryWords(R.string.queued_wait_turn_silent, listOf(4)),
+            task.deliveryWordsAt(now, behindTurn.copy(lastProgressAt = now - 4 * 60_000L)),
+        )
+        assertEquals(DeliveryWords(R.string.queued_wait_turn), task.deliveryWordsAt(now, behindTurn.copy(lastProgressAt = null)))
+        // Nothing waits any more.
+        assertNull(task.deliveryWordsAt(6_000L, null))
+
+        // The row's own answers come first, and a steer is not a queued prompt: it asks what became of it, as before.
+        assertEquals(DeliveryWords(R.string.queued_delivery_held), task.copy(deliveryVerdict = "held").deliveryWordsAt(6_000L, behindTurn))
+        assertEquals(DeliveryWords(R.string.queued_delivery_uncertain), task.copy(steerPending = true).deliveryWordsAt(now, behindTurn))
+        assertEquals(DeliveryWords(R.string.queued_delivery_uncertain), task.copy(deliveryPending = true).deliveryWordsAt(now, behindTurn))
+        // A parked row is not on its way at all.
+        assertNull(task.copy(parked = true).deliveryWordsAt(now, behindTurn))
+    }
+
+    @Test
+    fun `every other reason has its own sentence, and a hand-over that takes a minute is stuck`() {
+        val task = row().copy(createdAt = 1_000L)
+        val now = 10_000L
+        assertEquals(DeliveryWords(R.string.queued_wait_user), task.deliveryWordsAt(now, PromptWait(reason = "awaiting_user", since = 1_000L, lastProgressAt = null)))
+        assertEquals(DeliveryWords(R.string.queued_wait_starting), task.deliveryWordsAt(now, PromptWait(reason = "agent_starting", since = 1_000L)))
+        assertEquals(DeliveryWords(R.string.queued_wait_offline), task.deliveryWordsAt(now, PromptWait(reason = "agent_offline", since = 1_000L)))
+        assertEquals(DeliveryWords(R.string.queued_wait_dispatch), task.deliveryWordsAt(now, PromptWait(reason = "dispatching", since = 1_000L)))
+        assertEquals(DeliveryWords(R.string.queued_wait_dispatch_retry, listOf(1)), task.deliveryWordsAt(now, PromptWait(reason = "dispatching", since = 1_000L, attempts = 1)))
+        assertEquals(DeliveryWords(R.string.queued_wait_stuck, listOf(1)), task.deliveryWordsAt(61_000L, PromptWait(reason = "dispatching", since = 1_000L)))
+        assertEquals(DeliveryWords(R.string.queued_wait_stuck, listOf(2)), task.deliveryWordsAt(121_000L, PromptWait(reason = "dispatching", since = 1_000L, attempts = 3)))
+        // Nothing says when the prompt arrived: no age is invented, and never a huge one.
+        assertEquals(DeliveryWords(R.string.queued_wait_dispatch), task.deliveryWordsAt(now, PromptWait(reason = "dispatching", since = 0L)))
+        // The stuck sentence carries its own guidance, so nothing is left to ask of the person.
+        assertEquals(false, DeliveryWords(R.string.queued_wait_stuck, listOf(2)).asks)
+        assertEquals(false, DeliveryWords(R.string.queued_wait_turn).asks)
+        assertEquals(true, DeliveryWords(R.string.queued_awaiting_pickup).asks)
+    }
+
+    @Test
+    fun `the sentence changes on its own only when the hub's account of the wait changes`() {
+        val turn = PromptWait(reason = "agent_turn", since = 1_000L, lastProgressAt = 10_000L)
+        // When the turn goes quiet, and then every minute for its number.
+        assertEquals(10_000L + TURN_SILENCE_MS, promptWaitNextChangeAt(turn, now = 20_000L))
+        assertEquals(240_000L, promptWaitNextChangeAt(turn.copy(lastProgressAt = 1_000L), now = 190_500L))
+        assertNull(promptWaitNextChangeAt(turn.copy(lastProgressAt = null), now = 20_000L))
+        // When a hand-over has taken a minute.
+        assertEquals(61_000L, promptWaitNextChangeAt(PromptWait(reason = "dispatching", since = 1_000L), now = 20_000L))
+        // Never for a wait only someone else can end.
+        assertNull(promptWaitNextChangeAt(PromptWait(reason = "awaiting_user", since = 1_000L), now = 20_000L))
+        assertNull(promptWaitNextChangeAt(PromptWait(reason = "agent_starting", since = 1_000L), now = 20_000L))
+        assertNull(promptWaitNextChangeAt(PromptWait(reason = "agent_offline", since = 1_000L), now = 20_000L))
+    }
+
+    @Test
+    fun `a waiting row says what the hub says it waits for, with nothing of pickup about it`() {
+        val waiting = row().copy(createdAt = System.currentTimeMillis() - 20 * 60_000L)
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalPromptWait provides PromptWait(reason = "agent_turn", since = 1L, lastProgressAt = System.currentTimeMillis() - 1_000L),
+            ) {
+                BerryTheme(darkTheme = false, dynamicColor = false) {
+                    Surface {
+                        WaitingRow(
+                            row = waiting,
+                            position = 1,
+                            onSteer = {},
+                            onDeliverNow = {},
+                            onRetry = {},
+                            onEdit = {},
+                            onCancel = {},
+                            onCheckDelivery = { checked = it },
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Sent. Waiting for the agent's current turn to end.").assertExists()
         compose.onNodeWithText("Do not resend", substring = true).assertDoesNotExist()
         compose.onNodeWithTag("queued-delivery-check").assertDoesNotExist()
     }

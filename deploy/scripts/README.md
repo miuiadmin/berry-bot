@@ -5,14 +5,55 @@
 `ETXTBSY` / 半写），漏掉 `reset-failed` 会让 `StartLimitRate` 把新件打成 `failed`，而且**什么都不留**——
 「现在跑的是哪个构建」「上次换装做了什么」只能靠比哈希猜（审计 D1/D2/D3）。
 
+2026-12-25 起一次**发布**是一条命令，不再是几段凭记忆的操作。那一夜的四处失败——中枢换了、网页那一半几小时后才换；
+网页那一步的检查问的是中枢而不是 nginx；线上中枢跑的是一个工作站编译出来的二进制，却顶着发布的标签；磁盘被一年的
+暂存件和备份填满——都是「一步是手做的，或者没做」。现在：
+
 | 文件 | 是什么 |
 |---|---|
+| `stage-release.sh` | **本机**：从 GitHub Release 下载平台归档与 `checksums.sha256`（hub 主机到不了 github.com），核对归档哈希、取出可执行文件再核一次，写 `PROVENANCE.txt`（CI 构建的提交号、注解标签自身的对象号、两个哈希、时间、来源），连同本次发布的部署脚本一并发到主机的 `/root/berry-stage-v<版本>/` 与 `/root/deploy/`（变了的那份先备份在旁边） |
+| `deploy-release.sh` | **主机**：一个顺序完成整次发布——预检（来历、哈希、`--version`、剩余空间、是否已在线）→ 候选在隔离环境启动两次 → 给服务写 `60-web-publish.conf` → `swap-hub.sh` → `/health` 核对构建身份与「网页已发布」→ `swap-web.sh --adopt-core` → 公网入口可写 → 验收 → 列出主机积压（`--prune` 才删）→ `/root/deploy/CURRENT`。单飞锁；在终端上运行时自己转到 `nohup` 下，输出进 `deploy-release-<版本>.log`，SSH 断线打断不了它 |
 | `swap-hub.sh` | 换装本体：固定顺序 + 每步校验 + 收据 + 失败自动回滚 + 单飞锁 |
 | `swap-hub.test.sh` | 自测：假 `systemctl`/`curl`/`sqlite3`，临时目录内模拟进程和故障 |
+| `swap-web.sh` | 让 nginx 提供运行中的中枢内嵌的那份网页（`--adopt-core`，一次性；此后每次换中枢，网页自己跟着走）；经 `--public-url` 逐个文件问 nginx，有一个不是 200 就回滚 include。链上最多 6 个 root |
+| `verify-candidate.py` | 候选二进制在隔离的 `HOME` / `BERRY_HOME` / 数据库里启动两次：版本、摘要、`/health`、首页 200、匿名访问受保护路径 401 |
+| `prune-hub.sh` | 主机上积压的东西：暂存目录、暂存件、各种备份、不再被 nginx 引用的网页目录、过期未完成的下载。**默认只列不删**；`--apply` 才按保留数（默认 5）删；正运行的东西、`CURRENT` 点名的、nginx include 还在引用的、最近一小时内动过的一律不碰 |
+| `check-cutover.py` | 只读的空闲快照（`swap-hub.sh --require-idle` 用）。`lost` 行不算到期待投递：那是中枢自己的裁决，不会再发，设备也确认不了 |
 | `acceptance-restart.sh` | 验收：`/health` 版本、页面 bundle 是否带这一版、批量 plan 的 dryRun 不变量、单会话重启（唯一写操作，可选）；每步 PASS/FAIL/SKIP，任一 FAIL 退出码 1 |
 | `acceptance-restart.test.sh` | 上面的自测：假 `curl` + 一文件夹 fixture，20 个场景 / 57 条断言（含「批量不给 dryRun 就拒跑且不发任何请求」「设置文件整份当 token 会被拒」） |
 | `../systemd/berry-hub.service.d/20-build-tag.conf.example` | 脚本写的那份 drop-in 的模板（`BERRY_BUILD_TAG`） |
 | `../systemd/berry-hub.service.d/20-idle-recycle.conf` | 空闲换代开关（与 `30-session-restart.conf` 是两个开关，别混） |
+
+每个脚本的自测都在 CI 的 `architecture.yml`（`imports` 一步）里跑；发布标签触发的那次也跑。
+
+## 一次发布（0.2.78 起）
+
+```bash
+# 本机（仓库内；hub 的别名在一份私有 ssh 配置里时带上 --ssh-config）
+deploy/scripts/stage-release.sh --version 0.2.78 --ssh-config <私有配置>
+
+# 主机：先看，再换。两条都由上一步的输出原样给出。
+ssh -F <私有配置> hub 'bash /root/deploy/deploy-release.sh --version 0.2.78 --dry-run'
+ssh -F <私有配置> hub 'bash /root/deploy/deploy-release.sh --version 0.2.78'
+```
+
+`deploy-release.sh` 把每一步的检查放在下一步之前：
+
+| 步 | 做什么 | 不过时 |
+|---|---|---|
+| 1 | 读 `PROVENANCE.txt`（或 `--asset/--sha256/--source` 手给）：可执行文件的哈希、`--version`、所在磁盘剩余 ≥ 1500 MB；谁构建的必须是 CI | 退出 2，什么都没动 |
+| 2 | `verify-candidate.py`：候选在隔离环境启动两次 | 退出 2 / 3，什么都没动 |
+| 3 | 写 `60-web-publish.conf`（`BERRY_WEB_PUBLISH_DIR=/var/www/berry-web-published`），然后 `swap-hub.sh --tag v<版本> --expect-app-version <版本>` | `swap-hub.sh` 自己回滚并核验旧版本（退出 6）；之后不再往下走 |
+| 4 | `/health`：`version`、`build.commit`（等于来历里的提交号，或注解标签的对象号）、`build.source`（`local` 要 `--allow-local-build`）、`webBuild.published` | 退出 3，**nginx 还没被碰** |
+| 5 | `swap-web.sh --adopt-core --public-url …`：nginx 的第一个 `/assets/` root 指向 `<发布目录>/current`，逐个文件经公网要一遍 | include 回滚，退出 3 |
+| 6 | 公网入口对一个未登录的 `POST` 不答 503（答 503 就是升级留下的写闸）；`acceptance-restart.sh --url <公网> --expect-version v<版本>`，token 走 stdin，取服务单元环境里的 `CLI_API_TOKEN`，没有再取 `settings.json` | 退出 3；`CURRENT` 如实写 `acceptance=failed` |
+| 7 | `prune-hub.sh` 只列（`--prune` 才删）；`/root/deploy/CURRENT` 写下版本、提交号、来源、哈希、暂存与发布目录、验收结果 | — |
+
+已经在跑同一版本同一提交（`/health` 说的）→ 退出 0，什么都不换（`--force` 才再换一次）。`--dry-run` 做所有不碰安装的事
+（预检、隔离启动、`swap-hub.sh --dry-run`、积压列表）并打印计划。`--skip-acceptance`、`--require-idle` 按需。
+
+有库结构变更的版本，换之前先把真库拷一份、让候选对着拷贝启动一次（`sqlite3 … ".backup"`，`env -i`，`DB_PATH` 指向拷贝，
+看 `/health`，删拷贝）——这一步没有进脚本：对着真数据的副本启动会跑定时任务，得由人决定要不要做。
 
 ## 验收（换完之后）
 
@@ -25,13 +66,16 @@ bash deploy/scripts/acceptance-restart.test.sh   # 自测（假 curl，不碰任
 
 ## 生产空闲检查
 
-生产换装需在同目录放置 `check-cutover.py` 并为 `swap-hub.sh` 加 `--require-idle`。该选项在备份前、准备停机前以及旧进程退出后各检查一次。末次检查若发现新写入，保留原配置和数据库，恢复原服务并记录 `deferred-after-drain`；`--dry-run` 仅核对换装参数，单独执行 `python3 deploy/scripts/check-cutover.py /root/.berry-bot/berry.db` 获取现场只读快照。退出码 0 是当时未观察到在途工作，不是分布式锁；1 为存在未结轮次、审批、未确认的到期待投递（不限创建时间）、活动任务、命令或创建，2 为无法核实。后两种结果均推迟切换，不清空记录、不代答审批。旧安装（unit `berry-hub` / 二进制 `/usr/local/bin/hapi` / 数据目录 `/root/.hapi`）须显式传 `--service berry-hub --bin /usr/local/bin/hapi --data-dir /root/.hapi` 并指定实际 DB_PATH；迁移到 `berry-hub` / `/usr/local/bin/berry-bot` / `/root/.berry-bot` 后按默认调用即可。使用 `python3 deploy/scripts/check-cutover.test.py` 回归。
+生产换装需在同目录放置 `check-cutover.py` 并为 `swap-hub.sh` 加 `--require-idle`。该选项在备份前、准备停机前以及旧进程退出后各检查一次。末次检查若发现新写入，保留原配置和数据库，恢复原服务并记录 `deferred-after-drain`；`--dry-run` 仅核对换装参数，单独执行 `python3 deploy/scripts/check-cutover.py /root/.berry-bot/berry.db` 获取现场只读快照。退出码 0 是当时未观察到在途工作，不是分布式锁；1 为存在未结轮次、审批、未确认的到期待投递（不限创建时间；`delivery_state='lost'` 的行不算——那是中枢自己的裁决，不会再发，设备也确认不了，算进去的话有过 `lost` 行的主机永远过不了这一关），活动任务、命令或创建，2 为无法核实。后两种结果均推迟切换，不清空记录、不代答审批。旧安装（unit `berry-hub` / 二进制 `/usr/local/bin/hapi` / 数据目录 `/root/.hapi`）须显式传 `--service berry-hub --bin /usr/local/bin/hapi --data-dir /root/.hapi` 并指定实际 DB_PATH；迁移到 `berry-hub` / `/usr/local/bin/berry-bot` / `/root/.berry-bot` 后按默认调用即可。使用 `python3 deploy/scripts/check-cutover.test.py` 回归。
 
 ### 未决事项的处理
 
 `review` 只返回未结类别、负责方与下一步，不含账号、设备名、会话正文或凭据。`pending_*` 需要从 Core 查询原命令或创建回执。`unresolved_commands` 要由 Core 对照原操作与投递记录，`unresolved_creations` 要由设备核实预留会话身份。未确认消息应核实原消费确认，未完轮次应核实原任务；只有原会话所有者能决定待审批请求。`unknown`、未识别状态和空状态都不会通过空闲检查。请勿为满足门禁重发、删除或改写现有数据。数据库备份仅供人工灾难恢复，应用回滚保留新写入。
 
-## 一次换装
+## 手动换装（0.2.78 之前的中枢，或回滚）
+
+0.2.78 起走上面的 `stage-release.sh` + `deploy-release.sh`。给不发布网页的旧中枢换装、或按 `RECEIPT.txt` 里的那行回滚时，
+才直接用 `swap-hub.sh`：
 
 ```bash
 # 1) 本机压好、传到 hub 的 stage 目录（新机 github.com 不可达，见 CLAUDE.md §七）
@@ -50,6 +94,8 @@ sha256sum berry-bot            # 与 release 的 checksums 比对，下面第 3 
     --asset /root/berry-stage-v29.246-stack/berry-bot \
     --sha256 <release 里的 sha256>
 ```
+
+在 SSH 里跑要防断线：`nohup … > swap.log 2>&1 & wait $!`（停机阶段起，HUP 会触发它的回滚）。`deploy-release.sh` 自己做这件事。
 
 示例的 `0.2.0` 仅示意，须按发布清单填写。`--tag` 写入 `BERRY_BUILD_TAG`，只是 `/health.version` 的标签，**不是二进制版本证据**。`--expect-version` 仍只指定健康标签（默认 `--tag`）。独立的 `--expect-app-version` 是 `berry-bot --version` 的应用版本；`vX.Y.Z` 默认取 `X.Y.Z`，非标准标签必须显式传入。发布摘要和应用版本均应来自可信发布清单。
 
@@ -83,19 +129,10 @@ sha256sum berry-bot            # 与 release 的 checksums 比对，下面第 3 
 
 ## CI 里怎么用
 
-```yaml
-# .github/workflows/deploy-hub.yml（示意）
-- name: stage the asset on the hub
-  run: |
-    scp dist/berry-bot root@${{ secrets.HUB_HOST }}:/root/berry-stage-${{ github.ref_name }}/berry-bot
-- name: swap
-  run: |
-    ssh root@${{ secrets.HUB_HOST }} \
-      "/root/deploy/swap-hub.sh --tag ${{ github.ref_name }} \
-         --expect-app-version ${{ steps.release.outputs.app_version }} \
-         --asset /root/berry-stage-${{ github.ref_name }}/berry-bot \
-         --sha256 ${{ steps.checksums.outputs.sha256 }}"
-```
+CI 不往生产发版（它没有主机的凭据），只跑这些脚本的自测：`.github/workflows/architecture.yml` 的 `imports` 一步跑
+`check-cutover.test.py`、`swap-hub.test.sh`、`swap-web.test.sh`、`acceptance-restart.test.sh`、`prune-hub.test.sh`、
+`deploy-release.test.sh`、`stage-release.test.sh`；发布标签触发的那次（`release-continuity`）也跑。发版本身从一台能到主机
+的机器上走「一次发布」那两条命令。
 
 ## 自测
 
@@ -104,23 +141,50 @@ bash -n deploy/scripts/swap-hub.sh
 bash -n deploy/scripts/swap-hub.test.sh
 shellcheck -S warning deploy/scripts/swap-hub{,.test}.sh
 bash deploy/scripts/swap-hub.test.sh
+for t in swap-web prune-hub deploy-release stage-release; do bash "deploy/scripts/$t.test.sh"; done
+python3 deploy/scripts/check-cutover.test.py
 ```
 
-每例独立临时目录，假 `systemctl`、`curl`、`sqlite3`，用硬链接模拟 `/proc/<pid>/exe`。健康响应独立于 drop-in。覆盖摘要和版本错误、旧配置损坏、停机及部分停机、备份、reload、安装、重命名、中断、启动、PID 漂移、运行文件和版本不符、异常健康响应，以及回退写入、重启或旧健康验证再次失败。另验原先停机、原文件缺失、锁与 dry-run。自测不代表真实 systemd、生产二进制或跨端会话恢复已验收。
+`swap-hub.test.sh`：每例独立临时目录，假 `systemctl`、`curl`、`sqlite3`，用硬链接模拟 `/proc/<pid>/exe`。健康响应独立于 drop-in。覆盖摘要和版本错误、旧配置损坏、停机及部分停机、备份、reload、安装、重命名、中断、启动、PID 漂移、运行文件和版本不符、异常健康响应，以及回退写入、重启或旧健康验证再次失败。另验原先停机、原文件缺失、锁与 dry-run。自测不代表真实 systemd、生产二进制或跨端会话恢复已验收。
 
 ## A release is two halves: the binary and the web assets
 
 The Core embeds its own `index.html`, and nginx answers `/assets/` from a directory under `/var/www`. A build is only
 "deployed" when both halves are that build — a hub swap alone leaves the new HTML asking for chunks the static side does
 not have (2026-12-17: `0.2.16` served `index-DVAlZa5Z.js` while nginx answered 500, which reads to a person as "nothing
-was updated").
+was updated"; 2026-12-25, twice more, the second time for about four and a half hours).
+
+**0.2.78 起，网页跟着中枢走。** 服务设了 `BERRY_WEB_PUBLISH_DIR`（`deploy-release.sh` 写的 `60-web-publish.conf`）时，中枢
+每次启动把内嵌的网页原样写到 `<目录>/<构建号>/`，核对每个文件的大小，再把 `current` 软链原子地转过去（`hub/src/web/publishEmbeddedWeb.ts`；
+最新的 3 个构建目录留着，`current` 指向的那个另外保留、永不清理）。`swap-web.sh --adopt-core` 做一次：nginx include 里 `/assets/` 的第一个
+`root` 改成 `<目录>/current`，原先排第一的那个降为兜底（还开着旧标签页的浏览器要的旧块仍能拿到）。此后每次换中枢，
+`current` 自己转过去，网页不可能落后于中枢。
 
 ```bash
-sudo deploy/scripts/swap-hub.sh --tag 0.2.16 --asset … --sha256 …
-sudo deploy/scripts/swap-web.sh --tag 016-<short-sha> --dist /root/berry-stage-0.2.16/web-dist
-sudo deploy/scripts/swap-web.sh --check     # the Core's own entry chunk is served with 200
+sudo deploy/scripts/swap-web.sh --adopt-core --public-url https://berry.ucyy.cn
+sudo deploy/scripts/swap-web.sh --check --public-url https://berry.ucyy.cn
 ```
 
-`swap-web.sh` installs into `/var/www/berry-web-<tag>`, makes it the first `root` of the `/assets/` chain (the one it
-displaced stays as the fallback for a tab that still holds an older chunk), tests and reloads nginx, verifies the chunk
-the Core's HTML names, rolls the include back if that chunk is not served, and writes `/root/swap-web-<tag>-RECEIPT.txt`.
+- **`--public-url` 是必填的。** 校验问的是 nginx：构建里的每一个文件都经公网地址要一遍，有一个不是 200，include 就回滚。
+  2026-12-25 的旧检查问的是中枢自己（`127.0.0.1:3006`，它发的是内嵌的网页），于是 nginx 答着 500 而检查通过。
+  没有一个能看见 nginx 的地址，脚本宁可拒绝，也不盲着通过。
+- include 里最多留 6 个 root（第一个加 5 个兜底），多出来的从链尾去掉，最后保留的那个以 `=404` 收尾。过去每换一次加一个，
+  2026-12-25 数到 57 个，越过 nginx 内部重定向的上限后整条链都答 500（`rewrite or internal redirection cycle`）。
+- `--tag T --dist D` 留给不发布网页的旧中枢：装到 `/var/www/berry-web-<T>`，同样要求它的入口块与中枢 HTML 点名的一致。
+- 收据在 `/root/swap-web-<label>-RECEIPT.txt`。
+
+`/health` 多了两样：`build`（`commit` / `source`（`ci` | `local` | `unknown`）/ `builtAt`，编译时由 `bun build --define`
+写进二进制——CI 取被检出的那棵树的 `HEAD`，工作站上的构建只有在树干净时才有提交号，且一律是 `local`）和 `webBuild`
+（`id` / `dir` / `published` / `files` / `error`）。`deploy-release.sh` 在碰 nginx 之前先读它们。
+
+## 主机积压
+
+```bash
+bash deploy/scripts/prune-hub.sh              # 只列：件数、总大小、最大的几件、按类别
+bash deploy/scripts/prune-hub.sh --apply      # 按保留数（默认 5，或 BERRY_DEPLOY_KEEP）删
+```
+
+2026-12-25 磁盘 80 GB 用满，中枢停了两个半小时。每一次发布都留下一个暂存件、一个备份件、一个网页目录、一个暂存目录、
+一份 drop-in 备份。脚本认得这些东西，按修改时间保留最新的 N 个；正运行的二进制及其所在目录、`/root/deploy/CURRENT`
+点名的暂存目录与发布目录、nginx include 里还在引用的每个 root、发布目录本身与 `current` 指向的构建、最近一小时内动过的，
+一律不碰，也不占保留名额。`deploy-release.sh` 每次发布后只跑列出的那一步；要删就 `--prune`。

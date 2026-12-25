@@ -64,6 +64,7 @@ describe('high-frequency read-only JSON routes weak ETag / 304 (OPT-24a)', () =>
             getFutureScheduledMessageCounts: () => new Map(),
             getNextScheduledAtBySessionIds: () => new Map(),
             getSessionTaskSummaries: () => new Map(),
+            getPromptWait: () => undefined,
             allocateAttachedJobVersion: () => ++watermark,
             getPrimaryAttachedJobsBySessionIds: () => new Map()
         } as unknown as SyncEngine
@@ -314,6 +315,7 @@ describe('high-frequency read-only JSON routes weak ETag / 304 (OPT-24a)', () =>
             getFutureScheduledMessageCounts: () => new Map(),
             getNextScheduledAtBySessionIds: () => new Map(),
             getSessionTaskSummaries: () => new Map(),
+            getPromptWait: () => undefined,
             allocateAttachedJobVersion: () => 1,
             getPrimaryAttachedJobsBySessionIds: () => new Map()
         } as unknown as SyncEngine

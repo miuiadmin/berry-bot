@@ -1,6 +1,23 @@
+import type { ExecSyncOptionsWithStringEncoding } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { dirname, isAbsolute, join } from 'node:path';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+
+// The commit of the tree being built, or nothing when there is none to name: no git here, or a workstation tree
+// something was changed in.
+function gitCommit(): string {
+    const quiet: ExecSyncOptionsWithStringEncoding = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] };
+    try {
+        const head = execFileSync('git', ['rev-parse', 'HEAD'], quiet).trim();
+        if (process.env.GITHUB_ACTIONS === 'true') {
+            return head;
+        }
+        return execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], quiet).trim() ? '' : head;
+    } catch {
+        return '';
+    }
+}
 
 const DEFAULT_TARGETS = [
     'bun-darwin-x64',
@@ -212,10 +229,26 @@ async function buildTarget(projectRoot: string, target: string, outdir: string, 
     mkdirSync(dirname(outfile), { recursive: true });
     const featureFlag = getFeatureFlag(platform, arch);
 
+    // Which tree this is and who built it, written into the file (`shared/src/buildInfo.ts` → `/health.build`):
+    // in CI the tree that was checked out — the exact release commit, whichever of a tag's two hashes the event
+    // carries; on a workstation the tree at HEAD, and only while nothing in it is changed — a tree with changes
+    // in it is no commit. A deploy that refuses workstation builds reads the answer off the hub itself, not off
+    // a label beside it.
+    const buildCommit = (process.env.BERRY_BUILD_COMMIT ?? gitCommit()).trim();
+    const buildSource = process.env.BERRY_BUILD_SOURCE ?? (process.env.GITHUB_ACTIONS === 'true' ? 'ci' : 'local');
+    const buildTime = new Date().toISOString();
+    const defines = [
+        `--define:__BERRY_BUILD_COMMIT__=${JSON.stringify(buildCommit || '')}`,
+        `--define:__BERRY_BUILD_SOURCE__=${JSON.stringify(buildSource)}`,
+        `--define:__BERRY_BUILD_TIME__=${JSON.stringify(buildTime)}`
+    ];
+    console.log(`[build:exe] build identity: ${buildSource} ${buildCommit || '(no commit)'}`);
+
     const cmd = [
         process.execPath,
         'build',
         '--compile',
+        ...defines,
         '--no-compile-autoload-dotenv',
         // Smaller idle footprint per wrapper process: split lazily imported
         // modules so they are only loaded on demand, and precompile bytecode.

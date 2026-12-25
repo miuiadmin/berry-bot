@@ -39,6 +39,13 @@ data class SessionSummary(
      * and no background task is declared. Absent on older hubs.
      */
     val derivedToolWork: Boolean? = null,
+    /**
+     * Hub-derived (0.2.78): what a prompt waiting in the session's queue is
+     * waiting for, or null when nothing waits. Absent on older hubs. It is the
+     * hub's answer, not a rule — a row under a waiting message repeats it
+     * rather than guessing from the message's age.
+     */
+    val promptWait: PromptWait? = null,
     val futureScheduledMessageCount: Int = 0,
     /** Epoch ms of the soonest uninvoked future scheduled message, or null. */
     val nextScheduledAt: Long? = null,

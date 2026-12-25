@@ -7,12 +7,14 @@ import {
     SESSION_TASK_MAX_TEXT_LENGTH,
     SESSION_TASK_MIN_INTERVAL_MS,
     type CreateSessionTaskRequest,
+    type QueuedPromptWait,
     type SessionTask,
     type SessionTaskErrorCode,
     type SessionTaskRun,
     type UpdateSessionTaskRequest
 } from '@berry/protocol'
 import { formatFutureRelativeTime, formatScheduledTime } from '@/lib/scheduledTime'
+import { promptWaitNotice } from '@/lib/promptWait'
 
 type Translate = (key: string, params?: Record<string, string | number>) => string
 
@@ -341,7 +343,13 @@ export function applySessionTaskEdit(task: SessionTask, request: UpdateSessionTa
 export type TaskStatus = { text: string; tone: 'normal' | 'warning'; /** What a screen reader hears; changes only on a state change. */ live: string }
 
 /** One line under a task: when it runs next, or what is holding it up. */
-export function taskStatus(task: SessionTask, t: Translate, now: number = Date.now()): TaskStatus {
+export function taskStatus(
+    task: SessionTask,
+    t: Translate,
+    now: number = Date.now(),
+    /** What the session's waiting prompts are waiting for, as the hub says; undefined on a hub that does not say. */
+    promptWait?: QueuedPromptWait | null
+): TaskStatus {
     if (task.state === 'paused') {
         // A task the hub paused *because of a reason* says the reason: "paused" alone would hide why, and why is the
         // only thing a person can act on (the hub pauses a loop whose session only a hand can open).
@@ -364,6 +372,16 @@ export function taskStatus(task: SessionTask, t: Translate, now: number = Date.n
                 ? t('tasks.waitingUntil', { reason, when: formatScheduledTime(task.deadlineAt) })
                 : reason
             return { text, tone: 'normal', live: text }
+        }
+        // The prompt is out and nothing is the matter with it: what the hub says it waits for, when the hub says
+        // (0.2.78) — a prompt behind a working turn waits for that turn, and the row under the message says so too.
+        // A wait that has gone wrong is the task's own to report (`waitingReason`, `lastError`), not this.
+        if (promptWait) {
+            const notice = promptWaitNotice(promptWait, now)
+            if (notice.key !== 'queuedMessages.waitStuck') {
+                const text = t(notice.key, notice.params)
+                return { text, tone: 'normal', live: text }
+            }
         }
         const text = t('tasks.sentWaiting')
         return { text, tone: 'normal', live: text }

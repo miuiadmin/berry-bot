@@ -4,6 +4,7 @@ import {
     abandonSessionTurnRecovery,
     closeDanglingSessionTurns,
     closeSessionTurn,
+    getOpenSessionTurnStartedAt,
     listSessionTurns,
     openSessionTurn,
     resumeInterruptedSessionTurn,
@@ -23,6 +24,11 @@ export class TurnStore {
 
     close(sessionId: string, endedAt: number, reason: SessionTurnEndReason): boolean {
         return closeSessionTurn(this.db, sessionId, endedAt, reason)
+    }
+
+    /** When the session's open turn began — the record that survives a hub restart, unlike the cache's copy. */
+    openStartedAt(sessionId: string): number | null {
+        return getOpenSessionTurnStartedAt(this.db, sessionId)
     }
 
     closeDangling(now: number, recoveryWindowMs: number): string[] {

@@ -1326,6 +1326,14 @@
     <string name="queued_awaiting_pickup">The server received this message. Agent pickup is not confirmed.</string>
     <string name="queued_delivery_uncertain">Checking whether this message has run. The system handles it on its own.</string>
     <string name="queued_pickup_guidance">Do not resend. If stuck, restart from the session menu. If blocked by background work, review the force restart confirmation.</string>
+    <string name="queued_wait_turn">Sent. Waiting for the agent\'s current turn to end.</string>
+    <string name="queued_wait_turn_silent">Sent. Waiting for the agent\'s current turn to end. It has sent nothing for %1$d min; if that goes on, stop the turn.</string>
+    <string name="queued_wait_user">Sent. Waiting for you to answer or approve the request above.</string>
+    <string name="queued_wait_starting">Sent. Waiting for the agent to start.</string>
+    <string name="queued_wait_offline">Sent. Waiting for the agent on this machine to come back.</string>
+    <string name="queued_wait_dispatch">Sent. Being handed to the agent.</string>
+    <string name="queued_wait_dispatch_retry">Sent. The agent has not taken it yet, and the server is trying again (attempt %1$d). Do not resend.</string>
+    <string name="queued_wait_stuck">Sent, but %1$d min on it has not reached the agent. Do not resend. If the session is stuck, restart it from the session menu.</string>
     <string name="queued_pickup_confirmed">Agent receipt confirmed. This does not mean the task is complete.</string>
     <string name="chat_notice_send_cancelled_unconfirmed">Removed from the queue, but the agent could not be reached. If it already has the message, it may still run.</string>
     <string name="chat_notice_send_cancel_unconfirmed">Could not confirm the message was cancelled — check the conversation</string>

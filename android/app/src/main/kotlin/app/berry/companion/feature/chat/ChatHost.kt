@@ -254,6 +254,8 @@ internal fun ChatHost(
         LocalChatInspection provides actions,
         LocalChatInteractions provides interactions,
         LocalChatMedia provides media,
+        // What the hub says this session's waiting prompts wait for: read by every waiting row under it.
+        LocalPromptWait provides state.promptWait,
         LocalMarkdownRenderCache provides viewModel.markdownCache,
         LocalMarkdownLinkHandler provides rememberChatLinkHandler(
             onOpenFile = openFile,

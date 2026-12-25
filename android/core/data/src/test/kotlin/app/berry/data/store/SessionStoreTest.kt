@@ -6,11 +6,13 @@ import app.berry.data.sse.SseSubscriptionKey
 import app.berry.protocol.wire.AttachedJob
 import app.berry.protocol.wire.AttachedJobPrimaryState
 import app.berry.protocol.wire.PendingRequest
+import app.berry.protocol.wire.PromptWait
 import app.berry.protocol.wire.SessionSummaryMetadata
 import app.berry.protocol.wire.jobClaim
 import app.berry.protocol.wire.jobState
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -328,6 +330,59 @@ class SessionStoreTest {
         testScheduler.advanceTimeBy(10_000)
         testScheduler.runCurrent()
         assertEquals(1, server.requestCount, "the verdict rides the caches; no refetch is forced")
+    }
+
+    @Test
+    fun `what the session's prompts wait for rides the row and the detail, and survives the paths that rebuild them`() = runStoreTest { store, server ->
+        val behindTurn = PromptWait(
+            reason = "agent_turn",
+            since = 1_700_000_000_000L,
+            turnStartedAt = 1_699_999_000_000L,
+            lastProgressAt = 1_700_000_000_005L,
+        )
+        server.enqueueJson(sessionsResponseJson(summary("s1", updatedAt = 100).copy(promptWait = behindTurn)))
+        store.refresh()
+        assertEquals(behindTurn, store.sessions.value.single().promptWait)
+
+        // Said again by the other connection: the same answer is no change — the row keeps its identity.
+        val row = store.sessions.value.single()
+        store.applyPromptWait("s1", behindTurn)
+        assertSame(row, store.sessions.value.single())
+
+        // A record does not carry it, and does not drop it either.
+        store.applySessionEvent(globalScope, sessionUpdatedEvent("s1", fullSessionJson(session("s1", updatedAt = 200))))
+        val afterRecord = store.sessions.value.single()
+        assertEquals(200, afterRecord.updatedAt)
+        assertEquals(behindTurn, afterRecord.promptWait, "a full record dropped the row's answer")
+
+        // The detail carries it from its read; the event tells both caches again.
+        server.enqueueJson("""{"session":${fullSessionJson(session("s1", updatedAt = 300).copy(promptWait = behindTurn))}}""")
+        store.loadSessionDetail("s1")
+        assertEquals(behindTurn, store.currentDetail("s1")?.promptWait)
+        val handing = PromptWait(reason = "dispatching", since = 1_700_000_000_000L, attempts = 1)
+        store.applyPromptWait("s1", handing)
+        assertEquals(handing, store.currentDetail("s1")?.promptWait)
+        assertEquals(handing, store.sessions.value.single().promptWait)
+        store.applySessionEvent(globalScope, sessionUpdatedEvent("s1", fullSessionJson(session("s1", updatedAt = 400))))
+        assertEquals(handing, store.currentDetail("s1")?.promptWait, "a full record dropped the detail's answer")
+
+        // A read that was on the wire when the stream spoke lands with the newer answer, not the one from before it.
+        server.enqueue(
+            MockResponse().setBody("""{"session":${fullSessionJson(session("s1", updatedAt = 500).copy(promptWait = behindTurn))}}""")
+                .setBodyDelay(200, TimeUnit.MILLISECONDS),
+        )
+        val read = async(start = CoroutineStart.UNDISPATCHED) { store.loadSessionDetail("s1") }
+        store.applyPromptWait("s1", handing)
+        assertEquals(handing, read.await().promptWait)
+        // A read that began after the stream spoke takes the hub's own answer.
+        Thread.sleep(5)
+        server.enqueueJson("""{"session":${fullSessionJson(session("s1", updatedAt = 600))}}""")
+        assertNull(store.loadSessionDetail("s1").promptWait)
+
+        // The last prompt taken: nothing waits, said once.
+        store.applyPromptWait("s1", null)
+        assertNull(store.currentDetail("s1")?.promptWait)
+        assertNull(store.sessions.value.single().promptWait)
     }
 
     @Test

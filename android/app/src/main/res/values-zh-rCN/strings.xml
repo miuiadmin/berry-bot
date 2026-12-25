@@ -1317,6 +1317,14 @@
     <string name="queued_awaiting_pickup">服务端已收到，Agent 尚未确认接收。</string>
     <string name="queued_delivery_uncertain">正在核实这条消息是否已执行，系统会自动处理。</string>
     <string name="queued_pickup_guidance">请勿重发。若一直卡住，可从会话菜单重启；若后台任务阻塞，再确认是否强制重启。</string>
+    <string name="queued_wait_turn">已发送，正在等 Agent 当前这一轮结束。</string>
+    <string name="queued_wait_turn_silent">已发送，正在等 Agent 当前这一轮结束。它已经 %1$d 分钟没有新输出；若一直如此，可停止当前这一轮。</string>
+    <string name="queued_wait_user">已发送，正在等你回答或确认上面的请求。</string>
+    <string name="queued_wait_starting">已发送，正在等 Agent 启动。</string>
+    <string name="queued_wait_offline">已发送，正在等这台机器上的 Agent 上线。</string>
+    <string name="queued_wait_dispatch">已发送，正在交给 Agent。</string>
+    <string name="queued_wait_dispatch_retry">已发送，Agent 还没有接走，服务端正在重试（第 %1$d 次）。请勿重发。</string>
+    <string name="queued_wait_stuck">已发送，但过了 %1$d 分钟还没交给 Agent。请勿重发。若会话卡住，可从会话菜单重启。</string>
     <string name="queued_pickup_confirmed">Agent 已确认接收，不代表任务已完成。</string>
     <string name="chat_notice_send_cancelled_unconfirmed">已从排队中移除，但没连上代理。代理若已收到这条消息，仍可能执行。</string>
     <string name="chat_notice_send_cancel_unconfirmed">没能确认这条消息是否取消了，请回对话里看一眼</string>

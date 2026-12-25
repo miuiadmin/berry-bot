@@ -1,6 +1,7 @@
 import type { AgentState, AttachedJob, ExternalRef, Metadata, Session, TodoItem, WorktreeMetadata } from './schemas'
 import type { AttachedJobPrimaryState } from './sessionJobs'
 import type { SessionReadState } from './sessionReadState'
+import type { QueuedPromptWait } from './queuedWait'
 import type { ConversationHistoryCapabilities } from './conversationHistory'
 import { isKnownFlavor } from './flavors'
 import type { AgentFlavor } from './modes'
@@ -136,6 +137,12 @@ export type SessionSummary = {
     activeTaskCount: number
     /** Epoch ms of the earliest next run among the session's active tasks, or null. */
     nextTaskRunAt: number | null
+    /**
+     * What a prompt waiting in this session's queue is waiting for, or null when nothing waits. Said by the hub from
+     * what it sees, never inferred from age. Optional: older hubs never send it, and a client that finds none keeps the
+     * sentence it had.
+     */
+    promptWait?: QueuedPromptWait | null
     /**
      * Primary running session-attached job (tiann/hapi#1404), or null.
      * Independent of agent `active` / thinking — work that outlives the agent.
@@ -435,6 +442,7 @@ export function toSlimSessionSummary(
     if (slim.nextScheduledAt === null) delete slim.nextScheduledAt
     if (slim.activeTaskCount === 0) delete slim.activeTaskCount
     if (slim.nextTaskRunAt === null) delete slim.nextTaskRunAt
+    if (slim.promptWait == null) delete slim.promptWait
     if (slim.attachedJob === null) delete slim.attachedJob
     if (slim.attachedJobUpdatedAt === 0) delete slim.attachedJobUpdatedAt
     if (isDefaultReadState(slim.readState)) delete slim.readState

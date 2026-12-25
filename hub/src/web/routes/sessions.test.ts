@@ -2541,6 +2541,7 @@ describe('sessions routes', () => {
             },
             getNextScheduledAtBySessionIds: (_ids: string[]) => new Map<string, number>(),
             getSessionTaskSummaries: () => new Map(),
+            getPromptWait: () => undefined,
             getPrimaryAttachedJobsBySessionIds: () => new Map(),
             allocateAttachedJobVersion: () => Date.now(),
             resolveSessionAccess: () => ({ ok: false, reason: 'not-found' as const })
@@ -2601,6 +2602,7 @@ describe('sessions routes', () => {
             getFutureScheduledMessageCounts: () => new Map([['slim-session', 0]]),
             getNextScheduledAtBySessionIds: () => new Map([['slim-session', null]]),
             getSessionTaskSummaries: () => new Map(),
+            getPromptWait: () => undefined,
             getPrimaryAttachedJobsBySessionIds: () => new Map(),
             allocateAttachedJobVersion: () => 111,
             resolveSessionAccess: () => ({ ok: false, reason: 'not-found' as const })
@@ -2692,6 +2694,7 @@ describe('sessions routes', () => {
             getFutureScheduledMessageCounts: () => new Map([['sched-session', 2]]),
             getNextScheduledAtBySessionIds: () => new Map([['sched-session', 1700000000000]]),
             getSessionTaskSummaries: () => new Map([['sched-session', { activeTaskCount: 2, nextTaskRunAt: 1700000000001 }]]),
+            getPromptWait: () => undefined,
             getPrimaryAttachedJobsBySessionIds: () => new Map(),
             allocateAttachedJobVersion: () => 0,
             resolveSessionAccess: () => ({ ok: false, reason: 'not-found' as const })
@@ -2732,6 +2735,7 @@ describe('sessions routes', () => {
                 asked.push(ids)
                 return summaries
             },
+            getPromptWait: () => undefined,
             getPrimaryAttachedJobsBySessionIds: () => new Map(),
             allocateAttachedJobVersion: () => Date.now(),
             searchSessionContent: () => [{
@@ -2774,6 +2778,7 @@ describe('sessions routes', () => {
             getFutureScheduledMessageCounts: (ids: string[]) => new Map(ids.map((id) => [id, 0])),
             getNextScheduledAtBySessionIds: (ids: string[]) => new Map(ids.map((id) => [id, null])),
             getSessionTaskSummaries: () => new Map(),
+            getPromptWait: () => undefined,
             getPrimaryAttachedJobsBySessionIds: () => new Map(),
             allocateAttachedJobVersion: () => Date.now(),
             hasPotentiallyIncompleteSessionContent: (namespace: string, query: string, sessionIds?: readonly string[]) => {
@@ -2839,6 +2844,7 @@ describe('sessions routes', () => {
             getFutureScheduledMessageCounts: (ids: string[]) => new Map(ids.map((id) => [id, 0])),
             getNextScheduledAtBySessionIds: (ids: string[]) => new Map(ids.map((id) => [id, null])),
             getSessionTaskSummaries: () => new Map(),
+            getPromptWait: () => undefined,
             getPrimaryAttachedJobsBySessionIds: () => new Map(),
             allocateAttachedJobVersion: () => Date.now(),
             hasPotentiallyIncompleteSessionContent: () => false,
@@ -2874,6 +2880,7 @@ describe('sessions routes', () => {
             getFutureScheduledMessageCounts: () => new Map(),
             getNextScheduledAtBySessionIds: () => new Map(),
             getSessionTaskSummaries: () => new Map(),
+            getPromptWait: () => undefined,
             searchSessionContent: () => []
         } as unknown as Partial<SyncEngine>
         const app = new Hono<WebAppEnv>()
@@ -2906,7 +2913,8 @@ describe('sessions routes', () => {
             },
             getFutureScheduledMessageCounts: () => new Map(),
             getNextScheduledAtBySessionIds: () => new Map(),
-            getSessionTaskSummaries: () => new Map()
+            getSessionTaskSummaries: () => new Map(),
+            getPromptWait: () => undefined
         } as unknown as Partial<SyncEngine>
         const app = new Hono<WebAppEnv>()
         app.use('*', async (c, next) => {
@@ -3018,6 +3026,7 @@ describe('sessions routes', () => {
             getFutureScheduledMessageCounts: (ids: string[]) => new Map(ids.map((id) => [id, 0])),
             getNextScheduledAtBySessionIds: (_ids: string[]) => new Map<string, number>(),
             getSessionTaskSummaries: () => new Map(),
+            getPromptWait: () => undefined,
             getPrimaryAttachedJobsBySessionIds: () => new Map(),
             allocateAttachedJobVersion: () => Date.now(),
             resolveSessionAccess: () => ({ ok: false, reason: 'not-found' as const })
@@ -3176,6 +3185,7 @@ describe('sessions routes', () => {
             getFutureScheduledMessageCounts: (ids: string[]) => new Map(ids.map((id) => [id, 0])),
             getNextScheduledAtBySessionIds: (_ids: string[]) => new Map<string, number>(),
             getSessionTaskSummaries: () => new Map(),
+            getPromptWait: () => undefined,
             getPrimaryAttachedJobsBySessionIds: () => new Map(),
             allocateAttachedJobVersion: () => Date.now(),
             resolveSessionAccess: () => ({ ok: false, reason: 'not-found' as const })
@@ -3213,6 +3223,7 @@ describe('sessions routes', () => {
             getFutureScheduledMessageCounts: (ids: string[]) => new Map(ids.map((id) => [id, 0])),
             getNextScheduledAtBySessionIds: (_ids: string[]) => new Map<string, number>(),
             getSessionTaskSummaries: () => new Map(),
+            getPromptWait: () => undefined,
             allocateAttachedJobVersion: (id: string) => {
                 expect(id).toBe(session.id)
                 callOrder.push('allocate')
@@ -3302,6 +3313,7 @@ describe('list job verdict opt-in', () => {
             getFutureScheduledMessageCounts: (ids: string[]) => new Map(ids.map((id) => [id, 0])),
             getNextScheduledAtBySessionIds: () => new Map<string, number>(),
             getSessionTaskSummaries: () => new Map(),
+            getPromptWait: () => undefined,
             allocateAttachedJobVersion: () => 7,
             getPrimaryAttachedJobsBySessionIds: (ids: string[]) => {
                 calls.batch += 1

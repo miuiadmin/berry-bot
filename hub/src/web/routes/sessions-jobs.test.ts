@@ -53,6 +53,7 @@ describe('session-attached jobs routes (tiann/hapi#1404)', () => {
             getFutureScheduledMessageCounts: () => new Map(),
             getNextScheduledAtBySessionIds: () => new Map(),
             getSessionTaskSummaries: () => new Map(),
+            getPromptWait: () => undefined,
             getPrimaryAttachedJobsBySessionIds: (ids: string[]) => {
                 const map = new Map<string, AttachedJob>()
                 const primary = [...jobs.values()].find((j) => j.status === 'running')
@@ -217,6 +218,7 @@ describe('session-attached jobs routes (tiann/hapi#1404)', () => {
             getFutureScheduledMessageCounts: () => new Map([[session.id, 0]]),
             getNextScheduledAtBySessionIds: () => new Map([[session.id, null]]),
             getSessionTaskSummaries: () => new Map(),
+            getPromptWait: () => undefined,
             getPrimaryAttachedJobsBySessionIds: (ids: string[]) => {
                 const map = new Map<string, AttachedJob>()
                 for (const id of ids) map.set(id, job)

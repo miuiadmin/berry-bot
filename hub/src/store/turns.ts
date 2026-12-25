@@ -66,6 +66,17 @@ export function closeSessionTurn(db: Database, sessionId: string, endedAt: numbe
     return result.changes > 0
 }
 
+/** When the session's open turn began, or null when none is open. */
+export function getOpenSessionTurnStartedAt(db: Database, sessionId: string): number | null {
+    const row = db.prepare(`
+        SELECT started_at FROM session_turns
+        WHERE session_id = ? AND ended_at IS NULL
+        ORDER BY started_at DESC, id DESC
+        LIMIT 1
+    `).get(sessionId) as { started_at: number } | undefined
+    return row?.started_at ?? null
+}
+
 /**
  * Closes turns left open by a previous hub process. Nobody knows when they
  * really ended, so each ends at its session's newest message, which is the

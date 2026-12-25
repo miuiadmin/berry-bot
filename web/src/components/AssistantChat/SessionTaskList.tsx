@@ -5,6 +5,7 @@ import { isSessionTaskGone, useSessionTaskMutations } from '@/hooks/queries/useS
 import { formatTaskInterval, formatTaskIntervalCount, taskStatus } from '@/lib/sessionTasks'
 import { useOptionalAddToast } from '@/lib/toast-context'
 import { useTranslation } from '@/lib/use-translation'
+import { useOptionalQueuedMessageActions } from './queuedMessageActions'
 import { SessionTaskInlineEditor } from './SessionTaskInlineEditor'
 import { taskRequestErrorMessage, TEXT_BUTTON_CLASS } from './SessionTaskFields'
 import { PendingSection } from './PendingSection'
@@ -111,7 +112,9 @@ function SessionTaskRow({ task, mutations, editing, onEditChange }: {
     const deleteButtonRef = useRef<HTMLButtonElement | null>(null)
     const editButtonRef = useRef<HTMLButtonElement | null>(null)
     const keepButtonRef = useRef<HTMLButtonElement | null>(null)
-    const status = taskStatus(task, t)
+    // What a prompt out for this task waits for, as the hub says of the session (the rows under messages say the same).
+    const promptWait = useOptionalQueuedMessageActions()?.promptWait
+    const status = taskStatus(task, t, Date.now(), promptWait)
     const paused = task.state === 'paused'
     const pausePending = mutations.setPaused.isPending && mutations.setPaused.variables?.taskId === task.id
     const runPending = mutations.runNow.isPending && mutations.runNow.variables === task.id

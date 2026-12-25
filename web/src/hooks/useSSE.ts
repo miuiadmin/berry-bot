@@ -29,6 +29,8 @@ import type {
     SyncEvent
 } from '@/types/api'
 import { observeSessionDetail } from '@/lib/sessionDetailRead'
+import type { QueuedPromptWait } from '@berry/protocol'
+import { notePromptWaitSaid, samePromptWait } from '@/lib/promptWait'
 import { queryKeys } from '@/lib/query-keys'
 import { appGapResyncQueue } from '@/lib/sseResync'
 import { queueBotLedgerInvalidation, queueBotSummariesInvalidation } from '@/hooks/queries/useBots'
@@ -823,6 +825,8 @@ export function useSSE(options: {
                 const existing = existingIndex >= 0 ? previous.sessions[existingIndex] : undefined
                 const summary = {
                     ...toSessionSummary(session),
+                    // The row's last answer about what its prompts wait for stands: a record does not carry it.
+                    ...(existing?.promptWait !== undefined ? { promptWait: existing.promptWait } : {}),
                     attachedJob: existing?.attachedJob ?? null,
                     attachedJobUpdatedAt: existing?.attachedJobUpdatedAt ?? 0,
                     // The hub's opt-in verdict rides with the projection it
@@ -972,6 +976,30 @@ export function useSSE(options: {
                 }
             })
             return patched
+        }
+
+        // What a session's waiting prompts are waiting for rides with its detail and its list row, from REST; a change
+        // to it arrives as its own event (`prompt-wait-changed`), which names the session and says the whole of it.
+        // Both connections deliver the same event: an unchanged wait leaves the caches as they are.
+        const setSessionPromptWait = (sessionId: string, promptWait: QueuedPromptWait | null) => {
+            queryClient.setQueryData<SessionResponse | undefined>(queryKeys.session(sessionId), (previous) => {
+                if (!previous?.session || samePromptWait(previous.session.promptWait, promptWait)) {
+                    return previous
+                }
+                return { ...previous, session: { ...previous.session, promptWait } }
+            })
+            queryClient.setQueryData<SessionsResponse | undefined>(queryKeys.sessions, (previous) => {
+                if (!previous) {
+                    return previous
+                }
+                const index = previous.sessions.findIndex((item) => item.id === sessionId)
+                if (index < 0 || samePromptWait(previous.sessions[index].promptWait, promptWait)) {
+                    return previous
+                }
+                const nextSessions = previous.sessions.slice()
+                nextSessions[index] = { ...previous.sessions[index], promptWait }
+                return { ...previous, sessions: nextSessions }
+            })
         }
 
         const removeSessionSummary = (sessionId: string) => {
@@ -1148,6 +1176,13 @@ export function useSSE(options: {
                 void queryClient.invalidateQueries({ queryKey: queryKeys.sessionTasks(event.sessionId) })
             }
 
+            // What the session's waiting prompts wait for changed (`wait: null` once the last of them is taken). Also
+            // kept for a detail read that is on the wire now, so that read cannot land with the answer from before.
+            if (event.type === 'prompt-wait-changed') {
+                notePromptWaitSaid(event.sessionId, event.wait)
+                setSessionPromptWait(event.sessionId, event.wait)
+            }
+
             // Bots: `bots-changed` names a bot (or none, for a new one) and
             // is what refreshes the list and its counts; `bot-items-changed`
             // names the bot and maybe the item and refreshes only its
@@ -1259,6 +1294,11 @@ export function useSSE(options: {
                     observeSessionDetail(queryClient, event.sessionId, incoming)
                     queryClient.setQueryData<SessionResponse>(queryKeys.session(event.sessionId), previous => ({ session: {
                         ...incoming,
+                        // A record does not say what the session's prompts wait for: the last answer stands until the
+                        // event or a read says otherwise.
+                        ...(incoming.promptWait === undefined && previous?.session.promptWait !== undefined
+                            ? { promptWait: previous.session.promptWait }
+                            : {}),
                         contentRevision: Math.max(previous?.session.contentRevision ?? 0, incoming.contentRevision ?? 0),
                         readState: mergeReadState(previous?.session.readState, incoming.readState)
                     } }))

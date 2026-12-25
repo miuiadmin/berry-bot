@@ -5,7 +5,7 @@ import { getSendFailure } from '@/lib/sendFailures'
 import { useTranslation } from '@/lib/use-translation'
 import type { QueuedRowActions } from '@/components/AssistantChat/queuedMessageActions'
 import { ClockIcon, CrossIcon, EditIcon } from '@/components/AssistantChat/queuedRowParts'
-import { DeliveryNotice, useDeliveryNotice } from '../DeliveryNotice'
+import { DeliveryNotice, useDeliveryNotice, type DeliveryNoticeValue } from '../DeliveryNotice'
 import { RefreshIcon } from '@/components/icons'
 import { MessageActionButton } from './MessageActionButton'
 import type { ReactNode } from 'react'
@@ -99,17 +99,21 @@ function PendingBubble({ state, children }: { state: UserSendStateProps; childre
     )
 }
 
-function UserSendStatus({ sessionId, row, actions, agentBusy, onRetry, notice }: UserSendStateProps & { notice: string | null }) {
+function UserSendStatus({ sessionId, row, actions, agentBusy, onRetry, notice }: UserSendStateProps & {
+    notice: DeliveryNoticeValue | null
+}) {
     const { t } = useTranslation()
     const phase = getUserSendPhase(row, agentBusy)
     const key = notice
-        ? (actions.needsResolution ? 'queuedMessages.steerOutcomeUnknown' : notice)
+        ? (actions.needsResolution ? 'queuedMessages.steerOutcomeUnknown' : notice.key)
         : getUserSendStatusKey(row, actions, agentBusy)
     const failed = phase === 'failed'
     const reason = failed
         ? (actions.awaitingCancel ? t('queuedMessages.editAwaitingCancel') : getSendFailure(sessionId, row.localId))
         : null
-    const label = reason ? `${t(key)} · ${reason}` : t(key)
+    // The numbers in the notice's sentence belong to its key alone.
+    const sentence = t(key, key === notice?.key ? notice.params : undefined)
+    const label = reason ? `${sentence} · ${reason}` : sentence
     const oldUnsettled = key === 'queuedMessages.verifyOutcome' || key === 'queuedMessages.steerOutcomeUnknown'
     const spinning = !oldUnsettled && (key === 'queuedMessages.sending' || key === 'queuedMessages.deliveryPending'
         || key === 'queuedMessages.steerRequesting')

@@ -572,7 +572,7 @@ internal fun WaitingRow(
 
 /** The line under a row's text: the clock and where it stands, or — when its delivery could not be made out — only that. */
 private sealed interface StatusLine {
-    data class Verify(val notice: Int, val onCheck: ((String) -> Unit)?) : StatusLine
+    data class Verify(val notice: DeliveryWords, val onCheck: ((String) -> Unit)?) : StatusLine
     data class WithClock(val text: String) : StatusLine
     data object SteerRequesting : StatusLine
     /** A settled in-flight wording (web: a compaction, in the hint colour the web gives it there). */

@@ -468,3 +468,106 @@ Codex 的正文怎么存还没对着真实数据核过，所以 Codex 的回合�
   （17 次回合结束都有正文，开着的回合最长沉默 203 秒），效果尚待在真实回合上核对。
 - 0.2.73 的 CI 第一遍挂在一条测试时序缺陷上（OpenCode 用例"提示计数一变就断言已确认"）。确认的时刻挪到了 Agent 表示
   拿到之后，这类断言都是竞态；已改成等确认本身（5 处，全库扫过没有别的）。标签没有动，重跑通过后发布。
+
+## 彻底（十二）：排队的提示说清在等什么；发布是一条命令（0.2.78）
+
+2026-12-25 的两张截图。一张是安卓上的自动化会话：一条定时任务的提示写着"服务端已收到，Agent 尚未确认接收。请勿重发。
+若会话卡住，可在会话菜单选「重启会话」"，任务卡写着"已发送，但代理尚未接走这条消息"——其实它排在一个**一直在干活**的
+回合后面，排了 19 分钟；那句话把人往唯一会切断这个回合的操作上引。另一张是那一夜部署留下的现场：中枢换了而网页那一步
+几小时后才做，线上跑的二进制是工作站上编译的，磁盘满了。两件事同一个毛病：**系统知道的事没有说出来，于是有人去猜。**
+
+### 一、排队的提示为什么在等，由中枢说
+
+客户端过去拿不到任何状态，只能按年龄猜：过了 60 秒，所有等着的提示都是那一句"Agent 尚未确认接收"。可中枢一直分得清
+Agent 自己开的回合和它替空闲 Agent 捧着的提示——等的原因至少有五种，每一种由不同的事情结束。
+
+协议（`shared/src/queuedWait.ts`）：`QueuedPromptWait { reason, since, turnStartedAt?, lastProgressAt?, attempts? }`，
+`reason` 是 `agent_turn | awaiting_user | agent_starting | agent_offline | dispatching` 之一，**由中枢判定，从不由年龄推断**；
+每个原因都点名什么结束这次等待（回合结束、人回答、进程回来、中枢自己的重投）。事件 `prompt-wait-changed { sessionId, wait }`
+只在变化时发（`PromptWaitTracker`）；同一份事实随会话详情与列表行走（`Session.promptWait`、`SessionSummary.promptWait`），
+永不进 `session-updated` 的 patch——它是这一刻的状态，不是会话的属性；列表与详情的 ETag 随它变，所以条件请求不会把一句
+过时的话留在一个开着的页面上。
+
+（十一）留的那个盲区顺手关上：**中枢重启之前就开着、之后一直没动静的回合**，过去量不到。现在 `turnStartedAt` 取自回合行
+（`session_turns` 的开始时间，重启后仍在），`lastProgressAt` 从库里这个会话最新一行播种一次（没有行就如实为 `null`），
+客户端只说回合开了多久，不说沉默多久。
+
+客户端只做一件事：**把原因翻译成一句现状**，Web 与安卓同一条规则（`web/src/lib/promptWait.ts`、安卓 `UserSendLine.promptWaitWords`）：
+
+| 中枢说的 | 客户端说的 |
+|---|---|
+| `agent_turn` | 等当前回合结束（立刻说，不等 60 秒）；回合已 **3 分钟**没有产出才补一句"已 N 分钟没有输出" |
+| `awaiting_user` | Agent 在等你回答一个问题 |
+| `agent_starting` | Agent 正在启动 |
+| `agent_offline` | 这台机器上的 Agent 不在线，上线后自动发送 |
+| `dispatching` | 正在交给 Agent；**60 秒**没接走说"正在重试"；重试 **3 次**用尽说"卡在派发"，建议查看会话 |
+| 认不出的原因 | 不说话，退回按年龄（旧中枢）——宁可少说一句，不说错 |
+
+已有的裁决（已核实未执行、没能查明、未定的残留）优先于它；插入提示（steer）各行仍走自己的路。客户端记下"这句话什么时候
+说过"，同一个原因不反复刷，原因一变马上换。
+
+门禁第 12 条 `no-else-on-prompt-wait-reason`：Kotlin 里 `when (promptWaitReason)` 必须先点名全部五个常量，才允许有 `else`。
+新增一个原因时，编译器会替每一个端叫一声。
+
+### 二、发布是一条命令
+
+那一夜五处失败，逐个找到根子：
+
+| 失败 | 根子 | 对策 |
+|---|---|---|
+| 中枢换了，网页那一半 35 分钟（0.2.76）与 4 个半小时（0.2.77）之后才换；其间首页是新版，引用的脚本 124 个回 500 | 两半各做各的：首页由中枢发，`/assets/` 由 nginx 从另一份目录发，没有任何东西让它们同步 | **网页跟着中枢走。** 中枢每次启动把内嵌的网页写到 `<目录>/<构建号>/`，核对每个文件的大小，把 `current` 原子地转过去（`publishEmbeddedWeb`）；nginx 一次性 `--adopt-core` 指向 `current`。此后换中枢就是换网页 |
+| `swap-web.sh --check` 通过，而 nginx 答着 500 | 它问的是中枢（`127.0.0.1:3006`，发的是内嵌的网页），不是 nginx | `--public-url` **必填**，构建里的每个文件经 nginx 要一遍，有一个不是 200 就回滚 include；没有能看见 nginx 的地址就拒绝，不盲着通过 |
+| nginx include 里 57 个 root | 每换一次网页加一个 | 最多留 6 个（第一个加 5 个兜底，链尾以 `=404` 收尾） |
+| 线上中枢是工作站编译的二进制，顶着发布的标签；从主机上看不出来 | `/health` 只有一个标签，标签是部署的人写的；本机的部署脚本上传自己这棵树编出来的东西 | `/health.build`（`commit` / `source` / `builtAt`，编译时用 `bun build --define` 写进二进制）；`stage-release.sh` 写 `PROVENANCE.txt`（CI 构建的提交号、两个哈希）；`deploy-release.sh` 拒绝 `local`（除非明说 `--allow-local-build`），并要求 `/health.build.commit` 等于来历里的提交号 |
+| 磁盘 80 GB 用满，中枢停了两个半小时 | 没有任何东西清理：每次发布留一个暂存件、一个备份、一个网页目录、一个暂存目录、一份 drop-in 备份 | `prune-hub.sh`：认得这些东西，按修改时间保留最新 N 个；**默认只列不删**；正运行的、`CURRENT` 点名的、nginx 还引用的、最近一小时动过的不碰 |
+| 没有单一的部署入口：先做哪一步、做不做检查，随人 | 一份在人脑子里的清单 | 本机 `stage-release.sh` → 主机 `deploy-release.sh`：一个锁，一步一检，哪一步不过就停在哪一步（见 `deploy/scripts/README.md` 的表） |
+
+`deploy-release.sh` 里三处是那一夜直接教出来的：
+
+- **先读 `/health` 再碰 nginx。** 版本、提交号、来源、网页是否发布——任何一样不对，停下来时 nginx 还是原样，
+  页面还是上一个完整的版本，而不是又一次"首页新版、脚本 500"。
+- **公网入口对一个未登录的 `POST` 答的不能是 503。** 升级后客户端能读、每次写都 503，是升级留下的 nginx 写闸——
+  验收里原本没有一项能看见它。
+- **在终端上运行时自己转到 `nohup` 下。** SSH 断线是一个 HUP 加一个关掉的终端：换装到一半，前者触发 `swap-hub.sh` 的回滚，
+  后者让日志谁也读不了。此前是人手写 `nohup … & wait $!`。
+
+另外两件顺手的事：`check-cutover.py` 的"到期待投递"不再数 `delivery_state='lost'` 的行（那是中枢自己的裁决，不会再发，
+设备也确认不了；数进去的话，有过 `lost` 行的主机 `--require-idle` 永远过不了）；`release-version.ts` 里只有一个捕获组的
+正则把"偏移量"当成了后缀——`berryVersionName=0.2.77` 升出来是 `0.2.78273`，而它的测试用的是 `toContain('…=1.2.3')`。
+现在回调按位置取组，测试钉住整行，并多一条"升完之后 `checkReleaseVersions` 为空"。
+
+### 核对
+
+- 协议与中枢：`promptWait.test.ts`、`promptWait.engine.test.ts`（真的 `SyncEngine`，事件带 `namespace`）、`sessionCache.turns.test.ts`
+  （重启前后）、`turnNotices.test.ts` 的"重启前沉默的回合"、`clientSession.test.ts`（ETag 随每个事实变）、REST 三处的引擎测试；
+  20 个替身引擎补 `getPromptWait`。全量见下面的"落地记录"。
+- Web：`promptWait.test.ts`、`DeliveryNotice.verdict.test.tsx`（裁决优先、原因立刻说、3 分钟静默、认不出的原因不说话）、
+  `useSSE.test.ts`（事件写入详情与列表行）、`sessionTasks.test.ts`（任务卡）。
+- 安卓：`PromptWaitDecodingTest`、`PromptWaitRoutingTest`、`SessionStoreTest`（读取期间到达的事件不丢）、`PendingRowUnsettledWordsTest`；
+  本机没有 JDK / Android SDK，编译与这些测试只在 CI 里跑。
+- 部署：`swap-web.test.sh`（假 nginx 按 include 的链回答，含"中枢答 200 而 nginx 答 500"那一夜的情形）、`prune-hub.test.sh`、
+  `deploy-release.test.sh`（顺序、每一步失败停在哪、写闸、`nohup`、单飞锁）、`stage-release.test.sh`（主机那一段在带前缀的
+  本机目录里真跑）、`check-cutover.test.py`（`lost` 不算到期）；七个脚本的自测都进了 CI 的 `architecture.yml`。
+- 内嵌网页发布：`publishEmbeddedWeb.test.ts`（7 条：写入、`current` 翻转、保留数、半途的目录、不抛异常）。
+
+### 教训
+
+- **中枢知道的事，客户端不该猜。** 一句按年龄写的话，把一个在干活的回合说成了卡死，并把人引向重启。
+- **校验要问真正对外提供服务的那个。** 问中枢"你的块在吗"，中枢永远说在——它发的是自己内嵌的那份。
+- **"部署完了"必须能从线上自己读出来。** 一个写在 drop-in 里的标签证明不了二进制是谁、在哪、从哪棵树编的；能证明的东西
+  得编进二进制里，再由发布脚本拿它对账。
+- **一条命令比一份清单可靠。** 清单会随人、随夜里三点的状态而变；命令每次都一样，还会把没做的那一步说出来。
+- **自测抓到的东西，上了生产才会以停机的形式出现。** `deploy-release.sh` 的计划数组里有一个命令替换在没有 `--prune` 时
+  返回 1，`set -e` 让整个脚本在预检之后无声退出——自测第一遍就倒了 34 条。测试替身自己也要有护栏：ssh 替身在没有前缀时
+  差一点就在本机执行 `mkdir /root/…`（被 macOS 的只读 `/root` 挡住），现在它没有前缀就拒绝执行任何东西。
+- **`toContain` 不是断言一行的办法。** 版本号后面跟一个数字也能通过；要钉住整行，再让发布门禁读一遍。
+
+### 还没关上的（十二）
+
+- 安卓这一侧只有 CI 能编译；弱网真机、真实 Agent 上的效果都还没有人看过。
+- nginx 上真实的 `adopt`（57 个 root 的链收到 6 个、`current` 软链、兜底块）第一次在主机上跑时才见真章；自测里的假 nginx
+  按同一份 include 的链回答，但它不是 nginx。
+- `deploy-local.sh`（另一个会话的脚本）仍从本机的树编译上传；0.2.78 起它的产物在 `/health` 上是 `local`，
+  `deploy-release.sh` 不收，但 `swap-hub.sh` 直接调用时仍然会装。
+- 有库结构变更的版本，"对着真库的副本启动一次"没有进脚本：那会跑定时任务，得由人决定。
+- runner 的运行时目录（每机 `~/.berry-bot` 下按版本的目录）不在 `prune-hub.sh` 的范围内——它在每台机器上，不在主机上。

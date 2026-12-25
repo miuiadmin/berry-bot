@@ -418,6 +418,9 @@ export function createSessionsRoutes(
             }
             // Empty spread when not opted in: the row's own bytes, unchanged.
             const verdict = jobStates ? jobStateFields(attachedJob, now) : {}
+            // What a prompt waiting in the session's queue is waiting for, as of the last sweep: the list never queries per row.
+            const promptWait = engine.getPromptWait(session.id)
+            const wait = promptWait ? { promptWait } : {}
             const taskSummary = taskSummaries.get(session.id)
             if (slim) {
                 // Scheduled extras keep slim semantics: 0 / null are omitted
@@ -433,7 +436,8 @@ export function createSessionsRoutes(
                     ...(scheduledAt !== null ? { nextScheduledAt: scheduledAt } : {}),
                     ...(activeTaskCount > 0 ? { activeTaskCount } : {}),
                     ...(nextTaskRunAt !== null ? { nextTaskRunAt } : {}),
-                    ...verdict
+                    ...verdict,
+                    ...wait
                 }
             }
             const summary = toSessionSummary(session, extras)
@@ -443,7 +447,8 @@ export function createSessionsRoutes(
                 nextScheduledAt: nextScheduledAt.get(session.id) ?? null,
                 activeTaskCount: taskSummary?.activeTaskCount ?? 0,
                 nextTaskRunAt: taskSummary?.nextTaskRunAt ?? null,
-                ...verdict
+                ...verdict,
+                ...wait
             }
         })
 
@@ -740,10 +745,12 @@ export function createSessionsRoutes(
         }
 
         const session = sessionResult.session
+        // What a prompt waiting in the session's queue is waiting for, as of the last sweep; its changes also travel as events.
+        const promptWait = engine.getPromptWait(session.id)
         return jsonWithWeakEtag(
             c,
-            () => ({ session: toClientSession(session) }),
-            { etag: computeSessionDetailWeakEtag(session) }
+            () => ({ session: promptWait ? { ...toClientSession(session), promptWait } : toClientSession(session) }),
+            { etag: computeSessionDetailWeakEtag(session, promptWait) }
         )
     })
 
