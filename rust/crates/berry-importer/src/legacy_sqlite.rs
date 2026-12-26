@@ -68,6 +68,20 @@ pub struct LegacySession {
     pub pruned_before_seq: Option<i64>,
 }
 
+/// One row of the legacy `machines` table. A machine exists in the old
+/// installation so its sessions can name it; importing it as an offline
+/// machine keeps those sessions pointing at a row the hub knows, with the
+/// name the person gave it. `runner_version` is the version of the runner
+/// that last registered it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LegacyMachine {
+    pub id: String,
+    pub namespace: Option<String>,
+    pub name: Option<String>,
+    pub runner_version: Option<String>,
+    pub created_at: i64,
+}
+
 /// One row of the legacy `messages` table.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LegacyMessage {
@@ -91,9 +105,11 @@ pub struct LegacyReader {
     conn: Connection,
     session_columns: HashSet<String>,
     message_columns: HashSet<String>,
+    machine_columns: HashSet<String>,
     has_sessions_table: bool,
     has_messages_table: bool,
     has_message_epochs_table: bool,
+    has_machines_table: bool,
     warnings: Vec<String>,
 }
 
@@ -102,9 +118,11 @@ impl std::fmt::Debug for LegacyReader {
         f.debug_struct("LegacyReader")
             .field("session_columns", &self.session_columns)
             .field("message_columns", &self.message_columns)
+            .field("machine_columns", &self.machine_columns)
             .field("has_sessions_table", &self.has_sessions_table)
             .field("has_messages_table", &self.has_messages_table)
             .field("has_message_epochs_table", &self.has_message_epochs_table)
+            .field("has_machines_table", &self.has_machines_table)
             .field("warnings", &self.warnings)
             .finish()
     }
@@ -132,6 +150,7 @@ impl LegacyReader {
         let has_sessions_table = table_exists(&conn, "sessions")?;
         let has_messages_table = table_exists(&conn, "messages")?;
         let has_message_epochs_table = table_exists(&conn, "message_epochs")?;
+        let has_machines_table = table_exists(&conn, "machines")?;
 
         let session_columns = if has_sessions_table {
             table_columns(&conn, "sessions")?
@@ -140,6 +159,11 @@ impl LegacyReader {
         };
         let message_columns = if has_messages_table {
             table_columns(&conn, "messages")?
+        } else {
+            HashSet::new()
+        };
+        let machine_columns = if has_machines_table {
+            table_columns(&conn, "machines")?
         } else {
             HashSet::new()
         };
@@ -183,14 +207,21 @@ impl LegacyReader {
                 ));
             }
         }
+        if !has_machines_table {
+            warnings.push(format!(
+                "{label}: machines table is missing; sessions keep their machine ids but no machine rows are imported"
+            ));
+        }
 
         Ok(Self {
             conn,
             session_columns,
             message_columns,
+            machine_columns,
             has_sessions_table,
             has_messages_table,
             has_message_epochs_table,
+            has_machines_table,
             warnings,
         })
     }
@@ -198,6 +229,47 @@ impl LegacyReader {
     /// Warnings collected while opening the database (schema drift).
     pub fn warnings(&self) -> &[String] {
         &self.warnings
+    }
+
+    /// Read every machine ordered by id. Empty when the old database has no
+    /// `machines` table.
+    ///
+    /// `name` is the `displayName` the person set, falling back to the `host`
+    /// the old runner reported, the way the old hub labelled machines.
+    pub fn read_machines(&self) -> Result<Vec<LegacyMachine>, ImportError> {
+        if !self.has_machines_table || !self.machine_columns.contains("id") {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.conn.prepare("SELECT * FROM machines ORDER BY id")?;
+        let mut rows = stmt.query([])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(self.row_to_machine(row)?);
+        }
+        Ok(out)
+    }
+
+    fn row_to_machine(&self, row: &Row<'_>) -> Result<LegacyMachine, ImportError> {
+        let cols = &self.machine_columns;
+        let metadata = get_optional_text(row, cols, "metadata").and_then(|raw| {
+            serde_json::from_str::<Value>(&raw)
+                .ok()
+                .filter(|v| v.is_object())
+        });
+        let field = |key: &str| {
+            metadata
+                .as_ref()
+                .and_then(|m| m.get(key))
+                .and_then(Value::as_str)
+                .and_then(non_empty)
+        };
+        Ok(LegacyMachine {
+            id: get_text(row, cols, "id").unwrap_or_default(),
+            namespace: get_optional_text(row, cols, "namespace"),
+            name: field("displayName").or_else(|| field("host")),
+            runner_version: field("happyCliVersion"),
+            created_at: get_i64(row, cols, "created_at").unwrap_or(0),
+        })
     }
 
     /// Total number of rows in the legacy `messages` table (used for totals
@@ -552,7 +624,34 @@ mod tests {
                 session_id TEXT PRIMARY KEY,
                 epoch INTEGER NOT NULL DEFAULT 0
             );
+            CREATE TABLE machines (
+                id TEXT PRIMARY KEY,
+                namespace TEXT NOT NULL DEFAULT 'default',
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                metadata TEXT,
+                metadata_version INTEGER DEFAULT 1,
+                runner_state TEXT,
+                runner_state_version INTEGER DEFAULT 1,
+                active INTEGER DEFAULT 0,
+                active_at INTEGER,
+                seq INTEGER DEFAULT 0
+            );
             "#,
+        )
+        .unwrap();
+    }
+
+    fn insert_machine(
+        conn: &Connection,
+        id: &str,
+        namespace: &str,
+        metadata: Option<&str>,
+        created_at: i64,
+    ) {
+        conn.execute(
+            "INSERT INTO machines (id, namespace, created_at, updated_at, metadata) VALUES (?1, ?2, ?3, ?3, ?4)",
+            rusqlite::params![id, namespace, created_at, metadata],
         )
         .unwrap();
     }
@@ -605,6 +704,25 @@ mod tests {
                 [],
             )
             .unwrap();
+            insert_machine(
+                &conn,
+                "machine-1",
+                "default",
+                Some(
+                    r#"{"host":"MIUIMacBook-Pro","displayName":"家里","happyCliVersion":"0.2.87"}"#,
+                ),
+                1_600_000_000_000,
+            );
+            // Named by nobody: falls back to the host the old runner reported.
+            insert_machine(
+                &conn,
+                "machine-2",
+                "team",
+                Some(r#"{"host":"office-laptop","happyCliVersion":"0.2.80"}"#),
+                1_600_000_100_000,
+            );
+            // A row from before the CLI reported any metadata.
+            insert_machine(&conn, "machine-3", "default", None, 0);
         }
 
         let reader = LegacyReader::open(&path).unwrap();
@@ -648,6 +766,23 @@ mod tests {
         let epochs = reader.message_epochs().unwrap();
         assert_eq!(epochs.get("sess-a"), Some(&2));
         assert_eq!(epochs.get("sess-b"), Some(&0));
+
+        // Machines, ordered by id, with the name a person gave or the host.
+        let machines = reader.read_machines().unwrap();
+        assert_eq!(machines.len(), 3);
+        assert_eq!(machines[0].id, "machine-1");
+        assert_eq!(machines[0].namespace.as_deref(), Some("default"));
+        assert_eq!(machines[0].name.as_deref(), Some("家里"));
+        assert_eq!(machines[0].runner_version.as_deref(), Some("0.2.87"));
+        assert_eq!(machines[0].created_at, 1_600_000_000_000);
+        assert_eq!(machines[1].id, "machine-2");
+        assert_eq!(machines[1].namespace.as_deref(), Some("team"));
+        assert_eq!(machines[1].name.as_deref(), Some("office-laptop"));
+        assert_eq!(machines[1].runner_version.as_deref(), Some("0.2.80"));
+        assert_eq!(machines[2].id, "machine-3");
+        assert!(machines[2].name.is_none());
+        assert!(machines[2].runner_version.is_none());
+        assert_eq!(machines[2].created_at, 0);
 
         drop(reader);
         let _ = std::fs::remove_file(&path);
@@ -693,12 +828,14 @@ mod tests {
         let reader = LegacyReader::open(&path).unwrap();
         assert_eq!(
             reader.warnings().len(),
-            2,
+            3,
             "warnings: {:?}",
             reader.warnings()
         );
         assert!(reader.warnings()[0].contains("sessions table is missing"));
         assert!(reader.warnings()[1].contains("messages table is missing"));
+        assert!(reader.warnings()[2].contains("machines table is missing"));
+        assert!(reader.read_machines().unwrap().is_empty());
 
         let sessions = reader.read_sessions().unwrap();
         assert_eq!(sessions.len(), 1);

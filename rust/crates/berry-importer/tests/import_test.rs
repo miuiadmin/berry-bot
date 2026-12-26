@@ -17,6 +17,7 @@ use berry_protocol::{
     BerryEventPayload, Channel, EventBatchKind, EventIdInput, Origin, SourceKind, StreamKind,
     ToolKind, ToolStatus, derive_event_id,
 };
+use berry_store::NewMachine;
 use common::{TempDb, base_url};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
@@ -239,7 +240,24 @@ CREATE TABLE message_epochs (
     session_id TEXT PRIMARY KEY,
     epoch INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE machines (
+    id TEXT PRIMARY KEY,
+    namespace TEXT NOT NULL DEFAULT 'default',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    metadata TEXT,
+    metadata_version INTEGER DEFAULT 1,
+    runner_state TEXT,
+    runner_state_version INTEGER DEFAULT 1,
+    active INTEGER DEFAULT 0,
+    active_at INTEGER,
+    seq INTEGER DEFAULT 0
+);
 "#;
+
+const MACHINE_ALPHA: &str = "22222222-2222-4222-8222-222222222222";
+const MACHINE_IDLE: &str = "44444444-4444-4444-8444-444444444444";
+const MACHINE_CREATED_AT: i64 = 1_600_000_000_000;
 
 #[allow(clippy::too_many_arguments)]
 fn insert_message(
@@ -281,6 +299,16 @@ struct LegacyFixture {
 
 impl LegacyFixture {
     fn new() -> Self {
+        Self::build(None)
+    }
+
+    /// The standard fixture plus more rows, written into the same file before
+    /// it is closed.
+    fn with_extra(extra: &str) -> Self {
+        Self::build(Some(extra))
+    }
+
+    fn build(extra: Option<&str>) -> Self {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
@@ -294,6 +322,29 @@ impl LegacyFixture {
         let conn = Connection::open(&path).expect("create legacy sqlite");
         conn.execute_batch(LEGACY_SCHEMA)
             .expect("create legacy schema");
+
+        conn.execute(
+            "INSERT INTO machines (id, namespace, created_at, updated_at, metadata) VALUES \
+             (?1, 'default', ?2, ?2, ?3)",
+            params![
+                MACHINE_ALPHA,
+                MACHINE_CREATED_AT,
+                r#"{"host":"MIUIMacBook-Pro","happyCliVersion":"0.2.87","displayName":"家里"}"#
+            ],
+        )
+        .unwrap();
+        // Known to the old hub, holding no session in this fixture, and
+        // never given a name: falls back to its host.
+        conn.execute(
+            "INSERT INTO machines (id, namespace, created_at, updated_at, metadata) VALUES \
+             (?1, 'team-b', ?2, ?2, ?3)",
+            params![
+                MACHINE_IDLE,
+                MACHINE_CREATED_AT + 500,
+                r#"{"host":"office-laptop","happyCliVersion":"0.2.80"}"#
+            ],
+        )
+        .unwrap();
 
         conn.execute(
             "INSERT INTO sessions (id, tag, namespace, machine_id, created_at, updated_at, metadata, model, seq) \
@@ -470,6 +521,10 @@ impl LegacyFixture {
             &content_event_compact(),
         );
 
+        if let Some(extra) = extra {
+            conn.execute_batch(extra).expect("extra fixture rows");
+        }
+
         drop(conn);
         Self { path }
     }
@@ -514,6 +569,8 @@ async fn imports_sessions_messages_and_replay_events_idempotently() {
     assert_eq!(report.messages_skipped, 0);
     assert_eq!(report.events_created, 11);
     assert_eq!(report.events_deduplicated, 0);
+    assert_eq!(report.machines_total, 2);
+    assert_eq!(report.machines_registered, 2);
     assert!(!report.dry_run);
     assert!(
         report
@@ -534,6 +591,14 @@ async fn imports_sessions_messages_and_replay_events_idempotently() {
     assert!(report.warnings.iter().any(|w| w.contains("kind=output")));
     assert!(report.warnings.iter().any(|w| w.contains("kind=unknown")));
     assert!(!report.warnings.iter().any(|w| w.contains("missing column")));
+    assert!(
+        !report
+            .warnings
+            .iter()
+            .any(|w| w.contains("no row in the old machines table")),
+        "warnings: {:?}",
+        report.warnings
+    );
 
     // --- sessions -----------------------------------------------------------
     let sa = db.store.get_session(SESSION_A).await.unwrap().unwrap();
@@ -563,6 +628,25 @@ async fn imports_sessions_messages_and_replay_events_idempotently() {
     assert_eq!(sb.model, None);
     assert_eq!(sb.cwd.as_deref(), Some("/work/beta"));
     assert_eq!(sb.metadata, Some(beta_metadata()));
+
+    // --- machines ------------------------------------------------------------
+    // Imported offline — nothing is connected for them yet — so the session's
+    // machine is a row the hub knows, under the name the person gave it.
+    let alpha_machine = db.store.get_machine(MACHINE_ALPHA).await.unwrap().unwrap();
+    assert_eq!(alpha_machine.namespace, "default");
+    assert_eq!(alpha_machine.name.as_deref(), Some("家里"));
+    assert_eq!(alpha_machine.runner_version.as_deref(), Some("0.2.87"));
+    assert_eq!(alpha_machine.online_state, "offline");
+    assert!(alpha_machine.last_seen_at.is_none());
+    assert_eq!(alpha_machine.created_at, MACHINE_CREATED_AT);
+
+    // A machine nobody named keeps the host its old runner reported.
+    let idle_machine = db.store.get_machine(MACHINE_IDLE).await.unwrap().unwrap();
+    assert_eq!(idle_machine.namespace, "team-b");
+    assert_eq!(idle_machine.name.as_deref(), Some("office-laptop"));
+    assert_eq!(idle_machine.runner_version.as_deref(), Some("0.2.80"));
+    assert_eq!(idle_machine.created_at, MACHINE_CREATED_AT + 500);
+    assert_eq!(count_rows(&db, "machines").await, 2);
 
     // --- message projections -----------------------------------------------
     let msgs_a = db.store.list_messages(SESSION_A, 500, None).await.unwrap();
@@ -809,7 +893,21 @@ async fn imports_sessions_messages_and_replay_events_idempotently() {
     assert_eq!(report2.messages_skipped, 0);
     assert_eq!(report2.events_created, 0);
     assert_eq!(report2.events_deduplicated, 11);
+    assert_eq!(report2.machines_total, 2);
+    assert_eq!(report2.machines_registered, 2);
     assert!(!report2.dry_run);
+
+    // Registering is get-or-create: no second row, nothing re-dated.
+    assert_eq!(count_rows(&db, "machines").await, 2);
+    assert_eq!(
+        db.store
+            .get_machine(MACHINE_ALPHA)
+            .await
+            .unwrap()
+            .unwrap()
+            .created_at,
+        MACHINE_CREATED_AT
+    );
 
     assert_eq!(db.store.count_events(SESSION_A).await.unwrap(), 9);
     assert_eq!(db.store.count_events(SESSION_B).await.unwrap(), 2);
@@ -883,6 +981,8 @@ async fn dry_run_reads_legacy_db_only_and_writes_nothing() {
     assert_eq!(report.messages_skipped, 0);
     assert_eq!(report.events_created, 0);
     assert_eq!(report.events_deduplicated, 0);
+    assert_eq!(report.machines_total, 2);
+    assert_eq!(report.machines_registered, 0);
     assert!(
         report.warnings.is_empty(),
         "warnings: {:?}",
@@ -900,11 +1000,143 @@ async fn dry_run_reads_legacy_db_only_and_writes_nothing() {
     assert!(report_bogus.dry_run);
     assert_eq!(report_bogus.sessions_total, 2);
     assert_eq!(report_bogus.messages_total, 13);
+    assert_eq!(report_bogus.machines_total, 2);
+    assert_eq!(report_bogus.machines_registered, 0);
 
     // Nothing was written to the migrated database.
     assert!(db.store.list_sessions(None, 100).await.unwrap().is_empty());
     assert_eq!(count_rows(&db, "messages").await, 0);
     assert_eq!(count_rows(&db, "session_events").await, 0);
+    assert_eq!(count_rows(&db, "machines").await, 0);
+
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_reimport_leaves_a_machine_whose_runner_connected_as_it_is() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let legacy = LegacyFixture::new();
+    let store = &db.store;
+
+    // The machine is imported first and the session with it...
+    let first = import_legacy_sqlite_async(legacy.path(), &db.url, false)
+        .await
+        .expect("first import");
+    assert_eq!(first.machines_registered, 2);
+    assert_eq!(
+        store
+            .get_machine(MACHINE_ALPHA)
+            .await
+            .unwrap()
+            .unwrap()
+            .online_state,
+        "offline"
+    );
+
+    // ...then a new runner connects for that machine, under the same id.
+    store
+        .upsert_machine(NewMachine {
+            id: MACHINE_ALPHA.to_string(),
+            runner_version: Some("0.1.0".to_string()),
+            capabilities: Some(json!({"agents": ["claude", "dsh"]})),
+            online: true,
+            ..Default::default()
+        })
+        .await
+        .expect("runner connects");
+
+    // A re-import must not make the connected machine look offline, nor
+    // replace the version its runner reported with the old one.
+    let second = import_legacy_sqlite_async(legacy.path(), &db.url, false)
+        .await
+        .expect("second import");
+    assert_eq!(second.machines_registered, 2);
+    let machine = store.get_machine(MACHINE_ALPHA).await.unwrap().unwrap();
+    assert_eq!(machine.online_state, "online");
+    assert_eq!(machine.name.as_deref(), Some("家里"));
+    assert_eq!(machine.runner_version.as_deref(), Some("0.1.0"));
+    assert_eq!(machine.capabilities.as_ref().unwrap()["agents"][1], "dsh");
+    assert!(machine.last_seen_at.is_some());
+
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn machine_rows_that_cannot_be_used_are_skipped_and_said() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let long_name = "名".repeat(200);
+    let legacy = LegacyFixture::with_extra(&format!(
+        r#"
+        INSERT INTO machines (id, namespace, created_at, updated_at, metadata)
+        VALUES ('', 'default', 1, 1, '{{"host":"blank"}}');
+        INSERT INTO machines (id, namespace, created_at, updated_at, metadata)
+        VALUES ('{over_long}', 'default', 1, 1, '{{"host":"too-long"}}');
+        INSERT INTO machines (id, namespace, created_at, updated_at, metadata)
+        VALUES ('55555555-5555-5555-8555-555555555555', 'default', 0, 0, '{{"displayName":"{long_name}"}}');
+        INSERT INTO sessions (id, tag, namespace, machine_id, created_at, updated_at, metadata, model, seq)
+        VALUES ('66666666-6666-4666-8666-666666666666', 'orphan', 'default',
+                '77777777-7777-4777-8777-777777777777', 1_720_000_000_000, 1_720_000_000_000,
+                '{{"name":"Orphan Session","flavor":"claude"}}', NULL, 0);
+        "#,
+        over_long = "m".repeat(65)
+    ));
+
+    let report = import_legacy_sqlite_async(legacy.path(), &db.url, false)
+        .await
+        .expect("import");
+    assert_eq!(report.machines_total, 5);
+    // The two standard machines plus the one with the long name.
+    assert_eq!(report.machines_registered, 3);
+    assert_eq!(count_rows(&db, "machines").await, 3);
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.contains("skipped machine row with an empty or >64-char id (0 chars)"))
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.contains("skipped machine row with an empty or >64-char id (65 chars)"))
+    );
+    assert!(report.warnings.iter().any(|w| {
+        w.contains("machine 55555555-5555-5555-8555-555555555555: `name` exceeded 191 chars")
+    }));
+    // A session naming a machine the old hub had no row for is kept, and
+    // the report says why the hub will show it as `no_machine`.
+    assert!(
+        report.warnings.iter().any(
+            |w| w.contains("1 session(s) name a machine with no row in the old machines table")
+        )
+    );
+
+    let named = db
+        .store
+        .get_machine("55555555-5555-5555-8555-555555555555")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(named.name.as_deref().map(|n| n.chars().count()), Some(191));
+    // `created_at` of 0 is not a time the old hub ever stamped: the row is
+    // dated now instead of the epoch.
+    assert!(named.created_at > 1_600_000_000_000);
+    let orphan = db
+        .store
+        .get_session("66666666-6666-4666-8666-666666666666")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        orphan.machine_id.as_deref(),
+        Some("77777777-7777-4777-8777-777777777777")
+    );
 
     db.cleanup().await;
 }

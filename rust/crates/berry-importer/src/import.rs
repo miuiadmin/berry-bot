@@ -1,6 +1,10 @@
 //! Import pipeline: legacy SQLite -> MySQL (`berry-store`).
 //!
 //! Idempotency:
+//! * Machines are get-or-create by legacy id (`register_machine`): a row that
+//!   does not exist yet is created offline, with the legacy `created_at`; a
+//!   row that exists (a runner may be connected for it) is only filled in
+//!   where its name or runner version was blank.
 //! * Sessions are get-or-create by legacy id (`create_session` returns the
 //!   existing row untouched). On first insert the legacy `created_at` /
 //!   `updated_at` are restored with a small SQL update because `NewSession`
@@ -19,17 +23,19 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::time::Instant;
 
-use berry_store::{AppendOutcome, NewMessage, NewSession, Store};
+use berry_store::{AppendOutcome, MachineRegistration, NewMessage, NewSession, Store};
 use serde_json::Value;
 
 use crate::decode::decode_message;
-use crate::legacy_sqlite::LegacyReader;
+use crate::legacy_sqlite::{LegacyMachine, LegacyReader};
 use crate::{ImportError, ImportReport};
 
 /// Maximum character lengths of the MySQL columns the importer fills.
 pub(crate) const MAX_ID: usize = 64;
 pub(crate) const MAX_NAMESPACE: usize = 64;
 pub(crate) const MAX_MACHINE_ID: usize = 64;
+pub(crate) const MAX_MACHINE_NAME: usize = 191;
+pub(crate) const MAX_MACHINE_VERSION: usize = 64;
 pub(crate) const MAX_TAG: usize = 191;
 pub(crate) const MAX_AGENT: usize = 64;
 pub(crate) const MAX_MODEL: usize = 191;
@@ -168,12 +174,14 @@ pub async fn import_legacy_sqlite_async(
     let start = Instant::now();
     let reader = LegacyReader::open(sqlite_path)?;
     let sessions = reader.read_sessions()?;
+    let machines = reader.read_machines()?;
     let total_messages = reader.total_messages()?;
 
     if dry_run {
         let mut report = ImportReport {
             sessions_total: sessions.len() as u64,
             messages_total: total_messages,
+            machines_total: machines.len() as u64,
             warnings: reader.warnings().to_vec(),
             dry_run: true,
             ..Default::default()
@@ -188,10 +196,15 @@ pub async fn import_legacy_sqlite_async(
     let mut report = ImportReport {
         sessions_total: sessions.len() as u64,
         messages_total: total_messages,
+        machines_total: machines.len() as u64,
         warnings: reader.warnings().to_vec(),
         dry_run: false,
         ..Default::default()
     };
+
+    // Machines go in first, so a session never points at a machine the hub
+    // does not know.
+    let known_machines = register_machines(&store, &machines, &mut report).await?;
 
     let mut counted_messages: u64 = 0;
     let mut fallback_counts: BTreeMap<&'static str, u64> = BTreeMap::new();
@@ -199,6 +212,7 @@ pub async fn import_legacy_sqlite_async(
     let mut bad_message_ids: u64 = 0;
     let mut bad_local_ids: u64 = 0;
     let mut session_epoch_nonzero: u64 = 0;
+    let mut sessions_without_machine_row: u64 = 0;
 
     for legacy in &sessions {
         if legacy.id.is_empty() || legacy.id.chars().count() > MAX_ID {
@@ -232,6 +246,12 @@ pub async fn import_legacy_sqlite_async(
             &session_id,
             &mut report.warnings,
         );
+        if machine_id
+            .as_deref()
+            .is_some_and(|id| !known_machines.contains(id))
+        {
+            sessions_without_machine_row += 1;
+        }
         let agent = fit_optional(
             legacy.agent.clone(),
             MAX_AGENT,
@@ -382,9 +402,91 @@ pub async fn import_legacy_sqlite_async(
             "{session_epoch_nonzero} session(s) had a non-zero legacy message_epochs value; history was imported at epoch 0"
         ));
     }
+    if sessions_without_machine_row > 0 {
+        report.warnings.push(format!(
+            "{sessions_without_machine_row} session(s) name a machine with no row in the old machines table; the hub reports them as unavailable with reason `no_machine` until a runner connects under that id"
+        ));
+    }
 
     report.duration_ms = start.elapsed().as_millis() as u64;
     Ok(report)
+}
+
+/// Register every legacy machine as an offline machine and return the ids
+/// that now have a row.
+///
+/// A machine the hub already knows (a runner may be connected for it) keeps
+/// its online state and only gains a name or runner version where it had
+/// none, so a re-run never makes a connected machine look offline.
+async fn register_machines(
+    store: &Store,
+    machines: &[LegacyMachine],
+    report: &mut ImportReport,
+) -> Result<HashSet<String>, ImportError> {
+    let mut known = HashSet::with_capacity(machines.len());
+    for machine in machines {
+        if machine.id.trim().is_empty() || machine.id.chars().count() > MAX_MACHINE_ID {
+            report.warnings.push(format!(
+                "skipped machine row with an empty or >{MAX_MACHINE_ID}-char id ({} chars)",
+                machine.id.chars().count()
+            ));
+            continue;
+        }
+        let machine_id = machine.id.clone();
+        store
+            .register_machine(MachineRegistration {
+                id: machine_id.clone(),
+                namespace: machine.namespace.as_deref().map(|value| {
+                    fit_machine_field(
+                        value,
+                        MAX_NAMESPACE,
+                        "namespace",
+                        &machine_id,
+                        &mut report.warnings,
+                    )
+                }),
+                name: machine.name.as_deref().map(|value| {
+                    fit_machine_field(
+                        value,
+                        MAX_MACHINE_NAME,
+                        "name",
+                        &machine_id,
+                        &mut report.warnings,
+                    )
+                }),
+                runner_version: machine.runner_version.as_deref().map(|value| {
+                    fit_machine_field(
+                        value,
+                        MAX_MACHINE_VERSION,
+                        "runner_version",
+                        &machine_id,
+                        &mut report.warnings,
+                    )
+                }),
+                created_at: (machine.created_at > 0).then_some(machine.created_at),
+            })
+            .await?;
+        known.insert(machine_id);
+        report.machines_registered += 1;
+    }
+    Ok(known)
+}
+
+/// [`fit_optional`] for a machine row, named after the machine.
+fn fit_machine_field(
+    value: &str,
+    max: usize,
+    field: &str,
+    machine_id: &str,
+    warnings: &mut Vec<String>,
+) -> String {
+    if value.chars().count() <= max {
+        return value.to_string();
+    }
+    warnings.push(format!(
+        "machine {machine_id}: `{field}` exceeded {max} chars and was truncated"
+    ));
+    truncate_chars(value, max)
 }
 
 pub(crate) fn truncate_chars(value: &str, max: usize) -> String {

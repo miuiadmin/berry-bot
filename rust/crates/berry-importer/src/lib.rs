@@ -97,6 +97,16 @@ pub struct ImportReport {
     pub events_created: u64,
     /// Events that already existed (same deterministic `event_id`).
     pub events_deduplicated: u64,
+    /// Rows in the legacy `machines` table. Imported as offline machines so
+    /// imported sessions keep pointing at a machine the hub knows (legacy
+    /// SQLite importer only; `0` elsewhere).
+    #[serde(default)]
+    pub machines_total: u64,
+    /// Machines registered (get-or-create) into MySQL on this run. A machine
+    /// that already has a row is only filled in where it was blank, so a
+    /// connected runner is never disturbed.
+    #[serde(default)]
+    pub machines_registered: u64,
     /// Human-readable diagnostics (aggregated; never one line per row).
     pub warnings: Vec<String>,
     /// Number of transcript files discovered by local-transcript importers
