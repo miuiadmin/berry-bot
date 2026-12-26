@@ -256,6 +256,31 @@ describe('AcpPermissionHandler questions for the user', () => {
         expect(state().completedRequests[rightId]).toMatchObject({ status: 'approved', toolCallId: 'native-tool-call-right' })
     })
 
+    it('reports waiting for the user for native DSH questions until answered or cancelled', async () => {
+        const waits: string[] = []
+        const { client, handler } = setupWithHandler('yolo', {
+            onUserWait: () => {
+                waits.push('start')
+                return () => waits.push('end')
+            }
+        })
+        const state = () => client.updateAgentState.mock.calls.reduce((state, [apply]) => apply(state), {} as any)
+
+        const answered = handler.askUserUntilCancelled(questionInput, new AbortController().signal, 'native-q-answered')
+        expect(waits).toEqual(['start'])
+        const [id] = Object.keys(state().requests)
+        await answerQuestion(client, { id, approved: true, answers: { '0': ['RED'] } })
+        await expect(answered).resolves.toMatchObject({ status: 'answered' })
+        expect(waits).toEqual(['start', 'end'])
+
+        const aborted = new AbortController()
+        const cancelled = handler.askUserUntilCancelled(questionInput, aborted.signal, 'native-q-cancelled')
+        expect(waits).toEqual(['start', 'end', 'start'])
+        aborted.abort()
+        await expect(cancelled).resolves.toMatchObject({ status: 'canceled' })
+        expect(waits).toEqual(['start', 'end', 'start', 'end'])
+    })
+
     it('rejects a duplicate native answer while finalizing the first response', async () => {
         const { client, handler } = setupWithHandler('request-review')
         const pending = handler.askUserUntilCancelled(questionInput, new AbortController().signal)

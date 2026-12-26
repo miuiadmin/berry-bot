@@ -1,4 +1,4 @@
-export const APP_VERSION = '0.2.86'
+export const APP_VERSION = '0.2.87'
 
 /**
  * Which commit this executable was built from, and who built it (0.2.79).

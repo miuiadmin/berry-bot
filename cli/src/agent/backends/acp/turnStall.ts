@@ -44,6 +44,7 @@ export class TurnStallWatch {
     private lastActivityAt = 0;
     private nextNoticeMs = 0;
     private said = 0;
+    private holds = 0;
     private timer: ReturnType<typeof setInterval> | undefined;
     private readonly now: () => number;
 
@@ -63,6 +64,23 @@ export class TurnStallWatch {
         if (this.said > 0) this.nextNoticeMs = this.opts.repeatMs ?? TURN_STALL_REPEAT_MS;
     };
 
+    /**
+     * The agent is waiting on the person — a question card, a permission decision: silence while somebody reads is
+     * not the agent stuck. Pauses the notices until the returned release is called (idempotent; nested holds count),
+     * and resumes the silence count from the moment it is released. An arrow field so any holder can keep it unbound.
+     */
+    readonly hold = (): (() => void) => {
+        this.holds += 1;
+        this.activity();
+        let released = false;
+        return () => {
+            if (released) return;
+            released = true;
+            this.holds = Math.max(0, this.holds - 1);
+            if (this.holds === 0) this.activity();
+        };
+    };
+
     /** The request is on its way to the agent: the silence is counted from here. */
     start(): void {
         this.lastActivityAt = this.now();
@@ -80,6 +98,7 @@ export class TurnStallWatch {
     }
 
     private check(): void {
+        if (this.holds > 0) return;
         const silentMs = this.now() - this.lastActivityAt;
         if (silentMs < this.nextNoticeMs) return;
         const max = this.opts.maxNotices ?? TURN_STALL_MAX_NOTICES;

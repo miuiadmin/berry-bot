@@ -288,6 +288,8 @@ export class AcpSdkBackend implements AgentBackend {
     private promptTakenListener: (() => void) | null = null;
     /** The prompt in flight's silence count (`timing.onStall`), moved by every update the agent sends while it is unanswered. */
     private promptActivityMark: (() => void) | null = null;
+    /** The prompt in flight's stall watch, held while the agent waits on the person (question/permission card). */
+    private currentStallWatch: TurnStallWatch | null = null;
     private lastForwardedUsageUpdate: AcpUsageUpdate | null = null;
     private sessionUpdateQueue: Promise<void> = Promise.resolve();
     /**
@@ -1132,6 +1134,7 @@ export class AcpSdkBackend implements AgentBackend {
         this.promptTakenListener = noteTaken;
         const stallWatch = new TurnStallWatch((silentMs, last) => options?.timing?.onStall?.(silentMs, last));
         this.promptActivityMark = stallWatch.activity;
+        this.currentStallWatch = stallWatch;
 
         try {
             // Prompt requests can legitimately run for extended periods during
@@ -1167,6 +1170,7 @@ export class AcpSdkBackend implements AgentBackend {
             } finally {
                 stallWatch.stop();
                 if (this.promptActivityMark === stallWatch.activity) this.promptActivityMark = null;
+                if (this.currentStallWatch === stallWatch) this.currentStallWatch = null;
                 if (this.promptTakenListener === noteTaken) this.promptTakenListener = null;
                 this.promptRequestInFlight = false;
                 options?.timing?.onAnswered?.();
@@ -1862,6 +1866,16 @@ export class AcpSdkBackend implements AgentBackend {
     /** Whether the agent is still waiting for an answer to the request `requestId`. */
     hasLiveRequest(requestId: string): boolean {
         return this.liveRequestIds.has(requestId);
+    }
+
+    /**
+     * Hold the current prompt's stall watch while the agent waits on the person — a permission card or a question
+     * (the permission handler's `onUserWait` hook). The returned release resumes the silence count from then.
+     * A request outside a prompt, or more than one holder, is safe: holds count, and with no prompt in flight the
+     * release is a no-op.
+     */
+    beginUserWait(): () => void {
+        return this.currentStallWatch?.hold() ?? (() => {});
     }
 
     private createToolCallLifetimes(): AcpToolCallLifetimes {

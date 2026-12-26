@@ -60,6 +60,8 @@ const harness = vi.hoisted(() => ({
     // Captured 3rd constructor arg: the live permission-mode getter consulted
     // by the ACP permission bridge on every permission request.
     permissionGetMode: null as (() => string | undefined) | null,
+    // Captured onUserWait option: holds the backend stall watch while a card waits for the user.
+    permissionUserWait: null as (() => () => void) | null,
     // Captured onCancelIssued option: arms the dsh implicit session-end
     // detector on permission 'abort' decisions.
     permissionCancelIssued: null as (() => void) | null,
@@ -238,6 +240,7 @@ vi.mock('./utils/dshBackend', async (importOriginal) => {
                     harness.sessionClosedHandler = handler
                 }),
                 onPermissionRequest: vi.fn(),
+                beginUserWait: vi.fn(() => vi.fn()),
                 disconnect: vi.fn(async () => {
                     if (harness.disconnectBlocker) {
                         await harness.disconnectBlocker
@@ -290,11 +293,13 @@ vi.mock('@/modules/common/permission/AcpPermissionHandler', () => ({
             options?: {
                 onCancelIssued?: () => void
                 onAbortClose?: (cancellation: Promise<void>) => void
+                onUserWait?: () => () => void
             }
         ) {
             harness.permissionGetMode = getPermissionMode
             harness.permissionCancelIssued = options?.onCancelIssued ?? null
             harness.permissionAbortClose = options?.onAbortClose ?? null
+            harness.permissionUserWait = options?.onUserWait ?? null
         }
         // Captured instances: the askUserTool MCP callback routes here.
         async askUser(input: unknown): Promise<unknown> {
@@ -436,6 +441,7 @@ describe('DshRemoteLauncher', () => {
         harness.sessionClosedHandler = null
         harness.permissionAbortClose = null
         harness.permissionGetMode = null
+        harness.permissionUserWait = null
         harness.askUserCalls = []
         harness.askUserOutcome = null
         harness.permissionCancelIssued = null
@@ -492,6 +498,22 @@ describe('DshRemoteLauncher', () => {
 
         expect(harness.permissionGetMode).not.toBeNull()
         expect(harness.permissionGetMode?.()).toBe('yolo')
+    })
+
+    it('holds the backend stall watch while a permission or question card waits for the user', async () => {
+        // A card on screen is the agent waiting on the person, not the turn gone quiet: the launch wires the
+        // permission handler's onUserWait to the backend's stall hold (dsh's ask_user_question bridge asks the
+        // user through this same handler).
+        const session = createSessionWithMode()
+        const launcher = new DshRemoteLauncher(session as never)
+
+        await launcher.launch()
+
+        expect(harness.permissionUserWait).not.toBeNull()
+        const release = vi.fn()
+        ;(harness.backend!.beginUserWait as ReturnType<typeof vi.fn>).mockReturnValueOnce(release)
+        expect(harness.permissionUserWait!()).toBe(release)
+        expect(harness.backend!.beginUserWait).toHaveBeenCalledTimes(1)
     })
 
     it('observes runtime mode changes made after launch (SetSessionConfig wiring)', async () => {

@@ -1633,7 +1633,11 @@ export class DshRemoteLauncher extends RemoteLauncherBase {
                 // then (see AcpPermissionHandler.handlePermissionResponse).
                 onCancelIssued: () => {
                     this.cancelSinceEstablishment = true
-                }
+                },
+                // A question or permission card on screen is the agent waiting on the person, not the turn gone
+                // silent: hold the backend's stall watch from the moment the card is asked until it is answered
+                // or cancelled, as agy does for its generation clock.
+                onUserWait: () => backend.beginUserWait()
             }
         )
         this.launchedCatalogSeq = catalogSeq

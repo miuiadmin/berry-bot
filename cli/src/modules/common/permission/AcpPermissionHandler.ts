@@ -495,8 +495,8 @@ export class AcpPermissionHandler extends BasePermissionHandler<PermissionRespon
             return new Promise((resolve) => {
                 this.userQuestions.set(id, resolve)
                 this.usedIds.add(id)
+                this.addPendingRequest(id, toolName, input, { resolve: () => {}, reject: () => this.endUserWait(id) }, toolCallId)
                 this.startUserWait(id)
-                this.addPendingRequest(id, toolName, input, { resolve: () => {}, reject: () => {} }, toolCallId)
             })
         }
         return new Promise<AcpAskUserOutcome>((resolve) => {
@@ -573,14 +573,22 @@ export class AcpPermissionHandler extends BasePermissionHandler<PermissionRespon
     ): string {
         const id = `${native ? NATIVE_ASK_ID_PREFIX : 'askuser-'}${randomUUID()}`
         if (native) this.nativeAskIds.add(id)
-        this.askUserResolvers.set(id, resolve)
+        this.askUserResolvers.set(id, (outcome) => {
+            this.endUserWait(id)
+            resolve(outcome)
+        })
         this.addPendingRequest(id, 'ask_user_question', input, {
             resolve: () => {},
             reject: (error) => {
                 this.askUserResolvers.delete(id)
+                this.endUserWait(id)
                 resolve({ status: 'canceled', reason: error.message })
             }
         }, toolCallId)
+        // A question card waits on the person exactly like a permission card: the
+        // launcher's timing holds (dsh stall watch, agy generation clock) must not
+        // count the time somebody reads and answers as the agent being silent.
+        this.startUserWait(id)
         return id
     }
 
@@ -683,6 +691,7 @@ export class AcpPermissionHandler extends BasePermissionHandler<PermissionRespon
     }
 
     private startUserWait(id: string): void {
+        if (this.userWaitEnds.has(id)) return
         const end = this.options.onUserWait?.()
         if (end) this.userWaitEnds.set(id, end)
     }

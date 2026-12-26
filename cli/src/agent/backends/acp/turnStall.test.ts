@@ -89,6 +89,54 @@ describe('TurnStallWatch', () => {
         expect(TURN_STALL_REPEAT_MS).toBe(5 * 60_000);
         expect(TURN_STALL_CHECK_MS).toBe(15_000);
     });
+    it('holds while the agent waits on the person, and counts the silence again from the release', () => {
+        vi.useFakeTimers();
+        const said: number[] = [];
+        const watch = new TurnStallWatch((silentMs) => said.push(silentMs), { firstNoticeMs: 1_000, repeatMs: 1_000, checkMs: 250 });
+        watch.start();
+        vi.advanceTimersByTime(500);
+        const release = watch.hold();
+        // Somebody reading a question card for minutes is not the agent gone quiet.
+        vi.advanceTimersByTime(60_000);
+        expect(said).toEqual([]);
+        release();
+        release(); // idempotent
+        vi.advanceTimersByTime(100);
+        expect(said).toEqual([]);
+        vi.advanceTimersByTime(1_200);
+        expect(said).toEqual([1_000]);
+        watch.stop();
+    });
+
+    it('keeps the hold until the last of nested waits is released', () => {
+        vi.useFakeTimers();
+        const said: number[] = [];
+        const watch = new TurnStallWatch((silentMs) => said.push(silentMs), { firstNoticeMs: 1_000, repeatMs: 1_000, checkMs: 250 });
+        watch.start();
+        const first = watch.hold();
+        const second = watch.hold();
+        vi.advanceTimersByTime(10_000);
+        expect(said).toEqual([]);
+        first();
+        vi.advanceTimersByTime(10_000);
+        expect(said).toEqual([]);
+        second();
+        vi.advanceTimersByTime(1_250);
+        expect(said).toHaveLength(1);
+        watch.stop();
+    });
+
+    it('holds a watch that has not started yet without throwing or speaking on release', () => {
+        vi.useFakeTimers();
+        const said = vi.fn();
+        const watch = new TurnStallWatch(said, { firstNoticeMs: 1_000, repeatMs: 1_000, checkMs: 250 });
+        const release = watch.hold();
+        vi.advanceTimersByTime(10_000);
+        release();
+        vi.advanceTimersByTime(10_000);
+        expect(said).not.toHaveBeenCalled();
+    });
+
 });
 
 describe('AcpSdkBackend stall notices', () => {
@@ -116,7 +164,7 @@ describe('AcpSdkBackend stall notices', () => {
     }
 
     /** Starts a prompt that is never answered, and lets it get as far as the request being on its way. */
-    async function sentPrompt(): Promise<{ onStall: ReturnType<typeof vi.fn>; sentAt: number; answer: () => void; say: (update: Record<string, unknown>) => void; run: Promise<boolean> }> {
+    async function sentPrompt(): Promise<{ backend: AcpSdkBackend; onStall: ReturnType<typeof vi.fn>; sentAt: number; answer: () => void; say: (update: Record<string, unknown>) => void; run: Promise<boolean> }> {
         const { backend, answer, say } = backendWithUnansweredPrompt();
         const onStall = vi.fn();
         let sentAt = 0;
@@ -126,7 +174,7 @@ describe('AcpSdkBackend stall notices', () => {
         // The pre-send drain (at most 1.2 s), then the request goes out: the silence is counted from there.
         await vi.advanceTimersByTimeAsync(2_000);
         expect(sentAt).toBeGreaterThan(0);
-        return { onStall, sentAt, answer, say, run };
+        return { backend, onStall, sentAt, answer, say, run };
     }
 
     /** Advances the clock to `ms` after the request was sent. */
@@ -183,6 +231,25 @@ describe('AcpSdkBackend stall notices', () => {
         // The agent speaks again — bookkeeping is as good as speech: the next silence is counted from there.
         say({ sessionUpdate: 'usage_update' });
         await advanceTo(sentAt, 5 * 60_000 + TURN_STALL_REPEAT_MS);
+        expect(onStall).toHaveBeenCalledTimes(1);
+
+        await finish(run, answer);
+    });
+
+    it('stays quiet while the agent waits on the person, and counts the silence again from the release', async () => {
+        vi.useFakeTimers();
+        const { backend, onStall, sentAt, answer, run } = await sentPrompt();
+
+        await advanceTo(sentAt, 2 * 60_000);
+        const release = backend.beginUserWait();
+        // The person takes ten minutes to answer a question card: no stall notice while the wait is held.
+        await advanceTo(sentAt, 10 * 60_000);
+        expect(onStall).not.toHaveBeenCalled();
+
+        release();
+        await advanceTo(sentAt, 10 * 60_000 + TURN_STALL_FIRST_NOTICE_MS - TURN_STALL_CHECK_MS - 1);
+        expect(onStall).not.toHaveBeenCalled();
+        await advanceTo(sentAt, 10 * 60_000 + TURN_STALL_FIRST_NOTICE_MS + TURN_STALL_CHECK_MS);
         expect(onStall).toHaveBeenCalledTimes(1);
 
         await finish(run, answer);
