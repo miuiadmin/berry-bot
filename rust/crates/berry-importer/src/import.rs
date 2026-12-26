@@ -151,17 +151,60 @@ pub fn import_legacy_sqlite(
     mysql_url: &str,
     dry_run: bool,
 ) -> Result<ImportReport, ImportError> {
-    if tokio::runtime::Handle::try_current().is_ok() {
-        return Err(ImportError::Runtime(
-            "import_legacy_sqlite cannot be called inside a tokio runtime; use import_legacy_sqlite_async"
-                .to_string(),
-        ));
+    private_runtime("import_legacy_sqlite", "import_legacy_sqlite_async")?
+        .block_on(import_legacy_sqlite_async(sqlite_path, mysql_url, dry_run))
+}
+
+/// Register the machines of an old installation, and nothing else.
+///
+/// For as long as the old hub still runs beside the new one: the sessions
+/// imported earlier then name a machine the hub knows, under the name the
+/// person gave it, without bringing over what was written since — that is
+/// for the final import.
+pub async fn register_legacy_machines_async(
+    sqlite_path: &Path,
+    mysql_url: &str,
+    dry_run: bool,
+) -> Result<ImportReport, ImportError> {
+    let start = Instant::now();
+    let reader = LegacyReader::open(sqlite_path)?;
+    let machines = reader.read_machines()?;
+    let mut report = ImportReport {
+        machines_total: machines.len() as u64,
+        warnings: reader.warnings().to_vec(),
+        dry_run,
+        ..Default::default()
+    };
+    if !dry_run {
+        let store = Store::connect_and_migrate(mysql_url).await?;
+        register_machines(&store, &machines, &mut report).await?;
     }
-    let runtime = tokio::runtime::Builder::new_multi_thread()
+    report.duration_ms = start.elapsed().as_millis() as u64;
+    Ok(report)
+}
+
+/// Synchronous facade of [`register_legacy_machines_async`] for the CLI.
+pub fn register_legacy_machines(
+    sqlite_path: &Path,
+    mysql_url: &str,
+    dry_run: bool,
+) -> Result<ImportReport, ImportError> {
+    private_runtime("register_legacy_machines", "register_legacy_machines_async")?.block_on(
+        register_legacy_machines_async(sqlite_path, mysql_url, dry_run),
+    )
+}
+
+/// A private runtime for a synchronous importer, refused inside an existing one.
+fn private_runtime(caller: &str, async_name: &str) -> Result<tokio::runtime::Runtime, ImportError> {
+    if tokio::runtime::Handle::try_current().is_ok() {
+        return Err(ImportError::Runtime(format!(
+            "{caller} cannot be called inside a tokio runtime; use {async_name}"
+        )));
+    }
+    tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .map_err(|err| ImportError::Runtime(err.to_string()))?;
-    runtime.block_on(import_legacy_sqlite_async(sqlite_path, mysql_url, dry_run))
+        .map_err(|err| ImportError::Runtime(err.to_string()))
 }
 
 /// Async entry point. When `dry_run` is true the legacy database is only read

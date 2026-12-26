@@ -1,4 +1,5 @@
 //! `berry-importer legacy --sqlite <path> --mysql <url> [--dry-run]`
+//! `berry-importer legacy-machines --sqlite <path> --mysql <url> [--dry-run]`
 //! `berry-importer claude --root <dir> --mysql <url> [--dry-run]`
 //! `berry-importer codex --root <dir> --mysql <url> [--dry-run]`
 //! `berry-importer opencode [--root <dir>] --mysql <url> [--dry-run]`
@@ -19,7 +20,7 @@ use berry_importer::pi_transcript::default_pi_root;
 use berry_importer::{
     ImportError, ImportReport, import_claude_transcripts, import_codex_transcripts,
     import_cursor_sessions, import_legacy_sqlite, import_opencode_transcripts,
-    import_pi_transcripts,
+    import_pi_transcripts, register_legacy_machines,
 };
 
 #[derive(Debug, Parser)]
@@ -37,6 +38,20 @@ struct Cli {
 enum Command {
     /// Import a legacy Berry/Hapi SQLite database (K-01/K-02).
     Legacy {
+        /// Path to the legacy SQLite database file.
+        #[arg(long, env = "BERRY_IMPORTER_SQLITE")]
+        sqlite: PathBuf,
+        /// MySQL connection URL, e.g. mysql://user:pass@host:3306/db.
+        #[arg(long, env = "BERRY_IMPORTER_MYSQL")]
+        mysql: String,
+        /// Read/count the legacy database only; do not touch MySQL.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Register the machines of a legacy Berry/Hapi SQLite database as
+    /// offline machines; sessions and messages are left alone (for while the
+    /// old hub still runs beside the new one).
+    LegacyMachines {
         /// Path to the legacy SQLite database file.
         #[arg(long, env = "BERRY_IMPORTER_SQLITE")]
         sqlite: PathBuf,
@@ -135,6 +150,20 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Command::LegacyMachines {
+            sqlite,
+            mysql,
+            dry_run,
+        } => {
+            let dry_run = dry_run || env_truthy("BERRY_IMPORTER_DRY_RUN");
+            match run_legacy_machines(&sqlite, &mysql, dry_run) {
+                Ok(_) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    ExitCode::from(1)
+                }
+            }
+        }
         Command::Claude {
             root,
             mysql,
@@ -213,6 +242,16 @@ fn main() -> ExitCode {
 
 fn run(sqlite: &Path, mysql: &str, dry_run: bool) -> Result<ImportReport, ImportError> {
     let report = import_legacy_sqlite(sqlite, mysql, dry_run)?;
+    emit_report(&report)?;
+    Ok(report)
+}
+
+fn run_legacy_machines(
+    sqlite: &Path,
+    mysql: &str,
+    dry_run: bool,
+) -> Result<ImportReport, ImportError> {
+    let report = register_legacy_machines(sqlite, mysql, dry_run)?;
     emit_report(&report)?;
     Ok(report)
 }

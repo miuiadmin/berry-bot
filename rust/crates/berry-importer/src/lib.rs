@@ -129,7 +129,10 @@ pub use cursor_transcript::{
     import_cursor_sessions, import_cursor_sessions_async, parse_cursor_transcripts,
     scan_cursor_sessions,
 };
-pub use import::{import_legacy_sqlite, import_legacy_sqlite_async};
+pub use import::{
+    import_legacy_sqlite, import_legacy_sqlite_async, register_legacy_machines,
+    register_legacy_machines_async,
+};
 pub use opencode_transcript::{
     import_opencode_transcripts, import_opencode_transcripts_async, parse_opencode_transcripts,
     scan_opencode_sessions,

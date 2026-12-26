@@ -192,6 +192,15 @@ bash rust/deploy/scripts/migrate.sh --dry-run
 bash rust/deploy/scripts/migrate.sh --legacy /path/berry.db --apply
 ```
 
+**共存期只登记机器**：新旧 hub 并行、旧 hub 仍在写旧库时，全量增量导入会把 02:xx 之后的新消息一并带进新库（旧会话重新出现未读）。此时只登记旧库的机器行即可——`legacy` 全量导入也会一并带上机器，这里是单独执行的入口：
+
+```bash
+berry-importer legacy-machines --sqlite /path/berry.db --mysql "$MYSQL_DSN" --dry-run   # 先看 machines_total
+berry-importer legacy-machines --sqlite /path/berry.db --mysql "$MYSQL_DSN"           # 登记为离线机器（幂等）
+```
+
+机器行以离线状态落库，保留旧名称（`metadata.displayName`，否则 `host`）与 namespace；已有行（其 Runner 可能已连上）只补空的名称/版本，不动在线状态。这样已导入会话的 `availability` 从 `no_machine` 变为如实的 `machine_offline`，等该机器的 Runner 以**同一个机器 ID** 连上新 hub 即变 `ready`（Rust runner 未配置 `BERRY_MACHINE_ID` 时会自动沿用本机旧安装的机器 ID）。
+
 > ⚠ **大转录警告**：`~/.claude/projects` 等目录里可能有单个几百 MB 的会话（日志/工具输出极多），
 > 全量导入既慢又占磁盘。脚本在待导入本地转录总计 > 500 MB 时会拒绝 `--apply`（提示源大小与前 3 大文件）；
 > 建议只导入需要的项目子目录，例如：

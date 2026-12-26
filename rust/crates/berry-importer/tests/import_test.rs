@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use berry_importer::ImportReport;
-use berry_importer::import_legacy_sqlite_async;
+use berry_importer::{import_legacy_sqlite_async, register_legacy_machines_async};
 use berry_protocol::{
     BerryEventPayload, Channel, EventBatchKind, EventIdInput, Origin, SourceKind, StreamKind,
     ToolKind, ToolStatus, derive_event_id,
@@ -957,6 +957,71 @@ async fn imports_sessions_messages_and_replay_events_idempotently() {
             .updated_at,
         1_720_000_100_000
     );
+
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn registering_machines_alone_leaves_sessions_and_messages_alone() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let legacy = LegacyFixture::new();
+
+    // Dry run: counted, nothing written, MySQL never contacted.
+    let dry =
+        register_legacy_machines_async(legacy.path(), "mysql://root:root@127.0.0.1:1/x", true)
+            .await
+            .expect("dry run");
+    assert!(dry.dry_run);
+    assert_eq!(dry.machines_total, 2);
+    assert_eq!(dry.machines_registered, 0);
+    assert_eq!(dry.sessions_total, 0);
+    assert!(dry.warnings.is_empty(), "warnings: {:?}", dry.warnings);
+
+    let report = register_legacy_machines_async(legacy.path(), &db.url, false)
+        .await
+        .expect("register machines");
+    assert_eq!(report.machines_total, 2);
+    assert_eq!(report.machines_registered, 2);
+    let machine = db.store.get_machine(MACHINE_ALPHA).await.unwrap().unwrap();
+    assert_eq!(machine.name.as_deref(), Some("家里"));
+    assert_eq!(machine.online_state, "offline");
+
+    // The sessions that name these machines, and their messages, are not
+    // brought over: that is for the import.
+    assert!(db.store.list_sessions(None, 100).await.unwrap().is_empty());
+    assert_eq!(count_rows(&db, "messages").await, 0);
+    assert_eq!(count_rows(&db, "session_events").await, 0);
+    assert_eq!(count_rows(&db, "machines").await, 2);
+
+    // A full import afterwards brings the rest and finds the machines there.
+    let full = import_legacy_sqlite_async(legacy.path(), &db.url, false)
+        .await
+        .expect("full import");
+    assert_eq!(full.sessions_created, 2);
+    assert_eq!(full.machines_registered, 2);
+    assert_eq!(count_rows(&db, "machines").await, 2);
+
+    // The CLI subcommand reports the same.
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_berry-importer"))
+        .args(["legacy-machines", "--sqlite"])
+        .arg(legacy.path())
+        .arg("--mysql")
+        .arg(&db.url)
+        .output()
+        .expect("run berry-importer legacy-machines");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: ImportReport =
+        serde_json::from_slice(&output.stdout).expect("stdout is ImportReport JSON");
+    assert_eq!(report.machines_total, 2);
+    assert_eq!(report.machines_registered, 2);
+    assert_eq!(report.sessions_total, 0);
 
     db.cleanup().await;
 }
