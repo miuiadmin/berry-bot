@@ -1,0 +1,1482 @@
+/**
+ * Core-mode facade + legacy REST route table (W1.5).
+ *
+ * The old `ApiClient` (web/src/api/client.ts) asks this facade, when the
+ * `?core=rust` flag is on, to handle a small P0 set of legacy REST routes.
+ * Every handler converts the old wire shape to Berry Protocol v1 REST calls
+ * and projects the answer back into the old model (`@/types/api`). Unmapped
+ * routes never fall back to the legacy hub: they return
+ * `501 {code:"core_route_unmapped", ...}` and are counted in diagnostics.
+ *
+ * Also owns the rust-mode singleton bridge (`ensureSingletonBridge`,
+ * `activeBridge`, `dispose`) and the auth bridge (`CoreAuth`).
+ */
+
+import { DEFAULT_PR_CHIP_DISPLAY, compareSessionSummaries } from '@berry/protocol'
+import type { PrChipDisplayProfile, MachineMetadata } from '@berry/protocol'
+import type {
+    AuthResponse,
+    HubHealthResponse,
+    Machine,
+    MessagesResponse,
+    Session,
+    SessionSummary,
+    SyncEvent
+} from '@/types/api'
+import { CoreAuth, parseLegacyAccessToken } from './auth'
+import { isCoreModeEnabled, resolveCoreConfig } from './config'
+import type { CoreConfig, CoreConfigInput } from './config'
+import { publishBridgeEvent } from './events'
+import { degradeRoutes } from './routes-degrade'
+import { looksLikeHubFileId } from './routes-helpers'
+import { searchRoutes } from './routes-search'
+import { sessionRoutes } from './routes-sessions'
+import { settingsRoutes } from './routes-settings'
+import {
+    BerryCoreBridge,
+    CoreBridgeError,
+    CoreRest,
+    buildRestUrl,
+    createBerryCoreBridge,
+    isCoreBridgeError,
+    isRecord,
+    projectMessages,
+    projectSession,
+    projectSessionSummary,
+    projectSessionView,
+    toLegacyErrorBody
+} from './index'
+import type {
+    BerryCoreBridgeOptions,
+    CoreSessionViewModel,
+    FetchLike,
+    LegacySession,
+    LegacySessionSummary,
+    NormalizedSessionDto,
+    ProjectionContext,
+    QueryValue,
+    WebSocketLike
+} from './index'
+
+// ---------------------------------------------------------------------------
+// Legacy transport contract (shared with web/src/api/client.ts)
+// ---------------------------------------------------------------------------
+
+export interface LegacyTransportRequest {
+    method: string
+    /** Path + query as the old ApiClient built it, e.g. `/api/sessions/s1/messages?limit=20`. */
+    path: string
+    /** JSON body text (old ApiClient serialises JSON); null/undefined when absent. */
+    body?: string | null
+    /** Bearer token the ApiClient resolved for this request (never logged). */
+    token?: string | null
+    signal?: AbortSignal
+    timeoutMs?: number | null
+    keepalive?: boolean
+}
+
+export interface LegacyTransportResponse {
+    status: number
+    statusText: string
+    body: string
+}
+
+export interface LegacyTransport {
+    handleLegacy(request: LegacyTransportRequest): Promise<LegacyTransportResponse>
+    authenticate(
+        payload: { accessToken: string } | { initData: string } | { passkeySession: string },
+        options?: { signal?: AbortSignal; keepalive?: boolean }
+    ): Promise<AuthResponse>
+}
+
+export function statusTextFor(status: number): string {
+    switch (status) {
+        case 200: return 'OK'
+        case 201: return 'Created'
+        case 202: return 'Accepted'
+        case 204: return 'No Content'
+        case 400: return 'Bad Request'
+        case 401: return 'Unauthorized'
+        case 403: return 'Forbidden'
+        case 404: return 'Not Found'
+        case 405: return 'Method Not Allowed'
+        case 409: return 'Conflict'
+        case 410: return 'Gone'
+        case 422: return 'Unprocessable Entity'
+        case 429: return 'Too Many Requests'
+        case 500: return 'Internal Server Error'
+        case 501: return 'Not Implemented'
+        case 502: return 'Bad Gateway'
+        case 503: return 'Service Unavailable'
+        default: return status >= 500 ? 'Server Error' : status >= 400 ? 'Client Error' : 'OK'
+    }
+}
+
+/** Wrap a plain legacy response into a fetch `Response` (for tests/hosts that want one). */
+export function toFetchResponse(legacy: LegacyTransportResponse): Response {
+    const headers = { 'content-type': 'application/json' }
+    if (typeof Response === 'function') {
+        return new Response(legacy.body, { status: legacy.status, statusText: legacy.statusText, headers })
+    }
+    return {
+        ok: legacy.status >= 200 && legacy.status < 300,
+        status: legacy.status,
+        statusText: legacy.statusText,
+        headers,
+        async text() { return legacy.body },
+        async json() { return JSON.parse(legacy.body) as unknown }
+    } as unknown as Response
+}
+
+// ---------------------------------------------------------------------------
+// Facade options + class
+// ---------------------------------------------------------------------------
+
+export interface CoreFacadeDiagnostics {
+    /** "GET /api/..." → number of times an unmapped route was asked for. */
+    unmappedLegacyRoutes: Map<string, number>
+    /** Legacy requests answered through the bridge. */
+    bridgedRequests: number
+    /** Catch-up message requests answered with a latest page (hub has no `after`). */
+    messagesAfterFallback: number
+    /** `PUT /read-state {type:'unread'}` no-ops (hub has no manual unread). */
+    manualUnreadNoop: number
+}
+
+export interface CoreFacadeOptions {
+    config?: CoreConfig
+    configInput?: CoreConfigInput
+    fetchImpl?: FetchLike
+    webSocketFactory?: (url: string) => WebSocketLike
+    loadCore?: BerryCoreBridgeOptions['loadCore']
+    storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null
+    now?: () => number
+    auth?: CoreAuth
+    snapshotEventLimit?: number
+    reconnect?: BerryCoreBridgeOptions['reconnect']
+}
+
+export interface HandlerResult {
+    status?: number
+    body?: unknown
+}
+
+interface RouteContext {
+    facade: CoreFacade
+    req: LegacyTransportRequest
+    method: string
+    pathname: string
+    params: string[]
+    query: URLSearchParams
+    token: string | null
+    signal?: AbortSignal
+    timeoutMs: number | null | undefined
+}
+
+type RouteHandler = (ctx: RouteContext) => Promise<HandlerResult> | HandlerResult
+
+interface RouteDef {
+    method: string
+    pattern: RegExp
+    name: string
+    handler: RouteHandler
+}
+
+function decodeSegment(raw: string): string {
+    try {
+        return decodeURIComponent(raw)
+    } catch {
+        throw new CoreBridgeError('Malformed path segment', { status: 400, code: 'invalid_path' })
+    }
+}
+
+function numericParam(raw: string | null): number | null {
+    if (raw === null) return null
+    const trimmed = raw.trim()
+    if (!trimmed) return null
+    const value = Number(trimmed)
+    return Number.isFinite(value) ? Math.trunc(value) : null
+}
+
+function clampInt(value: number, min: number, max: number): number {
+    return Math.min(max, Math.max(min, Math.trunc(value)))
+}
+
+function parseBodyObject(req: LegacyTransportRequest): Record<string, unknown> {
+    if (req.body === null || req.body === undefined || req.body === '') return {}
+    let parsed: unknown
+    try {
+        parsed = JSON.parse(req.body)
+    } catch {
+        throw new CoreBridgeError('Invalid JSON body', { status: 400, code: 'invalid_json', hubMessage: 'Invalid JSON body' })
+    }
+    if (parsed === null || parsed === undefined) return {}
+    if (!isRecord(parsed)) {
+        throw new CoreBridgeError('Request body must be a JSON object', { status: 400, code: 'invalid_json', hubMessage: 'Request body must be a JSON object' })
+    }
+    return parsed
+}
+
+function badRequest(code: string, message: string): CoreBridgeError {
+    return new CoreBridgeError(`HTTP 400 Bad Request: ${JSON.stringify({ error: { code, message } })}`, {
+        status: 400,
+        code,
+        hubMessage: message
+    })
+}
+
+function contextForProjection(facade: CoreFacade): ProjectionContext {
+    return { now: facade.now() }
+}
+
+function asSummary(legacy: LegacySessionSummary): SessionSummary {
+    return legacy as unknown as SessionSummary
+}
+
+function asSession(legacy: LegacySession): Session {
+    return legacy as unknown as Session
+}
+
+function projectHealth(raw: unknown): HubHealthResponse {
+    const record = isRecord(raw) ? raw : {}
+    const status = typeof record.status === 'string' ? record.status : 'ok'
+    const protocolVersion = typeof record.protocolVersion === 'number' ? record.protocolVersion : 0
+    const out: HubHealthResponse = { status, protocolVersion }
+    if (typeof record.apiVersion === 'number') out.apiVersion = record.apiVersion
+    if (typeof record.version === 'string' || record.version === null) out.version = record.version
+    return out
+}
+
+export interface LegacyFeaturesPayload {
+    githubPrAwareness: { enabled: boolean; source: 'env' | 'file' | 'default' }
+    prChipDisplay: PrChipDisplayProfile
+    inputTranslation?: { available: boolean }
+    toolSemantics?: unknown
+    /**
+     * Legacy telemetry uplink capability bit. The Rust hub's
+     * `POST /api/v1/telemetry/events` expects a different body than the old
+     * SDK sends, so core mode keeps this false (the old SDK then disables
+     * itself cleanly instead of posting to an unbridged `/api/telemetry/events`).
+     */
+    telemetry: boolean
+    telemetryLevel: number
+}
+
+function featureEnabled(raw: unknown, name: string): boolean {
+    if (!isRecord(raw) || !Array.isArray(raw.features)) return false
+    for (const entry of raw.features) {
+        if (isRecord(entry) && entry.name === name) return entry.enabled === true
+    }
+    return false
+}
+
+/**
+ * Map the Rust hub's `{features:[{name,enabled}]}` onto the old Web's
+ * `/api/features` payload. The old shell only reads four keys:
+ *   - `githubPrAwareness.enabled` → PR chips / link-PR menu (Rust hub: false),
+ *   - `prChipDisplay` → chip profile (defaults),
+ *   - `inputTranslation.available` → per-session input translation (false),
+ *   - `toolSemantics` → tool-card labels (undefined → built-in catalog),
+ * plus `telemetry` / `telemetryLevel` consumed by the old telemetry SDK.
+ * bots / voice / files / git / terminal / agent-terminal / passkey / usage /
+ * search / tasks / skills / attachments / export / scratchlist have no entry
+ * in this payload; they are degraded by the route table instead.
+ */
+export function projectFeatures(raw: unknown): LegacyFeaturesPayload {
+    return {
+        githubPrAwareness: {
+            enabled: featureEnabled(raw, 'githubProxy') || featureEnabled(raw, 'githubPrAwareness'),
+            source: 'default'
+        },
+        prChipDisplay: DEFAULT_PR_CHIP_DISPLAY,
+        inputTranslation: { available: false },
+        telemetry: false,
+        telemetryLevel: 0
+    }
+}
+
+export function projectMachine(raw: unknown): Machine {
+    const record = isRecord(raw) ? raw : {}
+    const id = typeof record.id === 'string' ? record.id : ''
+    const namespace = typeof record.namespace === 'string' ? record.namespace : 'default'
+    const name = typeof record.name === 'string' && record.name.length > 0 ? record.name : undefined
+    const createdAt = typeof record.createdAt === 'number' ? record.createdAt : 0
+    const updatedAt = typeof record.updatedAt === 'number' ? record.updatedAt : createdAt
+    const lastSeenAt = typeof record.lastSeenAt === 'number' ? record.lastSeenAt : null
+    const online = record.onlineState === 'online'
+    const runnerVersion = typeof record.runnerVersion === 'string' ? record.runnerVersion : ''
+    const metadata: MachineMetadata = {
+        host: name ?? id,
+        platform: (() => {
+            if (typeof record.platform === 'string' && record.platform.length > 0) return record.platform
+            if (isRecord(record.capabilities) && typeof record.capabilities.platform === 'string' && record.capabilities.platform.length > 0) {
+                return record.capabilities.platform
+            }
+            return 'unknown'
+        })(),
+        happyCliVersion: runnerVersion
+    }
+    if (name) metadata.displayName = name
+    if (Array.isArray(record.capabilities)) {
+        const capabilities = record.capabilities.filter((item): item is string => typeof item === 'string')
+        if (capabilities.length > 0) metadata.capabilities = capabilities
+    } else if (record.capabilities && typeof record.capabilities === 'object') {
+        // New Rust runner advertises an object ({terminal, streaming, ...}); the
+        // legacy shell's skew banner checks the required machine-capability
+        // strings. The bridge implements availability checks and degrades the
+        // rest, so advertise the two required capabilities to avoid a false
+        // "runner too old" banner (and the click-blocking status stack).
+        metadata.capabilities = ['agent-availability', 'cursor-chat-store-status']
+    }
+    return {
+        id,
+        namespace,
+        seq: 0,
+        createdAt,
+        updatedAt,
+        active: online,
+        activeAt: lastSeenAt ?? updatedAt,
+        metadata,
+        metadataVersion: updatedAt,
+        runnerState: online ? { status: 'running' } : null,
+        runnerStateVersion: updatedAt
+    } as Machine
+}
+
+function normalizeAttachmentRefs(raw: unknown): Array<{ fileId: string; filename?: string; mime?: string; size?: number }> {
+    if (!Array.isArray(raw)) return []
+    const out: Array<{ fileId: string; filename?: string; mime?: string; size?: number }> = []
+    for (const item of raw) {
+        if (!isRecord(item)) continue
+        // The legacy upload adapter sends `{id, path}` where `path` is what the
+        // upload endpoint returned. In core mode uploads return a Rust hub
+        // `file_<hex>` id as `path`, so prefer it over the client-local `id`.
+        const fileId = typeof item.fileId === 'string' && item.fileId.length > 0
+            ? item.fileId
+            : (looksLikeHubFileId(item.path)
+                ? item.path
+                : (typeof item.id === 'string' && item.id.length > 0 ? item.id : null))
+        if (!fileId) continue
+        const ref: { fileId: string; filename?: string; mime?: string; size?: number } = { fileId }
+        if (typeof item.filename === 'string') ref.filename = item.filename
+        const mime = typeof item.mime === 'string' ? item.mime : (typeof item.mimeType === 'string' ? item.mimeType : null)
+        if (mime) ref.mime = mime
+        if (typeof item.size === 'number' && Number.isFinite(item.size)) ref.size = item.size
+        out.push(ref)
+    }
+    return out
+}
+
+export class CoreFacade implements LegacyTransport {
+    readonly config: CoreConfig
+    readonly auth: CoreAuth
+    readonly diagnostics: CoreFacadeDiagnostics
+
+    private readonly fetchImpl: FetchLike | undefined
+    private readonly webSocketFactory: ((url: string) => WebSocketLike) | undefined
+    private readonly loadCore: BerryCoreBridgeOptions['loadCore']
+    private readonly nowFn: () => number
+    private readonly snapshotEventLimit: number | undefined
+    private readonly reconnect: BerryCoreBridgeOptions['reconnect']
+    private readonly restClient: CoreRest
+
+    private bridgeInstance: BerryCoreBridge | null = null
+    private bridgeToken: string | null = null
+    private lastToken: string | null = null
+    /** Latest online machine ids per token key (filled by listMachines). */
+    readonly onlineMachineSets = new Map<string, Set<string>>()
+
+    constructor(options: CoreFacadeOptions = {}) {
+        this.config = options.config ?? resolveCoreConfig(options.configInput)
+        this.fetchImpl = options.fetchImpl
+        this.webSocketFactory = options.webSocketFactory
+        this.loadCore = options.loadCore
+        this.nowFn = options.now ?? (() => Date.now())
+        this.snapshotEventLimit = options.snapshotEventLimit
+        this.reconnect = options.reconnect
+        this.auth = options.auth ?? new CoreAuth({
+            config: this.config,
+            fetchImpl: options.fetchImpl,
+            storage: options.storage,
+            now: this.nowFn
+        })
+        this.restClient = new CoreRest({
+            hubBaseUrl: this.config.httpBase,
+            token: null,
+            fetchImpl: options.fetchImpl
+        })
+        const stored = this.auth.storedToken()
+        if (stored) this.restClient.setToken(stored)
+        this.diagnostics = {
+            unmappedLegacyRoutes: new Map(),
+            bridgedRequests: 0,
+            messagesAfterFallback: 0,
+            manualUnreadNoop: 0
+        }
+    }
+
+    now(): number {
+        return this.nowFn()
+    }
+
+    /**
+     * Namespace filter for list/machine reads. Remembers the namespace from a
+     * pasted static token (`tok:work`) even though only the base token is
+     * stored/sent as the bearer; `?coreNamespace=all` disables the filter.
+     */
+    namespaceForToken(token: string | null): string | null {
+        if (this.config.namespaceFilter === null) return null
+        if (token) {
+            const parsed = parseLegacyAccessToken(token)
+            if (parsed && parsed.namespace !== 'default') return parsed.namespace
+            const identity = this.auth.storedIdentity()
+            if (identity && this.auth.storedToken() === token && identity.namespace.length > 0) {
+                return identity.namespace
+            }
+        }
+        return this.config.namespaceHint || 'default'
+    }
+
+    /** The active bridge for the current token, or null if none was created yet. */
+    getBridge(): BerryCoreBridge | null {
+        return this.bridgeInstance
+    }
+
+    /** Create (or refresh) the singleton bridge for `token` (falls back to stored token). */
+    ensureBridge(token?: string | null): BerryCoreBridge {
+        const candidate = typeof token === 'string' && token.trim().length > 0
+            ? token.trim()
+            : (this.lastToken ?? this.auth.storedToken())
+        if (!candidate) {
+            throw new CoreBridgeError('HTTP 401 Unauthorized: {"error":{"code":"missing_token","message":"Missing access token"}}', {
+                status: 401,
+                code: 'missing_token',
+                hubMessage: 'Missing access token'
+            })
+        }
+        if (this.bridgeInstance && this.bridgeToken === candidate) {
+            this.restClient.setToken(candidate)
+            return this.bridgeInstance
+        }
+        this.disposeBridge()
+        const bridge = createBerryCoreBridge({
+            config: { hubBaseUrl: this.config.httpBase, token: candidate },
+            fetchImpl: this.fetchImpl,
+            webSocketFactory: this.webSocketFactory,
+            loadCore: this.loadCore,
+            reconnect: this.reconnect,
+            snapshotEventLimit: this.snapshotEventLimit,
+            now: this.nowFn
+        })
+        this.bridgeInstance = bridge
+        this.bridgeToken = candidate
+        this.lastToken = candidate
+        this.restClient.setToken(candidate)
+        return bridge
+    }
+
+    getRestClient(token?: string | null): CoreRest {
+        if (typeof token === 'string' && token.trim().length > 0) this.restClient.setToken(token.trim())
+        else if (token === null) this.restClient.setToken(null)
+        return this.restClient
+    }
+
+    /**
+     * Raw binary fetch against the core hub (upload/file routes cannot go
+     * through the JSON-only `CoreRest`). Never logs the token; the response is
+     * returned unparsed so callers decide how to map errors.
+     */
+    async rawFetch(
+        method: string,
+        path: string,
+        options: {
+            query?: Record<string, QueryValue>
+            body?: BodyInit | null
+            headers?: Record<string, string>
+            token?: string | null
+            signal?: AbortSignal
+            timeoutMs?: number | null
+        } = {}
+    ): Promise<Response> {
+        const fetchImpl = this.fetchImpl ?? (typeof fetch === 'function' ? fetch.bind(globalThis) : undefined)
+        if (!fetchImpl) {
+            throw new CoreBridgeError('fetch is unavailable in this environment', { code: 'fetch_unavailable' })
+        }
+        const url = buildRestUrl(this.config.httpBase, path, options.query)
+        const headers: Record<string, string> = { accept: 'application/json', ...(options.headers ?? {}) }
+        const token = options.token !== undefined ? options.token : (this.lastToken ?? this.auth.storedToken())
+        if (token) headers.authorization = `Bearer ${token}`
+        const controller = new AbortController()
+        let timedOut = false
+        let timer: ReturnType<typeof setTimeout> | null = null
+        const outer = options.signal
+        if (outer) {
+            if (outer.aborted) controller.abort()
+            else outer.addEventListener('abort', () => controller.abort(), { once: true })
+        }
+        const waitMs = options.timeoutMs === undefined ? 60_000 : options.timeoutMs
+        if (waitMs !== null && waitMs >= 0) {
+            timer = setTimeout(() => {
+                timedOut = true
+                controller.abort()
+            }, waitMs)
+        }
+        const display = `${method.toUpperCase()} ${path}`
+        try {
+            const init: RequestInit = {
+                method: method.toUpperCase(),
+                headers,
+                signal: controller.signal
+            }
+            if (options.body !== undefined && options.body !== null) init.body = options.body
+            return await fetchImpl(url, init)
+        } catch (error) {
+            if (timedOut) {
+                throw new CoreBridgeError(`Request timed out after ${waitMs}ms: ${display}`, {
+                    status: 0, code: 'timeout', retryable: true, cause: error
+                })
+            }
+            if (outer?.aborted) {
+                throw new CoreBridgeError(`Request aborted: ${display}`, {
+                    status: 0, code: 'aborted', retryable: false, cause: error
+                })
+            }
+            throw new CoreBridgeError(`Network error: ${display}`, {
+                status: 0, code: 'network_error', retryable: true, cause: error
+            })
+        } finally {
+            if (timer) clearTimeout(timer)
+        }
+    }
+
+    async authenticate(
+        payload: { accessToken: string } | { initData: string } | { passkeySession: string },
+        options?: { signal?: AbortSignal; keepalive?: boolean }
+    ): Promise<AuthResponse> {
+        const auth = await this.auth.authenticate(payload, options)
+        if (this.bridgeInstance && this.bridgeToken !== auth.token) this.disposeBridge()
+        this.lastToken = auth.token
+        this.restClient.setToken(auth.token)
+        return auth
+    }
+
+    async handleLegacy(req: LegacyTransportRequest): Promise<LegacyTransportResponse> {
+        const method = (req.method || 'GET').toUpperCase()
+        let url: URL
+        try {
+            url = new URL(req.path, 'http://core.local')
+        } catch {
+            return this.errorResponse(badRequest('invalid_path', 'Invalid request path'))
+        }
+        const token = typeof req.token === 'string' && req.token.trim().length > 0
+            ? req.token.trim()
+            : (this.lastToken ?? this.auth.storedToken())
+        if (this.bridgeInstance && this.bridgeToken !== token) {
+            // Identity changed (login as another user / token rotation): close
+            // the old WS bridge so the next ensureBridge() rebuilds it for the
+            // new token instead of keeping a subscription on the old one.
+            this.disposeBridge()
+        }
+        if (token) {
+            this.lastToken = token
+            this.restClient.setToken(token)
+        } else {
+            this.restClient.setToken(null)
+        }
+        const matched = matchRoute(method, url.pathname)
+        if (!matched) {
+            this.recordUnmapped(method, url.pathname)
+            return {
+                status: 501,
+                statusText: statusTextFor(501),
+                body: JSON.stringify({
+                    code: 'core_route_unmapped',
+                    error: `legacy route ${method} ${url.pathname} is not bridged to the Rust hub yet`,
+                    message: `legacy route ${method} ${url.pathname} is not bridged to the Rust hub yet`
+                })
+            }
+        }
+        const ctx: RouteContext = {
+            facade: this,
+            req,
+            method,
+            pathname: url.pathname,
+            params: matched.params.map(decodeSegment),
+            query: url.searchParams,
+            token,
+            signal: req.signal,
+            timeoutMs: req.timeoutMs
+        }
+        try {
+            this.diagnostics.bridgedRequests += 1
+            const result = await matched.def.handler(ctx)
+            const status = result.status ?? 200
+            const body = result.body === undefined ? { ok: true } : result.body
+            return {
+                status,
+                statusText: statusTextFor(status),
+                body: JSON.stringify(body)
+            }
+        } catch (error) {
+            if (isCoreBridgeError(error)) return this.errorResponse(error)
+            if (error instanceof Error) {
+                return {
+                    status: 500,
+                    statusText: statusTextFor(500),
+                    body: JSON.stringify({ code: 'core_bridge_internal', error: error.message, message: error.message })
+                }
+            }
+            return {
+                status: 500,
+                statusText: statusTextFor(500),
+                body: JSON.stringify({ code: 'core_bridge_internal', error: String(error), message: String(error) })
+            }
+        }
+    }
+
+    private errorResponse(error: CoreBridgeError): LegacyTransportResponse {
+        if (error.status >= 400) {
+            return {
+                status: error.status,
+                statusText: statusTextFor(error.status),
+                body: JSON.stringify(toLegacyErrorBody(error))
+            }
+        }
+        // Network / timeout / abort (status 0): throw so the old request() retry
+        // / auth-refresh wrapper can treat it like a fetch rejection.
+        throw error
+    }
+
+    supportsLegacyRoute(method: string, path: string): boolean {
+        const upper = method.toUpperCase()
+        if (upper === 'POST' && /^\/api\/auth(?:\?|$)/.test(path)) return true
+        try {
+            const url = new URL(path, 'http://core.local')
+            return matchRoute(upper, url.pathname) !== null
+        } catch {
+            return false
+        }
+    }
+
+    recordUnmapped(method: string, pathname: string): void {
+        const key = `${method} ${pathname}`
+        this.diagnostics.unmappedLegacyRoutes.set(key, (this.diagnostics.unmappedLegacyRoutes.get(key) ?? 0) + 1)
+    }
+
+    private disposeBridge(): void {
+        if (this.bridgeInstance) {
+            try {
+                this.bridgeInstance.dispose()
+            } catch {
+                /* ignore */
+            }
+        }
+        this.bridgeInstance = null
+        this.bridgeToken = null
+    }
+
+    dispose(): void {
+        this.disposeBridge()
+        this.lastToken = null
+        this.restClient.setToken(null)
+    }
+}
+
+export function createCoreFacade(options: CoreFacadeOptions = {}): CoreFacade {
+    return new CoreFacade(options)
+}
+
+// ---------------------------------------------------------------------------
+// Facade helpers shared by route handlers
+// ---------------------------------------------------------------------------
+
+function coreRequest(
+    ctx: RouteContext,
+    method: string,
+    path: string,
+    options: { query?: Record<string, string | number | boolean | null | undefined>; body?: unknown; timeoutMs?: number | null } = {}
+): Promise<unknown> {
+    const rest = ctx.facade.getRestClient(ctx.token)
+    return rest.request(method, path, {
+        query: options.query,
+        body: options.body,
+        signal: ctx.signal,
+        timeoutMs: options.timeoutMs !== undefined ? options.timeoutMs : ctx.timeoutMs
+    })
+}
+
+async function fetchSessionDto(
+    ctx: RouteContext,
+    bridge: BerryCoreBridge,
+    sessionId: string
+): Promise<NormalizedSessionDto> {
+    const raw = await coreRequest(ctx, 'GET', `/api/v1/sessions/${encodeURIComponent(sessionId)}`)
+    const dtoRaw = isRecord(raw) && isRecord(raw.session) ? raw.session : null
+    const dto = dtoRaw ? bridge.rememberSessionDto(dtoRaw) : null
+    if (!dto) {
+        throw new CoreBridgeError('HTTP 404 Not Found: {"error":{"code":"session_not_found","message":"session not found"}}', {
+            status: 404,
+            code: 'session_not_found',
+            hubMessage: 'Session not found'
+        })
+    }
+    return dto
+}
+
+async function ensureSessionDto(
+    ctx: RouteContext,
+    bridge: BerryCoreBridge,
+    sessionId: string
+): Promise<NormalizedSessionDto> {
+    return bridge.getSessionDto(sessionId) ?? await fetchSessionDto(ctx, bridge, sessionId)
+}
+
+function viewFor(bridge: BerryCoreBridge, sessionId: string): CoreSessionViewModel | null {
+    const vm = bridge.view(sessionId)
+    return vm && vm.sessionId === sessionId ? vm : null
+}
+
+async function ensureView(ctx: RouteContext, bridge: BerryCoreBridge, sessionId: string): Promise<CoreSessionViewModel> {
+    let vm = viewFor(bridge, sessionId)
+    if (vm) return vm
+    const dto = await fetchSessionDto(ctx, bridge, sessionId)
+    try {
+        await bridge.loadSnapshot(sessionId, { signal: ctx.signal })
+    } catch (error) {
+        if (isCoreBridgeError(error) && error.status === 404) throw error
+        // Keep a readable fallback below (e.g. snapshot unavailable); the old
+        // page still gets the DTO projection instead of crashing.
+    }
+    vm = viewFor(bridge, sessionId)
+    if (vm) return vm
+    const fallback = projectSessionView({
+        sessionId,
+        epoch: dto.epoch,
+        lastSeq: dto.lastSeq,
+        title: dto.title
+    }, dto)
+    if (fallback) return fallback
+    throw new CoreBridgeError('Session view is unavailable', { status: 502, code: 'core_view_unavailable' })
+}
+
+async function listSummaries(ctx: RouteContext, limit: number = 500, onlineIds?: ReadonlySet<string>): Promise<SessionSummary[]> {
+    const onlineMachineIds = onlineIds ?? cachedOnlineMachineIds(ctx)
+    const bridge = ctx.facade.ensureBridge(ctx.token)
+    const namespace = ctx.facade.namespaceForToken(ctx.token)
+    const result = await bridge.listSessions({
+        limit,
+        archived: 'all',
+        namespace: namespace ?? undefined,
+        signal: ctx.signal
+    })
+    const summaries: SessionSummary[] = []
+    for (const item of result.sessions) {
+        const dto = bridge.getSessionDto(item.id) ?? item
+        const vm = viewFor(bridge, item.id)
+        const projectionCtx = { ...contextForProjection(ctx.facade), onlineMachineIds }
+        if (vm) summaries.push(asSummary(projectSessionSummary(dto, vm.raw, projectionCtx)))
+        else summaries.push(asSummary(projectSessionSummary(dto, null, projectionCtx)))
+    }
+    summaries.sort(compareSessionSummaries)
+    return summaries
+}
+
+async function listMachines(ctx: RouteContext): Promise<Machine[]> {
+    const namespace = ctx.facade.namespaceForToken(ctx.token)
+    const raw = await coreRequest(ctx, 'GET', '/api/v1/machines', {
+        query: namespace ? { namespace } : undefined
+    })
+    if (!isRecord(raw) || !Array.isArray(raw.machines)) {
+        throw new CoreBridgeError('Invalid machines response', { status: 502, code: 'invalid_machines_response' })
+    }
+    const machines = raw.machines.filter(isRecord).map(projectMachine)
+    const tokenKey = ctx.token ?? ''
+    this_facade_online(ctx).set(tokenKey, new Set(machines.filter((m) => m.active).map((m) => m.id)))
+    return machines
+}
+
+function this_facade_online(ctx: RouteContext): Map<string, Set<string>> {
+    return ctx.facade.onlineMachineSets
+}
+
+function cachedOnlineMachineIds(ctx: RouteContext): ReadonlySet<string> | undefined {
+    return ctx.facade.onlineMachineSets.get(ctx.token ?? '')
+}
+
+async function getFeaturesPayload(ctx: RouteContext): Promise<LegacyFeaturesPayload> {
+    const raw = await coreRequest(ctx, 'GET', '/api/v1/features')
+    return projectFeatures(raw)
+}
+
+// ---------------------------------------------------------------------------
+// Route handlers (P0 set, DESIGN §6.3)
+// ---------------------------------------------------------------------------
+
+const SESSION_ID = '([^/]+)'
+const REQUEST_ID = '([^/]+)'
+
+const routes: RouteDef[] = [
+    {
+        method: 'GET',
+        pattern: /^\/health$/,
+        name: 'getHealth',
+        handler: async (ctx) => {
+            const rest = ctx.facade.getRestClient(ctx.token)
+            const raw = await rest.request('GET', '/health', { signal: ctx.signal, timeoutMs: ctx.timeoutMs })
+            return { body: projectHealth(raw) }
+        }
+    },
+    {
+        method: 'GET',
+        pattern: /^\/api\/features$/,
+        name: 'getFeatures',
+        handler: async (ctx) => ({ body: await getFeaturesPayload(ctx) })
+    },
+    {
+        method: 'PATCH',
+        pattern: /^\/api\/features$/,
+        name: 'patchFeatures',
+        // The Rust hub has no PATCH /features; GitHub PR awareness stays off.
+        // Answering the current projected payload keeps the old Settings
+        // toggle from turning into a 501 toast (the next 30s poll re-reads it).
+        handler: async (ctx) => ({ body: await getFeaturesPayload(ctx) })
+    },
+    {
+        method: 'GET',
+        pattern: /^\/api\/bootstrap$/,
+        name: 'getBootstrap',
+        handler: async (ctx) => {
+            const [machines, features] = await Promise.all([
+                listMachines(ctx),
+                getFeaturesPayload(ctx)
+            ])
+            const onlineIds = new Set(machines.filter((m) => m.active).map((m) => m.id))
+            const sessions = await listSummaries(ctx, 500, onlineIds)
+            return {
+                body: {
+                    sessions,
+                    machines,
+                    features,
+                    voiceBackend: { backend: null, backends: [] }
+                }
+            }
+        }
+    },
+    {
+        method: 'GET',
+        pattern: /^\/api\/sessions$/,
+        name: 'getSessions',
+        handler: async (ctx) => ({
+            body: { sessions: await listSummaries(ctx) }
+        })
+    },
+    // W1.6 static session routes (content-search, scratchlist-status, …) must
+    // be matched before the generic `/api/sessions/:id` GET below.
+    ...searchRoutes,
+    ...degradeRoutes,
+    {
+        method: 'GET',
+        pattern: new RegExp(`^/api/sessions/${SESSION_ID}$`),
+        name: 'getSession',
+        handler: async (ctx) => {
+            const sessionId = ctx.params[0]!
+            const bridge = ctx.facade.ensureBridge(ctx.token)
+            const dto = await fetchSessionDto(ctx, bridge, sessionId)
+            let vm = viewFor(bridge, sessionId)
+            if (!vm) {
+                try {
+                    await bridge.loadSnapshot(sessionId, { signal: ctx.signal })
+                } catch (error) {
+                    if (isCoreBridgeError(error) && error.status === 404) throw error
+                    // Fall through to the DTO-only projection.
+                }
+                vm = viewFor(bridge, sessionId)
+            }
+            const onlineMachineIds = cachedOnlineMachineIds(ctx)
+            const projectionCtx = { ...contextForProjection(ctx.facade), onlineMachineIds }
+            if (vm) {
+                const reprojected = vm.raw
+                    ? projectSession(dto, vm.raw, projectionCtx)
+                    : projectSession(dto, null, projectionCtx)
+                return { body: { session: asSession(reprojected) } }
+            }
+            return { body: { session: asSession(projectSession(dto, null, projectionCtx)) } }
+        }
+    },
+    {
+        method: 'PATCH',
+        pattern: new RegExp(`^/api/sessions/${SESSION_ID}$`),
+        name: 'patchSession',
+        handler: async (ctx) => {
+            const sessionId = ctx.params[0]!
+            const body = parseBodyObject(ctx.req)
+            if (!('name' in body) && !('titleLocked' in body)) {
+                throw new CoreBridgeError(
+                    `HTTP 501 Not Implemented: legacy PATCH /api/sessions/:id fields ${Object.keys(body).join(',') || '(none)'} are not bridged yet`,
+                    { status: 501, code: 'core_route_unmapped', hubMessage: 'legacy session patch not bridged yet' }
+                )
+            }
+            const name = typeof body.name === 'string' ? body.name : ''
+            const raw = await coreRequest(ctx, 'PATCH', `/api/v1/sessions/${encodeURIComponent(sessionId)}`, {
+                body: { title: name.trim() }
+            })
+            if (isRecord(raw) && isRecord(raw.session)) ctx.facade.ensureBridge(ctx.token).rememberSessionDto(raw.session)
+            return { body: { ok: true } }
+        }
+    },
+    {
+        method: 'DELETE',
+        pattern: new RegExp(`^/api/sessions/${SESSION_ID}$`),
+        name: 'deleteSession',
+        handler: async (ctx) => {
+            const sessionId = ctx.params[0]!
+            const path = `/api/v1/sessions/${encodeURIComponent(sessionId)}`
+            try {
+                await coreRequest(ctx, 'DELETE', path)
+            } catch (error) {
+                if (isCoreBridgeError(error) && error.status === 409 && error.code === 'session_not_archived') {
+                    await coreRequest(ctx, 'PATCH', path, { body: { status: 'archived' } })
+                    await coreRequest(ctx, 'DELETE', path)
+                } else {
+                    throw error
+                }
+            }
+            return { body: { ok: true } }
+        }
+    },
+    {
+        method: 'POST',
+        pattern: new RegExp(`^/api/sessions/${SESSION_ID}/archive$`),
+        name: 'archiveSession',
+        handler: async (ctx) => {
+            const sessionId = ctx.params[0]!
+            const raw = await coreRequest(ctx, 'PATCH', `/api/v1/sessions/${encodeURIComponent(sessionId)}`, {
+                body: { status: 'archived' }
+            })
+            if (isRecord(raw) && isRecord(raw.session)) ctx.facade.ensureBridge(ctx.token).rememberSessionDto(raw.session)
+            return { body: { ok: true } }
+        }
+    },
+    {
+        method: 'PATCH',
+        pattern: new RegExp(`^/api/sessions/${SESSION_ID}/summary$`),
+        name: 'updateSessionSummary',
+        handler: async (ctx) => {
+            const sessionId = ctx.params[0]!
+            const body = parseBodyObject(ctx.req)
+            const text = typeof body.text === 'string' ? body.text.trim() : ''
+            const raw = await coreRequest(ctx, 'PATCH', `/api/v1/sessions/${encodeURIComponent(sessionId)}`, {
+                body: { title: text }
+            })
+            if (isRecord(raw) && isRecord(raw.session)) ctx.facade.ensureBridge(ctx.token).rememberSessionDto(raw.session)
+            return { body: { ok: true } }
+        }
+    },
+    {
+        method: 'PUT',
+        pattern: new RegExp(`^/api/sessions/${SESSION_ID}/pin$`),
+        name: 'setSessionPinMode',
+        handler: async (ctx) => {
+            const sessionId = ctx.params[0]!
+            const body = parseBodyObject(ctx.req)
+            const mode = typeof body.mode === 'string' ? body.mode : 'none'
+            const raw = await coreRequest(ctx, 'PATCH', `/api/v1/sessions/${encodeURIComponent(sessionId)}`, {
+                body: { pinned: mode !== 'none' }
+            })
+            if (isRecord(raw) && isRecord(raw.session)) ctx.facade.ensureBridge(ctx.token).rememberSessionDto(raw.session)
+            return { body: { ok: true } }
+        }
+    },
+    {
+        method: 'PUT',
+        pattern: new RegExp(`^/api/sessions/${SESSION_ID}/read-state$`),
+        name: 'updateSessionReadState',
+        handler: async (ctx) => {
+            const sessionId = ctx.params[0]!
+            const body = parseBodyObject(ctx.req)
+            const bridge = ctx.facade.ensureBridge(ctx.token)
+            const dto = await ensureSessionDto(ctx, bridge, sessionId)
+            if (body.type === 'unread') {
+                // The Rust hub has no manual-unread state (G-12): return the
+                // current watermark so the caller does not crash, and count it.
+                ctx.facade.diagnostics.manualUnreadNoop += 1
+                const seq = dto.lastReadSeq ?? 0
+                return { body: { readState: { readRevision: seq, manualUnread: false, version: seq } } }
+            }
+            const wanted = typeof body.readRevision === 'number' && Number.isFinite(body.readRevision) ? Math.trunc(body.readRevision) : dto.lastSeq
+            const lastReadSeq = clampInt(wanted, 0, Math.max(0, dto.lastSeq))
+            const raw = await coreRequest(ctx, 'POST', `/api/v1/sessions/${encodeURIComponent(sessionId)}/read`, {
+                body: { lastReadSeq }
+            })
+            const applied = isRecord(raw) && typeof raw.lastReadSeq === 'number' ? raw.lastReadSeq : lastReadSeq
+            const unreadCount = isRecord(raw) && typeof raw.unreadCount === 'number' ? raw.unreadCount : null
+            bridge.patchSessionDto(sessionId, { lastReadSeq: applied, ...(unreadCount !== null ? { unreadCount } : {}) })
+            return { body: { readState: { readRevision: applied, manualUnread: false, version: applied } } }
+        }
+    },
+    {
+        method: 'GET',
+        pattern: new RegExp(`^/api/sessions/${SESSION_ID}/messages$`),
+        name: 'getMessages',
+        handler: getMessagesHandler
+    },
+    {
+        method: 'POST',
+        pattern: new RegExp(`^/api/sessions/${SESSION_ID}/messages$`),
+        name: 'sendMessage',
+        handler: async (ctx) => {
+            const sessionId = ctx.params[0]!
+            const body = parseBodyObject(ctx.req)
+            if (body.scheduledAt !== undefined && body.scheduledAt !== null) {
+                throw badRequest('unsupported_scheduled_message', 'Scheduled messages are not supported by the Rust hub yet')
+            }
+            const text = typeof body.text === 'string' ? body.text : ''
+            if (!text) throw badRequest('invalid_request', 'text must be a non-empty string')
+            const localId = typeof body.localId === 'string' && body.localId.length > 0 ? body.localId : undefined
+            const attachments = normalizeAttachmentRefs(body.attachments)
+            const bridge = ctx.facade.ensureBridge(ctx.token)
+            const command = await bridge.sendPrompt(sessionId, text, localId, attachments.length > 0 ? { attachments } : {})
+            // The Rust hub emits `prompt.consumed` only when a queued prompt is
+            // dequeued; a prompt dispatched directly gets no acknowledgement
+            // event. The old Web keeps its optimistic row out of the timeline
+            // (invokedAt === null) until `messages-consumed` arrives, so publish
+            // that acknowledgement here for the immediate-dispatch case. Queued
+            // prompts still wait for the hub's own prompt.consumed event.
+            if (localId && command.state === 'dispatched') {
+                publishBridgeEvent(bridge, {
+                    type: 'messages-consumed',
+                    sessionId,
+                    localIds: [localId],
+                    invokedAt: ctx.facade.now()
+                } as unknown as SyncEvent)
+            }
+            return { body: {} }
+        }
+    },
+    {
+        method: 'POST',
+        pattern: new RegExp(`^/api/sessions/${SESSION_ID}/messages/queued-state$`),
+        name: 'getQueuedState',
+        handler: async (ctx) => {
+            const sessionId = ctx.params[0]!
+            const body = parseBodyObject(ctx.req)
+            const localIds = Array.isArray(body.localIds)
+                ? body.localIds.filter((id): id is string => typeof id === 'string')
+                : []
+            const bridge = ctx.facade.ensureBridge(ctx.token)
+            const queueRaw = await coreRequest(ctx, 'GET', `/api/v1/sessions/${encodeURIComponent(sessionId)}/queue`)
+            const items = isRecord(queueRaw) && Array.isArray(queueRaw.items) ? queueRaw.items.filter(isRecord) : []
+            const queuedSet = new Set<string>()
+            for (const item of items) {
+                if (typeof item.clientMessageId === 'string') queuedSet.add(item.clientMessageId)
+            }
+            const queuedLocalIds: string[] = []
+            const indeterminateLocalIds: string[] = []
+            const invokedLocalMessages: Array<{ localId: string; invokedAt: number }> = []
+            const cancelledBeforeArrivalLocalIds: string[] = []
+            const vm = viewFor(bridge, sessionId)
+            const prompts = vm?.raw.prompts ?? []
+            for (const localId of localIds) {
+                const prompt = prompts.find((entry) =>
+                    entry.clientMessageId === localId || entry.localId === localId || entry.key === localId)
+                const status = prompt?.status
+                if (queuedSet.has(localId) || status === 'queued' || status === 'requeued') {
+                    if (!queuedLocalIds.includes(localId)) queuedLocalIds.push(localId)
+                } else if (status === 'indeterminate') {
+                    indeterminateLocalIds.push(localId)
+                } else if (status === 'consumed' || status === 'steered' || status === 'delivery_verified') {
+                    invokedLocalMessages.push({
+                        localId,
+                        invokedAt: typeof prompt?.timestamp === 'number' ? prompt.timestamp : ctx.facade.now()
+                    })
+                } else if (status === 'cancelled') {
+                    cancelledBeforeArrivalLocalIds.push(localId)
+                }
+            }
+            return {
+                body: {
+                    queuedLocalIds,
+                    indeterminateLocalIds,
+                    invokedLocalMessages,
+                    ...(cancelledBeforeArrivalLocalIds.length > 0 ? { cancelledBeforeArrivalLocalIds } : {})
+                }
+            }
+        }
+    },
+    {
+        method: 'DELETE',
+        pattern: new RegExp(`^/api/sessions/${SESSION_ID}/messages/${REQUEST_ID}$`),
+        name: 'cancelMessage',
+        handler: async (ctx) => {
+            const sessionId = ctx.params[0]!
+            const messageId = ctx.params[1]!
+            const queueRaw = await coreRequest(ctx, 'GET', `/api/v1/sessions/${encodeURIComponent(sessionId)}/queue`)
+            const items = isRecord(queueRaw) && Array.isArray(queueRaw.items) ? queueRaw.items.filter(isRecord) : []
+            const item = items.find((entry) => entry.clientMessageId === messageId)
+            if (!item) {
+                throw new CoreBridgeError('HTTP 404 Not Found: {"error":{"code":"queued_prompt_not_found","message":"Queued prompt not found"}}', {
+                    status: 404,
+                    code: 'queued_prompt_not_found',
+                    hubMessage: 'Queued prompt not found'
+                })
+            }
+            await coreRequest(ctx, 'POST', `/api/v1/sessions/${encodeURIComponent(sessionId)}/queue/${encodeURIComponent(messageId)}/cancel`)
+            return { body: { status: 'cancelled', localId: messageId } }
+        }
+    },
+    {
+        method: 'POST',
+        pattern: new RegExp(`^/api/sessions/${SESSION_ID}/messages/${REQUEST_ID}/steer$`),
+        name: 'steerMessage',
+        handler: async (ctx) => {
+            const sessionId = ctx.params[0]!
+            const messageId = ctx.params[1]!
+            await coreRequest(ctx, 'POST', `/api/v1/sessions/${encodeURIComponent(sessionId)}/queue/${encodeURIComponent(messageId)}/steer`)
+            return { body: { status: 'steered', localId: messageId } }
+        }
+    },
+    {
+        method: 'POST',
+        pattern: new RegExp(`^/api/sessions/${SESSION_ID}/abort$`),
+        name: 'abortSession',
+        handler: async (ctx) => {
+            const sessionId = ctx.params[0]!
+            const bridge = ctx.facade.ensureBridge(ctx.token)
+            await bridge.cancel(sessionId, 'user')
+            return { body: { ok: true } }
+        }
+    },
+    {
+        method: 'POST',
+        pattern: new RegExp(`^/api/sessions/${SESSION_ID}/force-stop$`),
+        name: 'forceStopSession',
+        handler: async (ctx) => {
+            const sessionId = ctx.params[0]!
+            const bridge = ctx.facade.ensureBridge(ctx.token)
+            await bridge.cancel(sessionId, 'user')
+            // The new hub has no kill-process force-stop; an accepted cancel is
+            // reported as `aborted` (process still alive) so old UI settles.
+            return { body: { ok: true, outcome: 'aborted', pausedTasks: 0 } }
+        }
+    },
+    {
+        method: 'POST',
+        pattern: new RegExp(`^/api/sessions/${SESSION_ID}/resume$`),
+        name: 'resumeSession',
+        handler: async (ctx) => {
+            const sessionId = ctx.params[0]!
+            // Rust runners are persistent; there is no per-session resume call.
+            return { body: { sessionId } }
+        }
+    },
+    {
+        method: 'POST',
+        pattern: new RegExp(`^/api/sessions/${SESSION_ID}/permissions/${REQUEST_ID}/approve$`),
+        name: 'approvePermission',
+        handler: async (ctx) => {
+            const sessionId = ctx.params[0]!
+            const requestId = ctx.params[1]!
+            const body = parseBodyObject(ctx.req)
+            const bridge = ctx.facade.ensureBridge(ctx.token)
+            const vm = await ensureView(ctx, bridge, sessionId)
+            const pendingQuestion = vm.raw.questions.find((q) => q.requestId === requestId)
+            const hasAnswers = body.answers !== undefined
+            if (pendingQuestion || hasAnswers) {
+                const answers = hasAnswers ? body.answers : (body.decision === 'denied' || body.decision === 'abort' ? null : undefined)
+                await bridge.respondQuestion(sessionId, requestId, answers ?? null)
+                return { body: { ok: true } }
+            }
+            const pending = vm.raw.pendingPermissions.find((p) => p.requestId === requestId)
+            const options = Array.isArray(pending?.options) ? pending.options : []
+            const decision = typeof body.decision === 'string' ? body.decision : undefined
+            const allowTools = Array.isArray(body.allowTools) ? body.allowTools : undefined
+            const wantsSession = decision === 'approved_for_session' || (allowTools !== undefined && allowTools.length > 0)
+            const optionId = selectPermissionOption(options, wantsSession ? 'session' : 'approve')
+            const payload = buildPermissionPayload(body, !optionId)
+            await bridge.respondPermission(sessionId, requestId, optionId, payload !== undefined ? { payload } : {})
+            return { body: { ok: true } }
+        }
+    },
+    {
+        method: 'POST',
+        pattern: new RegExp(`^/api/sessions/${SESSION_ID}/permissions/${REQUEST_ID}/deny$`),
+        name: 'denyPermission',
+        handler: async (ctx) => {
+            const sessionId = ctx.params[0]!
+            const requestId = ctx.params[1]!
+            const body = parseBodyObject(ctx.req)
+            const bridge = ctx.facade.ensureBridge(ctx.token)
+            const vm = await ensureView(ctx, bridge, sessionId)
+            const pendingQuestion = vm.raw.questions.find((q) => q.requestId === requestId)
+            if (pendingQuestion) {
+                await bridge.respondQuestion(sessionId, requestId, null)
+                return { body: { ok: true } }
+            }
+            const pending = vm.raw.pendingPermissions.find((p) => p.requestId === requestId)
+            const options = Array.isArray(pending?.options) ? pending.options : []
+            const decision = typeof body.decision === 'string' ? body.decision : 'denied'
+            const optionId = decision === 'abort'
+                ? null
+                : (pickOptionId(options, ['reject_once', 'reject_always']) ?? (options.length > 0 ? null : null))
+            await bridge.respondPermission(sessionId, requestId, optionId, { payload: { decision } })
+            return { body: { ok: true } }
+        }
+    },
+    {
+        method: 'POST',
+        pattern: new RegExp(`^/api/sessions/${SESSION_ID}/effort$`),
+        name: 'setSessionEffort',
+        handler: async () => ({
+            // The Rust hub has no per-session effort field / command (G-?); the
+            // old Web auto-defaults the highest effort when a session opens, so
+            // unbridged this 501 surfaced as a "change not confirmed" toast on
+            // every opened session. Accept it as a no-op (not persisted, not
+            // forwarded to the runner) so the UI opens cleanly; tracked for W2.
+            body: { ok: true }
+        })
+    },
+    {
+        method: 'GET',
+        pattern: /^\/api\/voice\/backend$/,
+        name: 'getVoiceBackend',
+        handler: async () => ({ body: { backend: null, backends: [] } })
+    },
+    {
+        method: 'GET',
+        pattern: /^\/api\/machines$/,
+        name: 'getMachines',
+        handler: async (ctx) => ({ body: { machines: await listMachines(ctx) } })
+    },
+    {
+        method: 'POST',
+        pattern: /^\/api\/visibility$/,
+        name: 'setVisibility',
+        handler: async () => ({ body: { ok: true } })
+    },
+    // W1.6 session creation / model discovery / session setters.
+    ...sessionRoutes,
+    // W1.6 settings / usage / model catalog / maintenance safe routes.
+    ...settingsRoutes
+]
+
+function matchRoute(method: string, pathname: string): { def: RouteDef; params: string[] } | null {
+    for (const def of routes) {
+        if (def.method !== method) continue
+        const match = def.pattern.exec(pathname)
+        if (!match) continue
+        return { def, params: match.slice(1) }
+    }
+    return null
+}
+
+function selectPermissionOption(
+    options: Array<{ optionId?: string; kind?: string }>,
+    intent: 'session' | 'approve'
+): string | undefined {
+    if (options.length === 0) return undefined
+    const preferred = intent === 'session'
+        ? ['allow_always', 'allow_once']
+        : ['allow_once', 'allow_always']
+    const picked = pickOptionId(options, preferred) ?? pickOptionId(options, ['allow_once', 'allow_always'])
+    if (picked) return picked
+    // Fall back to the first `allow_*` option.
+    for (const option of options) {
+        if (typeof option.kind === 'string' && option.kind.startsWith('allow') && typeof option.optionId === 'string') return option.optionId
+    }
+    return undefined
+}
+
+function pickOptionId(options: Array<{ optionId?: string; kind?: string }>, kinds: string[]): string | undefined {
+    for (const kind of kinds) {
+        const found = options.find((option) => option.kind === kind && typeof option.optionId === 'string' && option.optionId.length > 0)
+        if (found?.optionId) return found.optionId
+    }
+    return undefined
+}
+
+function buildPermissionPayload(body: Record<string, unknown>, includeDefaultDecision: boolean): Record<string, unknown> | undefined {
+    const payload: Record<string, unknown> = {}
+    let hasExplicit = false
+    if (body.decision !== undefined) {
+        if (typeof body.decision === 'string') payload.decision = body.decision
+        hasExplicit = true
+    }
+    if (body.mode !== undefined) {
+        if (typeof body.mode === 'string') payload.mode = body.mode
+        hasExplicit = true
+    }
+    if (body.allowTools !== undefined) {
+        payload.allowTools = body.allowTools
+        hasExplicit = true
+    }
+    if (body.answers !== undefined) {
+        payload.answers = body.answers
+        hasExplicit = true
+    }
+    if (!hasExplicit) return includeDefaultDecision ? { decision: 'approved' } : undefined
+    if (payload.decision === undefined) payload.decision = 'approved'
+    return payload
+}
+
+async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
+    const sessionId = ctx.params[0]!
+    const query = ctx.query
+    const requestedLimit = numericParam(query.get('limit'))
+    const limit = clampInt(requestedLimit ?? 50, 1, 200)
+    const beforeSeq = numericParam(query.get('beforeSeq'))
+    const hasBeforeAt = query.has('beforeAt') && query.get('beforeAt') !== ''
+    const hasAfter = (query.has('afterSeq') && query.get('afterSeq') !== '')
+        || (query.has('afterAt') && query.get('afterAt') !== '')
+    const bridge = ctx.facade.ensureBridge(ctx.token)
+    const dto = await ensureSessionDto(ctx, bridge, sessionId)
+    const vm = viewFor(bridge, sessionId)
+    const epoch = dto.epoch || vm?.raw.epoch || 0
+    const now = ctx.facade.now()
+
+    // `beforeAt` alone cannot be mapped to the hub's seq cursor (G-03). Stop
+    // older paging cleanly instead of returning a page that would not advance.
+    if (beforeSeq === null && hasBeforeAt) {
+        ctx.facade.diagnostics.messagesAfterFallback += 1
+        return {
+            body: {
+                messages: [],
+                page: {
+                    direction: 'before',
+                    limit,
+                    epoch,
+                    reset: false,
+                    nextBeforeSeq: null,
+                    nextBeforeAt: null,
+                    nextAfterSeq: null,
+                    nextAfterAt: null,
+                    snapshotHeadSeq: dto.lastSeq || null,
+                    snapshotHeadAt: dto.lastEventAt ?? dto.updatedAt ?? null,
+                    hasMore: false
+                }
+            }
+        }
+    }
+
+    const direction: 'latest' | 'before' = beforeSeq !== null ? 'before' : 'latest'
+    if (direction === 'latest' && hasAfter) {
+        // The hub has no `after` cursor: serve the newest page; the window
+        // store treats a `direction:'latest'` answer as an authoritative tail
+        // refresh (W1.5 approximation, G-03).
+        ctx.facade.diagnostics.messagesAfterFallback += 1
+    }
+
+    const fetchLimit = limit + 1
+    const raw = await coreRequest(ctx, 'GET', `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`, {
+        query: direction === 'before' && beforeSeq !== null
+            ? { limit: fetchLimit, before: beforeSeq }
+            : { limit: fetchLimit }
+    })
+    const rows = isRecord(raw) && Array.isArray(raw.messages) ? raw.messages.filter(isRecord) : []
+    const hasMore = rows.length > limit
+    const kept = hasMore ? rows.slice(rows.length - limit) : rows
+    const messages = projectMessages(kept, { now }) as unknown as MessagesResponse['messages']
+
+    const first = kept.length > 0 ? kept[0] : null
+    const last = kept.length > 0 ? kept[kept.length - 1] : null
+    const firstSeq = first && typeof first.seq === 'number' ? first.seq : null
+    const firstAt = first && typeof first.createdAt === 'number' ? first.createdAt : null
+    const lastSeq = last && typeof last.seq === 'number' ? last.seq : null
+    const lastAt = last && typeof last.createdAt === 'number' ? last.createdAt : null
+
+    const headSeq = direction === 'before'
+        ? (dto.lastSeq || lastSeq || null)
+        : (lastSeq ?? (dto.lastSeq || null))
+    const headAt = direction === 'before'
+        ? (dto.lastEventAt ?? dto.updatedAt ?? lastAt ?? null)
+        : (lastAt ?? dto.lastEventAt ?? dto.updatedAt ?? null)
+
+    const page: NonNullable<MessagesResponse['page']> = {
+        direction,
+        limit,
+        epoch,
+        reset: false,
+        nextBeforeSeq: firstSeq,
+        nextBeforeAt: firstAt,
+        nextAfterSeq: null,
+        nextAfterAt: null,
+        snapshotHeadSeq: headSeq,
+        snapshotHeadAt: headAt,
+        hasMore
+    }
+    if (direction === 'latest' && dto.lastReadSeq !== null) page.readThroughRevision = dto.lastReadSeq
+    return { body: { messages, page } }
+}
+
+export async function routeLegacyRequest(facade: CoreFacade, req: LegacyTransportRequest): Promise<LegacyTransportResponse> {
+    return await facade.handleLegacy(req)
+}
+
+// ---------------------------------------------------------------------------
+// Default (rust-mode) facade singleton
+// ---------------------------------------------------------------------------
+
+let defaultFacade: CoreFacade | null | undefined
+
+/** True iff the resolved mode is `rust` (query > session > env > storage > old). */
+export function isRustCoreEnabled(input?: CoreConfigInput): boolean {
+    return isCoreModeEnabled(input)
+}
+
+/**
+ * The process-wide rust-mode facade. Returns null in `old` mode (and does not
+ * create an instance), so the legacy chain stays untouched.
+ */
+export function getDefaultCoreFacade(): CoreFacade | null {
+    if (!isCoreModeEnabled()) return null
+    if (defaultFacade === undefined) {
+        try {
+            defaultFacade = createCoreFacade()
+        } catch {
+            defaultFacade = null
+        }
+    }
+    return defaultFacade ?? null
+}
+
+/** The active bridge of the default facade if one has been created, else null (never creates one). */
+export function activeBridge(): BerryCoreBridge | null {
+    if (!isCoreModeEnabled()) return null
+    if (defaultFacade === undefined) return null
+    return defaultFacade?.getBridge() ?? null
+}
+
+/** Ensure the default facade's singleton bridge exists for `token`; null in old mode. */
+export function ensureSingletonBridge(token?: string | null): BerryCoreBridge | null {
+    const facade = getDefaultCoreFacade()
+    if (!facade) return null
+    return facade.ensureBridge(token)
+}
+
+/** Dispose the default facade + bridge (leaves storage and the old chain untouched). */
+export function dispose(): void {
+    if (defaultFacade) {
+        try {
+            defaultFacade.dispose()
+        } catch {
+            /* ignore */
+        }
+    }
+    defaultFacade = undefined
+}
+
+/** Tests only: inject a facade (or null to force "no facade") as the default. */
+export function __setDefaultCoreFacadeForTests(facade: CoreFacade | null): void {
+    defaultFacade = facade
+}
+
+/** Tests only: return to the lazily resolved default. */
+export function __resetDefaultCoreFacadeForTests(): void {
+    if (defaultFacade) {
+        try {
+            defaultFacade.dispose()
+        } catch {
+            /* ignore */
+        }
+    }
+    defaultFacade = undefined
+}

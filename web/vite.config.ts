@@ -11,7 +11,7 @@ function spaFallback(): Plugin {
         configureServer(server) {
             server.middlewares.use((req, _res, next) => {
                 const url = (req.url ?? '').split('?')[0]
-                if (url === '/' || url === '' || url.includes('.') || url.startsWith('/@') || url.startsWith('/api') || url.startsWith('/socket.io') || url.startsWith('/src/')) {
+                if (url === '/' || url === '' || url.includes('.') || url.startsWith('/@') || url.startsWith('/api') || url.startsWith('/ws/') || url === '/health' || url.startsWith('/health?') || url.startsWith('/socket.io') || url.startsWith('/src/')) {
                     next()
                     return
                 }
@@ -25,6 +25,13 @@ function spaFallback(): Plugin {
 const base = process.env.VITE_BASE_URL || '/'
 const shareAction = shareTargetPathnameFromBase(base)
 const hubTarget = process.env.VITE_HUB_PROXY || 'http://127.0.0.1:3006'
+// Rust Berry hub (core mode `?core=rust`): `/api/v1`, `/ws/v1` and `/health`
+// are proxied here while the legacy `/api` + `/socket.io` proxies stay intact
+// for `?core=old` / no flag. Override with VITE_CORE_HUB_URL when tunnelling.
+// Dev proxy target is separate from the browser-visible VITE_CORE_HUB_URL
+// (which config.ts treats as the hub origin); default same-origin proxy.
+const coreHubTarget =
+    process.env.VITE_CORE_HUB_PROXY || process.env.VITE_CORE_HUB_URL || 'http://127.0.0.1:8787'
 const appVersion = readAppVersion()
 
 function readAppVersion(): string {
@@ -179,16 +186,17 @@ export default defineConfig({
     server: {
         host: true,
         allowedHosts: ['hapidev.weishu.me'],
-        proxy: {
-            '/api': {
-                target: hubTarget,
-                changeOrigin: true
-            },
-            '/socket.io': {
-                target: hubTarget,
-                ws: true
+        proxy: (() => {
+            const originHeaders = process.env.VITE_CORE_ORIGIN ? { Origin: process.env.VITE_CORE_ORIGIN } : undefined
+            const core = (extra: Record<string, unknown> = {}) => ({ target: coreHubTarget, changeOrigin: true, ...(originHeaders ? { headers: originHeaders } : {}), ...extra })
+            return {
+                '/api/v1': core(),
+                '/ws/v1': core({ ws: true }),
+                '/health': core(),
+                '/api': { target: hubTarget, changeOrigin: true },
+                '/socket.io': { target: hubTarget, ws: true }
             }
-        }
+        })(),
     },
     plugins: [
         react(),

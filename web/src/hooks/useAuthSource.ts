@@ -1,4 +1,6 @@
 import { ACCESS_TOKEN_PREFIX, PASSKEY_SESSION_PREFIX } from '@/lib/storageKeys'
+import { clearCoreAuthStorage, readCoreStoredAccessToken } from '@/lib/authConnection'
+import { isCoreModeEnabled, resolveCoreConfig } from '@/core-bridge/config'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getTelegramWebApp, isTelegramEnvironment } from './useTelegram'
 import type { AuthSource } from './useAuth'
@@ -96,6 +98,9 @@ export function useAuthSource(baseUrl: string): {
         const urlToken = ignoreLaunchCredentialsRef.current ? null : getTokenFromUrlParams()
         if (urlToken) {
             storeAccessToken(accessTokenKey, urlToken) // Save to localStorage for refresh
+            // A new launch credential supersedes any core-mode copy from a
+            // previous identity; CoreAuth writes a fresh one after the probe.
+            if (isCoreModeEnabled()) clearCoreAuthStorage(resolveCoreConfig().hubOrigin)
             setAuthSource({ type: 'accessToken', token: urlToken })
             setIsLoading(false)
             return
@@ -107,6 +112,21 @@ export function useAuthSource(baseUrl: string): {
             setAuthSource({ type: 'accessToken', token: storedToken })
             setIsLoading(false)
             return
+        }
+
+        // Core mode: a token persisted by CoreAuth (`berry_core_access_token::<hub>`)
+        // is the canonical copy. Restore it in the old login payload form
+        // (`tok` or `tok:<namespace>`) and mirror it into the legacy key so both
+        // stores agree after a reload that never saw the login form.
+        if (isCoreModeEnabled()) {
+            const hubOrigin = resolveCoreConfig().hubOrigin
+            const coreToken = readCoreStoredAccessToken(hubOrigin)
+            if (coreToken) {
+                storeAccessToken(accessTokenKey, coreToken)
+                setAuthSource({ type: 'accessToken', token: coreToken })
+                setIsLoading(false)
+                return
+            }
         }
 
         // Then a previous passkey sign-in (stores no CLI token in the browser)
@@ -154,6 +174,9 @@ export function useAuthSource(baseUrl: string): {
     const setAccessToken = useCallback((token: string) => {
         storeAccessToken(accessTokenKey, token)
         clearStoredAccessToken(passkeySessionKey)
+        // A different identity: drop any core-mode token/identity left from
+        // the previous one; CoreAuth persists the new pair after the probe.
+        if (isCoreModeEnabled()) clearCoreAuthStorage(resolveCoreConfig().hubOrigin)
         setAuthSource({ type: 'accessToken', token })
     }, [accessTokenKey, passkeySessionKey])
 
@@ -161,6 +184,7 @@ export function useAuthSource(baseUrl: string): {
         // A stored access token would take precedence on the next load; drop it
         // so a stale/rotated token cannot shadow the passkey session.
         clearStoredAccessToken(accessTokenKey)
+        if (isCoreModeEnabled()) clearCoreAuthStorage(resolveCoreConfig().hubOrigin)
         storeAccessToken(passkeySessionKey, session)
         setAuthSource({ type: 'passkey', session })
     }, [accessTokenKey, passkeySessionKey])
@@ -171,6 +195,16 @@ export function useAuthSource(baseUrl: string): {
         setIsLoading(false)
         clearStoredAccessToken(accessTokenKey)
         clearStoredAccessToken(passkeySessionKey)
+        // Sign-out drops the core-mode copies too and closes the facade's WS
+        // bridge; leaving either behind would resurrect the old identity on
+        // the next load or keep a reconnecting socket under the old token.
+        const config = resolveCoreConfig()
+        clearCoreAuthStorage(config.hubOrigin)
+        if (config.enabled) {
+            void import('@/core-bridge/facade')
+                .then((mod) => { mod.dispose() })
+                .catch(() => { /* bridge chunk unavailable: nothing to close */ })
+        }
         setAuthSource(null)
     }, [accessTokenKey, passkeySessionKey])
 

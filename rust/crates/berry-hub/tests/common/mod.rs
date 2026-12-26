@@ -1,0 +1,392 @@
+//! Shared integration-test helpers: temporary MySQL databases, an in-process
+//! hub on an ephemeral port, HTTP and WebSocket clients.
+
+#![allow(dead_code)]
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use berry_hub::config::{
+    DEFAULT_AUTH_MAX_TOKENS_PER_USER, DEFAULT_AUTH_RATE_LIMIT_MAX,
+    DEFAULT_AUTH_RATE_LIMIT_WINDOW_MS, DEFAULT_BIND_CODE_TTL_MS, DEFAULT_DIRECTORY_MAX_ENTRIES,
+    DEFAULT_FORK_MAX_EVENTS, DEFAULT_HTTP_RATE_LIMIT_BURST, DEFAULT_HTTP_RATE_LIMIT_PER_MIN,
+    DEFAULT_MAINTENANCE_DEFAULT_DAYS, DEFAULT_MAX_ATTACHMENT_BYTES_PER_PROMPT,
+    DEFAULT_MAX_ATTACHMENTS_PER_PROMPT, DEFAULT_MAX_SCRATCHLIST_ATTACHMENTS,
+    DEFAULT_MAX_UPLOAD_BYTES, DEFAULT_QUEUE_MAX_PER_SESSION, DEFAULT_RETENTION_DAYS,
+    DEFAULT_RETENTION_SWEEP_MS, DEFAULT_TELEMETRY_MAX_BATCH, DEFAULT_TERMINAL_IDLE_TIMEOUT_MS,
+    DEFAULT_TERMINAL_MAX_PER_CONN, DEFAULT_TERMINAL_MAX_PER_MACHINE,
+    DEFAULT_TERMINAL_MAX_PER_SESSION, DEFAULT_UPLOAD_CHUNK_BYTES, DEFAULT_UPLOAD_MIME_ALLOWLIST,
+};
+use berry_hub::{AppState, Config, NotifyConfig, router};
+use berry_store::Store;
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use sqlx::mysql::MySqlPoolOptions;
+use tokio::net::TcpStream;
+use tokio::task::JoinHandle;
+use tokio_tungstenite::tungstenite::Message as WsMessage;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
+
+pub const RUNNER_TOKEN: &str = "runner-secret-token";
+pub const CLIENT_TOKEN: &str = "client-secret-token";
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Base URL from env, e.g. `mysql://root:root@127.0.0.1:33307/berry_test`.
+pub fn base_url() -> Option<String> {
+    std::env::var("BERRY_TEST_MYSQL_URL")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+}
+
+/// Strip the database path and keep the trailing slash: `mysql://u:p@h:3307/`.
+fn admin_url(base: &str) -> String {
+    let scheme_end = base.find("://").map(|i| i + 3).unwrap_or(0);
+    match base[scheme_end..].find('/') {
+        Some(rel) => base[..scheme_end + rel + 1].to_string(),
+        None => format!("{base}/"),
+    }
+}
+
+fn nanos() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0)
+}
+
+/// One temporary MySQL database. Returns `None` when `BERRY_TEST_MYSQL_URL` is
+/// unset (tests then skip).
+pub struct TempDb {
+    #[allow(dead_code)]
+    pub url: String,
+    pub store: Store,
+    admin: String,
+    name: String,
+}
+
+impl TempDb {
+    pub async fn new() -> Option<Self> {
+        let base = base_url()?;
+        let admin = admin_url(&base);
+        let name = format!(
+            "berry_hub_test_{:x}_{:x}_{:x}",
+            nanos(),
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        );
+        let pool = MySqlPoolOptions::new()
+            .max_connections(1)
+            .connect(&admin)
+            .await
+            .expect("connect admin mysql url");
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "CREATE DATABASE `{name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+        )))
+        .execute(&pool)
+        .await
+        .expect("create temp database");
+        pool.close().await;
+
+        let url = format!("{admin}{name}");
+        let store = Store::connect_and_migrate(&url)
+            .await
+            .expect("connect and migrate temp database");
+        Some(Self {
+            url,
+            store,
+            admin,
+            name,
+        })
+    }
+
+    pub async fn cleanup(self) {
+        self.store.close().await;
+        if let Ok(pool) = MySqlPoolOptions::new()
+            .max_connections(1)
+            .connect(&self.admin)
+            .await
+        {
+            let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+                "DROP DATABASE IF EXISTS `{}`",
+                self.name
+            )))
+            .execute(&pool)
+            .await;
+            pool.close().await;
+        }
+    }
+}
+
+/// In-process hub bound to an ephemeral 127.0.0.1 port.
+pub struct Hub {
+    pub http_base: String,
+    pub ws_base: String,
+    handle: JoinHandle<()>,
+}
+
+/// Build the standard test [`Config`], optionally injecting a model catalog
+/// file (`None` = built-in catalog).
+/// A unique temporary blob directory for one test hub (cleaned up on demand;
+/// small leftovers under the OS temp dir are harmless).
+pub fn fresh_blob_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "berry-hub-blobs-{tag}-{}-{}-{}",
+        std::process::id(),
+        nanos(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+pub fn test_config(model_catalog_file: Option<PathBuf>) -> Config {
+    Config {
+        bind: "127.0.0.1:0".to_string(),
+        mysql_url: "unused-in-tests".to_string(),
+        runner_token: Some(RUNNER_TOKEN.to_string()),
+        client_token: Some(CLIENT_TOKEN.to_string()),
+        hub_version: "test-0.1.0".to_string(),
+        auth_token_ttl_days: 30,
+        auth_rate_limit_max: DEFAULT_AUTH_RATE_LIMIT_MAX,
+        auth_rate_limit_window_ms: DEFAULT_AUTH_RATE_LIMIT_WINDOW_MS,
+        terminal_shell: None,
+        terminal_max_per_conn: DEFAULT_TERMINAL_MAX_PER_CONN,
+        terminal_max_per_session: DEFAULT_TERMINAL_MAX_PER_SESSION,
+        terminal_max_per_machine: DEFAULT_TERMINAL_MAX_PER_MACHINE,
+        terminal_idle_timeout_ms: DEFAULT_TERMINAL_IDLE_TIMEOUT_MS,
+        http_rate_limit_per_min: DEFAULT_HTTP_RATE_LIMIT_PER_MIN,
+        http_rate_limit_burst: DEFAULT_HTTP_RATE_LIMIT_BURST,
+        queue_max_per_session: DEFAULT_QUEUE_MAX_PER_SESSION,
+        fork_max_events: DEFAULT_FORK_MAX_EVENTS,
+        retention_days: DEFAULT_RETENTION_DAYS,
+        retention_sweep_ms: DEFAULT_RETENTION_SWEEP_MS,
+        allowed_origins: Vec::new(),
+        auth_max_tokens_per_user: DEFAULT_AUTH_MAX_TOKENS_PER_USER,
+        model_catalog_file,
+        notify: NotifyConfig::default(),
+        blob_dir: fresh_blob_dir("hub"),
+        max_upload_bytes: DEFAULT_MAX_UPLOAD_BYTES,
+        upload_chunk_bytes: DEFAULT_UPLOAD_CHUNK_BYTES,
+        upload_mime_allowlist: DEFAULT_UPLOAD_MIME_ALLOWLIST
+            .iter()
+            .map(|m| (*m).to_string())
+            .collect(),
+        max_attachments_per_prompt: DEFAULT_MAX_ATTACHMENTS_PER_PROMPT,
+        max_attachment_bytes_per_prompt: DEFAULT_MAX_ATTACHMENT_BYTES_PER_PROMPT,
+        max_scratchlist_attachments: DEFAULT_MAX_SCRATCHLIST_ATTACHMENTS,
+        public_url: None,
+        directory_roots: Vec::new(),
+        directory_max_entries: DEFAULT_DIRECTORY_MAX_ENTRIES,
+        bind_code_ttl_ms: DEFAULT_BIND_CODE_TTL_MS,
+        telemetry_max_batch: DEFAULT_TELEMETRY_MAX_BATCH,
+        maintenance_default_days: DEFAULT_MAINTENANCE_DEFAULT_DAYS,
+    }
+}
+
+impl Hub {
+    pub async fn start(
+        store: Store,
+        runner_token: Option<&str>,
+        client_token: Option<&str>,
+    ) -> Self {
+        let mut config = test_config(None);
+        config.runner_token = runner_token.map(str::to_string);
+        config.client_token = client_token.map(str::to_string);
+        Self::start_with_config(store, config)
+            .await
+            .expect("start hub")
+    }
+
+    /// Start a hub with the default test tokens and an optional injected model
+    /// catalog file.
+    pub async fn start_with_catalog(store: Store, catalog_file: Option<PathBuf>) -> Self {
+        Self::start_with_config(store, test_config(catalog_file))
+            .await
+            .expect("start hub with catalog")
+    }
+
+    pub async fn start_with_config(store: Store, config: Config) -> Result<Self, String> {
+        let state = AppState::new(store, config).map_err(|err| err.to_string())?;
+        berry_hub::state::spawn_background_tasks(&state);
+        let app = router(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let addr = listener.local_addr().expect("local addr");
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        Ok(Self {
+            http_base: format!("http://{addr}"),
+            ws_base: format!("ws://{addr}"),
+            handle,
+        })
+    }
+
+    pub fn abort(self) {
+        self.handle.abort();
+    }
+
+    pub fn url(&self, path: &str) -> String {
+        format!("{}{}", self.http_base, path)
+    }
+
+    pub fn ws_url(&self, path: &str) -> String {
+        format!("{}{}", self.ws_base, path)
+    }
+}
+
+pub type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+/// Connect a WS client, optionally with an `Authorization: Bearer` header.
+pub async fn connect_ws(url: &str, token: Option<&str>) -> Result<Ws, WsConnectError> {
+    connect_ws_with_origin(url, token, None).await
+}
+
+/// Connect a WS client with an optional `Authorization: Bearer` header and an
+/// optional `Origin` header (Origin allow-list tests).
+pub async fn connect_ws_with_origin(
+    url: &str,
+    token: Option<&str>,
+    origin: Option<&str>,
+) -> Result<Ws, WsConnectError> {
+    let mut request = url
+        .into_client_request()
+        .map_err(|_| WsConnectError::Other)?;
+    if let Some(token) = token {
+        request.headers_mut().insert(
+            "Authorization",
+            format!("Bearer {token}")
+                .parse()
+                .map_err(|_| WsConnectError::Other)?,
+        );
+    }
+    if let Some(origin) = origin {
+        request
+            .headers_mut()
+            .insert("Origin", origin.parse().map_err(|_| WsConnectError::Other)?);
+    }
+    match connect_async(request).await {
+        Ok((ws, _resp)) => Ok(ws),
+        Err(tokio_tungstenite::tungstenite::Error::Http(resp)) => {
+            Err(WsConnectError::Http(resp.status().as_u16()))
+        }
+        Err(_) => Err(WsConnectError::Other),
+    }
+}
+
+#[derive(Debug)]
+pub enum WsConnectError {
+    Http(u16),
+    Other,
+}
+
+pub async fn send_json(ws: &mut Ws, value: &Value) {
+    let text = serde_json::to_string(value).expect("serialize ws frame");
+    ws.send(WsMessage::Text(text.into()))
+        .await
+        .expect("send ws frame");
+}
+
+/// Read the next JSON text frame, ignoring ping/pong/binary frames.
+pub async fn recv_json(ws: &mut Ws, timeout: Duration) -> Option<Value> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return None;
+        }
+        match tokio::time::timeout(remaining, ws.next()).await {
+            Ok(Some(Ok(WsMessage::Text(text)))) => {
+                return serde_json::from_str(text.as_str()).ok();
+            }
+            Ok(Some(Ok(WsMessage::Binary(_))))
+            | Ok(Some(Ok(WsMessage::Ping(_))))
+            | Ok(Some(Ok(WsMessage::Pong(_)))) => continue,
+            _ => return None,
+        }
+    }
+}
+
+/// Read frames until one with `method == method` arrives.
+pub async fn recv_until_method(ws: &mut Ws, method: &str, timeout: Duration) -> Option<Value> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return None;
+        }
+        let frame = recv_json(ws, remaining).await?;
+        if frame.get("method").and_then(Value::as_str) == Some(method) {
+            return Some(frame);
+        }
+    }
+}
+
+/// Read frames until one with `id == id` (a response).
+pub async fn recv_response(ws: &mut Ws, id: &str, timeout: Duration) -> Option<Value> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return None;
+        }
+        let frame = recv_json(ws, remaining).await?;
+        if frame.get("id").and_then(Value::as_str) == Some(id) {
+            return Some(frame);
+        }
+    }
+}
+
+/// Standard runner hello request.
+pub fn runner_hello(id: &str, machine_id: &str) -> Value {
+    json!({
+        "id": id,
+        "method": "runner.hello",
+        "params": {
+            "machineId": machine_id,
+            "runnerVersion": "test-runner-0.1.0",
+            "capabilities": {"test": true}
+        }
+    })
+}
+
+/// Connect a runner WS, send `runner.hello` and wait for the response.
+pub async fn connect_runner(hub: &Hub, machine_id: &str) -> Ws {
+    let mut ws = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
+        .await
+        .expect("connect runner ws");
+    send_json(&mut ws, &runner_hello("h1", machine_id)).await;
+    let resp = recv_response(&mut ws, "h1", Duration::from_secs(2))
+        .await
+        .expect("runner.hello response");
+    assert!(resp.get("error").is_none(), "runner.hello failed: {resp}");
+    let result = &resp["result"];
+    assert_eq!(result["protocolVersion"], 1);
+    assert_eq!(result["apiVersion"], 1);
+    assert_eq!(result["hubVersion"], "test-0.1.0");
+    ws
+}
+
+/// Connect a client WS and send `client.subscribe` (as a notification, no id).
+pub async fn connect_subscribed_client(hub: &Hub, session_id: &str) -> Ws {
+    let mut ws = connect_ws(&hub.ws_url("/ws/v1/client"), Some(CLIENT_TOKEN))
+        .await
+        .expect("connect client ws");
+    send_json(
+        &mut ws,
+        &json!({
+            "method": "client.subscribe",
+            "params": {"sessionId": session_id}
+        }),
+    )
+    .await;
+    let subscribed = recv_until_method(&mut ws, "hub.subscribed", Duration::from_secs(2))
+        .await
+        .expect("hub.subscribed");
+    assert_eq!(subscribed["params"]["sessionId"], session_id);
+    ws
+}

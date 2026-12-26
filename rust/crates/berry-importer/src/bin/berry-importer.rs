@@ -1,0 +1,267 @@
+//! `berry-importer legacy --sqlite <path> --mysql <url> [--dry-run]`
+//! `berry-importer claude --root <dir> --mysql <url> [--dry-run]`
+//! `berry-importer codex --root <dir> --mysql <url> [--dry-run]`
+//! `berry-importer opencode [--root <dir>] --mysql <url> [--dry-run]`
+//! `berry-importer pi [--root <dir>] --mysql <url> [--dry-run]`
+//! `berry-importer cursor [--store <dir>] --mysql <url> [--dry-run]`
+//!
+//! Prints the JSON `ImportReport` on stdout and each warning on stderr.
+//! Exit code 0 on success, 1 on failure.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+
+use berry_importer::cursor_transcript::default_cursor_root;
+use berry_importer::opencode_transcript::default_opencode_root;
+use berry_importer::pi_transcript::default_pi_root;
+use berry_importer::{
+    ImportError, ImportReport, import_claude_transcripts, import_codex_transcripts,
+    import_cursor_sessions, import_legacy_sqlite, import_opencode_transcripts,
+    import_pi_transcripts,
+};
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "berry-importer",
+    version,
+    about = "Import legacy Berry/Hapi SQLite and local agent transcripts into the Berry MySQL store"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Import a legacy Berry/Hapi SQLite database (K-01/K-02).
+    Legacy {
+        /// Path to the legacy SQLite database file.
+        #[arg(long, env = "BERRY_IMPORTER_SQLITE")]
+        sqlite: PathBuf,
+        /// MySQL connection URL, e.g. mysql://user:pass@host:3306/db.
+        #[arg(long, env = "BERRY_IMPORTER_MYSQL")]
+        mysql: String,
+        /// Read/count the legacy database only; do not touch MySQL.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Import Claude Code local transcripts (~/.claude/projects/**/*.jsonl) (K-03).
+    Claude {
+        /// Root directory scanned recursively for `*.jsonl` transcripts
+        /// (e.g. ~/.claude/projects).
+        #[arg(long, env = "BERRY_IMPORTER_CLAUDE_ROOT")]
+        root: PathBuf,
+        /// MySQL connection URL, e.g. mysql://user:pass@host:3306/db.
+        #[arg(long, env = "BERRY_IMPORTER_MYSQL")]
+        mysql: String,
+        /// Scan/count the transcripts only; do not touch MySQL.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Import Codex local rollouts (~/.codex/sessions/**/*.jsonl) (K-05).
+    Codex {
+        /// Root directory scanned recursively for `*.jsonl` rollouts
+        /// (e.g. ~/.codex/sessions).
+        #[arg(long, env = "BERRY_IMPORTER_CODEX_ROOT")]
+        root: PathBuf,
+        /// MySQL connection URL, e.g. mysql://user:pass@host:3306/db.
+        #[arg(long, env = "BERRY_IMPORTER_MYSQL")]
+        mysql: String,
+        /// Scan/count the transcripts only; do not touch MySQL.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Import OpenCode local sessions (default ~/.local/share/opencode) (K-05).
+    Opencode {
+        /// OpenCode data root holding `opencode.db` and/or `storage/`.
+        /// Defaults to `$OPENCODE_HOME`, else `$XDG_DATA_HOME/opencode`, else
+        /// `~/.local/share/opencode`.
+        #[arg(long, env = "BERRY_IMPORTER_OPENCODE_ROOT")]
+        root: Option<PathBuf>,
+        /// MySQL connection URL, e.g. mysql://user:pass@host:3306/db.
+        #[arg(long, env = "BERRY_IMPORTER_MYSQL")]
+        mysql: String,
+        /// Scan/count the sessions only; do not touch MySQL.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Import Pi local sessions (default ~/.pi/agent/sessions) (K-05).
+    Pi {
+        /// Pi sessions root scanned recursively for `*.jsonl` transcripts.
+        /// Defaults to `$PI_CODING_AGENT_SESSION_DIR`, else
+        /// `$PI_CODING_AGENT_DIR/sessions`, else `~/.pi/agent/sessions`.
+        #[arg(long, env = "BERRY_IMPORTER_PI_ROOT")]
+        root: Option<PathBuf>,
+        /// MySQL connection URL, e.g. mysql://user:pass@host:3306/db.
+        #[arg(long, env = "BERRY_IMPORTER_MYSQL")]
+        mysql: String,
+        /// Scan/count the sessions only; do not touch MySQL.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Import Cursor local sessions (legacy chats/acp-sessions + state.vscdb) (K-04).
+    Cursor {
+        /// Cursor data root: `~/.cursor`, a Cursor `User` directory
+        /// (`~/Library/Application Support/Cursor/User` on macOS,
+        /// `~/.config/Cursor/User` on Linux), its parent, or a single
+        /// `store.db` / `state.vscdb` file.
+        #[arg(long, env = "BERRY_IMPORTER_CURSOR_ROOT")]
+        store: Option<PathBuf>,
+        /// MySQL connection URL, e.g. mysql://user:pass@host:3306/db.
+        #[arg(long, env = "BERRY_IMPORTER_MYSQL")]
+        mysql: String,
+        /// Scan/count the sessions only; do not touch MySQL.
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match cli.command {
+        Command::Legacy {
+            sqlite,
+            mysql,
+            dry_run,
+        } => {
+            let dry_run = dry_run || env_truthy("BERRY_IMPORTER_DRY_RUN");
+            match run(&sqlite, &mysql, dry_run) {
+                Ok(_) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    ExitCode::from(1)
+                }
+            }
+        }
+        Command::Claude {
+            root,
+            mysql,
+            dry_run,
+        } => {
+            let dry_run = dry_run || env_truthy("BERRY_IMPORTER_DRY_RUN");
+            match run_claude(&root, &mysql, dry_run) {
+                Ok(_) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    ExitCode::from(1)
+                }
+            }
+        }
+        Command::Codex {
+            root,
+            mysql,
+            dry_run,
+        } => {
+            let dry_run = dry_run || env_truthy("BERRY_IMPORTER_DRY_RUN");
+            match run_codex(&root, &mysql, dry_run) {
+                Ok(_) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    ExitCode::from(1)
+                }
+            }
+        }
+        Command::Opencode {
+            root,
+            mysql,
+            dry_run,
+        } => {
+            let dry_run = dry_run || env_truthy("BERRY_IMPORTER_DRY_RUN");
+            let root = root.unwrap_or_else(default_opencode_root);
+            match run_opencode(&root, &mysql, dry_run) {
+                Ok(_) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    ExitCode::from(1)
+                }
+            }
+        }
+        Command::Pi {
+            root,
+            mysql,
+            dry_run,
+        } => {
+            let dry_run = dry_run || env_truthy("BERRY_IMPORTER_DRY_RUN");
+            let root = root.unwrap_or_else(default_pi_root);
+            match run_pi(&root, &mysql, dry_run) {
+                Ok(_) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    ExitCode::from(1)
+                }
+            }
+        }
+        Command::Cursor {
+            store,
+            mysql,
+            dry_run,
+        } => {
+            let dry_run = dry_run || env_truthy("BERRY_IMPORTER_DRY_RUN");
+            let store = store.unwrap_or_else(default_cursor_root);
+            match run_cursor(&store, &mysql, dry_run) {
+                Ok(_) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    ExitCode::from(1)
+                }
+            }
+        }
+    }
+}
+
+fn run(sqlite: &Path, mysql: &str, dry_run: bool) -> Result<ImportReport, ImportError> {
+    let report = import_legacy_sqlite(sqlite, mysql, dry_run)?;
+    emit_report(&report)?;
+    Ok(report)
+}
+
+fn run_claude(root: &Path, mysql: &str, dry_run: bool) -> Result<ImportReport, ImportError> {
+    let report = import_claude_transcripts(root, mysql, dry_run)?;
+    emit_report(&report)?;
+    Ok(report)
+}
+
+fn run_codex(root: &Path, mysql: &str, dry_run: bool) -> Result<ImportReport, ImportError> {
+    let report = import_codex_transcripts(root, mysql, dry_run)?;
+    emit_report(&report)?;
+    Ok(report)
+}
+
+fn run_opencode(root: &Path, mysql: &str, dry_run: bool) -> Result<ImportReport, ImportError> {
+    let report = import_opencode_transcripts(root, mysql, dry_run)?;
+    emit_report(&report)?;
+    Ok(report)
+}
+
+fn run_pi(root: &Path, mysql: &str, dry_run: bool) -> Result<ImportReport, ImportError> {
+    let report = import_pi_transcripts(root, mysql, dry_run)?;
+    emit_report(&report)?;
+    Ok(report)
+}
+
+fn run_cursor(store: &Path, mysql: &str, dry_run: bool) -> Result<ImportReport, ImportError> {
+    let report = import_cursor_sessions(store, mysql, dry_run)?;
+    emit_report(&report)?;
+    Ok(report)
+}
+
+fn emit_report(report: &ImportReport) -> Result<(), ImportError> {
+    for warning in &report.warnings {
+        eprintln!("warning: {warning}");
+    }
+    println!("{}", serde_json::to_string_pretty(report)?);
+    Ok(())
+}
+
+fn env_truthy(name: &str) -> bool {
+    std::env::var(name)
+        .map(|value| {
+            matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        })
+        .unwrap_or(false)
+}

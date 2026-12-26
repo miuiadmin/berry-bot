@@ -58,6 +58,8 @@ import {
     type ReconcileMark
 } from './reconcilePage'
 import { isAuthRejectionStatus } from '@/lib/authConnection'
+import { isCoreModeEnabled, resolveCoreConfig } from '@/core-bridge/config'
+import type { LegacyTransport } from '@/core-bridge/facade'
 import type {
     AttachmentMetadata,
     AbortChunkedUploadResponse,
@@ -286,6 +288,65 @@ type ApiClientOptions = {
     endpointPool?: EndpointPool | null
     getToken?: () => string | null
     onUnauthorized?: (options?: { keepalive?: boolean }) => Promise<string | null>
+    /**
+     * W1.5 optional hook: when set, every REST request and `authenticate()`
+     * is offered to it before the legacy transport. Used by rust mode to
+     * route P0 calls through the core facade; absent in old mode.
+     */
+    legacyTransport?: LegacyTransport | null
+}
+
+export type { LegacyTransport, LegacyTransportRequest, LegacyTransportResponse } from '@/core-bridge/facade'
+
+// W1.5 rust-mode transport registry. `undefined` = resolve lazily from the
+// `?core=rust` flag; `null` = explicitly disabled; object = injected transport
+// (tests / host). Never set in old mode, where the legacy chain is untouched.
+let defaultLegacyTransport: LegacyTransport | null | undefined
+
+export function setDefaultLegacyTransport(transport: LegacyTransport | null | undefined): void {
+    defaultLegacyTransport = transport
+}
+
+/**
+ * Synchronous decision for the common case: in `old` mode this returns null
+ * without any await, so the legacy fetch path (and its synchronous timing
+ * that tests and callers rely on) is byte-for-byte unchanged.
+ * `undefined` means rust mode is enabled and the facade must be loaded from
+ * its singleton: the facade is re-read on every call because `dispose()` (on
+ * logout / token change) replaces the singleton, and a cached reference would
+ * leave REST requests talking to a disposed facade while SSE subscribes to a
+ * new one.
+ */
+function immediateLegacyTransport(explicit: LegacyTransport | null): LegacyTransport | null | undefined {
+    if (explicit) return explicit
+    if (defaultLegacyTransport !== undefined) return defaultLegacyTransport
+    if (!isCoreModeEnabled()) return null
+    return undefined
+}
+
+async function loadRustLegacyTransport(): Promise<LegacyTransport> {
+    const mod = await import('@/core-bridge/facade')
+    const facade = mod.getDefaultCoreFacade()
+    if (!facade) {
+        throw new Error('Rust core bridge is unavailable (core mode is enabled but the facade failed to initialise)')
+    }
+    return facade
+}
+
+function authFailureStatusText(status: number): string {
+    switch (status) {
+        case 400: return 'Bad Request'
+        case 401: return 'Unauthorized'
+        case 403: return 'Forbidden'
+        case 404: return 'Not Found'
+        case 409: return 'Conflict'
+        case 429: return 'Too Many Requests'
+        case 500: return 'Internal Server Error'
+        case 501: return 'Not Implemented'
+        case 502: return 'Bad Gateway'
+        case 503: return 'Service Unavailable'
+        default: return 'Error'
+    }
 }
 
 type ErrorPayload = {
@@ -1070,6 +1131,7 @@ export class ApiClient {
     private readonly endpointPool: EndpointPool | null
     private readonly getToken: (() => string | null) | null
     private readonly onUnauthorized: ((options?: { keepalive?: boolean }) => Promise<string | null>) | null
+    private readonly legacyTransport: LegacyTransport | null
     /**
      * Validators this client may present on a read (`If-None-Match`), by request
      * path — the paths whose callers pass `onNotModified`, nothing else.
@@ -1096,6 +1158,7 @@ export class ApiClient {
         this.endpointPool = options?.endpointPool ?? null
         this.getToken = options?.getToken ?? null
         this.onUnauthorized = options?.onUnauthorized ?? null
+        this.legacyTransport = options?.legacyTransport ?? null
     }
 
     private static prefetchedKey(sessionId: string, query: string): string {
@@ -1311,6 +1374,56 @@ export class ApiClient {
         }
     }
 
+    /**
+     * Core-mode direct-fetch fallback: returns the injected / rust legacy
+     * transport when one is active, else null (old mode). Unlike `request()`
+     * this treats a rust-mode facade that failed to load as a hard error —
+     * a direct fetch must never silently reach the old hub in core mode.
+     */
+    private async legacyTransportForDirect(): Promise<LegacyTransport | null> {
+        const immediate = immediateLegacyTransport(this.legacyTransport)
+        if (immediate) return immediate
+        if (immediate === undefined) return await loadRustLegacyTransport()
+        return null
+    }
+
+    /** Route a direct (non-`request()`) POST through the legacy transport when core mode is active. */
+    private async postDirectLegacy<T>(
+        path: string,
+        body: unknown,
+        label: string
+    ): Promise<{ routed: false } | { routed: true; value: T }> {
+        const transport = await this.legacyTransportForDirect()
+        if (!transport) return { routed: false }
+        const requestOrigin = this.getActiveTransportOrigin()
+        let legacyRes
+        try {
+            legacyRes = await transport.handleLegacy({
+                method: 'POST',
+                path,
+                body: JSON.stringify(body),
+                token: null,
+                timeoutMs: null
+            })
+        } catch (error) {
+            this.noteTransportError(requestOrigin, error)
+            throw error
+        }
+        this.noteTransportResponse(requestOrigin, legacyRes.status)
+        if (legacyRes.status < 200 || legacyRes.status >= 300) {
+            const text = legacyRes.body ?? ''
+            const code = parseErrorCode(text)
+            const detail = text ? `: ${text}` : ''
+            throw new ApiError(
+                `${label}: HTTP ${legacyRes.status} ${legacyRes.statusText}${detail}`,
+                legacyRes.status,
+                code,
+                text || undefined
+            )
+        }
+        return { routed: true, value: (legacyRes.body ? JSON.parse(legacyRes.body) : null) as T }
+    }
+
     private async request<T>(
         path: string,
         init?: ApiRequestInit & {
@@ -1380,6 +1493,71 @@ export class ApiClient {
         // error thrown for that answer says nothing the status has not said, and told again it made one request two failures.
         let failureNoted = false
         try {
+            // W1.5 core-mode hook: when the `?core=rust` flag is on (or a
+            // transport was injected), P0 legacy routes are answered by the
+            // core facade before the legacy fetch. In `old` mode
+            // `resolveLegacyTransport` returns null and nothing below changes.
+            const immediateTransport = immediateLegacyTransport(this.legacyTransport)
+            const legacyTransport = immediateTransport === undefined
+                ? await loadRustLegacyTransport()
+                : immediateTransport
+            if (legacyTransport) {
+                const legacyRes = await legacyTransport.handleLegacy({
+                    method,
+                    path,
+                    body: typeof rest.body === 'string' ? rest.body : null,
+                    token: authToken ?? null,
+                    signal: wait.signal,
+                    timeoutMs: waitMs,
+                    keepalive: rest.keepalive === true
+                })
+                onHeaders?.()
+                if (!commandIdentity && legacyRes.status === 304) {
+                    this.noteTransportResponse(requestOrigin, legacyRes.status)
+                    return this.answerNotModified<T>({
+                        key: conditionalKey,
+                        identity,
+                        etag: null,
+                        onNotModified
+                    })
+                }
+                if (!commandIdentity && legacyRes.status === 401) {
+                    this.noteTransportResponse(requestOrigin, legacyRes.status)
+                    wait.stopWaiting()
+                    if (attempt === 0 && this.onUnauthorized) {
+                        const refreshed = await this.onUnauthorized(rest.keepalive ? { keepalive: true } : undefined)
+                        if (refreshed) {
+                            this.token = refreshed
+                            return await this.request<T>(path, init, attempt + 1, refreshed)
+                        }
+                    }
+                    throw new Error(SESSION_EXPIRED_MESSAGE)
+                }
+                if (commandIdentity ? legacyRes.status !== 200 : (legacyRes.status < 200 || legacyRes.status >= 300)) {
+                    const body = legacyRes.body ?? ''
+                    this.noteFailedAnswer(requestOrigin, legacyRes.status, body)
+                    failureNoted = true
+                    const code = parseErrorCode(body)
+                    throw new ApiError(
+                        `HTTP ${legacyRes.status} ${legacyRes.statusText || ''}: ${body}`,
+                        legacyRes.status,
+                        code,
+                        body || undefined
+                    )
+                }
+                this.noteTransportResponse(requestOrigin, legacyRes.status)
+                let legacyPayload: T
+                try {
+                    legacyPayload = legacyRes.body ? JSON.parse(legacyRes.body) as T : null as unknown as T
+                } catch (error) {
+                    if (malformedJsonAsNull && error instanceof SyntaxError) legacyPayload = null as unknown as T
+                    else throw error
+                }
+                // The core facade does not emit ETags / hub-clock headers, so
+                // there is no validator to remember for conditional reads.
+                return legacyPayload
+            }
+
             // The clock order is reserved before the request goes out, so two overlapping reads are ordered by
             // start: a `304` to the older one cannot land on top of a newer sample (the rule `HubClock.observe`
             // enforces against the order it is handed).
@@ -1465,6 +1643,38 @@ export class ApiClient {
         auth: { initData: string } | { accessToken: string } | { passkeySession: string },
         options?: { signal?: AbortSignal; keepalive?: boolean }
     ): Promise<AuthResponse> {
+        // W1.5 core-mode hook: `POST /api/auth` is bridged to the Rust hub's
+        // `/api/v1/auth/me` probe (static/user token) or login helper. Errors
+        // are rewritten as `ApiError` so `useAuth`'s rejected/transient
+        // classification keeps working unchanged.
+        const immediateTransport = immediateLegacyTransport(this.legacyTransport)
+        const legacyTransport = immediateTransport === undefined
+            ? await loadRustLegacyTransport()
+            : immediateTransport
+        if (legacyTransport) {
+            try {
+                return await legacyTransport.authenticate(auth, options)
+            } catch (error) {
+                if (error instanceof ApiError) throw error
+                const status = typeof (error as { status?: unknown } | null)?.status === 'number'
+                    ? (error as { status: number }).status
+                    : 0
+                const rawCode = (error as { code?: unknown } | null)?.code
+                const code = typeof rawCode === 'string' ? rawCode : undefined
+                const hubMessage = (error as { hubMessage?: unknown } | null)?.hubMessage
+                const rawBody = (error as { body?: unknown } | null)?.body
+                const bodyText = typeof rawBody === 'string' && rawBody.length > 0
+                    ? rawBody
+                    : (typeof hubMessage === 'string' && hubMessage.length > 0
+                        ? JSON.stringify({ code: code ?? 'auth_failed', error: hubMessage, message: hubMessage })
+                        : undefined)
+                const detail = bodyText ? `: ${bodyText}` : ''
+                const message = status > 0
+                    ? `Auth failed: HTTP ${status} ${authFailureStatusText(status)}${detail}`
+                    : (error instanceof Error ? error.message : 'Auth failed')
+                throw new ApiError(message, status, code, bodyText)
+            }
+        }
         const requestOrigin = this.getActiveTransportOrigin()
         let res: Response
         try {
@@ -1502,6 +1712,8 @@ export class ApiClient {
 
     /** Unauthenticated JSON POST used by the passkey login ceremony. */
     private async postPublic<T>(path: string, body: unknown, label: string): Promise<T> {
+        const direct = await this.postDirectLegacy<T>(path, body, label)
+        if (direct.routed) return direct.value
         const requestOrigin = this.getActiveTransportOrigin()
         let res: Response
         try {
@@ -1544,6 +1756,8 @@ export class ApiClient {
     }
 
     async bind(auth: { initData: string; accessToken: string }): Promise<AuthResponse> {
+        const direct = await this.postDirectLegacy<AuthResponse>('/api/bind', auth, 'Bind failed')
+        if (direct.routed) return direct.value
         const requestOrigin = this.getActiveTransportOrigin()
         let res: Response
         try {
@@ -2775,7 +2989,12 @@ export class ApiClient {
             headers.set('authorization', `Bearer ${authToken}`)
         }
         const requestOrigin = this.getActiveTransportOrigin()
-        const url = this.buildUrl(`/api/sessions/${encodeURIComponent(sessionId)}/generated-images/${encodeURIComponent(imageId)}`, requestOrigin)
+        // Core mode: artifact.image ids can be Rust hub file ids — fetch the
+        // hub's file content endpoint instead of the legacy generated-images
+        // route (which the Rust hub does not expose).
+        const url = isCoreModeEnabled()
+            ? `${resolveCoreConfig().httpBase}/api/v1/files/${encodeURIComponent(imageId)}/content?inline=1`
+            : this.buildUrl(`/api/sessions/${encodeURIComponent(sessionId)}/generated-images/${encodeURIComponent(imageId)}`, requestOrigin)
         const wait = beginWait(signal, waitMs, true)
         // Set once the answer was noted with its status: the pool hears of a failed request once, not again as the error thrown for it.
         let failureNoted = false
@@ -3442,6 +3661,16 @@ export class ApiClient {
         options?: RequestSignalOptions
     ): Promise<{ ok: boolean; reason?: string }> {
         const path = `/api/sessions/${encodeURIComponent(sessionId)}/model-error/bridge`
+        if (isCoreModeEnabled()) {
+            // Direct fetch would bypass the core facade and reach the old hub;
+            // the Rust hub has no model-error bridge yet (safe ok:false result).
+            return await this.request<{ ok: boolean; reason?: string }>(path, {
+                method: 'POST',
+                body: JSON.stringify({ eventId }),
+                ...(options?.signal ? { signal: options.signal } : {}),
+                ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {})
+            })
+        }
         const waitMs = options?.timeoutMs !== undefined ? options.timeoutMs : WRITE_REQUEST_TIMEOUT_MS
         const tryOnce = async (overrideToken: string | null, waitSignal?: AbortSignal): Promise<Response> => {
             const headers = new Headers({ 'content-type': 'application/json' })
@@ -3555,6 +3784,16 @@ export class ApiClient {
         options?: RequestSignalOptions
     ): Promise<CursorMigrateOutcome> {
         const path = `/api/sessions/${encodeURIComponent(sessionId)}/migrate-to-acp`
+        if (isCoreModeEnabled()) {
+            // Route through the facade (structured refusal) rather than the
+            // legacy direct fetch, which would hit the old hub.
+            return await this.request<CursorMigrateOutcome>(path, {
+                method: 'POST',
+                body: JSON.stringify(body),
+                ...(options?.signal ? { signal: options.signal } : {}),
+                ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {})
+            })
+        }
         const waitMs = options?.timeoutMs !== undefined ? options.timeoutMs : WRITE_REQUEST_TIMEOUT_MS
         const tryOnce = async (overrideToken: string | null, waitSignal?: AbortSignal): Promise<Response> => {
             const headers = new Headers({ 'content-type': 'application/json' })
@@ -4674,7 +4913,8 @@ export class ApiClient {
         errorLabel: string,
         options?: RequestSignalOptions,
         attempt: number = 0,
-        overrideToken?: string | null
+        overrideToken?: string | null,
+        corePath?: string
     ): Promise<Blob> {
         const { signal, timeoutMs, onProgress } = options ?? {}
         const waitMs = timeoutMs !== undefined ? timeoutMs : READ_REQUEST_TIMEOUT_MS
@@ -4691,8 +4931,11 @@ export class ApiClient {
         // Set once the answer was noted with its status: the pool hears of a failed request once, not again as the error thrown for it.
         let failureNoted = false
         try {
+            const targetUrl = corePath && isCoreModeEnabled()
+                ? `${resolveCoreConfig().httpBase}${corePath}`
+                : this.buildUrl(path, requestOrigin)
             const response = await fetchThroughAuthProxy(
-                this.buildUrl(path, requestOrigin),
+                targetUrl,
                 {
                     headers,
                     ...(wait.signal ? { signal: wait.signal } : {})
@@ -4705,7 +4948,7 @@ export class ApiClient {
                 const refreshed = await this.onUnauthorized()
                 if (refreshed) {
                     this.token = refreshed
-                    return await this.fetchBlobWithAuth(path, errorLabel, options, attempt + 1, refreshed)
+                    return await this.fetchBlobWithAuth(path, errorLabel, options, attempt + 1, refreshed, corePath)
                 }
             }
             if (!response.ok) {
@@ -4753,7 +4996,10 @@ export class ApiClient {
         return await this.fetchBlobWithAuth(
             `/api/sessions/${encodeURIComponent(sessionId)}/scratchlist/attachments/${encodeURIComponent(attachmentId)}`,
             'Failed to fetch scratchlist attachment',
-            options
+            options,
+            0,
+            undefined,
+            `/api/v1/files/${encodeURIComponent(attachmentId)}/content?inline=1`
         )
     }
 
@@ -4773,7 +5019,10 @@ export class ApiClient {
         return await this.fetchBlobWithAuth(
             `/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}/preview`,
             'Failed to fetch attachment preview',
-            { signal, timeoutMs: options?.timeoutMs, onProgress: options?.onProgress }
+            { signal, timeoutMs: options?.timeoutMs, onProgress: options?.onProgress },
+            0,
+            undefined,
+            `/api/v1/files/${encodeURIComponent(attachmentId)}/content?inline=1`
         )
     }
 

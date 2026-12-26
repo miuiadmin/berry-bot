@@ -1,0 +1,436 @@
+//! Import pipeline: legacy SQLite -> MySQL (`berry-store`).
+//!
+//! Idempotency:
+//! * Sessions are get-or-create by legacy id (`create_session` returns the
+//!   existing row untouched). On first insert the legacy `created_at` /
+//!   `updated_at` are restored with a small SQL update because `NewSession`
+//!   does not carry timestamps; an existing session is never re-dated.
+//! * Messages upsert by legacy id (`insert_message`).
+//! * Events carry deterministic `eventId`s (`derive_event_id`) so a second run
+//!   dedupes every `(session_id, event_id)` and reports `events_deduplicated`.
+//!
+//! Performance note: each message is one `insert_message` transaction plus
+//! one `append_events` transaction for its event batch, so the importer is
+//! intentionally simple and safe at test scale. For large databases a future
+//! slice should add bulk insert / bulk append APIs to `berry-store` (or wrap
+//! each session in a single transaction) instead of one round-trip per row.
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
+use std::time::Instant;
+
+use berry_store::{AppendOutcome, NewMessage, NewSession, Store};
+use serde_json::Value;
+
+use crate::decode::decode_message;
+use crate::legacy_sqlite::LegacyReader;
+use crate::{ImportError, ImportReport};
+
+/// Maximum character lengths of the MySQL columns the importer fills.
+pub(crate) const MAX_ID: usize = 64;
+pub(crate) const MAX_NAMESPACE: usize = 64;
+pub(crate) const MAX_MACHINE_ID: usize = 64;
+pub(crate) const MAX_TAG: usize = 191;
+pub(crate) const MAX_AGENT: usize = 64;
+pub(crate) const MAX_MODEL: usize = 191;
+pub(crate) const MAX_CWD: usize = 1024;
+pub(crate) const MAX_TITLE: usize = 512;
+pub(crate) const MAX_LOCAL_ID: usize = 128;
+
+/// Fitted session fields shared by importers. `updated_at` is the effective
+/// value written to the store (falls back to `created_at` when zero); the
+/// helper restores both legacy timestamps after creating a session.
+pub(crate) struct ImportedSessionFields {
+    pub id: String,
+    pub namespace: String,
+    pub machine_id: Option<String>,
+    pub tag: Option<String>,
+    pub agent: Option<String>,
+    pub model: Option<String>,
+    pub cwd: Option<String>,
+    pub metadata: Option<Value>,
+    pub title: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// Get-or-create an imported session, restore its imported timestamps and
+/// repair/write its title. Returns `true` when this run created the session.
+///
+/// Existing sessions are otherwise left untouched (idempotent re-runs); a
+/// missing title is filled in without changing the row's `updated_at`.
+pub(crate) async fn ensure_imported_session(
+    store: &Store,
+    fields: &ImportedSessionFields,
+) -> Result<bool, ImportError> {
+    let existing = store.get_session(&fields.id).await?;
+    let created_this_run = existing.is_none();
+    if let Some(row) = existing {
+        // Repair a missing title if a previous run was interrupted between
+        // creating the session and setting its title.
+        if row.title.is_none()
+            && let Some(title) = &fields.title
+        {
+            store.set_session_title(&fields.id, title).await?;
+            // set_session_title bumps updated_at; restore the row's previous
+            // value so the repair does not look like activity.
+            sqlx::query("UPDATE sessions SET updated_at = ? WHERE id = ?")
+                .bind(row.updated_at)
+                .bind(&fields.id)
+                .execute(store.pool())
+                .await?;
+        }
+    } else {
+        let new = NewSession {
+            id: Some(fields.id.clone()),
+            namespace: Some(fields.namespace.clone()),
+            machine_id: fields.machine_id.clone(),
+            tag: fields.tag.clone(),
+            agent: fields.agent.clone(),
+            model: fields.model.clone(),
+            cwd: fields.cwd.clone(),
+            metadata: fields.metadata.clone(),
+        };
+        store.create_session(new).await?;
+        if let Some(title) = &fields.title {
+            store.set_session_title(&fields.id, title).await?;
+        }
+        // create_session stamps wall-clock times; restore the legacy
+        // timestamps so the imported session keeps its history.
+        let target_updated_at = if fields.updated_at > 0 {
+            fields.updated_at
+        } else {
+            fields.created_at
+        };
+        sqlx::query("UPDATE sessions SET created_at = ?, updated_at = ? WHERE id = ?")
+            .bind(fields.created_at)
+            .bind(target_updated_at)
+            .bind(&fields.id)
+            .execute(store.pool())
+            .await?;
+    }
+    Ok(created_this_run)
+}
+
+/// Restore `sessions.updated_at` after event appends bumped it to ingest time.
+pub(crate) async fn restore_imported_session_updated_at(
+    store: &Store,
+    session_id: &str,
+    updated_at: i64,
+) -> Result<(), ImportError> {
+    sqlx::query("UPDATE sessions SET updated_at = ? WHERE id = ?")
+        .bind(updated_at)
+        .bind(session_id)
+        .execute(store.pool())
+        .await?;
+    Ok(())
+}
+
+/// Fold event append outcomes into the report counters.
+pub(crate) fn record_event_outcomes(report: &mut ImportReport, outcomes: Vec<AppendOutcome>) {
+    for outcome in outcomes {
+        if outcome.deduplicated {
+            report.events_deduplicated += 1;
+        } else {
+            report.events_created += 1;
+        }
+    }
+}
+
+/// Synchronous facade for the CLI. Builds a private multi-thread Tokio
+/// runtime. Calling it from inside an existing Tokio runtime returns
+/// `ImportError::Runtime`; use [`import_legacy_sqlite_async`] there instead.
+pub fn import_legacy_sqlite(
+    sqlite_path: &Path,
+    mysql_url: &str,
+    dry_run: bool,
+) -> Result<ImportReport, ImportError> {
+    if tokio::runtime::Handle::try_current().is_ok() {
+        return Err(ImportError::Runtime(
+            "import_legacy_sqlite cannot be called inside a tokio runtime; use import_legacy_sqlite_async"
+                .to_string(),
+        ));
+    }
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|err| ImportError::Runtime(err.to_string()))?;
+    runtime.block_on(import_legacy_sqlite_async(sqlite_path, mysql_url, dry_run))
+}
+
+/// Async entry point. When `dry_run` is true the legacy database is only read
+/// and counted; MySQL is not contacted and nothing is written.
+pub async fn import_legacy_sqlite_async(
+    sqlite_path: &Path,
+    mysql_url: &str,
+    dry_run: bool,
+) -> Result<ImportReport, ImportError> {
+    let start = Instant::now();
+    let reader = LegacyReader::open(sqlite_path)?;
+    let sessions = reader.read_sessions()?;
+    let total_messages = reader.total_messages()?;
+
+    if dry_run {
+        let mut report = ImportReport {
+            sessions_total: sessions.len() as u64,
+            messages_total: total_messages,
+            warnings: reader.warnings().to_vec(),
+            dry_run: true,
+            ..Default::default()
+        };
+        report.duration_ms = start.elapsed().as_millis() as u64;
+        return Ok(report);
+    }
+
+    let store = Store::connect_and_migrate(mysql_url).await?;
+    let epochs = reader.message_epochs()?;
+
+    let mut report = ImportReport {
+        sessions_total: sessions.len() as u64,
+        messages_total: total_messages,
+        warnings: reader.warnings().to_vec(),
+        dry_run: false,
+        ..Default::default()
+    };
+
+    let mut counted_messages: u64 = 0;
+    let mut fallback_counts: BTreeMap<&'static str, u64> = BTreeMap::new();
+    let mut undecodable: u64 = 0;
+    let mut bad_message_ids: u64 = 0;
+    let mut bad_local_ids: u64 = 0;
+    let mut session_epoch_nonzero: u64 = 0;
+
+    for legacy in &sessions {
+        if legacy.id.is_empty() || legacy.id.chars().count() > MAX_ID {
+            report.warnings.push(format!(
+                "skipped session with invalid or oversized id ({} chars); its messages are skipped",
+                legacy.id.chars().count()
+            ));
+            continue;
+        }
+        let session_id = legacy.id.clone();
+
+        let namespace = fit_required(
+            legacy.namespace.clone(),
+            "default",
+            MAX_NAMESPACE,
+            "namespace",
+            &session_id,
+            &mut report.warnings,
+        );
+        let tag = fit_optional(
+            legacy.tag.clone(),
+            MAX_TAG,
+            "tag",
+            &session_id,
+            &mut report.warnings,
+        );
+        let machine_id = fit_optional(
+            legacy.machine_id.clone(),
+            MAX_MACHINE_ID,
+            "machine_id",
+            &session_id,
+            &mut report.warnings,
+        );
+        let agent = fit_optional(
+            legacy.agent.clone(),
+            MAX_AGENT,
+            "agent",
+            &session_id,
+            &mut report.warnings,
+        );
+        let model = fit_optional(
+            legacy.model.clone(),
+            MAX_MODEL,
+            "model",
+            &session_id,
+            &mut report.warnings,
+        );
+        let cwd = fit_optional(
+            legacy.cwd.clone(),
+            MAX_CWD,
+            "cwd",
+            &session_id,
+            &mut report.warnings,
+        );
+        let title = fit_optional(
+            legacy.title.clone(),
+            MAX_TITLE,
+            "title",
+            &session_id,
+            &mut report.warnings,
+        );
+
+        let created_at = legacy.created_at;
+        let target_updated_at = if legacy.updated_at > 0 {
+            legacy.updated_at
+        } else {
+            created_at
+        };
+
+        let fields = ImportedSessionFields {
+            id: session_id.clone(),
+            namespace,
+            machine_id,
+            tag,
+            agent,
+            model,
+            cwd,
+            metadata: legacy.metadata.clone(),
+            title,
+            created_at,
+            updated_at: target_updated_at,
+        };
+        let created_this_run = ensure_imported_session(&store, &fields).await?;
+        if created_this_run {
+            report.sessions_created += 1;
+        } else {
+            report.sessions_existing += 1;
+        }
+
+        let mut seen_local_ids: HashSet<String> = HashSet::new();
+        let messages = reader.messages_for_session(&session_id)?;
+        for msg in &messages {
+            counted_messages += 1;
+            if msg.id.is_empty() || msg.id.chars().count() > MAX_ID {
+                report.messages_skipped += 1;
+                bad_message_ids += 1;
+                continue;
+            }
+            if msg.content_undecodable {
+                undecodable += 1;
+            }
+
+            let mut local_id = msg.local_id.clone();
+            if let Some(lid) = local_id.clone() {
+                if lid.chars().count() > MAX_LOCAL_ID {
+                    bad_local_ids += 1;
+                    local_id = None;
+                } else if !seen_local_ids.insert(lid) {
+                    // Legacy unique index ignored NULLs; a duplicate non-null
+                    // local_id would violate the MySQL unique key. Preserve
+                    // the first row's local_id and NULL the duplicate.
+                    bad_local_ids += 1;
+                    local_id = None;
+                }
+            }
+
+            let decoded = decode_message(&session_id, &msg.id, msg.created_at, &msg.content);
+            if decoded.raw_fallback {
+                *fallback_counts.entry(decoded.kind.label()).or_default() += 1;
+            }
+
+            store
+                .insert_message(NewMessage {
+                    id: msg.id.clone(),
+                    session_id: session_id.clone(),
+                    seq: msg.seq,
+                    local_id,
+                    role: Some(decoded.role_hint.as_str().to_string()),
+                    content: decoded.content,
+                    created_at: msg.created_at,
+                })
+                .await?;
+            report.messages_imported += 1;
+
+            if !decoded.events.is_empty() {
+                let outcomes = store.append_events(&session_id, decoded.events).await?;
+                record_event_outcomes(&mut report, outcomes);
+            }
+        }
+
+        if epochs.get(&session_id).is_some_and(|epoch| *epoch != 0) {
+            session_epoch_nonzero += 1;
+        }
+
+        if created_this_run {
+            // append_event bumps `sessions.updated_at` to ingest time; restore
+            // the legacy updated_at so imported history keeps its chronology.
+            restore_imported_session_updated_at(&store, &session_id, target_updated_at).await?;
+        }
+    }
+
+    let remaining_messages = total_messages.saturating_sub(counted_messages);
+    if remaining_messages > 0 {
+        report.messages_skipped += remaining_messages;
+        report.warnings.push(format!(
+            "{remaining_messages} legacy message(s) belong to unknown or skipped sessions and were not imported"
+        ));
+    }
+    if bad_message_ids > 0 {
+        report.warnings.push(format!(
+            "{bad_message_ids} legacy message(s) had an empty or >{MAX_ID}-char id and were skipped"
+        ));
+    }
+    if bad_local_ids > 0 {
+        report.warnings.push(format!(
+            "{bad_local_ids} legacy message(s) had a duplicate or >{MAX_LOCAL_ID}-char local_id; local_id stored as NULL"
+        ));
+    }
+    if undecodable > 0 {
+        report.warnings.push(format!(
+            "{undecodable} legacy message(s) had undecodable compressed content; stored as placeholder raw text"
+        ));
+    }
+    for (kind, count) in fallback_counts {
+        report.warnings.push(format!(
+            "{count} legacy message(s) used the raw JSON fallback (kind={kind}; tool/thinking/unknown/system rows)"
+        ));
+    }
+    if session_epoch_nonzero > 0 {
+        report.warnings.push(format!(
+            "{session_epoch_nonzero} session(s) had a non-zero legacy message_epochs value; history was imported at epoch 0"
+        ));
+    }
+
+    report.duration_ms = start.elapsed().as_millis() as u64;
+    Ok(report)
+}
+
+pub(crate) fn truncate_chars(value: &str, max: usize) -> String {
+    if value.chars().count() <= max {
+        value.to_string()
+    } else {
+        value.chars().take(max).collect()
+    }
+}
+
+pub(crate) fn fit_required(
+    value: Option<String>,
+    default: &str,
+    max: usize,
+    field: &str,
+    session_id: &str,
+    warnings: &mut Vec<String>,
+) -> String {
+    let chosen = match value {
+        Some(v) if !v.trim().is_empty() => v,
+        _ => default.to_string(),
+    };
+    if chosen.chars().count() <= max {
+        chosen
+    } else {
+        warnings.push(format!(
+            "session {session_id}: `{field}` exceeded {max} chars and was truncated"
+        ));
+        truncate_chars(&chosen, max)
+    }
+}
+
+pub(crate) fn fit_optional(
+    value: Option<String>,
+    max: usize,
+    field: &str,
+    session_id: &str,
+    warnings: &mut Vec<String>,
+) -> Option<String> {
+    let value = value?;
+    if value.chars().count() <= max {
+        Some(value)
+    } else {
+        warnings.push(format!(
+            "session {session_id}: `{field}` exceeded {max} chars and was truncated"
+        ));
+        Some(truncate_chars(&value, max))
+    }
+}

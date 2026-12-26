@@ -1,0 +1,1077 @@
+//! Integration tests for the M3 B3a prompt queue: FIFO dispatch after
+//! `turn.ended`, queued cancel, steer, and auth/namespace isolation.
+//!
+//! Skipped when BERRY_TEST_MYSQL_URL is unset.
+
+mod common;
+
+use std::time::Duration;
+
+use berry_protocol::{BerryEvent, BerryEventPayload, Channel, RunnerEventBatch};
+use common::*;
+use futures_util::SinkExt;
+use reqwest::Client;
+use serde_json::{Value, json};
+use tokio_tungstenite::tungstenite::Message as WsMessage;
+
+const WAIT: Duration = Duration::from_secs(2);
+
+fn turn_started(event_id: &str, session_id: &str, turn_id: &str) -> BerryEvent {
+    let mut ev = BerryEvent::new(
+        event_id,
+        session_id,
+        Channel::State,
+        BerryEventPayload::TurnStarted {
+            trigger: Some("user_prompt".into()),
+            started_modes: None,
+            model: None,
+            attempt: None,
+        },
+    );
+    ev.turn_id = Some(turn_id.to_string());
+    ev.timestamp = 1_700_000_000_000;
+    ev
+}
+
+fn turn_ended(event_id: &str, session_id: &str, turn_id: &str, outcome: &str) -> BerryEvent {
+    let mut ev = BerryEvent::new(
+        event_id,
+        session_id,
+        Channel::State,
+        BerryEventPayload::TurnEnded {
+            outcome: outcome.to_string(),
+            stop_reason: Some("end_turn".into()),
+            num_turns: Some(1),
+            duration_ms: Some(10),
+            error: None,
+        },
+    );
+    ev.turn_id = Some(turn_id.to_string());
+    ev.timestamp = 1_700_000_000_100;
+    ev
+}
+
+fn event_frame(id: &str, events: Vec<BerryEvent>) -> Value {
+    let params = serde_json::to_value(RunnerEventBatch { events }).expect("batch");
+    json!({"id": id, "method": "runner.event", "params": params})
+}
+
+async fn post_json(
+    client: &Client,
+    hub: &Hub,
+    path: &str,
+    body: Value,
+    bearer: Option<&str>,
+) -> (u16, Value) {
+    let mut req = client.post(hub.url(path)).json(&body);
+    if let Some(token) = bearer {
+        req = req.bearer_auth(token);
+    }
+    let resp = req.send().await.expect("POST request");
+    let status = resp.status().as_u16();
+    let value: Value = resp.json().await.expect("POST JSON response");
+    (status, value)
+}
+
+async fn get_json(client: &Client, hub: &Hub, path: &str, bearer: Option<&str>) -> (u16, Value) {
+    let mut req = client.get(hub.url(path));
+    if let Some(token) = bearer {
+        req = req.bearer_auth(token);
+    }
+    let resp = req.send().await.expect("GET request");
+    let status = resp.status().as_u16();
+    let value: Value = resp.json().await.expect("GET JSON response");
+    (status, value)
+}
+
+async fn create_session(client: &Client, hub: &Hub, body: Value) -> Value {
+    let (status, body) = post_json(client, hub, "/api/v1/sessions", body, Some(CLIENT_TOKEN)).await;
+    assert!(
+        status == 200 || status == 201,
+        "create session: {status} {body}"
+    );
+    body["session"].clone()
+}
+
+/// Send a `runner.event` batch from the fake runner and wait for its response
+/// (the response is always queued before any follow-up hub command).
+async fn runner_send_event(runner: &mut Ws, id: &str, events: Vec<BerryEvent>) {
+    send_json(runner, &event_frame(id, events)).await;
+    let resp = recv_response(runner, id, WAIT)
+        .await
+        .expect("runner.event response");
+    assert!(resp.get("error").is_none(), "runner.event error: {resp}");
+}
+
+/// Wait for the next `hub.event` frame carrying `event_type`.
+async fn recv_event(client_ws: &mut Ws, event_type: &str) -> Value {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        assert!(
+            !remaining.is_zero(),
+            "timed out waiting for hub.event {event_type}"
+        );
+        let frame = recv_json(client_ws, remaining)
+            .await
+            .unwrap_or_else(|| panic!("connection closed while waiting for {event_type}"));
+        if frame["method"] == "hub.event"
+            && frame["params"]["event"]["payload"]["type"] == event_type
+        {
+            return frame["params"]["event"].clone();
+        }
+    }
+}
+
+async fn get_queue(client: &Client, hub: &Hub, session_id: &str, bearer: Option<&str>) -> Value {
+    let (status, body) = get_json(
+        client,
+        hub,
+        &format!("/api/v1/sessions/{session_id}/queue"),
+        bearer,
+    )
+    .await;
+    assert_eq!(status, 200, "GET queue: {body}");
+    body
+}
+
+async fn get_messages(client: &Client, hub: &Hub, session_id: &str) -> Vec<Value> {
+    let (status, body) = get_json(
+        client,
+        hub,
+        &format!("/api/v1/sessions/{session_id}/messages"),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "GET messages: {body}");
+    body["messages"].as_array().cloned().unwrap_or_default()
+}
+
+async fn register_user(
+    client: &Client,
+    hub: &Hub,
+    username: &str,
+    password: &str,
+    namespace: &str,
+    bearer: Option<&str>,
+) -> (u16, Value) {
+    post_json(
+        client,
+        hub,
+        "/api/v1/auth/register",
+        json!({"username": username, "password": password, "namespace": namespace}),
+        bearer,
+    )
+    .await
+}
+
+async fn login_token(client: &Client, hub: &Hub, username: &str, password: &str) -> String {
+    let (status, body) = post_json(
+        client,
+        hub,
+        "/api/v1/auth/login",
+        json!({"username": username, "password": password}),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "login {username}: {body}");
+    body["accessToken"]
+        .as_str()
+        .expect("accessToken string")
+        .to_string()
+}
+
+async fn connect_runner_in_namespace(hub: &Hub, machine_id: &str, namespace: &str) -> Ws {
+    let mut ws = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
+        .await
+        .expect("connect runner ws");
+    send_json(
+        &mut ws,
+        &json!({
+            "id": "h1",
+            "method": "runner.hello",
+            "params": {
+                "machineId": machine_id,
+                "runnerVersion": "test-runner-0.1.0",
+                "capabilities": {"test": true},
+                "namespace": namespace,
+            }
+        }),
+    )
+    .await;
+    let resp = recv_response(&mut ws, "h1", WAIT)
+        .await
+        .expect("runner.hello response");
+    assert!(resp.get("error").is_none(), "runner.hello failed: {resp}");
+    ws
+}
+
+// ---------------------------------------------------------------------------
+// 1. Queue: FIFO dispatch after turn.ended
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn queued_prompts_dispatch_fifo_after_turn_ended() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!(
+            "skipping queued_prompts_dispatch_fifo_after_turn_ended: BERRY_TEST_MYSQL_URL is not set"
+        );
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let session = create_session(&client, &hub, json!({"machineId": "m1"})).await;
+    let session_id = session["id"].as_str().unwrap().to_string();
+
+    let mut runner = connect_runner(&hub, "m1").await;
+    let mut client_ws = connect_subscribed_client(&hub, &session_id).await;
+
+    // Fake runner announces turn_1 active.
+    runner_send_event(
+        &mut runner,
+        "e-start-1",
+        vec![turn_started("evt-start-1", &session_id, "turn_1")],
+    )
+    .await;
+    let started = recv_event(&mut client_ws, "turn.started").await;
+    assert_eq!(started["turnId"], "turn_1");
+
+    let prompt_path = format!("/api/v1/sessions/{session_id}/prompt");
+
+    // Prompt A while turn_1 is active -> queued.
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &prompt_path,
+        json!({"prompt": "prompt A", "commandId": "cmd-a", "clientMessageId": "cm-a"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 202, "prompt A: {body}");
+    assert_eq!(body["commandId"], "cmd-a");
+    assert_eq!(body["state"], "queued");
+    let queued_a = recv_event(&mut client_ws, "prompt.queued").await;
+    assert_eq!(queued_a["payload"]["clientMessageId"], "cm-a");
+    assert_eq!(queued_a["payload"]["localId"], "cm-a");
+    assert_eq!(queued_a["payload"]["text"], "prompt A");
+    assert_eq!(queued_a["channel"], "state");
+    assert_eq!(queued_a["source"]["kind"], "hub");
+    assert_eq!(queued_a["origin"], "live");
+    assert!(queued_a["turnId"].is_null());
+    assert!(queued_a["eventId"].as_str().unwrap().starts_with("evt_"));
+    assert!(queued_a["seq"].as_i64().unwrap_or(0) > 0);
+
+    // Prompt B -> queued behind A.
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &prompt_path,
+        json!({"prompt": "prompt B", "commandId": "cmd-b", "clientMessageId": "cm-b"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 202, "prompt B: {body}");
+    assert_eq!(body["commandId"], "cmd-b");
+    assert_eq!(body["state"], "queued");
+    let queued_b = recv_event(&mut client_ws, "prompt.queued").await;
+    assert_eq!(queued_b["payload"]["clientMessageId"], "cm-b");
+    assert!(
+        queued_b["seq"].as_i64().unwrap() > queued_a["seq"].as_i64().unwrap(),
+        "prompt.queued seqs must increase"
+    );
+
+    // Re-POSTing the same clientMessageId while queued is idempotent: same
+    // commandId, no duplicate queue entry, no new prompt.queued event.
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &prompt_path,
+        json!({"prompt": "prompt A", "commandId": "cmd-other", "clientMessageId": "cm-a"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 202, "prompt A retry: {body}");
+    assert_eq!(body["commandId"], "cmd-a");
+    assert_eq!(body["state"], "queued");
+
+    // The runner received no prompt command while turn_1 is active.
+    assert!(
+        recv_json(&mut runner, Duration::from_millis(300))
+            .await
+            .is_none(),
+        "runner must not receive a prompt while a turn is active"
+    );
+
+    // GET queue -> two items in FIFO order.
+    let q = get_queue(&client, &hub, &session_id, Some(CLIENT_TOKEN)).await;
+    let items = q["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "queue: {q}");
+    assert_eq!(items[0]["clientMessageId"], "cm-a");
+    assert_eq!(items[0]["commandId"], "cmd-a");
+    assert_eq!(items[0]["prompt"], "prompt A");
+    assert!(items[0]["enqueuedAt"].as_i64().unwrap_or(0) > 0);
+    assert_eq!(items[1]["clientMessageId"], "cm-b");
+    assert_eq!(items[1]["commandId"], "cmd-b");
+    assert_eq!(items[1]["prompt"], "prompt B");
+
+    // Both user messages are projected as `queued`.
+    let msgs = get_messages(&client, &hub, &session_id).await;
+    for id in ["cm-a", "cm-b"] {
+        let m = msgs
+            .iter()
+            .find(|m| m["id"] == id)
+            .unwrap_or_else(|| panic!("message {id} projected: {msgs:?}"));
+        assert_eq!(m["role"], "user");
+        assert_eq!(m["deliveryState"], "queued");
+    }
+
+    // turn_1 ends -> hub dispatches A (FIFO head).
+    runner_send_event(
+        &mut runner,
+        "e-end-1",
+        vec![turn_ended("evt-end-1", &session_id, "turn_1", "completed")],
+    )
+    .await;
+    let cmd_a = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("prompt A dispatched");
+    assert_eq!(cmd_a["params"]["commandId"], "cmd-a");
+    assert_eq!(cmd_a["params"]["sessionId"], session_id);
+    assert_eq!(cmd_a["params"]["prompt"], "prompt A");
+    assert_eq!(cmd_a["params"]["clientMessageId"], "cm-a");
+
+    let consumed_a = recv_event(&mut client_ws, "prompt.consumed").await;
+    assert_eq!(consumed_a["payload"]["clientMessageId"], "cm-a");
+    assert_eq!(consumed_a["payload"]["localId"], "cm-a");
+
+    // Queue now holds only B; A's projection is `dispatched`.
+    let q = get_queue(&client, &hub, &session_id, Some(CLIENT_TOKEN)).await;
+    let items = q["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["clientMessageId"], "cm-b");
+    let msgs = get_messages(&client, &hub, &session_id).await;
+    let msg_a = msgs.iter().find(|m| m["id"] == "cm-a").unwrap();
+    assert_eq!(msg_a["deliveryState"], "dispatched");
+
+    // Simulate the runner starting + ending turn_2 for A -> B dispatches.
+    runner_send_event(
+        &mut runner,
+        "e-start-2",
+        vec![turn_started("evt-start-2", &session_id, "turn_2")],
+    )
+    .await;
+    let _ = recv_event(&mut client_ws, "turn.started").await;
+    runner_send_event(
+        &mut runner,
+        "e-end-2",
+        vec![turn_ended("evt-end-2", &session_id, "turn_2", "completed")],
+    )
+    .await;
+    let cmd_b = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("prompt B dispatched");
+    assert_eq!(cmd_b["params"]["commandId"], "cmd-b");
+    assert_eq!(cmd_b["params"]["prompt"], "prompt B");
+    assert_eq!(cmd_b["params"]["clientMessageId"], "cm-b");
+    let consumed_b = recv_event(&mut client_ws, "prompt.consumed").await;
+    assert_eq!(consumed_b["payload"]["clientMessageId"], "cm-b");
+
+    // Queue is empty now.
+    let q = get_queue(&client, &hub, &session_id, Some(CLIENT_TOKEN)).await;
+    assert!(q["items"].as_array().unwrap().is_empty(), "queue: {q}");
+
+    // Ending the next turn with an empty queue dispatches nothing.
+    runner_send_event(
+        &mut runner,
+        "e-start-3",
+        vec![turn_started("evt-start-3", &session_id, "turn_3")],
+    )
+    .await;
+    let _ = recv_event(&mut client_ws, "turn.started").await;
+    runner_send_event(
+        &mut runner,
+        "e-end-3",
+        vec![turn_ended("evt-end-3", &session_id, "turn_3", "completed")],
+    )
+    .await;
+    assert!(
+        recv_json(&mut runner, Duration::from_millis(300))
+            .await
+            .is_none(),
+        "empty queue must not dispatch a prompt"
+    );
+
+    hub.abort();
+    db.cleanup().await;
+}
+
+// ---------------------------------------------------------------------------
+// 2. Cancel queued prompt
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn cancel_queued_prompt_and_errors() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skipping cancel_queued_prompt_and_errors: BERRY_TEST_MYSQL_URL is not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let session = create_session(&client, &hub, json!({"machineId": "m1"})).await;
+    let session_id = session["id"].as_str().unwrap().to_string();
+
+    let mut runner = connect_runner(&hub, "m1").await;
+    let mut client_ws = connect_subscribed_client(&hub, &session_id).await;
+
+    runner_send_event(
+        &mut runner,
+        "e-start-1",
+        vec![turn_started("evt-start-1", &session_id, "turn_1")],
+    )
+    .await;
+    let _ = recv_event(&mut client_ws, "turn.started").await;
+
+    // Queue C, then cancel it.
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{session_id}/prompt"),
+        json!({"prompt": "prompt C", "commandId": "cmd-c", "clientMessageId": "cm-c"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 202, "prompt C: {body}");
+    assert_eq!(body["state"], "queued");
+    let _ = recv_event(&mut client_ws, "prompt.queued").await;
+
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{session_id}/queue/cm-c/cancel"),
+        json!({}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "cancel cm-c: {body}");
+    assert_eq!(body["clientMessageId"], "cm-c");
+    assert_eq!(body["state"], "cancelled");
+
+    let cancelled = recv_event(&mut client_ws, "prompt.cancelled").await;
+    assert_eq!(cancelled["payload"]["clientMessageId"], "cm-c");
+    assert_eq!(cancelled["payload"]["localId"], "cm-c");
+    assert_eq!(cancelled["payload"]["reason"], "user");
+    assert_eq!(cancelled["channel"], "state");
+    assert_eq!(cancelled["source"]["kind"], "hub");
+
+    // Queue is empty and C's projection is `cancelled`.
+    let q = get_queue(&client, &hub, &session_id, Some(CLIENT_TOKEN)).await;
+    assert!(q["items"].as_array().unwrap().is_empty(), "queue: {q}");
+    let msgs = get_messages(&client, &hub, &session_id).await;
+    let msg_c = msgs.iter().find(|m| m["id"] == "cm-c").unwrap();
+    assert_eq!(msg_c["deliveryState"], "cancelled");
+
+    // Turn ends -> cancelled C is never dispatched.
+    runner_send_event(
+        &mut runner,
+        "e-end-1",
+        vec![turn_ended("evt-end-1", &session_id, "turn_1", "completed")],
+    )
+    .await;
+    assert!(
+        recv_json(&mut runner, Duration::from_millis(300))
+            .await
+            .is_none(),
+        "cancelled prompt must not be dispatched"
+    );
+
+    // Cancelling it again -> 409 not_queued (message exists, cancelled).
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{session_id}/queue/cm-c/cancel"),
+        json!({}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 409, "cancel cancelled: {body}");
+    assert_eq!(body["error"]["code"], "not_queued");
+
+    // Unknown id -> 404 queued_prompt_not_found.
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{session_id}/queue/cm-nope/cancel"),
+        json!({}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 404, "cancel nonexistent: {body}");
+    assert_eq!(body["error"]["code"], "queued_prompt_not_found");
+
+    // No active turn left: prompt D takes the immediate dispatch path.
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{session_id}/prompt"),
+        json!({"prompt": "prompt D", "commandId": "cmd-d", "clientMessageId": "cm-d"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 202, "prompt D: {body}");
+    assert_eq!(body["commandId"], "cmd-d");
+    assert_eq!(body["state"], "dispatched");
+    let cmd_d = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("prompt D dispatched immediately");
+    assert_eq!(cmd_d["params"]["commandId"], "cmd-d");
+    let msgs = get_messages(&client, &hub, &session_id).await;
+    let msg_d = msgs.iter().find(|m| m["id"] == "cm-d").unwrap();
+    assert_eq!(msg_d["deliveryState"], "dispatched");
+
+    // Cancel on an already-dispatched immediate prompt -> 409 not_queued.
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{session_id}/queue/cm-d/cancel"),
+        json!({}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 409, "cancel dispatched: {body}");
+    assert_eq!(body["error"]["code"], "not_queued");
+
+    // While D is active, queue E; ending D's turn dispatches E, after which
+    // cancelling E (consumed, no longer queued) -> 409 not_queued.
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{session_id}/prompt"),
+        json!({"prompt": "prompt E", "commandId": "cmd-e", "clientMessageId": "cm-e"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 202, "prompt E: {body}");
+    assert_eq!(body["state"], "queued");
+    let _ = recv_event(&mut client_ws, "prompt.queued").await;
+
+    runner_send_event(
+        &mut runner,
+        "e-end-d",
+        vec![turn_ended("evt-end-d", &session_id, "turn_d", "completed")],
+    )
+    .await;
+    let cmd_e = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("prompt E dispatched after D ended");
+    assert_eq!(cmd_e["params"]["commandId"], "cmd-e");
+    let _ = recv_event(&mut client_ws, "prompt.consumed").await;
+
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{session_id}/queue/cm-e/cancel"),
+        json!({}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 409, "cancel consumed: {body}");
+    assert_eq!(body["error"]["code"], "not_queued");
+
+    hub.abort();
+    db.cleanup().await;
+}
+
+// ---------------------------------------------------------------------------
+// 3. Steer queued prompt
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn steer_queued_prompt_cancels_current_turn_and_dispatches() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!(
+            "skipping steer_queued_prompt_cancels_current_turn_and_dispatches: BERRY_TEST_MYSQL_URL is not set"
+        );
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let session = create_session(&client, &hub, json!({"machineId": "m1"})).await;
+    let session_id = session["id"].as_str().unwrap().to_string();
+
+    let mut runner = connect_runner(&hub, "m1").await;
+    let mut client_ws = connect_subscribed_client(&hub, &session_id).await;
+
+    runner_send_event(
+        &mut runner,
+        "e-start-1",
+        vec![turn_started("evt-start-1", &session_id, "turn_1")],
+    )
+    .await;
+    let _ = recv_event(&mut client_ws, "turn.started").await;
+
+    // Queue D then E while turn_1 is active.
+    let prompt_path = format!("/api/v1/sessions/{session_id}/prompt");
+    for (cm, cmd, text) in [("cm-d", "cmd-d", "prompt D"), ("cm-e", "cmd-e", "prompt E")] {
+        let (status, body) = post_json(
+            &client,
+            &hub,
+            &prompt_path,
+            json!({"prompt": text, "commandId": cmd, "clientMessageId": cm}),
+            Some(CLIENT_TOKEN),
+        )
+        .await;
+        assert_eq!(status, 202, "queue {cm}: {body}");
+        assert_eq!(body["state"], "queued");
+        let _ = recv_event(&mut client_ws, "prompt.queued").await;
+    }
+
+    // Steer E -> 200 {clientMessageId, state:"steered"}.
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{session_id}/queue/cm-e/steer"),
+        json!({}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "steer cm-e: {body}");
+    assert_eq!(body["clientMessageId"], "cm-e");
+    assert_eq!(body["state"], "steered");
+
+    // Runner receives hub.command.cancel(reason steer) then hub.command.prompt(E).
+    let cancel = recv_until_method(&mut runner, "hub.command.cancel", WAIT)
+        .await
+        .expect("steer cancel command");
+    assert_eq!(cancel["params"]["sessionId"], session_id);
+    assert_eq!(cancel["params"]["reason"], "steer");
+    assert!(
+        cancel["params"]["commandId"]
+            .as_str()
+            .unwrap()
+            .starts_with("cmd_"),
+        "generated cancel commandId: {cancel}"
+    );
+    let steer_cmd = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("steered prompt command");
+    assert_eq!(steer_cmd["params"]["commandId"], "cmd-e");
+    assert_eq!(steer_cmd["params"]["sessionId"], session_id);
+    assert_eq!(steer_cmd["params"]["prompt"], "prompt E");
+    assert_eq!(steer_cmd["params"]["clientMessageId"], "cm-e");
+
+    // Client receives prompt.steered for E (and no prompt.consumed for E).
+    let steered = recv_event(&mut client_ws, "prompt.steered").await;
+    assert_eq!(steered["payload"]["clientMessageId"], "cm-e");
+    assert_eq!(steered["payload"]["localId"], "cm-e");
+    assert_eq!(steered["channel"], "state");
+    assert_eq!(steered["source"]["kind"], "hub");
+
+    // Queue now holds only D; E's projection is `dispatched`.
+    let q = get_queue(&client, &hub, &session_id, Some(CLIENT_TOKEN)).await;
+    let items = q["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "queue after steer: {q}");
+    assert_eq!(items[0]["clientMessageId"], "cm-d");
+    let msgs = get_messages(&client, &hub, &session_id).await;
+    assert_eq!(
+        msgs.iter().find(|m| m["id"] == "cm-e").unwrap()["deliveryState"],
+        "dispatched"
+    );
+    assert_eq!(
+        msgs.iter().find(|m| m["id"] == "cm-d").unwrap()["deliveryState"],
+        "queued"
+    );
+
+    // The superseded turn_1 ending late must NOT clear the steered turn or
+    // dispatch D.
+    runner_send_event(
+        &mut runner,
+        "e-end-1",
+        vec![turn_ended("evt-end-1", &session_id, "turn_1", "cancelled")],
+    )
+    .await;
+    assert!(
+        recv_json(&mut runner, Duration::from_millis(300))
+            .await
+            .is_none(),
+        "stale turn.ended must not dispatch the next queued prompt"
+    );
+
+    // New turn_2 starts for E, then ends -> D dispatches.
+    runner_send_event(
+        &mut runner,
+        "e-start-2",
+        vec![turn_started("evt-start-2", &session_id, "turn_2")],
+    )
+    .await;
+    let _ = recv_event(&mut client_ws, "turn.started").await;
+    runner_send_event(
+        &mut runner,
+        "e-end-2",
+        vec![turn_ended("evt-end-2", &session_id, "turn_2", "completed")],
+    )
+    .await;
+    let cmd_d = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("prompt D dispatched after steered turn ended");
+    assert_eq!(cmd_d["params"]["commandId"], "cmd-d");
+    assert_eq!(cmd_d["params"]["prompt"], "prompt D");
+    assert_eq!(cmd_d["params"]["clientMessageId"], "cm-d");
+    let consumed_d = recv_event(&mut client_ws, "prompt.consumed").await;
+    assert_eq!(consumed_d["payload"]["clientMessageId"], "cm-d");
+    let q = get_queue(&client, &hub, &session_id, Some(CLIENT_TOKEN)).await;
+    assert!(q["items"].as_array().unwrap().is_empty(), "queue: {q}");
+
+    // Steer errors: unknown id -> 404; already-dispatched E -> 409 not_queued.
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{session_id}/queue/cm-nope/steer"),
+        json!({}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 404, "steer nonexistent: {body}");
+    assert_eq!(body["error"]["code"], "queued_prompt_not_found");
+
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{session_id}/queue/cm-e/steer"),
+        json!({}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 409, "steer dispatched: {body}");
+    assert_eq!(body["error"]["code"], "not_queued");
+
+    hub.abort();
+    db.cleanup().await;
+}
+
+// ---------------------------------------------------------------------------
+// 3b. Runner disconnect clears active; reconnect dispatches the queue head
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn runner_reconnect_dispatches_queued_prompt() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!(
+            "skipping runner_reconnect_dispatches_queued_prompt: BERRY_TEST_MYSQL_URL is not set"
+        );
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let session = create_session(&client, &hub, json!({"machineId": "m1"})).await;
+    let session_id = session["id"].as_str().unwrap().to_string();
+
+    let mut runner = connect_runner(&hub, "m1").await;
+    let mut client_ws = connect_subscribed_client(&hub, &session_id).await;
+
+    runner_send_event(
+        &mut runner,
+        "e-start-1",
+        vec![turn_started("evt-start-1", &session_id, "turn_1")],
+    )
+    .await;
+    let _ = recv_event(&mut client_ws, "turn.started").await;
+
+    // Queue a prompt while turn_1 is active.
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{session_id}/prompt"),
+        json!({"prompt": "after reconnect", "commandId": "cmd-r", "clientMessageId": "cm-r"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 202, "queue prompt: {body}");
+    assert_eq!(body["state"], "queued");
+    let _ = recv_event(&mut client_ws, "prompt.queued").await;
+
+    // Disconnect the runner: active turn tracking is cleared, queue stays.
+    let _ = runner.send(WsMessage::Close(None)).await;
+    drop(runner);
+    let mut offline = false;
+    for _ in 0..100 {
+        if db
+            .store
+            .get_machine("m1")
+            .await
+            .unwrap()
+            .map(|m| m.online_state == "offline")
+            .unwrap_or(false)
+        {
+            offline = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        offline,
+        "machine never marked offline after runner disconnect"
+    );
+    let q = get_queue(&client, &hub, &session_id, Some(CLIENT_TOKEN)).await;
+    assert_eq!(q["items"].as_array().unwrap().len(), 1, "queue: {q}");
+
+    // A fresh runner.hello for the machine clears stale active state and
+    // dispatches the queue head.
+    let mut runner2 = connect_runner(&hub, "m1").await;
+    let cmd = recv_until_method(&mut runner2, "hub.command.prompt", WAIT)
+        .await
+        .expect("queued prompt dispatched after runner.hello");
+    assert_eq!(cmd["params"]["commandId"], "cmd-r");
+    assert_eq!(cmd["params"]["sessionId"], session_id);
+    assert_eq!(cmd["params"]["prompt"], "after reconnect");
+    assert_eq!(cmd["params"]["clientMessageId"], "cm-r");
+
+    let consumed = recv_event(&mut client_ws, "prompt.consumed").await;
+    assert_eq!(consumed["payload"]["clientMessageId"], "cm-r");
+    let q = get_queue(&client, &hub, &session_id, Some(CLIENT_TOKEN)).await;
+    assert!(q["items"].as_array().unwrap().is_empty(), "queue: {q}");
+
+    hub.abort();
+    db.cleanup().await;
+}
+
+// ---------------------------------------------------------------------------
+// 4. Auth + namespace isolation for queue endpoints
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn queue_auth_and_namespace_isolation() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skipping queue_auth_and_namespace_isolation: BERRY_TEST_MYSQL_URL is not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+
+    // Two users in two namespaces. Anonymous bootstrap is pinned to
+    // "default", so the first user is registered with the admin token.
+    let (status, body) = register_user(
+        &client,
+        &hub,
+        "alice",
+        "password123",
+        "ns-a",
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 201, "register alice: {body}");
+    let (status, body) = register_user(
+        &client,
+        &hub,
+        "bob",
+        "password123",
+        "ns-b",
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 201, "register bob: {body}");
+    let token_a = login_token(&client, &hub, "alice", "password123").await;
+    let token_b = login_token(&client, &hub, "bob", "password123").await;
+
+    let mut runner_a = connect_runner_in_namespace(&hub, "m-a", "ns-a").await;
+
+    // Alice creates a session in her own namespace.
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        "/api/v1/sessions",
+        json!({"sessionId": "sess-q-a", "machineId": "m-a"}),
+        Some(&token_a),
+    )
+    .await;
+    assert_eq!(status, 200, "create alice session: {body}");
+    assert_eq!(body["session"]["namespace"], "ns-a");
+    let sid = "sess-q-a".to_string();
+
+    // No credentials -> 401 on all three queue endpoints.
+    for (method, path) in [
+        ("GET", format!("/api/v1/sessions/{sid}/queue")),
+        ("POST", format!("/api/v1/sessions/{sid}/queue/cm-x/cancel")),
+        ("POST", format!("/api/v1/sessions/{sid}/queue/cm-x/steer")),
+    ] {
+        let (status, body) = if method == "GET" {
+            get_json(&client, &hub, &path, None).await
+        } else {
+            post_json(&client, &hub, &path, json!({}), None).await
+        };
+        assert_eq!(status, 401, "{method} {path}: {body}");
+        assert_eq!(body["error"]["code"], "unauthorized");
+    }
+
+    // Bob (other namespace) sees the session as nonexistent -> 404.
+    let (status, body) = get_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{sid}/queue"),
+        Some(&token_b),
+    )
+    .await;
+    assert_eq!(status, 404, "bob GET queue: {body}");
+    assert_eq!(body["error"]["code"], "session_not_found");
+    for action in ["cancel", "steer"] {
+        let (status, body) = post_json(
+            &client,
+            &hub,
+            &format!("/api/v1/sessions/{sid}/queue/cm-x/{action}"),
+            json!({}),
+            Some(&token_b),
+        )
+        .await;
+        assert_eq!(status, 404, "bob {action}: {body}");
+        assert_eq!(body["error"]["code"], "session_not_found");
+    }
+
+    // Alice's own queue is empty and she can drive the full queue flow.
+    let q = get_queue(&client, &hub, &sid, Some(&token_a)).await;
+    assert!(q["items"].as_array().unwrap().is_empty(), "queue: {q}");
+
+    runner_send_event(
+        &mut runner_a,
+        "e-start-1",
+        vec![turn_started("evt-start-1", &sid, "turn_1")],
+    )
+    .await;
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{sid}/prompt"),
+        json!({"prompt": "alice queued", "commandId": "cmd-a1", "clientMessageId": "cm-a1"}),
+        Some(&token_a),
+    )
+    .await;
+    assert_eq!(status, 202, "alice queue prompt: {body}");
+    assert_eq!(body["state"], "queued");
+
+    let q = get_queue(&client, &hub, &sid, Some(&token_a)).await;
+    let items = q["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["clientMessageId"], "cm-a1");
+
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{sid}/queue/cm-a1/cancel"),
+        json!({}),
+        Some(&token_a),
+    )
+    .await;
+    assert_eq!(status, 200, "alice cancel: {body}");
+    assert_eq!(body["state"], "cancelled");
+
+    let q = get_queue(&client, &hub, &sid, Some(&token_a)).await;
+    assert!(q["items"].as_array().unwrap().is_empty(), "queue: {q}");
+
+    // Bob's failed attempts changed nothing on Alice's session.
+    let (status, body) = get_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{sid}/messages"),
+        Some(&token_b),
+    )
+    .await;
+    assert_eq!(status, 404, "bob messages: {body}");
+
+    hub.abort();
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn queue_rejects_prompt_when_session_queue_is_full() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!(
+            "skipping queue_rejects_prompt_when_session_queue_is_full: BERRY_TEST_MYSQL_URL is not set"
+        );
+        return;
+    };
+    let mut config = test_config(None);
+    config.queue_max_per_session = 2;
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub with queue limit");
+    let client = Client::new();
+    let session = create_session(&client, &hub, json!({"machineId": "m-qmax"})).await;
+    let session_id = session["id"].as_str().unwrap().to_string();
+    let mut runner = connect_runner(&hub, "m-qmax").await;
+    let mut client_ws = connect_subscribed_client(&hub, &session_id).await;
+
+    runner_send_event(
+        &mut runner,
+        "e-start",
+        vec![turn_started("evt-start", &session_id, "turn_1")],
+    )
+    .await;
+    recv_event(&mut client_ws, "turn.started").await;
+
+    let prompt_path = format!("/api/v1/sessions/{session_id}/prompt");
+
+    for (i, cmid) in ["cm-q1", "cm-q2"].iter().enumerate() {
+        let (status, body) = post_json(
+            &client,
+            &hub,
+            &prompt_path,
+            json!({"prompt": format!("queued {i}"), "commandId": format!("cmd-q{i}"), "clientMessageId": cmid}),
+            Some(CLIENT_TOKEN),
+        )
+        .await;
+        assert_eq!(status, 202, "queue {i}: {body}");
+        assert_eq!(body["state"], "queued");
+        recv_event(&mut client_ws, "prompt.queued").await;
+    }
+
+    // The 3rd prompt hits the per-session cap -> 409 queue_full; nothing is
+    // inserted (no queue row, no message row, no prompt.queued event).
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &prompt_path,
+        json!({"prompt": "overflow", "commandId": "cmd-q3", "clientMessageId": "cm-q3"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 409, "queue full: {body}");
+    assert_eq!(body["error"]["code"], "queue_full");
+    assert!(
+        recv_json(&mut client_ws, Duration::from_millis(200))
+            .await
+            .is_none(),
+        "rejected prompt must not emit prompt.queued"
+    );
+
+    let q = get_queue(&client, &hub, &session_id, Some(CLIENT_TOKEN)).await;
+    assert_eq!(q["items"].as_array().unwrap().len(), 2);
+    let messages = get_messages(&client, &hub, &session_id).await;
+    assert!(
+        !messages.iter().any(|m| m["id"] == "cm-q3"),
+        "rejected prompt must not project a message: {messages:?}"
+    );
+    let queued_events: i64 = sqlx::query_scalar(
+        "SELECT CAST(COUNT(*) AS SIGNED) FROM session_events \
+         WHERE session_id = ? AND event_type = 'prompt.queued'",
+    )
+    .bind(&session_id)
+    .fetch_one(db.store.pool())
+    .await
+    .unwrap();
+    assert_eq!(queued_events, 2, "rejected prompt must not append an event");
+
+    // Re-posting an already-queued clientMessageId is still idempotent even
+    // when the queue is full (no new row/event, returns the original commandId).
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &prompt_path,
+        json!({"prompt": "queued 0", "commandId": "cmd-other", "clientMessageId": "cm-q1"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 202, "idempotent re-post: {body}");
+    assert_eq!(body["commandId"], "cmd-q0");
+    assert_eq!(body["state"], "queued");
+
+    hub.abort();
+    db.cleanup().await;
+}

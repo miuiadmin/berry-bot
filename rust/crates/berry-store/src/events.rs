@@ -1,0 +1,356 @@
+//! Event log: append with idempotency + authoritative (epoch, seq), cursor pages.
+
+use berry_protocol::{
+    BERRY_EVENT_SCHEMA_VERSION, BerryEvent, BerryEventPayload, Channel, EventBatchKind,
+    EventCursor, EventSource, Origin,
+};
+use sqlx::mysql::{MySql, MySqlRow};
+use sqlx::{Row, Transaction};
+
+use crate::models::{AppendOutcome, EventPage};
+use crate::store::now_ms;
+use crate::{Result, Store, StoreError};
+
+const EVENT_COLUMNS: &str = "event_id, session_id, turn_id, epoch, seq, `timestamp`, source_seq, ingested_at, source_json, channel, origin, parent_event_id, correlation_id, payload";
+
+fn parse_channel(raw: &str) -> Channel {
+    match raw {
+        "state" => Channel::State,
+        "control" => Channel::Control,
+        "diagnostic" => Channel::Diagnostic,
+        _ => Channel::Transcript,
+    }
+}
+
+fn parse_origin(raw: &str) -> Option<Origin> {
+    match raw {
+        "live" => Some(Origin::Live),
+        "replay" => Some(Origin::Replay),
+        _ => None,
+    }
+}
+
+pub(crate) fn row_to_event(row: &MySqlRow) -> Result<BerryEvent> {
+    let event_id: String = row.try_get("event_id")?;
+    let session_id: String = row.try_get("session_id")?;
+    let turn_id: Option<String> = row.try_get("turn_id")?;
+    let epoch: i64 = row.try_get("epoch")?;
+    let seq: i64 = row.try_get("seq")?;
+    let timestamp: i64 = row.try_get("timestamp")?;
+    let source_seq: Option<i64> = row.try_get("source_seq")?;
+    let ingested_at: i64 = row.try_get("ingested_at")?;
+    let source_json: Option<String> = row.try_get("source_json")?;
+    let channel_raw: String = row.try_get("channel")?;
+    let origin_raw: String = row.try_get("origin")?;
+    let parent_event_id: Option<String> = row.try_get("parent_event_id")?;
+    let correlation_id: Option<String> = row.try_get("correlation_id")?;
+    let payload_json: String = row.try_get("payload")?;
+
+    let source: EventSource = match source_json {
+        Some(raw) if !raw.is_empty() => serde_json::from_str(&raw)?,
+        _ => EventSource::default(),
+    };
+    let payload: BerryEventPayload = serde_json::from_str(&payload_json)?;
+
+    Ok(BerryEvent {
+        schema_version: BERRY_EVENT_SCHEMA_VERSION,
+        event_id,
+        session_id,
+        turn_id,
+        epoch: Some(epoch),
+        seq: Some(seq),
+        timestamp,
+        source_seq,
+        ingested_at: Some(ingested_at),
+        source,
+        parent_event_id,
+        correlation_id,
+        channel: parse_channel(&channel_raw),
+        origin: parse_origin(&origin_raw),
+        payload,
+    })
+}
+
+async fn append_event_in_tx(
+    tx: &mut Transaction<'_, MySql>,
+    session_id: &str,
+    mut event: BerryEvent,
+) -> Result<AppendOutcome> {
+    // Lock the session row: serializes appends for one session and fixes the
+    // epoch this event belongs to.
+    let session = sqlx::query(
+        "SELECT epoch, permission_mode, interaction_mode, title_locked FROM sessions WHERE id = ? FOR UPDATE",
+    )
+    .bind(session_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some(session) = session else {
+        return Err(StoreError::SessionNotFound(session_id.to_string()));
+    };
+    let epoch: i64 = session.try_get("epoch")?;
+    let session_permission_mode: Option<String> = session.try_get("permission_mode")?;
+    let session_interaction_mode: Option<String> = session.try_get("interaction_mode")?;
+    let title_locked: i8 = session.try_get("title_locked")?;
+
+    // Idempotency: an already stored (session_id, event_id) returns its position.
+    let existing = sqlx::query(
+        "SELECT epoch, seq, ingested_at FROM session_events WHERE session_id = ? AND event_id = ?",
+    )
+    .bind(session_id)
+    .bind(&event.event_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if let Some(row) = existing {
+        let stored_epoch: i64 = row.try_get("epoch")?;
+        let stored_seq: i64 = row.try_get("seq")?;
+        let stored_ingested: i64 = row.try_get("ingested_at")?;
+        event.session_id = session_id.to_string();
+        event.epoch = Some(stored_epoch);
+        event.seq = Some(stored_seq);
+        event.ingested_at = Some(stored_ingested);
+        return Ok(AppendOutcome {
+            event,
+            deduplicated: true,
+        });
+    }
+
+    // Allocate the next seq for (session, epoch) under the head-row lock.
+    sqlx::query(
+        "INSERT INTO session_event_heads (session_id, epoch, last_seq) VALUES (?, ?, 0) \
+         ON DUPLICATE KEY UPDATE last_seq = last_seq",
+    )
+    .bind(session_id)
+    .bind(epoch)
+    .execute(&mut **tx)
+    .await?;
+    let head = sqlx::query(
+        "SELECT last_seq FROM session_event_heads WHERE session_id = ? AND epoch = ? FOR UPDATE",
+    )
+    .bind(session_id)
+    .bind(epoch)
+    .fetch_one(&mut **tx)
+    .await?;
+    let last_seq: i64 = head.try_get("last_seq")?;
+    let seq = last_seq + 1;
+    sqlx::query("UPDATE session_event_heads SET last_seq = ? WHERE session_id = ? AND epoch = ?")
+        .bind(seq)
+        .bind(session_id)
+        .bind(epoch)
+        .execute(&mut **tx)
+        .await?;
+
+    let now = now_ms();
+    if event.timestamp == 0 {
+        event.timestamp = now;
+    }
+    event.schema_version = BERRY_EVENT_SCHEMA_VERSION;
+    event.session_id = session_id.to_string();
+    event.epoch = Some(epoch);
+    event.seq = Some(seq);
+    event.ingested_at = Some(now);
+
+    let event_type = event.payload.type_name().to_string();
+    let channel = event.channel.as_str().to_string();
+    let origin = event
+        .origin
+        .map(|o| o.as_str().to_string())
+        .unwrap_or_else(|| Origin::Live.as_str().to_string());
+    let source_json = serde_json::to_string(&event.source)?;
+    let payload_json = serde_json::to_string(&event.payload)?;
+
+    sqlx::query(
+        "INSERT INTO session_events \
+         (session_id, epoch, seq, event_id, event_type, turn_id, channel, origin, source_seq, `timestamp`, ingested_at, source_json, parent_event_id, correlation_id, payload) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(session_id)
+    .bind(epoch)
+    .bind(seq)
+    .bind(&event.event_id)
+    .bind(&event_type)
+    .bind(&event.turn_id)
+    .bind(&channel)
+    .bind(&origin)
+    .bind(event.source_seq)
+    .bind(event.timestamp)
+    .bind(now)
+    .bind(&source_json)
+    .bind(&event.parent_event_id)
+    .bind(&event.correlation_id)
+    .bind(&payload_json)
+    .execute(&mut **tx)
+    .await?;
+
+    sqlx::query("UPDATE sessions SET last_seq = ?, last_event_at = ?, updated_at = ? WHERE id = ?")
+        .bind(seq)
+        .bind(now)
+        .bind(now)
+        .bind(session_id)
+        .execute(&mut **tx)
+        .await?;
+
+    // Keep the session row's mode columns in sync with mode events.
+    if let BerryEventPayload::SessionModeChanged {
+        permission_mode,
+        interaction_mode,
+        ..
+    } = &event.payload
+    {
+        let pm = permission_mode.as_deref().filter(|s| !s.trim().is_empty());
+        let im = interaction_mode.as_deref().filter(|s| !s.trim().is_empty());
+        if pm.is_some() || im.is_some() {
+            sqlx::query(
+                "UPDATE sessions SET permission_mode = COALESCE(?, permission_mode), \
+                 interaction_mode = COALESCE(?, interaction_mode), updated_at = ? WHERE id = ?",
+            )
+            .bind(pm)
+            .bind(im)
+            .bind(now)
+            .bind(session_id)
+            .execute(&mut **tx)
+            .await?;
+        }
+    }
+
+    // Keep the session row's title in sync with title events unless a manual
+    // rename locked it (B-07). Hub-authored title events already wrote the
+    // title; runner/imported ones are mirrored here.
+    if let BerryEventPayload::SessionTitleChanged { title } = &event.payload {
+        let trimmed = title.trim();
+        if title_locked == 0 && !trimmed.is_empty() {
+            sqlx::query("UPDATE sessions SET title = ? WHERE id = ?")
+                .bind(trimmed)
+                .bind(session_id)
+                .execute(&mut **tx)
+                .await?;
+        }
+    }
+
+    // Persist the event into the session_state projection in the same
+    // transaction (B-11 / D-04..D-12).
+    crate::session_state::project_event_in_tx(
+        tx,
+        session_id,
+        &event,
+        session_permission_mode.as_deref(),
+        session_interaction_mode.as_deref(),
+        now,
+    )
+    .await?;
+
+    Ok(AppendOutcome {
+        event,
+        deduplicated: false,
+    })
+}
+
+impl Store {
+    /// Append one event in its own transaction. Idempotent on
+    /// `(session_id, event_id)`.
+    pub async fn append_event(&self, session_id: &str, event: BerryEvent) -> Result<AppendOutcome> {
+        let mut tx = self.pool.begin().await?;
+        let out = append_event_in_tx(&mut tx, session_id, event).await?;
+        tx.commit().await?;
+        Ok(out)
+    }
+
+    /// Append a batch in a single transaction (same idempotency rules).
+    pub async fn append_events(
+        &self,
+        session_id: &str,
+        events: Vec<BerryEvent>,
+    ) -> Result<Vec<AppendOutcome>> {
+        let mut tx = self.pool.begin().await?;
+        let mut out = Vec::with_capacity(events.len());
+        for event in events {
+            out.push(append_event_in_tx(&mut tx, session_id, event).await?);
+        }
+        tx.commit().await?;
+        Ok(out)
+    }
+
+    /// List events after an optional cursor. Cursor on a different epoch or
+    /// past the current max seq yields `snapshot_required`.
+    pub async fn list_events(
+        &self,
+        session_id: &str,
+        after: Option<EventCursor>,
+        limit: i64,
+    ) -> Result<EventPage> {
+        let limit = limit.clamp(1, 500);
+        let session = sqlx::query("SELECT epoch FROM sessions WHERE id = ?")
+            .bind(session_id)
+            .fetch_optional(&self.pool)
+            .await?;
+        let Some(session) = session else {
+            return Err(StoreError::SessionNotFound(session_id.to_string()));
+        };
+        let epoch: i64 = session.try_get("epoch")?;
+
+        let mut start_seq: i64 = 0;
+        if let Some(cursor) = after {
+            if cursor.epoch != epoch {
+                return Ok(EventPage::snapshot_required(after, "epoch_changed"));
+            }
+            let max_row = sqlx::query(
+                "SELECT CAST(COALESCE(MAX(seq), 0) AS SIGNED) AS max_seq FROM session_events WHERE session_id = ? AND epoch = ?",
+            )
+            .bind(session_id)
+            .bind(epoch)
+            .fetch_one(&self.pool)
+            .await?;
+            let max_seq: i64 = max_row.try_get("max_seq")?;
+            if cursor.seq < 0 || cursor.seq > max_seq {
+                return Ok(EventPage::snapshot_required(after, "cursor_out_of_range"));
+            }
+            start_seq = cursor.seq;
+        }
+
+        let sql = format!(
+            "SELECT {EVENT_COLUMNS} FROM session_events WHERE session_id = ? AND epoch = ? AND seq > ? ORDER BY seq ASC LIMIT ?"
+        );
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(session_id)
+            .bind(epoch)
+            .bind(start_seq)
+            .bind(limit + 1)
+            .fetch_all(&self.pool)
+            .await?;
+
+        let mut events = Vec::with_capacity(rows.len());
+        for row in &rows {
+            events.push(row_to_event(row)?);
+        }
+        let has_more = events.len() as i64 > limit;
+        if has_more {
+            events.truncate(limit as usize);
+        }
+        let next_cursor = events
+            .last()
+            .and_then(|e| match (e.epoch, e.seq) {
+                (Some(epoch), Some(seq)) => Some(EventCursor::new(epoch, seq)),
+                _ => None,
+            })
+            .or(after);
+
+        Ok(EventPage {
+            kind: EventBatchKind::Events,
+            events,
+            next_cursor,
+            has_more,
+            reason: None,
+        })
+    }
+
+    /// Raw count of events in a session (diagnostics/tests).
+    pub async fn count_events(&self, session_id: &str) -> Result<i64> {
+        let row = sqlx::query(
+            "SELECT CAST(COUNT(*) AS SIGNED) AS n FROM session_events WHERE session_id = ?",
+        )
+        .bind(session_id)
+        .fetch_one(&self.pool)
+        .await?;
+        let n: i64 = row.try_get("n")?;
+        Ok(n)
+    }
+}

@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Berry Web · M5 (core-wasm · 账号 · 搜索 · 提问 · 终端 · 队列 · fork/rewind · mode/goal/plan)</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header id="conn-bar">
+      <div class="conn-row conn-row-auth">
+        <div class="brand">Berry Web <span class="muted small">M2–M5 · berry-client-wasm</span></div>
+        <span id="identity-badge" class="badge badge-muted" title="当前身份">未登录</span>
+
+        <div id="auth-tabs" class="auth-tabs" role="tablist" aria-label="凭据模式">
+          <button id="tab-account" type="button" class="auth-tab active" role="tab" aria-selected="true" data-mode="account">账号登录</button>
+          <button id="tab-token" type="button" class="auth-tab" role="tab" aria-selected="false" data-mode="token">静态 Token（管理员）</button>
+        </div>
+
+        <div id="auth-account-panel" class="auth-panel">
+          <div id="account-login-form" class="auth-inline">
+            <label class="field">用户名
+              <input id="login-username" type="text" spellcheck="false" autocomplete="username" placeholder="u1" />
+            </label>
+            <label class="field">密码
+              <input id="login-password" type="password" autocomplete="current-password" placeholder="至少 8 位" />
+            </label>
+            <label class="field">Namespace
+              <input id="register-namespace" type="text" spellcheck="false" autocomplete="off" placeholder="default（注册可选）" />
+            </label>
+            <button id="login-btn" type="button" class="primary">登录</button>
+            <button id="register-btn" type="button" title="仅当系统中还没有任何用户时可直接注册；已有用户时需要管理员 token">注册首个用户</button>
+          </div>
+          <div id="account-logged-in" class="auth-inline" hidden>
+            <span id="account-who" class="small"></span>
+            <button id="logout-btn" type="button">登出</button>
+          </div>
+          <div id="auth-error" class="auth-error small" hidden></div>
+        </div>
+
+        <div id="auth-token-panel" class="auth-panel" hidden>
+          <label class="field">Client Token
+            <input id="client-token" type="password" spellcheck="false" autocomplete="off" placeholder="BERRY_CLIENT_TOKEN（见 README）" />
+          </label>
+        </div>
+      </div>
+
+      <div class="conn-row conn-row-conn">
+        <label class="field">WS URL
+          <input id="ws-url" type="text" spellcheck="false" autocomplete="off" placeholder="ws://127.0.0.1:8787/ws/v1/client" />
+        </label>
+        <label class="field">Machine ID
+          <input id="machine-id" type="text" spellcheck="false" autocomplete="off" placeholder="m1" />
+        </label>
+        <label class="field">Agent
+          <input id="agent" type="text" spellcheck="false" autocomplete="off" placeholder="mock" />
+        </label>
+        <button id="connect-btn" type="button" class="primary">连接 / 重连</button>
+        <span id="conn-status" class="badge badge-muted">未配置</span>
+        <span id="conn-detail" class="muted small"></span>
+        <button id="terminal-toggle-btn" type="button" aria-pressed="false" title="打开/关闭当前会话的终端（/ws/v1/terminal）">终端</button>
+      </div>
+    </header>
+
+    <div id="layout">
+      <aside id="sidebar">
+        <section class="side-block search-block" id="search-block">
+          <div class="side-head">
+            <h2>搜索</h2>
+            <button id="search-clear-btn" type="button" class="mini" hidden>清空</button>
+          </div>
+          <div class="search-row">
+            <input id="search-input" type="text" spellcheck="false" autocomplete="off" placeholder="搜索会话 / 消息（Enter）" />
+            <button id="search-btn" type="button">搜索</button>
+          </div>
+          <label id="search-scope-label" class="search-scope small muted" hidden>
+            <input id="search-current-session" type="checkbox" /> 仅当前会话
+          </label>
+          <div id="search-panel" class="search-panel" hidden>
+            <div id="search-status" class="small muted"></div>
+            <div id="search-results"></div>
+          </div>
+        </section>
+        <section class="side-block machines-block">
+          <div class="side-head">
+            <h2>机器</h2>
+            <button id="refresh-machines-btn" type="button" class="mini">刷新</button>
+          </div>
+          <ul id="machines-list" class="machines"></ul>
+        </section>
+        <section class="side-block sessions-block">
+          <div class="side-head">
+            <h2>会话</h2>
+            <button id="refresh-sessions-btn" type="button" class="mini">刷新</button>
+          </div>
+          <div class="new-session">
+            <div class="new-session-row">
+              <label class="field">机器
+                <select id="new-session-machine" title="新会话使用哪台机器（来自 GET /api/v1/machines，online 优先）"></select>
+              </label>
+            </div>
+            <div class="new-session-row">
+              <label class="field">Agent
+                <input id="new-session-agent" type="text" spellcheck="false" autocomplete="off" list="new-session-agent-options" placeholder="mock" value="mock" />
+                <datalist id="new-session-agent-options">
+                  <option value="mock"></option>
+                  <option value="acp"></option>
+                  <option value="claude"></option>
+                  <option value="codex"></option>
+                  <option value="pi"></option>
+                  <option value="dsh"></option>
+                  <option value="gemini"></option>
+                  <option value="cursor"></option>
+                  <option value="opencode"></option>
+                </datalist>
+              </label>
+              <label class="field">模型
+                <select id="new-session-model" title="GET /api/v1/models?agent=<agent>（该 agent 可用模型 + 通用模型；拉取失败静默退化为仅默认）">
+                  <option value="">默认（不指定）</option>
+                </select>
+              </label>
+            </div>
+            <div class="new-session-row">
+              <input id="tag" type="text" spellcheck="false" autocomplete="off" placeholder="tag（可选）" />
+              <button id="new-session-btn" type="button">新建会话</button>
+            </div>
+            <div class="new-session-row">
+              <label class="field small">归档筛选
+                <select id="sessions-archived-filter" title="GET /api/v1/sessions?archived=all|exclude|archived（置顶优先排序；未读徽标来自 unreadCount）">
+                  <option value="all">全部（含归档）</option>
+                  <option value="exclude">隐藏归档</option>
+                  <option value="archived">仅归档</option>
+                </select>
+              </label>
+            </div>
+          </div>
+          <ul id="sessions-list" class="sessions"></ul>
+        </section>
+      </aside>
+
+      <main id="main-pane">
+        <div id="session-header"></div>
+        <div id="session-title-bar" class="session-actions title-bar" hidden>
+          <label class="field small">会话标题
+            <input id="session-title-input" type="text" maxlength="200" spellcheck="false" autocomplete="off" placeholder="输入标题（留空保存 = 清除并解锁）" />
+          </label>
+          <button id="session-title-save-btn" type="button" class="mini" title="PATCH /api/v1/sessions/{id} {title}：非空设置并锁定（自动标题不再覆盖）；留空清除并解锁">保存标题</button>
+          <span id="session-title-note" class="muted small"></span>
+        </div>
+        <div id="mode-bar" class="session-actions mode-bar" hidden>
+          <span class="small muted">模式</span>
+          <label class="field small">权限模式
+            <select id="mode-permission" title="POST /api/v1/sessions/{id}/mode {permissionMode}（hub 按 agent/flavor + 机器能力校验；400 invalid_permission_mode / 409 machine_capability_mismatch）"></select>
+          </label>
+          <label class="field small">交互模式
+            <select id="mode-interaction" title="POST /api/v1/sessions/{id}/mode {interactionMode}（400 invalid_interaction_mode）"></select>
+          </label>
+          <button id="mode-apply-btn" type="button" class="mini" title="只提交与当前值不同的模式；成功后 sessionMeta + session.mode.changed 事件同步">应用模式</button>
+          <span id="mode-note" class="muted small"></span>
+          <span id="mode-error" class="bad-text small" hidden></span>
+        </div>
+        <div id="session-actions" class="session-actions" hidden>
+          <button id="fork-btn" type="button" class="mini" title="POST /api/v1/sessions/{id}/fork（克隆历史到新会话并自动打开）">Fork 新会话</button>
+          <span class="session-actions-sep muted small">|</span>
+          <label class="field small">Rewind toSeq
+            <input id="rewind-seq" type="number" min="0" step="1" value="0" title="POST /api/v1/sessions/{id}/rewind body {toSeq}（0 ≤ toSeq ≤ lastSeq；活跃 turn 时 409 turn_active）" />
+          </label>
+          <button id="rewind-btn" type="button" class="mini" title="POST /api/v1/sessions/{id}/rewind（epoch+1，订阅者收到 hub.snapshot-required 后自动重建）">Rewind</button>
+          <span class="session-actions-sep muted small">|</span>
+          <button id="pin-session-btn" type="button" class="mini" title="PATCH /api/v1/sessions/{id} {pinned}（置顶会话排在最前）">置顶</button>
+          <button id="archive-session-btn" type="button" class="mini" title="PATCH /api/v1/sessions/{id} {status:archived|active}">归档</button>
+          <button id="delete-session-btn" type="button" class="mini" title="DELETE /api/v1/sessions/{id}（仅已归档且无排队/活跃 turn）" hidden>删除归档</button>
+          <span id="session-action-error" class="bad-text small" hidden></span>
+          <span id="session-action-note" class="muted small"></span>
+        </div>
+        <div id="scroll-area">
+          <div id="status-panel"></div>
+          <div id="timeline"></div>
+        </div>
+        <section id="terminal-panel" class="terminal-panel" hidden>
+          <div class="terminal-head">
+            <span class="terminal-title">终端</span>
+            <span id="terminal-status" class="badge badge-muted">未连接</span>
+            <span id="terminal-exit" class="small muted mono"></span>
+            <span class="terminal-spacer"></span>
+            <button id="terminal-close-btn" type="button" class="mini" title="发送 terminal.close 并关闭终端 WS">关闭终端</button>
+          </div>
+          <pre id="terminal-output" class="terminal-output" tabindex="0" aria-label="终端输出"></pre>
+          <div class="terminal-input-row">
+            <span class="terminal-prompt mono muted">$</span>
+            <input id="terminal-input" type="text" spellcheck="false" autocomplete="off" placeholder="终端未连接" disabled />
+            <button id="terminal-send-btn" type="button" disabled>发送</button>
+          </div>
+          <div id="terminal-error" class="terminal-error small" hidden></div>
+        </section>
+        <div id="permissions-panel"></div>
+        <div id="questions-panel"></div>
+        <div id="queue-panel"></div>
+        <div id="composer">
+          <div id="composer-error" class="composer-error" hidden></div>
+          <textarea id="prompt-input" rows="2" placeholder="输入 prompt，Enter 发送，Shift+Enter 换行"></textarea>
+          <div class="composer-actions">
+            <button id="send-btn" type="button" class="primary">发送</button>
+            <button id="cancel-btn" type="button">取消当前 turn</button>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <div id="toast" class="toast" hidden></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

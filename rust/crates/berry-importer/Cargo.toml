@@ -1,0 +1,26 @@
+[package]
+name = "berry-importer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "berry-importer"
+path = "src/bin/berry-importer.rs"
+
+[dependencies]
+berry-protocol = { path = "../berry-protocol" }
+berry-store = { path = "../berry-store" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+sqlx.workspace = true
+clap = { workspace = true, features = ["env"] }
+rusqlite = { version = "0.32.1", features = ["bundled"] }
+zstd = "0.13"
+
+[dev-dependencies]

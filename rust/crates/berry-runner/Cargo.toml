@@ -1,0 +1,41 @@
+[package]
+name = "berry-runner"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "berry-runner"
+path = "src/main.rs"
+
+[[bin]]
+name = "berry-test-mock-agent"
+path = "src/bin/berry-test-mock-agent.rs"
+
+[[bin]]
+name = "berry-test-mock-codex"
+path = "src/bin/berry-test-mock-codex.rs"
+
+[[bin]]
+name = "berry-test-mock-pi"
+path = "src/bin/berry-test-mock-pi.rs"
+
+[dependencies]
+berry-protocol = { path = "../berry-protocol" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+futures-util.workspace = true
+clap.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+async-trait.workspace = true
+tokio-util.workspace = true
+bytes.workspace = true
+base64 = "0.22"
+portable-pty = "0.9"
+sha2.workspace = true
+hex.workspace = true

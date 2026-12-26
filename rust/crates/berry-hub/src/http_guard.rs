@@ -1,0 +1,282 @@
+//! Global HTTP guard middleware: per-caller rate limiting (M-08) and the
+//! optional `Origin` allow-list (L-15).
+//!
+//! The limiter is a fixed-window counter keyed by the caller:
+//! - a bearer token (from `Authorization: Bearer` or a `?token=` query
+//!   parameter) uses `tok:<sha256(token)[..16]>`;
+//! - a request without a token falls back to the first `X-Forwarded-For` hop
+//!   when present, otherwise the shared `"anonymous"` bucket.
+//!
+//! Two limits apply per caller: `per_min` requests per rolling 60-second
+//! window, plus an optional `burst` cap per 1-second window. `/health` is
+//! always exempt (both from rate limiting and from the Origin check).
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use axum::extract::{Request, State};
+use axum::http::{HeaderMap, StatusCode, Uri, header::ORIGIN};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+
+use crate::auth::{bearer_from_headers, sha256_hex};
+use crate::error::ApiError;
+use crate::state::{AppState, now_ms};
+
+/// Length of the per-minute rate-limit window in milliseconds.
+pub const RATE_WINDOW_MS: i64 = 60_000;
+/// Length of the burst (per-second) sub-window in milliseconds.
+pub const BURST_WINDOW_MS: i64 = 1_000;
+/// Prune expired buckets lazily once the map grows past this many entries.
+const BUCKET_PRUNE_THRESHOLD: usize = 4096;
+
+#[derive(Debug, Clone, Copy)]
+struct Bucket {
+    window_start_ms: i64,
+    window_count: u64,
+    second_start_ms: i64,
+    second_count: u64,
+}
+
+/// Fixed-window HTTP rate limiter (per-minute budget + optional per-second
+/// burst cap) with lazy bucket pruning so memory stays bounded.
+#[derive(Debug)]
+pub struct HttpRateLimiter {
+    per_min: u64,
+    burst: u64,
+    buckets: Mutex<HashMap<String, Bucket>>,
+}
+
+impl HttpRateLimiter {
+    pub fn new(per_min: u64, burst: u64) -> Self {
+        Self {
+            per_min,
+            burst,
+            buckets: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// `true` when `per_min == 0` and the limiter is a no-op.
+    pub fn disabled(&self) -> bool {
+        self.per_min == 0
+    }
+
+    /// Count one request for `key` at the current clock. `Err(seconds)` carries
+    /// the `Retry-After` value when the caller is over budget.
+    pub fn check(&self, key: &str) -> Result<(), u64> {
+        self.check_at(key, now_ms())
+    }
+
+    /// Deterministic-clock variant of [`HttpRateLimiter::check`] (tests).
+    pub fn check_at(&self, key: &str, now: i64) -> Result<(), u64> {
+        if self.per_min == 0 {
+            return Ok(());
+        }
+        let mut buckets = self
+            .buckets
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if buckets.len() > BUCKET_PRUNE_THRESHOLD {
+            buckets.retain(|_, bucket| now.saturating_sub(bucket.window_start_ms) < RATE_WINDOW_MS);
+        }
+        let bucket = buckets.entry(key.to_string()).or_insert(Bucket {
+            window_start_ms: now,
+            window_count: 0,
+            second_start_ms: now,
+            second_count: 0,
+        });
+        if now.saturating_sub(bucket.window_start_ms) >= RATE_WINDOW_MS {
+            bucket.window_start_ms = now;
+            bucket.window_count = 0;
+            bucket.second_start_ms = now;
+            bucket.second_count = 0;
+        }
+        if now.saturating_sub(bucket.second_start_ms) >= BURST_WINDOW_MS {
+            bucket.second_start_ms = now;
+            bucket.second_count = 0;
+        }
+        if bucket.window_count >= self.per_min {
+            let elapsed = now.saturating_sub(bucket.window_start_ms).max(0);
+            let remaining_ms = (RATE_WINDOW_MS - elapsed).max(1) as u64;
+            return Err(remaining_ms.div_ceil(1000).max(1));
+        }
+        if self.burst > 0 && bucket.second_count >= self.burst {
+            return Err(1);
+        }
+        bucket.window_count += 1;
+        bucket.second_count += 1;
+        Ok(())
+    }
+}
+
+fn query_token(uri: &Uri) -> Option<String> {
+    let query = uri.query()?;
+    for pair in query.split('&') {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if name == "token" {
+            let value = value.trim();
+            if !value.is_empty() {
+                return Some(value.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Derive the rate-limit bucket key for a request (see module docs).
+pub fn caller_key(headers: &HeaderMap, uri: &Uri) -> String {
+    if let Some(token) = bearer_from_headers(headers).or_else(|| query_token(uri)) {
+        let hash = sha256_hex(&token);
+        return format!("tok:{}", &hash[..16]);
+    }
+    if let Some(ip) = headers
+        .get("x-forwarded-for")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(',').next())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        return format!("ip:{ip}");
+    }
+    "anonymous".to_string()
+}
+
+/// Case-insensitive, trailing-slash-insensitive `Origin` comparison.
+pub fn origin_allowed(allowed: &[String], origin: &str) -> bool {
+    let normalized = origin.trim().trim_end_matches('/').to_ascii_lowercase();
+    if normalized.is_empty() {
+        return false;
+    }
+    allowed.iter().any(|candidate| {
+        candidate
+            .trim()
+            .trim_end_matches('/')
+            .eq_ignore_ascii_case(&normalized)
+    })
+}
+
+/// Router guard: Origin allow-list check (when `BERRY_ALLOWED_ORIGINS` is
+/// set) followed by the global per-caller rate limit. `/health` is exempt.
+pub async fn guard_middleware(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if request.uri().path() == "/health" {
+        return next.run(request).await;
+    }
+
+    if !state.config.allowed_origins.is_empty()
+        && let Some(origin) = request.headers().get(ORIGIN)
+    {
+        let ok = origin
+            .to_str()
+            .map(|value| origin_allowed(&state.config.allowed_origins, value))
+            .unwrap_or(false);
+        if !ok {
+            return ApiError::forbidden(
+                "origin_not_allowed",
+                "request Origin is not in the allowed origins list",
+            )
+            .into_response();
+        }
+    }
+
+    if !state.http_rate_limit.disabled() {
+        let key = caller_key(request.headers(), request.uri());
+        if let Err(retry_after) = state.http_rate_limit.check(&key) {
+            return ApiError::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "too_many_requests",
+                "rate limit exceeded; try again later",
+            )
+            .with_retry_after(retry_after)
+            .into_response();
+        }
+    }
+
+    next.run(request).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rate_limiter_fixed_window_and_burst() {
+        let limiter = HttpRateLimiter::new(3, 100);
+        let t0 = 1_000_000;
+        assert!(limiter.check_at("k", t0).is_ok());
+        assert!(limiter.check_at("k", t0 + 10).is_ok());
+        assert!(limiter.check_at("k", t0 + 20).is_ok());
+        let retry = limiter
+            .check_at("k", t0 + 30)
+            .expect_err("4th request in the minute window must be limited");
+        assert_eq!(retry, 60);
+        assert!(limiter.check_at("other", t0 + 30).is_ok());
+        // Window resets after 60s.
+        assert!(limiter.check_at("k", t0 + RATE_WINDOW_MS).is_ok());
+        // Burst cap is a 1s sub-window on top of the minute budget.
+        let bursty = HttpRateLimiter::new(100, 2);
+        assert!(bursty.check_at("b", t0).is_ok());
+        assert!(bursty.check_at("b", t0 + 1).is_ok());
+        let retry = bursty
+            .check_at("b", t0 + 2)
+            .expect_err("third request in the same second exceeds burst");
+        assert_eq!(retry, 1);
+        assert!(bursty.check_at("b", t0 + BURST_WINDOW_MS).is_ok());
+        // per_min == 0 disables the limiter entirely.
+        let disabled = HttpRateLimiter::new(0, 0);
+        assert!(disabled.disabled());
+        for _ in 0..10 {
+            assert!(disabled.check_at("x", t0).is_ok());
+        }
+    }
+
+    #[test]
+    fn origin_matching_is_case_and_slash_insensitive() {
+        let allowed = vec!["https://app.example.com".to_string()];
+        assert!(origin_allowed(&allowed, "https://app.example.com"));
+        assert!(origin_allowed(&allowed, "HTTPS://APP.EXAMPLE.COM/"));
+        assert!(!origin_allowed(&allowed, "https://evil.example.com"));
+        assert!(!origin_allowed(&allowed, ""));
+        assert!(!origin_allowed(&[], "https://app.example.com"));
+    }
+
+    #[test]
+    fn caller_key_hashes_bearer_tokens_and_falls_back_without_one() {
+        let mut headers = HeaderMap::new();
+        let uri: Uri = "/api/v1/sessions".parse().unwrap();
+
+        headers.insert("authorization", "Bearer client-secret".parse().unwrap());
+        let client_key = caller_key(&headers, &uri);
+        assert!(client_key.starts_with("tok:"), "{client_key}");
+
+        headers.insert("authorization", "Bearer runner-secret".parse().unwrap());
+        let runner_key = caller_key(&headers, &uri);
+        assert_ne!(
+            client_key, runner_key,
+            "different tokens get separate buckets"
+        );
+
+        let user_token = "a".repeat(64);
+        headers.insert(
+            "authorization",
+            format!("Bearer {user_token}").parse().unwrap(),
+        );
+        let user_key = caller_key(&headers, &uri);
+        assert_ne!(user_key, client_key);
+        assert_ne!(user_key, runner_key);
+
+        // No token: first X-Forwarded-For hop, else anonymous.
+        let mut no_headers = HeaderMap::new();
+        assert_eq!(caller_key(&no_headers, &uri), "anonymous");
+        no_headers.insert("x-forwarded-for", "203.0.113.5, 10.0.0.1".parse().unwrap());
+        assert_eq!(caller_key(&no_headers, &uri), "ip:203.0.113.5");
+
+        // Query token works for SSE/WS upgrades and wins over XFF.
+        let ws_uri: Uri = format!("/ws/v1/client?token={user_token}").parse().unwrap();
+        let query_key = caller_key(&no_headers, &ws_uri);
+        assert_eq!(query_key, user_key);
+    }
+}

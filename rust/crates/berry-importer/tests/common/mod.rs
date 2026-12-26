@@ -1,0 +1,96 @@
+//! Test helpers: each test gets its own temporary MySQL database.
+//! Copied from the `berry-store` test helper pattern (not shared, so the two
+//! crates' test suites stay independent).
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use berry_store::Store;
+use sqlx::mysql::MySqlPoolOptions;
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Base URL from env, e.g. `mysql://root:root@127.0.0.1:33307/berry_test`.
+pub fn base_url() -> Option<String> {
+    std::env::var("BERRY_TEST_MYSQL_URL")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+}
+
+/// Strip the database path and keep the trailing slash: `mysql://u:p@h:3307/`.
+fn admin_url(base: &str) -> String {
+    let scheme_end = base.find("://").map(|i| i + 3).unwrap_or(0);
+    match base[scheme_end..].find('/') {
+        Some(rel) => base[..scheme_end + rel + 1].to_string(),
+        None => format!("{base}/"),
+    }
+}
+
+fn nanos() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0)
+}
+
+pub struct TempDb {
+    pub url: String,
+    pub store: Store,
+    admin: String,
+    name: String,
+}
+
+impl TempDb {
+    /// Create a fresh database + migrated store. Returns `None` when
+    /// `BERRY_TEST_MYSQL_URL` is unset (tests then skip).
+    pub async fn new() -> Option<Self> {
+        let base = base_url()?;
+        let admin = admin_url(&base);
+        let name = format!(
+            "berry_importer_test_{:x}_{:x}_{:x}",
+            nanos(),
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        );
+        let pool = MySqlPoolOptions::new()
+            .max_connections(1)
+            .connect(&admin)
+            .await
+            .expect("connect admin mysql url");
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "CREATE DATABASE `{name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+        )))
+        .execute(&pool)
+        .await
+        .expect("create temp database");
+        pool.close().await;
+
+        let url = format!("{admin}{name}");
+        let store = Store::connect_and_migrate(&url)
+            .await
+            .expect("connect and migrate temp database");
+        Some(Self {
+            url,
+            store,
+            admin,
+            name,
+        })
+    }
+
+    pub async fn cleanup(self) {
+        self.store.close().await;
+        if let Ok(pool) = MySqlPoolOptions::new()
+            .max_connections(1)
+            .connect(&self.admin)
+            .await
+        {
+            let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+                "DROP DATABASE IF EXISTS `{}`",
+                self.name
+            )))
+            .execute(&pool)
+            .await;
+            pool.close().await;
+        }
+    }
+}

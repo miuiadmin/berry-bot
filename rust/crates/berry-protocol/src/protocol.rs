@@ -1,0 +1,2469 @@
+//! New protocol v1: transport versions, RPC frames, method names and DTOs.
+
+use std::collections::BTreeMap;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::records::{GoalRecord, PlanRecord, SessionDto};
+
+/// Version of the wire protocol defined by `docs/protocol-v1.md`.
+pub const PROTOCOL_VERSION: u16 = 1;
+/// Version of the REST/WS API surface (renamed from the legacy API_VERSION).
+pub const API_VERSION: u16 = 1;
+
+/// Well-known WS method names (v1).
+pub mod methods {
+    // runner -> hub
+    pub const RUNNER_HELLO: &str = "runner.hello";
+    pub const RUNNER_HEARTBEAT: &str = "runner.heartbeat";
+    pub const RUNNER_EVENT: &str = "runner.event";
+    pub const RUNNER_COMMAND_RECEIPT: &str = "runner.command.receipt";
+    pub const RUNNER_SESSION_STATE: &str = "runner.session.state";
+
+    // hub -> runner
+    pub const HUB_COMMAND_PROMPT: &str = "hub.command.prompt";
+    pub const HUB_COMMAND_CANCEL: &str = "hub.command.cancel";
+    pub const HUB_COMMAND_RESPOND_PERMISSION: &str = "hub.command.respond_permission";
+    pub const HUB_COMMAND_RESPOND_QUESTION: &str = "hub.command.respond_question";
+    pub const HUB_COMMAND_SESSION: &str = "hub.command.session";
+    /// Session mode change (D-03): `SessionConfigCommandParams`.
+    pub const HUB_COMMAND_SESSION_CONFIG: &str = "hub.command.session_config";
+    /// Goal command (D-05): `GoalCommandParams`.
+    pub const HUB_COMMAND_GOAL: &str = "hub.command.goal";
+    /// Plan approval decision (D-06): `PlanResponseCommandParams`.
+    pub const HUB_COMMAND_PLAN_RESPONSE: &str = "hub.command.plan_response";
+    pub const HUB_PING: &str = "hub.ping";
+
+    // client -> hub
+    pub const CLIENT_HELLO: &str = "client.hello";
+    pub const CLIENT_SUBSCRIBE: &str = "client.subscribe";
+    pub const CLIENT_UNSUBSCRIBE: &str = "client.unsubscribe";
+    pub const CLIENT_PING: &str = "client.ping";
+
+    // hub -> client
+    pub const HUB_WELCOME: &str = "hub.welcome";
+    pub const HUB_EVENT: &str = "hub.event";
+    pub const HUB_SUBSCRIBED: &str = "hub.subscribed";
+    pub const HUB_SNAPSHOT_REQUIRED: &str = "hub.snapshot-required";
+    pub const HUB_EVENT_GAP: &str = "hub.event-gap";
+    pub const HUB_PONG: &str = "hub.pong";
+    pub const HUB_ERROR: &str = "hub.error";
+
+    // client -> hub (terminal channel, `/ws/v1/terminal`)
+    pub const TERMINAL_OPEN: &str = "terminal.open";
+    pub const TERMINAL_INPUT: &str = "terminal.input";
+    pub const TERMINAL_RESIZE: &str = "terminal.resize";
+    pub const TERMINAL_CLOSE: &str = "terminal.close";
+
+    // hub -> client (terminal channel)
+    pub const TERMINAL_OPENED: &str = "terminal.opened";
+    pub const TERMINAL_OUTPUT: &str = "terminal.output";
+    pub const TERMINAL_EXIT: &str = "terminal.exit";
+    pub const TERMINAL_ERROR: &str = "terminal.error";
+
+    // hub -> runner (terminal commands)
+    pub const HUB_COMMAND_TERMINAL_OPEN: &str = "hub.command.terminal_open";
+    pub const HUB_COMMAND_TERMINAL_INPUT: &str = "hub.command.terminal_input";
+    pub const HUB_COMMAND_TERMINAL_RESIZE: &str = "hub.command.terminal_resize";
+    pub const HUB_COMMAND_TERMINAL_CLOSE: &str = "hub.command.terminal_close";
+
+    // runner -> hub (terminal notifications)
+    pub const RUNNER_TERMINAL_OUTPUT: &str = "runner.terminal_output";
+    pub const RUNNER_TERMINAL_EXIT: &str = "runner.terminal_exit";
+    pub const RUNNER_TERMINAL_ERROR: &str = "runner.terminal_error";
+}
+
+// ---------------------------------------------------------------------------
+// Generic RPC framing (JSON text frames over WS)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RpcError {
+    pub code: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retryable: Option<bool>,
+}
+
+impl RpcError {
+    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+            detail: None,
+            retryable: None,
+        }
+    }
+}
+
+/// Request frame: `{id, method, params}`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RpcRequest {
+    pub id: String,
+    pub method: String,
+    #[serde(default)]
+    pub params: Option<Value>,
+}
+
+/// Response frame: exactly one of `result` / `error`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RpcResponse {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<RpcError>,
+}
+
+/// Notification frame (no id): `{method, params}`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RpcNotification {
+    pub method: String,
+    #[serde(default)]
+    pub params: Option<Value>,
+}
+
+/// Any incoming WS frame; callers match on which fields are present.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AnyFrame {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub method: Option<String>,
+    #[serde(default)]
+    pub params: Option<Value>,
+    #[serde(default)]
+    pub result: Option<Value>,
+    #[serde(default)]
+    pub error: Option<RpcError>,
+}
+
+// ---------------------------------------------------------------------------
+// Handshake
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HubHello {
+    pub protocol_version: u16,
+    pub api_version: u16,
+    /// `client` | `runner`
+    pub client_kind: String,
+    #[serde(default)]
+    pub client_version: Option<String>,
+    #[serde(default)]
+    pub capabilities: Option<Value>,
+    /// Bearer token; may also come from the Authorization header.
+    #[serde(default)]
+    pub token: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HubWelcome {
+    pub hub_version: String,
+    pub protocol_version: u16,
+    pub api_version: u16,
+    #[serde(default)]
+    pub limits: Option<Value>,
+    #[serde(default)]
+    pub capabilities: Option<Value>,
+}
+
+// ---------------------------------------------------------------------------
+// REST DTOs
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HealthResponse {
+    pub status: String,
+    pub version: String,
+    pub protocol_version: u16,
+    pub api_version: u16,
+    pub db_ok: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateSessionRequest {
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub namespace: Option<String>,
+    #[serde(default)]
+    pub machine_id: Option<String>,
+    #[serde(default)]
+    pub tag: Option<String>,
+    #[serde(default)]
+    pub agent: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub metadata: Option<Value>,
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateSessionResponse {
+    pub session: SessionDto,
+}
+
+/// `POST /api/v1/sessions/{id}/fork` body.
+///
+/// - `uptoSeq`: boundary event seq (inclusive, current epoch). Defaults to the
+///   source's `lastSeq`; validated to `0 <= uptoSeq <= lastSeq` (400
+///   `invalid_request` otherwise).
+/// - `tag`: overrides the copied source tag when present.
+/// - `newId`: id for the forked session; generated (`sess_...`) when omitted
+///   or blank. An existing id yields 409 `conflict`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ForkSessionRequest {
+    #[serde(default)]
+    pub upto_seq: Option<i64>,
+    #[serde(default)]
+    pub tag: Option<String>,
+    #[serde(default)]
+    pub new_id: Option<String>,
+}
+
+/// `POST /api/v1/sessions/{id}/fork` 200 response (`{session: SessionDto}`):
+/// the newly created forked session.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ForkSessionResponse {
+    pub session: SessionDto,
+}
+
+/// `POST /api/v1/sessions/{id}/rewind` body. `toSeq` must satisfy
+/// `0 <= toSeq <= lastSeq` (current epoch; 400 `invalid_request` otherwise).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RewindSessionRequest {
+    pub to_seq: i64,
+}
+
+/// `POST /api/v1/sessions/{id}/rewind` 200 response (`{session: SessionDto}`):
+/// the session row after the epoch advance (`epoch + 1`, `lastSeq: 0`).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RewindSessionResponse {
+    pub session: SessionDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionListResponse {
+    pub sessions: Vec<SessionDto>,
+    #[serde(default)]
+    pub next_cursor: Option<String>,
+}
+
+/// One full-text message hit (`GET /api/v1/search`, `GET
+/// /api/v1/sessions/{id}/messages/search`). `snippet` is a plain-text excerpt
+/// around the matched term, generated server-side; `sessionTag` /
+/// `sessionTitle` carry the owning session's display hints.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageSearchHit {
+    pub session_id: String,
+    pub message_id: String,
+    pub seq: i64,
+    pub role: Option<String>,
+    pub snippet: String,
+    pub created_at: i64,
+    #[serde(default)]
+    pub session_tag: Option<String>,
+    #[serde(default)]
+    pub session_title: Option<String>,
+}
+
+/// `GET /api/v1/search` / `GET /api/v1/sessions/{id}/messages/search`
+/// response. `sessions` are session-metadata matches (tag / title substring);
+/// `messages` are full-text message matches.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchResponse {
+    pub sessions: Vec<SessionDto>,
+    pub messages: Vec<MessageSearchHit>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchSessionRequest {
+    /// New title. Trimmed; at most 200 characters (`400 invalid_title`
+    /// otherwise). Non-empty sets the title and locks it (`titleLocked=true`);
+    /// empty/whitespace clears the title (`null`) and releases the lock so
+    /// automatic title generation may run again.
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub agent: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub epoch: Option<i64>,
+    #[serde(default)]
+    pub metadata: Option<Value>,
+    /// Pin or unpin the session (B-10). Pinning stamps `pinnedAt`; unpinning
+    /// clears it.
+    #[serde(default)]
+    pub pinned: Option<bool>,
+}
+
+/// `POST /api/v1/sessions/{id}/read` body (B-09). `lastReadSeq` omitted/null
+/// marks the session read up to its current `lastSeq`. Must satisfy
+/// `0 <= lastReadSeq <= session.lastSeq` (400 `invalid_request` otherwise).
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MarkSessionReadRequest {
+    #[serde(default)]
+    pub last_read_seq: Option<i64>,
+}
+
+/// `POST /api/v1/sessions/{id}/read` and `GET /api/v1/sessions/{id}/read-state`
+/// 200 response (B-09). `unreadCount = max(0, session.lastSeq - lastReadSeq)`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionReadStateResponse {
+    pub last_read_seq: i64,
+    /// `null` when the caller has never marked this session read.
+    #[serde(default)]
+    pub last_read_at: Option<i64>,
+    pub unread_count: i64,
+}
+
+/// `DELETE /api/v1/sessions/{id}/messages/{messageId}` and
+/// `POST /api/v1/sessions/{id}/messages/truncate` 200 response (B-04).
+/// `deletedMessageIds` lists the projection rows removed (the closure may
+/// include associated rows); `deletedCount` is their count.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageDeleteResponse {
+    #[serde(default)]
+    pub deleted_message_ids: Vec<String>,
+    pub deleted_count: u64,
+    /// Why the deletion expanded beyond the target row, if it did.
+    #[serde(default)]
+    pub expanded_reason: Option<String>,
+}
+
+/// `POST /api/v1/sessions/{id}/messages/truncate` body (B-04): deletes all
+/// projected messages whose `seq >= fromSeq` (0 <= fromSeq).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TruncateMessagesRequest {
+    pub from_seq: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandRequest {
+    pub command_id: String,
+    /// `prompt` | `cancel` | `steer` | `respond_permission` | `set_model` | ...
+    #[serde(rename = "type")]
+    pub command_type: String,
+    #[serde(default)]
+    pub client_message_id: Option<String>,
+    #[serde(default)]
+    pub prompt: Option<String>,
+    #[serde(default)]
+    pub request_id: Option<String>,
+    #[serde(default)]
+    pub option_id: Option<String>,
+    #[serde(default)]
+    pub payload: Option<Value>,
+}
+
+/// One prompt waiting in a session's queue (`GET /api/v1/sessions/{id}/queue`).
+/// `clientMessageId` is the queue key (the user message projection id; a
+/// generated `msg_...` id when the client omitted one at enqueue time).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct QueuedPromptDto {
+    pub client_message_id: String,
+    #[serde(default)]
+    pub command_id: Option<String>,
+    #[serde(default)]
+    pub prompt: Option<String>,
+    pub enqueued_at: i64,
+}
+
+/// `GET /api/v1/sessions/{id}/queue` 200 response (`{items: [QueuedPromptDto]}`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionQueueResponse {
+    pub items: Vec<QueuedPromptDto>,
+}
+
+/// `POST /api/v1/sessions/{id}/queue/{clientMessageId}/cancel|steer` 200
+/// response: `{clientMessageId, state: "cancelled" | "steered"}`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct QueuedPromptActionResponse {
+    pub client_message_id: String,
+    pub state: String,
+}
+
+/// `POST /api/v1/sessions/{id}/mode` body (D-03). At least one of
+/// `permissionMode` / `interactionMode` must be present. Both use the legacy
+/// `shared/src/modes.ts` canonical vocabulary; `permissionMode` is additionally
+/// constrained to the session agent/flavor's allowed modes (and any explicit
+/// machine capability list).
+#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SetSessionModeRequest {
+    #[serde(default)]
+    pub permission_mode: Option<String>,
+    #[serde(default)]
+    pub interaction_mode: Option<String>,
+    /// Optional idempotency command id (<=128 chars); generated when omitted.
+    #[serde(default)]
+    pub command_id: Option<String>,
+}
+
+/// Session mode snapshot (same shape as the client-core `SessionModeInfo`).
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionModeDto {
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub permission_mode: Option<String>,
+    #[serde(default)]
+    pub interaction_mode: Option<String>,
+}
+
+/// `POST /api/v1/sessions/{id}/mode` 200 response: the session row after the
+/// mode update, the effective mode, and whether a live runner was handed the
+/// `hub.command.session_config` frame.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SetSessionModeResponse {
+    pub session: SessionDto,
+    pub mode: SessionModeDto,
+    pub dispatched: bool,
+    pub command_id: String,
+}
+
+/// `hub.command.session_config` params (hub -> runner, D-03).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionConfigCommandParams {
+    pub command_id: String,
+    pub session_id: String,
+    #[serde(default)]
+    pub permission_mode: Option<String>,
+    #[serde(default)]
+    pub interaction_mode: Option<String>,
+}
+
+/// `POST /api/v1/sessions/{id}/goal` body (D-05): `command` is one of
+/// `set` | `show` | `clear` | `pause` | `resume`. `objective` is required for
+/// `set` (<=4000 chars); `tokenBudget` (alias `budget`) is optional for `set`
+/// (>=0). `show` is local-only and needs no runner.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GoalCommandRequest {
+    pub command: String,
+    #[serde(default)]
+    pub objective: Option<String>,
+    #[serde(default, alias = "budget")]
+    pub token_budget: Option<i64>,
+    #[serde(default)]
+    pub command_id: Option<String>,
+}
+
+/// `hub.command.goal` params (hub -> runner, D-05).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GoalCommandParams {
+    pub command_id: String,
+    pub session_id: String,
+    /// `set` | `show` | `clear` | `pause` | `resume`
+    pub command: String,
+    #[serde(default)]
+    pub objective: Option<String>,
+    #[serde(default)]
+    pub token_budget: Option<i64>,
+}
+
+/// `POST /api/v1/sessions/{id}/goal` 200 response.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GoalCommandResponse {
+    pub command_id: String,
+    pub command: String,
+    /// `dispatched` (routed to runner) | `locally_executed` (`show`)
+    pub state: String,
+    #[serde(default)]
+    pub goal: Option<GoalRecord>,
+    #[serde(default)]
+    pub event_ids: Vec<String>,
+}
+
+/// `POST /api/v1/sessions/{id}/plan/approve` body (D-06). `decision` is
+/// `approve` | `reject`; `feedback` is optional (<=4000 chars).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanResponseRequest {
+    pub plan_id: String,
+    /// `approve` | `reject`
+    pub decision: String,
+    #[serde(default)]
+    pub feedback: Option<String>,
+    #[serde(default)]
+    pub command_id: Option<String>,
+}
+
+/// `hub.command.plan_response` params (hub -> runner, D-06).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanResponseCommandParams {
+    pub command_id: String,
+    pub session_id: String,
+    pub plan_id: String,
+    /// `approve` | `reject`
+    pub decision: String,
+    #[serde(default)]
+    pub feedback: Option<String>,
+}
+
+/// `POST /api/v1/sessions/{id}/plan/approve` 202 response: the decision was
+/// applied to the plan projection (`plan.updated{status:"approved"|"rejected"}`)
+/// and routed to the runner.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanResponseResponse {
+    pub command_id: String,
+    pub plan_id: String,
+    pub decision: String,
+    /// `dispatched`
+    pub state: String,
+    #[serde(default)]
+    pub plan: Option<PlanRecord>,
+    #[serde(default)]
+    pub event_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandResponse {
+    pub command_id: String,
+    /// `accepted` | `queued` | `dispatched` | `applied` | `rejected`
+    pub state: String,
+    #[serde(default)]
+    pub error: Option<RpcError>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptCommandParams {
+    pub command_id: String,
+    pub session_id: String,
+    pub prompt: String,
+    #[serde(default)]
+    pub client_message_id: Option<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    /// Validated attachments referenced by this prompt (F-05). `None` (omitted
+    /// on the wire) when the prompt has no attachments. Each entry carries the
+    /// authoritative metadata from the hub's `files` record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Vec<AttachmentRef>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CancelCommandParams {
+    pub command_id: String,
+    pub session_id: String,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RespondPermissionParams {
+    pub command_id: String,
+    pub session_id: String,
+    pub request_id: String,
+    #[serde(default)]
+    pub option_id: Option<String>,
+    #[serde(default)]
+    pub payload: Option<Value>,
+}
+
+/// `hub.command.respond_question` params: a client's answer to a pending
+/// question raised by an agent (`question.requested`). `answers` is the
+/// question/elicitation payload supplied by the client; `None` declines the
+/// question (the runner answers the agent with a decline/cancel).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RespondQuestionParams {
+    pub command_id: String,
+    pub session_id: String,
+    pub request_id: String,
+    #[serde(default)]
+    pub answers: Option<Value>,
+}
+
+// ---------------------------------------------------------------------------
+// File / attachment / scratchlist DTOs (F-01..F-05)
+// ---------------------------------------------------------------------------
+
+/// Reference to an uploaded file attached to a prompt, queued prompt or
+/// scratchlist entry. Only `fileId` is client-supplied: the hub validates the
+/// file (same namespace, same or unbound session) and fills `filename` /
+/// `mime` / `size` from the authoritative `files` record.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentRef {
+    pub file_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filename: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<i64>,
+}
+
+/// Stored file record returned by `POST /api/v1/files`,
+/// `GET /api/v1/files`, `GET /api/v1/files/{id}` and the chunked upload
+/// complete endpoint. `url` is the relative content URL
+/// (`/api/v1/files/{fileId}/content`).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDto {
+    pub file_id: String,
+    pub namespace: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    pub filename: String,
+    pub mime: String,
+    pub size: i64,
+    pub sha256: String,
+    /// `complete` (the only status persisted in `files`).
+    pub status: String,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<Value>,
+    pub created_at: i64,
+}
+
+/// `GET /api/v1/files` response.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileListResponse {
+    pub files: Vec<FileDto>,
+}
+
+/// `POST /api/v1/files/uploads` body: initialize a chunked upload. `size` is
+/// optional (unknown size uploads accept chunks until `complete`); `sha256`
+/// optionally pins the expected whole-file checksum; `sessionId` optionally
+/// binds the resulting file to a session.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct InitFileUploadRequest {
+    pub filename: String,
+    #[serde(default, alias = "mimeType")]
+    pub mime: Option<String>,
+    #[serde(default)]
+    pub size: Option<i64>,
+    #[serde(default)]
+    pub sha256: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+}
+
+/// `POST /api/v1/files/uploads` 201 response.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct InitFileUploadResponse {
+    pub upload_id: String,
+    pub chunk_size: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_chunks: Option<i64>,
+    pub max_upload_bytes: i64,
+    pub status: String,
+}
+
+/// `PUT /api/v1/files/uploads/{id}/chunks/{index}` 200 response. `size` is
+/// the byte length of the chunk just accepted; `receivedChunks` /
+/// `receivedBytes` are cumulative counters over distinct chunk indexes.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadChunkResponse {
+    pub upload_id: String,
+    pub chunk_index: i64,
+    pub size: i64,
+    pub received_chunks: i64,
+    pub received_bytes: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_chunks: Option<i64>,
+}
+
+/// `POST /api/v1/files/uploads/{id}/complete` optional body (an empty body is
+/// accepted). `sha256` pins the expected whole-file checksum when the init
+/// request did not supply one (both, when present, must agree).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CompleteFileUploadRequest {
+    #[serde(default)]
+    pub sha256: Option<String>,
+}
+
+/// `DELETE /api/v1/files/uploads/{id}` (abort) 200 response.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AbortFileUploadResponse {
+    pub upload_id: String,
+    /// Always `"aborted"`.
+    pub state: String,
+}
+
+/// Per-session scratchlist draft (F-03).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ScratchlistDto {
+    pub session_id: String,
+    pub namespace: String,
+    pub content: String,
+    #[serde(default)]
+    pub attachments: Vec<AttachmentRef>,
+    pub updated_at: i64,
+}
+
+/// `GET /api/v1/sessions/{id}/scratchlist` response (`scratchlist: null` when
+/// the session has no saved draft yet).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ScratchlistResponse {
+    #[serde(default)]
+    pub scratchlist: Option<ScratchlistDto>,
+}
+
+/// `PUT /api/v1/sessions/{id}/scratchlist` body (singleton upsert).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PutScratchlistRequest {
+    pub content: String,
+    #[serde(default)]
+    pub attachments: Vec<AttachmentRef>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerHello {
+    pub machine_id: String,
+    #[serde(default)]
+    pub runner_version: Option<String>,
+    #[serde(default)]
+    pub capabilities: Option<Value>,
+    #[serde(default)]
+    pub namespace: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerEventBatch {
+    pub events: Vec<crate::event::BerryEvent>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerCommandReceipt {
+    pub command_id: String,
+    /// `accepted` | `applied` | `rejected` | `failed`
+    pub state: String,
+    #[serde(default)]
+    pub error: Option<RpcError>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientSubscribeParams {
+    pub session_id: String,
+    #[serde(default)]
+    pub after: Option<crate::records::EventCursor>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HubEventNotification {
+    pub session_id: String,
+    pub event: crate::event::BerryEvent,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HubSnapshotRequired {
+    pub session_id: String,
+    pub reason: String,
+}
+
+// ---------------------------------------------------------------------------
+// Terminal / PTY channel (client WS `/ws/v1/terminal` + runner terminal cmds)
+// ---------------------------------------------------------------------------
+
+/// `terminal.open` params (client -> hub). `terminalId` is generated by the
+/// hub (`term_...`) when omitted; `cols`/`rows` must be >= 1. `cwd` falls back
+/// to the session's `cwd`, then the runner's configured cwd; `shell` falls
+/// back to the runner's `$SHELL`, then `/bin/sh`.
+///
+/// Binary payloads on the terminal channel (`data` on input/output frames)
+/// are standard base64 (RFC 4648 alphabet, padded, no line breaks).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalOpenParams {
+    #[serde(default)]
+    pub terminal_id: Option<String>,
+    pub session_id: String,
+    pub cols: u16,
+    pub rows: u16,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub shell: Option<String>,
+}
+
+/// `terminal.input` params (client -> hub). `data` is base64-encoded raw
+/// bytes to write to the PTY master.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalInputParams {
+    pub terminal_id: String,
+    /// Base64-encoded raw input bytes.
+    pub data: String,
+}
+
+/// `terminal.resize` params (client -> hub).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalResizeParams {
+    pub terminal_id: String,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+/// `terminal.close` params (client -> hub).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalCloseParams {
+    pub terminal_id: String,
+}
+
+/// `terminal.opened` notification (hub -> client). Sent as soon as the open
+/// command is queued to the runner; `shell` echoes the requested shell (null
+/// when the runner default is used).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalOpened {
+    pub terminal_id: String,
+    pub session_id: String,
+    pub cols: u16,
+    pub rows: u16,
+    #[serde(default)]
+    pub shell: Option<String>,
+}
+
+/// `terminal.output` notification (hub -> client). `data` is base64-encoded
+/// raw PTY bytes (standard alphabet, padded, no line breaks; the runner
+/// chunks output at <= 16 KiB raw bytes per frame).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalOutput {
+    pub terminal_id: String,
+    /// Base64-encoded raw output bytes.
+    pub data: String,
+}
+
+/// `terminal.exit` notification (hub -> client). `exitCode` / `signal` are
+/// null when unknown (e.g. the hub synthesizes an exit for `terminal.close`
+/// or a runner disconnect).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalExit {
+    pub terminal_id: String,
+    #[serde(default)]
+    pub exit_code: Option<i32>,
+    #[serde(default)]
+    pub signal: Option<String>,
+}
+
+/// `terminal.error` notification (hub -> client). `code` is one of
+/// `invalid_frame`, `session_not_found`, `runner_unavailable`,
+/// `terminal_exists`, `terminal_not_found`, `terminal_failed` (runner
+/// reported a spawn/write/resize failure) or `internal_error`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalError {
+    #[serde(default)]
+    pub terminal_id: Option<String>,
+    pub code: String,
+    pub message: String,
+}
+
+/// `hub.command.terminal_open` params (hub -> runner).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerTerminalOpenParams {
+    pub terminal_id: String,
+    pub session_id: String,
+    pub cols: u16,
+    pub rows: u16,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub shell: Option<String>,
+}
+
+/// `runner.terminal_output` notification params (runner -> hub).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerTerminalOutput {
+    pub terminal_id: String,
+    /// Base64-encoded raw output bytes.
+    pub data: String,
+}
+
+/// `runner.terminal_exit` notification params (runner -> hub).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerTerminalExit {
+    pub terminal_id: String,
+    #[serde(default)]
+    pub exit_code: Option<i32>,
+    #[serde(default)]
+    pub signal: Option<String>,
+}
+
+/// `runner.terminal_error` notification params (runner -> hub).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerTerminalError {
+    pub terminal_id: String,
+    pub message: String,
+}
+
+// ---------------------------------------------------------------------------
+// Auth DTOs (`/api/v1/auth/*`)
+// ---------------------------------------------------------------------------
+
+/// `POST /api/v1/auth/register` body. `namespace` defaults to `"default"`
+/// when omitted.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterRequest {
+    pub username: String,
+    pub password: String,
+    #[serde(default)]
+    pub namespace: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UserDto {
+    pub id: String,
+    pub username: String,
+    pub namespace: String,
+    pub created_at: i64,
+}
+
+/// `POST /api/v1/auth/register` 201 response (`{user}`).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterResponse {
+    pub user: UserDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginRequest {
+    pub username: String,
+    pub password: String,
+}
+
+/// `POST /api/v1/auth/login` 200 response. `expiresAt` is epoch milliseconds.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginResponse {
+    pub access_token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<i64>,
+    pub user: UserDto,
+}
+
+/// `GET /api/v1/auth/me` 200 response. Static admin tokens yield
+/// `{user: null, scopes: "admin"}` (no `namespace`); user tokens yield their
+/// user, `scopes: "client"` and their `namespace`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MeResponse {
+    pub user: Option<UserDto>,
+    pub scopes: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
+// Device DTOs (`/api/v1/devices`)
+// ---------------------------------------------------------------------------
+
+/// `POST /api/v1/devices` body. `platform` 1-32 chars, `pushToken` 1-512
+/// chars, `deviceId` optional up to 128 chars.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterDeviceRequest {
+    pub platform: String,
+    pub push_token: String,
+    #[serde(default)]
+    pub device_id: Option<String>,
+}
+
+/// One registered push device. `userId` is `null` for admin-registered rows
+/// and the owning user's id for user-registered rows. `updatedAt` is epoch
+/// milliseconds (`null` only for legacy rows written before migration 0004).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceDto {
+    pub id: String,
+    #[serde(default)]
+    pub user_id: Option<String>,
+    pub platform: String,
+    pub push_token: String,
+    #[serde(default)]
+    pub device_id: Option<String>,
+    pub created_at: i64,
+    #[serde(default)]
+    pub updated_at: Option<i64>,
+}
+
+/// `GET /api/v1/devices` 200 response (`{devices: [DeviceDto]}`).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceListResponse {
+    pub devices: Vec<DeviceDto>,
+}
+
+// ---------------------------------------------------------------------------
+// Model catalog DTOs (`GET /api/v1/models`)
+// ---------------------------------------------------------------------------
+
+/// One model shown by `GET /api/v1/models`.
+///
+/// Only `id` is required; every other field is optional and missing fields
+/// decode to `None` / empty lists (forward-compatible catalog files).
+/// `agents: None` means the model is generic (usable by any agent); when
+/// `Some`, it lists the agents that may use the model. `reasoningEffortOptions`
+/// holds the effort levels the model accepts (e.g. `low`..`max`), and
+/// `defaultReasoningEffort` the preferred level when unset. `tags` and
+/// `deprecated` are free-form metadata.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelInfo {
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub group: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub context_window: Option<i64>,
+    #[serde(default)]
+    pub max_output_tokens: Option<i64>,
+    #[serde(default)]
+    pub reasoning_effort_options: Vec<String>,
+    #[serde(default)]
+    pub default_reasoning_effort: Option<String>,
+    #[serde(default)]
+    pub supports_vision: Option<bool>,
+    #[serde(default)]
+    pub agents: Option<Vec<String>>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub deprecated: Option<bool>,
+}
+
+/// `GET /api/v1/models` response. `source` is `"builtin"` for the built-in
+/// catalog or `"file:<path>"` when loaded from `BERRY_MODEL_CATALOG_FILE`.
+/// `updatedAt` is the catalog file's mtime in epoch milliseconds (`null` for
+/// the built-in list).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelCatalogResponse {
+    pub models: Vec<ModelInfo>,
+    pub source: String,
+    #[serde(default)]
+    pub updated_at: Option<i64>,
+}
+
+/// Per-model slice of a usage summary (`GET /api/v1/usage`). `model` is the
+/// `UsageRecord.model` observed on `usage.updated` events (`"unknown"` when
+/// the event carried no model); `events` counts the contributing events.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelUsageSummary {
+    pub model: String,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cache_read_tokens: i64,
+    pub cache_creation_tokens: i64,
+    pub thought_tokens: i64,
+    pub total_tokens: i64,
+    pub events: i64,
+}
+
+/// `GET /api/v1/usage?sessionId=&from=&to=&namespace=` 200 response: the
+/// aggregate of `usage.updated` events in `session_events` matching the
+/// filter (inclusive `from`/`to` epoch milliseconds).
+///
+/// `totalTokens` falls back to `inputTokens + outputTokens` for events that
+/// omit `totalTokens`; missing cache/thought fields count as 0. Optional
+/// fields (`firstTimestamp`, `lastTimestamp`, `byModel`) may be absent on the
+/// wire; `byModel` is sorted by `model` ascending.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageSummaryResponse {
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cache_read_tokens: i64,
+    pub cache_creation_tokens: i64,
+    pub thought_tokens: i64,
+    pub total_tokens: i64,
+    pub events: i64,
+    #[serde(default)]
+    pub first_timestamp: Option<i64>,
+    #[serde(default)]
+    pub last_timestamp: Option<i64>,
+    #[serde(default)]
+    pub by_model: Vec<ModelUsageSummary>,
+}
+
+// ---------------------------------------------------------------------------
+// Auxiliary routes (G-10..G-15): bootstrap / features / hub settings /
+// directory / bind / maintenance / activity / telemetry
+// ---------------------------------------------------------------------------
+
+/// One boolean capability / feature flag entry (`GET /api/v1/features` and
+/// the `features` array on `GET /api/v1/bootstrap`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FeatureFlagDto {
+    pub name: String,
+    pub enabled: bool,
+}
+
+/// `GET /api/v1/features` 200 response (`{features: [FeatureFlagDto]}`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FeaturesResponse {
+    pub features: Vec<FeatureFlagDto>,
+}
+
+/// Public (non-secret) hub settings subset returned by `GET /api/v1/bootstrap`
+/// and to non-admin callers of `GET /api/v1/hub/settings`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicHubSettingsDto {
+    #[serde(default)]
+    pub site_name: Option<String>,
+    pub registration_enabled: bool,
+    #[serde(default)]
+    pub default_model: Option<String>,
+    pub telemetry_enabled: bool,
+}
+
+/// `GET /api/v1/bootstrap` 200 response. No secrets are ever included
+/// (`loginMethods` only names the available login mechanisms:
+/// `"password"` and optionally `"adminToken"`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct BootstrapResponse {
+    pub hub_version: String,
+    pub protocol_version: u16,
+    pub api_version: u16,
+    /// `true` when no user exists yet (anonymous first-user registration is
+    /// open).
+    pub needs_bootstrap: bool,
+    pub login_methods: Vec<String>,
+    pub features: Vec<FeatureFlagDto>,
+    pub settings: PublicHubSettingsDto,
+}
+
+/// Whitelisted hub settings (stored in `hub_settings` as JSON; never holds
+/// credentials).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct HubSettingsDto {
+    #[serde(default)]
+    pub site_name: Option<String>,
+    pub registration_enabled: bool,
+    #[serde(default)]
+    pub default_model: Option<String>,
+    pub telemetry_enabled: bool,
+    #[serde(default)]
+    pub feature_flags: BTreeMap<String, bool>,
+}
+
+/// `GET/PUT /api/v1/hub/settings` 200 response. `restricted: true` marks the
+/// non-admin view (`featureFlags` omitted: empty, other fields only the
+/// public subset). `updatedAt` is the newest settings row mtime (epoch ms).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HubSettingsResponse {
+    pub settings: HubSettingsDto,
+    #[serde(default)]
+    pub updated_at: Option<i64>,
+    pub restricted: bool,
+}
+
+/// `PUT /api/v1/hub/settings` body shape (typed form; unknown keys are
+/// rejected with 400 `unknown_setting`). At least one field must be present.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdateHubSettingsRequest {
+    #[serde(default)]
+    pub site_name: Option<String>,
+    #[serde(default)]
+    pub registration_enabled: Option<bool>,
+    #[serde(default)]
+    pub default_model: Option<String>,
+    #[serde(default)]
+    pub telemetry_enabled: Option<bool>,
+    #[serde(default)]
+    pub feature_flags: Option<BTreeMap<String, bool>>,
+}
+
+/// One `hub_audit` row (`GET /api/v1/hub/audit`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HubAuditDto {
+    pub id: String,
+    pub actor: String,
+    pub action: String,
+    pub target: String,
+    #[serde(default)]
+    pub detail: Option<Value>,
+    pub created_at: i64,
+}
+
+/// `GET /api/v1/hub/audit` 200 response (`{entries: [HubAuditDto]}`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HubAuditResponse {
+    pub entries: Vec<HubAuditDto>,
+}
+
+/// One directory entry returned by `GET /api/v1/agent/directory`.
+/// `isSymlink` is `true` for symlinked entries; symlinks whose target escapes
+/// the configured roots are omitted from the listing.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectoryEntryDto {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub is_symlink: bool,
+    pub hidden: bool,
+    #[serde(default)]
+    pub size: Option<i64>,
+}
+
+/// `GET /api/v1/agent/directory?path=&machineId=` 200 response. `parent` is
+/// `null` when the listed directory is (one of) the configured root(s) or its
+/// parent lies outside every allowed root. `truncated` is `true` when more
+/// than `maxEntries` entries existed (sorted: directories first, then name).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentDirectoryResponse {
+    pub path: String,
+    #[serde(default)]
+    pub parent: Option<String>,
+    pub entries: Vec<DirectoryEntryDto>,
+    pub truncated: bool,
+    pub max_entries: u64,
+}
+
+/// `POST /api/v1/bind/codes` 201 response: one-time code (plaintext returned
+/// once), its expiry (epoch ms) and a `berry://bind?hub=...&code=...` URI for
+/// the client to render as a QR code.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BindCodeResponse {
+    pub code: String,
+    pub expires_at: i64,
+    pub bind_uri: String,
+}
+
+/// `POST /api/v1/bind/complete` body.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CompleteBindRequest {
+    pub code: String,
+}
+
+/// `POST /api/v1/bind/complete` 200 response: a fresh user access token bound
+/// to the code owner's account.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CompleteBindResponse {
+    pub access_token: String,
+    #[serde(default)]
+    pub expires_at: Option<i64>,
+    pub user: UserDto,
+    pub namespace: String,
+}
+
+/// `GET /api/v1/bind/codes/{code}` 200 response. `status` is one of
+/// `"valid" | "used" | "expired"`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BindCodeStatusResponse {
+    pub status: String,
+    pub expires_at: i64,
+    #[serde(default)]
+    pub used_at: Option<i64>,
+}
+
+/// `POST /api/v1/maintenance/prune` body (all optional). `olderThanMs` is an
+/// age in milliseconds (`cutoff = now - olderThanMs`); `days` is an age in
+/// days (`cutoff = now - days*86400000`). Supplying both is 400
+/// `invalid_request`; neither uses the configured default days.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MaintenancePruneRequest {
+    #[serde(default)]
+    pub older_than_ms: Option<u64>,
+    #[serde(default)]
+    pub days: Option<u64>,
+}
+
+/// `POST /api/v1/maintenance/prune` 200 response: rows/files removed per
+/// category and the effective cutoff (epoch ms).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MaintenancePruneResponse {
+    pub cutoff_ms: i64,
+    pub events: u64,
+    pub commands: u64,
+    pub auth_tokens: u64,
+    pub bind_codes: u64,
+    pub telemetry_events: u64,
+    /// Archived sessions older than the cutoff purged (with their cascaded
+    /// rows: events/messages/search/state/queue/read-state/...).
+    #[serde(default)]
+    pub archived_sessions: u64,
+    /// `session_events` rows removed with purged archived sessions.
+    #[serde(default)]
+    pub archived_session_events: u64,
+    /// `messages` rows removed with purged archived sessions.
+    #[serde(default)]
+    pub archived_session_messages: u64,
+    pub expired_uploads: u64,
+    pub expired_upload_chunks: u64,
+    pub expired_upload_dirs: u64,
+    pub orphan_blobs: u64,
+    pub orphan_upload_dirs: u64,
+    pub tmp_files: u64,
+}
+
+/// `GET /api/v1/maintenance/status` 200 response: row counts plus blob store
+/// file count / total bytes under the configured blob root.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MaintenanceStatusResponse {
+    pub sessions: i64,
+    pub events: i64,
+    pub messages: i64,
+    pub machines: i64,
+    pub devices: i64,
+    pub files: i64,
+    pub file_uploads: i64,
+    pub auth_tokens: i64,
+    pub bind_codes: i64,
+    pub observations: i64,
+    pub telemetry_events: i64,
+    pub hub_settings: i64,
+    pub blob_files: u64,
+    pub blob_bytes: u64,
+}
+
+/// One observation/activity item (`GET /api/v1/activity` and
+/// `GET /api/v1/sessions/{id}/observations`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ObservationDto {
+    pub seq: i64,
+    pub id: String,
+    pub namespace: String,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub machine_id: Option<String>,
+    pub kind: String,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub payload: Option<Value>,
+    pub created_at: i64,
+}
+
+/// `GET /api/v1/activity` 200 response: newest-first observations plus a
+/// `nextCursor` (last `seq` as decimal string) when a full page was returned.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityResponse {
+    pub items: Vec<ObservationDto>,
+    #[serde(default)]
+    pub next_cursor: Option<String>,
+}
+
+/// One client-reported telemetry event in `POST /api/v1/telemetry/events`.
+/// Wire key for `eventType` is `type` (`"type": "perf"`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TelemetryEventInput {
+    #[serde(rename = "type")]
+    pub event_type: String,
+    pub name: String,
+    #[serde(default)]
+    pub value: Option<f64>,
+    #[serde(default)]
+    pub ts: Option<i64>,
+    #[serde(default)]
+    pub attributes: Option<Value>,
+}
+
+/// `POST /api/v1/telemetry/events` body (`events` 1..=configured batch max,
+/// default 100).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TelemetryIngestRequest {
+    pub events: Vec<TelemetryEventInput>,
+}
+
+/// `POST /api/v1/telemetry/events` 202 response.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TelemetryIngestResponse {
+    pub accepted: u64,
+}
+
+/// One aggregate bucket of `GET /api/v1/telemetry/summary` (`key` is the
+/// `type` or `name` value; `sum`/`avg`/`min`/`max` are `null` when no event
+/// carried a numeric `value`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TelemetryBucketDto {
+    pub key: String,
+    pub count: i64,
+    #[serde(default)]
+    pub sum: Option<f64>,
+    #[serde(default)]
+    pub avg: Option<f64>,
+    #[serde(default)]
+    pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
+}
+
+/// `GET /api/v1/telemetry/summary?from=&to=&namespace=` 200 response.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TelemetrySummaryResponse {
+    #[serde(default)]
+    pub from: Option<i64>,
+    #[serde(default)]
+    pub to: Option<i64>,
+    pub total: i64,
+    pub by_type: Vec<TelemetryBucketDto>,
+    pub by_name: Vec<TelemetryBucketDto>,
+}
+
+/// One stored telemetry event (`GET /api/v1/telemetry/events`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TelemetryEventDto {
+    pub id: String,
+    pub namespace: String,
+    #[serde(default)]
+    pub user_id: Option<String>,
+    #[serde(rename = "type")]
+    pub event_type: String,
+    pub name: String,
+    #[serde(default)]
+    pub value: Option<f64>,
+    pub ts: i64,
+    #[serde(default)]
+    pub attributes: Option<Value>,
+    pub received_at: i64,
+}
+
+/// `GET /api/v1/telemetry/events` 200 response (newest first).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TelemetryEventsResponse {
+    pub events: Vec<TelemetryEventDto>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn usage_summary_dtos_roundtrip_and_use_camel_case() {
+        let by_model = vec![ModelUsageSummary {
+            model: "glm-5.4".into(),
+            input_tokens: 100,
+            output_tokens: 20,
+            cache_read_tokens: 5,
+            cache_creation_tokens: 3,
+            thought_tokens: 7,
+            total_tokens: 120,
+            events: 2,
+        }];
+        let resp = UsageSummaryResponse {
+            input_tokens: 100,
+            output_tokens: 20,
+            cache_read_tokens: 5,
+            cache_creation_tokens: 3,
+            thought_tokens: 7,
+            total_tokens: 120,
+            events: 2,
+            first_timestamp: Some(1_000),
+            last_timestamp: Some(2_000),
+            by_model: by_model.clone(),
+        };
+        let v = serde_json::to_value(&resp).unwrap();
+        assert_eq!(v["inputTokens"], 100);
+        assert_eq!(v["outputTokens"], 20);
+        assert_eq!(v["cacheReadTokens"], 5);
+        assert_eq!(v["cacheCreationTokens"], 3);
+        assert_eq!(v["thoughtTokens"], 7);
+        assert_eq!(v["totalTokens"], 120);
+        assert_eq!(v["events"], 2);
+        assert_eq!(v["firstTimestamp"], 1_000);
+        assert_eq!(v["lastTimestamp"], 2_000);
+        assert_eq!(v["byModel"][0]["model"], "glm-5.4");
+        assert_eq!(v["byModel"][0]["events"], 2);
+        assert!(v.get("by_model").is_none(), "wire keys must be camelCase");
+        let round: UsageSummaryResponse = serde_json::from_value(v).unwrap();
+        assert_eq!(round, resp);
+
+        let model_v = serde_json::to_value(&by_model[0]).unwrap();
+        for key in [
+            "model",
+            "inputTokens",
+            "outputTokens",
+            "cacheReadTokens",
+            "cacheCreationTokens",
+            "thoughtTokens",
+            "totalTokens",
+            "events",
+        ] {
+            assert!(model_v.get(key).is_some(), "missing key `{key}`");
+        }
+        assert_eq!(
+            serde_json::from_value::<ModelUsageSummary>(model_v).unwrap(),
+            by_model[0]
+        );
+
+        // Optional fields may be absent on the wire and decode to defaults.
+        let minimal: UsageSummaryResponse = serde_json::from_value(serde_json::json!({
+            "inputTokens": 1,
+            "outputTokens": 2,
+            "cacheReadTokens": 0,
+            "cacheCreationTokens": 0,
+            "thoughtTokens": 0,
+            "totalTokens": 3,
+            "events": 1
+        }))
+        .unwrap();
+        assert!(minimal.first_timestamp.is_none());
+        assert!(minimal.last_timestamp.is_none());
+        assert!(minimal.by_model.is_empty());
+        assert_eq!(minimal.total_tokens, 3);
+    }
+
+    #[test]
+    fn model_catalog_dtos_roundtrip_and_use_camel_case() {
+        let full = ModelInfo {
+            id: "opus".into(),
+            name: Some("Opus".into()),
+            provider: Some("anthropic".into()),
+            group: Some("claude".into()),
+            description: Some("Claude Opus alias".into()),
+            context_window: Some(1_000_000),
+            max_output_tokens: Some(64_000),
+            reasoning_effort_options: vec!["low".into(), "medium".into()],
+            default_reasoning_effort: Some("max".into()),
+            supports_vision: Some(true),
+            agents: Some(vec!["claude".into()]),
+            tags: vec!["builtin".into()],
+            deprecated: Some(false),
+        };
+        let v = serde_json::to_value(&full).unwrap();
+        assert_eq!(v["id"], "opus");
+        assert_eq!(v["contextWindow"], 1_000_000);
+        assert_eq!(v["maxOutputTokens"], 64_000);
+        assert_eq!(
+            v["reasoningEffortOptions"],
+            serde_json::json!(["low", "medium"])
+        );
+        assert_eq!(v["defaultReasoningEffort"], "max");
+        assert_eq!(v["supportsVision"], true);
+        assert_eq!(v["agents"], serde_json::json!(["claude"]));
+        assert_eq!(v["tags"], serde_json::json!(["builtin"]));
+        assert!(v["deprecated"].is_boolean());
+        let round: ModelInfo = serde_json::from_value(v).unwrap();
+        assert_eq!(round, full);
+
+        // Minimal model: only `id` is needed; defaults fill the rest.
+        let minimal: ModelInfo =
+            serde_json::from_value(serde_json::json!({"id": "mini"})).expect("minimal ModelInfo");
+        assert_eq!(minimal.id, "mini");
+        assert!(minimal.name.is_none());
+        assert!(minimal.agents.is_none());
+        assert!(minimal.reasoning_effort_options.is_empty());
+        assert!(minimal.tags.is_empty());
+
+        let resp = ModelCatalogResponse {
+            models: vec![minimal],
+            source: "builtin".into(),
+            updated_at: None,
+        };
+        let v = serde_json::to_value(&resp).unwrap();
+        assert_eq!(v["source"], "builtin");
+        assert!(v["updatedAt"].is_null());
+        assert_eq!(v["models"][0]["id"], "mini");
+        let round: ModelCatalogResponse = serde_json::from_value(v).unwrap();
+        assert_eq!(round, resp);
+    }
+
+    #[test]
+    fn auth_dtos_roundtrip_and_use_camel_case() {
+        let reg = RegisterRequest {
+            username: "alice".into(),
+            password: "password123".into(),
+            namespace: Some("ns-a".into()),
+        };
+        let v = serde_json::to_value(&reg).unwrap();
+        assert_eq!(v["username"], "alice");
+        assert_eq!(v["namespace"], "ns-a");
+
+        let login = LoginRequest {
+            username: "alice".into(),
+            password: "password123".into(),
+        };
+        let round: LoginRequest =
+            serde_json::from_value(serde_json::to_value(&login).unwrap()).unwrap();
+        assert_eq!(round.username, "alice");
+
+        let user = UserDto {
+            id: "usr_1".into(),
+            username: "alice".into(),
+            namespace: "ns-a".into(),
+            created_at: 123,
+        };
+        let resp = LoginResponse {
+            access_token: "tok".into(),
+            expires_at: None,
+            user,
+        };
+        let v = serde_json::to_value(&resp).unwrap();
+        assert_eq!(v["accessToken"], "tok");
+        assert!(v.get("expiresAt").is_none());
+        assert_eq!(v["user"]["createdAt"], 123);
+
+        let me = MeResponse {
+            user: None,
+            scopes: "admin".into(),
+            namespace: None,
+        };
+        let v = serde_json::to_value(&me).unwrap();
+        assert!(v["user"].is_null());
+        assert_eq!(v["scopes"], "admin");
+        assert!(v.get("namespace").is_none());
+    }
+
+    #[test]
+    fn search_dtos_roundtrip_and_use_camel_case() {
+        let hit = MessageSearchHit {
+            session_id: "s1".into(),
+            message_id: "m1".into(),
+            seq: 7,
+            role: Some("user".into()),
+            snippet: "…北京路…".into(),
+            created_at: 123,
+            session_tag: Some("tag".into()),
+            session_title: None,
+        };
+        let v = serde_json::to_value(&hit).unwrap();
+        assert_eq!(v["sessionId"], "s1");
+        assert_eq!(v["messageId"], "m1");
+        assert_eq!(v["seq"], 7);
+        assert_eq!(v["role"], "user");
+        assert_eq!(v["snippet"], "…北京路…");
+        assert_eq!(v["createdAt"], 123);
+        assert_eq!(v["sessionTag"], "tag");
+        assert!(v["sessionTitle"].is_null());
+        let round: MessageSearchHit = serde_json::from_value(v).unwrap();
+        assert_eq!(round, hit);
+
+        // Optional fields may be absent on the wire.
+        let minimal: MessageSearchHit = serde_json::from_value(serde_json::json!({
+            "sessionId": "s1",
+            "messageId": "m1",
+            "seq": 1,
+            "snippet": "x",
+            "createdAt": 5
+        }))
+        .unwrap();
+        assert!(minimal.role.is_none());
+        assert!(minimal.session_tag.is_none());
+        assert!(minimal.session_title.is_none());
+
+        let resp = SearchResponse {
+            sessions: Vec::new(),
+            messages: vec![hit],
+        };
+        let v = serde_json::to_value(&resp).unwrap();
+        assert!(v["sessions"].is_array());
+        assert_eq!(v["messages"][0]["messageId"], "m1");
+    }
+
+    #[test]
+    fn queue_dtos_roundtrip_and_use_camel_case() {
+        let item = QueuedPromptDto {
+            client_message_id: "cm-1".into(),
+            command_id: Some("cmd-1".into()),
+            prompt: Some("hello".into()),
+            enqueued_at: 1_700_000_000_000,
+        };
+        let v = serde_json::to_value(&item).unwrap();
+        assert_eq!(v["clientMessageId"], "cm-1");
+        assert_eq!(v["commandId"], "cmd-1");
+        assert_eq!(v["prompt"], "hello");
+        assert_eq!(v["enqueuedAt"], 1_700_000_000_000i64);
+        let round: QueuedPromptDto = serde_json::from_value(v).unwrap();
+        assert_eq!(round, item);
+
+        // Optional fields may be absent on the wire.
+        let minimal: QueuedPromptDto = serde_json::from_value(serde_json::json!({
+            "clientMessageId": "cm-2",
+            "enqueuedAt": 5
+        }))
+        .unwrap();
+        assert!(minimal.command_id.is_none());
+        assert!(minimal.prompt.is_none());
+
+        let resp = SessionQueueResponse { items: vec![item] };
+        let v = serde_json::to_value(&resp).unwrap();
+        assert_eq!(v["items"][0]["clientMessageId"], "cm-1");
+        let round: SessionQueueResponse = serde_json::from_value(v).unwrap();
+        assert_eq!(round.items.len(), 1);
+
+        let action = QueuedPromptActionResponse {
+            client_message_id: "cm-1".into(),
+            state: "steered".into(),
+        };
+        let v = serde_json::to_value(&action).unwrap();
+        assert_eq!(v["clientMessageId"], "cm-1");
+        assert_eq!(v["state"], "steered");
+        let round: QueuedPromptActionResponse = serde_json::from_value(v).unwrap();
+        assert_eq!(round, action);
+    }
+
+    #[test]
+    fn terminal_dtos_roundtrip_and_use_camel_case() {
+        let open = TerminalOpenParams {
+            terminal_id: Some("term_1".into()),
+            session_id: "s1".into(),
+            cols: 120,
+            rows: 40,
+            cwd: Some("/tmp".into()),
+            shell: Some("/bin/zsh".into()),
+        };
+        let v = serde_json::to_value(&open).unwrap();
+        assert_eq!(v["terminalId"], "term_1");
+        assert_eq!(v["sessionId"], "s1");
+        assert_eq!(v["cols"], 120);
+        assert_eq!(v["rows"], 40);
+        assert_eq!(v["cwd"], "/tmp");
+        assert_eq!(v["shell"], "/bin/zsh");
+        let round: TerminalOpenParams = serde_json::from_value(v).unwrap();
+        assert_eq!(round, open);
+        // Terminal id / cwd / shell are optional on the wire.
+        let minimal: TerminalOpenParams = serde_json::from_value(serde_json::json!({
+            "sessionId": "s1",
+            "cols": 80,
+            "rows": 24
+        }))
+        .unwrap();
+        assert!(minimal.terminal_id.is_none());
+        assert!(minimal.cwd.is_none());
+        assert!(minimal.shell.is_none());
+
+        let input = TerminalInputParams {
+            terminal_id: "term_1".into(),
+            data: "aGk=".into(),
+        };
+        let v = serde_json::to_value(&input).unwrap();
+        assert_eq!(v["terminalId"], "term_1");
+        assert_eq!(v["data"], "aGk=");
+        assert_eq!(
+            serde_json::from_value::<TerminalInputParams>(v).unwrap(),
+            input
+        );
+
+        let resize = TerminalResizeParams {
+            terminal_id: "term_1".into(),
+            cols: 100,
+            rows: 30,
+        };
+        let v = serde_json::to_value(&resize).unwrap();
+        assert_eq!(v["terminalId"], "term_1");
+        assert_eq!(v["cols"], 100);
+        assert_eq!(v["rows"], 30);
+
+        let close = TerminalCloseParams {
+            terminal_id: "term_1".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&close).unwrap()["terminalId"],
+            "term_1"
+        );
+
+        let opened = TerminalOpened {
+            terminal_id: "term_1".into(),
+            session_id: "s1".into(),
+            cols: 120,
+            rows: 40,
+            shell: None,
+        };
+        let v = serde_json::to_value(&opened).unwrap();
+        assert_eq!(v["terminalId"], "term_1");
+        assert_eq!(v["sessionId"], "s1");
+        assert_eq!(v["cols"], 120);
+        assert_eq!(v["rows"], 40);
+        assert!(v["shell"].is_null());
+        assert_eq!(serde_json::from_value::<TerminalOpened>(v).unwrap(), opened);
+
+        let output = TerminalOutput {
+            terminal_id: "term_1".into(),
+            data: "aGk=".into(),
+        };
+        assert_eq!(serde_json::to_value(&output).unwrap()["data"], "aGk=");
+
+        let exit = TerminalExit {
+            terminal_id: "term_1".into(),
+            exit_code: Some(0),
+            signal: None,
+        };
+        let v = serde_json::to_value(&exit).unwrap();
+        assert_eq!(v["terminalId"], "term_1");
+        assert_eq!(v["exitCode"], 0);
+        assert!(v["signal"].is_null());
+        // Optional exit fields may be omitted on the wire.
+        let minimal: TerminalExit =
+            serde_json::from_value(serde_json::json!({"terminalId": "term_1"})).unwrap();
+        assert!(minimal.exit_code.is_none());
+        assert!(minimal.signal.is_none());
+
+        let err = TerminalError {
+            terminal_id: None,
+            code: "invalid_frame".into(),
+            message: "bad frame".into(),
+        };
+        let v = serde_json::to_value(&err).unwrap();
+        assert!(v["terminalId"].is_null());
+        assert_eq!(v["code"], "invalid_frame");
+        assert_eq!(v["message"], "bad frame");
+
+        let ropen = RunnerTerminalOpenParams {
+            terminal_id: "term_1".into(),
+            session_id: "s1".into(),
+            cols: 80,
+            rows: 24,
+            cwd: None,
+            shell: Some("/bin/sh".into()),
+        };
+        let v = serde_json::to_value(&ropen).unwrap();
+        assert_eq!(v["terminalId"], "term_1");
+        assert_eq!(v["sessionId"], "s1");
+        assert_eq!(v["cols"], 80);
+        assert_eq!(v["rows"], 24);
+        assert!(v["cwd"].is_null());
+        assert_eq!(v["shell"], "/bin/sh");
+
+        let rout = RunnerTerminalOutput {
+            terminal_id: "term_1".into(),
+            data: "aGk=".into(),
+        };
+        let v = serde_json::to_value(&rout).unwrap();
+        assert_eq!(v["terminalId"], "term_1");
+        assert_eq!(v["data"], "aGk=");
+
+        let rexit = RunnerTerminalExit {
+            terminal_id: "term_1".into(),
+            exit_code: None,
+            signal: Some("Killed".into()),
+        };
+        let v = serde_json::to_value(&rexit).unwrap();
+        assert!(v["exitCode"].is_null());
+        assert_eq!(v["signal"], "Killed");
+
+        let rerr = RunnerTerminalError {
+            terminal_id: "term_1".into(),
+            message: "spawn failed".into(),
+        };
+        let v = serde_json::to_value(&rerr).unwrap();
+        assert_eq!(v["terminalId"], "term_1");
+        assert_eq!(v["message"], "spawn failed");
+
+        for (name, method) in [
+            (methods::TERMINAL_OPEN, "terminal.open"),
+            (methods::TERMINAL_INPUT, "terminal.input"),
+            (methods::TERMINAL_RESIZE, "terminal.resize"),
+            (methods::TERMINAL_CLOSE, "terminal.close"),
+            (methods::TERMINAL_OPENED, "terminal.opened"),
+            (methods::TERMINAL_OUTPUT, "terminal.output"),
+            (methods::TERMINAL_EXIT, "terminal.exit"),
+            (methods::TERMINAL_ERROR, "terminal.error"),
+            (
+                methods::HUB_COMMAND_TERMINAL_OPEN,
+                "hub.command.terminal_open",
+            ),
+            (
+                methods::HUB_COMMAND_TERMINAL_INPUT,
+                "hub.command.terminal_input",
+            ),
+            (
+                methods::HUB_COMMAND_TERMINAL_RESIZE,
+                "hub.command.terminal_resize",
+            ),
+            (
+                methods::HUB_COMMAND_TERMINAL_CLOSE,
+                "hub.command.terminal_close",
+            ),
+            (methods::RUNNER_TERMINAL_OUTPUT, "runner.terminal_output"),
+            (methods::RUNNER_TERMINAL_EXIT, "runner.terminal_exit"),
+            (methods::RUNNER_TERMINAL_ERROR, "runner.terminal_error"),
+        ] {
+            assert_eq!(name, method);
+        }
+    }
+
+    #[test]
+    fn frame_roundtrips() {
+        let req = RpcRequest {
+            id: "c1".into(),
+            method: methods::CLIENT_SUBSCRIBE.into(),
+            params: Some(serde_json::json!({"sessionId":"s1","after":{"epoch":1,"seq":3}})),
+        };
+        let s = serde_json::to_string(&req).unwrap();
+        let back: RpcRequest = serde_json::from_str(&s).unwrap();
+        assert_eq!(back.method, "client.subscribe");
+        assert_eq!(back.id, "c1");
+    }
+
+    #[test]
+    fn hello_basics() {
+        let h = HubHello {
+            protocol_version: PROTOCOL_VERSION,
+            api_version: API_VERSION,
+            client_kind: "runner".into(),
+            client_version: Some("0.1.0".into()),
+            capabilities: None,
+            token: None,
+        };
+        let v = serde_json::to_value(&h).unwrap();
+        assert_eq!(v["protocolVersion"], 1);
+        assert_eq!(v["clientKind"], "runner");
+    }
+
+    #[test]
+    fn respond_question_dto_roundtrip_and_method() {
+        assert_eq!(
+            methods::HUB_COMMAND_RESPOND_QUESTION,
+            "hub.command.respond_question"
+        );
+        assert_eq!(
+            methods::HUB_COMMAND_RESPOND_PERMISSION,
+            "hub.command.respond_permission"
+        );
+        let params = RespondQuestionParams {
+            command_id: "cmd-1".into(),
+            session_id: "sess-1".into(),
+            request_id: "q-1".into(),
+            answers: Some(serde_json::json!({"choice": "A"})),
+        };
+        let v = serde_json::to_value(&params).unwrap();
+        assert_eq!(v["commandId"], "cmd-1");
+        assert_eq!(v["sessionId"], "sess-1");
+        assert_eq!(v["requestId"], "q-1");
+        assert_eq!(v["answers"]["choice"], "A");
+        let round: RespondQuestionParams = serde_json::from_value(v).unwrap();
+        assert_eq!(round.command_id, "cmd-1");
+        assert_eq!(round.session_id, "sess-1");
+        assert_eq!(round.request_id, "q-1");
+        assert_eq!(round.answers, Some(serde_json::json!({"choice": "A"})));
+
+        // `answers` is optional on the wire (omitted = decline).
+        let minimal: RespondQuestionParams = serde_json::from_value(serde_json::json!({
+            "commandId": "c",
+            "sessionId": "s",
+            "requestId": "r"
+        }))
+        .unwrap();
+        assert!(minimal.answers.is_none());
+        let serialized = serde_json::to_value(&minimal).unwrap();
+        assert!(serialized["answers"].is_null());
+    }
+
+    #[test]
+    fn mode_goal_plan_dtos_roundtrip_and_methods() {
+        assert_eq!(
+            methods::HUB_COMMAND_SESSION_CONFIG,
+            "hub.command.session_config"
+        );
+        assert_eq!(methods::HUB_COMMAND_GOAL, "hub.command.goal");
+        assert_eq!(
+            methods::HUB_COMMAND_PLAN_RESPONSE,
+            "hub.command.plan_response"
+        );
+
+        // Mode request / response.
+        let req: SetSessionModeRequest = serde_json::from_value(serde_json::json!({
+            "permissionMode": "plan",
+            "interactionMode": "default",
+            "commandId": "cmd-1"
+        }))
+        .unwrap();
+        assert_eq!(req.permission_mode.as_deref(), Some("plan"));
+        assert_eq!(req.interaction_mode.as_deref(), Some("default"));
+        assert_eq!(req.command_id.as_deref(), Some("cmd-1"));
+        let empty: SetSessionModeRequest = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(empty.permission_mode.is_none());
+        assert!(empty.interaction_mode.is_none());
+
+        let mode = SessionModeDto {
+            mode: None,
+            permission_mode: Some("plan".into()),
+            interaction_mode: Some("default".into()),
+        };
+        let v = serde_json::to_value(&mode).unwrap();
+        assert_eq!(v["permissionMode"], "plan");
+        assert_eq!(v["interactionMode"], "default");
+        assert!(v["mode"].is_null());
+        assert_eq!(serde_json::from_value::<SessionModeDto>(v).unwrap(), mode);
+
+        let resp = SetSessionModeResponse {
+            session: SessionDto::default(),
+            mode: mode.clone(),
+            dispatched: true,
+            command_id: "cmd-1".into(),
+        };
+        let v = serde_json::to_value(&resp).unwrap();
+        assert_eq!(v["dispatched"], true);
+        assert_eq!(v["commandId"], "cmd-1");
+        assert_eq!(v["mode"]["permissionMode"], "plan");
+        assert!(v["session"].is_object());
+
+        let params = SessionConfigCommandParams {
+            command_id: "cmd-1".into(),
+            session_id: "s1".into(),
+            permission_mode: Some("plan".into()),
+            interaction_mode: None,
+        };
+        let v = serde_json::to_value(&params).unwrap();
+        assert_eq!(v["commandId"], "cmd-1");
+        assert_eq!(v["sessionId"], "s1");
+        assert_eq!(v["permissionMode"], "plan");
+        assert!(v["interactionMode"].is_null());
+
+        // Goal request accepts `budget` as an alias for `tokenBudget`.
+        let goal: GoalCommandRequest = serde_json::from_value(serde_json::json!({
+            "command": "set",
+            "objective": "ship it",
+            "budget": 5000,
+            "commandId": "cmd-g"
+        }))
+        .unwrap();
+        assert_eq!(goal.command, "set");
+        assert_eq!(goal.objective.as_deref(), Some("ship it"));
+        assert_eq!(goal.token_budget, Some(5000));
+        let v = serde_json::to_value(&goal).unwrap();
+        assert_eq!(v["tokenBudget"], 5000);
+        assert!(v.get("budget").is_none());
+
+        let gparams = GoalCommandParams {
+            command_id: "cmd-g".into(),
+            session_id: "s1".into(),
+            command: "set".into(),
+            objective: Some("ship it".into()),
+            token_budget: Some(5000),
+        };
+        let v = serde_json::to_value(&gparams).unwrap();
+        assert_eq!(v["commandId"], "cmd-g");
+        assert_eq!(v["sessionId"], "s1");
+        assert_eq!(v["command"], "set");
+        assert_eq!(v["tokenBudget"], 5000);
+        let round: GoalCommandParams = serde_json::from_value(v).unwrap();
+        assert_eq!(round.objective.as_deref(), Some("ship it"));
+
+        let gresp = GoalCommandResponse {
+            command_id: "cmd-g".into(),
+            command: "set".into(),
+            state: "dispatched".into(),
+            goal: Some(GoalRecord::default()),
+            event_ids: vec!["evt_1".into()],
+        };
+        let v = serde_json::to_value(&gresp).unwrap();
+        assert_eq!(v["command"], "set");
+        assert_eq!(v["state"], "dispatched");
+        assert_eq!(v["eventIds"][0], "evt_1");
+        assert!(v["goal"].is_object());
+
+        // Plan response request / params / response.
+        let preq: PlanResponseRequest = serde_json::from_value(serde_json::json!({
+            "planId": "p1",
+            "decision": "reject",
+            "feedback": "try again",
+            "commandId": "cmd-p"
+        }))
+        .unwrap();
+        assert_eq!(preq.plan_id, "p1");
+        assert_eq!(preq.decision, "reject");
+        assert_eq!(preq.feedback.as_deref(), Some("try again"));
+        let pparams = PlanResponseCommandParams {
+            command_id: "cmd-p".into(),
+            session_id: "s1".into(),
+            plan_id: "p1".into(),
+            decision: "approve".into(),
+            feedback: None,
+        };
+        let v = serde_json::to_value(&pparams).unwrap();
+        assert_eq!(v["planId"], "p1");
+        assert_eq!(v["decision"], "approve");
+        assert!(v["feedback"].is_null());
+        let round: PlanResponseCommandParams = serde_json::from_value(v).unwrap();
+        assert_eq!(round.session_id, "s1");
+
+        let presp = PlanResponseResponse {
+            command_id: "cmd-p".into(),
+            plan_id: "p1".into(),
+            decision: "reject".into(),
+            state: "dispatched".into(),
+            plan: Some(PlanRecord::default()),
+            event_ids: vec!["evt_2".into()],
+        };
+        let v = serde_json::to_value(&presp).unwrap();
+        assert_eq!(v["planId"], "p1");
+        assert_eq!(v["decision"], "reject");
+        assert_eq!(v["eventIds"][0], "evt_2");
+        assert!(v["plan"].is_object());
+    }
+
+    #[test]
+    fn fork_rewind_dtos_roundtrip_and_use_camel_case() {
+        let req = ForkSessionRequest {
+            upto_seq: Some(3),
+            tag: Some("branch".into()),
+            new_id: Some("fork-1".into()),
+        };
+        let v = serde_json::to_value(&req).unwrap();
+        assert_eq!(v["uptoSeq"], 3);
+        assert_eq!(v["tag"], "branch");
+        assert_eq!(v["newId"], "fork-1");
+        let round: ForkSessionRequest = serde_json::from_value(v).unwrap();
+        assert_eq!(round.upto_seq, Some(3));
+        assert_eq!(round.tag.as_deref(), Some("branch"));
+        assert_eq!(round.new_id.as_deref(), Some("fork-1"));
+
+        // Every fork field is optional on the wire (`{}` = full fork).
+        let empty: ForkSessionRequest = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(empty.upto_seq.is_none());
+        assert!(empty.tag.is_none());
+        assert!(empty.new_id.is_none());
+
+        let rewind = RewindSessionRequest { to_seq: 2 };
+        let v = serde_json::to_value(&rewind).unwrap();
+        assert_eq!(v["toSeq"], 2);
+        let round: RewindSessionRequest = serde_json::from_value(v).unwrap();
+        assert_eq!(round.to_seq, 2);
+
+        let session = crate::records::SessionDto::default();
+        let fork_resp = ForkSessionResponse {
+            session: session.clone(),
+        };
+        let v = serde_json::to_value(&fork_resp).unwrap();
+        assert!(v["session"].is_object());
+        let rewind_resp = RewindSessionResponse { session };
+        let v = serde_json::to_value(&rewind_resp).unwrap();
+        assert!(v["session"].is_object());
+    }
+
+    #[test]
+    fn file_attachment_dtos_roundtrip_camel_case_and_optional_attachments() {
+        let att = AttachmentRef {
+            file_id: "file_abc".into(),
+            filename: Some("pic.png".into()),
+            mime: Some("image/png".into()),
+            size: Some(42),
+        };
+        let v = serde_json::to_value(&att).unwrap();
+        assert_eq!(v["fileId"], "file_abc");
+        assert_eq!(v["filename"], "pic.png");
+        assert_eq!(v["mime"], "image/png");
+        assert_eq!(v["size"], 42);
+        // Minimal ref only carries fileId.
+        let minimal: AttachmentRef = serde_json::from_str(r#"{"fileId":"file_x"}"#).unwrap();
+        assert!(minimal.filename.is_none());
+        assert!(minimal.mime.is_none());
+        assert!(minimal.size.is_none());
+
+        let params = PromptCommandParams {
+            command_id: "cmd_1".into(),
+            session_id: "sess_1".into(),
+            prompt: "see attached".into(),
+            client_message_id: None,
+            cwd: None,
+            attachments: None,
+        };
+        let v = serde_json::to_value(&params).unwrap();
+        assert!(
+            v.get("attachments").is_none(),
+            "attachments must be omitted when absent"
+        );
+        let with = PromptCommandParams {
+            attachments: Some(vec![att.clone()]),
+            ..params
+        };
+        let v = serde_json::to_value(&with).unwrap();
+        assert_eq!(v["attachments"][0]["fileId"], "file_abc");
+        let round: PromptCommandParams = serde_json::from_value(v).unwrap();
+        assert_eq!(round.attachments.unwrap().len(), 1);
+        // Older frames without attachments still decode.
+        let legacy: PromptCommandParams = serde_json::from_str(
+            r#"{"commandId":"c","sessionId":"s","prompt":"hi","clientMessageId":null,"cwd":null}"#,
+        )
+        .unwrap();
+        assert!(legacy.attachments.is_none());
+
+        let file = FileDto {
+            file_id: "file_abc".into(),
+            namespace: "default".into(),
+            user_id: None,
+            session_id: Some("sess_1".into()),
+            filename: "pic.png".into(),
+            mime: "image/png".into(),
+            size: 42,
+            sha256: "a".repeat(64),
+            status: "complete".into(),
+            url: "/api/v1/files/file_abc/content".into(),
+            metadata: None,
+            created_at: 1000,
+        };
+        let v = serde_json::to_value(&file).unwrap();
+        assert_eq!(v["fileId"], "file_abc");
+        assert_eq!(v["sessionId"], "sess_1");
+        assert_eq!(v["createdAt"], 1000);
+        let round: FileDto = serde_json::from_value(v).unwrap();
+        assert_eq!(round.file_id, "file_abc");
+
+        let init = InitFileUploadRequest {
+            filename: "a.bin".into(),
+            mime: Some("application/octet-stream".into()),
+            size: Some(10),
+            sha256: None,
+            session_id: None,
+        };
+        let v = serde_json::to_value(&init).unwrap();
+        assert_eq!(v["filename"], "a.bin");
+        assert!(v["sessionId"].is_null());
+        // `mimeType` legacy alias decodes into `mime`.
+        let aliased: InitFileUploadRequest =
+            serde_json::from_str(r#"{"filename":"a.bin","mimeType":"text/plain"}"#).unwrap();
+        assert_eq!(aliased.mime.as_deref(), Some("text/plain"));
+        assert!(aliased.size.is_none());
+    }
+
+    #[test]
+    fn auxiliary_dtos_roundtrip_camel_case_and_type_rename() {
+        let mut flags = BTreeMap::new();
+        flags.insert("betaUi".to_string(), true);
+        let settings = HubSettingsDto {
+            site_name: Some("Berry Hub".into()),
+            registration_enabled: false,
+            default_model: Some("glm-5.4".into()),
+            telemetry_enabled: true,
+            feature_flags: flags,
+        };
+        let v = serde_json::to_value(&settings).unwrap();
+        assert_eq!(v["siteName"], "Berry Hub");
+        assert_eq!(v["registrationEnabled"], false);
+        assert_eq!(v["defaultModel"], "glm-5.4");
+        assert_eq!(v["featureFlags"]["betaUi"], true);
+        assert_eq!(
+            serde_json::from_value::<HubSettingsDto>(v).unwrap(),
+            settings
+        );
+
+        let req: UpdateHubSettingsRequest = serde_json::from_value(serde_json::json!({
+            "siteName": "X",
+            "telemetryEnabled": false
+        }))
+        .unwrap();
+        assert_eq!(req.site_name.as_deref(), Some("X"));
+        assert_eq!(req.telemetry_enabled, Some(false));
+        assert!(
+            serde_json::from_value::<UpdateHubSettingsRequest>(
+                serde_json::json!({"unknown": true})
+            )
+            .is_err(),
+            "unknown settings must not deserialize"
+        );
+
+        let boot = BootstrapResponse {
+            hub_version: "1.2.3".into(),
+            protocol_version: PROTOCOL_VERSION,
+            api_version: API_VERSION,
+            needs_bootstrap: true,
+            login_methods: vec!["password".into()],
+            features: vec![FeatureFlagDto {
+                name: "files".into(),
+                enabled: true,
+            }],
+            settings: PublicHubSettingsDto {
+                site_name: None,
+                registration_enabled: true,
+                default_model: None,
+                telemetry_enabled: true,
+            },
+        };
+        let v = serde_json::to_value(&boot).unwrap();
+        assert_eq!(v["hubVersion"], "1.2.3");
+        assert_eq!(v["needsBootstrap"], true);
+        assert_eq!(v["loginMethods"][0], "password");
+        assert_eq!(v["features"][0]["name"], "files");
+        assert_eq!(v["settings"]["registrationEnabled"], true);
+
+        let input: TelemetryEventInput = serde_json::from_value(serde_json::json!({
+            "type": "perf",
+            "name": "session_open_ms",
+            "value": 12.5,
+            "attributes": {"platform": "ios"}
+        }))
+        .unwrap();
+        assert_eq!(input.event_type, "perf");
+        let v = serde_json::to_value(&input).unwrap();
+        assert_eq!(v["type"], "perf");
+        assert!(v.get("eventType").is_none(), "wire key is `type`");
+        let dto = TelemetryEventDto {
+            id: "tel_1".into(),
+            namespace: "default".into(),
+            user_id: None,
+            event_type: "perf".into(),
+            name: "n".into(),
+            value: None,
+            ts: 10,
+            attributes: None,
+            received_at: 20,
+        };
+        let v = serde_json::to_value(&dto).unwrap();
+        assert_eq!(v["type"], "perf");
+        assert_eq!(v["receivedAt"], 20);
+
+        let activity = ActivityResponse {
+            items: vec![ObservationDto {
+                seq: 7,
+                id: "obs_1".into(),
+                namespace: "default".into(),
+                session_id: Some("s1".into()),
+                machine_id: None,
+                kind: "turn.started".into(),
+                summary: Some("turn-1".into()),
+                payload: Some(serde_json::json!({"turnId": "turn-1"})),
+                created_at: 100,
+            }],
+            next_cursor: Some("7".into()),
+        };
+        let v = serde_json::to_value(&activity).unwrap();
+        assert_eq!(v["items"][0]["sessionId"], "s1");
+        assert_eq!(v["items"][0]["createdAt"], 100);
+        assert_eq!(v["nextCursor"], "7");
+
+        let bind = BindCodeResponse {
+            code: "ABCDEFGH".into(),
+            expires_at: 50,
+            bind_uri: "berry://bind?code=ABCDEFGH".into(),
+        };
+        let v = serde_json::to_value(&bind).unwrap();
+        assert_eq!(v["expiresAt"], 50);
+        assert_eq!(v["bindUri"], "berry://bind?code=ABCDEFGH");
+
+        let prune = MaintenancePruneResponse {
+            cutoff_ms: 1,
+            events: 2,
+            commands: 3,
+            auth_tokens: 0,
+            bind_codes: 0,
+            telemetry_events: 0,
+            archived_sessions: 0,
+            archived_session_events: 0,
+            archived_session_messages: 0,
+            expired_uploads: 0,
+            expired_upload_chunks: 0,
+            expired_upload_dirs: 0,
+            orphan_blobs: 0,
+            orphan_upload_dirs: 0,
+            tmp_files: 0,
+        };
+        let v = serde_json::to_value(&prune).unwrap();
+        assert_eq!(v["cutoffMs"], 1);
+        assert_eq!(v["authTokens"], 0);
+        assert_eq!(v["orphanBlobs"], 0);
+
+        let dir = AgentDirectoryResponse {
+            path: "/srv".into(),
+            parent: None,
+            entries: vec![DirectoryEntryDto {
+                name: "sub".into(),
+                path: "/srv/sub".into(),
+                is_dir: true,
+                is_symlink: false,
+                hidden: false,
+                size: None,
+            }],
+            truncated: false,
+            max_entries: 500,
+        };
+        let v = serde_json::to_value(&dir).unwrap();
+        assert_eq!(v["entries"][0]["isDir"], true);
+        assert_eq!(v["maxEntries"], 500);
+    }
+}

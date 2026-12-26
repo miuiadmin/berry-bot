@@ -1,0 +1,2033 @@
+/**
+ * Core event projection + live subscription adapter (W1.5 §5.6).
+ *
+ * Maps the Rust hub's live BerryEvent payloads (as delivered through
+ * `BerryCoreBridge.onBerryEvent`, after the wasm core has ingested them) into
+ * the legacy `SyncEvent` shapes the old Web's `useSSE` data pipeline already
+ * knows how to apply:
+ *
+ *   P0 covered here:
+ *     - connection-changed / heartbeat (synthetic, subscription-level)
+ *     - session-added / session-updated / session-removed (global list diff)
+ *     - stream-baseline / stream-delta / stream-end (text + reasoning,
+ *       UTF-16 offsets recomputed from the full core stream text)
+ *     - message-received (settled assistant line + localId echo)
+ *     - messages-consumed / messages-indeterminate / messages-requeued /
+ *       message-cancelled / delivery-verified / prompt-wait-changed
+ *     - session-updated patches for turn.*, session.state.changed,
+ *       session.mode.changed, session.title.changed, tool.* (derivedToolWork),
+ *       permission.* / question.* (versioned agentState), plan.updated (todos),
+ *       background.* (counts/tasks)
+ *     - messages-invalidated after a snapshot resync
+ *
+ *   W1.6 adds:
+ *     - goal.* / goal.command (legacy thread-goal events), error.* folded into
+ *       one error row per session (occurred → retry → resolved), context
+ *       compaction.*, usage.* (codex token_count feeding latestUsage),
+ *       usage.rate_limit (limit-reached/limit-warning), subagent.* (agent-run
+ *       cards), workflow.*, artifact.*, notice (toast), background.attention
+ *       (toast), session.settings.changed (whitelisted patch);
+ *     - tool.* synthesizes legacy tool_use/tool_result timeline rows from the
+ *       new ToolCallRecord (and snapshot `tools` are replayed at open/resync);
+ *     - turn.ended closes any stream the settled event left open; duplicate
+ *       event frames (same epoch+seq+type) and late deltas after a settled
+ *       stream are ignored.
+ *
+ * This module only imports pure projections and types; it never loads wasm or
+ * touches the old ApiClient.
+ */
+
+import type { SyncEvent } from '@/types/api'
+import {
+    isRecord,
+    projectCoreMessage,
+    projectSession,
+    projectThreadGoal,
+    projectToolCallMessage,
+    projectToolResultMessage
+} from './projections'
+import type {
+    CoreSessionViewModel,
+    LegacyTodoItem,
+    NormalizedSessionDto,
+    NormalizedSessionView,
+    PlanEntryLike
+} from './projections'
+import type { BerryCoreBridge, ConnectionChangeListener, StateChange, StateChangeListener } from './index'
+
+const PERMISSION_MODES = new Set([
+    'default', 'acceptEdits', 'auto', 'bypassPermissions', 'plan', 'ask', 'debug',
+    'autoReview', 'read-only', 'safe-yolo', 'yolo', 'request-review', 'always-proceed'
+])
+
+const OPEN_TOOL_STATUSES = new Set(['pending', 'in_progress', 'awaiting_approval'])
+const ACTIVE_BACKGROUND_STATUSES = new Set(['running', 'monitoring', 'waiting', 'blocked'])
+
+export interface CoreEventHubDiagnostics {
+    unmappedEventTypes: Map<string, number>
+    /** Known event types intentionally absorbed without a visible projection. */
+    noopEventTypes: Map<string, number>
+}
+
+export interface CoreEventHubOptions {
+    bridge: BerryCoreBridge
+    now?: () => number
+}
+
+interface StreamTrackerEntry {
+    kind: 'text' | 'reasoning'
+    text: string
+    /** Whether a `stream-baseline` for this stream was already emitted to old UI. */
+    announced: boolean
+}
+
+type EventListener = (event: SyncEvent) => void
+type GapListener = (sessionId: string) => void
+
+function nonEmptyString(value: unknown): string | null {
+    if (typeof value !== 'string') return null
+    const trimmed = value.trim()
+    return trimmed.length > 0 ? trimmed : null
+}
+
+function finiteNumber(value: unknown): number | null {
+    return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function streamKindOf(value: unknown): 'text' | 'reasoning' {
+    return value === 'reasoning' ? 'reasoning' : 'text'
+}
+
+function todoFromEntry(entry: PlanEntryLike): LegacyTodoItem {
+    const rawStatus = typeof entry.status === 'string' ? entry.status : ''
+    const status: LegacyTodoItem['status'] = rawStatus === 'in_progress' || rawStatus === 'completed' || rawStatus === 'pending'
+        ? rawStatus
+        : 'pending'
+    const rawPriority = typeof entry.priority === 'string' ? entry.priority : ''
+    const priority: LegacyTodoItem['priority'] = rawPriority === 'high' || rawPriority === 'medium' || rawPriority === 'low'
+        ? rawPriority
+        : 'medium'
+    const item: LegacyTodoItem = {
+        id: typeof entry.id === 'string' ? entry.id : '',
+        content: typeof entry.content === 'string' ? entry.content : '',
+        status,
+        priority
+    }
+    if (typeof entry.activeForm === 'string' && entry.activeForm.length > 0) item.activeForm = entry.activeForm
+    return item
+}
+
+function backgroundTasksFromView(view: NormalizedSessionView | null): Array<{ id: string; type: string; description: string }> {
+    if (!view) return []
+    return view.background.filter(isRecord).map((task) => {
+        const kind = typeof task.kind === 'string' ? task.kind : 'unknown'
+        return {
+            id: typeof task.taskId === 'string' ? task.taskId : '',
+            type: kind,
+            description: (typeof task.label === 'string' && task.label)
+                || (typeof task.description === 'string' && task.description)
+                || (typeof task.command === 'string' && task.command)
+                || kind
+        }
+    })
+}
+
+/**
+ * Shared per-bridge event mapper. One instance per `BerryCoreBridge` (obtained
+ * through `subscribeCoreEvents`); tests may construct it directly and drive
+ * `handleBerryEvent` / `handleStateChanges`.
+ */
+export class CoreEventHub {
+    readonly diagnostics: CoreEventHubDiagnostics = {
+        unmappedEventTypes: new Map(),
+        noopEventTypes: new Map()
+    }
+    private readonly bridge: BerryCoreBridge
+    private readonly now: () => number
+    private readonly listeners = new Set<EventListener>()
+    private readonly gapListeners = new Set<GapListener>()
+    private readonly streamTexts = new Map<string, Map<string, StreamTrackerEntry>>()
+    private readonly openedSessions = new Set<string>()
+    private readonly pendingResync = new Set<string>()
+    private readonly seenEvents = new Map<string, Set<string>>()
+    private readonly settledStreams = new Map<string, Set<string>>()
+    private readonly syntheticFingerprints = new Map<string, Map<string, string>>()
+    private readonly syntheticCreatedAt = new Map<string, Map<string, number>>()
+    private readonly latestError = new Map<string, { errorId: string | null; syntheticId: string }>()
+    private readonly compactionSummaries = new Map<string, Map<string, string>>()
+    private readonly goalIds = new Map<string, string>()
+    private started = false
+    private unsubscribers: Array<() => void> = []
+
+    constructor(options: CoreEventHubOptions) {
+        this.bridge = options.bridge
+        this.now = options.now ?? (() => Date.now())
+    }
+
+    start(): void {
+        if (this.started) return
+        this.started = true
+        this.unsubscribers = [
+            this.bridge.onBerryEvent((sessionId, event) => {
+                this.handleBerryEvent(sessionId, event)
+            }),
+            this.bridge.onStateChange((changes) => {
+                this.handleStateChanges(changes)
+            })
+        ]
+    }
+
+    stop(): void {
+        if (!this.started) return
+        this.started = false
+        for (const unsub of this.unsubscribers) {
+            try { unsub() } catch { /* ignore */ }
+        }
+        this.unsubscribers = []
+    }
+
+    onEvent(listener: EventListener): () => void {
+        this.listeners.add(listener)
+        return () => { this.listeners.delete(listener) }
+    }
+
+    onStreamGap(listener: GapListener): () => void {
+        this.gapListeners.add(listener)
+        return () => { this.gapListeners.delete(listener) }
+    }
+
+    /** Called by a full-session subscription after the snapshot+subscribe sequence succeeded. */
+    markOpen(sessionId: string): void {
+        this.openedSessions.add(sessionId)
+        this.pendingResync.delete(sessionId)
+        const vm = this.viewFor(sessionId)
+        this.resetStreamTrackers(sessionId, vm)
+        this.syncHistoricalSynthetic(sessionId, vm)
+    }
+
+    markClosed(sessionId: string): void {
+        this.openedSessions.delete(sessionId)
+        this.pendingResync.delete(sessionId)
+        this.streamTexts.delete(sessionId)
+        this.seenEvents.delete(sessionId)
+        this.settledStreams.delete(sessionId)
+        this.syntheticFingerprints.delete(sessionId)
+        this.syntheticCreatedAt.delete(sessionId)
+        this.latestError.delete(sessionId)
+        this.compactionSummaries.delete(sessionId)
+        this.goalIds.delete(sessionId)
+    }
+
+    /** Re-seed stream trackers from a freshly loaded snapshot view. */
+    private resetStreamTrackers(sessionId: string, vm: CoreSessionViewModel | null): void {
+        const tracker = this.streamMap(sessionId)
+        tracker.clear()
+        for (const stream of vm?.raw.streams ?? []) {
+            if (typeof stream.streamId === 'string' && stream.streamId.length > 0) {
+                tracker.set(stream.streamId, {
+                    kind: streamKindOf(stream.kind),
+                    text: typeof stream.text === 'string' ? stream.text : '',
+                    // Seeded from the snapshot — the old window has not seen a
+                    // baseline for it yet (emit one before the first delta).
+                    announced: false
+                })
+            }
+        }
+    }
+
+    /** Ask the next `snapshot_applied` for this session to emit `messages-invalidated`. */
+    markResyncPending(sessionId: string): void {
+        this.pendingResync.add(sessionId)
+    }
+
+    /**
+     * Emit an event supplied outside the BerryEvent mapping (the facade uses it
+     * for the synthetic `messages-consumed` acknowledgement of a directly
+     * dispatched prompt, which the Rust hub does not append as `prompt.consumed`).
+     */
+    publish(event: SyncEvent): void {
+        this.emit(event)
+    }
+
+    private emit(event: SyncEvent): void {
+        for (const listener of [...this.listeners]) {
+            try {
+                listener(event)
+            } catch {
+                /* listener errors must not break the transport */
+            }
+        }
+    }
+
+    private emitGap(sessionId: string): void {
+        for (const listener of [...this.gapListeners]) {
+            try {
+                listener(sessionId)
+            } catch {
+                /* ignore */
+            }
+        }
+    }
+
+    private streamMap(sessionId: string): Map<string, StreamTrackerEntry> {
+        let map = this.streamTexts.get(sessionId)
+        if (!map) {
+            map = new Map()
+            this.streamTexts.set(sessionId, map)
+        }
+        return map
+    }
+
+    private viewFor(sessionId: string): CoreSessionViewModel | null {
+        const vm = this.bridge.view(sessionId)
+        return vm && vm.sessionId === sessionId ? vm : null
+    }
+
+    private eventSeq(event: Record<string, unknown>): number {
+        const seq = finiteNumber(event.seq)
+        return seq !== null && seq >= 0 ? Math.trunc(seq) : 0
+    }
+
+    private eventTimestamp(event: Record<string, unknown>): number {
+        return finiteNumber(event.timestamp) ?? this.now()
+    }
+
+    private countUnmapped(type: string): void {
+        this.diagnostics.unmappedEventTypes.set(type, (this.diagnostics.unmappedEventTypes.get(type) ?? 0) + 1)
+    }
+
+    private countNoop(type: string): void {
+        this.diagnostics.noopEventTypes.set(type, (this.diagnostics.noopEventTypes.get(type) ?? 0) + 1)
+    }
+
+    private syntheticMap(sessionId: string): Map<string, string> {
+        let map = this.syntheticFingerprints.get(sessionId)
+        if (!map) {
+            map = new Map()
+            this.syntheticFingerprints.set(sessionId, map)
+        }
+        return map
+    }
+
+    private syntheticCreatedMap(sessionId: string): Map<string, number> {
+        let map = this.syntheticCreatedAt.get(sessionId)
+        if (!map) {
+            map = new Map()
+            this.syntheticCreatedAt.set(sessionId, map)
+        }
+        return map
+    }
+
+    private compactionMap(sessionId: string): Map<string, string> {
+        let map = this.compactionSummaries.get(sessionId)
+        if (!map) {
+            map = new Map()
+            this.compactionSummaries.set(sessionId, map)
+        }
+        return map
+    }
+
+    private settledSet(sessionId: string): Set<string> {
+        let set = this.settledStreams.get(sessionId)
+        if (!set) {
+            set = new Set()
+            this.settledStreams.set(sessionId, set)
+        }
+        return set
+    }
+
+    private clearSynthetic(sessionId: string): void {
+        this.syntheticFingerprints.delete(sessionId)
+        this.syntheticCreatedAt.delete(sessionId)
+        this.latestError.delete(sessionId)
+        // compaction summaries are kept: a resync should still know the
+        // summary text for the completion event.
+    }
+
+    /**
+     * Emit a synthetic legacy `message-received` row, deduped by stable id +
+     * content fingerprint so replayed/duplicate events and snapshot resyncs
+     * do not duplicate or churn the old message window. The first observed
+     * createdAt for an id is preserved across content updates.
+     */
+    private emitSyntheticMessage(
+        sessionId: string,
+        id: string,
+        createdAt: number,
+        content: Record<string, unknown>,
+        options: { text?: string | null } = {}
+    ): boolean {
+        let fingerprint: string
+        try {
+            fingerprint = JSON.stringify(content)
+        } catch {
+            fingerprint = String(id)
+        }
+        const fingerprints = this.syntheticMap(sessionId)
+        if (fingerprints.get(id) === fingerprint) return false
+        fingerprints.set(id, fingerprint)
+        const createdMap = this.syntheticCreatedMap(sessionId)
+        let seatedAt = createdMap.get(id)
+        if (seatedAt === undefined) {
+            seatedAt = createdAt
+            createdMap.set(id, seatedAt)
+        }
+        this.emit({
+            type: 'message-received',
+            sessionId,
+            message: {
+                id,
+                seq: null,
+                localId: null,
+                content,
+                createdAt: seatedAt,
+                invokedAt: null,
+                role: 'assistant',
+                text: options.text ?? null
+            }
+        } as unknown as SyncEvent)
+        return true
+    }
+
+    private legacyEventEnvelope(data: Record<string, unknown>): Record<string, unknown> {
+        return { role: 'agent', content: { type: 'event', data } }
+    }
+
+    // -----------------------------------------------------------------------
+    // StateChange path: resync / invalidation signals only
+    // -----------------------------------------------------------------------
+
+    handleStateChanges(changes: StateChange[]): void {
+        for (const change of changes) {
+            const sessionId = typeof change.sessionId === 'string' ? change.sessionId : ''
+            if (!sessionId) continue
+            if (change.type === 'needs_resync') {
+                if (this.openedSessions.has(sessionId)) this.pendingResync.add(sessionId)
+                continue
+            }
+            if (change.type === 'stream_desync') {
+                if (this.openedSessions.has(sessionId)) {
+                    // The bridge schedules a full resync for stream_desync; ask
+                    // the next snapshot_applied to invalidate the old window.
+                    this.pendingResync.add(sessionId)
+                    this.emitGap(sessionId)
+                }
+                continue
+            }
+            if (change.type === 'snapshot_applied') {
+                if (!this.openedSessions.has(sessionId)) continue
+                const invalidated = this.pendingResync.delete(sessionId)
+                // A fresh snapshot replaces derived state: settle any open
+                // stream tracking, drop synthetic fingerprints so the new
+                // view's tools/goal/errors are re-projected, and (when asked)
+                // invalidate the old history window first.
+                const vm = this.viewFor(sessionId)
+                this.resetStreamTrackers(sessionId, vm)
+                this.settledStreams.delete(sessionId)
+                this.clearSynthetic(sessionId)
+                if (invalidated) {
+                    this.emit({
+                        type: 'messages-invalidated',
+                        sessionId
+                    } as unknown as SyncEvent)
+                }
+                this.syncHistoricalSynthetic(sessionId, vm)
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Raw BerryEvent path
+    // -----------------------------------------------------------------------
+
+    handleBerryEvent(sessionId: string, event: Record<string, unknown>): void {
+        if (!sessionId || !isRecord(event)) return
+        const payload = isRecord(event.payload) ? event.payload : null
+        if (!payload || typeof payload.type !== 'string') return
+        const type = payload.type
+        const epoch = finiteNumber(event.epoch)
+        const seq = finiteNumber(event.seq)
+        if (epoch !== null && seq !== null) {
+            let seen = this.seenEvents.get(sessionId)
+            if (!seen) {
+                seen = new Set()
+                this.seenEvents.set(sessionId, seen)
+            }
+            const key = `${Math.trunc(epoch)}:${Math.trunc(seq)}:${type}`
+            if (seen.has(key)) return
+            seen.add(key)
+        }
+        try {
+            switch (type) {
+                case 'message.snapshot':
+                case 'thinking.snapshot':
+                    this.handleStreamSnapshot(sessionId, payload, event)
+                    return
+                case 'message.delta':
+                case 'thinking.delta':
+                    this.handleStreamDelta(sessionId, payload, event)
+                    return
+                case 'message.settled':
+                case 'thinking.settled':
+                    this.handleStreamSettled(sessionId, payload, event, type === 'thinking.settled')
+                    return
+                case 'tool.started':
+                case 'tool.updated':
+                case 'tool.output':
+                case 'tool.diff':
+                case 'tool.completed':
+                case 'tool.failed':
+                case 'tool.cancelled':
+                    this.handleToolEvent(sessionId, event, payload)
+                    return
+                case 'permission.requested':
+                case 'permission.resolved':
+                case 'permission.cancelled':
+                case 'question.requested':
+                case 'question.resolved':
+                case 'question.cancelled':
+                    this.handlePermissionQuestionEvent(sessionId, event)
+                    return
+                case 'turn.started':
+                case 'turn.updated':
+                case 'turn.ended':
+                case 'session.state.changed':
+                    this.handleTurnEvent(sessionId, event, type)
+                    return
+                case 'session.mode.changed':
+                    this.handleModeChanged(sessionId, payload, event)
+                    return
+                case 'session.title.changed':
+                    this.handleTitleChanged(sessionId, payload, event)
+                    return
+                case 'session.settings.changed':
+                    this.handleSessionSettingsEvent(sessionId, payload, event)
+                    return
+                case 'prompt.consumed':
+                case 'prompt.steered':
+                case 'prompt.indeterminate':
+                case 'prompt.cancelled':
+                case 'prompt.requeued':
+                case 'prompt.delivery_verified':
+                case 'prompt.wait_changed':
+                case 'prompt.queued':
+                    this.handlePromptEvent(sessionId, payload, event)
+                    return
+                case 'plan.updated':
+                case 'plan.removed':
+                    this.handlePlanEvent(sessionId, payload, event)
+                    return
+                case 'goal.command':
+                case 'goal.updated':
+                case 'goal.cleared':
+                    this.handleGoalEvent(sessionId, payload, event)
+                    return
+                case 'background.started':
+                case 'background.updated':
+                case 'background.finished':
+                case 'background.snapshot':
+                case 'background.lost':
+                case 'background.attention':
+                    this.handleBackgroundEvent(sessionId, payload, event, type)
+                    return
+                case 'error.occurred':
+                case 'error.retry':
+                case 'error.resolved':
+                    this.handleErrorEvent(sessionId, payload, event)
+                    return
+                case 'context.compaction.started':
+                case 'context.compaction.summary':
+                case 'context.compaction.completed':
+                case 'context.compaction.failed':
+                    this.handleCompactionEvent(sessionId, payload, event)
+                    return
+                case 'usage.updated':
+                case 'usage.round_summary':
+                case 'usage.rate_limit':
+                    this.handleUsageEvent(sessionId, payload, event)
+                    return
+                case 'subagent.started':
+                case 'subagent.updated':
+                case 'subagent.completed':
+                case 'subagent.failed':
+                case 'subagent.cancelled':
+                    this.handleSubagentEvent(sessionId, payload, event)
+                    return
+                case 'workflow.started':
+                case 'workflow.updated':
+                case 'workflow.backgrounded':
+                case 'workflow.completed':
+                case 'workflow.failed':
+                case 'workflow.cancelled':
+                case 'workflow.removed':
+                    this.handleWorkflowEvent(sessionId, payload, event)
+                    return
+                case 'artifact.image':
+                case 'artifact.diff':
+                    this.handleArtifactEvent(sessionId, payload, event)
+                    return
+                case 'notice':
+                    this.handleNoticeEvent(sessionId, payload)
+                    return
+                default:
+                    this.countUnmapped(type)
+                    return
+            }
+        } catch {
+            // A malformed payload must never break the live subscription.
+            this.countUnmapped(`${type}:error`)
+        }
+    }
+
+    private handleStreamSnapshot(sessionId: string, payload: Record<string, unknown>, event: Record<string, unknown>): void {
+        const stream = isRecord(payload.stream) ? payload.stream : {}
+        const streamId = nonEmptyString(stream.streamId)
+        if (!streamId) return
+        const kind = streamKindOf(stream.kind)
+        const text = typeof payload.text === 'string' ? payload.text : ''
+        // An explicit snapshot means this stream id is live again (a rewind or
+        // retry can reuse it after a prior settlement).
+        this.settledSet(sessionId).delete(`${kind}:${streamId}`)
+        this.streamMap(sessionId).set(streamId, { kind, text, announced: true })
+        this.emit({
+            type: 'stream-baseline',
+            sessionId,
+            streamId,
+            kind,
+            seq: this.eventSeq(event),
+            offset: 0,
+            text,
+            createdAt: this.eventTimestamp(event)
+        } as unknown as SyncEvent)
+    }
+
+    private handleStreamDelta(sessionId: string, payload: Record<string, unknown>, event: Record<string, unknown>): void {
+        const stream = isRecord(payload.stream) ? payload.stream : {}
+        const streamId = nonEmptyString(stream.streamId)
+        if (!streamId) return
+        const kind = streamKindOf(stream.kind)
+        const tracker = this.streamMap(sessionId)
+        const previous = tracker.get(streamId)
+        if (!previous && this.settledSet(sessionId).has(`${kind}:${streamId}`)) {
+            // A late/duplicate delta for a stream that already settled must not
+            // reopen a live bubble in the old window.
+            return
+        }
+        const vm = this.viewFor(sessionId)
+        const viewStream = vm?.raw.streams.find((entry) => entry.streamId === streamId) ?? null
+        const fullText = viewStream && typeof viewStream.text === 'string' ? viewStream.text : null
+
+        if (fullText !== null) {
+            if (!previous) {
+                tracker.set(streamId, { kind, text: fullText, announced: true })
+                if (fullText.length > 0) {
+                    this.emit({
+                        type: 'stream-baseline',
+                        sessionId,
+                        streamId,
+                        kind,
+                        seq: this.eventSeq(event),
+                        offset: 0,
+                        text: fullText,
+                        createdAt: this.eventTimestamp(event)
+                    } as unknown as SyncEvent)
+                }
+                return
+            }
+            if (!previous.announced) {
+                // A stream that was already active at snapshot time: make the
+                // old window aware of its prefix before applying the delta.
+                tracker.set(streamId, { kind, text: previous.text, announced: true })
+                if (previous.text.length > 0) {
+                    this.emit({
+                        type: 'stream-baseline',
+                        sessionId,
+                        streamId,
+                        kind: previous.kind,
+                        seq: this.eventSeq(event),
+                        offset: 0,
+                        text: previous.text,
+                        createdAt: this.eventTimestamp(event)
+                    } as unknown as SyncEvent)
+                }
+            }
+            const announcedPrev = tracker.get(streamId) ?? previous
+            if (announcedPrev.kind !== kind || !fullText.startsWith(announcedPrev.text)) {
+                tracker.set(streamId, { kind, text: fullText, announced: true })
+                this.emit({
+                    type: 'stream-baseline',
+                    sessionId,
+                    streamId,
+                    kind,
+                    seq: this.eventSeq(event),
+                    offset: 0,
+                    text: fullText,
+                    createdAt: this.eventTimestamp(event)
+                } as unknown as SyncEvent)
+                return
+            }
+            if (fullText.length === announcedPrev.text.length) return
+            // Slice the authoritative full text by UTF-16 length (the old
+            // message-window-store compares offsets in UTF-16 code units,
+            // while the core's own offsets count Unicode scalars).
+            const offset = announcedPrev.text.length
+            const delta = fullText.slice(offset)
+            tracker.set(streamId, { kind, text: fullText, announced: true })
+            this.emit({
+                type: 'stream-delta',
+                sessionId,
+                streamId,
+                kind,
+                seq: this.eventSeq(event),
+                offset,
+                delta
+            } as unknown as SyncEvent)
+            return
+        }
+
+        // Fallback when the view has no full stream text: use the payload
+        // delta directly (may force a tail sync on the old store, which heals).
+        const rawDelta = typeof payload.delta === 'string' ? payload.delta : ''
+        const offset = previous ? previous.text.length : 0
+        tracker.set(streamId, { kind, text: (previous?.text ?? '') + rawDelta, announced: true })
+        if (rawDelta.length > 0) {
+            this.emit({
+                type: 'stream-delta',
+                sessionId,
+                streamId,
+                kind,
+                seq: this.eventSeq(event),
+                offset,
+                delta: rawDelta
+            } as unknown as SyncEvent)
+        }
+    }
+
+    private handleStreamSettled(
+        sessionId: string,
+        payload: Record<string, unknown>,
+        event: Record<string, unknown>,
+        reasoning: boolean
+    ): void {
+        const stream = isRecord(payload.stream) ? payload.stream : {}
+        const streamId = nonEmptyString(stream.streamId)
+        if (!streamId) return
+        const kind: 'text' | 'reasoning' = reasoning ? 'reasoning' : 'text'
+        const streamKey = `${kind}:${streamId}`
+        const settled = this.settledSet(sessionId)
+        if (settled.has(streamKey)) {
+            // Duplicate settled frame for an already-settled stream.
+            this.streamMap(sessionId).delete(streamId)
+            return
+        }
+        settled.add(streamKey)
+        const finalText = typeof payload.finalText === 'string'
+            ? payload.finalText
+            : (typeof payload.text === 'string' ? payload.text : '')
+        const itemId = nonEmptyString(payload.itemId)
+        const timestamp = this.eventTimestamp(event)
+
+        if (!reasoning) {
+            const vm = this.viewFor(sessionId)
+            const messages = vm?.raw.messages ?? []
+            const found = (itemId ? messages.find((m) => m.id === itemId) : undefined)
+                ?? [...messages].reverse().find((m) => m.streamId === streamId)
+            if (found) {
+                const projected = projectCoreMessage(found, { now: this.now() })
+                this.emit({
+                    type: 'message-received',
+                    sessionId,
+                    message: projected
+                } as unknown as SyncEvent)
+            } else if (finalText.length > 0 || itemId) {
+                // The core timeline row may not have landed yet (or the event
+                // is synthetic): still surface the settled text.
+                const projected = projectCoreMessage({
+                    id: itemId ?? streamId,
+                    role: 'assistant',
+                    kind: 'message',
+                    text: finalText,
+                    streamId,
+                    seq: this.eventSeq(event),
+                    timestamp
+                }, { now: this.now() })
+                this.emit({
+                    type: 'message-received',
+                    sessionId,
+                    message: projected
+                } as unknown as SyncEvent)
+            }
+        }
+
+        this.streamMap(sessionId).delete(streamId)
+        const supersedes = nonEmptyString(payload.supersedesStreamId)
+        if (supersedes && supersedes !== streamId) {
+            this.streamMap(sessionId).delete(supersedes)
+            settled.add(`${kind}:${supersedes}`)
+        }
+        this.emit({
+            type: 'stream-end',
+            sessionId,
+            streamId,
+            kind,
+            finalText,
+            reason: 'completed'
+        } as unknown as SyncEvent)
+    }
+
+    private handleToolEvent(sessionId: string, event: Record<string, unknown>, payload: Record<string, unknown>): void {
+        const vm = this.viewFor(sessionId)
+        const payloadTool = isRecord(payload.tool) ? payload.tool : null
+        const callId = payloadTool ? nonEmptyString(payloadTool.callId) : null
+        const viewTool = callId && vm
+            ? vm.raw.tools.find((tool) => tool.callId === callId) ?? null
+            : null
+        if (vm) {
+            const derivedToolWork = vm.raw.tools.some((tool) =>
+                typeof tool.status === 'string' && OPEN_TOOL_STATUSES.has(tool.status))
+            this.emitSessionPatch(sessionId, {
+                derivedToolWork,
+                updatedAt: Math.max(vm.session.updatedAt, this.eventTimestamp(event))
+            })
+        }
+        // The core view is post-event authoritative; merge over the payload
+        // (payload can carry fields a fake/minimal view lacks).
+        const record: Record<string, unknown> | null = viewTool && payloadTool
+            ? { ...payloadTool, ...(viewTool as unknown as Record<string, unknown>) }
+            : ((viewTool ?? payloadTool) as unknown as Record<string, unknown> | null)
+        if (record) this.emitToolMessages(sessionId, record, this.eventTimestamp(event))
+    }
+
+    private emitToolMessages(sessionId: string, toolRecord: Record<string, unknown>, timestamp: number): void {
+        const call = projectToolCallMessage(toolRecord, timestamp)
+        if (call) {
+            this.emitSyntheticMessage(sessionId, call.id, call.createdAt, call.content as Record<string, unknown>, { text: call.text })
+        }
+        const result = projectToolResultMessage(toolRecord, timestamp)
+        if (result) {
+            this.emitSyntheticMessage(sessionId, result.id, result.createdAt, result.content as Record<string, unknown>, { text: result.text })
+        }
+    }
+
+    private handlePermissionQuestionEvent(sessionId: string, event: Record<string, unknown>): void {
+        const vm = this.viewFor(sessionId)
+        if (!vm) return
+        const version = this.agentVersion(vm)
+        this.emitSessionPatch(sessionId, {
+            active: vm.session.active,
+            thinking: vm.session.thinking,
+            activeAt: vm.session.activeAt,
+            activeTurnStartedAt: vm.session.activeTurnStartedAt ?? null,
+            updatedAt: Math.max(vm.session.updatedAt, this.eventTimestamp(event)),
+            contentRevision: vm.session.contentRevision,
+            agentState: { version, value: vm.agentState }
+        })
+    }
+
+    private handleTurnEvent(sessionId: string, event: Record<string, unknown>, type: string): void {
+        const vm = this.viewFor(sessionId)
+        if (!vm) return
+        this.emitSessionPatch(sessionId, {
+            active: vm.session.active,
+            thinking: vm.session.thinking,
+            activeAt: vm.session.activeAt,
+            activeTurnStartedAt: vm.session.activeTurnStartedAt ?? null,
+            updatedAt: Math.max(vm.session.updatedAt, this.eventTimestamp(event)),
+            contentRevision: vm.session.contentRevision
+        })
+        if (type === 'turn.ended') this.settleOpenStreams(sessionId, event)
+    }
+
+    /**
+     * A turn ended without a `*.settled` for every open stream: close them so
+     * the old window does not keep a live bubble spinning forever. If the
+     * final text is already in the core timeline, surface it first.
+     */
+    private settleOpenStreams(sessionId: string, event: Record<string, unknown>): void {
+        const tracker = this.streamMap(sessionId)
+        if (tracker.size === 0) return
+        const vm = this.viewFor(sessionId)
+        const timestamp = this.eventTimestamp(event)
+        const settled = this.settledSet(sessionId)
+        const open = [...tracker.entries()]
+        for (const [streamId, entry] of open) {
+            const streamKey = `${entry.kind}:${streamId}`
+            settled.add(streamKey)
+            if (entry.kind === 'text') {
+                const found = vm
+                    ? [...vm.raw.messages].reverse().find((message) => message.streamId === streamId)
+                    : undefined
+                if (found) {
+                    this.emit({
+                        type: 'message-received',
+                        sessionId,
+                        message: projectCoreMessage(found, { now: this.now() })
+                    } as unknown as SyncEvent)
+                } else if (entry.text.length > 0) {
+                    this.emit({
+                        type: 'message-received',
+                        sessionId,
+                        message: projectCoreMessage({
+                            id: streamId,
+                            role: 'assistant',
+                            kind: 'message',
+                            text: entry.text,
+                            streamId,
+                            timestamp
+                        }, { now: this.now() })
+                    } as unknown as SyncEvent)
+                }
+            }
+            tracker.delete(streamId)
+            this.emit({
+                type: 'stream-end',
+                sessionId,
+                streamId,
+                kind: entry.kind,
+                finalText: entry.text,
+                reason: 'completed'
+            } as unknown as SyncEvent)
+        }
+    }
+
+    private handleModeChanged(sessionId: string, payload: Record<string, unknown>, event: Record<string, unknown>): void {
+        const vm = this.viewFor(sessionId)
+        if (!vm) return
+        const payloadMode = typeof payload.permissionMode === 'string' ? payload.permissionMode : null
+        if (payloadMode !== null && !PERMISSION_MODES.has(payloadMode)) return
+        const rawMode = payloadMode
+            ?? (typeof vm.raw.mode?.permissionMode === 'string' ? vm.raw.mode.permissionMode : null)
+        if (!rawMode || !PERMISSION_MODES.has(rawMode)) return
+        const patch: Record<string, unknown> = {
+            permissionMode: rawMode,
+            updatedAt: Math.max(vm.session.updatedAt, this.eventTimestamp(event))
+        }
+        const rawInteraction = typeof payload.interactionMode === 'string'
+            ? payload.interactionMode
+            : (typeof vm.raw.mode?.interactionMode === 'string' ? vm.raw.mode.interactionMode : null)
+        if (rawInteraction && (rawInteraction === 'default' || rawInteraction === 'plan')) {
+            patch.collaborationMode = rawInteraction
+        }
+        this.emitSessionPatch(sessionId, patch)
+    }
+
+    private handleTitleChanged(sessionId: string, payload: Record<string, unknown>, event: Record<string, unknown>): void {
+        const title = typeof payload.title === 'string' ? payload.title : null
+        if (title === null) return
+        const dto = this.bridge.patchSessionDto(sessionId, { title, updatedAt: this.eventTimestamp(event) })
+        const vm = this.viewFor(sessionId)
+        if (vm) {
+            this.emit({ type: 'session-updated', sessionId, data: vm.session } as unknown as SyncEvent)
+            return
+        }
+        if (dto) {
+            const projected = projectSession(dto, null, { now: this.now() })
+            this.emit({ type: 'session-updated', sessionId, data: projected } as unknown as SyncEvent)
+        }
+    }
+
+    private handlePromptEvent(sessionId: string, payload: Record<string, unknown>, event: Record<string, unknown>): void {
+        const type = typeof payload.type === 'string' ? payload.type : ''
+        const localId = nonEmptyString(payload.localId) ?? nonEmptyString(payload.clientMessageId)
+        const ts = this.eventTimestamp(event)
+        switch (type) {
+            case 'prompt.consumed':
+            case 'prompt.steered':
+                if (!localId) return
+                this.emit({
+                    type: 'messages-consumed',
+                    sessionId,
+                    localIds: [localId],
+                    invokedAt: ts,
+                    ...(type === 'prompt.steered' ? { steered: true } : {})
+                } as unknown as SyncEvent)
+                return
+            case 'prompt.indeterminate':
+                if (!localId) return
+                this.emit({ type: 'messages-indeterminate', sessionId, localIds: [localId] } as unknown as SyncEvent)
+                return
+            case 'prompt.cancelled':
+                if (!localId) return
+                this.emit({ type: 'message-cancelled', sessionId, messageId: localId, localId } as unknown as SyncEvent)
+                return
+            case 'prompt.requeued':
+                if (!localId) return
+                this.emit({ type: 'messages-requeued', sessionId, localIds: [localId] } as unknown as SyncEvent)
+                return
+            case 'prompt.delivery_verified': {
+                if (!localId) return
+                const verdict = nonEmptyString(payload.verdict) ?? 'unknown'
+                const state = verdict === 'invoked' || verdict === 'held' || verdict === 'absent' || verdict === 'lost' || verdict === 'unknown'
+                    ? verdict
+                    : 'unknown'
+                this.emit({
+                    type: 'delivery-verified',
+                    sessionId,
+                    verdicts: [{ localId, state }]
+                } as unknown as SyncEvent)
+                return
+            }
+            case 'prompt.wait_changed': {
+                const waiting = payload.waiting === true
+                this.emit({
+                    type: 'prompt-wait-changed',
+                    sessionId,
+                    wait: waiting ? { reason: nonEmptyString(payload.reason) ?? 'agent_turn', since: ts } : null
+                } as unknown as SyncEvent)
+                return
+            }
+            case 'prompt.queued':
+                // The old hub has no separate event for a queued prompt (the
+                // optimistic row + queued-state snapshot cover it).
+                return
+            default:
+                this.countUnmapped(type)
+        }
+    }
+
+    private handlePlanEvent(sessionId: string, payload: Record<string, unknown>, event: Record<string, unknown>): void {
+        const type = typeof payload.type === 'string' ? payload.type : ''
+        const vm = this.viewFor(sessionId)
+        const version = Math.max(1, this.eventSeq(event), vm?.raw.lastSeq ?? 0, vm?.session.todosUpdatedAt ?? 0)
+        // Plan proposals are surfaced by the old composer through the
+        // versioned agentState (`codexPlanProposalId`); patch it together with
+        // todos in one session-updated event.
+        const patch: Record<string, unknown> = {}
+        if (vm) {
+            patch.agentState = { version, value: vm.agentState }
+            patch.updatedAt = Math.max(vm.session.updatedAt, this.eventTimestamp(event))
+        }
+        if (type === 'plan.removed') {
+            this.emitSessionPatch(sessionId, { ...patch, todos: { version, value: [] } })
+            return
+        }
+        const plan = isRecord(payload.plan) ? payload.plan : (vm?.raw.plan ?? null)
+        const entries = isRecord(plan) && Array.isArray(plan.entries) ? plan.entries.filter(isRecord) as unknown as PlanEntryLike[] : []
+        const todos = entries.map(todoFromEntry)
+        this.emitSessionPatch(sessionId, { ...patch, todos: { version, value: todos } })
+    }
+
+    private handleBackgroundEvent(
+        sessionId: string,
+        payload: Record<string, unknown>,
+        event: Record<string, unknown>,
+        type: string
+    ): void {
+        const vm = this.viewFor(sessionId)
+        if (!vm) return
+        const tasks = backgroundTasksFromView(vm.raw)
+        const activeCount = vm.raw.background.filter((task) =>
+            typeof task.status === 'string' && ACTIVE_BACKGROUND_STATUSES.has(task.status)).length
+        this.emitSessionPatch(sessionId, {
+            backgroundTaskCount: activeCount,
+            backgroundTasks: tasks,
+            updatedAt: Math.max(vm.session.updatedAt, this.eventTimestamp(event))
+        })
+        if (type === 'background.attention') {
+            const task = isRecord(payload.task) ? payload.task : null
+            const label = task
+                ? (nonEmptyString(task.label) ?? nonEmptyString(task.description) ?? nonEmptyString(task.command) ?? nonEmptyString(task.taskId) ?? 'Background task')
+                : 'Background task'
+            this.emit({
+                type: 'toast',
+                data: {
+                    title: 'Background task needs attention',
+                    body: label,
+                    sessionId,
+                    url: ''
+                }
+            } as unknown as SyncEvent)
+        }
+    }
+
+
+    // -----------------------------------------------------------------------
+    // W1.6 extended events: goal / error / compaction / usage / subagent /
+    // workflow / artifact / notice / settings
+    // -----------------------------------------------------------------------
+
+    private handleGoalEvent(sessionId: string, payload: Record<string, unknown>, event: Record<string, unknown>): void {
+        const type = typeof payload.type === 'string' ? payload.type : ''
+        const ts = this.eventTimestamp(event)
+        const vm = this.viewFor(sessionId)
+        const payloadGoal = isRecord(payload.goal) ? payload.goal : null
+        const rawGoal = payloadGoal ?? (vm && isRecord(vm.raw.goal) ? vm.raw.goal as Record<string, unknown> : null)
+        const action = typeof payload.action === 'string' ? payload.action : ''
+        if (type === 'goal.cleared' || (type === 'goal.command' && action === 'clear')) {
+            const goalId = nonEmptyString(payload.goalId)
+                ?? (rawGoal ? nonEmptyString(rawGoal.goalId) ?? nonEmptyString(rawGoal.goal_id) : null)
+                ?? this.goalIds.get(sessionId)
+                ?? 'current'
+            this.goalIds.delete(sessionId)
+            this.emitSyntheticMessage(
+                sessionId,
+                `goal:${goalId}`,
+                ts,
+                this.legacyEventEnvelope({ type: 'thread-goal-cleared', threadId: goalId === 'current' ? sessionId : goalId })
+            )
+            return
+        }
+        let source: Record<string, unknown> | null = rawGoal
+        if (!source && type === 'goal.command' && action === 'set' && nonEmptyString(payload.objective)) {
+            source = {
+                goalId: 'command',
+                threadId: sessionId,
+                objective: payload.objective,
+                status: 'active',
+                tokensUsed: 0,
+                timeUsedSeconds: 0,
+                createdAt: ts,
+                updatedAt: ts
+            }
+        }
+        const goal = projectThreadGoal(source)
+        if (!goal) {
+            this.countNoop(type)
+            return
+        }
+        const goalId = source
+            ? (nonEmptyString(source.goalId) ?? nonEmptyString(source.goal_id)
+                ?? (typeof goal.threadId === 'string' && goal.threadId.length > 0 ? goal.threadId : 'current'))
+            : 'current'
+        this.goalIds.set(sessionId, goalId)
+        this.emitSyntheticMessage(
+            sessionId,
+            `goal:${goalId}`,
+            ts,
+            this.legacyEventEnvelope({ type: 'thread-goal-updated', threadId: goal.threadId, goal })
+        )
+    }
+
+    private handleErrorEvent(sessionId: string, payload: Record<string, unknown>, event: Record<string, unknown>): void {
+        const type = typeof payload.type === 'string' ? payload.type : ''
+        const ts = this.eventTimestamp(event)
+        const syntheticId = 'error:current'
+        if (type === 'error.occurred') {
+            const err = isRecord(payload.error) ? payload.error : {}
+            const errorId = nonEmptyString(err.id)
+            this.latestError.set(sessionId, { errorId, syntheticId })
+            this.emitSyntheticMessage(
+                sessionId,
+                syntheticId,
+                ts,
+                this.legacyEventEnvelope({ type: 'error', message: formatErrorRecord(err) })
+            )
+            return
+        }
+        if (type === 'error.retry') {
+            const err = isRecord(payload.error) ? payload.error : null
+            const errorId = err ? nonEmptyString(err.id) : null
+            const current = this.latestError.get(sessionId)
+            if (err && (!current || !current.errorId)) {
+                this.latestError.set(sessionId, { errorId, syntheticId })
+            }
+            const attempt = finiteNumber(payload.attempt) ?? (err ? finiteNumber(err.attempt) : null) ?? 0
+            const maxAttempts = finiteNumber(payload.maxAttempts) ?? (err ? finiteNumber(err.maxAttempts) : null) ?? 0
+            const retryAfter = finiteNumber(payload.retryAfterMs)
+            const detail = err ? formatErrorRecord(err) : ''
+            const retryAttempt = Math.max(0, Math.trunc(attempt))
+            const maxRetries = Math.max(0, Math.trunc(maxAttempts))
+            this.emitSyntheticMessage(
+                sessionId,
+                syntheticId,
+                ts,
+                this.legacyEventEnvelope({
+                    type: 'api-error',
+                    retryAttempt,
+                    maxRetries,
+                    error: detail || (retryAttempt > 0 ? `Retrying (attempt ${retryAttempt})` : 'Retrying'),
+                    ...(retryAfter !== null ? { retryAfterMs: retryAfter } : {})
+                })
+            )
+            return
+        }
+        if (type === 'error.resolved') {
+            const errorId = nonEmptyString(payload.errorId)
+            const current = this.latestError.get(sessionId)
+            if (!current) {
+                this.countNoop(type)
+                return
+            }
+            if (errorId && current.errorId && errorId !== current.errorId) {
+                this.countNoop(type)
+                return
+            }
+            this.latestError.delete(sessionId)
+            this.syntheticMap(sessionId).delete(current.syntheticId)
+            this.syntheticCreatedMap(sessionId).delete(current.syntheticId)
+            this.emit({
+                type: 'message-cancelled',
+                sessionId,
+                messageId: current.syntheticId
+            } as unknown as SyncEvent)
+        }
+    }
+
+    private handleCompactionEvent(sessionId: string, payload: Record<string, unknown>, event: Record<string, unknown>): void {
+        const type = typeof payload.type === 'string' ? payload.type : ''
+        const ts = this.eventTimestamp(event)
+        const compactionId = nonEmptyString(payload.compactionId) ?? 'current'
+        const id = `compaction:${compactionId}`
+        if (type === 'context.compaction.started') {
+            // The start is meta-only; the old Web renders nothing for it.
+            this.countNoop(type)
+            return
+        }
+        if (type === 'context.compaction.summary') {
+            const summary = typeof payload.summary === 'string' ? payload.summary : ''
+            this.compactionMap(sessionId).set(compactionId, summary)
+            this.emitSyntheticMessage(
+                sessionId,
+                id,
+                ts,
+                this.legacyEventEnvelope({ type: 'compact-summary', compactionId, summary })
+            )
+            return
+        }
+        if (type === 'context.compaction.completed') {
+            const summary = this.compactionMap(sessionId).get(compactionId) ?? ''
+            const data: Record<string, unknown> = { type: 'compact-summary', compactionId, summary }
+            const tokensBefore = finiteNumber(payload.tokensBefore)
+            const tokensAfter = finiteNumber(payload.tokensAfter)
+            if (tokensBefore !== null) data.tokensBefore = Math.trunc(tokensBefore)
+            if (tokensAfter !== null) data.tokensAfter = Math.trunc(tokensAfter)
+            this.emitSyntheticMessage(sessionId, id, ts, this.legacyEventEnvelope(data))
+            return
+        }
+        if (type === 'context.compaction.failed') {
+            const error = nonEmptyString(payload.error) ?? 'unknown error'
+            this.emitSyntheticMessage(
+                sessionId,
+                id,
+                ts,
+                this.legacyEventEnvelope({ type: 'error', message: `Context compaction failed: ${error}` })
+            )
+        }
+    }
+
+    private handleUsageEvent(sessionId: string, payload: Record<string, unknown>, event: Record<string, unknown>): void {
+        const type = typeof payload.type === 'string' ? payload.type : ''
+        const ts = this.eventTimestamp(event)
+        if (type === 'usage.updated') {
+            const usage = isRecord(payload.usage) ? payload.usage : null
+            if (!usage) {
+                this.countNoop(type)
+                return
+            }
+            // Old Web reads context/token usage from codex `token_count`
+            // events (normalizeCodexTokenUsage → latestUsage status bar), so
+            // project the new UsageRecord onto that wire shape.
+            this.emitSyntheticMessage(sessionId, 'usage:current', ts, usageTokenCountEnvelope(usage))
+            return
+        }
+        if (type === 'usage.round_summary') {
+            const summary = isRecord(payload.summary) ? payload.summary : null
+            if (!summary) {
+                this.countNoop(type)
+                return
+            }
+            const seq = this.eventSeq(event)
+            this.emitSyntheticMessage(
+                sessionId,
+                `usage:round:${seq}`,
+                ts,
+                this.legacyEventEnvelope({ type: 'turn-summary', summary })
+            )
+            return
+        }
+        if (type === 'usage.rate_limit') {
+            const projected = projectRateLimitEvent(payload.info)
+            if (!projected) {
+                this.countNoop(type)
+                return
+            }
+            this.emitSyntheticMessage(sessionId, 'rate-limit:current', ts, this.legacyEventEnvelope(projected))
+        }
+    }
+
+    private handleSubagentEvent(sessionId: string, payload: Record<string, unknown>, event: Record<string, unknown>): void {
+        const type = typeof payload.type === 'string' ? payload.type : ''
+        const sub = isRecord(payload.subagent) ? payload.subagent : null
+        if (!sub) {
+            this.countNoop(type)
+            return
+        }
+        const agentId = nonEmptyString(sub.agentId) ?? nonEmptyString(sub.agent_id)
+        if (!agentId) {
+            this.countNoop(type)
+            return
+        }
+        const ts = this.eventTimestamp(event)
+        const data = subagentEventData(type, sub, ts)
+        this.emitSyntheticMessage(sessionId, `subagent:${agentId}`, ts, this.legacyEventEnvelope(data))
+    }
+
+    private handleWorkflowEvent(sessionId: string, payload: Record<string, unknown>, event: Record<string, unknown>): void {
+        const type = typeof payload.type === 'string' ? payload.type : ''
+        const ts = this.eventTimestamp(event)
+        if (type === 'workflow.removed') {
+            const workflowId = nonEmptyString(payload.workflowId) ?? nonEmptyString(payload.workflow_id)
+            if (!workflowId) {
+                this.countNoop(type)
+                return
+            }
+            const id = `workflow:${workflowId}`
+            this.syntheticMap(sessionId).delete(id)
+            this.syntheticCreatedMap(sessionId).delete(id)
+            this.emit({ type: 'message-cancelled', sessionId, messageId: id } as unknown as SyncEvent)
+            return
+        }
+        const wf = isRecord(payload.workflow) ? payload.workflow : null
+        if (!wf) {
+            this.countNoop(type)
+            return
+        }
+        const workflowId = nonEmptyString(wf.workflowId) ?? nonEmptyString(wf.workflow_id)
+        if (!workflowId) {
+            this.countNoop(type)
+            return
+        }
+        const message = workflowSummaryText(wf, type)
+        this.emitSyntheticMessage(
+            sessionId,
+            `workflow:${workflowId}`,
+            ts,
+            this.legacyEventEnvelope({ type: 'message', message }),
+            { text: message }
+        )
+    }
+
+    private handleArtifactEvent(sessionId: string, payload: Record<string, unknown>, event: Record<string, unknown>): void {
+        const type = typeof payload.type === 'string' ? payload.type : ''
+        const ts = this.eventTimestamp(event)
+        if (type === 'artifact.image') {
+            const imageId = nonEmptyString(payload.imageId) ?? nonEmptyString(payload.image_id)
+            if (!imageId) {
+                this.countNoop(type)
+                return
+            }
+            const fileName = nonEmptyString(payload.fileName) ?? nonEmptyString(payload.file_name) ?? imageId
+            const message = `Image generated: ${fileName}`
+            this.emitSyntheticMessage(
+                sessionId,
+                `image:${imageId}`,
+                ts,
+                this.legacyEventEnvelope({ type: 'message', message }),
+                { text: message }
+            )
+            return
+        }
+        if (type === 'artifact.diff') {
+            const callId = nonEmptyString(payload.callId) ?? nonEmptyString(payload.call_id)
+            const path = nonEmptyString(payload.path)
+            const key = callId ?? path ?? String(this.eventSeq(event) || ts)
+            const message = path ? `Diff available: ${path}` : 'Diff available'
+            this.emitSyntheticMessage(
+                sessionId,
+                `artifact:diff:${key}`,
+                ts,
+                this.legacyEventEnvelope({ type: 'message', message }),
+                { text: message }
+            )
+        }
+    }
+
+    private handleNoticeEvent(sessionId: string, payload: Record<string, unknown>): void {
+        const severity = nonEmptyString(payload.severity)
+        const title = nonEmptyString(payload.title)
+            ?? (severity ? `${severity.charAt(0).toUpperCase()}${severity.slice(1)} notice` : 'Notice')
+        const body = nonEmptyString(payload.message) ?? nonEmptyString(payload.description) ?? ''
+        if (!title && !body) {
+            this.countNoop('notice')
+            return
+        }
+        this.emit({
+            type: 'toast',
+            data: { title: title ?? 'Notice', body, sessionId, url: '' }
+        } as unknown as SyncEvent)
+    }
+
+    private handleSessionSettingsEvent(sessionId: string, payload: Record<string, unknown>, event: Record<string, unknown>): void {
+        const source = isRecord(payload.settings) ? { ...payload, ...payload.settings } : payload
+        const patch: Record<string, unknown> = {}
+        for (const key of ['model', 'modelReasoningEffort', 'effort', 'serviceTier']) {
+            if (!(key in source)) continue
+            const value = source[key]
+            if (value === null || typeof value === 'string') patch[key] = value
+        }
+        if (source.collaborationMode === 'default' || source.collaborationMode === 'plan') {
+            patch.collaborationMode = source.collaborationMode
+        }
+        if (source.copilotAgentMode === 'interactive' || source.copilotAgentMode === 'plan' || source.copilotAgentMode === 'autopilot') {
+            patch.copilotAgentMode = source.copilotAgentMode
+        }
+        if (Object.keys(patch).length === 0) {
+            this.countNoop('session.settings.changed')
+            return
+        }
+        const vm = this.viewFor(sessionId)
+        patch.updatedAt = Math.max(vm?.session.updatedAt ?? 0, this.eventTimestamp(event))
+        this.emitSessionPatch(sessionId, patch)
+    }
+
+    // -----------------------------------------------------------------------
+    // Snapshot-derived synthetic history (tools / goal / errors / compaction /
+    // images / subagents / workflows / usage / rate limit)
+    // -----------------------------------------------------------------------
+
+    private syncHistoricalSynthetic(sessionId: string, vm: CoreSessionViewModel | null): void {
+        if (!vm) return
+        const base = vm.session.updatedAt || this.now()
+        const timings = this.bridgeToolTimings(sessionId)
+        const entries: Array<{ at: number; id: string; content: Record<string, unknown>; text?: string | null }> = []
+
+        vm.raw.tools.forEach((tool, index) => {
+            const callId = typeof tool.callId === 'string' ? tool.callId : ''
+            if (!callId) return
+            const timing = timings?.get(callId)
+            const callAt = timing?.firstSeen ?? base + index * 2
+            const resultAt = Math.max(callAt, timing?.lastSeen ?? callAt + 1)
+            const call = projectToolCallMessage(tool, callAt)
+            if (call) entries.push({ at: callAt, id: call.id, content: call.content as Record<string, unknown>, text: call.text })
+            const result = projectToolResultMessage(tool, resultAt)
+            if (result) entries.push({ at: resultAt, id: result.id, content: result.content as Record<string, unknown>, text: result.text })
+        })
+
+        if (vm.raw.goal && isRecord(vm.raw.goal)) {
+            const rawGoal = vm.raw.goal as Record<string, unknown>
+            const goal = projectThreadGoal(rawGoal)
+            if (goal) {
+                const goalId = nonEmptyString(rawGoal.goalId) ?? nonEmptyString(rawGoal.goal_id)
+                    ?? (typeof goal.threadId === 'string' && goal.threadId.length > 0 ? goal.threadId : 'current')
+                this.goalIds.set(sessionId, goalId)
+                const at = finiteNumber(rawGoal.updatedAt) ?? finiteNumber(rawGoal.updated_at)
+                    ?? finiteNumber(rawGoal.createdAt) ?? finiteNumber(rawGoal.created_at) ?? base
+                entries.push({
+                    at,
+                    id: `goal:${goalId}`,
+                    content: this.legacyEventEnvelope({ type: 'thread-goal-updated', threadId: goal.threadId, goal })
+                })
+            }
+        }
+
+        const unresolvedErrors = vm.raw.errors.filter(isRecord).filter((entry) => entry.resolved !== true)
+        const latestErrorEntry = unresolvedErrors.length > 0 ? unresolvedErrors[unresolvedErrors.length - 1]! : null
+        if (latestErrorEntry) {
+            const err = isRecord(latestErrorEntry.error) ? latestErrorEntry.error : {}
+            const errorId = nonEmptyString(err.id)
+            this.latestError.set(sessionId, { errorId, syntheticId: 'error:current' })
+            entries.push({
+                at: finiteNumber(latestErrorEntry.timestamp) ?? base,
+                id: 'error:current',
+                content: this.legacyEventEnvelope({ type: 'error', message: formatErrorRecord(err) })
+            })
+        }
+
+        vm.raw.compactions.forEach((item, index) => {
+            if (!isRecord(item)) return
+            const compId = nonEmptyString(item.compactionId) ?? nonEmptyString(item.id) ?? `c${index}`
+            const status = nonEmptyString(item.status) ?? ''
+            const summary = typeof item.summary === 'string' ? item.summary : null
+            const error = nonEmptyString(item.error)
+            const at = finiteNumber(item.timestamp) ?? finiteNumber(item.completedAt)
+                ?? finiteNumber(item.startedAt) ?? base + index
+            if (status === 'failed' || error) {
+                entries.push({
+                    at,
+                    id: `compaction:${compId}`,
+                    content: this.legacyEventEnvelope({ type: 'error', message: `Context compaction failed: ${error ?? 'unknown error'}` })
+                })
+                return
+            }
+            if (summary !== null || status === 'completed' || status === 'summary') {
+                if (summary !== null) this.compactionMap(sessionId).set(compId, summary)
+                const data: Record<string, unknown> = { type: 'compact-summary', compactionId: compId, summary: summary ?? '' }
+                const tokensBefore = finiteNumber(item.tokensBefore)
+                const tokensAfter = finiteNumber(item.tokensAfter)
+                if (tokensBefore !== null) data.tokensBefore = Math.trunc(tokensBefore)
+                if (tokensAfter !== null) data.tokensAfter = Math.trunc(tokensAfter)
+                entries.push({ at, id: `compaction:${compId}`, content: this.legacyEventEnvelope(data) })
+            }
+        })
+
+        vm.raw.images.forEach((rawImage, index) => {
+            if (!isRecord(rawImage)) return
+            const imageId = nonEmptyString(rawImage.imageId) ?? nonEmptyString(rawImage.image_id)
+            if (!imageId) return
+            const fileName = nonEmptyString(rawImage.fileName) ?? nonEmptyString(rawImage.file_name) ?? imageId
+            const message = `Image generated: ${fileName}`
+            entries.push({
+                at: finiteNumber(rawImage.timestamp) ?? base + index,
+                id: `image:${imageId}`,
+                content: this.legacyEventEnvelope({ type: 'message', message }),
+                text: message
+            })
+        })
+
+        vm.raw.subagents.forEach((rawSubagent, index) => {
+            if (!isRecord(rawSubagent)) return
+            const agentId = nonEmptyString(rawSubagent.agentId) ?? nonEmptyString(rawSubagent.agent_id)
+            if (!agentId) return
+            const status = nonEmptyString(rawSubagent.status) ?? 'running'
+            const type = status === 'completed' ? 'subagent.completed'
+                : status === 'failed' ? 'subagent.failed'
+                    : status === 'cancelled' ? 'subagent.cancelled'
+                        : 'subagent.updated'
+            entries.push({
+                at: base + index,
+                id: `subagent:${agentId}`,
+                content: this.legacyEventEnvelope(subagentEventData(type, rawSubagent, base + index))
+            })
+        })
+
+        vm.raw.workflows.forEach((rawWorkflow, index) => {
+            if (!isRecord(rawWorkflow)) return
+            const workflowId = nonEmptyString(rawWorkflow.workflowId) ?? nonEmptyString(rawWorkflow.workflow_id)
+            if (!workflowId) return
+            const message = workflowSummaryText(rawWorkflow, 'workflow.updated')
+            const at = finiteNumber(rawWorkflow.startedAt) ?? finiteNumber(rawWorkflow.updatedAt) ?? base + index
+            entries.push({
+                at,
+                id: `workflow:${workflowId}`,
+                content: this.legacyEventEnvelope({ type: 'message', message }),
+                text: message
+            })
+        })
+
+        if (vm.raw.usage && isRecord(vm.raw.usage)) {
+            entries.push({
+                at: base,
+                id: 'usage:current',
+                content: usageTokenCountEnvelope(vm.raw.usage as Record<string, unknown>)
+            })
+        }
+        if (vm.raw.rateLimit !== null && vm.raw.rateLimit !== undefined) {
+            const projected = projectRateLimitEvent(vm.raw.rateLimit)
+            if (projected) entries.push({
+                at: base,
+                id: 'rate-limit:current',
+                content: this.legacyEventEnvelope(projected)
+            })
+        }
+
+        const deduped = new Map<string, { at: number; id: string; content: Record<string, unknown>; text?: string | null }>()
+        for (const entry of entries) deduped.set(entry.id, entry)
+        const sorted = [...deduped.values()].sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+        for (const entry of sorted) {
+            this.emitSyntheticMessage(sessionId, entry.id, entry.at, entry.content, { text: entry.text })
+        }
+    }
+
+    private bridgeToolTimings(sessionId: string): Map<string, { firstSeen: number; lastSeen: number }> | null {
+        const bridge = this.bridge as unknown as {
+            toolTimings?: (id: string) => Map<string, { firstSeen: number; lastSeen: number }>
+        }
+        return typeof bridge.toolTimings === 'function' ? bridge.toolTimings(sessionId) : null
+    }
+
+    private agentVersion(vm: CoreSessionViewModel): number {
+        const dto = this.bridge.getSessionDto(vm.sessionId)
+        return Math.max(1, vm.raw.lastSeq || 0, dto?.lastSeq ?? 0, vm.session.agentStateVersion ?? 0)
+    }
+
+    private emitSessionPatch(sessionId: string, patch: Record<string, unknown>): void {
+        if (Object.keys(patch).length === 0) return
+        this.emit({ type: 'session-updated', sessionId, data: patch } as unknown as SyncEvent)
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Pure event-shape helpers (W1.6 extended event projection)
+// ---------------------------------------------------------------------------
+
+function formatErrorRecord(err: Record<string, unknown>): string {
+    const message = typeof err.message === 'string' && err.message.trim().length > 0 ? err.message.trim() : null
+    if (message) return message
+    const code = typeof err.code === 'string' && err.code.trim().length > 0 ? err.code.trim() : null
+    if (code) return code
+    const kind = typeof err.kind === 'string' && err.kind.trim().length > 0 ? err.kind.trim() : null
+    return kind ?? 'Error'
+}
+
+/**
+ * Map the new `UsageRecord` onto the old codex `token_count` wire shape so
+ * `normalizeCodexTokenUsage` attaches `usage` and the old status bar's
+ * `latestUsage` (context window / token counts) stays populated.
+ */
+function usageTokenCountEnvelope(usage: Record<string, unknown>): Record<string, unknown> {
+    const inputTokens = finiteNumber(usage.inputTokens) ?? finiteNumber(usage.input_tokens) ?? 0
+    const outputTokens = finiteNumber(usage.outputTokens) ?? finiteNumber(usage.output_tokens) ?? 0
+    const cachedInputTokens = finiteNumber(usage.cacheReadTokens) ?? finiteNumber(usage.cache_read_tokens) ?? finiteNumber(usage.cacheReadInputTokens)
+    const cacheCreationInputTokens = finiteNumber(usage.cacheCreationTokens) ?? finiteNumber(usage.cache_creation_tokens) ?? finiteNumber(usage.cacheCreationInputTokens)
+    const contextTokens = finiteNumber(usage.contextTokens) ?? finiteNumber(usage.context_tokens)
+    const contextWindow = finiteNumber(usage.contextWindow) ?? finiteNumber(usage.context_window)
+    const model = typeof usage.model === 'string' && usage.model.length > 0 ? usage.model : undefined
+    const last: Record<string, unknown> = { inputTokens, outputTokens }
+    if (cachedInputTokens !== null) last.cachedInputTokens = cachedInputTokens
+    if (cacheCreationInputTokens !== null) last.cacheCreationInputTokens = cacheCreationInputTokens
+    const info: Record<string, unknown> = { last }
+    if (contextTokens !== null) info.contextTokens = contextTokens
+    if (contextWindow !== null) info.modelContextWindow = contextWindow
+    if (model) info.model = model
+    return {
+        role: 'agent',
+        content: {
+            type: 'codex',
+            data: {
+                type: 'token_count',
+                info,
+                ...(model ? { model } : {})
+            }
+        }
+    }
+}
+
+function epochSeconds(value: unknown): number | null {
+    const raw = finiteNumber(value)
+    if (raw === null) return null
+    // Accept both Unix seconds and epoch milliseconds.
+    return raw > 100_000_000_000 ? Math.trunc(raw / 1000) : Math.trunc(raw)
+}
+
+/**
+ * Project `usage.rate_limit.info` (Claude `rate_limit_info` / Codex
+ * `account/rateLimits/updated` / ACP `rate_limit`) onto the old
+ * `limit-reached` / `limit-warning` events.
+ */
+function projectRateLimitEvent(rawInfo: unknown): Record<string, unknown> | null {
+    if (!isRecord(rawInfo)) return null
+    let info = rawInfo
+    if (isRecord(rawInfo.rateLimitInfo)) info = rawInfo.rateLimitInfo
+    else if (isRecord(rawInfo.info)) info = rawInfo.info
+    else if (isRecord(rawInfo.rateLimits)) info = rawInfo.rateLimits
+    else if (isRecord(rawInfo.primary)) info = rawInfo.primary
+
+    const statusRaw = typeof info.status === 'string' ? info.status.toLowerCase() : ''
+    const endsAt = epochSeconds(
+        info.resetsAt ?? info.resets_at ?? info.resetAt ?? info.reset_at
+        ?? info.endsAt ?? info.ends_at ?? info.resetTime ?? info.reset_time
+        ?? info.windowResetsAt ?? info.window_resets_at
+    )
+    const utilizationRaw = finiteNumber(
+        info.utilization ?? info.utilizationRatio ?? info.usedPercent ?? info.used_percent
+        ?? info.percent ?? info.usagePercent ?? info.ratio
+    )
+    let utilization: number | null = null
+    if (utilizationRaw !== null) {
+        utilization = utilizationRaw > 1 ? utilizationRaw / 100 : utilizationRaw
+        utilization = Math.max(0, Math.min(1, utilization))
+    }
+    const limitType = typeof info.rateLimitType === 'string' ? info.rateLimitType
+        : typeof info.limitType === 'string' ? info.limitType
+            : typeof info.type === 'string' ? info.type
+                : typeof info.window === 'string' ? info.window
+                    : ''
+
+    const reached = statusRaw === 'rejected' || statusRaw === 'exceeded'
+        || (utilization !== null && utilization >= 1)
+        || info.allowed === false
+    if (reached) {
+        return {
+            type: 'limit-reached',
+            endsAt: endsAt ?? 0,
+            limitType
+        }
+    }
+    if (statusRaw === 'allowed' && utilization === null && endsAt === null) return null
+    if (utilization === null && endsAt === null) return null
+    return {
+        type: 'limit-warning',
+        utilization: utilization ?? 0,
+        endsAt: endsAt ?? 0,
+        limitType
+    }
+}
+
+function subagentEventData(type: string, sub: Record<string, unknown>, ts: number): Record<string, unknown> {
+    const statusByType: Record<string, string> = {
+        'subagent.started': 'running',
+        'subagent.completed': 'completed',
+        'subagent.failed': 'failed',
+        'subagent.cancelled': 'cancelled'
+    }
+    const status = nonEmptyString(sub.status) ?? statusByType[type] ?? 'running'
+    const title = nonEmptyString(sub.title) ?? nonEmptyString(sub.prompt)
+        ?? nonEmptyString(sub.agentType) ?? nonEmptyString(sub.agent_type) ?? 'Subagent'
+    const prompt = nonEmptyString(sub.prompt)
+    const model = nonEmptyString(sub.model)
+    const agentType = nonEmptyString(sub.agentType) ?? nonEmptyString(sub.agent_type)
+    const parentAgentId = nonEmptyString(sub.parentAgentId) ?? nonEmptyString(sub.parent_agent_id)
+    const input: Record<string, unknown> = { agentId: nonEmptyString(sub.agentId) ?? nonEmptyString(sub.agent_id) ?? '' }
+    if (prompt) input.prompt = prompt
+    if (model) input.model = model
+    if (agentType) input.agentType = agentType
+    if (parentAgentId) input.parentAgentId = parentAgentId
+    const data: Record<string, unknown> = {
+        type: type === 'subagent.started' ? 'agent-run-start' : 'agent-run-update',
+        agentId: input.agentId,
+        status,
+        statusText: status === 'failed' ? 'Subagent failed' : title,
+        input
+    }
+    if (type === 'subagent.started') data.startedAt = ts
+    const result = nonEmptyString(sub.result)
+    if (result) data.result = result
+    const error = nonEmptyString(sub.error)
+    if (error) data.error = error
+    else if (status === 'failed') data.error = 'Subagent failed'
+    return data
+}
+
+function workflowSummaryText(wf: Record<string, unknown>, type: string): string {
+    const name = nonEmptyString(wf.name) ?? nonEmptyString(wf.description)
+        ?? nonEmptyString(wf.workflowId) ?? nonEmptyString(wf.workflow_id) ?? 'workflow'
+    const status = nonEmptyString(wf.status)
+        ?? (type === 'workflow.completed' ? 'completed'
+            : type === 'workflow.failed' ? 'failed'
+                : type === 'workflow.cancelled' ? 'cancelled'
+                    : type === 'workflow.backgrounded' ? 'backgrounded'
+                        : 'running')
+    const phases = Array.isArray(wf.phases) ? wf.phases.filter(isRecord) : []
+    const completed = phases.filter((phase) => {
+        const phaseStatus = typeof phase.status === 'string' ? phase.status : ''
+        return phaseStatus === 'completed' || phaseStatus === 'done'
+    }).length
+    const progress = phases.length > 0 ? ` (${completed}/${phases.length} phases)` : ''
+    const error = nonEmptyString(wf.error)
+    const detail = error ? ` — ${error}` : ''
+    const nameText = type === 'workflow.removed' ? name : `Workflow "${name}"`
+    return `${nameText} ${status}${progress}${detail}`
+}
+
+// ---------------------------------------------------------------------------
+// Live subscription adapter used by useSSE's core branch
+// ---------------------------------------------------------------------------
+
+export interface CoreEventSubscriptionOptions {
+    bridge: BerryCoreBridge
+    scope: 'global' | 'full'
+    sessionId?: string | null
+    onEvent: (event: SyncEvent) => void
+    onDisconnect?: (reason: string) => void
+    onStreamGap?: (sessionId: string) => void
+    /** Namespace filter for the global list diff (null/undefined = hub default). */
+    namespace?: string | null
+    /** Session-list diff cadence for global scope; default 15s, <=0 disables. */
+    pollIntervalMs?: number
+    /** Synthetic heartbeat cadence; default 15s. */
+    heartbeatMs?: number
+    now?: () => number
+}
+
+export interface CoreEventSubscription {
+    dispose(): void
+}
+
+interface SharedHub {
+    hub: CoreEventHub
+    refs: number
+    now: () => number
+}
+
+const sharedHubs = new WeakMap<BerryCoreBridge, SharedHub>()
+
+function acquireHub(bridge: BerryCoreBridge, now: () => number): SharedHub {
+    let shared = sharedHubs.get(bridge)
+    if (!shared) {
+        shared = { hub: new CoreEventHub({ bridge, now }), refs: 0, now }
+        shared.hub.start()
+        sharedHubs.set(bridge, shared)
+    }
+    shared.refs += 1
+    return shared
+}
+
+function releaseHub(bridge: BerryCoreBridge, shared: SharedHub): void {
+    shared.refs -= 1
+    if (shared.refs <= 0) {
+        shared.hub.stop()
+        sharedHubs.delete(bridge)
+    }
+}
+
+function dtoFingerprint(dto: NormalizedSessionDto): string {
+    return JSON.stringify([
+        dto.updatedAt, dto.lastSeq, dto.title, dto.titleLocked, dto.pinned,
+        dto.status, dto.unreadCount, dto.lastReadSeq, dto.permissionMode,
+        dto.interactionMode, dto.lastEventAt, dto.model, dto.agent
+    ])
+}
+
+function sessionFromDto(bridge: BerryCoreBridge, dto: NormalizedSessionDto, now: () => number): unknown {
+    const vm = bridge.view(dto.id)
+    if (vm && vm.sessionId === dto.id) return vm.session
+    return projectSession(dto, null, { now: now() })
+}
+
+
+/**
+ * Subscribe to core-bridge events for one old-Web SSE subscription:
+ *   - `scope: 'full'` + `sessionId`: opens the session (snapshot + WS
+ *     subscribe), registers its SyncEvents, synthesizes connection-changed /
+ *     heartbeat, and re-syncs on reconnect.
+ *   - `scope: 'global'`: keeps the bridge connected, emits synthetic
+ *     connection/heartbeat, and diffs the session list every poll interval to
+ *     emit session-added/updated/removed (no hub-wide WS subscription exists).
+ */
+export function subscribeCoreEvents(options: CoreEventSubscriptionOptions): CoreEventSubscription {
+    const { bridge, onEvent } = options
+    const now = options.now ?? (() => Date.now())
+    const shared = acquireHub(bridge, now)
+    const hub = shared.hub
+    const scope = options.scope
+    const sessionId = options.sessionId ?? null
+    const heartbeatMs = options.heartbeatMs ?? 15_000
+    const pollIntervalMs = options.pollIntervalMs ?? 15_000
+    const cleanups: Array<() => void> = []
+    let disposed = false
+
+    const emitNet = (event: SyncEvent): void => {
+        if (disposed) return
+        try {
+            onEvent(event)
+        } catch {
+            /* consumer errors must not break the subscription */
+        }
+    }
+
+    if (scope === 'full' && sessionId) {
+        const fullSessionId = sessionId
+        let opened = false
+        let everConnected = false
+        let disconnectedSinceConnect = false
+        let disconnectNotified = false
+        let resyncing = false
+
+        const emitConnection = (resume: 'ok' | 'gap') => {
+            emitNet({
+                type: 'connection-changed',
+                data: { status: 'connected', subscriptionId: `core:${fullSessionId}`, resume }
+            } as unknown as SyncEvent)
+        }
+
+        const onHubEvent = hub.onEvent((event) => {
+            if (disposed) return
+            const eventSessionId = (event as { sessionId?: unknown }).sessionId
+            if (event.type === 'connection-changed' || event.type === 'heartbeat' || eventSessionId === fullSessionId) {
+                emitNet(event)
+            }
+        })
+        cleanups.push(onHubEvent)
+
+        const onGap = hub.onStreamGap((gapSessionId) => {
+            if (!disposed && gapSessionId === fullSessionId) options.onStreamGap?.(gapSessionId)
+        })
+        cleanups.push(onGap)
+
+        const notifyDisconnect = (): void => {
+            if (disposed || disconnectNotified) return
+            disconnectNotified = true
+            options.onDisconnect?.('transport-error')
+        }
+
+        const onConn: ConnectionChangeListener = (info) => {
+            if (disposed) return
+            if (info.state === 'connected') {
+                if (!opened) return
+                disconnectNotified = false
+                if (!everConnected) {
+                    everConnected = true
+                    disconnectedSinceConnect = false
+                    emitConnection('ok')
+                    return
+                }
+                if (disconnectedSinceConnect && !resyncing) {
+                    disconnectedSinceConnect = false
+                    resyncing = true
+                    hub.markResyncPending(fullSessionId)
+                    void bridge.resyncSession(fullSessionId, 'reconnect')
+                        .catch(() => { /* bridge records lastError; connection-changed still resumes */ })
+                        .then(() => {
+                            if (disposed) return
+                            resyncing = false
+                            emitConnection('ok')
+                        })
+                }
+                return
+            }
+            if (info.state === 'connecting' || info.state === 'idle') return
+            if (!opened) return
+            if (!disconnectedSinceConnect) {
+                disconnectedSinceConnect = true
+                notifyDisconnect()
+            }
+        }
+        cleanups.push(bridge.onConnectionChange(onConn))
+
+        // Initial open: snapshot (fixed order) → subscribe; connection-changed
+        // fires once the WS is welcomed (or immediately if already connected).
+        void bridge.openSession(fullSessionId)
+            .then(() => {
+                if (disposed) {
+                    bridge.closeSession(fullSessionId)
+                    return
+                }
+                opened = true
+                hub.markOpen(fullSessionId)
+                if (bridge.connectionState === 'connected' && !everConnected) {
+                    everConnected = true
+                    disconnectedSinceConnect = false
+                    disconnectNotified = false
+                    emitConnection('ok')
+                } else if (bridge.connectionState === 'error' || bridge.connectionState === 'reconnecting') {
+                    disconnectedSinceConnect = true
+                    notifyDisconnect()
+                }
+            })
+            .catch(() => {
+                if (disposed) return
+                notifyDisconnect()
+            })
+
+        cleanups.push(() => {
+            hub.markClosed(fullSessionId)
+            try { bridge.closeSession(fullSessionId) } catch { /* ignore */ }
+        })
+    } else {
+        // Global scope: bridge connection + synthetic handshake + list diff.
+        const onHubEvent = hub.onEvent((event) => {
+            if (disposed) return
+            if (event.type === 'session-added' || event.type === 'session-updated'
+                || event.type === 'session-removed' || event.type === 'heartbeat'
+                || event.type === 'connection-changed' || event.type === 'toast') {
+                emitNet(event)
+            }
+        })
+        cleanups.push(onHubEvent)
+
+        let everConnected = false
+        let disconnectNotified = false
+        const onConn: ConnectionChangeListener = (info) => {
+            if (disposed) return
+            if (info.state === 'connected') {
+                everConnected = true
+                disconnectNotified = false
+                // No hub-wide subscription exists: every (re)connect asks the
+                // App to refresh the list/detail caches from REST.
+                emitNet({
+                    type: 'connection-changed',
+                    data: { status: 'connected', subscriptionId: 'core-global', resume: 'gap' }
+                } as unknown as SyncEvent)
+                return
+            }
+            if (info.state === 'reconnecting' || info.state === 'disconnected' || info.state === 'error') {
+                if (!disconnectNotified && (everConnected || info.state === 'error' || info.state === 'disconnected')) {
+                    disconnectNotified = true
+                    options.onDisconnect?.('transport-error')
+                }
+            }
+        }
+        cleanups.push(bridge.onConnectionChange(onConn))
+
+        void bridge.connect().catch(() => {
+            if (!disposed) options.onDisconnect?.('transport-error')
+        })
+
+        if (pollIntervalMs > 0) {
+            let previous: Map<string, NormalizedSessionDto> | null = new Map()
+            for (const dto of bridge.cachedSessionDtos()) previous.set(dto.id, dto)
+            let baselinePending = previous.size === 0
+            const poll = async () => {
+                if (disposed) return
+                try {
+                    const result = await bridge.listSessions({
+                        limit: 500,
+                        archived: 'all',
+                        namespace: options.namespace ?? undefined
+                    })
+                    if (disposed) return
+                    const next = new Map<string, NormalizedSessionDto>()
+                    for (const item of result.sessions) {
+                        const dto = bridge.getSessionDto(item.id) ?? item as unknown as NormalizedSessionDto
+                        next.set(dto.id, dto)
+                    }
+                    if (baselinePending || previous === null) {
+                        baselinePending = false
+                        previous = next
+                        return
+                    }
+                    for (const [id, dto] of next) {
+                        const before = previous.get(id)
+                        if (!before) {
+                            emitNet({
+                                type: 'session-added',
+                                sessionId: id,
+                                data: sessionFromDto(bridge, dto, now)
+                            } as unknown as SyncEvent)
+                        } else if (dtoFingerprint(before) !== dtoFingerprint(dto)) {
+                            emitNet({
+                                type: 'session-updated',
+                                sessionId: id,
+                                data: sessionFromDto(bridge, dto, now)
+                            } as unknown as SyncEvent)
+                        }
+                    }
+                    for (const id of previous.keys()) {
+                        if (!next.has(id)) {
+                            emitNet({ type: 'session-removed', sessionId: id } as unknown as SyncEvent)
+                        }
+                    }
+                    previous = next
+                } catch {
+                    /* transient poll failure: try again next tick */
+                }
+            }
+            const timer = setInterval(() => { void poll() }, pollIntervalMs)
+            cleanups.push(() => clearInterval(timer))
+        }
+    }
+
+    if (heartbeatMs > 0) {
+        const timer = setInterval(() => {
+            emitNet({ type: 'heartbeat', data: { timestamp: now() } } as unknown as SyncEvent)
+        }, heartbeatMs)
+        cleanups.push(() => clearInterval(timer))
+    }
+
+    // Seed a stream tracker from already-open sessions for tests / late hub share.
+    if (scope === 'full' && sessionId) {
+        // markOpen is called after openSession resolves; nothing else here.
+    }
+
+    return {
+        dispose(): void {
+            if (disposed) return
+            disposed = true
+            for (const cleanup of cleanups) {
+                try { cleanup() } catch { /* ignore */ }
+            }
+            cleanups.length = 0
+            releaseHub(bridge, shared)
+        }
+    }
+}
+
+/** Type guard used by the client glue/tests: a legacy SyncEvent we produced. */
+export function isCoreSyncEvent(value: unknown): value is SyncEvent {
+    return isRecord(value) && typeof value.type === 'string'
+}
+
+/**
+ * Publish a synthetic legacy SyncEvent to the CoreEventHub currently shared by
+ * `bridge`'s subscriptions (no-op when none is active). The facade uses this
+ * for the `messages-consumed` acknowledgement of a directly dispatched prompt:
+ * the Rust hub appends `prompt.consumed` only for queued prompts, while the old
+ * Web waits for that event to move its optimistic user row into the timeline.
+ */
+export function publishBridgeEvent(bridge: BerryCoreBridge, event: SyncEvent): boolean {
+    const shared = sharedHubs.get(bridge)
+    if (!shared) return false
+    shared.hub.publish(event)
+    return true
+}

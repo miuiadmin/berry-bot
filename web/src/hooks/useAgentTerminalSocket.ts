@@ -1,8 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Manager, type Socket } from 'socket.io-client'
+import { isCoreModeEnabled } from '@/core-bridge/config'
+
+// W1.6: the Rust hub/runner has no agent-PTY attach/stream channel yet
+// (protocol-v1 §10 only offers `terminal.open` for fresh shells). In
+// `?core=rust` mode this hook never opens the legacy Socket.IO `/terminal`
+// channel: `connect()` reports a disabled/error state and every other action
+// is a safe no-op. The legacy branch below is untouched when the flag is off.
 
 /** Long, but finite: an unbounded reconnect loop was a wait with no end (the pitfalls gate flags it). */
 const AGENT_TERMINAL_SOCKET_RECONNECT_ATTEMPTS = 1000
+
+export const AGENT_TERMINAL_DISABLED_CORE_MESSAGE = 'Agent terminal is unavailable in Rust core mode.'
 
 export const AGENT_TERMINAL_RECONNECT_MAX_DELAY_MS = 30_000
 
@@ -85,6 +94,7 @@ export function useAgentTerminalSocket(options: UseAgentTerminalSocketOptions): 
     }, [options.token])
 
     useEffect(() => {
+        if (isCoreModeEnabled()) return
         if (typeof document === 'undefined' || typeof window === 'undefined') {
             return
         }
@@ -134,6 +144,10 @@ export function useAgentTerminalSocket(options: UseAgentTerminalSocketOptions): 
     }, [])
 
     const connect = useCallback(() => {
+        if (isCoreModeEnabled()) {
+            setState({ status: 'error', error: AGENT_TERMINAL_DISABLED_CORE_MESSAGE })
+            return
+        }
         const token = tokenRef.current
         const sessionId = sessionIdRef.current
 
@@ -269,9 +283,14 @@ export function useAgentTerminalSocket(options: UseAgentTerminalSocketOptions): 
     }, [])
 
     const disconnect = useCallback(() => {
+        pausedForBackgroundRef.current = false
+        if (isCoreModeEnabled()) {
+            subscribedRef.current = false
+            setState({ status: 'idle' })
+            return
+        }
         const socket = socketRef.current
         const manager = managerRef.current
-        pausedForBackgroundRef.current = false
         if (!socket) {
             return
         }
@@ -286,6 +305,7 @@ export function useAgentTerminalSocket(options: UseAgentTerminalSocketOptions): 
     }, [])
 
     const resubscribe = useCallback(() => {
+        if (isCoreModeEnabled()) return
         subscribedRef.current = true
         const socket = socketRef.current
         const sessionId = sessionIdRef.current
@@ -300,6 +320,7 @@ export function useAgentTerminalSocket(options: UseAgentTerminalSocketOptions): 
     // causes a black screen.)
     const unsubscribe = useCallback(() => {
         subscribedRef.current = false
+        if (isCoreModeEnabled()) return
         const socket = socketRef.current
         const sessionId = sessionIdRef.current
         if (socket?.connected && sessionId) {
@@ -308,6 +329,7 @@ export function useAgentTerminalSocket(options: UseAgentTerminalSocketOptions): 
     }, [])
 
     const resize = useCallback((cols: number, rows: number) => {
+        if (isCoreModeEnabled()) return
         const socket = socketRef.current
         const sessionId = sessionIdRef.current
         if (!socket?.connected || !sessionId || cols < 1 || rows < 1) {
@@ -321,6 +343,7 @@ export function useAgentTerminalSocket(options: UseAgentTerminalSocketOptions): 
     }, [])
 
     const sendInput = useCallback((data: string) => {
+        if (isCoreModeEnabled()) return
         const socket = socketRef.current
         const sessionId = sessionIdRef.current
         if (!socket?.connected || !sessionId || !data) {

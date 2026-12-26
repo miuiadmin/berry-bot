@@ -1,0 +1,427 @@
+//! Agent adapter abstraction + adapter spec parsing.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use berry_protocol::{BerryEventPayload, Channel};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+use crate::acp::AcpAdapter;
+use crate::claude::ClaudeAdapter;
+use crate::codex::CodexAdapter;
+use crate::commands::{SessionConfigState, TrackedGoal};
+use crate::config::PermissionMode;
+use crate::permission::PermissionBroker;
+use crate::pi::PiAdapter;
+use crate::question::QuestionBroker;
+
+/// Per-turn context handed to an adapter.
+#[derive(Debug, Clone)]
+pub struct TurnContext {
+    pub session_id: String,
+    pub turn_id: String,
+    pub cwd: Option<PathBuf>,
+    pub cancel: CancellationToken,
+    /// Shared pending-permission table. Adapters in `defer` mode register a
+    /// waiter here and the hub connection resolves it.
+    pub permissions: Option<Arc<PermissionBroker>>,
+    /// Shared pending-question table. ACP adapters register a waiter for each
+    /// agent elicitation/question and the hub connection resolves it via
+    /// `hub.command.respond_question`.
+    pub questions: Option<Arc<QuestionBroker>>,
+    /// Snapshot of the session's configured modes at turn start (from
+    /// `hub.command.session_config`). Adapters map this onto their own mode
+    /// surface on a best-effort basis; unsupported mappings are logged and
+    /// never fail the turn.
+    pub session_config: SessionConfigState,
+    /// Snapshot of the runner-tracked goal at turn start (from
+    /// `hub.command.goal` or provider goal events). Codex replays it through
+    /// `thread/goal/set` on the new thread; other adapters ignore it.
+    pub goal: Option<TrackedGoal>,
+    /// H-08: previously persisted native agent session id for this session
+    /// (Claude `--resume`, ACP `session/load`, Codex `thread/resume`, Pi
+    /// `--session`). `None` starts a fresh native session.
+    pub native_session_id: Option<String>,
+    /// H-12: effective model override for this turn (session override, else
+    /// runner `--model`/`BERRY_RUNNER_MODEL`).
+    pub model: Option<String>,
+    /// H-12: effective reasoning effort override (runner-local extension).
+    pub reasoning_effort: Option<String>,
+    /// H-16: child-process tracker used by adapters to record spawned agent
+    /// pids for orphan cleanup.
+    pub processes: Option<Arc<crate::process::ProcessTracker>>,
+}
+
+impl TurnContext {
+    /// Record a spawned agent child pid (H-16 orphan tracking). No-op when no
+    /// state directory is configured.
+    pub fn register_child_named(&self, pid: Option<u32>, agent: &str) {
+        if let (Some(pid), Some(tracker)) = (pid, self.processes.as_ref()) {
+            tracker.track(pid, &self.session_id, agent, &self.turn_id);
+        }
+    }
+
+    /// Remove a child pid record after the child exited.
+    pub fn unregister_child(&self, pid: Option<u32>) {
+        if let (Some(pid), Some(tracker)) = (pid, self.processes.as_ref()) {
+            tracker.untrack(pid);
+        }
+    }
+}
+
+/// One observable occurrence produced by an adapter. The runner fills the
+/// envelope (`event_id`, `session_id`, `turn_id`, `timestamp`, `source_seq`,
+/// `source`, `channel`, `origin`).
+#[derive(Debug, Clone)]
+pub struct AdapterEvent {
+    pub payload: BerryEventPayload,
+    pub native_item_id: Option<String>,
+    pub native_turn_id: Option<String>,
+    pub channel: Option<Channel>,
+    /// Subagent attribution: set on events produced inside a subagent
+    /// (Claude sidechain `parent_tool_use_id`, Codex child thread, ...).
+    pub agent_id: Option<String>,
+    pub parent_agent_id: Option<String>,
+    /// H-08: native agent session id learned for this turn, stamped onto
+    /// `BerryEvent.source.nativeSessionId` and persisted by the runner.
+    pub native_session_id: Option<String>,
+}
+
+impl AdapterEvent {
+    pub fn new(payload: BerryEventPayload) -> Self {
+        Self {
+            payload,
+            native_item_id: None,
+            native_turn_id: None,
+            channel: None,
+            agent_id: None,
+            parent_agent_id: None,
+            native_session_id: None,
+        }
+    }
+
+    pub fn with_item(mut self, item: impl Into<String>) -> Self {
+        self.native_item_id = Some(item.into());
+        self
+    }
+
+    pub fn with_channel(mut self, channel: Channel) -> Self {
+        self.channel = Some(channel);
+        self
+    }
+
+    /// Attribute this event to a subagent (source.agent_id/parent_agent_id).
+    pub fn with_agent(mut self, agent_id: Option<String>, parent_agent_id: Option<String>) -> Self {
+        self.agent_id = agent_id;
+        self.parent_agent_id = parent_agent_id;
+        self
+    }
+
+    pub fn with_native_session_id(mut self, native_session_id: Option<String>) -> Self {
+        self.native_session_id = native_session_id;
+        self
+    }
+}
+
+/// Cloneable adapter event sender that stamps every event with the native
+/// agent session id known so far (H-08). Adapters call
+/// [`EventSink::set_native_session_id`] once they learn the agent's session id
+/// (ACP `session/new|load`, Claude `system/init`, Codex `thread/start|resume`,
+/// Pi `get_state`).
+#[derive(Clone)]
+pub struct EventSink {
+    tx: mpsc::UnboundedSender<AdapterEvent>,
+    native_session_id: Arc<std::sync::Mutex<Option<String>>>,
+}
+
+impl EventSink {
+    pub fn new(tx: mpsc::UnboundedSender<AdapterEvent>) -> Self {
+        Self {
+            tx,
+            native_session_id: Arc::new(std::sync::Mutex::new(None)),
+        }
+    }
+
+    /// Record the native session id; subsequent events carry it.
+    pub fn set_native_session_id(&self, id: impl Into<String>) {
+        let id = id.into();
+        let id = id.trim();
+        if !id.is_empty() {
+            *crate::util::lock_or_recover(&self.native_session_id) = Some(id.to_string());
+        }
+    }
+
+    pub fn native_session_id(&self) -> Option<String> {
+        crate::util::lock_or_recover(&self.native_session_id).clone()
+    }
+
+    /// Send one adapter event (stamped with the known native session id).
+    /// Returns `false` when the receiver (the turn) has already closed.
+    pub fn send(&self, mut event: AdapterEvent) -> bool {
+        if event.native_session_id.is_none() {
+            event.native_session_id = self.native_session_id();
+        }
+        self.tx.send(event).is_ok()
+    }
+}
+
+/// Normalized outcome of one turn.
+#[derive(Debug, Clone, Default)]
+pub struct AdapterOutcome {
+    /// `completed` | `failed` | `cancelled`
+    pub outcome: String,
+    pub stop_reason: Option<String>,
+    pub num_turns: Option<u32>,
+    pub error: Option<String>,
+}
+
+impl AdapterOutcome {
+    pub fn completed(stop_reason: Option<String>) -> Self {
+        Self {
+            outcome: "completed".into(),
+            stop_reason,
+            num_turns: None,
+            error: None,
+        }
+    }
+
+    pub fn cancelled(stop_reason: Option<String>) -> Self {
+        Self {
+            outcome: "cancelled".into(),
+            stop_reason,
+            num_turns: None,
+            error: None,
+        }
+    }
+
+    pub fn failed(error: impl Into<String>) -> Self {
+        Self {
+            outcome: "failed".into(),
+            stop_reason: None,
+            num_turns: None,
+            error: Some(error.into()),
+        }
+    }
+}
+
+#[async_trait]
+pub trait AgentAdapter: Send + Sync {
+    fn name(&self) -> &'static str;
+    async fn run_turn(
+        &self,
+        ctx: TurnContext,
+        prompt: String,
+        events: mpsc::UnboundedSender<AdapterEvent>,
+    ) -> AdapterOutcome;
+}
+
+/// Default channel for a payload when the adapter does not override it.
+///
+/// - message / thinking / tool / plan / usage -> `Transcript`
+/// - turn.* / goal (except `goal.command`) / session.mode -> `State`
+/// - permission / question / goal.command -> `Control`
+pub fn default_channel(payload: &BerryEventPayload) -> Channel {
+    use BerryEventPayload::*;
+    match payload {
+        MessageSnapshot { .. }
+        | MessageDelta { .. }
+        | MessageSettled { .. }
+        | ThinkingSnapshot { .. }
+        | ThinkingDelta { .. }
+        | ThinkingSettled { .. }
+        | ToolStarted { .. }
+        | ToolUpdated { .. }
+        | ToolOutput { .. }
+        | ToolDiff { .. }
+        | ToolCompleted { .. }
+        | ToolFailed { .. }
+        | ToolCancelled { .. }
+        | PlanUpdated { .. }
+        | PlanRemoved { .. }
+        | UsageUpdated { .. }
+        | UsageRoundSummary { .. }
+        | UsageRateLimit { .. }
+        | WorkflowStarted { .. }
+        | WorkflowUpdated { .. }
+        | WorkflowBackgrounded { .. }
+        | WorkflowCompleted { .. }
+        | WorkflowFailed { .. }
+        | WorkflowCancelled { .. }
+        | WorkflowRemoved { .. }
+        | BackgroundStarted { .. }
+        | BackgroundUpdated { .. }
+        | BackgroundFinished { .. }
+        | BackgroundAttention { .. }
+        | SubagentStarted { .. }
+        | SubagentUpdated { .. }
+        | SubagentCompleted { .. }
+        | SubagentFailed { .. }
+        | SubagentCancelled { .. }
+        | CompactionStarted { .. }
+        | CompactionSummary { .. }
+        | CompactionCompleted { .. }
+        | CompactionFailed { .. }
+        | ErrorOccurred { .. }
+        | ErrorRetry { .. }
+        | ErrorResolved { .. }
+        | Notice { .. } => Channel::Transcript,
+
+        TurnStarted { .. }
+        | TurnUpdated { .. }
+        | TurnEnded { .. }
+        | SessionStateChanged { .. }
+        | SessionModeChanged { .. }
+        | SessionTitleChanged { .. }
+        | GoalUpdated { .. }
+        | GoalCleared { .. }
+        | BackgroundSnapshot { .. }
+        | BackgroundLost { .. } => Channel::State,
+
+        PermissionRequested { .. }
+        | PermissionResolved { .. }
+        | PermissionCancelled { .. }
+        | QuestionRequested { .. }
+        | QuestionResolved { .. }
+        | QuestionCancelled { .. }
+        | GoalCommand { .. } => Channel::Control,
+
+        _ => Channel::State,
+    }
+}
+
+/// Parse an agent spec into a boxed adapter using the default permission
+/// mode (`defer`).
+///
+/// Supported specs:
+/// - `acp:<command> [args...]` — ACP JSON-RPC agent over stdio (whitespace split)
+/// - `mock:<path> [args...]` — alias of `acp:<path> ...`
+/// - `<flavor>` — declarative ACP flavor from [`crate::flavors`] (e.g. `dsh`,
+///   `cursor`, `opencode`, `kimi`, `hermes`, `grok`, `zcode`, `copilot`, `agy`)
+/// - `<flavor>:<command> [args...]` — flavor env with a full argv override
+/// - `<flavor> [extra args...]` — flavor default argv plus extra args
+/// - `claude` — Claude Code CLI stream-json (`BERRY_CLAUDE_PATH` overrides binary)
+/// - `codex` / `codex:<command> [args...]` — Codex app-server over JSONL stdio
+///   (`BERRY_CODEX_APP_SERVER_BIN` overrides the default `codex` binary)
+/// - `pi` / `pi:<command> [args...]` — Pi RPC JSONL over stdio
+///   (`BERRY_PI_PATH` / `BERRY_PI_COMMAND` override the default `pi` binary)
+///
+/// Flavor adapters report `name() == <flavor key>` (so `event.source.agent`
+/// is the flavor key, e.g. `dsh`); raw `acp:`/`mock:` specs stay `acp`.
+pub fn adapters_from_spec(spec: &str) -> Result<Box<dyn AgentAdapter>, String> {
+    adapters_from_spec_with_permissions(spec, PermissionMode::default())
+}
+
+/// Like [`adapters_from_spec`] but with an explicit ACP permission mode.
+pub fn adapters_from_spec_with_permissions(
+    spec: &str,
+    permissions: PermissionMode,
+) -> Result<Box<dyn AgentAdapter>, String> {
+    let spec = spec.trim();
+    if spec.is_empty() {
+        return Err("empty agent spec".into());
+    }
+    if let Some(rest) = spec.strip_prefix("acp:") {
+        let parts = split_command(rest)?;
+        return Ok(Box::new(AcpAdapter::with_permission_mode(
+            parts,
+            permissions,
+        )));
+    }
+    if let Some(rest) = spec.strip_prefix("mock:") {
+        let parts = split_command(rest)?;
+        return Ok(Box::new(AcpAdapter::with_permission_mode(
+            parts,
+            permissions,
+        )));
+    }
+    if spec == "claude" || spec.starts_with("claude ") || spec.starts_with("claude:") {
+        return Ok(Box::new(ClaudeAdapter::from_spec(spec)));
+    }
+    if spec == "codex" || spec.starts_with("codex ") || spec.starts_with("codex:") {
+        return Ok(Box::new(CodexAdapter::from_spec(spec)?));
+    }
+    if spec == "pi" || spec.starts_with("pi ") || spec.starts_with("pi:") {
+        return Ok(Box::new(PiAdapter::from_spec(spec)?));
+    }
+    if let Some(parsed) = crate::flavors::match_flavor_spec(spec) {
+        let (flavor, argv) = parsed?;
+        let adapter = AcpAdapter::with_permission_mode(argv, permissions).with_flavor(flavor.key);
+        return Ok(Box::new(adapter));
+    }
+    Err(format!("unknown agent spec: {spec}"))
+}
+
+fn split_command(rest: &str) -> Result<Vec<String>, String> {
+    let parts: Vec<String> = rest.split_whitespace().map(|s| s.to_string()).collect();
+    if parts.is_empty() {
+        return Err("agent spec is missing a command after prefix".into());
+    }
+    Ok(parts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_channels() {
+        let p = BerryEventPayload::MessageDelta {
+            stream: berry_protocol::StreamRef::text("s"),
+            offset: 0,
+            delta: "x".into(),
+            revision: None,
+        };
+        assert_eq!(default_channel(&p), Channel::Transcript);
+        let p = BerryEventPayload::TurnStarted {
+            trigger: None,
+            started_modes: None,
+            model: None,
+            attempt: None,
+        };
+        assert_eq!(default_channel(&p), Channel::State);
+        let p = BerryEventPayload::PermissionResolved {
+            request_id: "r".into(),
+            option_id: None,
+            outcome: "denied".into(),
+            resolved_by: None,
+        };
+        assert_eq!(default_channel(&p), Channel::Control);
+    }
+
+    #[test]
+    fn spec_parsing() {
+        assert_eq!(
+            adapters_from_spec("acp:foo --bar baz").unwrap().name(),
+            "acp"
+        );
+        assert_eq!(
+            adapters_from_spec("mock:/bin/echo hi").unwrap().name(),
+            "acp"
+        );
+        assert_eq!(adapters_from_spec("claude").unwrap().name(), "claude");
+        assert_eq!(adapters_from_spec("codex").unwrap().name(), "codex");
+        assert_eq!(
+            adapters_from_spec("codex:/bin/fake --flag").unwrap().name(),
+            "codex"
+        );
+        assert!(adapters_from_spec("codex:").is_err());
+        assert_eq!(adapters_from_spec("pi").unwrap().name(), "pi");
+        assert_eq!(
+            adapters_from_spec("pi:/bin/fake --flag").unwrap().name(),
+            "pi"
+        );
+        assert!(adapters_from_spec("pi:").is_err());
+        // Declarative ACP flavors: name() is the flavor key.
+        assert_eq!(adapters_from_spec("dsh").unwrap().name(), "dsh");
+        assert_eq!(
+            adapters_from_spec("cursor:/bin/fake acp").unwrap().name(),
+            "cursor"
+        );
+        assert!(adapters_from_spec("dsh:").is_err());
+        assert!(adapters_from_spec("").is_err());
+        assert!(adapters_from_spec("acp:").is_err());
+        assert!(adapters_from_spec("unknown-thing").is_err());
+    }
+}

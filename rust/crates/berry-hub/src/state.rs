@@ -1,0 +1,351 @@
+//! Shared hub state: store, config, online runners and per-session subscribers.
+//!
+//! Lock discipline: never hold a `RwLock` guard across an `.await` on I/O or a
+//! channel send. Snapshot senders under the lock, drop the guard, then send.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use berry_protocol::{BerryEvent, HubEventNotification, HubSnapshotRequired, ModelInfo, methods};
+use berry_store::Store;
+use rand::RngCore;
+use serde_json::json;
+use tokio::sync::{Mutex, Notify, RwLock, mpsc};
+
+use crate::auth::AuthRateLimiter;
+use crate::blobs::BlobStore;
+use crate::catalog::{CatalogError, load_model_catalog};
+use crate::config::Config;
+use crate::http_guard::HttpRateLimiter;
+use crate::notify::Notifier;
+use crate::terminal::TerminalHandle;
+use crate::ws_util::notification;
+
+/// Bounded buffer for each subscription's event queue.
+pub const SUBSCRIBER_BUFFER: usize = 256;
+/// Bounded buffer for a connection's outgoing frame queue.
+pub const CONNECTION_BUFFER: usize = 256;
+
+/// Handle to one live runner WS connection.
+#[derive(Clone)]
+pub struct RunnerHandle {
+    pub conn_id: u64,
+    pub tx: mpsc::Sender<String>,
+    /// Notified (with a stored permit) when this connection is replaced.
+    pub shutdown: Arc<Notify>,
+    /// Machine namespace asserted by the runner in `runner.hello`
+    /// (normalized, default `"default"`). Used to bind sessions to the
+    /// connection's namespace (M-03).
+    pub namespace: String,
+}
+
+/// One client subscription: a bounded event queue plus a handle to the owning
+/// connection's outgoing queue (used to push `hub.snapshot-required`).
+#[derive(Clone)]
+pub struct Subscriber {
+    pub tx: mpsc::Sender<String>,
+    pub conn_tx: mpsc::Sender<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CommandMeta {
+    pub session_id: Option<String>,
+    pub kind: String,
+}
+
+/// In-memory tracking of a session's currently active turn (or a dispatched
+/// prompt whose `turn.started` has not arrived yet: `turn_id = None`).
+#[derive(Debug, Clone, Default)]
+pub struct ActiveTurn {
+    /// Runner turn id once `turn.started` observed (`None` = placeholder set at
+    /// dispatch time).
+    pub turn_id: Option<String>,
+    /// Wall-clock ms when the turn started (or when the prompt was dispatched).
+    pub started_at_ms: i64,
+    /// Command id of the prompt that started this active turn (when dispatched
+    /// by the hub).
+    pub command_id: Option<String>,
+}
+
+/// Cloneable application state shared by all handlers.
+#[derive(Clone)]
+pub struct AppState {
+    pub store: Store,
+    pub config: Arc<Config>,
+    /// Model catalog snapshot loaded once from `config.model_catalog_file`
+    /// (or the built-in list). Shared read-only across handlers.
+    pub model_catalog_models: Arc<Vec<ModelInfo>>,
+    pub model_catalog_source: String,
+    pub model_catalog_updated_at: Option<i64>,
+    pub runners: Arc<RwLock<HashMap<String, RunnerHandle>>>,
+    pub subscribers: Arc<RwLock<HashMap<String, HashMap<u64, Subscriber>>>>,
+    pub commands: Arc<RwLock<HashMap<String, CommandMeta>>>,
+    /// Per-session active turn tracking (in-memory; lost on hub restart).
+    pub active_turns: Arc<RwLock<HashMap<String, ActiveTurn>>>,
+    /// Old turn ids that were superseded by a steer/cancel race: their
+    /// `turn.ended` must not clear the newer active turn or trigger dispatch.
+    pub stale_turns: Arc<RwLock<HashMap<String, Vec<String>>>>,
+    /// Per-session FIFO prompt queues live in the `session_prompt_queue` table
+    /// (durable across hub restarts); there is deliberately no in-memory copy.
+    /// Serializes queue/active-turn transitions (enqueue, cancel, steer,
+    /// dispatch-next) so state checks and mutations stay consistent. Never held
+    /// while holding the `active_turns` / `stale_turns` guards across an await
+    /// (the data locks are only held for short synchronous sections).
+    pub queue_gate: Arc<Mutex<()>>,
+    /// Live terminal / PTY sessions keyed by `terminalId` (in-memory; lost on
+    /// hub restart). The lock is a short synchronous `std::sync::Mutex`:
+    /// guards are never held across an `.await` and sends use `try_send`.
+    pub terminals: Arc<std::sync::Mutex<HashMap<String, TerminalHandle>>>,
+    /// Best-effort outbound notifier (webhook / Telegram / ServerChan);
+    /// `None` when no notification sink is configured.
+    pub notifier: Option<Arc<Notifier>>,
+    /// Local content-addressed blob store for uploaded files (F-01/F-04).
+    pub blobs: Arc<BlobStore>,
+    /// Per-username login/register rate limiter.
+    pub auth_rate_limit: Arc<AuthRateLimiter>,
+    /// Global per-caller HTTP rate limiter (M-08).
+    pub http_rate_limit: Arc<HttpRateLimiter>,
+    next_sub_id: Arc<AtomicU64>,
+    next_conn_id: Arc<AtomicU64>,
+    id_counter: Arc<AtomicU64>,
+}
+
+impl AppState {
+    /// Build state, loading the model catalog from `config.model_catalog_file`
+    /// (or built-ins). An unreadable/invalid catalog file returns
+    /// [`CatalogError`] so startup can fail fast.
+    pub fn new(store: Store, config: Config) -> Result<Self, CatalogError> {
+        let catalog = load_model_catalog(config.model_catalog_file.as_deref())?;
+        let notifier = Notifier::from_config(&config.notify).map(Arc::new);
+        // Precompute the dummy password hash once at startup so unknown-user
+        // logins take the same single Argon2 verification as wrong passwords.
+        crate::auth::warm_password_dummy();
+        let auth_rate_limit = Arc::new(AuthRateLimiter::new(
+            config.auth_rate_limit_max,
+            config.auth_rate_limit_window_ms,
+        ));
+        let http_rate_limit = Arc::new(HttpRateLimiter::new(
+            config.http_rate_limit_per_min,
+            config.http_rate_limit_burst,
+        ));
+        let blobs = Arc::new(BlobStore::new(config.blob_dir.clone()));
+        Ok(Self {
+            store,
+            config: Arc::new(config),
+            model_catalog_models: Arc::new(catalog.models),
+            model_catalog_source: catalog.source,
+            model_catalog_updated_at: catalog.updated_at,
+            runners: Arc::new(RwLock::new(HashMap::new())),
+            subscribers: Arc::new(RwLock::new(HashMap::new())),
+            commands: Arc::new(RwLock::new(HashMap::new())),
+            active_turns: Arc::new(RwLock::new(HashMap::new())),
+            stale_turns: Arc::new(RwLock::new(HashMap::new())),
+            queue_gate: Arc::new(Mutex::new(())),
+            terminals: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            notifier,
+            blobs,
+            auth_rate_limit,
+            http_rate_limit,
+            next_sub_id: Arc::new(AtomicU64::new(1)),
+            next_conn_id: Arc::new(AtomicU64::new(1)),
+            id_counter: Arc::new(AtomicU64::new(0)),
+        })
+    }
+
+    pub fn next_sub_id(&self) -> u64 {
+        self.next_sub_id.fetch_add(1, Ordering::Relaxed)
+    }
+
+    pub fn next_conn_id(&self) -> u64 {
+        self.next_conn_id.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Generate a short unique id with a prefix and an unpredictable random
+    /// suffix (8 random bytes, hex). Used for session / message / command /
+    /// terminal ids so clients cannot predict or pre-claim them.
+    pub fn gen_id(&self, prefix: &str) -> String {
+        let n = self.id_counter.fetch_add(1, Ordering::Relaxed);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let mut random = [0u8; 8];
+        rand::rngs::OsRng.fill_bytes(&mut random);
+        format!(
+            "{prefix}_{:x}{:x}{:x}{}",
+            nanos,
+            std::process::id(),
+            n,
+            hex::encode(random)
+        )
+    }
+}
+
+/// Spawn the hub's periodic background tasks: the terminal idle sweeper
+/// (M-05, when `terminal_idle_timeout_ms > 0`) and the data-retention sweeper
+/// (M-10, when `retention_days > 0`). Must be called from inside a tokio
+/// runtime (`main` and the test hub harness call it right after building
+/// [`AppState`]).
+pub fn spawn_background_tasks(state: &AppState) {
+    if state.config.terminal_idle_timeout_ms > 0 {
+        let interval = crate::terminal::sweep_interval(state.config.terminal_idle_timeout_ms);
+        crate::terminal::spawn_terminal_idle_sweeper(state.clone(), interval);
+    }
+    if state.config.retention_days > 0 {
+        spawn_retention_sweeper(state.clone());
+    }
+}
+
+fn spawn_retention_sweeper(state: AppState) {
+    tokio::spawn(async move {
+        let sweep_ms = state.config.retention_sweep_ms.max(1);
+        let days_ms = state
+            .config
+            .retention_days
+            .saturating_mul(86_400_000)
+            .min(i64::MAX as u64) as i64;
+        loop {
+            let cutoff = now_ms().saturating_sub(days_ms);
+            match state.store.prune_old_data(cutoff).await {
+                Ok(report) => tracing::info!(
+                    events = report.events,
+                    commands = report.commands,
+                    auth_tokens = report.auth_tokens,
+                    retention_days = state.config.retention_days,
+                    "retention sweep pruned stale rows"
+                ),
+                Err(err) => tracing::warn!(error = %err, "retention sweep failed"),
+            }
+            tokio::time::sleep(Duration::from_millis(sweep_ms)).await;
+        }
+    });
+}
+
+/// Current wall-clock milliseconds since the Unix epoch.
+pub fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// Remove one subscription (if present), returning it.
+pub async fn remove_subscription(
+    state: &AppState,
+    session_id: &str,
+    sub_id: u64,
+) -> Option<Subscriber> {
+    let mut guard = state.subscribers.write().await;
+    let removed = guard.get_mut(session_id).and_then(|m| m.remove(&sub_id));
+    let empty = guard.get(session_id).map(|m| m.is_empty()).unwrap_or(false);
+    if empty {
+        guard.remove(session_id);
+    }
+    removed
+}
+
+/// Broadcast one newly appended event to all subscribers of `session_id`.
+///
+/// Never blocks: each subscriber gets a non-blocking `try_send`; a full or
+/// closed queue drops that subscription and (for a full queue) attempts to
+/// push `hub.snapshot-required` onto the owning connection.
+pub async fn broadcast_event(state: &AppState, session_id: &str, event: &BerryEvent) {
+    let params = match serde_json::to_value(HubEventNotification {
+        session_id: session_id.to_string(),
+        event: event.clone(),
+    }) {
+        Ok(p) => p,
+        Err(err) => {
+            tracing::warn!(error = %err, "failed to serialize hub.event params");
+            return;
+        }
+    };
+    let frame = match serde_json::to_string(&notification(methods::HUB_EVENT, params)) {
+        Ok(s) => s,
+        Err(err) => {
+            tracing::warn!(error = %err, "failed to serialize hub.event frame");
+            return;
+        }
+    };
+
+    // Snapshot senders under the read lock, then release before sending.
+    let subscribers: Vec<(u64, Subscriber)> = {
+        let guard = state.subscribers.read().await;
+        match guard.get(session_id) {
+            Some(map) => map.iter().map(|(id, sub)| (*id, sub.clone())).collect(),
+            None => return,
+        }
+    };
+
+    for (sub_id, sub) in subscribers {
+        match sub.tx.try_send(frame.clone()) {
+            Ok(()) => {}
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                if let Some(removed) = remove_subscription(state, session_id, sub_id).await {
+                    let snap = notification(
+                        methods::HUB_SNAPSHOT_REQUIRED,
+                        serde_json::to_value(HubSnapshotRequired {
+                            session_id: session_id.to_string(),
+                            reason: "subscriber_lagged".to_string(),
+                        })
+                        .unwrap_or_else(|_| json!({"sessionId": session_id})),
+                    );
+                    if let Ok(text) = serde_json::to_string(&snap) {
+                        let _ = removed.conn_tx.try_send(text);
+                    }
+                }
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => {
+                let _ = remove_subscription(state, session_id, sub_id).await;
+            }
+        }
+    }
+}
+
+/// Broadcast `hub.snapshot-required` to every live subscriber of
+/// `session_id` (WS clients and SSE streams alike). Best-effort and never
+/// blocks: the frame is non-blockingly queued on each owning connection.
+///
+/// For a WS client `conn_tx` is the connection's outgoing queue; for an SSE
+/// stream it is the control queue, where the SSE driver translates the frame
+/// into `event: snapshot-required` and ends the stream.
+pub async fn broadcast_snapshot_required(state: &AppState, session_id: &str, reason: &str) {
+    let params = match serde_json::to_value(HubSnapshotRequired {
+        session_id: session_id.to_string(),
+        reason: reason.to_string(),
+    }) {
+        Ok(p) => p,
+        Err(err) => {
+            tracing::warn!(error = %err, "failed to serialize hub.snapshot-required params");
+            return;
+        }
+    };
+    let frame = match serde_json::to_string(&notification(methods::HUB_SNAPSHOT_REQUIRED, params)) {
+        Ok(s) => s,
+        Err(err) => {
+            tracing::warn!(error = %err, "failed to serialize hub.snapshot-required frame");
+            return;
+        }
+    };
+
+    // Snapshot senders under the read lock, then release before sending.
+    let subscribers: Vec<Subscriber> = {
+        let guard = state.subscribers.read().await;
+        guard
+            .get(session_id)
+            .map(|map| map.values().cloned().collect())
+            .unwrap_or_default()
+    };
+
+    for sub in subscribers {
+        if let Err(err) = sub.conn_tx.try_send(frame.clone()) {
+            tracing::debug!(
+                error = %err,
+                session_id = %session_id,
+                "dropped hub.snapshot-required notification"
+            );
+        }
+    }
+}

@@ -1,0 +1,1021 @@
+//! Integration tests for the legacy SQLite -> MySQL importer.
+//!
+//! Require `BERRY_TEST_MYSQL_URL` (e.g.
+//! `mysql://root:root@127.0.0.1:33307/berry_test`); when unset every test
+//! skips with a note. Each test creates and drops its own temporary database
+//! and temporary SQLite fixture file.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use berry_importer::ImportReport;
+use berry_importer::import_legacy_sqlite_async;
+use berry_protocol::{
+    BerryEventPayload, Channel, EventBatchKind, EventIdInput, Origin, SourceKind, StreamKind,
+    ToolKind, ToolStatus, derive_event_id,
+};
+use common::{TempDb, base_url};
+use rusqlite::{Connection, params};
+use serde_json::{Value, json};
+use sqlx::Row;
+
+const SKIP: &str = "skip: BERRY_TEST_MYSQL_URL not set";
+
+const SESSION_A: &str = "11111111-1111-4111-8111-111111111111";
+const SESSION_B: &str = "33333333-3333-4333-8333-333333333333";
+
+fn alpha_metadata() -> Value {
+    json!({
+        "name": "Alpha Session",
+        "path": "/work/alpha",
+        "flavor": "claude",
+        "machineId": "22222222-2222-4222-8222-222222222222",
+        "claudeSessionId": "claude-native-1"
+    })
+}
+
+fn beta_metadata() -> Value {
+    json!({
+        "name": "Beta Session",
+        "path": "/work/beta",
+        "flavor": "codex"
+    })
+}
+
+fn content_user_alpha() -> Value {
+    json!({
+        "role": "user",
+        "content": {"type": "text", "text": "hello alpha"},
+        "meta": {"sentFrom": "web"}
+    })
+}
+
+fn content_output_assistant() -> Value {
+    json!({
+        "role": "agent",
+        "content": {
+            "type": "output",
+            "data": {
+                "type": "assistant",
+                "message": {
+                    "role": "assistant",
+                    "content": [
+                        {"type": "text", "text": "I will read the file"},
+                        {
+                            "type": "tool_use",
+                            "id": "tu-read-1",
+                            "name": "Read",
+                            "input": {"file_path": "/work/alpha/a.txt"}
+                        }
+                    ]
+                }
+            }
+        },
+        "meta": {"sentFrom": "cli"}
+    })
+}
+
+fn content_output_tool_result() -> Value {
+    json!({
+        "role": "agent",
+        "content": {
+            "type": "output",
+            "data": {
+                "type": "user",
+                "message": {
+                    "role": "user",
+                    "content": [{
+                        "type": "tool_result",
+                        "tool_use_id": "tu-read-1",
+                        "content": [{"type": "text", "text": "contents of a.txt"}],
+                        "is_error": false
+                    }]
+                }
+            }
+        }
+    })
+}
+
+fn content_codex_message() -> Value {
+    json!({
+        "role": "agent",
+        "content": {
+            "type": "codex",
+            "data": {"type": "message", "message": "Codex fallback reply", "id": "stream-x"}
+        }
+    })
+}
+
+fn content_codex_reasoning() -> Value {
+    json!({
+        "role": "agent",
+        "content": {
+            "type": "codex",
+            "data": {"type": "reasoning", "message": "quiet thinking", "id": "r-1"}
+        }
+    })
+}
+
+fn content_codex_tool_call() -> Value {
+    json!({
+        "role": "agent",
+        "content": {
+            "type": "codex",
+            "data": {
+                "type": "tool-call",
+                "name": "Bash",
+                "callId": "cx-1",
+                "input": {"cmd": "ls"},
+                "status": "in_progress"
+            }
+        }
+    })
+}
+
+fn content_codex_tool_result() -> Value {
+    json!({
+        "role": "agent",
+        "content": {
+            "type": "codex",
+            "data": {"type": "tool-call-result", "callId": "cx-1", "output": "ok"}
+        }
+    })
+}
+
+fn content_codex_plan() -> Value {
+    json!({
+        "role": "agent",
+        "content": {
+            "type": "codex",
+            "data": {
+                "type": "plan",
+                "entries": [
+                    {"content": "Do A", "status": "pending", "priority": "high"}
+                ]
+            }
+        }
+    })
+}
+
+fn content_event_message() -> Value {
+    json!({
+        "role": "agent",
+        "content": {
+            "id": "ev-1",
+            "type": "event",
+            "data": {"type": "message", "message": "System notice from event"}
+        }
+    })
+}
+
+fn content_unknown() -> Value {
+    json!({"unexpected": "shape", "value": 1})
+}
+
+fn content_user_beta() -> Value {
+    json!({"role": "user", "content": {"type": "text", "text": "hello beta"}})
+}
+
+fn content_output_string_assistant() -> Value {
+    json!({
+        "role": "agent",
+        "content": {
+            "type": "output",
+            "data": {"type": "assistant", "message": {"content": "Beta answer"}}
+        }
+    })
+}
+
+fn content_event_compact() -> Value {
+    json!({
+        "role": "agent",
+        "content": {
+            "id": "evb-1",
+            "type": "event",
+            "data": {"type": "compact-summary", "summary": "Beta summary"}
+        }
+    })
+}
+
+fn expected_event_id(session_id: &str, key: &str, event_type: &str) -> String {
+    derive_event_id(&EventIdInput {
+        session_id,
+        agent: None,
+        native_session_id: None,
+        native_turn_id: None,
+        native_item_id: Some(key),
+        event_type,
+        revision: None,
+    })
+}
+
+const LEGACY_SCHEMA: &str = r#"
+CREATE TABLE sessions (
+    id TEXT PRIMARY KEY,
+    tag TEXT,
+    namespace TEXT NOT NULL DEFAULT 'default',
+    machine_id TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    metadata TEXT,
+    model TEXT,
+    seq INTEGER DEFAULT 0
+);
+CREATE TABLE messages (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    content TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    local_id TEXT,
+    invoked_at INTEGER,
+    scheduled_at INTEGER,
+    delivery_state TEXT NOT NULL DEFAULT 'queued'
+);
+CREATE TABLE message_epochs (
+    session_id TEXT PRIMARY KEY,
+    epoch INTEGER NOT NULL DEFAULT 0
+);
+"#;
+
+#[allow(clippy::too_many_arguments)]
+fn insert_message(
+    conn: &Connection,
+    id: &str,
+    session_id: &str,
+    seq: i64,
+    created_at: i64,
+    local_id: Option<&str>,
+    invoked_at: Option<i64>,
+    delivery_state: &str,
+    content: &Value,
+) {
+    conn.execute(
+        "INSERT INTO messages (id, session_id, content, created_at, seq, local_id, invoked_at, scheduled_at, delivery_state) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8)",
+        params![
+            id,
+            session_id,
+            content.to_string(),
+            created_at,
+            seq,
+            local_id,
+            invoked_at,
+            delivery_state
+        ],
+    )
+    .expect("insert legacy message");
+}
+
+static SQLITE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Temporary SQLite file with the legacy schema plus 2 sessions / 13 messages
+/// spanning the three content families and one unknown shape. Removes the file
+/// on drop.
+struct LegacyFixture {
+    path: PathBuf,
+}
+
+impl LegacyFixture {
+    fn new() -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = std::env::temp_dir().join(format!(
+            "berry-importer-it-{}-{:x}-{:x}.sqlite",
+            std::process::id(),
+            nanos,
+            SQLITE_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let conn = Connection::open(&path).expect("create legacy sqlite");
+        conn.execute_batch(LEGACY_SCHEMA)
+            .expect("create legacy schema");
+
+        conn.execute(
+            "INSERT INTO sessions (id, tag, namespace, machine_id, created_at, updated_at, metadata, model, seq) \
+             VALUES (?1, 'alpha', 'default', '22222222-2222-4222-8222-222222222222', ?2, ?3, ?4, 'glm-5.4', 5)",
+            params![
+                SESSION_A,
+                1_720_000_000_000i64,
+                1_720_000_100_000i64,
+                alpha_metadata().to_string()
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO sessions (id, tag, namespace, machine_id, created_at, updated_at, metadata, model, seq) \
+             VALUES (?1, 'beta', 'team-b', NULL, ?2, ?3, ?4, NULL, 2)",
+            params![
+                SESSION_B,
+                1_720_001_000_000i64,
+                1_720_001_000_500i64,
+                beta_metadata().to_string()
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO message_epochs (session_id, epoch) VALUES (?1, 0), (?2, 3)",
+            params![SESSION_A, SESSION_B],
+        )
+        .unwrap();
+
+        // Session A: 10 messages.
+        insert_message(
+            &conn,
+            "msg-a1",
+            SESSION_A,
+            1,
+            1_720_000_000_100,
+            Some("local-a1"),
+            Some(1_720_000_000_200),
+            "invoked",
+            &content_user_alpha(),
+        );
+        insert_message(
+            &conn,
+            "msg-a2",
+            SESSION_A,
+            2,
+            1_720_000_001_000,
+            None,
+            Some(1_720_000_001_000),
+            "invoked",
+            &content_output_assistant(),
+        );
+        insert_message(
+            &conn,
+            "msg-a3",
+            SESSION_A,
+            3,
+            1_720_000_002_000,
+            None,
+            None,
+            "queued",
+            &content_output_tool_result(),
+        );
+        insert_message(
+            &conn,
+            "msg-a4",
+            SESSION_A,
+            4,
+            1_720_000_003_000,
+            None,
+            None,
+            "queued",
+            &content_codex_message(),
+        );
+        insert_message(
+            &conn,
+            "msg-a5",
+            SESSION_A,
+            5,
+            1_720_000_004_000,
+            None,
+            None,
+            "queued",
+            &content_codex_reasoning(),
+        );
+        insert_message(
+            &conn,
+            "msg-a6",
+            SESSION_A,
+            6,
+            1_720_000_005_000,
+            None,
+            None,
+            "queued",
+            &content_codex_tool_call(),
+        );
+        insert_message(
+            &conn,
+            "msg-a7",
+            SESSION_A,
+            7,
+            1_720_000_006_000,
+            None,
+            None,
+            "queued",
+            &content_codex_tool_result(),
+        );
+        insert_message(
+            &conn,
+            "msg-a8",
+            SESSION_A,
+            8,
+            1_720_000_007_000,
+            None,
+            None,
+            "queued",
+            &content_codex_plan(),
+        );
+        insert_message(
+            &conn,
+            "msg-a9",
+            SESSION_A,
+            9,
+            1_720_000_008_000,
+            None,
+            None,
+            "queued",
+            &content_event_message(),
+        );
+        insert_message(
+            &conn,
+            "msg-a10",
+            SESSION_A,
+            10,
+            1_720_000_009_000,
+            None,
+            None,
+            "queued",
+            &content_unknown(),
+        );
+
+        // Session B: 3 messages.
+        insert_message(
+            &conn,
+            "msg-b1",
+            SESSION_B,
+            1,
+            1_720_001_000_100,
+            None,
+            None,
+            "queued",
+            &content_user_beta(),
+        );
+        insert_message(
+            &conn,
+            "msg-b2",
+            SESSION_B,
+            2,
+            1_720_001_000_200,
+            None,
+            None,
+            "queued",
+            &content_output_string_assistant(),
+        );
+        insert_message(
+            &conn,
+            "msg-b3",
+            SESSION_B,
+            3,
+            1_720_001_000_300,
+            None,
+            None,
+            "queued",
+            &content_event_compact(),
+        );
+
+        drop(conn);
+        Self { path }
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for LegacyFixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+async fn count_rows(db: &TempDb, table: &str) -> i64 {
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT CAST(COUNT(*) AS SIGNED) AS n FROM `{table}`"
+    )))
+    .fetch_one(db.store.pool())
+    .await
+    .unwrap();
+    row.try_get::<i64, _>("n").unwrap()
+}
+
+#[tokio::test]
+async fn imports_sessions_messages_and_replay_events_idempotently() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let legacy = LegacyFixture::new();
+
+    let report = import_legacy_sqlite_async(legacy.path(), &db.url, false)
+        .await
+        .expect("first import");
+    assert_eq!(report.sessions_total, 2);
+    assert_eq!(report.sessions_created, 2);
+    assert_eq!(report.sessions_existing, 0);
+    assert_eq!(report.messages_total, 13);
+    assert_eq!(report.messages_imported, 13);
+    assert_eq!(report.messages_skipped, 0);
+    assert_eq!(report.events_created, 11);
+    assert_eq!(report.events_deduplicated, 0);
+    assert!(!report.dry_run);
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.contains("non-zero legacy message_epochs")),
+        "warnings: {:?}",
+        report.warnings
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.contains("kind=codex") && w.contains("raw JSON fallback")),
+        "warnings: {:?}",
+        report.warnings
+    );
+    assert!(report.warnings.iter().any(|w| w.contains("kind=output")));
+    assert!(report.warnings.iter().any(|w| w.contains("kind=unknown")));
+    assert!(!report.warnings.iter().any(|w| w.contains("missing column")));
+
+    // --- sessions -----------------------------------------------------------
+    let sa = db.store.get_session(SESSION_A).await.unwrap().unwrap();
+    assert_eq!(sa.namespace, "default");
+    assert_eq!(sa.tag.as_deref(), Some("alpha"));
+    assert_eq!(
+        sa.machine_id.as_deref(),
+        Some("22222222-2222-4222-8222-222222222222")
+    );
+    assert_eq!(sa.created_at, 1_720_000_000_000);
+    assert_eq!(sa.updated_at, 1_720_000_100_000);
+    assert_eq!(sa.title.as_deref(), Some("Alpha Session"));
+    assert_eq!(sa.agent.as_deref(), Some("claude"));
+    assert_eq!(sa.model.as_deref(), Some("glm-5.4"));
+    assert_eq!(sa.cwd.as_deref(), Some("/work/alpha"));
+    assert_eq!(sa.metadata, Some(alpha_metadata()));
+    assert_eq!(sa.epoch, 0);
+
+    let sb = db.store.get_session(SESSION_B).await.unwrap().unwrap();
+    assert_eq!(sb.namespace, "team-b");
+    assert_eq!(sb.tag.as_deref(), Some("beta"));
+    assert_eq!(sb.machine_id, None);
+    assert_eq!(sb.created_at, 1_720_001_000_000);
+    assert_eq!(sb.updated_at, 1_720_001_000_500);
+    assert_eq!(sb.title.as_deref(), Some("Beta Session"));
+    assert_eq!(sb.agent.as_deref(), Some("codex"));
+    assert_eq!(sb.model, None);
+    assert_eq!(sb.cwd.as_deref(), Some("/work/beta"));
+    assert_eq!(sb.metadata, Some(beta_metadata()));
+
+    // --- message projections -----------------------------------------------
+    let msgs_a = db.store.list_messages(SESSION_A, 500, None).await.unwrap();
+    assert_eq!(msgs_a.len(), 10);
+    assert_eq!(
+        msgs_a.iter().map(|m| m.seq).collect::<Vec<_>>(),
+        (1..=10).collect::<Vec<_>>()
+    );
+    assert_eq!(msgs_a[0].role.as_deref(), Some("user"));
+    assert_eq!(
+        msgs_a[0].content,
+        json!({"type": "text", "text": "hello alpha"})
+    );
+    assert_eq!(msgs_a[0].local_id.as_deref(), Some("local-a1"));
+    assert_eq!(msgs_a[0].created_at, 1_720_000_000_100);
+
+    assert_eq!(msgs_a[1].role.as_deref(), Some("assistant"));
+    assert_eq!(
+        msgs_a[1].content,
+        json!({"type": "text", "text": "I will read the file"})
+    );
+    assert_eq!(msgs_a[1].created_at, 1_720_000_001_000);
+
+    assert_eq!(msgs_a[2].role.as_deref(), Some("user"));
+    assert_eq!(
+        msgs_a[2].content,
+        json!({"type": "legacy", "raw": content_output_tool_result()})
+    );
+
+    assert_eq!(msgs_a[3].role.as_deref(), Some("assistant"));
+    assert_eq!(
+        msgs_a[3].content,
+        json!({"type": "text", "text": "Codex fallback reply"})
+    );
+
+    assert_eq!(
+        msgs_a[4].content,
+        json!({"type": "legacy", "raw": content_codex_reasoning()})
+    );
+    assert_eq!(
+        msgs_a[7].content,
+        json!({"type": "legacy", "raw": content_codex_plan()})
+    );
+    assert_eq!(
+        msgs_a[8].content,
+        json!({"type": "text", "text": "System notice from event"})
+    );
+    assert_eq!(msgs_a[9].role.as_deref(), Some("assistant"));
+    assert_eq!(
+        msgs_a[9].content,
+        json!({"type": "legacy", "raw": content_unknown()})
+    );
+
+    let msgs_b = db.store.list_messages(SESSION_B, 500, None).await.unwrap();
+    assert_eq!(msgs_b.len(), 3);
+    assert_eq!(msgs_b[0].role.as_deref(), Some("user"));
+    assert_eq!(
+        msgs_b[0].content,
+        json!({"type": "text", "text": "hello beta"})
+    );
+    assert_eq!(msgs_b[1].role.as_deref(), Some("assistant"));
+    assert_eq!(
+        msgs_b[1].content,
+        json!({"type": "text", "text": "Beta answer"})
+    );
+    assert_eq!(msgs_b[2].role.as_deref(), Some("system"));
+    assert_eq!(
+        msgs_b[2].content,
+        json!({"type": "text", "text": "Beta summary"})
+    );
+
+    // --- replay events ------------------------------------------------------
+    assert_eq!(db.store.count_events(SESSION_A).await.unwrap(), 9);
+    assert_eq!(db.store.count_events(SESSION_B).await.unwrap(), 2);
+
+    let page = db.store.list_events(SESSION_A, None, 500).await.unwrap();
+    assert_eq!(page.kind, EventBatchKind::Events);
+    assert_eq!(page.events.len(), 9);
+    assert!(!page.has_more);
+    assert_eq!(
+        page.events
+            .iter()
+            .map(|e| e.seq.unwrap())
+            .collect::<Vec<_>>(),
+        (1..=9).collect::<Vec<_>>()
+    );
+    let types: Vec<&str> = page.events.iter().map(|e| e.event_type()).collect();
+    assert_eq!(
+        types,
+        vec![
+            "message.settled",
+            "tool.started",
+            "tool.completed",
+            "message.settled",
+            "thinking.settled",
+            "tool.started",
+            "tool.completed",
+            "plan.updated",
+            "message.settled",
+        ]
+    );
+    for ev in &page.events {
+        assert_eq!(ev.origin, Some(Origin::Replay));
+        assert_eq!(
+            ev.channel,
+            match ev.event_type() {
+                "plan.updated" => Channel::State,
+                _ => Channel::Transcript,
+            }
+        );
+        assert_eq!(ev.source.kind, SourceKind::Agent);
+        assert_eq!(ev.source.agent.as_deref(), Some("legacy"));
+        assert_eq!(ev.source.backend.as_deref(), Some("legacy-sqlite"));
+        assert_eq!(ev.epoch, Some(0));
+    }
+
+    let settled = &page.events[0];
+    assert_eq!(
+        settled.event_id,
+        expected_event_id(SESSION_A, "msg-a2", "message.settled")
+    );
+    assert_eq!(settled.timestamp, 1_720_000_001_000);
+    assert_eq!(settled.source.native_item_id.as_deref(), Some("msg-a2"));
+    match &settled.payload {
+        BerryEventPayload::MessageSettled {
+            stream,
+            item_id,
+            final_text,
+            supersedes_stream_id,
+        } => {
+            assert_eq!(stream.stream_id, "legacy-msg-a2");
+            assert_eq!(stream.kind, StreamKind::Text);
+            assert_eq!(item_id.as_deref(), Some("msg-a2"));
+            assert_eq!(final_text, "I will read the file");
+            assert!(supersedes_stream_id.is_none());
+        }
+        other => panic!("unexpected payload: {other:?}"),
+    }
+
+    let tool_start = &page.events[1];
+    assert_eq!(
+        tool_start.event_id,
+        expected_event_id(SESSION_A, "msg-a2:tu-read-1", "tool.started")
+    );
+    assert_eq!(tool_start.correlation_id.as_deref(), Some("tu-read-1"));
+    match &tool_start.payload {
+        BerryEventPayload::ToolStarted { tool } => {
+            assert_eq!(tool.call_id, "tu-read-1");
+            assert_eq!(tool.name.as_deref(), Some("Read"));
+            assert_eq!(tool.kind, ToolKind::Read);
+            assert_eq!(tool.status, ToolStatus::InProgress);
+            assert_eq!(tool.input, Some(json!({"file_path": "/work/alpha/a.txt"})));
+        }
+        other => panic!("unexpected payload: {other:?}"),
+    }
+
+    let tool_done = &page.events[2];
+    match &tool_done.payload {
+        BerryEventPayload::ToolCompleted { tool } => {
+            assert_eq!(tool.call_id, "tu-read-1");
+            assert_eq!(tool.status, ToolStatus::Completed);
+            assert_eq!(tool.output, Some(Value::String("contents of a.txt".into())));
+        }
+        other => panic!("unexpected payload: {other:?}"),
+    }
+
+    let thinking = &page.events[4];
+    assert_eq!(
+        thinking.event_id,
+        expected_event_id(SESSION_A, "msg-a5", "thinking.settled")
+    );
+    assert_eq!(thinking.timestamp, 1_720_000_004_000);
+    match &thinking.payload {
+        BerryEventPayload::ThinkingSettled {
+            stream, final_text, ..
+        } => {
+            assert_eq!(stream.stream_id, "legacy-msg-a5-thinking");
+            assert_eq!(stream.kind, StreamKind::Reasoning);
+            assert_eq!(final_text, "quiet thinking");
+        }
+        other => panic!("unexpected payload: {other:?}"),
+    }
+
+    let plan_ev = &page.events[7];
+    assert_eq!(plan_ev.channel, Channel::State);
+    match &plan_ev.payload {
+        BerryEventPayload::PlanUpdated { plan } => {
+            assert_eq!(plan.plan_id, "legacy-msg-a8");
+            assert_eq!(plan.entries.as_ref().unwrap().len(), 1);
+            assert_eq!(plan.entries.as_ref().unwrap()[0].content, "Do A");
+        }
+        other => panic!("unexpected payload: {other:?}"),
+    }
+
+    let page_b = db.store.list_events(SESSION_B, None, 500).await.unwrap();
+    assert_eq!(page_b.events.len(), 2);
+    assert_eq!(page_b.events[0].event_type(), "message.settled");
+    assert_eq!(page_b.events[1].event_type(), "context.compaction.summary");
+    assert_eq!(page_b.events[1].channel, Channel::State);
+
+    // --- pagination ---------------------------------------------------------
+    let mut collected = Vec::new();
+    let mut cursor = None;
+    let mut pages = 0;
+    loop {
+        let page = db.store.list_events(SESSION_A, cursor, 3).await.unwrap();
+        assert_eq!(page.kind, EventBatchKind::Events);
+        pages += 1;
+        if page.events.is_empty() {
+            break;
+        }
+        collected.extend(page.events);
+        cursor = page.next_cursor;
+        if !page.has_more {
+            break;
+        }
+        assert!(pages < 10, "pagination did not terminate");
+    }
+    assert_eq!(pages, 3);
+    assert_eq!(
+        collected.iter().map(|e| e.seq.unwrap()).collect::<Vec<_>>(),
+        (1..=9).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        collected
+            .iter()
+            .map(|e| e.event_id.clone())
+            .collect::<Vec<_>>(),
+        page.events
+            .iter()
+            .map(|e| e.event_id.clone())
+            .collect::<Vec<_>>()
+    );
+
+    // --- second run: idempotent --------------------------------------------
+    let report2 = import_legacy_sqlite_async(legacy.path(), &db.url, false)
+        .await
+        .expect("second import");
+    assert_eq!(report2.sessions_total, 2);
+    assert_eq!(report2.sessions_created, 0);
+    assert_eq!(report2.sessions_existing, 2);
+    assert_eq!(report2.messages_total, 13);
+    assert_eq!(report2.messages_imported, 13);
+    assert_eq!(report2.messages_skipped, 0);
+    assert_eq!(report2.events_created, 0);
+    assert_eq!(report2.events_deduplicated, 11);
+    assert!(!report2.dry_run);
+
+    assert_eq!(db.store.count_events(SESSION_A).await.unwrap(), 9);
+    assert_eq!(db.store.count_events(SESSION_B).await.unwrap(), 2);
+    assert_eq!(
+        db.store
+            .list_messages(SESSION_A, 500, None)
+            .await
+            .unwrap()
+            .len(),
+        10
+    );
+    assert_eq!(
+        db.store
+            .list_messages(SESSION_B, 500, None)
+            .await
+            .unwrap()
+            .len(),
+        3
+    );
+    let page_after = db.store.list_events(SESSION_A, None, 500).await.unwrap();
+    assert_eq!(
+        page_after
+            .events
+            .iter()
+            .map(|e| e.event_id.clone())
+            .collect::<Vec<_>>(),
+        page.events
+            .iter()
+            .map(|e| e.event_id.clone())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        db.store
+            .get_session(SESSION_A)
+            .await
+            .unwrap()
+            .unwrap()
+            .created_at,
+        1_720_000_000_000
+    );
+    assert_eq!(
+        db.store
+            .get_session(SESSION_A)
+            .await
+            .unwrap()
+            .unwrap()
+            .updated_at,
+        1_720_000_100_000
+    );
+
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn dry_run_reads_legacy_db_only_and_writes_nothing() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let legacy = LegacyFixture::new();
+
+    let report = import_legacy_sqlite_async(legacy.path(), &db.url, true)
+        .await
+        .expect("dry run");
+    assert!(report.dry_run);
+    assert_eq!(report.sessions_total, 2);
+    assert_eq!(report.messages_total, 13);
+    assert_eq!(report.sessions_created, 0);
+    assert_eq!(report.sessions_existing, 0);
+    assert_eq!(report.messages_imported, 0);
+    assert_eq!(report.messages_skipped, 0);
+    assert_eq!(report.events_created, 0);
+    assert_eq!(report.events_deduplicated, 0);
+    assert!(
+        report.warnings.is_empty(),
+        "warnings: {:?}",
+        report.warnings
+    );
+
+    // Dry run must not contact MySQL at all: an unreachable URL still works.
+    let report_bogus = import_legacy_sqlite_async(
+        legacy.path(),
+        "mysql://root:root@127.0.0.1:1/does_not_exist",
+        true,
+    )
+    .await
+    .expect("dry run without mysql");
+    assert!(report_bogus.dry_run);
+    assert_eq!(report_bogus.sessions_total, 2);
+    assert_eq!(report_bogus.messages_total, 13);
+
+    // Nothing was written to the migrated database.
+    assert!(db.store.list_sessions(None, 100).await.unwrap().is_empty());
+    assert_eq!(count_rows(&db, "messages").await, 0);
+    assert_eq!(count_rows(&db, "session_events").await, 0);
+
+    db.cleanup().await;
+}
+
+#[test]
+fn sync_facade_imports_from_plain_thread() {
+    if base_url().is_none() {
+        eprintln!("{SKIP}");
+        return;
+    }
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let db = rt.block_on(TempDb::new()).unwrap();
+    let legacy = LegacyFixture::new();
+
+    let report =
+        berry_importer::import_legacy_sqlite(legacy.path(), &db.url, false).expect("sync import");
+    assert_eq!(report.sessions_created, 2);
+    assert_eq!(report.messages_imported, 13);
+    assert_eq!(report.events_created, 11);
+    assert_eq!(report.events_deduplicated, 0);
+    assert_eq!(rt.block_on(db.store.count_events(SESSION_A)).unwrap(), 9);
+    assert_eq!(rt.block_on(db.store.count_events(SESSION_B)).unwrap(), 2);
+    rt.block_on(db.cleanup());
+}
+
+#[tokio::test]
+async fn sync_facade_rejects_nested_runtime() {
+    let err = berry_importer::import_legacy_sqlite(
+        Path::new("/tmp/nonexistent-berry-import.sqlite"),
+        "mysql://root:root@127.0.0.1:1/x",
+        true,
+    )
+    .unwrap_err();
+    assert!(matches!(err, berry_importer::ImportError::Runtime(_)));
+}
+
+#[tokio::test]
+async fn cli_binary_imports_prints_json_report_and_honors_env() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let legacy = LegacyFixture::new();
+    let exe = env!("CARGO_BIN_EXE_berry-importer");
+
+    // Positional flags.
+    let output = std::process::Command::new(exe)
+        .args([
+            "legacy",
+            "--sqlite",
+            legacy.path().to_str().unwrap(),
+            "--mysql",
+            &db.url,
+        ])
+        .output()
+        .expect("run berry-importer");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: ImportReport =
+        serde_json::from_slice(&output.stdout).expect("stdout is ImportReport JSON");
+    assert_eq!(report.sessions_total, 2);
+    assert_eq!(report.sessions_created, 2);
+    assert_eq!(report.messages_imported, 13);
+    assert_eq!(report.events_created, 11);
+    assert_eq!(report.events_deduplicated, 0);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("warning:"), "stderr: {stderr}");
+
+    // Env overrides + dry-run needs no MySQL connection.
+    let output = std::process::Command::new(exe)
+        .arg("legacy")
+        .env("BERRY_IMPORTER_SQLITE", legacy.path())
+        .env(
+            "BERRY_IMPORTER_MYSQL",
+            "mysql://root:root@127.0.0.1:1/invalid",
+        )
+        .env("BERRY_IMPORTER_DRY_RUN", "1")
+        .output()
+        .expect("run berry-importer dry-run via env");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: ImportReport = serde_json::from_slice(&output.stdout).expect("dry-run json");
+    assert!(report.dry_run);
+    assert_eq!(report.sessions_total, 2);
+    assert_eq!(report.messages_total, 13);
+    assert_eq!(report.sessions_created, 0);
+    assert_eq!(report.events_created, 0);
+
+    // Missing legacy file => exit code 1 with an error on stderr.
+    let output = std::process::Command::new(exe)
+        .args([
+            "legacy",
+            "--sqlite",
+            "/definitely/not/here.sqlite",
+            "--mysql",
+            &db.url,
+            "--dry-run",
+        ])
+        .output()
+        .expect("run berry-importer missing file");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("error:"));
+
+    db.cleanup().await;
+}

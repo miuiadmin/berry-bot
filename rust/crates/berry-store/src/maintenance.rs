@@ -1,0 +1,309 @@
+//! Maintenance helpers for `POST /api/v1/maintenance/prune` and
+//! `GET /api/v1/maintenance/status` (G-13).
+//!
+//! Row-level counts and cleanup of expired chunked-upload state live here;
+//! filesystem side effects (orphan blobs / tmp files / upload dirs) are done
+//! by the hub's `maintenance` module using the results of these queries.
+
+use sqlx::mysql::MySql;
+use sqlx::{Row, Transaction};
+
+use crate::models::ArchivedSessionPurge;
+use crate::{Result, Store};
+
+/// Table row counts reported by `GET /api/v1/maintenance/status`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MaintenanceStatus {
+    pub sessions: i64,
+    pub events: i64,
+    pub messages: i64,
+    pub machines: i64,
+    pub devices: i64,
+    pub files: i64,
+    pub file_uploads: i64,
+    pub auth_tokens: i64,
+    pub bind_codes: i64,
+    pub observations: i64,
+    pub telemetry_events: i64,
+    pub hub_settings: i64,
+}
+
+async fn count_rows(pool: &sqlx::MySqlPool, table: &str) -> Result<i64> {
+    // `table` is always one of the hard-coded names below.
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT CAST(COUNT(*) AS SIGNED) AS cnt FROM `{table}`"
+    )))
+    .fetch_one(pool)
+    .await?;
+    row.try_get("cnt").map_err(Into::into)
+}
+
+/// Outcome of [`Store::prune_expired_uploads`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExpiredUploadsPrune {
+    /// Upload ids whose rows were deleted (callers remove staged directories).
+    pub upload_ids: Vec<String>,
+    /// `file_upload_chunks` rows deleted with them.
+    pub chunks: u64,
+}
+
+impl Store {
+    /// Count rows across the maintenance-relevant tables.
+    pub async fn maintenance_status(&self) -> Result<MaintenanceStatus> {
+        Ok(MaintenanceStatus {
+            sessions: count_rows(&self.pool, "sessions").await?,
+            events: count_rows(&self.pool, "session_events").await?,
+            messages: count_rows(&self.pool, "messages").await?,
+            machines: count_rows(&self.pool, "machines").await?,
+            devices: count_rows(&self.pool, "devices").await?,
+            files: count_rows(&self.pool, "files").await?,
+            file_uploads: count_rows(&self.pool, "file_uploads").await?,
+            auth_tokens: count_rows(&self.pool, "auth_tokens").await?,
+            bind_codes: count_rows(&self.pool, "bind_codes").await?,
+            observations: count_rows(&self.pool, "observations").await?,
+            telemetry_events: count_rows(&self.pool, "telemetry_events").await?,
+            hub_settings: count_rows(&self.pool, "hub_settings").await?,
+        })
+    }
+
+    /// Delete unfinished upload state (`status IN ('uploading','aborted')`)
+    /// with `updated_at < cutoff_ms`: removes their chunk rows and upload
+    /// rows in one transaction and returns the deleted upload ids so the
+    /// caller can remove staged directories. Completed uploads are untouched.
+    pub async fn prune_expired_uploads(&self, cutoff_ms: i64) -> Result<ExpiredUploadsPrune> {
+        let mut tx = self.pool.begin().await?;
+        let rows = sqlx::query(
+            "SELECT id FROM file_uploads \
+             WHERE status IN ('uploading', 'aborted') AND updated_at < ?",
+        )
+        .bind(cutoff_ms)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut upload_ids = Vec::with_capacity(rows.len());
+        for row in rows {
+            upload_ids.push(row.try_get::<String, _>("id")?);
+        }
+        let mut chunks: u64 = 0;
+        for id in &upload_ids {
+            let res = sqlx::query("DELETE FROM file_upload_chunks WHERE upload_id = ?")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+            chunks += res.rows_affected();
+            sqlx::query("DELETE FROM file_uploads WHERE id = ?")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(ExpiredUploadsPrune { upload_ids, chunks })
+    }
+
+    /// All distinct SHA-256 values referenced by `files` rows (for orphan blob
+    /// scanning).
+    pub async fn list_file_sha256(&self) -> Result<Vec<String>> {
+        let rows = sqlx::query("SELECT DISTINCT sha256 FROM files")
+            .fetch_all(&self.pool)
+            .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            out.push(row.try_get::<String, _>("sha256")?);
+        }
+        Ok(out)
+    }
+
+    /// All upload ids still present in `file_uploads` (any status), used to
+    /// identify orphaned staging directories.
+    pub async fn list_all_upload_ids(&self) -> Result<Vec<String>> {
+        let rows = sqlx::query("SELECT id FROM file_uploads")
+            .fetch_all(&self.pool)
+            .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            out.push(row.try_get::<String, _>("id")?);
+        }
+        Ok(out)
+    }
+
+    /// Delete archived sessions whose `updated_at < older_than_ms`, skipping
+    /// any session that still has durable queued prompts (`session_prompt_queue`)
+    /// (B-08). Cascades all session-owned rows in one transaction and returns
+    /// per-table deletion counts.
+    pub async fn delete_archived_sessions(
+        &self,
+        older_than_ms: i64,
+    ) -> Result<ArchivedSessionPurge> {
+        self.purge_archived_sessions(older_than_ms, &[]).await
+    }
+
+    /// Like [`Store::delete_archived_sessions`] but also skips session ids in
+    /// `exclude` (e.g. sessions with an in-memory active turn). Archived
+    /// sessions with queued prompts are always skipped.
+    pub async fn purge_archived_sessions(
+        &self,
+        older_than_ms: i64,
+        exclude: &[String],
+    ) -> Result<ArchivedSessionPurge> {
+        let mut tx = self.pool.begin().await?;
+        let rows = sqlx::query(
+            "SELECT s.id FROM sessions s \
+             WHERE s.status = 'archived' AND s.updated_at < ? \
+               AND NOT EXISTS (SELECT 1 FROM session_prompt_queue q WHERE q.session_id = s.id) \
+             ORDER BY s.id ASC",
+        )
+        .bind(older_than_ms)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut total = ArchivedSessionPurge::default();
+        for row in &rows {
+            let id: String = row.try_get("id")?;
+            if exclude.iter().any(|skip| skip == &id) {
+                continue;
+            }
+            let partial = delete_session_in_tx(&mut tx, &id).await?;
+            total.add(&partial);
+        }
+        tx.commit().await?;
+        Ok(total)
+    }
+
+    /// Unconditionally delete one session and every row owned by it in a
+    /// single transaction (callers enforce guards such as archived-only).
+    pub async fn delete_session_cascade(&self, session_id: &str) -> Result<ArchivedSessionPurge> {
+        let mut tx = self.pool.begin().await?;
+        let report = delete_session_in_tx(&mut tx, session_id).await?;
+        tx.commit().await?;
+        Ok(report)
+    }
+}
+
+impl ArchivedSessionPurge {
+    fn add(&mut self, other: &Self) {
+        self.sessions += other.sessions;
+        self.events += other.events;
+        self.event_heads += other.event_heads;
+        self.messages += other.messages;
+        self.message_search += other.message_search;
+        self.session_state += other.session_state;
+        self.scratchlists += other.scratchlists;
+        self.queue_items += other.queue_items;
+        self.read_states += other.read_states;
+        self.deleted_messages += other.deleted_messages;
+        self.turns += other.turns;
+        self.commands += other.commands;
+        self.files += other.files;
+        self.file_uploads += other.file_uploads;
+        self.observations += other.observations;
+    }
+}
+
+async fn delete_where_in_tx(
+    tx: &mut Transaction<'_, MySql>,
+    sql: &'static str,
+    session_id: &str,
+) -> Result<u64> {
+    Ok(sqlx::query(sql)
+        .bind(session_id)
+        .execute(&mut **tx)
+        .await?
+        .rows_affected())
+}
+
+async fn delete_session_in_tx(
+    tx: &mut Transaction<'_, MySql>,
+    session_id: &str,
+) -> Result<ArchivedSessionPurge> {
+    let events = delete_where_in_tx(
+        tx,
+        "DELETE FROM session_events WHERE session_id = ?",
+        session_id,
+    )
+    .await?;
+    let event_heads = delete_where_in_tx(
+        tx,
+        "DELETE FROM session_event_heads WHERE session_id = ?",
+        session_id,
+    )
+    .await?;
+    let messages =
+        delete_where_in_tx(tx, "DELETE FROM messages WHERE session_id = ?", session_id).await?;
+    let message_search = delete_where_in_tx(
+        tx,
+        "DELETE FROM message_search WHERE session_id = ?",
+        session_id,
+    )
+    .await?;
+    let session_state = delete_where_in_tx(
+        tx,
+        "DELETE FROM session_state WHERE session_id = ?",
+        session_id,
+    )
+    .await?;
+    let scratchlists = delete_where_in_tx(
+        tx,
+        "DELETE FROM session_scratchlist WHERE session_id = ?",
+        session_id,
+    )
+    .await?;
+    let queue_items = delete_where_in_tx(
+        tx,
+        "DELETE FROM session_prompt_queue WHERE session_id = ?",
+        session_id,
+    )
+    .await?;
+    let read_states = delete_where_in_tx(
+        tx,
+        "DELETE FROM session_read_state WHERE session_id = ?",
+        session_id,
+    )
+    .await?;
+    let deleted_messages = delete_where_in_tx(
+        tx,
+        "DELETE FROM deleted_messages WHERE session_id = ?",
+        session_id,
+    )
+    .await?;
+    let turns =
+        delete_where_in_tx(tx, "DELETE FROM turns WHERE session_id = ?", session_id).await?;
+    let commands =
+        delete_where_in_tx(tx, "DELETE FROM commands WHERE session_id = ?", session_id).await?;
+    let observations = delete_where_in_tx(
+        tx,
+        "DELETE FROM observations WHERE session_id = ?",
+        session_id,
+    )
+    .await?;
+    let files =
+        delete_where_in_tx(tx, "DELETE FROM files WHERE session_id = ?", session_id).await?;
+    let _ = sqlx::query(
+        "DELETE c FROM file_upload_chunks c JOIN file_uploads u ON u.id = c.upload_id \
+         WHERE u.session_id = ?",
+    )
+    .bind(session_id)
+    .execute(&mut **tx)
+    .await?;
+    let file_uploads = delete_where_in_tx(
+        tx,
+        "DELETE FROM file_uploads WHERE session_id = ?",
+        session_id,
+    )
+    .await?;
+    let sessions = delete_where_in_tx(tx, "DELETE FROM sessions WHERE id = ?", session_id).await?;
+    Ok(ArchivedSessionPurge {
+        sessions,
+        events,
+        event_heads,
+        messages,
+        message_search,
+        session_state,
+        scratchlists,
+        queue_items,
+        read_states,
+        deleted_messages,
+        turns,
+        commands,
+        files,
+        file_uploads,
+        observations,
+    })
+}

@@ -1,0 +1,209 @@
+# Berry Rust 架构与命名
+
+> 2026-12-26 · 依据 `Berry-Rust全面改造总方案-2026-12-26.md`（v0.3，决策 #12 归档 + 统一命名）。
+> **v0.4 纠偏（2026-12-26 晚）**：**不新建前端**——旧 `web/`（及旧 `android/`、`ios/`）保留为壳，数据/同步层改接 Rust Berry Core（Web 走 wasm，原生后续 UniFFI）；`web-next/`、`android-next/`、`ios-next/` 仅**本地协议原型，非产品、不部署、不用于生产/迁移**。现行计划见 `~/code/test/文档/技术调研/Berry-Rust全面复盘与旧Web改造计划-2026-12-26.md`（取代 v0.3 中把 web-next 当交付前端的说法）。
+> 契约真相源在代码：`rust/crates/berry-protocol` 与生成的 `rust/schema/berry-protocol.schema.json`；本文是导航与总览，不重复协议细节（见 [`protocol-v1.md`](protocol-v1.md)）。
+
+## 1. 术语表
+
+| 术语 | 代码名 / 路径 | 含义 |
+|---|---|---|
+| **Berry Core**（服务端） | `berry-hub`（crate / bin `berry-hub`） | 中心服务端：REST `/api/v1/*`、WS（client / runner / terminal）、SSE、鉴权与 namespace 隔离、事件日志与投影、命令路由、模型目录、出站通知等。原称 Hub。 |
+| **Berry Agent** | `berry-runner`（crate / bin `berry-runner`） | 每台机器一个的 runner / agent 宿主进程：连接 Berry Core、拉起并管理 AI Agent 子进程、把各家原生事件归一为 `BerryEvent`、执行 prompt / cancel / 权限审批 / 提问 / 终端 PTY、本机心跳与重连。原称 Runner。 |
+| **Berry Core client core**（客户端核心） | `berry-client-core`（crate） | 三端共享客户端核心：事件状态机、`ClientSnapshot` / `SessionView`、REST / WS / SSE 连接、重连与游标恢复、outbox、存储抽象（native `SqliteStorage`）。经 wasm（旧 `web/` 壳改造接入）或 UniFFI（旧 `android/`、`ios/` 壳后续改造）暴露给前端壳；`web-next/`、`android-next/`、`ios-next/` 仅原型验证用 |
+| **AI Agent** | 被 `berry-runner` 拉起的 agent CLI | Claude Code、Codex、Pi 以及 DSH / Cursor / OpenCode / Kimi / Hermes / Grok / ZCode / Copilot / agy 等 ACP flavor。**一个 Berry Agent 可管理多个 AI Agent**。 |
+| **Device / Machine** | `machineId` / MySQL `machines` 表 | 注册到 Berry Core 的一台运行 Berry Agent 的机器；代码与协议名固定为 `machine`，产品语义可称设备。 |
+| **客户端（client）** | 协议 client 端点 | **旧前端壳（保留 UI，数据层改造）**：旧 `web/`（React）+ `berry-client-core` via wasm；旧 `android/`、`ios/` 后续接 UniFFI。`web-next/`、`android-next/`、`ios-next/` 仅原型，非产品不部署。走 REST + WS `/ws/v1/client` + SSE。 |
+
+> **命名约定**：产品名统一为 **Berry Core（hub）/ Berry Agent（runner）**；**crate 名、二进制名、协议方法前缀（`hub.*` / `runner.*`）、MySQL 表名不改**，仍用 `berry-hub` / `runner` / `machine`。
+
+## 2. Workspace crate 地图与依赖方向
+
+实际 workspace = `rust/Cargo.toml` 的 `crates/*`，共 9 个 crate：
+
+| crate | 角色 | 一句话职责 |
+|---|---|---|
+| `berry-protocol` | 协议库 + `berry-schema` bin | 协议 v1 唯一真相源：`BerryEvent` 信封 + 全量 payload taxonomy、record、WS 帧、REST DTO、版本/能力常量；生成 `schema/berry-protocol.schema.json` 并自带 schema 新鲜度测试。 |
+| `berry-store` | MySQL 仓储库 | sqlx（MySQL 8）：`migrations/0001…0005`、仓储（sessions / events / messages / queue / auth / devices / machines / models / search）；事件日志事务内 `(epoch, seq)` 分配、幂等、游标分页与 `snapshot_required`。 |
+| `berry-hub` | 服务端 bin | axum：REST `/api/v1/*`、WS `/ws/v1/client` `/ws/v1/runner` `/ws/v1/terminal`、SSE、Bearer 鉴权 + 多用户 namespace 隔离、模型目录、队列、权限/提问路由、出站通知（webhook / Telegram / ServerChan）。 |
+| `berry-runner` | Berry Agent daemon bin + 测试 mock bins | WS 客户端 + 心跳/重连；`AgentAdapter`（通用 ACP、Claude stream-json、Codex app-server、Pi、9 个声明式 ACP flavor）；权限审批 / 提问 broker；终端 PTY（portable-pty）。测试用 `berry-test-mock-agent` / `-codex` / `-pi`。 |
+| `berry-client-core` | 客户端核心库 | 平台无关：`apply_event` 状态机、`ClientSnapshot`、REST 客户端、WS 与自动重连、SSE 解码/客户端、内存 outbox、`ClientStorage`（native `SqliteStorage`）。wasm32 仅编译纯状态机部分。 |
+| `berry-client-wasm` | wasm-bindgen 封装 | `BerryCoreWasm`（applyEventJson / ingestHubFrameJson / snapshotJson / listener 等）→ `pkg/` 供**旧 `web/` 壳改造**（`web/src/core-bridge/`）接入；网络由 JS host 喂帧。`web-next/` 仅原型用法参考，非产品 |
+| `berry-client-uniffi` | UniFFI 封装 | `BerryClientFfi`（async REST/WS/SSE 方法 + listener 回调）→ `generated/{kotlin,swift}` 供**旧 `android/`（Kotlin）与旧 `ios/`（Swift，只写码不测试）壳后续改造**；`android-next/`、`ios-next/` 仅原型，非产品 |
+| `berry-importer` | 迁移 / 导入 bin | 旧 Berry SQLite（三家族消息解码成 `BerryEvent` `origin:replay`，未知 raw 兜底）与 Claude / Codex / OpenCode / Pi / Cursor 本地会话导入；`--dry-run` 只读统计；幂等重跑。 |
+| `berry-e2e` | 进程级 e2e 测试 | 拉起真实 `berry-hub` + 真实 `berry-runner`（驱动 mock ACP agent）+ 真实 WS/REST 客户端；临时 MySQL 库（`BERRY_TEST_MYSQL_URL` 未设则 skip）。 |
+
+依赖方向（无环）：
+
+```text
+berry-protocol
+  ├─► berry-store ──► berry-hub
+  │       └───────► berry-importer
+  ├─► berry-runner          （AgentAdapter / mock bins 同在 runner crate 内）
+  └─► berry-client-core
+          ├─► berry-client-wasm
+          └─► berry-client-uniffi
+
+berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / runner / mock 二进制）
+```
+
+> 总方案草案中列的 `berry-runner-agents` / `berry-testkit` 未单独成 crate：适配器与测试 mock 二进制目前都在 `berry-runner` 内。
+
+## 3. 数据流
+
+```text
+                   ┌──────────────────────────────────────────────┐
+                   │ 旧前端壳（保留 UI；数据层接 Rust Core）        │
+                   │  旧 web/ (wasm) · 旧 android/ · 旧 ios/       │
+                   │  （web-next/android-next/ios-next 仅原型）     │
+                   └───────────────┬──────────────────────────────┘
+                                   │ 调用 berry-client-core
+                                   │ REST /api/v1/*  +  WS /ws/v1/client  +  SSE 降级
+                                   │ (终端另有 WS /ws/v1/terminal)
+                 ┌─────────────────▼─────────────────────────────┐
+                 │              berry-hub（Berry Core）           │
+                 │  REST · WS client/runner/terminal · SSE · 鉴权   │
+                 │  事件日志/投影 · 队列 · 模型目录 · 通知            │
+                 └───────┬─────────────────────────────┬──────────┘
+                         │ sqlx (MySQL 8)              │ 出站通知
+                         ▼                              ▼
+                   MySQL（migrations 0001–0005）     webhook / Telegram / ServerChan
+                         ▲
+                         │ 旧 SQLite / 本地 transcript（BerryEvent replay）
+                   berry-importer
+
+                         ▲ WSS /ws/v1/runner（双向 JSON 帧）
+                 ┌───────┴─────────────────────────────┐
+                 │        berry-runner（Berry Agent）    │
+                 │ 机器身份 · 心跳 · 命令执行 · 事件归一   │
+                 └───────┬─────────────────────────────┘
+                         │ stdio / PTY（ACP、Claude、Codex、Pi、flavors）
+                 ┌───────▼─────────────────────────────┐
+                 │ AI Agent（Claude Code / Codex / …）   │
+                 └──────────────────────────────────────┘
+```
+
+> **v0.4 前端纠偏**：图中客户端层 = **旧 `web/` 壳**（React UI 保留，数据/同步层经 `web/src/core-bridge/` 接 `berry-client-wasm`，改造进行中）与旧 `android/`、`ios/` 壳（后续接 `berry-client-uniffi`）；`web-next/`、`android-next/`、`ios-next/` 是早期误建的原型，**不是产品、不部署、不用于生产/迁移**，只作协议调试/夹具保留（见 `Berry-Rust全面复盘与旧Web改造计划-2026-12-26.md` §2.2）。
+
+**四类通道**
+
+- **Berry Agent ↔ Berry Core**：WSS `/ws/v1/runner`。runner→hub：`runner.hello`、`runner.heartbeat`、`runner.event`（`RunnerEventBatch`）、`runner.command.receipt`、`runner.terminal_output/exit/error`；hub→runner：`hub.command.prompt|cancel|respond_permission|respond_question|terminal_open|terminal_input|terminal_resize|terminal_close`、`hub.ping`。
+- **客户端 ↔ Berry Core**：**旧前端壳**经 Rust Core 走新协议（旧 Web 不直接说旧协议；`web-next` 原型仅作调试参考，不部署）。REST `/api/v1/*`（`/health`、auth register/login/me/logout、sessions、events、snapshot、messages、search、prompt、cancel、queue、permissions、questions、models、devices、machines）；WS `/ws/v1/client`（`client.hello` / `subscribe` / `unsubscribe` / `ping` ↔ `hub.welcome` / `event` / `subscribed` / `snapshot-required` / `event-gap` / `pong` / `error`）；SSE `GET /api/v1/sessions/{id}/events/stream?after=epoch:seq`（降级通道，`event: berry-event` / `snapshot-required`，`Last-Event-ID` 续传）。
+- **终端 WS**：客户端 `GET /ws/v1/terminal`（`terminal.open|input|resize|close` ↔ `terminal.opened|output|exit|error`），hub 通过 runner WS 转发 `hub.command.terminal_*` / `runner.terminal_*`，runner 侧真实 PTY（base64 分块，≤16 KiB/帧）。
+- **importer**：读取旧 Berry SQLite 或第三方本地 transcript（Claude / Codex / OpenCode / Pi / Cursor）→ 写 MySQL `sessions` / `messages` / `session_events`（`origin: replay`，确定性 `eventId` 幂等）。
+
+**事件写路径（权威顺序）**
+
+1. runner 把 agent 原生事件归一为 `BerryEvent`，批量经 `runner.event` 上报。
+2. hub 校验 session 归属 → `berry-store::append_event` 在单事务内锁 `session_event_heads`、分配单调 `seq`（`UNIQUE(session_id, event_id)` 幂等，重复返回原 `(epoch, seq)` + `deduplicated`）。
+3. 投影 `messages` / `message_search` / `session_state` 等；向订阅的 WS/SSE 客户端广播；按策略触发出站通知。
+4. 客户端按 `(epoch, seq)` 游标续传；游标失效或跨 epoch 时走 `snapshot_required` → `GET .../snapshot` 重新同步。
+
+**MySQL 表概览（`berry-store/migrations`）**
+
+| 迁移 | 表 / 变更 | 用途 |
+|---|---|---|
+| `0001_init.sql` | `users`, `auth_tokens`, `machines`, `sessions`, `session_event_heads`, `session_events`, `messages`, `session_state`, `turns`, `commands`, `devices`, `files` | 单份干净基线：账号、机器、会话、事件日志（权威 `(epoch, seq)`、`event_id` 唯一）、消息投影、状态快照、turn、命令、推送设备、文件。 |
+| `0002_auth.sql` | `users` 加 `username` / `password_hash`（唯一）；`auth_tokens` 加 `namespace` 与 `expires_at` 索引 | 多用户鉴权（argon2 密码、sha256 token 哈希、TTL）。 |
+| `0003_message_search.sql` | `message_search`（`FULLTEXT … WITH PARSER ngram`） | 消息全文搜索（CJK ≥2 字，`utf8mb4_unicode_ci`）。 |
+| `0004_devices_push.sql` | `devices` 加 `token_hash` / `device_id` / `updated_at`，唯一键 `(platform, token_hash)` | 推送设备幂等登记（当前只登记，实际推送发送未做）。 |
+| `0005_prompt_queue.sql` | `session_prompt_queue`（自增 `queue_id` FIFO，唯一 `(session_id, client_message_id)`） | 活跃 turn 期间的持久化 prompt 队列（重启保留）。 |
+
+## 4. 环境变量总表
+
+配置只保留必要项（连接 / 凭据 / 路径 / 端口等），旧 244 个 `BERRY_*` **不保留**（见 [`adr/0001-drop-legacy.md`](adr/0001-drop-legacy.md)）。
+
+### Berry Core（`berry-hub`）
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `BERRY_HUB_BIND` | `127.0.0.1:8787` | 监听地址。 |
+| `BERRY_HUB_MYSQL_URL` | （必填） | MySQL DSN；启动时自动跑 migrations。 |
+| `BERRY_HUB_TOKEN` | — | 共用回退 token；下列具体 token 未设时使用。 |
+| `BERRY_RUNNER_TOKEN` | 回退 `BERRY_HUB_TOKEN` | runner 端点 Bearer token（缺省则一律 401）。 |
+| `BERRY_CLIENT_TOKEN` | 回退 `BERRY_HUB_TOKEN` | 静态管理员（Admin）token。 |
+| `BERRY_HUB_VERSION` | crate 版本 | `/health` 返回的 `version`。 |
+| `BERRY_AUTH_TOKEN_TTL_DAYS` | `30` | 用户 access token 过期天数（无效值回退默认）。 |
+| `BERRY_MODEL_CATALOG_FILE` | 内置 11 条目录 | 模型目录 JSON 路径（`{"models":[...]}` 或裸数组）；非法/缺失/重复 id 启动即失败。 |
+| `BERRY_NOTIFY_WEBHOOK_URL` | 未设禁用 | 出站通知 webhook（POST JSON）。 |
+| `BERRY_TELEGRAM_BOT_TOKEN` / `BERRY_TELEGRAM_CHAT_ID` | 未设禁用 | Telegram 通知。 |
+| `BERRY_TELEGRAM_API_BASE` | `https://api.telegram.org` | Telegram API 基址。 |
+| `BERRY_SERVERCHAN_SENDKEY` | 未设禁用 | ServerChan 通知。 |
+| `BERRY_SERVERCHAN_API_BASE` | `https://sctapi.ftqq.com` | ServerChan API 基址。 |
+| `BERRY_NOTIFY_TIMEOUT_MS` | `5000` | 通知 HTTP 超时。 |
+| `BERRY_NOTIFY_TURN_END` | `failed` | `turn.ended` 通知策略：`failed` \| `all` \| `off`。 |
+| `RUST_LOG` | `info` | tracing `EnvFilter`。 |
+
+### Berry Agent（`berry-runner`）
+
+CLI 参数（`--hub` / `--token` / `--machine-id` / `--agent` / `--cwd` / `--heartbeat-ms` / `--permissions` / `--namespace`）优先于同名环境变量。
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `BERRY_HUB_URL` | （必填，或 `--hub`） | Berry Core WS URL，如 `ws://127.0.0.1:8787/ws/v1/runner`。 |
+| `BERRY_RUNNER_TOKEN` | （必填，或 `--token`） | runner Bearer token。 |
+| `BERRY_MACHINE_ID` | （必填，或 `--machine-id`） | `runner.hello` 中的稳定 machine id。 |
+| `BERRY_AGENT_SPEC` | `claude` | agent spec：`claude`、`codex[:cmd]`、`pi[:cmd]`、`acp:<cmd> [args…]`、`mock:<path>` 或声明式 flavor（`dsh`/`cursor`/`opencode`/`kimi`/`hermes`/`grok`/`zcode`/`copilot`/`agy`）。 |
+| `BERRY_AGENT_CWD` | 进程 cwd | turn 默认工作目录。 |
+| `BERRY_RUNNER_HEARTBEAT_MS` | `15000` | 心跳间隔。 |
+| `BERRY_RUNNER_PERMISSIONS` | `defer` | ACP 权限模式：`auto`（自动选中 allow）/ `defer`（等客户端决定）。 |
+| `BERRY_RUNNER_NAMESPACE` | hub 侧 `default` | `runner.hello` 上报的 namespace。 |
+| `BERRY_RUNNER_QUESTION_TIMEOUT_MS` | `300000`（300s） | ACP 提问等待客户端回答的超时。 |
+| `BERRY_CLAUDE_PATH` | `claude` | Claude CLI 二进制路径。 |
+| `BERRY_CODEX_APP_SERVER_BIN` | `codex` | Codex app-server 二进制。 |
+| `BERRY_PI_PATH` / `BERRY_PI_COMMAND` | `pi` | Pi 二进制（`BERRY_PI_PATH` 优先于 `BERRY_PI_COMMAND`）。 |
+
+> `berry-runner/README.md` 提到的 `BERRY_DSH_ACP_COMMAND` / `BERRY_HERMES_ACP_COMMAND` / `BERRY_ZCODE_ACP_COMMAND` / `COPILOT_CLI_PATH` 是旧 TS 覆盖名，当前 runner **尚未接线**，不属于现行配置。
+
+### Importer（`berry-importer`）
+
+| 变量 | 说明 |
+|---|---|
+| `BERRY_IMPORTER_SQLITE` | `legacy` 子命令：旧 Berry SQLite 路径。 |
+| `BERRY_IMPORTER_MYSQL` | 各子命令：目标 MySQL DSN。 |
+| `BERRY_IMPORTER_DRY_RUN` | 真值（`1`/`true` 等）等价 `--dry-run`。 |
+| `BERRY_IMPORTER_CLAUDE_ROOT` | `claude`：扫描根（如 `~/.claude/projects`）。 |
+| `BERRY_IMPORTER_CODEX_ROOT` | `codex`：扫描根（如 `~/.codex/sessions`）。 |
+| `BERRY_IMPORTER_OPENCODE_ROOT` | `opencode`：数据根（缺省 `$OPENCODE_HOME` → `$XDG_DATA_HOME/opencode` → `~/.local/share/opencode`）。 |
+| `BERRY_IMPORTER_PI_ROOT` | `pi`：会话根（缺省 `$PI_CODING_AGENT_SESSION_DIR` → `$PI_CODING_AGENT_DIR/sessions` → `~/.pi/agent/sessions`）。 |
+| `BERRY_IMPORTER_CURSOR_ROOT` | `cursor`：Cursor 数据根 / `User` 目录 / `store.db` / `state.vscdb`。 |
+
+### 测试与检查
+
+| 变量 | 说明 |
+|---|---|
+| `BERRY_TEST_MYSQL_URL` | MySQL 集成测试 DSN（如 `mysql://root:root@127.0.0.1:33307/berry_test`）；未设时 MySQL 测试自动 skip。 |
+| `BERRY_CHECK_STRICT_CLIPPY` | 仅 `rust/scripts/check.sh` 使用：`1` 时 clippy 追加 `-- -D warnings`。 |
+
+## 5. 测试与门禁
+
+统一入口：
+
+```bash
+bash rust/scripts/check.sh          # 全量门禁
+bash rust/scripts/check.sh --quick  # 只跑 fmt + schema + clippy
+bash rust/scripts/check.sh --help
+```
+
+`rust/scripts/check.sh` 步骤（脚本在任意 cwd 可运行，内部 `cd rust/`）：
+
+1. **格式**：`cargo fmt --all -- --check`（失败提示运行 `cargo fmt --all`）。
+2. **Schema 新鲜度**：`cargo run -q -p berry-protocol --bin berry-schema` 输出到 mktemp 文件，与 `schema/berry-protocol.schema.json` `diff -u`；失败提示重生成命令 `cargo run -q -p berry-protocol --bin berry-schema > schema/berry-protocol.schema.json`。
+3. **Clippy**：`cargo clippy --workspace --all-targets`（默认**不加** `-D warnings`，exit 0 即通过；设 `BERRY_CHECK_STRICT_CLIPPY=1` 才追加 `-- -D warnings`）。
+4. **测试**：`cargo test --workspace`。`BERRY_TEST_MYSQL_URL` 未设时，脚本自动探测本地默认测试 MySQL（`127.0.0.1:33307` → `33306`，`root:root` / `berry_test`）并在可用时临时设置；最终仍未设则照常跑（MySQL 测试自动 skip，脚本打印说明）。`--quick` 跳过本步。
+
+手动分 crate 测试示例见 [`../README.md`](../README.md)。
+
+## 6. 文档索引
+
+| 文档 | 内容 |
+|---|---|
+| [`../README.md`](../README.md) | Rust workspace 首页：命名、crate 状态、构建与测试、环境变量摘要。 |
+| [`protocol-v1.md`](protocol-v1.md) | Berry Protocol v1：传输、握手、`BerryEvent`、游标与恢复、WS 方法、REST 端点、鉴权与 namespace、终端。 |
+| [`adr/0001-drop-legacy.md`](adr/0001-drop-legacy.md) | ADR 0001 — 趁 Rust 重写彻底丢掉历史遗留（SQLite / 三家族消息 / 旧 env / 旧文档归档等）。 |
+| [`adr/0002-client-core-ffi.md`](adr/0002-client-core-ffi.md) | ADR 0002 — 客户端 Berry Core 的 FFI 形态（UniFFI + wasm-bindgen）。 |
+| `../schema/berry-protocol.schema.json` | 协议类型机器可读 JSON Schema（生成物，不手改）。 |
+| [`../../docs/ARCHITECTURE_CONSTITUTION.md`](../../docs/ARCHITECTURE_CONSTITUTION.md) | 架构宪法（长期不变量 / 十条铁律，保留原地）。 |
+| `~/code/test/文档/技术调研/Berry-Rust全面复盘与旧Web改造计划-2026-12-26.md` | **v0.4 纠偏现行计划**：旧 `web/` 壳 + Rust Core（wasm）；旧 android/ios 壳后续 UniFFI；`web-next/android-next/ios-next` 仅原型非产品。 |
+| `~/code/test/文档/技术调研/Berry-旧Web改造-W1桥接设计.md` | 旧 Web 壳 → Rust Core wasm → 新协议 hub 的 W1 桥接设计（`web/src/core-bridge/`，`/api/v1`、`/ws/v1` 同源反代）。 |
+| [`../../docs/archive/README.md`](../../docs/archive/README.md) | 旧 TS 时代文档归档说明。 |

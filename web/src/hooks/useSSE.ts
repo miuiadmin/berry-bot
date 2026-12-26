@@ -71,6 +71,7 @@ import {
     type GlobalSseLeaderHandle
 } from '@/lib/globalSseLeader'
 import { getConfiguredEndpointPool, type EndpointPool } from '@/lib/endpointPool'
+import { isCoreModeEnabled } from '@/core-bridge/config'
 
 // Pure patch-application rules live in @/lib/sessionPatch (React-free, shared
 // with the fixture generator); re-exported here so hook consumers and existing
@@ -369,6 +370,10 @@ export function useSSE(options: {
     onError?: (error: unknown) => void
     onToast?: (event: ToastEvent) => void
 }): { subscriptionId: string | null; subscriptionVisibility: VisibilityState | null; isSharedFollower: boolean } {
+    // W1.5: `?core=rust` replaces the EventSource with the Rust Core bridge's
+    // live subscription (below); in `old` mode this is false and the hook's
+    // behaviour is unchanged.
+    const coreModeEnabled = isCoreModeEnabled()
     const queryClient = useQueryClient()
     const lastPropTokenRef = useRef(options.token)
     const tokenRef = useRef(options.token)
@@ -480,7 +485,7 @@ export function useSSE(options: {
 
     const timelineApi = scope === 'full' && subscription.sessionId && !subscription.all ? options.timelineApi : null
     const timelineToken = timelineApi ? options.token : null
-    const useSharedLeader = Boolean(options.enabled && subscription.all && isGlobalSseSharingSupported())
+    const useSharedLeader = Boolean(!coreModeEnabled && options.enabled && subscription.all && isGlobalSseSharingSupported())
     const [sharedRole, setSharedRole] = useState<'pending' | 'leader' | 'follower'>('pending')
     const coordinatorRef = useRef<GlobalSseLeaderHandle | null>(null)
     const forwardedHandlersRef = useRef<{
@@ -1410,6 +1415,96 @@ export function useSSE(options: {
             }
         }
 
+        // W1.5 core mode: no EventSource. Subscribe to the Rust Core bridge's
+        // live SyncEvent projection instead, feeding the *same*
+        // `handleSyncEvent` pipeline above so React Query cache patching,
+        // message-window stream handling and App's onConnect/onDisconnect
+        // remain identical to the legacy chain.
+        if (coreModeEnabled) {
+            let coreDisposed = false
+            let coreSubscription: { dispose(): void } | null = null
+            let firstCoreHandshake = true
+            forwardedHandlersRef.current = null
+            initialConnect = connectedKeyRef.current !== subscriptionKey
+            connectedKeyRef.current = subscriptionKey
+            setSubscriptionId(null)
+            setSubscriptionVisibility(null)
+            connectVisibility = getVisibilityState()
+            const currentCoreSessionId = subscription.sessionId ?? null
+
+            const handleCoreEvent = (event: SyncEvent) => {
+                if (coreDisposed || tornDown) return
+                if (event.type === 'connection-changed') {
+                    initialConnect = firstCoreHandshake ? initialConnect : false
+                    firstCoreHandshake = false
+                }
+                handleSyncEvent(event)
+            }
+            const handleCoreDisconnect = (reason: string) => {
+                if (coreDisposed || tornDown) return
+                markSubscriptionTornDown(subscriptionIdRef.current)
+                subscriptionIdRef.current = null
+                setSubscriptionId(null)
+                setSubscriptionVisibility(null)
+                connectedKeyRef.current = null
+                onDisconnectRef.current?.(reason)
+            }
+            const handleCoreGap = (gapSessionId: string) => {
+                if (coreDisposed || tornDown) return
+                onStreamGapRef.current?.(gapSessionId)
+            }
+
+            void (async () => {
+                try {
+                    const [facadeMod, eventsMod] = await Promise.all([
+                        import('@/core-bridge/facade'),
+                        import('@/core-bridge/events')
+                    ])
+                    if (coreDisposed || tornDown) return
+                    const facade = facadeMod.getDefaultCoreFacade()
+                    if (!facade) {
+                        onErrorRef.current?.(new Error('Rust core mode is enabled but the core facade is unavailable'))
+                        onDisconnectRef.current?.('transport-error')
+                        return
+                    }
+                    const bridge = facade.ensureBridge(tokenRef.current)
+                    // Namespace filtering is applied by the facade's list route;
+                    // the global poll uses the same token-derived value.
+                    const namespaceFilter = facade.namespaceForToken(tokenRef.current)
+                    if (coreDisposed || tornDown) return
+                    coreSubscription = eventsMod.subscribeCoreEvents({
+                        bridge,
+                        scope,
+                        sessionId: currentCoreSessionId,
+                        namespace: namespaceFilter,
+                        onEvent: handleCoreEvent,
+                        onDisconnect: handleCoreDisconnect,
+                        onStreamGap: handleCoreGap
+                    })
+                    if (coreDisposed || tornDown) {
+                        coreSubscription.dispose()
+                        coreSubscription = null
+                    }
+                } catch (error) {
+                    if (coreDisposed || tornDown) return
+                    onErrorRef.current?.(error)
+                    onDisconnectRef.current?.('transport-error')
+                }
+            })()
+
+            return () => {
+                coreDisposed = true
+                tornDown = true
+                try { coreSubscription?.dispose() } catch { /* ignore */ }
+                coreSubscription = null
+                markSubscriptionTornDown(subscriptionIdRef.current)
+                subscriptionIdRef.current = null
+                connectedKeyRef.current = null
+                setSubscriptionId(null)
+                setSubscriptionVisibility(null)
+            }
+        }
+
         // Multi-tab follower (or pending election): receive events & connection
         // status forwarded by the Leader over BroadcastChannel instead of opening
         // a second global EventSource.
@@ -1656,7 +1751,7 @@ export function useSSE(options: {
             setSubscriptionId(null)
             setSubscriptionVisibility(null)
         }
-    }, [effectiveTransportOrigin, activeEndpointPool, options.enabled, options.scope, hasToken, options.hubClock, timelineApi, timelineToken, scope, summaryOnly, streamDelta, subscriptionKey, effectiveRole, queryClient, reconnectNonce])
+    }, [effectiveTransportOrigin, activeEndpointPool, options.enabled, options.scope, hasToken, options.hubClock, timelineApi, timelineToken, scope, summaryOnly, streamDelta, subscriptionKey, effectiveRole, queryClient, reconnectNonce, coreModeEnabled])
 
     return { subscriptionId, subscriptionVisibility, isSharedFollower }
 }

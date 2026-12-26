@@ -1,0 +1,38 @@
+//! `berry-hub`: M1 hub core (REST + runner/client WebSocket endpoints).
+
+pub mod activity;
+pub mod auth;
+pub mod bind;
+pub mod blobs;
+pub mod bootstrap;
+pub mod catalog;
+pub mod config;
+pub mod directory;
+pub mod error;
+pub mod files;
+pub mod http;
+pub mod http_guard;
+pub mod maintenance;
+pub mod modes;
+pub mod notify;
+pub mod queue;
+pub mod state;
+pub mod telemetry;
+pub mod terminal;
+pub mod workflow;
+pub mod ws_client;
+pub mod ws_runner;
+pub mod ws_util;
+
+pub use catalog::{CatalogError, LoadedModelCatalog, filter_models_for_agent, load_model_catalog};
+pub use config::{Config, ConfigError};
+pub use error::ApiError;
+pub use http::router;
+pub use notify::{NotificationMessage, Notifier, NotifyConfig, TurnEndMode, build_messages_for};
+pub use state::AppState;
+pub use workflow::{
+    WorkflowOutcome, WorkflowPlan, WorkflowPlanPhase, normalize_workflow_outcome,
+    normalize_workflow_record, normalize_workflow_started, parse_workflow_input,
+    parse_workflow_result, strip_workflow_truncation_markers, workflow_event_for_tool,
+    workflow_phase_status,
+};

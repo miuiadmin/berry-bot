@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# 构建 Berry Rust 发布产物（release 二进制 + web-next 静态包）
+#
+# 用法：
+#   bash rust/deploy/scripts/build-release.sh [选项]
+# 选项：
+#   --host            仅构建本机平台（默认）
+#   --linux-x64       交叉构建 x86_64-unknown-linux-musl（需 cargo-zigbuild + zig）
+#   --linux-arm64     交叉构建 aarch64-unknown-linux-musl
+#   --all             本机 + 两个 Linux musl 目标
+#   --out <dir>       输出目录（默认 rust/dist）
+#   --no-web          不打 web 包
+#   --skip-build      不编译，只收集已存在的产物
+#   -h, --help
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RUST_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+REPO_DIR="$(cd "$RUST_DIR/.." && pwd)"
+WEB_DIR="$REPO_DIR/web-next"
+OUT_DIR="$RUST_DIR/dist"
+sha_cmd() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+BUILD_HOST=0; BUILD_X64=0; BUILD_ARM64=0; WANT_ANY=0
+BUILD_WEB=1; SKIP_BUILD=0
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --host) BUILD_HOST=1; WANT_ANY=1; shift ;;
+    --linux|--linux-x64) BUILD_X64=1; WANT_ANY=1; shift ;;
+    --linux-arm64) BUILD_ARM64=1; WANT_ANY=1; shift ;;
+    --all) BUILD_HOST=1; BUILD_X64=1; BUILD_ARM64=1; WANT_ANY=1; shift ;;
+    --out) OUT_DIR="${2:?}"; shift 2 ;;
+    --out=*) OUT_DIR="${1#*=}"; shift ;;
+    --no-web) BUILD_WEB=0; shift ;;
+    --skip-build) SKIP_BUILD=1; shift ;;
+    -h|--help) sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "未知参数：$1" >&2; exit 2 ;;
+  esac
+done
+[ "$WANT_ANY" = "0" ] && BUILD_HOST=1
+
+HOST_TARGET="$(rustc -vV | awk '/^host:/{print $2}')"
+TARGET_DIR="$(cd "$RUST_DIR" && cargo metadata --no-deps --format-version 1 | python3 -c 'import sys,json; print(json.load(sys.stdin)["target_directory"])')"
+mkdir -p "$OUT_DIR"
+
+copy_bins() {
+  local src_dir="$1" dest_dir="$2" label="$3"
+  mkdir -p "$dest_dir"
+  local found=0
+  for b in berry-hub berry-runner berry-importer; do
+    if [ -x "$src_dir/$b" ]; then
+      cp "$src_dir/$b" "$dest_dir/$b"
+      chmod +x "$dest_dir/$b"
+      found=$((found+1))
+    else
+      echo "  ⚠ 缺少 $src_dir/$b" >&2
+    fi
+  done
+  [ "$found" -gt 0 ] || return 1
+  ( cd "$dest_dir" && for b in berry-hub berry-runner berry-importer; do
+      [ -f "$b" ] && sha_cmd "$b"
+    done > SHA256SUMS )
+  echo "  → $dest_dir ($(du -sh "$dest_dir" | awk '{print $1}'))"
+}
+
+build_host() {
+  local dest="$OUT_DIR/host-$HOST_TARGET"
+  if [ "$SKIP_BUILD" != "1" ]; then
+    echo "== 构建本机 release ($HOST_TARGET) =="
+    (cd "$RUST_DIR" && cargo build --release -p berry-hub -p berry-runner -p berry-importer --bins)
+  fi
+  copy_bins "$TARGET_DIR/release" "$dest" "host"
+}
+
+build_cross() {
+  local triple="$1" name="$2"
+  local dest="$OUT_DIR/$name"
+  if ! command -v cargo-zigbuild >/dev/null 2>&1; then
+    echo "✗ 缺少 cargo-zigbuild（cargo install cargo-zigbuild；并安装 zig）" >&2
+    return 1
+  fi
+  if [ "$SKIP_BUILD" != "1" ]; then
+    echo "== 交叉构建 release ($triple) =="
+    (cd "$RUST_DIR" && cargo zigbuild --release --target "$triple" -p berry-hub -p berry-runner -p berry-importer --bins)
+  fi
+  copy_bins "$TARGET_DIR/$triple/release" "$dest" "$name"
+}
+
+build_web() {
+  local dest="$OUT_DIR/web"
+  echo "== 打包 web-next + wasm pkg =="
+  rm -rf "$dest"
+  mkdir -p "$dest/pkg"
+  cp "$WEB_DIR/index.html" "$WEB_DIR/styles.css" "$WEB_DIR/serve.ts" "$WEB_DIR/README.md" "$dest/"
+  cp -R "$WEB_DIR/src" "$dest/src"
+  cp -R "$RUST_DIR/crates/berry-client-wasm/pkg/." "$dest/pkg/"
+  ( cd "$dest" && find . -type f ! -name SHA256SUMS | sort | while IFS= read -r f; do sha_cmd "$f"; done > SHA256SUMS )
+  echo "  → $dest ($(du -sh "$dest" | awk '{print $1}'))"
+}
+
+[ "$BUILD_HOST" = "1" ] && build_host
+[ "$BUILD_X64" = "1" ] && build_cross "x86_64-unknown-linux-musl" "linux-x64"
+[ "$BUILD_ARM64" = "1" ] && build_cross "aarch64-unknown-linux-musl" "linux-arm64"
+[ "$BUILD_WEB" = "1" ] && build_web
+
+echo "✔ 产物目录：$OUT_DIR"
+ls -1 "$OUT_DIR"

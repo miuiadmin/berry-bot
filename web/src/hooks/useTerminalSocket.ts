@@ -1,5 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Manager, type Socket } from 'socket.io-client'
+import { isCoreModeEnabled } from '@/core-bridge/config'
+import {
+    createCoreTerminalClient,
+    type CoreTerminalClient,
+    type CoreTerminalEvent
+} from '@/core-bridge/terminal'
+
+// W1.6: in `?core=rust` mode the hook no longer opens Socket.IO `/terminal`;
+// it drives `core-bridge/terminal.ts` against `/ws/v1/terminal` (base64 input/
+// output, server-generated terminalId, no scrollback/reattach). The legacy
+// Socket.IO branch below is untouched when the flag is off.
 
 /** Long, but finite: an unbounded reconnect loop was a wait with no end (the pitfalls gate flags it). */
 const TERMINAL_SOCKET_RECONNECT_ATTEMPTS = 1000
@@ -75,6 +86,7 @@ export function useTerminalSocket(options: UseTerminalSocketOptions): {
     const readyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
     const pausedForBackgroundRef = useRef(false)
     const refreshingAuthRef = useRef(false)
+    const coreClientRef = useRef<CoreTerminalClient | null>(null)
 
     const clearReadyTimer = useCallback(() => {
         if (readyTimerRef.current !== null) {
@@ -91,6 +103,16 @@ export function useTerminalSocket(options: UseTerminalSocketOptions): {
 
     useEffect(() => {
         tokenRef.current = options.token
+        if (isCoreModeEnabled()) {
+            const client = coreClientRef.current
+            if (!client) return
+            client.setToken(options.token)
+            if (!options.token && client.isTransportOpen) {
+                client.close()
+                if (!pausedForBackgroundRef.current) setState({ status: 'idle' })
+            }
+            return
+        }
         const socket = socketRef.current
         if (!socket) {
             return
@@ -117,6 +139,23 @@ export function useTerminalSocket(options: UseTerminalSocketOptions): {
             }
         }
         const handleVisibilityChange = () => {
+            if (isCoreModeEnabled()) {
+                const client = coreClientRef.current
+                if (!client) return
+                if (isDocumentHidden()) {
+                    if (!client.isTransportOpen) {
+                        pausedForBackgroundRef.current = true
+                        clearReadyTimer()
+                        client.pause()
+                    }
+                    return
+                }
+                if (pausedForBackgroundRef.current || !client.isTransportOpen) {
+                    pausedForBackgroundRef.current = false
+                    client.resume()
+                }
+                return
+            }
             const socket = socketRef.current
             if (!socket) return
             if (isDocumentHidden()) {
@@ -139,6 +178,13 @@ export function useTerminalSocket(options: UseTerminalSocketOptions): {
         }
         const handleOnline = () => {
             if (isDocumentHidden()) return
+            if (isCoreModeEnabled()) {
+                const client = coreClientRef.current
+                if (!client) return
+                pausedForBackgroundRef.current = false
+                client.resume()
+                return
+            }
             const socket = socketRef.current
             if (!socket || socket.connected || !tokenRef.current) return
             pausedForBackgroundRef.current = false
@@ -152,6 +198,15 @@ export function useTerminalSocket(options: UseTerminalSocketOptions): {
         return () => {
             document.removeEventListener('visibilitychange', handleVisibilityChange)
             window.removeEventListener('online', handleOnline)
+        }
+    }, [])
+
+    // Core-mode unmount cleanup (old Socket.IO branch lifecycle unchanged).
+    useEffect(() => {
+        return () => {
+            const client = coreClientRef.current
+            coreClientRef.current = null
+            client?.dispose()
         }
     }, [])
 
@@ -177,7 +232,113 @@ export function useTerminalSocket(options: UseTerminalSocketOptions): {
         })
     }, [clearReadyTimer])
 
+    const startReadyTimeout = useCallback(() => {
+        clearReadyTimer()
+        readyTimerRef.current = setTimeout(() => {
+            readyTimerRef.current = null
+            setState({ status: 'error', error: 'Terminal startup timed out.' })
+        }, TERMINAL_READY_TIMEOUT_MS)
+    }, [clearReadyTimer])
+
+    const connectCore = useCallback((cols: number, rows: number) => {
+        const token = tokenRef.current
+        const sessionId = sessionIdRef.current
+        const terminalId = terminalIdRef.current
+        if (!token || !sessionId || !terminalId) {
+            setErrorState('Missing terminal credentials.')
+            return
+        }
+        lastSizeRef.current = { cols, rows }
+        pausedForBackgroundRef.current = false
+        let client = coreClientRef.current
+        const handleEvent = (event: CoreTerminalEvent) => {
+            if (coreClientRef.current !== client) return
+            switch (event.type) {
+                case 'opening':
+                    startReadyTimeout()
+                    setState({ status: 'connecting' })
+                    return
+                case 'ready':
+                    clearReadyTimer()
+                    setState({ status: 'connected' })
+                    return
+                case 'output':
+                    outputHandlerRef.current(event.data)
+                    return
+                case 'exit':
+                    exitHandlerRef.current(event.code, event.signal)
+                    setErrorState('Terminal exited.')
+                    return
+                case 'error':
+                    setErrorState(event.message)
+                    return
+                case 'disconnect':
+                    if (event.reason === 'io client disconnect') {
+                        if (!pausedForBackgroundRef.current) setState({ status: 'idle' })
+                        return
+                    }
+                    if (isDocumentHidden()) {
+                        pausedForBackgroundRef.current = true
+                        client?.pause()
+                        return
+                    }
+                    setErrorState(`Disconnected: ${event.reason}`)
+                    return
+                case 'connect-error': {
+                    setState({ status: 'error', error: event.message })
+                    if (isDocumentHidden()) {
+                        pausedForBackgroundRef.current = true
+                        client?.pause()
+                        return
+                    }
+                    if (onAuthErrorRef.current && !refreshingAuthRef.current) {
+                        refreshingAuthRef.current = true
+                        void onAuthErrorRef.current()
+                            .then((refreshed) => {
+                                if (coreClientRef.current !== client) return
+                                if (typeof refreshed === 'string' && refreshed) {
+                                    tokenRef.current = refreshed
+                                    client?.setToken(refreshed)
+                                }
+                                if (!isDocumentHidden() && tokenRef.current) {
+                                    setState({ status: 'connecting' })
+                                    client?.reconnectNow()
+                                } else {
+                                    pausedForBackgroundRef.current = true
+                                }
+                            })
+                            .catch(() => {})
+                            .finally(() => {
+                                refreshingAuthRef.current = false
+                            })
+                    }
+                    return
+                }
+            }
+        }
+        if (!client) {
+            client = createCoreTerminalClient({
+                baseUrl: baseUrlRef.current,
+                token,
+                sessionId,
+                terminalId,
+                onEvent: handleEvent
+            })
+            coreClientRef.current = client
+        } else {
+            client.setToken(token)
+            client.setSessionId(sessionId)
+        }
+        setState({ status: 'connecting' })
+        startReadyTimeout()
+        client.open(cols, rows)
+    }, [clearReadyTimer, setErrorState, startReadyTimeout])
+
     const connect = useCallback((cols: number, rows: number) => {
+        if (isCoreModeEnabled()) {
+            connectCore(cols, rows)
+            return
+        }
         lastSizeRef.current = { cols, rows }
         const token = tokenRef.current
         const sessionId = sessionIdRef.current
@@ -330,9 +491,13 @@ export function useTerminalSocket(options: UseTerminalSocketOptions): {
         })
 
         socket.connect()
-    }, [clearReadyTimer, emitCreate, setErrorState, isCurrentTerminal])
+    }, [clearReadyTimer, connectCore, emitCreate, setErrorState, isCurrentTerminal])
 
     const write = useCallback((data: string) => {
+        if (isCoreModeEnabled()) {
+            coreClientRef.current?.write(data)
+            return
+        }
         const socket = socketRef.current
         if (!socket || !socket.connected) {
             return
@@ -342,6 +507,10 @@ export function useTerminalSocket(options: UseTerminalSocketOptions): {
 
     const resize = useCallback((cols: number, rows: number) => {
         lastSizeRef.current = { cols, rows }
+        if (isCoreModeEnabled()) {
+            coreClientRef.current?.resize(cols, rows)
+            return
+        }
         const socket = socketRef.current
         if (!socket || !socket.connected) {
             return
@@ -352,6 +521,13 @@ export function useTerminalSocket(options: UseTerminalSocketOptions): {
     const disconnect = useCallback(() => {
         clearReadyTimer()
         pausedForBackgroundRef.current = false
+        if (isCoreModeEnabled()) {
+            const client = coreClientRef.current
+            coreClientRef.current = null
+            client?.close()
+            setState({ status: 'idle' })
+            return
+        }
         const socket = socketRef.current
         const manager = managerRef.current
         if (!socket) {

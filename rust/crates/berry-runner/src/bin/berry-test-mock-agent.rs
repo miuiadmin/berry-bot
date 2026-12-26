@@ -1,0 +1,546 @@
+//! Minimal ACP mock agent used by berry-runner tests.
+//!
+//! Reads JSON-RPC 2.0 requests (one JSON per line) from stdin and writes
+//! responses / `session/update` notifications to stdout. Supports:
+//! - `initialize` -> `{"protocolVersion":1,"agentCapabilities":{"loadSession":false}}`
+//! - `session/new` -> `{"sessionId":"mock-session-1"}`
+//! - `session/prompt` -> emits a fixed stream of updates (optionally slowed by
+//!   `--delay-ms <ms>`), then responds `{"stopReason":"end_turn"}`
+//! - notification `session/cancel` -> cancels the active prompt for that
+//!   session, stopping further updates and responding `{"stopReason":"cancelled"}`
+//! - `session/set_mode` -> accepts any `modeId`, responds `{}` and emits a
+//!   `current_mode_update` session update (observable applied mode)
+//! - anything else -> JSON-RPC error `-32601`
+//!
+//! Optional `--permission` makes the prompt first issue a reverse
+//! `session/request_permission` request and await the client's response.
+//!
+//! Optional `--question` makes the prompt issue a reverse `elicitation/create`
+//! form question after the message chunks (before the first tool call / plan),
+//! await the response, and append an `answer:<action>[:<content>]` message
+//! chunk so tests can assert what the runner answered the agent.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::{Mutex as AsyncMutex, oneshot};
+use tokio_util::sync::CancellationToken;
+
+type Writer = Arc<AsyncMutex<tokio::io::BufWriter<tokio::io::Stdout>>>;
+
+struct Active {
+    request_id: Value,
+    cancel: CancellationToken,
+}
+
+async fn write_line(writer: &Writer, value: &Value) {
+    let mut guard = writer.lock().await;
+    if let Ok(text) = serde_json::to_string(value) {
+        let _ = guard.write_all(text.as_bytes()).await;
+        let _ = guard.write_all(b"\n").await;
+        let _ = guard.flush().await;
+    }
+}
+
+async fn respond(writer: &Writer, id: &Value, result: Value) {
+    write_line(
+        writer,
+        &json!({"jsonrpc": "2.0", "id": id, "result": result}),
+    )
+    .await;
+}
+
+async fn respond_error(writer: &Writer, id: &Value, code: i64, message: &str) {
+    write_line(
+        writer,
+        &json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}),
+    )
+    .await;
+}
+
+async fn notify(writer: &Writer, session_id: &str, update: Value) {
+    write_line(
+        writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {"sessionId": session_id, "update": update}
+        }),
+    )
+    .await;
+}
+
+fn mock_updates(extras: &[Value]) -> Vec<Value> {
+    let mut updates = vec![
+        json!({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "thinking..."}}),
+        json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Hello "}}),
+        json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "world"}}),
+        json!({"sessionUpdate": "tool_call", "toolCallId": "tool-1", "title": "read_file", "kind": "read", "status": "pending", "rawInput": {"path": "a.txt"}}),
+        json!({"sessionUpdate": "tool_call_update", "toolCallId": "tool-1", "status": "in_progress"}),
+        json!({"sessionUpdate": "tool_call_update", "toolCallId": "tool-1", "status": "completed", "rawOutput": "content"}),
+        json!({"sessionUpdate": "plan", "entries": [
+            {"content": "step 1", "priority": "high", "status": "completed"},
+            {"content": "step 2", "priority": "medium", "status": "pending"}
+        ]}),
+    ];
+    updates.extend(extras.iter().cloned());
+    updates
+}
+
+fn scenario_updates(flag: &str) -> Vec<Value> {
+    match flag {
+        "--goal" => vec![
+            json!({"sessionUpdate": "tool_call", "toolCallId": "goal-1", "title": "create_goal", "kind": "other", "status": "in_progress", "rawInput": {"objective": "ship it"}}),
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "goal-1", "status": "completed", "rawOutput": {"goal": {"objective": "ship it", "phase": "active", "tokensUsed": 5, "timeUsedSeconds": 2, "threadId": "thread-1"}}}),
+            json!({"sessionUpdate": "tool_call", "toolCallId": "goal-2", "title": "update_goal", "kind": "other", "status": "in_progress", "rawInput": {"status": "complete"}}),
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "goal-2", "status": "completed", "rawOutput": {"goal": null}}),
+        ],
+        "--workflow" => vec![
+            json!({"sessionUpdate": "tool_call", "toolCallId": "wf-1", "title": "workflow", "kind": "other", "status": "in_progress", "rawInput": {
+                "meta": {"name": "demo", "description": "demo flow", "phases": [{"title": "Scan"}, {"title": "Fix"}]},
+                "script": "phase('Scan')\nagent('do it', { label: 'worker', phase: 'Scan' })"
+            }}),
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "wf-1", "status": "in_progress"}),
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "wf-1", "status": "completed", "rawOutput": "workflow \"demo\" completed (1 agent)\nReturn value:\n{\"ok\":true}"}),
+        ],
+        "--background" => vec![
+            json!({"sessionUpdate": "tool_call", "toolCallId": "bg-1", "title": "bash", "kind": "execute", "status": "in_progress", "rawInput": {"command": "sleep 10", "run_in_background": true, "description": "sleep"}}),
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "bg-1", "status": "completed", "rawOutput": "Command running in background with ID: bash_9"}),
+        ],
+        "--handoff" => vec![
+            json!({"sessionUpdate": "tool_call", "toolCallId": "open-1", "title": "bash", "kind": "execute", "status": "in_progress", "rawInput": {"command": "tail -f log"}}),
+        ],
+        "--subagent" => vec![
+            json!({"sessionUpdate": "tool_call", "toolCallId": "task-1", "title": "Task", "kind": "other", "status": "in_progress", "rawInput": {"description": "Explore", "prompt": "find it", "subagent_type": "Explore"}}),
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "task-1", "status": "completed", "rawOutput": "found it"}),
+        ],
+        "--plan-removed" => vec![json!({"sessionUpdate": "plan", "entries": []})],
+        "--proposed-plan" => vec![json!({
+            "sessionUpdate": "plan",
+            "markdown": "# Plan\n- step 1\n- step 2"
+        })],
+        "--compaction" => vec![
+            json!({"sessionUpdate": "compaction_start", "compactionId": "cmp-1", "trigger": "manual"}),
+            json!({"sessionUpdate": "compaction_end", "compactionId": "cmp-1", "summary": "brief", "pre_tokens": 100, "post_tokens": 20}),
+        ],
+        "--notice" => {
+            vec![json!({"sessionUpdate": "notice", "severity": "warning", "message": "heads up"})]
+        }
+        "--error" => vec![json!({"sessionUpdate": "error", "message": "something broke"})],
+        "--rate-limit" => vec![
+            json!({"sessionUpdate": "rate_limit", "info": {"status": "rejected", "resetsAt": 1234}}),
+        ],
+        _ => vec![],
+    }
+}
+
+struct MockAgentOptions {
+    delay_ms: u64,
+    permission: bool,
+    question: bool,
+    extras: Vec<Value>,
+    /// Native session id returned by `session/new` and `session/load`
+    /// (default `mock-session-1`).
+    session_id: String,
+    /// Advertise `agentCapabilities.loadSession = true`.
+    load_session: bool,
+    /// Make `session/load` fail (exercises the session/new fallback).
+    fail_load: bool,
+    /// Append `{method, params}` JSON lines for session handshake requests.
+    rpc_marker: Option<String>,
+}
+
+fn record_rpc(marker: Option<&str>, method: &str, params: &Value) {
+    let Some(path) = marker else {
+        return;
+    };
+    use std::io::Write;
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        && let Ok(line) = serde_json::to_string(&json!({"method": method, "params": params}))
+    {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+fn parse_args() -> MockAgentOptions {
+    let mut args = std::env::args().skip(1);
+    let mut options = MockAgentOptions {
+        delay_ms: 0,
+        permission: false,
+        question: false,
+        extras: Vec::new(),
+        session_id: "mock-session-1".to_string(),
+        load_session: false,
+        fail_load: false,
+        rpc_marker: None,
+    };
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--delay-ms" => {
+                if let Some(v) = args.next() {
+                    options.delay_ms = v.parse().unwrap_or(0);
+                }
+            }
+            "--permission" => options.permission = true,
+            "--question" => options.question = true,
+            "--session-id" => {
+                if let Some(v) = args.next() {
+                    options.session_id = v;
+                }
+            }
+            "--load-session" => options.load_session = true,
+            "--fail-load" => options.fail_load = true,
+            "--rpc-marker" => options.rpc_marker = args.next(),
+            other => {
+                if let Some(v) = other.strip_prefix("--delay-ms=") {
+                    options.delay_ms = v.parse().unwrap_or(0);
+                } else if let Some(v) = other.strip_prefix("--session-id=") {
+                    options.session_id = v.to_string();
+                } else if let Some(v) = other.strip_prefix("--rpc-marker=") {
+                    options.rpc_marker = Some(v.to_string());
+                } else {
+                    let scenario = scenario_updates(other);
+                    options.extras.extend(scenario);
+                }
+            }
+        }
+    }
+    options
+}
+
+fn question_params(session_id: &str) -> Value {
+    json!({
+        "sessionId": session_id,
+        "toolCallId": "tool-q",
+        "mode": "form",
+        "message": "Pick one",
+        "requestedSchema": {
+            "type": "object",
+            "properties": {
+                "choice": {
+                    "type": "string",
+                    "title": "Pick one",
+                    "oneOf": [
+                        {"const": "A", "title": "A"},
+                        {"const": "B", "title": "B"}
+                    ]
+                }
+            },
+            "required": ["choice"]
+        }
+    })
+}
+
+fn question_answer_text(frame: &Value) -> String {
+    if frame.get("error").is_some() {
+        return "answer:error".to_string();
+    }
+    let result = frame.get("result").cloned().unwrap_or(Value::Null);
+    let action = result
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    let content = result
+        .get("content")
+        .filter(|v| !v.is_null())
+        .map(|v| v.to_string())
+        .unwrap_or_default();
+    if content.is_empty() {
+        format!("answer:{action}")
+    } else {
+        format!("answer:{action}:{content}")
+    }
+}
+
+fn id_key(id: &Value) -> String {
+    match id {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    let options = parse_args();
+    let delay_ms = options.delay_ms;
+    let permission = options.permission;
+    let question = options.question;
+    let extras = options.extras;
+    let mock_session_id = options.session_id.clone();
+    let rpc_marker = options.rpc_marker.clone();
+    let writer: Writer = Arc::new(AsyncMutex::new(tokio::io::BufWriter::new(
+        tokio::io::stdout(),
+    )));
+    let active: Arc<StdMutex<HashMap<String, Active>>> = Arc::new(StdMutex::new(HashMap::new()));
+    let pending_responses: Arc<StdMutex<HashMap<String, oneshot::Sender<Value>>>> =
+        Arc::new(StdMutex::new(HashMap::new()));
+
+    let stdin = tokio::io::stdin();
+    let mut reader = BufReader::new(stdin);
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.read_line(&mut line).await {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let value: Value = match serde_json::from_str(trimmed) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        let method = value
+            .get("method")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let id = value.get("id").cloned();
+        let params = value.get("params").cloned().unwrap_or(Value::Null);
+
+        // Response to one of our reverse requests (no method, has id).
+        if method.is_empty() {
+            if let Some(id) = id {
+                let sender = pending_responses.lock().unwrap().remove(&id_key(&id));
+                if let Some(sender) = sender {
+                    let _ = sender.send(value.clone());
+                }
+            }
+            continue;
+        }
+
+        match (method.as_str(), id) {
+            ("initialize", Some(id)) => {
+                record_rpc(rpc_marker.as_deref(), "initialize", &params);
+                respond(
+                    &writer,
+                    &id,
+                    json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": options.load_session}}),
+                )
+                .await;
+            }
+            ("session/new", Some(id)) => {
+                record_rpc(rpc_marker.as_deref(), "session/new", &params);
+                respond(&writer, &id, json!({"sessionId": mock_session_id})).await;
+            }
+            ("session/load", Some(id)) => {
+                record_rpc(rpc_marker.as_deref(), "session/load", &params);
+                if options.fail_load {
+                    respond_error(&writer, &id, -32000, "session not found").await;
+                } else {
+                    let sid = params
+                        .get("sessionId")
+                        .and_then(|v| v.as_str())
+                        .map(String::from)
+                        .unwrap_or_else(|| mock_session_id.clone());
+                    respond(&writer, &id, json!({"sessionId": sid})).await;
+                }
+            }
+            ("session/set_model", Some(id)) => {
+                record_rpc(rpc_marker.as_deref(), "session/set_model", &params);
+                respond(&writer, &id, json!({})).await;
+            }
+            ("session/prompt", Some(id)) => {
+                let session_id = params
+                    .get("sessionId")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("mock-session")
+                    .to_string();
+                let cancel = CancellationToken::new();
+                let scenario_updates = extras.clone();
+                {
+                    let mut guard = active.lock().unwrap();
+                    guard.insert(
+                        session_id.clone(),
+                        Active {
+                            request_id: id.clone(),
+                            cancel: cancel.clone(),
+                        },
+                    );
+                }
+                let writer = writer.clone();
+                let active = active.clone();
+                let pending_responses = pending_responses.clone();
+                let prompt_id = id.clone();
+                tokio::spawn(async move {
+                    if permission {
+                        let req_id = Value::String("perm-req-1".to_string());
+                        let (tx, rx) = oneshot::channel::<Value>();
+                        pending_responses
+                            .lock()
+                            .unwrap()
+                            .insert(id_key(&req_id), tx);
+                        write_line(
+                            &writer,
+                            &json!({
+                                "jsonrpc": "2.0",
+                                "id": req_id,
+                                "method": "session/request_permission",
+                                "params": {
+                                    "sessionId": session_id,
+                                    "toolCall": {
+                                        "toolCallId": "tool-1",
+                                        "title": "write_file",
+                                        "kind": "edit",
+                                        "rawInput": {"path": "x.txt"}
+                                    },
+                                    "options": [
+                                        {"optionId": "reject", "name": "Reject", "kind": "reject_once"},
+                                        {"optionId": "allow", "name": "Allow", "kind": "allow_once"}
+                                    ]
+                                }
+                            }),
+                        )
+                        .await;
+                        let _ = tokio::time::timeout(Duration::from_secs(2), rx).await;
+                    }
+                    let delay = Duration::from_millis(delay_ms);
+                    let mut cancelled = false;
+                    let mut question_asked = false;
+                    for update in mock_updates(&scenario_updates) {
+                        // Ask after the message chunks and before the first
+                        // tool_call (and therefore before the plan update), so
+                        // the follow-up answer chunk still lands in the same
+                        // message stream.
+                        if question
+                            && !question_asked
+                            && update.get("sessionUpdate").and_then(|v| v.as_str())
+                                == Some("tool_call")
+                        {
+                            question_asked = true;
+                            let req_id = Value::String("q-req-1".to_string());
+                            let (tx, rx) = oneshot::channel::<Value>();
+                            pending_responses
+                                .lock()
+                                .unwrap()
+                                .insert(id_key(&req_id), tx);
+                            write_line(
+                                &writer,
+                                &json!({
+                                    "jsonrpc": "2.0",
+                                    "id": req_id,
+                                    "method": "elicitation/create",
+                                    "params": question_params(&session_id)
+                                }),
+                            )
+                            .await;
+                            let answer = tokio::select! {
+                                _ = cancel.cancelled() => None,
+                                res = tokio::time::timeout(Duration::from_secs(5), rx) => {
+                                    Some(match res {
+                                        Ok(Ok(frame)) => question_answer_text(&frame),
+                                        Ok(Err(_)) => "answer:error".to_string(),
+                                        Err(_) => "answer:timeout".to_string(),
+                                    })
+                                }
+                            };
+                            let Some(text) = answer else {
+                                cancelled = true;
+                                break;
+                            };
+                            notify(
+                                &writer,
+                                &session_id,
+                                json!({
+                                    "sessionUpdate": "agent_message_chunk",
+                                    "content": {"type": "text", "text": format!(" {text}")}
+                                }),
+                            )
+                            .await;
+                            if cancel.is_cancelled() {
+                                cancelled = true;
+                                break;
+                            }
+                        }
+                        if !delay.is_zero() {
+                            tokio::select! {
+                                _ = cancel.cancelled() => {
+                                    cancelled = true;
+                                    break;
+                                }
+                                _ = tokio::time::sleep(delay) => {}
+                            }
+                        } else if cancel.is_cancelled() {
+                            cancelled = true;
+                            break;
+                        }
+                        if cancel.is_cancelled() {
+                            cancelled = true;
+                            break;
+                        }
+                        notify(&writer, &session_id, update).await;
+                    }
+                    let stop_reason = if cancelled || cancel.is_cancelled() {
+                        "cancelled"
+                    } else {
+                        "end_turn"
+                    };
+                    respond(&writer, &prompt_id, json!({"stopReason": stop_reason})).await;
+                    {
+                        let mut guard = active.lock().unwrap();
+                        let remove = guard
+                            .get(&session_id)
+                            .map(|a| a.request_id == prompt_id)
+                            .unwrap_or(false);
+                        if remove {
+                            guard.remove(&session_id);
+                        }
+                    }
+                });
+            }
+            ("session/cancel", None) => {
+                let session_id = params
+                    .get("sessionId")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let token = active
+                    .lock()
+                    .unwrap()
+                    .get(&session_id)
+                    .map(|a| a.cancel.clone());
+                if let Some(token) = token {
+                    token.cancel();
+                }
+            }
+            // Runner-submitted mode change (`hub.command.session_config` →
+            // `session/set_mode` on the next turn). Accepted for any mode id
+            // and echoed as an ACP `current_mode_update` so tests can observe
+            // the applied mode.
+            ("session/set_mode", Some(id)) => {
+                let session_id = params
+                    .get("sessionId")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("mock-session-1")
+                    .to_string();
+                let mode_id = params
+                    .get("modeId")
+                    .or_else(|| params.get("mode_id"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                eprintln!("set_mode: session={session_id} mode={mode_id}");
+                record_rpc(rpc_marker.as_deref(), "session/set_mode", &params);
+                respond(&writer, &id, json!({})).await;
+                notify(
+                    &writer,
+                    &session_id,
+                    json!({"sessionUpdate": "current_mode_update", "currentModeId": mode_id}),
+                )
+                .await;
+            }
+            (_, Some(id)) => {
+                respond_error(&writer, &id, -32601, "method not found").await;
+            }
+            _ => {}
+        }
+    }
+}

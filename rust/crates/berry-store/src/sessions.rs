@@ -1,0 +1,227 @@
+//! Session repository.
+
+use serde_json::Value;
+use sqlx::Row;
+use sqlx::mysql::MySqlRow;
+
+use crate::models::{NewSession, SessionArchiveFilter, SessionListFilter, SessionRow};
+use crate::store::{gen_id, now_ms};
+use crate::{Result, Store, StoreError};
+
+pub(crate) fn row_to_session(row: &MySqlRow) -> Result<SessionRow> {
+    let metadata_raw: Option<String> = row.try_get("metadata")?;
+    let metadata = match metadata_raw {
+        Some(raw) if !raw.is_empty() => Some(serde_json::from_str::<Value>(&raw)?),
+        _ => None,
+    };
+    let pinned_raw: i8 = row.try_get("pinned")?;
+    let title_locked_raw: i8 = row.try_get("title_locked")?;
+    Ok(SessionRow {
+        id: row.try_get("id")?,
+        namespace: row.try_get("namespace")?,
+        machine_id: row.try_get("machine_id")?,
+        tag: row.try_get("tag")?,
+        agent: row.try_get("agent")?,
+        model: row.try_get("model")?,
+        cwd: row.try_get("cwd")?,
+        status: row.try_get("status")?,
+        title: row.try_get("title")?,
+        title_locked: title_locked_raw != 0,
+        pinned: pinned_raw != 0,
+        pinned_at: row.try_get("pinned_at")?,
+        permission_mode: row.try_get("permission_mode")?,
+        interaction_mode: row.try_get("interaction_mode")?,
+        metadata,
+        epoch: row.try_get("epoch")?,
+        last_seq: row.try_get("last_seq")?,
+        last_event_at: row.try_get("last_event_at")?,
+        created_at: row.try_get("created_at")?,
+        updated_at: row.try_get("updated_at")?,
+    })
+}
+
+pub(crate) const SESSION_COLUMNS: &str = "id, namespace, machine_id, tag, agent, model, cwd, status, title, title_locked, pinned, pinned_at, permission_mode, interaction_mode, metadata, epoch, last_seq, last_event_at, created_at, updated_at";
+
+impl Store {
+    /// Get-or-create by id (or a generated id). Idempotent: an existing
+    /// session is returned unchanged.
+    pub async fn create_session(&self, new: NewSession) -> Result<SessionRow> {
+        let id = new.id.unwrap_or_else(|| gen_id("sess"));
+        let namespace = new.namespace.unwrap_or_else(|| "default".to_string());
+        let now = now_ms();
+        let metadata_json = match new.metadata {
+            Some(v) => Some(serde_json::to_string(&v)?),
+            None => None,
+        };
+        sqlx::query(
+            "INSERT INTO sessions (id, namespace, machine_id, tag, agent, model, cwd, status, metadata, epoch, last_seq, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, 0, 0, ?, ?) \
+             ON DUPLICATE KEY UPDATE id = id",
+        )
+        .bind(&id)
+        .bind(&namespace)
+        .bind(&new.machine_id)
+        .bind(&new.tag)
+        .bind(&new.agent)
+        .bind(&new.model)
+        .bind(&new.cwd)
+        .bind(&metadata_json)
+        .bind(now)
+        .bind(now)
+        .execute(&self.pool)
+        .await?;
+        self.get_session(&id)
+            .await?
+            .ok_or_else(|| StoreError::SessionNotFound(id))
+    }
+
+    pub async fn get_session(&self, id: &str) -> Result<Option<SessionRow>> {
+        let sql = format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE id = ?");
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?;
+        match row {
+            Some(row) => Ok(Some(row_to_session(&row)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// List sessions in `pinned DESC, updated_at DESC, id ASC` order.
+    pub async fn list_sessions(
+        &self,
+        namespace: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<SessionRow>> {
+        self.list_sessions_filtered(namespace, limit, SessionListFilter::default())
+            .await
+    }
+
+    /// List sessions with an archive filter and optional pin filter. Pinned
+    /// sessions sort first (`pinned DESC`), then newest `updated_at DESC`,
+    /// then `id ASC` (stable tie-break).
+    pub async fn list_sessions_filtered(
+        &self,
+        namespace: Option<&str>,
+        limit: i64,
+        filter: SessionListFilter,
+    ) -> Result<Vec<SessionRow>> {
+        let limit = limit.clamp(1, 500);
+        let mut conditions: Vec<&str> = Vec::new();
+        if namespace.is_some() {
+            conditions.push("namespace = ?");
+        }
+        match filter.archived {
+            SessionArchiveFilter::All => {}
+            SessionArchiveFilter::ArchivedOnly => conditions.push("status = 'archived'"),
+            SessionArchiveFilter::ExcludeArchived => conditions.push("status <> 'archived'"),
+        }
+        if let Some(pinned) = filter.pinned {
+            conditions.push(if pinned { "pinned = 1" } else { "pinned = 0" });
+        }
+        let where_clause = if conditions.is_empty() {
+            String::new()
+        } else {
+            format!(" WHERE {}", conditions.join(" AND "))
+        };
+        let sql = format!(
+            "SELECT {SESSION_COLUMNS} FROM sessions{where_clause} \
+             ORDER BY pinned DESC, updated_at DESC, id ASC LIMIT ?"
+        );
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
+        if let Some(ns) = namespace {
+            query = query.bind(ns);
+        }
+        let rows = query.bind(limit).fetch_all(&self.pool).await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            out.push(row_to_session(&row)?);
+        }
+        Ok(out)
+    }
+
+    /// Set a session title without touching the lock (legacy helper used by
+    /// tests / internal paths).
+    pub async fn set_session_title(&self, id: &str, title: &str) -> Result<()> {
+        let now = now_ms();
+        let res = sqlx::query("UPDATE sessions SET title = ?, updated_at = ? WHERE id = ?")
+            .bind(title)
+            .bind(now)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        if res.rows_affected() == 0 {
+            return Err(StoreError::SessionNotFound(id.to_string()));
+        }
+        Ok(())
+    }
+
+    /// Manual rename (B-07): set a non-empty title and lock it against
+    /// automatic title suggestions.
+    pub async fn set_session_title_manual(&self, id: &str, title: &str) -> Result<()> {
+        let now = now_ms();
+        let res = sqlx::query(
+            "UPDATE sessions SET title = ?, title_locked = 1, updated_at = ? WHERE id = ?",
+        )
+        .bind(title)
+        .bind(now)
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        if res.rows_affected() == 0 {
+            return Err(StoreError::SessionNotFound(id.to_string()));
+        }
+        Ok(())
+    }
+
+    /// Clear the title and release the manual lock so automatic title
+    /// generation may run again.
+    pub async fn clear_session_title(&self, id: &str) -> Result<()> {
+        let now = now_ms();
+        let res = sqlx::query(
+            "UPDATE sessions SET title = NULL, title_locked = 0, updated_at = ? WHERE id = ?",
+        )
+        .bind(now)
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        if res.rows_affected() == 0 {
+            return Err(StoreError::SessionNotFound(id.to_string()));
+        }
+        Ok(())
+    }
+
+    /// Automatic title suggestion: only writes when the session has no title
+    /// and is not manually locked. Returns `true` when the title was written.
+    pub async fn auto_set_session_title(&self, id: &str, title: &str) -> Result<bool> {
+        let res = sqlx::query(
+            "UPDATE sessions SET title = ? \
+             WHERE id = ? AND title_locked = 0 AND (title IS NULL OR TRIM(title) = '')",
+        )
+        .bind(title)
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    /// Pin or unpin a session (B-10). Pinning stamps `pinned_at = now`;
+    /// unpinning clears it.
+    pub async fn set_session_pinned(&self, id: &str, pinned: bool) -> Result<()> {
+        let now = now_ms();
+        let pinned_at = if pinned { Some(now) } else { None };
+        let res = sqlx::query(
+            "UPDATE sessions SET pinned = ?, pinned_at = ?, updated_at = ? WHERE id = ?",
+        )
+        .bind(if pinned { 1_i8 } else { 0_i8 })
+        .bind(pinned_at)
+        .bind(now)
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        if res.rows_affected() == 0 {
+            return Err(StoreError::SessionNotFound(id.to_string()));
+        }
+        Ok(())
+    }
+}

@@ -1,0 +1,30 @@
+[package]
+name = "berry-client-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "berry_client_core"
+path = "src/lib.rs"
+
+[dependencies]
+berry-protocol = { path = "../berry-protocol" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+# Native transports (REST over reqwest, WS over tokio-tungstenite) are
+# compiled on native targets only; wasm32 keeps the pure state machine,
+# views, storage trait, SSE decoder and wire-frame classifier (`frame`).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio.workspace = true
+tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
+futures-util = { workspace = true, features = ["sink"] }
+reqwest = { workspace = true, features = ["query", "stream"] }
+rusqlite = { version = "0.32.1", features = ["bundled"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+axum.workspace = true

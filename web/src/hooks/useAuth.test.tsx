@@ -538,6 +538,20 @@ describe('useAuth — weak-network and JWT expiry resilience', () => {
     })
 })
 
+describe('useAuth core-mode auth classification', () => {
+    it('treats a 501 core_auth_unsupported (passkey / Telegram) as a rejected credential, not a retry loop', async () => {
+        h.setAuthenticateImpl(async () => {
+            throw new h.MockApiError('Auth failed: HTTP 501 Not Implemented', 501, 'core_auth_unsupported')
+        })
+        const source = { type: 'passkey' as const, session: 'pk-fixture-session' }
+        const { result } = renderHook(() => useAuth(source, 'https://hub.test'))
+        await waitFor(() => expect(result.current.isLoading).toBe(false))
+        expect(result.current.token).toBeNull()
+        expect(result.current.connectionError).toBeNull()
+        expect(result.current.error).toContain('HTTP 501')
+    })
+})
+
 describe('useAuth connection failure classification', () => {
     it.each(['network', 'server', 'rejected'])('separates %s failures from invalid saved credentials', async kind => {
         const failure = kind === 'network' ? new TypeError('Failed to fetch') : new h.MockApiError('Unavailable', kind === 'server' ? 503 : 401)

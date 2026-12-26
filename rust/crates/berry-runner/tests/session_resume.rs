@@ -1,0 +1,884 @@
+//! H-08 session persistence / resume + H-12 model configuration tests.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use berry_protocol::{BerryEvent, BerryEventPayload, GoalCommandParams};
+use berry_runner::claude::ClaudeAdapter;
+use berry_runner::codex::CodexAdapter;
+use berry_runner::commands::{SessionRuntimeState, validate_goal_command};
+use berry_runner::pi::PiAdapter;
+use berry_runner::state::{SessionState, StateStore};
+use berry_runner::{AdapterOutcome, AgentAdapter, TurnRunner};
+use serde_json::Value;
+use tokio_util::sync::CancellationToken;
+
+static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "berry-runner-resume-{tag}-{}-{nanos:x}-{seq}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn bin_path(env_key: &str, name: &str) -> String {
+    if let Some(path) = option_env!("CARGO_BIN_EXE_berry-test-mock-agent")
+        && env_key == "mock-agent"
+        && Path::new(path).exists()
+    {
+        return path.to_string();
+    }
+    let _ = env_key;
+    let exe = std::env::current_exe().expect("current exe");
+    let deps = exe.parent().expect("deps dir");
+    let debug = deps.parent().expect("debug dir");
+    let candidate = debug.join(name);
+    assert!(
+        candidate.exists(),
+        "binary {name} not found at {} (run `cargo build --bins -p berry-runner` first)",
+        candidate.display()
+    );
+    candidate.to_string_lossy().to_string()
+}
+
+fn mock_agent_path() -> String {
+    for key in [
+        "CARGO_BIN_EXE_berry-test-mock-agent",
+        "CARGO_BIN_EXE_berry-test-mock-codex",
+        "CARGO_BIN_EXE_berry-test-mock-pi",
+    ] {
+        let _ = key;
+    }
+    bin_path("mock-agent", "berry-test-mock-agent")
+}
+
+fn mock_codex_path() -> String {
+    bin_path("mock-codex", "berry-test-mock-codex")
+}
+
+fn mock_pi_path() -> String {
+    bin_path("mock-pi", "berry-test-mock-pi")
+}
+
+fn read_jsonl(path: &Path) -> Vec<Value> {
+    let raw = std::fs::read_to_string(path).unwrap_or_default();
+    raw.lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).expect("marker json line"))
+        .collect()
+}
+
+fn write_script(dir: &Path, name: &str, body: &str) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, body).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    path
+}
+
+async fn run_turn(
+    runner: &TurnRunner,
+    turn_id: &str,
+    prompt: &str,
+    cwd: Option<PathBuf>,
+) -> (AdapterOutcome, Vec<BerryEvent>) {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink = events.clone();
+    let outcome = runner
+        .run_prompt(
+            turn_id.to_string(),
+            prompt.to_string(),
+            cwd,
+            CancellationToken::new(),
+            move |ev| sink.lock().unwrap().push(ev),
+        )
+        .await;
+    let events = events.lock().unwrap().clone();
+    (outcome, events)
+}
+
+fn event_types(events: &[BerryEvent]) -> Vec<&'static str> {
+    events.iter().map(|e| e.payload.type_name()).collect()
+}
+
+// ---------------------------------------------------------------------------
+// ACP: session/new -> session id persisted -> session/load on next turn
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn acp_persists_native_session_id_and_resumes_with_session_load() {
+    let dir = temp_dir("acp-load");
+    let store = Arc::new(StateStore::open(dir.join("state")));
+    let marker = dir.join("rpc.jsonl");
+    let spec = format!(
+        "acp:{} --load-session --rpc-marker {}",
+        mock_agent_path(),
+        marker.display()
+    );
+
+    // Turn 1: fresh session/new returns mock-session-1 and it is persisted
+    // plus stamped on events.
+    let adapter = berry_runner::adapters_from_spec_with_permissions(
+        &spec,
+        berry_runner::PermissionMode::Defer,
+    )
+    .unwrap();
+    let runner = TurnRunner::new("sess-acp", Arc::from(adapter)).with_state(store.clone());
+    let (outcome, events) = run_turn(&runner, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    let types = event_types(&events);
+    assert!(types.contains(&"turn.started"));
+    assert!(types.contains(&"turn.ended"));
+    let saved = store.load("sess-acp").expect("state persisted");
+    assert_eq!(saved.native_session_id.as_deref(), Some("mock-session-1"));
+    assert_eq!(saved.agent.as_deref(), Some("acp"));
+    assert!(saved.last_source_seq > 0);
+    // Adapter events produced after session resolution carry nativeSessionId.
+    let end = events.last().unwrap();
+    assert_eq!(
+        end.source.native_session_id.as_deref(),
+        Some("mock-session-1"),
+        "turn.ended carries nativeSessionId: {:?}",
+        end.source
+    );
+    let calls = read_jsonl(&marker);
+    let method_count = |m: &str| calls.iter().filter(|c| c["method"] == m).count();
+    assert_eq!(method_count("session/new"), 1);
+    assert_eq!(method_count("session/load"), 0);
+
+    // Turn 2 (fresh runner instance, same state dir): resumes via session/load
+    // and does not call session/new again.
+    let adapter = berry_runner::adapters_from_spec_with_permissions(
+        &spec,
+        berry_runner::PermissionMode::Defer,
+    )
+    .unwrap();
+    let runner = TurnRunner::new("sess-acp", Arc::from(adapter)).with_state(store.clone());
+    let (outcome, events) = run_turn(&runner, "turn_2", "again", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    assert_eq!(
+        runner.native_session_id().as_deref(),
+        Some("mock-session-1")
+    );
+    assert_eq!(
+        events.last().unwrap().source.native_session_id.as_deref(),
+        Some("mock-session-1")
+    );
+    let calls = read_jsonl(&marker);
+    let method_count = |m: &str| calls.iter().filter(|c| c["method"] == m).count();
+    assert_eq!(method_count("session/new"), 1, "no new session on resume");
+    assert_eq!(method_count("session/load"), 1);
+    let load = calls
+        .iter()
+        .find(|c| c["method"] == "session/load")
+        .unwrap();
+    assert_eq!(load["params"]["sessionId"], "mock-session-1");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn acp_session_load_failure_falls_back_to_session_new() {
+    let dir = temp_dir("acp-load-fail");
+    let store = Arc::new(StateStore::open(dir.join("state")));
+    // Persist a native id that the agent will reject.
+    store
+        .save(&SessionState {
+            native_session_id: Some("gone-session".into()),
+            agent: Some("acp".into()),
+            ..SessionState::new("sess-acp")
+        })
+        .unwrap();
+    let marker = dir.join("rpc.jsonl");
+    let spec = format!(
+        "acp:{} --load-session --fail-load --rpc-marker {}",
+        mock_agent_path(),
+        marker.display()
+    );
+    let adapter = berry_runner::adapters_from_spec_with_permissions(
+        &spec,
+        berry_runner::PermissionMode::Defer,
+    )
+    .unwrap();
+    let runner = TurnRunner::new("sess-acp", Arc::from(adapter)).with_state(store.clone());
+    let (outcome, _events) = run_turn(&runner, "turn_1", "hi", None).await;
+    assert_eq!(
+        outcome.outcome, "completed",
+        "fallback keeps the turn alive"
+    );
+    let calls = read_jsonl(&marker);
+    let methods: Vec<&str> = calls.iter().filter_map(|c| c["method"].as_str()).collect();
+    assert!(methods.contains(&"session/load"), "{methods:?}");
+    assert!(methods.contains(&"session/new"), "{methods:?}");
+    assert!(
+        methods.iter().position(|m| *m == "session/load")
+            < methods.iter().position(|m| *m == "session/new"),
+        "load attempted before fallback: {methods:?}"
+    );
+    let saved = store.load("sess-acp").unwrap();
+    assert_eq!(saved.native_session_id.as_deref(), Some("mock-session-1"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn acp_without_load_session_capability_starts_fresh_session() {
+    let dir = temp_dir("acp-noload");
+    let store = Arc::new(StateStore::open(dir.join("state")));
+    store
+        .save(&SessionState {
+            native_session_id: Some("old-session".into()),
+            ..SessionState::new("sess-acp")
+        })
+        .unwrap();
+    let marker = dir.join("rpc.jsonl");
+    let spec = format!(
+        "acp:{} --rpc-marker {}",
+        mock_agent_path(),
+        marker.display()
+    );
+    let adapter = berry_runner::adapters_from_spec_with_permissions(
+        &spec,
+        berry_runner::PermissionMode::Defer,
+    )
+    .unwrap();
+    let runner = TurnRunner::new("sess-acp", Arc::from(adapter)).with_state(store.clone());
+    let (outcome, _) = run_turn(&runner, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    let calls = read_jsonl(&marker);
+    let methods: Vec<&str> = calls.iter().filter_map(|c| c["method"].as_str()).collect();
+    assert!(!methods.contains(&"session/load"), "{methods:?}");
+    assert!(methods.contains(&"session/new"));
+    assert_eq!(
+        store.load("sess-acp").unwrap().native_session_id.as_deref(),
+        Some("mock-session-1")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---------------------------------------------------------------------------
+// Claude: --resume <native id>, fresh fallback when resume fails
+// ---------------------------------------------------------------------------
+
+const FAKE_CLAUDE: &str = r#"#!/bin/sh
+marker=""
+prev=""
+resume=""
+fail_resume=""
+for a in "$@"; do
+  if [ "$prev" = "--marker" ]; then marker="$a"; fi
+  if [ "$a" = "--resume" ]; then resume="1"; fi
+  if [ "$a" = "--fail-resume" ]; then fail_resume="1"; fi
+  prev="$a"
+done
+echo "$@" >> "$marker"
+if [ -n "$resume" ] && [ -n "$fail_resume" ]; then
+  exit 1
+fi
+if [ -n "$resume" ]; then
+  echo '{"type":"system","subtype":"init","session_id":"claude-resumed-1"}'
+else
+  echo '{"type":"system","subtype":"init","session_id":"claude-new-1"}'
+fi
+echo '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"duration_ms":5,"usage":{"input_tokens":2,"output_tokens":3}}'
+"#;
+
+#[tokio::test]
+async fn claude_passes_resume_flag_from_persisted_state() {
+    let dir = temp_dir("claude-resume");
+    let store = Arc::new(StateStore::open(dir.join("state")));
+    let script = write_script(&dir, "fake-claude.sh", FAKE_CLAUDE);
+    let marker = dir.join("argv.log");
+    let spec = format!("claude:{} --marker {}", script.display(), marker.display());
+
+    // Turn 1: fresh session, system/init names claude-new-1, persisted.
+    let runner = TurnRunner::new(
+        "sess-claude",
+        Arc::new(ClaudeAdapter::from_spec(&spec)) as Arc<dyn AgentAdapter>,
+    )
+    .with_state(store.clone());
+    let (outcome, events) = run_turn(&runner, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    assert_eq!(
+        store
+            .load("sess-claude")
+            .unwrap()
+            .native_session_id
+            .as_deref(),
+        Some("claude-new-1")
+    );
+    assert_eq!(
+        events.last().unwrap().source.native_session_id.as_deref(),
+        Some("claude-new-1")
+    );
+
+    // Turn 2 (new runner, state restored): --resume claude-new-1 passed.
+    let runner = TurnRunner::new(
+        "sess-claude",
+        Arc::new(ClaudeAdapter::from_spec(&spec)) as Arc<dyn AgentAdapter>,
+    )
+    .with_state(store.clone());
+    let (outcome, events) = run_turn(&runner, "turn_2", "again", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    let log = std::fs::read_to_string(&marker).unwrap();
+    let lines: Vec<&str> = log.lines().collect();
+    assert_eq!(lines.len(), 2, "{log}");
+    assert!(!lines[0].contains("--resume"), "{log}");
+    assert!(lines[1].contains("--resume claude-new-1"), "{log}");
+    assert_eq!(
+        runner.native_session_id().as_deref(),
+        Some("claude-resumed-1")
+    );
+    assert_eq!(
+        events.last().unwrap().source.native_session_id.as_deref(),
+        Some("claude-resumed-1")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn claude_failed_resume_retries_fresh_without_failing_turn() {
+    let dir = temp_dir("claude-resume-fail");
+    let store = Arc::new(StateStore::open(dir.join("state")));
+    store
+        .save(&SessionState {
+            native_session_id: Some("missing-session".into()),
+            agent: Some("claude".into()),
+            ..SessionState::new("sess-claude")
+        })
+        .unwrap();
+    let script = write_script(&dir, "fake-claude.sh", FAKE_CLAUDE);
+    let marker = dir.join("argv.log");
+    let spec = format!(
+        "claude:{} --marker {} --fail-resume",
+        script.display(),
+        marker.display()
+    );
+    let runner = TurnRunner::new(
+        "sess-claude",
+        Arc::new(ClaudeAdapter::from_spec(&spec)) as Arc<dyn AgentAdapter>,
+    )
+    .with_state(store.clone());
+    let (outcome, events) = run_turn(&runner, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "completed", "fallback keeps turn alive");
+    let log = std::fs::read_to_string(&marker).unwrap();
+    let lines: Vec<&str> = log.lines().collect();
+    assert_eq!(lines.len(), 2, "resume attempt then fresh retry: {log}");
+    assert!(lines[0].contains("--resume missing-session"), "{log}");
+    assert!(!lines[1].contains("--resume"), "{log}");
+    // The fresh attempt's native id replaces the stale one.
+    assert_eq!(
+        store
+            .load("sess-claude")
+            .unwrap()
+            .native_session_id
+            .as_deref(),
+        Some("claude-new-1")
+    );
+    assert!(
+        event_types(&events).contains(&"turn.ended"),
+        "turn must settle"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---------------------------------------------------------------------------
+// Codex: thread/resume with persisted thread id + thread/start fallback
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn codex_resumes_thread_and_falls_back_when_resume_fails() {
+    let dir = temp_dir("codex-resume");
+    let store = Arc::new(StateStore::open(dir.join("state")));
+    let marker = dir.join("rpc.jsonl");
+    let spec = format!(
+        "codex:{} --rpc-marker {}",
+        mock_codex_path(),
+        marker.display()
+    );
+
+    // Turn 1: thread/start -> mock-thread-1 persisted.
+    let runner = TurnRunner::new(
+        "sess-codex",
+        Arc::new(CodexAdapter::from_spec(&spec).unwrap()) as Arc<dyn AgentAdapter>,
+    )
+    .with_state(store.clone());
+    let (outcome, events) = run_turn(&runner, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    assert_eq!(
+        store
+            .load("sess-codex")
+            .unwrap()
+            .native_session_id
+            .as_deref(),
+        Some("mock-thread-1")
+    );
+    assert_eq!(
+        events.last().unwrap().source.native_session_id.as_deref(),
+        Some("mock-thread-1")
+    );
+
+    // Turn 2 (new runner, state restored): thread/resume with threadId.
+    let runner = TurnRunner::new(
+        "sess-codex",
+        Arc::new(CodexAdapter::from_spec(&spec).unwrap()) as Arc<dyn AgentAdapter>,
+    )
+    .with_state(store.clone());
+    let (outcome, _) = run_turn(&runner, "turn_2", "again", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    let calls = read_jsonl(&marker);
+    let starts = calls
+        .iter()
+        .filter(|c| c["method"] == "thread/start")
+        .count();
+    let resumes: Vec<&Value> = calls
+        .iter()
+        .filter(|c| c["method"] == "thread/resume")
+        .collect();
+    assert_eq!(starts, 1, "second turn must not start a new thread");
+    assert_eq!(resumes.len(), 1);
+    assert_eq!(resumes[0]["params"]["threadId"], "mock-thread-1");
+
+    // Turn 3: resume is rejected -> warn + fallback to thread/start.
+    store
+        .save(&SessionState {
+            native_session_id: Some("gone-thread".into()),
+            agent: Some("codex".into()),
+            ..SessionState::new("sess-codex-restart")
+        })
+        .unwrap();
+    let fail_marker = dir.join("rpc-fail.jsonl");
+    let fail_spec = format!(
+        "codex:{} --reject-resume --rpc-marker {}",
+        mock_codex_path(),
+        fail_marker.display()
+    );
+    let runner = TurnRunner::new(
+        "sess-codex-restart",
+        Arc::new(CodexAdapter::from_spec(&fail_spec).unwrap()) as Arc<dyn AgentAdapter>,
+    )
+    .with_state(store.clone());
+    let (outcome, _) = run_turn(&runner, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    let calls = read_jsonl(&fail_marker);
+    let methods: Vec<&str> = calls.iter().filter_map(|c| c["method"].as_str()).collect();
+    let resume_pos = methods.iter().position(|m| *m == "thread/resume");
+    let start_pos = methods.iter().position(|m| *m == "thread/start");
+    assert!(resume_pos.is_some(), "{methods:?}");
+    assert!(start_pos.is_some(), "{methods:?}");
+    assert!(
+        resume_pos < start_pos,
+        "resume attempted first: {methods:?}"
+    );
+    assert_eq!(
+        store
+            .load("sess-codex-restart")
+            .unwrap()
+            .native_session_id
+            .as_deref(),
+        Some("mock-thread-1")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---------------------------------------------------------------------------
+// Pi: --session <id> at spawn + native id from get_state
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn pi_resumes_with_session_flag_and_persists_native_id() {
+    let dir = temp_dir("pi-resume");
+    let store = Arc::new(StateStore::open(dir.join("state")));
+    let argv_marker = dir.join("argv.json");
+    let spec = format!(
+        "pi:{} --argv-marker {}",
+        mock_pi_path(),
+        argv_marker.display()
+    );
+
+    let runner = TurnRunner::new(
+        "sess-pi",
+        Arc::new(PiAdapter::from_spec(&spec).unwrap()) as Arc<dyn AgentAdapter>,
+    )
+    .with_state(store.clone());
+    let (outcome, events) = run_turn(&runner, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    let argv: Vec<String> =
+        serde_json::from_str(&std::fs::read_to_string(&argv_marker).unwrap()).unwrap();
+    assert!(
+        !argv.iter().any(|a| a == "--session"),
+        "fresh turn has no --session: {argv:?}"
+    );
+    assert_eq!(
+        store.load("sess-pi").unwrap().native_session_id.as_deref(),
+        Some("mock-pi-session-1")
+    );
+    assert_eq!(
+        events.last().unwrap().source.native_session_id.as_deref(),
+        Some("mock-pi-session-1")
+    );
+
+    // Turn 2 from a fresh runner: --session mock-pi-session-1 passed.
+    let runner = TurnRunner::new(
+        "sess-pi",
+        Arc::new(PiAdapter::from_spec(&spec).unwrap()) as Arc<dyn AgentAdapter>,
+    )
+    .with_state(store.clone());
+    let (outcome, events) = run_turn(&runner, "turn_2", "again", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    let argv: Vec<String> =
+        serde_json::from_str(&std::fs::read_to_string(&argv_marker).unwrap()).unwrap();
+    let pos = argv.iter().position(|a| a == "--session");
+    assert!(pos.is_some(), "resume passes --session: {argv:?}");
+    assert_eq!(argv[pos.unwrap() + 1], "mock-pi-session-1");
+    assert_eq!(
+        events.last().unwrap().source.native_session_id.as_deref(),
+        Some("mock-pi-session-1")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---------------------------------------------------------------------------
+// State restore: cwd / goal / modes / sourceSeq monotonic; corruption tolerant
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn state_restores_cwd_goal_modes_and_source_seq() {
+    let dir = temp_dir("restore");
+    let state_dir = dir.join("state");
+    let store = Arc::new(StateStore::open(&state_dir));
+    let cwd = dir.join("work");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let marker = dir.join("rpc.jsonl");
+    let spec = format!(
+        "acp:{} --load-session --rpc-marker {}",
+        mock_agent_path(),
+        marker.display()
+    );
+    let runner = TurnRunner::new(
+        "sess-state",
+        Arc::from(
+            berry_runner::adapters_from_spec_with_permissions(
+                &spec,
+                berry_runner::PermissionMode::Defer,
+            )
+            .unwrap(),
+        ),
+    )
+    .with_state(store.clone());
+    runner.apply_session_config(berry_runner::commands::SessionConfigState {
+        permission_mode: Some("plan".into()),
+        interaction_mode: None,
+    });
+    runner.apply_model_config(Some("sess-model".into()), Some("high".into()));
+    runner
+        .apply_goal_command(
+            &validate_goal_command(&GoalCommandParams {
+                command_id: "cmd-goal".into(),
+                session_id: "sess-state".into(),
+                command: "set".into(),
+                objective: Some("ship it".into()),
+                token_budget: Some(42),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+    let (outcome, events) = run_turn(&runner, "turn_1", "hi", Some(cwd.clone())).await;
+    assert_eq!(outcome.outcome, "completed");
+    let last_seq = events.last().unwrap().source_seq.unwrap();
+
+    let saved = store.load("sess-state").expect("persisted");
+    assert_eq!(saved.cwd.as_deref(), Some(cwd.to_string_lossy().as_ref()));
+    assert_eq!(saved.model.as_deref(), Some("sess-model"));
+    assert_eq!(saved.reasoning_effort.as_deref(), Some("high"));
+    assert_eq!(saved.permission_mode.as_deref(), Some("plan"));
+    assert_eq!(saved.goal.as_ref().unwrap().objective, "ship it");
+    assert_eq!(saved.goal.as_ref().unwrap().token_budget, Some(42));
+    assert_eq!(
+        saved.goal.as_ref().unwrap().status.as_deref(),
+        Some("active")
+    );
+    assert_eq!(saved.last_source_seq, last_seq);
+
+    // Fresh runner restores everything from disk.
+    let runner2 = TurnRunner::new(
+        "sess-state",
+        Arc::from(
+            berry_runner::adapters_from_spec_with_permissions(
+                &spec,
+                berry_runner::PermissionMode::Defer,
+            )
+            .unwrap(),
+        ),
+    )
+    .with_state(store.clone());
+    assert_eq!(
+        runner2.native_session_id().as_deref(),
+        Some("mock-session-1")
+    );
+    assert_eq!(
+        runner2.session_config().permission_mode.as_deref(),
+        Some("plan")
+    );
+    assert_eq!(runner2.effective_model().as_deref(), Some("sess-model"));
+    assert_eq!(
+        runner2.effective_reasoning_effort().as_deref(),
+        Some("high")
+    );
+    assert_eq!(runner2.tracked_goal().unwrap().objective, "ship it");
+    let (outcome, events) = run_turn(&runner2, "turn_2", "continue", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    assert!(
+        events[0].source_seq.unwrap() > last_seq,
+        "sourceSeq continues monotonically across restarts: {:?} vs {last_seq}",
+        events[0].source_seq
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn corrupt_state_file_is_ignored_and_turn_runs_fresh() {
+    let dir = temp_dir("corrupt");
+    let store = Arc::new(StateStore::open(dir.join("state")));
+    let file = store.session_file("sess-bad");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "{ this is not json").unwrap();
+    let marker = dir.join("rpc.jsonl");
+    let spec = format!(
+        "acp:{} --rpc-marker {}",
+        mock_agent_path(),
+        marker.display()
+    );
+    let runner = TurnRunner::new(
+        "sess-bad",
+        Arc::from(
+            berry_runner::adapters_from_spec_with_permissions(
+                &spec,
+                berry_runner::PermissionMode::Defer,
+            )
+            .unwrap(),
+        ),
+    )
+    .with_state(store.clone());
+    assert_eq!(runner.native_session_id(), None);
+    let (outcome, _) = run_turn(&runner, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    assert_eq!(
+        store.load("sess-bad").unwrap().native_session_id.as_deref(),
+        Some("mock-session-1")
+    );
+    // cleanup removes the corrupt leftover / expired files only; the freshly
+    // saved state survives.
+    let report = store.cleanup();
+    assert_eq!(report.kept, 1, "{report:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn runner_config_resolves_state_and_spool_env_defaults() {
+    // Pure resolution helpers: no env mutation.
+    assert_eq!(
+        berry_runner::state::resolve_state_dir(None),
+        None,
+        "state persistence is disabled unless configured"
+    );
+    assert_eq!(berry_runner::spool::resolve_spool_dir(None, None), None);
+    assert_eq!(berry_runner::state::resolve_state_ttl_ms(Some("0")), 0);
+    assert_eq!(
+        berry_runner::state::resolve_state_ttl_ms(Some("1234")),
+        1234
+    );
+    assert_eq!(
+        berry_runner::state::resolve_state_ttl_ms(Some("bogus")),
+        berry_runner::state::DEFAULT_STATE_TTL_MS
+    );
+    let _ = SessionRuntimeState::default();
+}
+
+// ---------------------------------------------------------------------------
+// H-12 model configuration
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn model_override_reaches_all_four_adapters() {
+    let dir = temp_dir("models");
+    let store = Arc::new(StateStore::open(dir.join("state")));
+
+    // Claude: --model argv + turn.started.model.
+    let script = write_script(&dir, "fake-claude.sh", FAKE_CLAUDE);
+    let claude_marker = dir.join("claude-argv.log");
+    let claude_spec = format!(
+        "claude:{} --marker {}",
+        script.display(),
+        claude_marker.display()
+    );
+    let runner = TurnRunner::new(
+        "sess-claude",
+        Arc::new(ClaudeAdapter::from_spec(&claude_spec)) as Arc<dyn AgentAdapter>,
+    )
+    .with_state(store.clone())
+    .with_default_model(Some("glm-5.4".into()));
+    let (outcome, events) = run_turn(&runner, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    let log = std::fs::read_to_string(&claude_marker).unwrap();
+    assert!(log.contains("--model glm-5.4"), "{log}");
+    match &events[0].payload {
+        BerryEventPayload::TurnStarted { model, .. } => {
+            assert_eq!(model.as_deref(), Some("glm-5.4"))
+        }
+        other => panic!("expected turn.started, got {other:?}"),
+    }
+
+    // Codex: thread/start model + turn/start model & effort.
+    let codex_marker = dir.join("codex-rpc.jsonl");
+    let codex_spec = format!(
+        "codex:{} --rpc-marker {}",
+        mock_codex_path(),
+        codex_marker.display()
+    );
+    let runner = TurnRunner::new(
+        "sess-codex",
+        Arc::new(CodexAdapter::from_spec(&codex_spec).unwrap()) as Arc<dyn AgentAdapter>,
+    )
+    .with_state(store.clone())
+    .with_default_model(Some("glm-5.4".into()));
+    runner.apply_model_config(None, Some("high".into()));
+    let (outcome, _) = run_turn(&runner, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    let calls = read_jsonl(&codex_marker);
+    let thread_start = calls
+        .iter()
+        .find(|c| c["method"] == "thread/start")
+        .unwrap();
+    assert_eq!(thread_start["params"]["model"], "glm-5.4");
+    let turn_start = calls.iter().find(|c| c["method"] == "turn/start").unwrap();
+    assert_eq!(turn_start["params"]["model"], "glm-5.4");
+    assert_eq!(turn_start["params"]["effort"], "high");
+
+    // Pi: --model argv.
+    let pi_marker = dir.join("pi-argv.json");
+    let pi_spec = format!(
+        "pi:{} --argv-marker {}",
+        mock_pi_path(),
+        pi_marker.display()
+    );
+    let runner = TurnRunner::new(
+        "sess-pi",
+        Arc::new(PiAdapter::from_spec(&pi_spec).unwrap()) as Arc<dyn AgentAdapter>,
+    )
+    .with_state(store.clone())
+    .with_default_model(Some("glm-5.4".into()));
+    let (outcome, events) = run_turn(&runner, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    let argv: Vec<String> =
+        serde_json::from_str(&std::fs::read_to_string(&pi_marker).unwrap()).unwrap();
+    let pos = argv
+        .iter()
+        .position(|a| a == "--model")
+        .expect("--model argv");
+    assert_eq!(argv[pos + 1], "glm-5.4");
+    match &events[0].payload {
+        BerryEventPayload::TurnStarted { model, .. } => {
+            assert_eq!(model.as_deref(), Some("glm-5.4"))
+        }
+        other => panic!("expected turn.started, got {other:?}"),
+    }
+
+    // ACP: best-effort session/set_model request.
+    let acp_marker = dir.join("acp-rpc.jsonl");
+    let acp_spec = format!(
+        "acp:{} --rpc-marker {}",
+        mock_agent_path(),
+        acp_marker.display()
+    );
+    let runner = TurnRunner::new(
+        "sess-acp",
+        Arc::from(
+            berry_runner::adapters_from_spec_with_permissions(
+                &acp_spec,
+                berry_runner::PermissionMode::Defer,
+            )
+            .unwrap(),
+        ),
+    )
+    .with_state(store.clone())
+    .with_default_model(Some("glm-5.4".into()));
+    let (outcome, _) = run_turn(&runner, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    let calls = read_jsonl(&acp_marker);
+    let set_model = calls
+        .iter()
+        .find(|c| c["method"] == "session/set_model")
+        .expect("session/set_model sent");
+    assert_eq!(set_model["params"]["modelId"], "glm-5.4");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn per_session_model_override_wins_over_runner_default_and_persists() {
+    let dir = temp_dir("model-override");
+    let store = Arc::new(StateStore::open(dir.join("state")));
+    let script = write_script(&dir, "fake-claude.sh", FAKE_CLAUDE);
+    let marker = dir.join("argv.log");
+    let spec = format!("claude:{} --marker {}", script.display(), marker.display());
+    let runner = TurnRunner::new(
+        "sess-model",
+        Arc::new(ClaudeAdapter::from_spec(&spec)) as Arc<dyn AgentAdapter>,
+    )
+    .with_state(store.clone())
+    .with_default_model(Some("runner-default".into()));
+    assert_eq!(runner.effective_model().as_deref(), Some("runner-default"));
+    runner.apply_model_config(Some("session-model".into()), None);
+    assert_eq!(runner.effective_model().as_deref(), Some("session-model"));
+    let saved = store.load("sess-model").unwrap();
+    assert_eq!(saved.model.as_deref(), Some("session-model"));
+
+    // Restored runner: session model beats the runner default.
+    let runner2 = TurnRunner::new(
+        "sess-model",
+        Arc::new(ClaudeAdapter::from_spec(&spec)) as Arc<dyn AgentAdapter>,
+    )
+    .with_state(store.clone())
+    .with_default_model(Some("runner-default".into()));
+    assert_eq!(runner2.effective_model().as_deref(), Some("session-model"));
+    let (outcome, _) = run_turn(&runner2, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    let log = std::fs::read_to_string(&marker).unwrap();
+    assert!(log.contains("--model session-model"), "{log}");
+
+    // Operator extra args carrying --model win over the runner override.
+    let marker2 = dir.join("argv2.log");
+    let spec2 = format!(
+        "claude:{} --marker {} --model operator-model",
+        script.display(),
+        marker2.display()
+    );
+    let runner3 = TurnRunner::new(
+        "sess-operator",
+        Arc::new(ClaudeAdapter::from_spec(&spec2)) as Arc<dyn AgentAdapter>,
+    )
+    .with_default_model(Some("runner-default".into()));
+    let (outcome, _) = run_turn(&runner3, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    let log = std::fs::read_to_string(&marker2).unwrap();
+    assert!(log.contains("--model operator-model"), "{log}");
+    assert_eq!(
+        log.matches("--model").count(),
+        1,
+        "no duplicate --model: {log}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

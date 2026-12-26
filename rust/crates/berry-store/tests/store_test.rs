@@ -1,0 +1,523 @@
+//! berry-store integration tests (MySQL). Skipped when BERRY_TEST_MYSQL_URL is unset.
+
+mod common;
+
+use berry_protocol::{
+    BerryEvent, BerryEventPayload, Channel, EventBatchKind, EventCursor, EventSource, SourceKind,
+    StreamRef,
+};
+use berry_store::{NewMachine, NewMessage, NewSession, StoreError};
+use common::TempDb;
+use serde_json::json;
+
+const SKIP: &str = "skip: BERRY_TEST_MYSQL_URL not set";
+
+fn delta_event(event_id: &str, delta: &str) -> BerryEvent {
+    let mut ev = BerryEvent::new(
+        event_id,
+        "ignored-by-store",
+        Channel::Transcript,
+        BerryEventPayload::MessageDelta {
+            stream: StreamRef::text("s1"),
+            offset: 0,
+            delta: delta.to_string(),
+            revision: None,
+        },
+    );
+    ev.timestamp = 1_700_000_000_000;
+    ev.turn_id = Some("turn-1".into());
+    ev.source_seq = Some(1);
+    ev.source = EventSource {
+        kind: SourceKind::Agent,
+        agent: Some("mock".into()),
+        ..Default::default()
+    };
+    ev
+}
+
+async fn make_session(store: &berry_store::Store, name: &str) -> String {
+    let row = store
+        .create_session(NewSession {
+            tag: Some(name.to_string()),
+            agent: Some("claude".into()),
+            ..Default::default()
+        })
+        .await
+        .expect("create session");
+    row.id
+}
+
+#[tokio::test]
+async fn creates_session_and_appends_events() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let store = &db.store;
+    let sid = make_session(store, "append").await;
+
+    let sess = store.get_session(&sid).await.unwrap().unwrap();
+    assert_eq!(sess.epoch, 0);
+    assert_eq!(sess.last_seq, 0);
+
+    for i in 1..=3 {
+        let out = store
+            .append_event(&sid, delta_event(&format!("e{i}"), &format!("d{i}")))
+            .await
+            .unwrap();
+        assert!(!out.deduplicated);
+        assert_eq!(out.event.seq, Some(i));
+        assert_eq!(out.event.epoch, Some(0));
+        assert_eq!(out.event.session_id, sid);
+        assert!(out.event.ingested_at.is_some());
+    }
+    assert_eq!(store.count_events(&sid).await.unwrap(), 3);
+
+    let sess = store.get_session(&sid).await.unwrap().unwrap();
+    assert_eq!(sess.last_seq, 3);
+    assert!(sess.last_event_at.is_some());
+
+    let page = store.list_events(&sid, None, 10).await.unwrap();
+    assert_eq!(page.kind, EventBatchKind::Events);
+    assert_eq!(page.events.len(), 3);
+    assert_eq!(page.events[0].event_type(), "message.delta");
+    assert_eq!(page.events[2].seq, Some(3));
+    assert_eq!(page.next_cursor, Some(EventCursor::new(0, 3)));
+    assert!(!page.has_more);
+
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn append_is_idempotent_on_event_id() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let store = &db.store;
+    let sid = make_session(store, "idem").await;
+
+    let first = store
+        .append_event(&sid, delta_event("dup-1", "a"))
+        .await
+        .unwrap();
+    assert!(!first.deduplicated);
+    assert_eq!(first.event.seq, Some(1));
+
+    let second = store
+        .append_event(&sid, delta_event("dup-1", "a"))
+        .await
+        .unwrap();
+    assert!(second.deduplicated);
+    assert_eq!(second.event.seq, Some(1));
+    assert_eq!(store.count_events(&sid).await.unwrap(), 1);
+
+    let third = store
+        .append_event(&sid, delta_event("dup-2", "b"))
+        .await
+        .unwrap();
+    assert_eq!(third.event.seq, Some(2));
+
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn list_events_reports_snapshot_required_for_stale_cursors() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let store = &db.store;
+    let sid = make_session(store, "cursor").await;
+    store
+        .append_event(&sid, delta_event("e1", "a"))
+        .await
+        .unwrap();
+    store
+        .append_event(&sid, delta_event("e2", "b"))
+        .await
+        .unwrap();
+
+    // Wrong epoch.
+    let stale_epoch = store
+        .list_events(&sid, Some(EventCursor::new(7, 0)), 10)
+        .await
+        .unwrap();
+    assert_eq!(stale_epoch.kind, EventBatchKind::SnapshotRequired);
+    assert_eq!(stale_epoch.reason.as_deref(), Some("epoch_changed"));
+    assert!(stale_epoch.events.is_empty());
+
+    // seq past max.
+    let past_end = store
+        .list_events(&sid, Some(EventCursor::new(0, 99)), 10)
+        .await
+        .unwrap();
+    assert_eq!(past_end.kind, EventBatchKind::SnapshotRequired);
+    assert_eq!(past_end.reason.as_deref(), Some("cursor_out_of_range"));
+
+    // Valid cursor at head: empty page, cursor preserved.
+    let at_head = store
+        .list_events(&sid, Some(EventCursor::new(0, 2)), 10)
+        .await
+        .unwrap();
+    assert_eq!(at_head.kind, EventBatchKind::Events);
+    assert!(at_head.events.is_empty());
+    assert!(!at_head.has_more);
+    assert_eq!(at_head.next_cursor, Some(EventCursor::new(0, 2)));
+
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn pagination_returns_has_more_and_cursor() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let store = &db.store;
+    let sid = make_session(store, "pages").await;
+    for i in 1..=5 {
+        store
+            .append_event(&sid, delta_event(&format!("e{i}"), "x"))
+            .await
+            .unwrap();
+    }
+
+    let page1 = store.list_events(&sid, None, 2).await.unwrap();
+    assert_eq!(
+        page1
+            .events
+            .iter()
+            .map(|e| e.seq.unwrap())
+            .collect::<Vec<_>>(),
+        vec![1, 2]
+    );
+    assert!(page1.has_more);
+    assert_eq!(page1.next_cursor, Some(EventCursor::new(0, 2)));
+
+    let page2 = store.list_events(&sid, page1.next_cursor, 2).await.unwrap();
+    assert_eq!(
+        page2
+            .events
+            .iter()
+            .map(|e| e.seq.unwrap())
+            .collect::<Vec<_>>(),
+        vec![3, 4]
+    );
+    assert!(page2.has_more);
+
+    let page3 = store.list_events(&sid, page2.next_cursor, 2).await.unwrap();
+    assert_eq!(
+        page3
+            .events
+            .iter()
+            .map(|e| e.seq.unwrap())
+            .collect::<Vec<_>>(),
+        vec![5]
+    );
+    assert!(!page3.has_more);
+    assert_eq!(page3.next_cursor, Some(EventCursor::new(0, 5)));
+    assert_eq!(page3.to_batch_response().events.len(), 1);
+
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn concurrent_appends_allocate_unique_sequences() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let store = db.store.clone();
+    let sid = make_session(&store, "concurrent").await;
+
+    let mut handles = Vec::new();
+    for worker in 0..8 {
+        let store = store.clone();
+        let sid = sid.clone();
+        handles.push(tokio::spawn(async move {
+            for n in 0..5 {
+                store
+                    .append_event(&sid, delta_event(&format!("w{worker}-{n}"), "x"))
+                    .await
+                    .expect("concurrent append");
+            }
+        }));
+    }
+    for h in handles {
+        h.await.unwrap();
+    }
+
+    assert_eq!(store.count_events(&sid).await.unwrap(), 40);
+    let page = store.list_events(&sid, None, 100).await.unwrap();
+    let seqs: Vec<i64> = page.events.iter().map(|e| e.seq.unwrap()).collect();
+    assert_eq!(seqs, (1..=40).collect::<Vec<_>>());
+
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn batch_append_is_atomic_and_dedupes() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let store = &db.store;
+    let sid = make_session(store, "batch").await;
+
+    let outcomes = store
+        .append_events(
+            &sid,
+            vec![
+                delta_event("b1", "1"),
+                delta_event("b2", "2"),
+                delta_event("b1", "1"),
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcomes.len(), 3);
+    assert_eq!(outcomes[0].event.seq, Some(1));
+    assert_eq!(outcomes[1].event.seq, Some(2));
+    assert!(outcomes[2].deduplicated);
+    assert_eq!(outcomes[2].event.seq, Some(1));
+    assert_eq!(store.count_events(&sid).await.unwrap(), 2);
+
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn missing_session_is_an_error() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let err = db
+        .store
+        .append_event("nope", delta_event("e", "x"))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, StoreError::SessionNotFound(id) if id == "nope"));
+    let err = db.store.list_events("nope", None, 10).await.unwrap_err();
+    assert!(matches!(err, StoreError::SessionNotFound(_)));
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn machines_upsert_and_offline() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let store = &db.store;
+    let m = store
+        .upsert_machine(NewMachine {
+            id: "machine-1".into(),
+            name: Some("mac-mini".into()),
+            runner_version: Some("0.1.0".into()),
+            capabilities: Some(json!({"agents": ["claude", "acp"]})),
+            online: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(m.online_state, "online");
+    assert!(m.last_seen_at.is_some());
+    assert_eq!(m.capabilities.as_ref().unwrap()["agents"][0], "claude");
+
+    store.mark_machine_offline("machine-1").await.unwrap();
+    let m2 = store.get_machine("machine-1").await.unwrap().unwrap();
+    assert_eq!(m2.online_state, "offline");
+    assert_eq!(store.list_machines(None).await.unwrap().len(), 1);
+
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn messages_upsert_and_list_window() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let store = &db.store;
+    let sid = make_session(store, "messages").await;
+    for i in 1..=3 {
+        store
+            .insert_message(NewMessage {
+                id: format!("m{i}"),
+                session_id: sid.clone(),
+                seq: i,
+                local_id: Some(format!("local-{i}")),
+                role: Some("user".into()),
+                content: json!({"type": "text", "text": format!("msg {i}")}),
+                created_at: 1_700_000_000_000 + i,
+            })
+            .await
+            .unwrap();
+    }
+    // Upsert same id with new content.
+    store
+        .insert_message(NewMessage {
+            id: "m3".into(),
+            session_id: sid.clone(),
+            seq: 3,
+            local_id: Some("local-3".into()),
+            role: Some("user".into()),
+            content: json!({"type": "text", "text": "msg 3 edited"}),
+            created_at: 1_700_000_000_003,
+        })
+        .await
+        .unwrap();
+
+    let last_two = store.list_messages(&sid, 2, None).await.unwrap();
+    assert_eq!(
+        last_two.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        vec!["m2", "m3"]
+    );
+    assert_eq!(last_two[1].content["text"], "msg 3 edited");
+
+    let before3 = store.list_messages(&sid, 10, Some(3)).await.unwrap();
+    assert_eq!(
+        before3.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        vec!["m1", "m2"]
+    );
+
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn message_delivery_state_helpers() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let store = &db.store;
+    let sid = make_session(store, "delivery").await;
+    store
+        .insert_message(NewMessage {
+            id: "msg-1".into(),
+            session_id: sid.clone(),
+            seq: 1,
+            local_id: Some("msg-1".into()),
+            role: Some("user".into()),
+            content: json!({"type": "text", "text": "queued prompt"}),
+            created_at: 1_700_000_000_001,
+        })
+        .await
+        .unwrap();
+
+    // Fresh rows default to `queued`.
+    let row = store.get_message(&sid, "msg-1").await.unwrap().unwrap();
+    assert_eq!(row.id, "msg-1");
+    assert_eq!(row.session_id, sid);
+    assert_eq!(row.delivery_state, "queued");
+    assert!(row.invoked_at.is_none());
+    assert!(store.get_message(&sid, "missing").await.unwrap().is_none());
+    assert!(
+        store
+            .get_message("other-session", "msg-1")
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    // Transitions report whether a row was hit.
+    assert!(
+        store
+            .set_message_delivery_state(&sid, "msg-1", "dispatched")
+            .await
+            .unwrap()
+    );
+    assert!(
+        !store
+            .set_message_delivery_state(&sid, "missing", "dispatched")
+            .await
+            .unwrap()
+    );
+    assert!(
+        !store
+            .set_message_delivery_state("other-session", "msg-1", "dispatched")
+            .await
+            .unwrap()
+    );
+    let row = store.get_message(&sid, "msg-1").await.unwrap().unwrap();
+    assert_eq!(row.delivery_state, "dispatched");
+
+    // Upserting content again keeps the delivery state intact.
+    store
+        .insert_message(NewMessage {
+            id: "msg-1".into(),
+            session_id: sid.clone(),
+            seq: 1,
+            local_id: Some("msg-1".into()),
+            role: Some("user".into()),
+            content: json!({"type": "text", "text": "queued prompt edited"}),
+            created_at: 1_700_000_000_002,
+        })
+        .await
+        .unwrap();
+    let row = store.get_message(&sid, "msg-1").await.unwrap().unwrap();
+    assert_eq!(row.delivery_state, "dispatched");
+    assert_eq!(row.content["text"], "queued prompt edited");
+
+    db.cleanup().await;
+}
+
+/// Regression (W1.5 real-browser smoke): runner stream ids like `msg-turn_1`
+/// repeat across sessions, so the `messages` primary key must be scoped by
+/// session. Inserting the same message id in two sessions must keep both rows
+/// independent, while upserting within one session still updates in place.
+#[tokio::test]
+async fn messages_same_id_are_scoped_per_session() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let store = &db.store;
+    let sid_a = make_session(store, "msg-pk-a").await;
+    let sid_b = make_session(store, "msg-pk-b").await;
+
+    for (sid, text) in [(&sid_a, "alpha"), (&sid_b, "beta")] {
+        store
+            .insert_message(NewMessage {
+                id: "msg-turn_1".into(),
+                session_id: sid.clone(),
+                seq: 1,
+                local_id: None,
+                role: Some("assistant".into()),
+                content: json!({ "text": text }),
+                created_at: 100,
+            })
+            .await
+            .expect("insert msg-turn_1");
+    }
+
+    let a = store.list_messages(&sid_a, 10, None).await.unwrap();
+    let b = store.list_messages(&sid_b, 10, None).await.unwrap();
+    assert_eq!(a.len(), 1, "session A must keep its own row: {a:?}");
+    assert_eq!(b.len(), 1, "session B must keep its own row: {b:?}");
+    assert_eq!(a[0].content["text"], "alpha");
+    assert_eq!(b[0].content["text"], "beta");
+
+    // Same session + id still upserts (delivery updates / re-projections).
+    store
+        .insert_message(NewMessage {
+            id: "msg-turn_1".into(),
+            session_id: sid_b.clone(),
+            seq: 1,
+            local_id: None,
+            role: Some("assistant".into()),
+            content: json!({ "text": "beta-v2" }),
+            created_at: 101,
+        })
+        .await
+        .unwrap();
+    let b2 = store.list_messages(&sid_b, 10, None).await.unwrap();
+    assert_eq!(b2.len(), 1);
+    assert_eq!(b2[0].content["text"], "beta-v2");
+    let a2 = store.list_messages(&sid_a, 10, None).await.unwrap();
+    assert_eq!(
+        a2[0].content["text"], "alpha",
+        "A must be untouched by B upsert"
+    );
+}

@@ -1,0 +1,44 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+sha2 = "0.10"
+hex = "0.4"
+tokio = { version = "1", features = ["full"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "mysql", "migrate", "macros", "json"] }
+axum = { version = "0.8", features = ["ws"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+futures-util = "0.3"
+clap = { version = "4", features = ["derive"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tower = { version = "0.5", features = ["util"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "default-tls"] }
+async-trait = "0.1"
+tokio-util = { version = "0.7", features = ["rt"] }
+bytes = "1"
+
+# ---- 磁盘/内存优化（小磁盘环境；见 README「磁盘与编译优化」） ----
+# dev/test 关闭调试信息：依赖图大（sqlx/axum/uniffi/rusqlite…）时 full debug info
+# 会让 target 膨胀到数 GB。需要行号/断点时临时：CARGO_PROFILE_DEV_DEBUG=2 cargo ...
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.test]
+debug = 0
+incremental = false
+
+[profile.release]
+debug = 0
+strip = "debuginfo"

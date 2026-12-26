@@ -1,0 +1,940 @@
+/**
+ * W1.6 tests: legacy data-layer routes added for core mode — feature
+ * degradation, New Session spawn/availability, model discovery, search,
+ * message context, settings/usage, scratchlist/upload and safe empty states.
+ */
+
+import { describe, expect, it } from 'vitest'
+import { createCoreFacade } from './facade'
+import { resolveCoreConfig } from './config'
+import {
+    createFakeCore,
+    createFakeWebSocketFactory,
+    createFetchRecorder,
+    createMemoryStorage,
+    wrapLoadedCore,
+    type FakeHttpHandler,
+    type RecordedRequest
+} from './__fixtures__/test-doubles'
+
+const HUB = 'https://hub.test'
+const NOW = 1_111
+
+interface Harness {
+    facade: ReturnType<typeof createCoreFacade>
+    requests: RecordedRequest[]
+    rawBodies: unknown[]
+    views: Record<string, unknown>
+}
+
+function dtoOf(id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+        id,
+        namespace: 'default',
+        machineId: null,
+        tag: null,
+        agent: 'claude',
+        model: 'sonnet',
+        cwd: '/work',
+        status: 'active',
+        title: `Session ${id}`,
+        titleLocked: false,
+        pinned: false,
+        unreadCount: 0,
+        lastReadSeq: 0,
+        epoch: 7,
+        lastSeq: 50,
+        createdAt: 100,
+        updatedAt: 200,
+        lastEventAt: 200,
+        metadata: {},
+        ...overrides
+    }
+}
+
+function createHarness(handler: FakeHttpHandler, options: { search?: string } = {}): Harness {
+    const storage = createMemoryStorage()
+    const config = resolveCoreConfig({
+        env: {},
+        location: { origin: HUB, protocol: 'https:', search: options.search ?? '?core=rust' },
+        storage,
+        sessionStorage: createMemoryStorage()
+    })
+    const rawBodies: unknown[] = []
+    const recorder = createFetchRecorder(handler)
+    const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+        if (init && typeof init.body !== 'string' && init.body !== undefined && init.body !== null) {
+            rawBodies.push(init.body)
+        }
+        return await recorder.fetchImpl(input, init)
+    }
+    const views: Record<string, unknown> = {}
+    const fakeCore = createFakeCore({ views })
+    const bundle = wrapLoadedCore(fakeCore)
+    const ws = createFakeWebSocketFactory()
+    const facade = createCoreFacade({
+        config,
+        fetchImpl,
+        webSocketFactory: ws.factory,
+        loadCore: async () => bundle.loaded,
+        storage,
+        now: () => NOW
+    })
+    return { facade, requests: recorder.requests, rawBodies, views }
+}
+
+async function call(
+    h: Harness,
+    method: string,
+    path: string,
+    options: { body?: unknown; token?: string | null } = {}
+): Promise<{ status: number; json: Record<string, unknown>; body: string }> {
+    const token = Object.prototype.hasOwnProperty.call(options, 'token') ? options.token : 'tok-test'
+    const res = await h.facade.handleLegacy({
+        method,
+        path,
+        body: options.body === undefined ? null : JSON.stringify(options.body),
+        token: token ?? null,
+        timeoutMs: null
+    })
+    return { status: res.status, body: res.body, json: res.body ? JSON.parse(res.body) as Record<string, unknown> : {} }
+}
+
+function basicHub(overrides: FakeHttpHandler = () => ({ status: 404, body: { error: { code: 'not_found', message: 'no' } } })): FakeHttpHandler {
+    return async (req) => {
+        // Overrides win over the defaults (a handler's own fallback 404 uses
+        // message 'no'; that means "not handled here").
+        const result = await overrides(req)
+        if (!(result && result.status === 404 && typeof result.body === 'object' && result.body !== null
+            && (result.body as { error?: { message?: unknown } }).error?.message === 'no')) {
+            return result
+        }
+        if (req.path === '/health') return { body: { status: 'ok', version: 'v-core-test', protocolVersion: 1, apiVersion: 1 } }
+        if (req.path === '/api/v1/features') {
+            return { body: { features: [{ name: 'files', enabled: true }, { name: 'voice', enabled: false }, { name: 'githubProxy', enabled: false }, { name: 'telemetry', enabled: true }] } }
+        }
+        if (req.path === '/api/v1/machines') return { body: { machines: [] } }
+        if (req.path === '/api/v1/sessions' && req.method === 'GET') return { body: { sessions: [], nextCursor: null } }
+        return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+    }
+}
+
+describe('W1.6 feature degradation (features / bootstrap)', () => {
+    it('maps hub features onto the legacy 6-key payload and disables the old telemetry uplink', async () => {
+        const h = createHarness(basicHub())
+        const res = await call(h, 'GET', '/api/features')
+        expect(res.status).toBe(200)
+        expect(res.json).toMatchObject({
+            githubPrAwareness: { enabled: false, source: 'default' },
+            inputTranslation: { available: false },
+            telemetry: false,
+            telemetryLevel: 0
+        })
+        expect(res.json.prChipDisplay).toBeTruthy()
+        expect(res.json.toolSemantics).toBeUndefined()
+    })
+
+    it('bootstrap carries the projected features, voiceBackend empty, and never clientCapabilities', async () => {
+        const h = createHarness(basicHub())
+        const res = await call(h, 'GET', '/api/bootstrap?jobStates=true')
+        expect(res.status).toBe(200)
+        expect(res.json.clientCapabilities).toBeUndefined()
+        expect(res.json.voiceBackend).toEqual({ backend: null, backends: [] })
+        expect(res.json.features).toMatchObject({ telemetry: false, telemetryLevel: 0, inputTranslation: { available: false } })
+        expect(Array.isArray(res.json.sessions)).toBe(true)
+        expect(Array.isArray(res.json.machines)).toBe(true)
+    })
+
+    it('PATCH /api/features is a 200 no-op returning the current projected payload', async () => {
+        const h = createHarness(basicHub())
+        const res = await call(h, 'PATCH', '/api/features', { body: { githubPrAwareness: true } })
+        expect(res.status).toBe(200)
+        expect(res.json.githubPrAwareness).toEqual({ enabled: false, source: 'default' })
+        expect(h.requests.some((r) => r.method === 'PATCH')).toBe(false)
+    })
+})
+
+describe('W1.6 New Session: spawn, availability, paths, machine directory', () => {
+    it('spawn creates the session via POST /api/v1/sessions and returns the legacy success response', async () => {
+        const h = createHarness(basicHub((req) => {
+            if (req.path === '/api/v1/auth/me') return { body: { user: null, scopes: 'admin' } }
+            if (req.path === '/api/v1/sessions' && req.method === 'POST') {
+                return { status: 201, body: { session: dtoOf('req-1', { namespace: 'work', cwd: '/work/proj', agent: 'claude', model: 'sonnet' }) } }
+            }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        }))
+        await h.facade.authenticate({ accessToken: 'tok:work' })
+        const res = await call(h, 'POST', '/api/machines/m1/spawn', {
+            token: 'tok',
+            body: {
+                directory: '/work/proj',
+                agent: 'claude',
+                model: 'sonnet',
+                effort: 'high',
+                permissionMode: 'acceptEdits',
+                sessionType: 'simple',
+                requestId: 'req-1'
+            }
+        })
+        expect(res.status).toBe(200)
+        expect(res.json).toEqual({ type: 'success', sessionId: 'req-1' })
+        const createReq = h.requests.find((r) => r.path === '/api/v1/sessions' && r.method === 'POST')!
+        expect(createReq.body).toEqual({
+            machineId: 'm1',
+            cwd: '/work/proj',
+            namespace: 'work',
+            agent: 'claude',
+            model: 'sonnet',
+            sessionId: 'req-1',
+            metadata: {
+                flavor: 'claude',
+                effort: 'high',
+                permissionMode: 'acceptEdits',
+                sessionType: 'simple'
+            }
+        })
+        expect(h.facade.ensureBridge('tok').getSessionDto('req-1')).toMatchObject({ id: 'req-1', namespace: 'work', cwd: '/work/proj' })
+
+        const receipt = await call(h, 'GET', '/api/machines/m1/spawn/req-1')
+        expect(receipt.json).toEqual({ type: 'success', sessionId: 'req-1' })
+        const missing = await call(h, 'GET', '/api/machines/m1/spawn/unknown')
+        expect(missing.status).toBe(200)
+        expect(missing.json.type).toBe('error')
+        expect(missing.json.code).toBe('spawn_receipt_unavailable')
+        expect(String(missing.json.message)).toContain('No session creation receipt')
+    })
+
+    it('spawn omits model for auto, drops an invalid requestId as sessionId, and turns hub refusals into error results', async () => {
+        let failWith: { status: number; body: unknown } | null = null
+        const h = createHarness(basicHub((req) => {
+            if (req.path === '/api/v1/sessions' && req.method === 'POST') {
+                if (failWith) return failWith
+                return { status: 201, body: { session: dtoOf('sess-generated') } }
+            }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        }))
+        await call(h, 'POST', '/api/machines/m1/spawn', {
+            token: 'tok',
+            body: { directory: '/work', agent: 'codex', model: 'auto', requestId: 'bad id!' }
+        })
+        const createReq = h.requests.find((r) => r.path === '/api/v1/sessions' && r.method === 'POST')!
+        const sent = createReq.body as Record<string, unknown>
+        expect(sent).toMatchObject({ machineId: 'm1', cwd: '/work', agent: 'codex', namespace: 'default' })
+        expect('model' in sent).toBe(false)
+        expect('sessionId' in sent).toBe(false)
+
+        failWith = { status: 403, body: { error: { code: 'machine_namespace_mismatch', message: 'machine m1 belongs to another namespace' } } }
+        const refused = await call(h, 'POST', '/api/machines/m1/spawn', { body: { directory: '/work', requestId: 'req-2' } })
+        expect(refused.status).toBe(200)
+        expect(refused.json).toEqual({
+            type: 'error',
+            message: 'machine m1 belongs to another namespace',
+            code: 'machine_namespace_mismatch'
+        })
+
+        failWith = { status: 401, body: { error: { code: 'invalid_credentials', message: 'bad token' } } }
+        const unauth = await call(h, 'POST', '/api/machines/m1/spawn', { body: { directory: '/work' } })
+        expect(unauth.status).toBe(401)
+
+        const invalid = await call(h, 'POST', '/api/machines/m1/spawn', { body: { directory: '   ' } })
+        expect(invalid.status).toBe(400)
+        expect(invalid.json.code).toBe('invalid_request')
+    })
+
+    it('agent-availability reads runner capabilities.agents and falls back to creatable flavors', async () => {
+        let capabilities: unknown = { agents: ['claude', 'codex'], streaming: true, terminal: true }
+        const h = createHarness(basicHub((req) => {
+            if (req.path === '/api/v1/machines/m1') return { body: { machine: { id: 'm1', namespace: 'default', capabilities } } }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        }))
+        const res = await call(h, 'GET', '/api/machines/m1/agent-availability')
+        expect(res.status).toBe(200)
+        expect(res.json.agents).toEqual([{ agent: 'claude', available: true }, { agent: 'codex', available: true }])
+
+        capabilities = null
+        const fallback = await call(h, 'GET', '/api/machines/m1/agent-availability')
+        expect(fallback.status).toBe(200)
+        const agents = fallback.json.agents as Array<Record<string, unknown>>
+        expect(agents.some((entry) => entry.agent === 'claude' && entry.available === true)).toBe(true)
+        expect(agents.some((entry) => entry.agent === 'opencode')).toBe(true)
+    })
+
+    it('paths/exists answers optimistically and list-directory answers an empty listing', async () => {
+        const h = createHarness(basicHub())
+        const exists = await call(h, 'POST', '/api/machines/m1/paths/exists', { body: { paths: ['/a', '/b'] } })
+        expect(exists.status).toBe(200)
+        expect(exists.json).toEqual({ exists: { '/a': true, '/b': true } })
+        const dir = await call(h, 'POST', '/api/machines/m1/list-directory', { body: { path: '/a' } })
+        expect(dir.status).toBe(200)
+        expect(dir.json).toEqual({ success: true, entries: [] })
+    })
+})
+
+describe('W1.6 model discovery / session setters', () => {
+    function modelHub() {
+        return basicHub((req) => {
+            if (req.path === '/api/v1/models') {
+                const agent = req.query.agent
+                if (agent === 'claude') {
+                    return {
+                        body: {
+                            models: [
+                                { id: 'sonnet', name: 'Sonnet', reasoningEffortOptions: ['low', 'high'], defaultReasoningEffort: 'high' },
+                                { id: 'old', name: 'Old', deprecated: true, reasoningEffortOptions: [] }
+                            ],
+                            source: 'builtin',
+                            updatedAt: 123
+                        }
+                    }
+                }
+                if (agent === 'codex') {
+                    return {
+                        body: {
+                            models: [
+                                { id: 'gpt-5.5', name: 'GPT-5.5', reasoningEffortOptions: ['low', 'high'], defaultReasoningEffort: 'medium' },
+                                { id: 'gpt-5.2', provider: 'openai' }
+                            ],
+                            source: 'builtin'
+                        }
+                    }
+                }
+                return { body: { models: [], source: 'builtin' } }
+            }
+            if (req.path === '/api/v1/models' && req.query.agent === undefined) return { body: { models: [], source: 'builtin' } }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        })
+    }
+
+    it('maps per-flavor model catalogs to the legacy picker shapes (empty success for uncovered flavors)', async () => {
+        const h = createHarness(modelHub())
+        const claude = await call(h, 'GET', '/api/machines/m1/claude-models')
+        expect(claude.status).toBe(200)
+        expect(claude.json).toEqual({
+            success: true,
+            catalogRevision: 123,
+            availableModels: [{ value: 'sonnet', displayName: 'Sonnet', available: true, effortLevels: ['low', 'high'] }]
+        })
+        expect(h.requests.find((r) => r.path === '/api/v1/models')!.query).toEqual({ agent: 'claude' })
+
+        const codex = await call(h, 'GET', '/api/sessions/s1/codex-models')
+        expect(codex.status).toBe(200)
+        expect(codex.json).toEqual({
+            success: true,
+            models: [
+                { id: 'gpt-5.5', displayName: 'GPT-5.5', isDefault: true, defaultReasoningEffort: 'medium', supportedReasoningEfforts: ['low', 'high'] },
+                { id: 'gpt-5.2', displayName: 'gpt-5.2', isDefault: false, defaultReasoningEffort: null }
+            ]
+        })
+
+        const grok = await call(h, 'GET', '/api/machines/m1/grok-models')
+        expect(grok.status).toBe(200)
+        expect(grok.json).toEqual({ success: true, availableModels: [], currentModelId: null })
+
+        const opencode = await call(h, 'GET', '/api/machines/m1/opencode-models')
+        expect(opencode.json).toEqual({ success: true, availableModels: [], cliModelSkus: [], currentModelId: null })
+
+        const efforts = await call(h, 'GET', '/api/sessions/s1/opencode-reasoning-effort-options')
+        expect(efforts.json).toMatchObject({ success: true, options: [], currentValue: null })
+        const variants = await call(h, 'GET', '/api/machines/m1/opencode-model-variants')
+        expect(variants.json).toEqual({ success: true, variants: {} })
+
+        const unknown = await call(h, 'GET', '/api/machines/m1/unknown-models')
+        expect(unknown.status).toBe(501)
+        expect(unknown.json.code).toBe('core_route_unmapped')
+    })
+
+    it('session model/permission/collaboration/plan setters map or no-op without 501', async () => {
+        const patches: unknown[] = []
+        const modePosts: Array<Record<string, unknown>> = []
+        const planPosts: Array<Record<string, unknown>> = []
+        const h = createHarness(modelHubForSetters(patches, modePosts, planPosts))
+        const model = await call(h, 'POST', '/api/sessions/s1/model', { body: { model: 'opus', effort: 'high' } })
+        expect(model.json).toEqual({ ok: true })
+        expect(patches[0]).toEqual({ model: 'opus' })
+
+        const nullModel = await call(h, 'POST', '/api/sessions/s1/model', { body: { model: null, effort: null } })
+        expect(nullModel.json).toEqual({ ok: true })
+        expect(patches).toHaveLength(1)
+
+        expect((await call(h, 'POST', '/api/sessions/s1/model-reasoning-effort', { body: { modelReasoningEffort: 'high' } })).json).toEqual({ ok: true })
+        expect((await call(h, 'POST', '/api/sessions/s1/service-tier', { body: { serviceTier: 'fast' } })).json).toEqual({ ok: true })
+        expect((await call(h, 'POST', '/api/sessions/s1/copilot-agent-mode', { body: { mode: 'agent' } })).json).toEqual({ ok: true })
+
+        const pm = await call(h, 'POST', '/api/sessions/s1/permission-mode', { body: { mode: 'acceptEdits' } })
+        expect(pm.json).toEqual({ ok: true })
+        expect(modePosts[0]).toEqual({ permissionMode: 'acceptEdits' })
+        const cm = await call(h, 'POST', '/api/sessions/s1/collaboration-mode', { body: { mode: 'plan' } })
+        expect(cm.json).toEqual({ ok: true })
+        expect(modePosts[1]).toEqual({ interactionMode: 'plan' })
+
+        const plan = await call(h, 'POST', '/api/sessions/s1/codex/plan/implement', { body: { planId: 'p1' } })
+        expect(plan.json).toEqual({ ok: true })
+        expect(planPosts[0]).toEqual({ planId: 'p1', decision: 'approve' })
+    })
+})
+
+function modelHubForSetters(
+    patches: unknown[],
+    modePosts: Array<Record<string, unknown>>,
+    planPosts: Array<Record<string, unknown>>
+): FakeHttpHandler {
+    return basicHub((req) => {
+        if (req.path === '/api/v1/sessions/s1' && req.method === 'PATCH') {
+            patches.push(req.body)
+            return { body: { session: dtoOf('s1', { model: (req.body as { model?: string }).model ?? 'sonnet' }) } }
+        }
+        if (req.path === '/api/v1/sessions/s1/mode' && req.method === 'POST') {
+            modePosts.push(req.body as Record<string, unknown>)
+            return { status: 202, body: { commandId: 'c1', state: 'dispatched', error: null } }
+        }
+        if (req.path === '/api/v1/sessions/s1/plan/approve' && req.method === 'POST') {
+            planPosts.push(req.body as Record<string, unknown>)
+            return { status: 202, body: { commandId: 'c2', state: 'dispatched', error: null } }
+        }
+        return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+    })
+}
+
+describe('W1.6 search + message context / lookup', () => {
+    function searchHub() {
+        return basicHub((req) => {
+            if (req.path === '/api/v1/search') {
+                return {
+                    body: {
+                        sessions: [],
+                        messages: [
+                            { sessionId: 's1', messageId: 'm1', seq: 3, role: 'user', snippet: 'hello world', createdAt: 500 },
+                            { sessionId: 's2', messageId: 'm2', seq: 1, role: 'assistant', snippet: 'say hello', createdAt: 400 }
+                        ]
+                    }
+                }
+            }
+            if (req.path === '/api/v1/sessions') {
+                return {
+                    body: {
+                        sessions: [
+                            dtoOf('s1', { updatedAt: 200 }),
+                            dtoOf('s2', { updatedAt: 300 })
+                        ]
+                    }
+                }
+            }
+            if (req.path === '/api/v1/sessions/s1/messages/search') {
+                return {
+                    body: {
+                        sessions: [],
+                        messages: [{ sessionId: 's1', messageId: 'm1', seq: 3, role: 'user', snippet: 'hello world', createdAt: 500 }]
+                    }
+                }
+            }
+            if (req.path === '/api/v1/sessions/s1/messages' && req.method === 'GET') {
+                if (req.query.before !== undefined) {
+                    return { status: 400, body: { error: { code: 'unexpected_before', message: 'context uses the latest window' } } }
+                }
+                return {
+                    body: {
+                        messages: [
+                            { id: 'm1', seq: 1, role: 'user', content: { type: 'text', text: 'one' }, createdAt: 100, deliveryState: 'sent' },
+                            { id: 'm2', seq: 2, role: 'assistant', content: { type: 'text', text: 'two' }, createdAt: 200, deliveryState: 'sent' },
+                            { id: 'm3', seq: 3, role: 'user', content: { type: 'text', text: 'three' }, createdAt: 300, deliveryState: 'sent' }
+                        ]
+                    }
+                }
+            }
+            if (req.path === '/api/v1/sessions/s1') {
+                return { body: { session: dtoOf('s1', { epoch: 7, lastSeq: 3, lastEventAt: 300 }) } }
+            }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        })
+    }
+
+    it('global content search adapts hub hits to SessionSummary + match and scopes POST sessionIds', async () => {
+        const h = createHarness(searchHub())
+        const res = await call(h, 'GET', '/api/sessions/content-search?query=hello&limit=20')
+        expect(res.status).toBe(200)
+        expect(res.json.hasPotentiallyIncompleteResults).toBe(false)
+        const results = res.json.results as Array<Record<string, unknown>>
+        expect(results).toHaveLength(2)
+        const s2 = results.find((row) => (row.session as Record<string, unknown>).id === 's2')!
+        expect(s2.match).toEqual({
+            messageId: 'm2', role: 'assistant', seq: 1, createdAt: 400, snippet: 'say hello', truncated: false
+        })
+
+        const scoped = await call(h, 'POST', '/api/sessions/content-search', {
+            body: { query: 'hello', limit: 10, sessionIds: ['s1', 's2'] }
+        })
+        expect(scoped.status).toBe(200)
+        expect((scoped.json.results as unknown[]).length).toBe(2)
+        expect(scoped.json.hasPotentiallyIncompleteResults).toBe(true) // multi-session scoping may miss beyond hub top-N
+
+        const single = await call(h, 'POST', '/api/sessions/content-search', {
+            body: { query: 'hello', limit: 10, sessionIds: ['s2'] }
+        })
+        expect(single.status).toBe(200)
+        const searchReq = h.requests.filter((r) => r.path === '/api/v1/search').pop()!
+        expect(searchReq.query.sessionId).toBe('s2')
+    })
+
+    it('session content matches adapt the hub message search response', async () => {
+        const h = createHarness(searchHub())
+        const res = await call(h, 'GET', '/api/sessions/s1/content-search?query=hello&limit=10')
+        expect(res.status).toBe(200)
+        expect(res.json).toMatchObject({
+            total: 1,
+            hasPotentiallyIncompleteResults: false,
+            matches: [{ messageId: 'm1', role: 'user', seq: 3, createdAt: 500, snippet: 'hello world', truncated: false }]
+        })
+        expect(h.requests.find((r) => r.path === '/api/v1/sessions/s1/messages/search')!.query).toEqual({ q: 'hello', limit: '10' })
+    })
+
+    it('message context derives a bounded window ending at the target; missing target is JSON null', async () => {
+        const h = createHarness(searchHub())
+        const ctx = await call(h, 'GET', '/api/sessions/s1/messages/m2/context')
+        expect(ctx.status).toBe(200)
+        const messages = ctx.json.messages as Array<Record<string, unknown>>
+        expect(messages.map((m) => m.id)).toEqual(['m1', 'm2', 'm3'])
+        expect(ctx.json.targetMessageId).toBe('m2')
+        expect(ctx.json.page).toEqual({
+            epoch: 7,
+            nextBeforeSeq: 1,
+            nextBeforeAt: 100,
+            snapshotHeadSeq: 3,
+            snapshotHeadAt: 300,
+            hasMore: false
+        })
+
+        const missing = await call(h, 'GET', '/api/sessions/s1/messages/missing/context')
+        expect(missing.status).toBe(200)
+        expect(missing.body).toBe('null')
+    })
+
+    it('message context slices before the lookback and reports hasMore; getMessage returns or 404s', async () => {
+        const rows = Array.from({ length: 60 }, (_, i) => ({
+            id: `m${i + 1}`, seq: i + 1, role: i % 2 === 0 ? 'user' : 'assistant',
+            content: { type: 'text', text: `row ${i + 1}` }, createdAt: 1000 + i * 10, deliveryState: 'sent'
+        }))
+        const handler: FakeHttpHandler = (req) => {
+            if (req.path === '/api/v1/sessions/s1/messages' && req.method === 'GET') return { body: { messages: rows } }
+            if (req.path === '/api/v1/sessions/s1') return { body: { session: dtoOf('s1', { epoch: 2, lastSeq: 60, lastEventAt: 1590 }) } }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        }
+        const h = createHarness(handler)
+        const ctx = await call(h, 'GET', '/api/sessions/s1/messages/m45/context')
+        expect(ctx.status).toBe(200)
+        expect(ctx.json.targetMessageId).toBe('m45')
+        const messages = ctx.json.messages as Array<Record<string, unknown>>
+        expect(messages.map((m) => m.id)).toEqual(rows.slice(4).map((r) => r.id))
+        expect(ctx.json.page).toMatchObject({ nextBeforeSeq: 5, hasMore: true, snapshotHeadSeq: 60, snapshotHeadAt: 1590 })
+
+        const one = await call(h, 'GET', '/api/sessions/s1/messages/m2')
+        expect(one.status).toBe(200)
+        expect((one.json.message as Record<string, unknown>)).toMatchObject({ id: 'm2', seq: 2 })
+        const absent = await call(h, 'GET', '/api/sessions/s1/messages/nope')
+        expect(absent.status).toBe(404)
+        expect(absent.json.code).toBe('message_not_found')
+    })
+})
+
+describe('W1.6 settings / usage / model catalog / maintenance safe routes', () => {
+    function settingsHub(usage: Record<string, unknown> = {}, hubSettingsStatus: number = 200) {
+        return basicHub((req) => {
+            if (req.path === '/api/v1/hub/settings' && req.method === 'GET') {
+                if (hubSettingsStatus !== 200) return { status: hubSettingsStatus, body: { error: { code: 'boom', message: 'boom' } } }
+                return { body: { settings: { siteName: 'Core', registrationEnabled: true }, updatedAt: 5, restricted: false } }
+            }
+            if (req.path === '/api/v1/hub/settings' && req.method === 'PUT') {
+                return { body: { settings: { telemetryEnabled: (req.body as { telemetryEnabled?: boolean }).telemetryEnabled }, updatedAt: 6, restricted: false } }
+            }
+            if (req.path === '/api/v1/usage') {
+                return {
+                    body: {
+                        inputTokens: 100,
+                        outputTokens: 50,
+                        cacheReadTokens: 20,
+                        cacheCreationTokens: 10,
+                        thoughtTokens: 5,
+                        totalTokens: 150,
+                        events: 4,
+                        lastTimestamp: 999,
+                        byModel: [
+                            { model: 'sonnet', inputTokens: 80, outputTokens: 40, cacheReadTokens: 20, cacheCreationTokens: 0, thoughtTokens: 1, totalTokens: 120, events: 3 }
+                        ],
+                        ...usage
+                    }
+                }
+            }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        })
+    }
+
+    it('GET/PUT /api/hub-settings maps telemetryLevel and keeps legacy-only flags in a session overlay', async () => {
+        const h = createHarness(settingsHub())
+        const initial = await call(h, 'GET', '/api/hub-settings')
+        expect(initial.status).toBe(200)
+        expect(initial.json).toMatchObject({
+            sessionSummaryContract: false,
+            sessionSummaryInChat: false,
+            autoTitlePerTurn: false,
+            disablePeerTools: false,
+            peerToolsBotsOnly: false,
+            autoBridgeTransientModelErrors: false,
+            translateInputByDefault: false,
+            agentQuotaAutoRefresh: true,
+            agentAutoUpgrade: true,
+            telemetryLevel: 0,
+            telemetryLevelSource: 'default'
+        })
+        expect(initial.json.peerSpawnDefaults).toEqual({ agent: 'claude', permissionMode: 'yolo', models: { claude: 'sonnet' } })
+        expect(h.requests.some((r) => r.path === '/api/v1/hub/settings' && r.method === 'GET')).toBe(true)
+
+        const updated = await call(h, 'PUT', '/api/hub-settings', {
+            body: { sessionSummaryContract: true, disablePeerTools: true, telemetryLevel: 2 }
+        })
+        expect(updated.status).toBe(200)
+        expect(updated.json).toMatchObject({
+            sessionSummaryContract: true,
+            disablePeerTools: true,
+            telemetryLevel: 2,
+            telemetryLevelSource: 'file'
+        })
+        const putReq = h.requests.find((r) => r.path === '/api/v1/hub/settings' && r.method === 'PUT')!
+        expect(putReq.body).toEqual({ telemetryEnabled: true })
+
+        const peer = await call(h, 'PUT', '/api/hub-settings', {
+            body: { peerSpawnDefaults: { agent: 'codex', models: { claude: '' } } }
+        })
+        expect(peer.status).toBe(200)
+        expect(peer.json.peerSpawnDefaults).toMatchObject({ agent: 'codex', models: {} })
+
+        const after = await call(h, 'GET', '/api/hub-settings')
+        expect(after.json).toMatchObject({ sessionSummaryContract: true, disablePeerTools: true, telemetryLevel: 2 })
+
+        const empty = await call(h, 'PUT', '/api/hub-settings', { body: {} })
+        expect(empty.status).toBe(400)
+    })
+
+    it('hub-settings GET falls back to defaults when the hub read errors (but 401 propagates)', async () => {
+        const fallback = createHarness(settingsHub({}, 500))
+        const res = await call(fallback, 'GET', '/api/hub-settings')
+        expect(res.status).toBe(200)
+        expect(res.json.sessionSummaryContract).toBe(false)
+
+        const unauth = createHarness(settingsHub({}, 401))
+        const denied = await call(unauth, 'GET', '/api/hub-settings')
+        expect(denied.status).toBe(401)
+    })
+
+    it('usage summary maps hub /api/v1/usage to legacy totals+byModel with a computed range', async () => {
+        const h = createHarness(settingsHub())
+        const res = await call(h, 'GET', '/api/usage/summary?range=30d&timeZone=Asia%2FShanghai')
+        expect(res.status).toBe(200)
+        const usageReq = h.requests.find((r) => r.path === '/api/v1/usage')!
+        expect(usageReq.query).toEqual({ from: String(NOW - 30 * 24 * 60 * 60 * 1000), to: String(NOW), namespace: 'default' })
+        expect(res.json).toEqual({
+            range: { from: NOW - 30 * 24 * 60 * 60 * 1000, to: NOW },
+            totals: {
+                inputTokens: 100,
+                outputTokens: 50,
+                cacheReadTokens: 20,
+                cacheCreationTokens: 10,
+                totalTokens: 150,
+                uncachedTokens: 70,
+                requests: 4,
+                sessions: 0
+            },
+            daily: [],
+            byAgent: [],
+            byModel: [{
+                key: 'sonnet', inputTokens: 80, outputTokens: 40, cacheReadTokens: 20, cacheCreationTokens: 0,
+                totalTokens: 120, uncachedTokens: 60, requests: 3
+            }],
+            updatedAt: 999
+        })
+
+        const all = await call(h, 'GET', '/api/usage/summary?range=all')
+        expect(all.status).toBe(200)
+        const allReq = h.requests.filter((r) => r.path === '/api/v1/usage').pop()!
+        expect(allReq.query.from).toBeUndefined()
+        expect(allReq.query.to).toBeUndefined()
+        expect(all.json.range).toEqual({ from: null, to: null })
+    })
+
+    it('quota / storage / model-catalog / agent-model-config / maintenance routes answer safe defaults', async () => {
+        const h = createHarness(settingsHub())
+        expect((await call(h, 'GET', '/api/usage/quotas')).json).toEqual({ machines: [], updatedAt: NOW })
+        expect((await call(h, 'GET', '/api/machines/m1/agent-quotas')).json).toEqual({ accounts: [], fetchedAt: NOW })
+        expect((await call(h, 'GET', '/api/storage/sqlite')).json).toMatchObject({ databaseBytes: 0, walBytes: 0, shmBytes: 0, totalBytes: 0 })
+        expect((await call(h, 'GET', '/api/agent-model-config')).json).toEqual({ config: null, machines: [] })
+        expect((await call(h, 'PUT', '/api/agent-model-config', { body: {} })).json).toEqual({ config: null, machines: [] })
+        expect((await call(h, 'GET', '/api/model-catalog')).json).toEqual({
+            disabled: null, broken: null, unreadable: false, catalog: null, machines: []
+        })
+        expect((await call(h, 'GET', '/api/model-catalog/calls?machineId=m1')).json).toEqual({ retainedDays: 0, calls: [] })
+        expect((await call(h, 'GET', '/api/machines/attended-upgrade')).json).toEqual({ targetVersion: 'v-core-test', machines: [] })
+        expect((await call(h, 'GET', '/api/machines/m1/recovery')).json).toEqual({ items: [] })
+
+        const upgrade = await call(h, 'GET', '/api/maintenance/hub-upgrade')
+        expect(upgrade.json).toMatchObject({ phase: 'idle', mode: 'idle', currentVersion: 'v-core-test', targetVersion: null })
+        const prune = await call(h, 'GET', '/api/maintenance/db-prune')
+        expect(prune.json).toMatchObject({ enabled: false, running: false, runId: null, lastRunAt: null })
+        expect((prune.json.policy as Record<string, unknown>).protectPinned).toBe(true)
+
+        // No unbridged 501s and every request stayed on the hub origin.
+        expect(h.requests.every((r) => r.url.startsWith(HUB))).toBe(true)
+    })
+})
+
+describe('W1.6 degraded empty states (bots, voice, tasks, skills, slash, jobs, files, git, push)', () => {
+    it('returns the legacy empty/default shapes without touching the hub', async () => {
+        const h = createHarness(basicHub())
+        const expectations: Array<[string, string, Record<string, unknown> | null, number?]> = [
+            ['GET', '/api/bots', { bots: [] }],
+            ['GET', '/api/voice/voices', { voices: [] }],
+            ['GET', '/api/voice/transcription/providers', { providers: [] }],
+            ['POST', '/api/voice/telemetry', { ok: true }],
+            ['GET', '/api/sessions/s1/skills', { success: true, skills: [] }],
+            ['GET', '/api/sessions/s1/slash-commands', { success: true, commands: [] }],
+            ['GET', '/api/sessions/s1/tasks', { tasks: [] }],
+            ['GET', '/api/sessions/s1/tasks/history?limit=20', { runs: [] }],
+            ['GET', '/api/sessions/s1/jobs', { jobs: [], primary: null, primaryState: 'none' }],
+            ['GET', '/api/sessions/s1/directory', { success: true, entries: [] }],
+            ['GET', '/api/sessions/s1/files?query=x', { success: true, files: [] }],
+            ['GET', '/api/sessions/s1/file?path=a', { success: false }],
+            ['GET', '/api/sessions/s1/git-status', { success: true, stdout: '', stderr: '', exitCode: 0 }],
+            ['GET', '/api/sessions/s1/git-diff-numstat?staged=false', { success: true, stdout: '', stderr: '', exitCode: 0 }],
+            ['GET', '/api/passkeys', { passkeys: [] }]
+        ]
+        for (const [method, path, expected, status] of expectations) {
+            const res = await call(h, method, path)
+            expect(res.status, `${method} ${path}`).toBe(status ?? 200)
+            if (expected) {
+                for (const [key, value] of Object.entries(expected)) {
+                    expect(res.json[key], `${method} ${path} → ${key}`).toEqual(value)
+                }
+            }
+        }
+        const creds = await call(h, 'GET', '/api/voice/transcription/credentials')
+        expect(creds.status).toBe(200)
+        expect(creds.json).toMatchObject({
+            openai: { configured: false, source: 'none', hint: null, editable: true },
+            voiceBackends: { elevenlabs: { configured: false }, geminiLive: { configured: false }, qwenRealtime: { configured: false } }
+        })
+        const token = await call(h, 'POST', '/api/voice/token', { body: {} })
+        expect(token.json).toEqual({ allowed: false, error: 'Voice is not available in core mode' })
+
+        // Push VAPID is a silent 404 (the old hook catches it); subscribe/unsubscribe no-op.
+        const vapid = await call(h, 'GET', '/api/push/vapid-public-key')
+        expect(vapid.status).toBe(404)
+        expect(vapid.json.code).toBe('push_unsupported')
+        expect((await call(h, 'POST', '/api/push/subscribe', { body: {} })).json).toEqual({ ok: true })
+        expect((await call(h, 'DELETE', '/api/push/subscribe', { body: {} })).json).toEqual({ ok: true })
+
+        // Passkey / Telegram ceremonies fail clearly instead of 501 core_route_unmapped.
+        const passkey = await call(h, 'POST', '/api/passkey/browser/login/start', { body: {} })
+        expect(passkey.status).toBe(501)
+        expect(passkey.json.code).toBe('core_auth_unsupported')
+        const bind = await call(h, 'POST', '/api/bind', { body: {} })
+        expect(bind.status).toBe(501)
+        expect(bind.json.code).toBe('core_auth_unsupported')
+
+        // verify-delivery answers unsupported for every asked row.
+        const verify = await call(h, 'POST', '/api/sessions/s1/messages/verify-delivery', { body: { localIds: ['a', 'b'] } })
+        expect(verify.json).toEqual({
+            verdicts: [{ localId: 'a', state: 'unknown' }, { localId: 'b', state: 'unknown' }],
+            unsupported: true
+        })
+
+        const hubHits = h.requests.filter((r) => !['/api/v1/features', '/api/v1/machines', '/api/v1/sessions', '/health'].includes(r.path))
+        expect(hubHits).toHaveLength(0)
+    })
+})
+
+describe('W1.6 scratchlist and uploads mapped onto hub single-draft + blob files', () => {
+    function storageHub(state: {
+        content: string
+        attachments: Array<Record<string, unknown>>
+        updatedAt: number
+        exists: boolean
+    }) {
+        return basicHub((req) => {
+            if (req.path === '/api/v1/sessions/s1/scratchlist' && req.method === 'GET') {
+                return {
+                    body: {
+                        scratchlist: state.exists
+                            ? { sessionId: 's1', namespace: 'default', content: state.content, attachments: state.attachments, updatedAt: state.updatedAt }
+                            : null
+                    }
+                }
+            }
+            if (req.path === '/api/v1/sessions/s1/scratchlist' && req.method === 'PUT') {
+                const body = req.body as { content: string; attachments?: Array<Record<string, unknown>> }
+                state.content = body.content
+                state.attachments = Array.isArray(body.attachments) ? body.attachments : []
+                state.updatedAt += 1
+                state.exists = true
+                return {
+                    body: { scratchlist: { sessionId: 's1', namespace: 'default', content: state.content, attachments: state.attachments, updatedAt: state.updatedAt } }
+                }
+            }
+            if (req.path === '/api/v1/files' && req.method === 'POST') {
+                return {
+                    status: 201,
+                    body: { fileId: 'file_abc123', namespace: 'default', sessionId: req.query.sessionId, filename: req.query.filename, mime: req.headers['content-type'] ?? 'application/octet-stream', size: 5, sha256: 'x', status: 'complete', url: '/api/v1/files/file_abc123/content', createdAt: 50 }
+                }
+            }
+            if (req.path === '/api/v1/files/file_abc123' && req.method === 'DELETE') {
+                return { status: 204, text: '' }
+            }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        })
+    }
+
+    it('maps the single hub draft to legacy entries and preserves attachments across edits', async () => {
+        const state = { content: '', attachments: [] as Array<Record<string, unknown>>, updatedAt: 10, exists: false }
+        const h = createHarness(storageHub(state))
+
+        expect((await call(h, 'GET', '/api/sessions/s1/scratchlist')).json).toEqual({ entries: [] })
+
+        const upload = await call(h, 'POST', '/api/sessions/s1/scratchlist/upload', {
+            body: { filename: 'a.txt', content: btoa('hello'), mimeType: 'text/plain' }
+        })
+        expect(upload.status).toBe(200)
+        expect(upload.json).toEqual({
+            success: true,
+            attachment: { id: 'file_abc123', filename: 'a.txt', mimeType: 'text/plain', size: 5, path: 'file_abc123' }
+        })
+        const uploadReq = h.requests.find((r) => r.path === '/api/v1/files')!
+        expect(uploadReq.query).toEqual({ sessionId: 's1', filename: 'a.txt' })
+        expect(uploadReq.headers['content-type']).toBe('text/plain')
+
+        const created = await call(h, 'POST', '/api/sessions/s1/scratchlist', {
+            body: {
+                text: 'note',
+                entryId: 'e1',
+                attachments: [{ id: 'local-id', filename: 'a.txt', mimeType: 'text/plain', size: 5, path: 'file_abc123' }]
+            }
+        })
+        expect(created.status).toBe(200)
+        expect((created.json.entry as Record<string, unknown>)).toMatchObject({
+            entryId: 'e1',
+            text: 'note',
+            attachments: [{ id: 'file_abc123', filename: 'a.txt', mimeType: 'text/plain', size: 5, path: 'file_abc123' }]
+        })
+        const putReq = h.requests.filter((r) => r.path === '/api/v1/sessions/s1/scratchlist' && r.method === 'PUT')[0]!
+        expect(putReq.body).toEqual({
+            content: 'note',
+            attachments: [{ fileId: 'file_abc123', filename: 'a.txt', mime: 'text/plain', size: 5 }]
+        })
+
+        const listed = await call(h, 'GET', '/api/sessions/s1/scratchlist')
+        const entries = listed.json.entries as Array<Record<string, unknown>>
+        expect(entries).toHaveLength(1)
+        expect(entries[0]).toMatchObject({ entryId: 'core', text: 'note' })
+        expect(entries[0]!.attachments).toEqual([{ id: 'file_abc123', filename: 'a.txt', mimeType: 'text/plain', size: 5, path: 'file_abc123' }])
+
+        // Editing keeps the hub attachments (a bare PUT would otherwise drop them).
+        const edited = await call(h, 'PUT', '/api/sessions/s1/scratchlist/e1', { body: { text: 'edited' } })
+        expect(edited.status).toBe(200)
+        expect((edited.json.entry as Record<string, unknown>)).toMatchObject({ entryId: 'e1', text: 'edited' })
+        expect(state.content).toBe('edited')
+        expect(state.attachments).toHaveLength(1)
+
+        const deletedAttachment = await call(h, 'DELETE', '/api/sessions/s1/scratchlist/attachments/file_abc123')
+        expect(deletedAttachment.json).toEqual({ ok: true })
+        expect(state.attachments).toEqual([])
+        expect(h.requests.some((r) => r.path === '/api/v1/files/file_abc123' && r.method === 'DELETE')).toBe(true)
+
+        const cleared = await call(h, 'DELETE', '/api/sessions/s1/scratchlist/e1')
+        expect(cleared.json).toEqual({ ok: true })
+        expect(state.content).toBe('')
+        expect((await call(h, 'GET', '/api/sessions/s1/scratchlist')).json).toEqual({ entries: [] })
+    })
+
+    it('single upload maps to hub files; chunked init 404 falls back; delete cleans up best-effort', async () => {
+        const state = { content: '', attachments: [] as Array<Record<string, unknown>>, updatedAt: 10, exists: false }
+        const h = createHarness(storageHub(state))
+        const uploaded = await call(h, 'POST', '/api/sessions/s1/upload', {
+            body: { filename: 'shot.png', content: btoa('hello'), mimeType: 'image/png' }
+        })
+        expect(uploaded.status).toBe(200)
+        expect(uploaded.json).toEqual({ success: true, path: 'file_abc123' })
+        expect(h.rawBodies).toHaveLength(1)
+        expect(Array.from(h.rawBodies[0] as Uint8Array)).toEqual([104, 101, 108, 108, 111])
+
+        const chunked = await call(h, 'POST', '/api/sessions/s1/uploads', { body: { filename: 'big.bin', size: 3_000_000, mimeType: 'application/octet-stream' } })
+        expect(chunked.status).toBe(404)
+        expect(chunked.json.code).toBe('chunked_upload_unsupported')
+        const abort = await call(h, 'POST', '/api/sessions/s1/uploads/u1/abort', { body: {} })
+        expect(abort.json).toEqual({ success: true })
+
+        const del = await call(h, 'POST', '/api/sessions/s1/upload/delete', { body: { path: 'file_abc123' } })
+        expect(del.json).toEqual({ success: true })
+        expect(h.requests.some((r) => r.path === '/api/v1/files/file_abc123' && r.method === 'DELETE')).toBe(true)
+    })
+
+    it('hub upload refusals become legacy success:false shapes (413 → upload_too_large)', async () => {
+        const h = createHarness(basicHub((req) => {
+            if (req.path === '/api/v1/files' && req.method === 'POST') {
+                return { status: 413, body: { error: { code: 'file_too_large', message: 'file must be at most 25 bytes' } } }
+            }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        }))
+        const res = await call(h, 'POST', '/api/sessions/s1/upload', {
+            body: { filename: 'big.txt', content: btoa('hello'), mimeType: 'text/plain' }
+        })
+        expect(res.status).toBe(200)
+        expect(res.json).toEqual({ success: false, error: 'file must be at most 25 bytes', code: 'upload_too_large' })
+
+        const bad = await call(h, 'POST', '/api/sessions/s1/upload', { body: { filename: 'x', content: '%%%not-base64', mimeType: 'text/plain' } })
+        expect(bad.status).toBe(200)
+        expect(bad.json.success).toBe(false)
+    })
+
+    it('sendMessage accepts a legacy attachment whose path is a hub file id', async () => {
+        const h = createHarness(basicHub((req) => {
+            if (req.path === '/api/v1/sessions/s1/prompt' && req.method === 'POST') {
+                return { status: 202, body: { commandId: 'c1', state: 'dispatched', error: null } }
+            }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        }))
+        const res = await call(h, 'POST', '/api/sessions/s1/messages', {
+            body: {
+                text: 'see attached',
+                localId: 'l-9',
+                attachments: [{ id: 'local-att-1', filename: 'a.txt', mimeType: 'text/plain', size: 5, path: 'file_abc123' }]
+            }
+        })
+        expect(res.status).toBe(200)
+        const promptReq = h.requests.find((r) => r.path === '/api/v1/sessions/s1/prompt')!
+        expect(promptReq.body).toEqual({
+            prompt: 'see attached',
+            clientMessageId: 'l-9',
+            attachments: [{ fileId: 'file_abc123', filename: 'a.txt', mime: 'text/plain', size: 5 }]
+        })
+    })
+})
+
+describe('W1.6 token changes rebuild the bridge', () => {
+    it('a request with a different token disposes the previous bridge; ensureBridge creates a fresh one', async () => {
+        const h = createHarness(basicHub())
+        const first = h.facade.ensureBridge('tok-a')
+        expect(h.facade.getBridge()).toBe(first)
+        const health = await call(h, 'GET', '/health', { token: 'tok-b' })
+        expect(health.status).toBe(200)
+        expect(h.facade.getBridge()).toBeNull()
+        const second = h.facade.ensureBridge('tok-b')
+        expect(second).not.toBe(first)
+        expect(second.getConnectionInfo().hasToken).toBe(true)
+    })
+
+    it('authenticate with a different token also closes the old bridge', async () => {
+        const h = createHarness(basicHub((req) => {
+            if (req.path === '/api/v1/auth/me') return { body: { user: null, scopes: 'admin' } }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        }))
+        h.facade.ensureBridge('tok-old')
+        expect(h.facade.getBridge()).not.toBeNull()
+        await h.facade.authenticate({ accessToken: 'tok-new:work' })
+        expect(h.facade.getBridge()).toBeNull()
+    })
+})

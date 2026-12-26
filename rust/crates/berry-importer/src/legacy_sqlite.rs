@@ -1,0 +1,781 @@
+//! Read-only access to the legacy Berry/Hapi SQLite database.
+//!
+//! The legacy schema went through 42 migration steps, so a real database in the
+//! wild may lack columns that the latest shape has. Columns are therefore
+//! detected with `PRAGMA table_info(...)` and every missing optional column
+//! falls back to a documented default instead of failing the query.
+//!
+//! `messages.content` stores JSON either as plain TEXT or (for payloads ≥ 256
+//! chars, see the legacy `contentCodec.ts`) as a zstd-compressed BLOB. Both
+//! forms are decoded here.
+
+use std::collections::{HashMap, HashSet};
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
+
+use rusqlite::types::ValueRef;
+use rusqlite::{Connection, OpenFlags, Row};
+use serde_json::Value;
+
+use crate::ImportError;
+
+/// Columns we know how to map from the legacy `sessions` table. Missing ones
+/// are tolerated; their absence is reported once as a warning.
+const EXPECTED_SESSION_COLUMNS: &[&str] = &[
+    "id",
+    "tag",
+    "namespace",
+    "machine_id",
+    "created_at",
+    "updated_at",
+    "metadata",
+    "model",
+    "seq",
+];
+
+/// Columns we know how to map from the legacy `messages` table.
+const EXPECTED_MESSAGE_COLUMNS: &[&str] = &[
+    "id",
+    "session_id",
+    "seq",
+    "local_id",
+    "content",
+    "created_at",
+    "invoked_at",
+    "delivery_state",
+    "scheduled_at",
+];
+
+/// One row of the legacy `sessions` table mapped to the fields the importer
+/// needs. `title`, `agent` and `cwd` are extracted from `metadata` for
+/// convenience (legacy sessions have no dedicated title/agent/cwd columns).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LegacySession {
+    pub id: String,
+    pub tag: Option<String>,
+    pub namespace: Option<String>,
+    pub machine_id: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub metadata: Option<Value>,
+    pub metadata_raw: Option<String>,
+    pub title: Option<String>,
+    pub agent: Option<String>,
+    pub cwd: Option<String>,
+    pub model: Option<String>,
+    pub last_user_message_at: Option<i64>,
+    pub seq: i64,
+    pub pruned_before_seq: Option<i64>,
+}
+
+/// One row of the legacy `messages` table.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LegacyMessage {
+    pub id: String,
+    pub session_id: String,
+    pub seq: i64,
+    pub local_id: Option<String>,
+    /// Parsed JSON content, or `Value::String(raw)` when the stored text was
+    /// not valid JSON. For an undecodable compressed blob a placeholder string
+    /// is used and `content_undecodable` is set.
+    pub content: Value,
+    pub content_undecodable: bool,
+    pub created_at: i64,
+    pub invoked_at: Option<i64>,
+    pub delivery_state: Option<String>,
+    pub scheduled_at: Option<i64>,
+}
+
+/// Read-only handle over a legacy SQLite file.
+pub struct LegacyReader {
+    conn: Connection,
+    session_columns: HashSet<String>,
+    message_columns: HashSet<String>,
+    has_sessions_table: bool,
+    has_messages_table: bool,
+    has_message_epochs_table: bool,
+    warnings: Vec<String>,
+}
+
+impl std::fmt::Debug for LegacyReader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LegacyReader")
+            .field("session_columns", &self.session_columns)
+            .field("message_columns", &self.message_columns)
+            .field("has_sessions_table", &self.has_sessions_table)
+            .field("has_messages_table", &self.has_messages_table)
+            .field("has_message_epochs_table", &self.has_message_epochs_table)
+            .field("warnings", &self.warnings)
+            .finish()
+    }
+}
+
+impl LegacyReader {
+    /// Open a legacy SQLite database read-only. Errors if the file does not
+    /// exist.
+    pub fn open(path: &Path) -> Result<Self, ImportError> {
+        match std::fs::metadata(path) {
+            Ok(meta) if meta.is_file() => {}
+            Ok(_) => return Err(ImportError::SqliteNotFound(path.to_path_buf())),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Err(ImportError::SqliteNotFound(path.to_path_buf()));
+            }
+            Err(err) => return Err(ImportError::Io(err)),
+        }
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        Self::from_connection(conn, &path.display().to_string())
+    }
+
+    /// Build a reader over an existing connection (used by unit tests and by
+    /// `open`). The connection is expected to be read-only in production.
+    pub fn from_connection(conn: Connection, label: &str) -> Result<Self, ImportError> {
+        let has_sessions_table = table_exists(&conn, "sessions")?;
+        let has_messages_table = table_exists(&conn, "messages")?;
+        let has_message_epochs_table = table_exists(&conn, "message_epochs")?;
+
+        let session_columns = if has_sessions_table {
+            table_columns(&conn, "sessions")?
+        } else {
+            HashSet::new()
+        };
+        let message_columns = if has_messages_table {
+            table_columns(&conn, "messages")?
+        } else {
+            HashSet::new()
+        };
+
+        let mut warnings = Vec::new();
+        if !has_sessions_table {
+            return Err(ImportError::InvalidSchema(format!(
+                "{label}: missing required table `sessions`"
+            )));
+        }
+        if !session_columns.contains("id") {
+            return Err(ImportError::InvalidSchema(format!(
+                "{label}: table `sessions` has no `id` column"
+            )));
+        }
+        let missing_sessions: Vec<&str> = EXPECTED_SESSION_COLUMNS
+            .iter()
+            .copied()
+            .filter(|c| !session_columns.contains(*c))
+            .collect();
+        if !missing_sessions.is_empty() {
+            warnings.push(format!(
+                "{label}: sessions table is missing column(s) {}; defaults used",
+                missing_sessions.join(", ")
+            ));
+        }
+        if !has_messages_table {
+            warnings.push(format!(
+                "{label}: messages table is missing; importing sessions only"
+            ));
+        } else {
+            let missing_messages: Vec<&str> = EXPECTED_MESSAGE_COLUMNS
+                .iter()
+                .copied()
+                .filter(|c| !message_columns.contains(*c))
+                .collect();
+            if !missing_messages.is_empty() {
+                warnings.push(format!(
+                    "{label}: messages table is missing column(s) {}; defaults used",
+                    missing_messages.join(", ")
+                ));
+            }
+        }
+
+        Ok(Self {
+            conn,
+            session_columns,
+            message_columns,
+            has_sessions_table,
+            has_messages_table,
+            has_message_epochs_table,
+            warnings,
+        })
+    }
+
+    /// Warnings collected while opening the database (schema drift).
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+
+    /// Total number of rows in the legacy `messages` table (used for totals
+    /// and orphan accounting).
+    pub fn total_messages(&self) -> Result<u64, ImportError> {
+        if !self.has_messages_table {
+            return Ok(0);
+        }
+        let n: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM messages", [], |row| row.get(0))?;
+        Ok(n.max(0) as u64)
+    }
+
+    /// Total number of rows in the legacy `sessions` table.
+    pub fn total_sessions(&self) -> Result<u64, ImportError> {
+        if !self.has_sessions_table {
+            return Ok(0);
+        }
+        let n: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM sessions", [], |row| row.get(0))?;
+        Ok(n.max(0) as u64)
+    }
+
+    /// Read every session ordered by (created_at, id) so import order is
+    /// deterministic.
+    pub fn read_sessions(&self) -> Result<Vec<LegacySession>, ImportError> {
+        if !self.has_sessions_table {
+            return Err(ImportError::InvalidSchema(
+                "missing required table `sessions`".to_string(),
+            ));
+        }
+        let order = if self.session_columns.contains("created_at") {
+            "created_at ASC, id ASC"
+        } else {
+            "id ASC"
+        };
+        let sql = format!("SELECT * FROM sessions ORDER BY {order}");
+        let mut stmt = self.conn.prepare(&sql)?;
+        let mut out = Vec::new();
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            out.push(self.row_to_session(row)?);
+        }
+        Ok(out)
+    }
+
+    fn row_to_session(&self, row: &Row<'_>) -> Result<LegacySession, ImportError> {
+        let cols = &self.session_columns;
+        let id = get_text(row, cols, "id").unwrap_or_default();
+        let tag = get_optional_text(row, cols, "tag");
+        let namespace = get_optional_text(row, cols, "namespace");
+        let metadata_raw = get_optional_text(row, cols, "metadata");
+        let metadata = metadata_raw.as_deref().and_then(|raw| {
+            serde_json::from_str::<Value>(raw)
+                .ok()
+                .filter(|v| v.is_object())
+        });
+        let metadata_obj = metadata.as_ref().and_then(Value::as_object);
+
+        let meta_machine = metadata_obj
+            .and_then(|m| m.get("machineId"))
+            .and_then(Value::as_str)
+            .and_then(non_empty);
+        let machine_id = get_optional_text(row, cols, "machine_id").or(meta_machine);
+        let title = metadata_obj
+            .and_then(|m| m.get("name"))
+            .and_then(Value::as_str)
+            .and_then(non_empty);
+        let agent = metadata_obj
+            .and_then(|m| m.get("flavor"))
+            .and_then(Value::as_str)
+            .and_then(non_empty);
+        let cwd = metadata_obj
+            .and_then(|m| m.get("path"))
+            .and_then(Value::as_str)
+            .and_then(non_empty);
+
+        let created_at = get_i64(row, cols, "created_at").unwrap_or(0);
+        let updated_at = get_i64(row, cols, "updated_at").unwrap_or(created_at);
+
+        Ok(LegacySession {
+            id,
+            tag,
+            namespace,
+            machine_id,
+            created_at,
+            updated_at,
+            metadata,
+            metadata_raw,
+            title,
+            agent,
+            cwd,
+            model: get_optional_text(row, cols, "model"),
+            last_user_message_at: get_i64(row, cols, "last_user_message_at"),
+            seq: get_i64(row, cols, "seq").unwrap_or(0),
+            pruned_before_seq: get_i64(row, cols, "pruned_before_seq"),
+        })
+    }
+
+    /// Read messages belonging to one session ordered by `seq` (then
+    /// `created_at`, `id`) so projection and event replay follow transcript
+    /// order.
+    pub fn messages_for_session(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<LegacyMessage>, ImportError> {
+        if !self.has_messages_table {
+            return Ok(Vec::new());
+        }
+        let order = if self.message_columns.contains("seq") {
+            if self.message_columns.contains("created_at") {
+                "seq ASC, created_at ASC, id ASC"
+            } else {
+                "seq ASC, id ASC"
+            }
+        } else if self.message_columns.contains("created_at") {
+            "created_at ASC, id ASC"
+        } else {
+            "id ASC"
+        };
+        let sql = format!("SELECT * FROM messages WHERE session_id = ?1 ORDER BY {order}");
+        let mut stmt = self.conn.prepare(&sql)?;
+        let mut rows = stmt.query([session_id])?;
+        let mut out = Vec::new();
+        let mut index: i64 = 0;
+        while let Some(row) = rows.next()? {
+            index += 1;
+            out.push(self.row_to_message(row, index)?);
+        }
+        Ok(out)
+    }
+
+    fn row_to_message(
+        &self,
+        row: &Row<'_>,
+        fallback_seq: i64,
+    ) -> Result<LegacyMessage, ImportError> {
+        let cols = &self.message_columns;
+        let id = get_text(row, cols, "id").unwrap_or_default();
+        let session_id = get_text(row, cols, "session_id").unwrap_or_default();
+        let seq = get_i64(row, cols, "seq").unwrap_or(fallback_seq);
+        let local_id = get_optional_text(row, cols, "local_id");
+        let created_at = get_i64(row, cols, "created_at").unwrap_or(0);
+        let invoked_at = get_i64(row, cols, "invoked_at");
+        let delivery_state = get_optional_text(row, cols, "delivery_state");
+        let scheduled_at = get_i64(row, cols, "scheduled_at");
+
+        let (content, content_undecodable) = if cols.contains("content") {
+            decode_content_value(row, "content")?
+        } else {
+            (Value::Null, true)
+        };
+
+        Ok(LegacyMessage {
+            id,
+            session_id,
+            seq,
+            local_id,
+            content,
+            content_undecodable,
+            created_at,
+            invoked_at,
+            delivery_state,
+            scheduled_at,
+        })
+    }
+
+    /// Legacy per-session message epoch (`message_epochs` table, if present).
+    /// The importer always lands history in epoch 0 but reports non-zero epochs
+    /// as a warning.
+    pub fn message_epochs(&self) -> Result<HashMap<String, i64>, ImportError> {
+        let mut out = HashMap::new();
+        if !self.has_message_epochs_table {
+            return Ok(out);
+        }
+        let cols = table_columns(&self.conn, "message_epochs")?;
+        if !cols.contains("session_id") || !cols.contains("epoch") {
+            return Ok(out);
+        }
+        let mut stmt = self
+            .conn
+            .prepare("SELECT session_id, epoch FROM message_epochs")?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let sid: Option<String> = row.get(0).ok();
+            let epoch: Option<i64> = row.get(1).ok();
+            if let (Some(sid), Some(epoch)) = (sid, epoch) {
+                out.insert(sid, epoch);
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn decode_content_value(row: &Row<'_>, column: &str) -> Result<(Value, bool), ImportError> {
+    match row.get_ref(column)? {
+        ValueRef::Null => Ok((Value::Null, false)),
+        ValueRef::Integer(n) => Ok((Value::from(n), false)),
+        ValueRef::Real(f) => Ok((
+            serde_json::Number::from_f64(f)
+                .map(Value::Number)
+                .unwrap_or(Value::Null),
+            false,
+        )),
+        ValueRef::Text(bytes) => {
+            let raw = String::from_utf8_lossy(bytes).into_owned();
+            match serde_json::from_str::<Value>(&raw) {
+                Ok(value) => Ok((value, false)),
+                // Text column that is not JSON: keep the raw text so the
+                // decoder can fall back to it verbatim.
+                Err(_) => Ok((Value::String(raw), false)),
+            }
+        }
+        ValueRef::Blob(bytes) => decode_zstd_blob(bytes),
+    }
+}
+
+/// Legacy `contentCodec.ts`: payloads ≥256 chars are zstd-compressed JSON.
+fn decode_zstd_blob(bytes: &[u8]) -> Result<(Value, bool), ImportError> {
+    match zstd::stream::decode_all(Cursor::new(bytes)) {
+        Ok(decompressed) => match serde_json::from_slice::<Value>(&decompressed) {
+            Ok(value) => Ok((value, false)),
+            Err(_) => Ok((
+                Value::String(String::from_utf8_lossy(&decompressed).into_owned()),
+                false,
+            )),
+        },
+        Err(_) => Ok((
+            Value::String(format!(
+                "<legacy compressed content could not be decoded: {} bytes>",
+                bytes.len()
+            )),
+            true,
+        )),
+    }
+}
+
+fn table_exists(conn: &Connection, table: &str) -> Result<bool, ImportError> {
+    let found: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type IN ('table', 'view') AND name = ?1",
+        [table],
+        |row| row.get(0),
+    )?;
+    Ok(found > 0)
+}
+
+fn table_columns(conn: &Connection, table: &str) -> Result<HashSet<String>, ImportError> {
+    let sql = format!("PRAGMA table_info(\"{table}\")");
+    let mut stmt = conn.prepare(&sql)?;
+    let mut rows = stmt.query([])?;
+    let mut columns = HashSet::new();
+    while let Some(row) = rows.next()? {
+        // PRAGMA table_info columns: cid, name, type, notnull, dflt_value, pk
+        let name: String = row.get(1)?;
+        columns.insert(name);
+    }
+    Ok(columns)
+}
+
+fn non_empty(value: &str) -> Option<String> {
+    if value.trim().is_empty() {
+        None
+    } else {
+        Some(value.to_string())
+    }
+}
+
+fn get_text(row: &Row<'_>, cols: &HashSet<String>, name: &str) -> Option<String> {
+    if !cols.contains(name) {
+        return None;
+    }
+    match row.get_ref(name).ok()? {
+        ValueRef::Null => None,
+        ValueRef::Integer(n) => Some(n.to_string()),
+        ValueRef::Real(f) => Some(f.to_string()),
+        ValueRef::Text(bytes) | ValueRef::Blob(bytes) => {
+            Some(String::from_utf8_lossy(bytes).into_owned())
+        }
+    }
+}
+
+fn get_optional_text(row: &Row<'_>, cols: &HashSet<String>, name: &str) -> Option<String> {
+    get_text(row, cols, name).and_then(|s| non_empty(&s))
+}
+
+fn get_i64(row: &Row<'_>, cols: &HashSet<String>, name: &str) -> Option<i64> {
+    if !cols.contains(name) {
+        return None;
+    }
+    let value = row.get_ref(name).ok()?;
+    match value {
+        ValueRef::Null => None,
+        ValueRef::Integer(n) => Some(n),
+        ValueRef::Real(f) => Some(f as i64),
+        ValueRef::Text(bytes) | ValueRef::Blob(bytes) => {
+            String::from_utf8_lossy(bytes).trim().parse::<i64>().ok()
+        }
+    }
+}
+
+/// A tiny helper to build a fresh temp file path for tests (avoids an extra
+/// dev-dependency on `tempfile`).
+#[doc(hidden)]
+pub fn unique_temp_path(tag: &str) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    std::env::temp_dir().join(format!(
+        "berry-importer-{tag}-{}-{:x}-{:x}.sqlite",
+        std::process::id(),
+        nanos,
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn create_full_schema(conn: &Connection) {
+        conn.execute_batch(
+            r#"
+            CREATE TABLE sessions (
+                id TEXT PRIMARY KEY,
+                tag TEXT,
+                namespace TEXT NOT NULL DEFAULT 'default',
+                machine_id TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                metadata TEXT,
+                model TEXT,
+                seq INTEGER DEFAULT 0
+            );
+            CREATE TABLE messages (
+                id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                seq INTEGER NOT NULL,
+                local_id TEXT,
+                invoked_at INTEGER,
+                scheduled_at INTEGER,
+                delivery_state TEXT NOT NULL DEFAULT 'queued'
+            );
+            CREATE TABLE message_epochs (
+                session_id TEXT PRIMARY KEY,
+                epoch INTEGER NOT NULL DEFAULT 0
+            );
+            "#,
+        )
+        .unwrap();
+    }
+
+    fn insert_session(conn: &Connection, id: &str, tag: &str, metadata: &str, ts: i64) {
+        conn.execute(
+            "INSERT INTO sessions (id, tag, namespace, machine_id, created_at, updated_at, metadata, model, seq)
+             VALUES (?1, ?2, 'default', 'machine-1', ?3, ?3, ?4, 'glm-5.4', 3)",
+            rusqlite::params![id, tag, ts, metadata],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn reads_full_schema_sessions_and_messages() {
+        let path = unique_temp_path("full");
+        {
+            let conn = Connection::open(&path).unwrap();
+            create_full_schema(&conn);
+            insert_session(
+                &conn,
+                "sess-a",
+                "tag-a",
+                r#"{"name":"My Session","flavor":"claude","path":"/work/a","machineId":"machine-meta"}"#,
+                1_700_000_000_000,
+            );
+            conn.execute(
+                "INSERT INTO sessions (id, tag, namespace, machine_id, created_at, updated_at, metadata, model, seq)
+                 VALUES ('sess-b', NULL, 'team', NULL, 1700000000100, 1700000000101, NULL, NULL, 0)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO messages (id, session_id, content, created_at, seq, local_id, invoked_at, scheduled_at, delivery_state)
+                 VALUES (?1, 'sess-a', ?2, 1700, 1, 'local-1', 1701, NULL, 'invoked')",
+                rusqlite::params![
+                    "m1",
+                    r#"{"role":"user","content":{"type":"text","text":"hello"}}"#
+                ],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO messages (id, session_id, content, created_at, seq, local_id, invoked_at, delivery_state)
+                 VALUES ('m2', 'sess-a', ?1, 1702, 2, NULL, NULL, 'queued')",
+                rusqlite::params![r#"{"foo":1}"#],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO message_epochs (session_id, epoch) VALUES ('sess-a', 2), ('sess-b', 0)",
+                [],
+            )
+            .unwrap();
+        }
+
+        let reader = LegacyReader::open(&path).unwrap();
+        assert!(reader.warnings().is_empty());
+        assert_eq!(reader.total_sessions().unwrap(), 2);
+        assert_eq!(reader.total_messages().unwrap(), 2);
+
+        let sessions = reader.read_sessions().unwrap();
+        assert_eq!(sessions.len(), 2);
+        let a = &sessions[0];
+        assert_eq!(a.id, "sess-a");
+        assert_eq!(a.tag.as_deref(), Some("tag-a"));
+        assert_eq!(a.namespace.as_deref(), Some("default"));
+        assert_eq!(a.machine_id.as_deref(), Some("machine-1"));
+        assert_eq!(a.created_at, 1_700_000_000_000);
+        assert_eq!(a.updated_at, 1_700_000_000_000);
+        assert_eq!(a.title.as_deref(), Some("My Session"));
+        assert_eq!(a.agent.as_deref(), Some("claude"));
+        assert_eq!(a.cwd.as_deref(), Some("/work/a"));
+        assert_eq!(a.model.as_deref(), Some("glm-5.4"));
+        assert_eq!(a.seq, 3);
+        let b = &sessions[1];
+        assert_eq!(b.id, "sess-b");
+        assert_eq!(b.namespace.as_deref(), Some("team"));
+        assert_eq!(b.created_at, 1_700_000_000_100);
+        assert!(b.metadata.is_none());
+
+        let msgs = reader.messages_for_session("sess-a").unwrap();
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0].id, "m1");
+        assert_eq!(msgs[0].seq, 1);
+        assert_eq!(msgs[0].local_id.as_deref(), Some("local-1"));
+        assert_eq!(msgs[0].invoked_at, Some(1701));
+        assert_eq!(msgs[0].delivery_state.as_deref(), Some("invoked"));
+        assert_eq!(msgs[0].content["role"], "user");
+        assert!(!msgs[0].content_undecodable);
+        assert_eq!(msgs[1].id, "m2");
+        assert_eq!(msgs[1].content["foo"], 1);
+        assert!(msgs[1].local_id.is_none());
+
+        let epochs = reader.message_epochs().unwrap();
+        assert_eq!(epochs.get("sess-a"), Some(&2));
+        assert_eq!(epochs.get("sess-b"), Some(&0));
+
+        drop(reader);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn reads_legacy_missing_columns_with_defaults() {
+        let path = unique_temp_path("minimal");
+        {
+            let conn = Connection::open(&path).unwrap();
+            // Pre-column-era schema: no namespace/machine_id/metadata/model;
+            // messages lack local_id/invoked_at/delivery_state/scheduled_at.
+            conn.execute_batch(
+                r#"
+                CREATE TABLE sessions (
+                    id TEXT PRIMARY KEY,
+                    tag TEXT,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
+                CREATE TABLE messages (
+                    id TEXT PRIMARY KEY,
+                    session_id TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    seq INTEGER NOT NULL
+                );
+                "#,
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO sessions (id, tag, created_at, updated_at) VALUES ('old-1', 'legacy', 100, 200)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO messages (id, session_id, content, created_at, seq) VALUES ('om1', 'old-1', 'not json at all', 150, 1)",
+                [],
+            )
+            .unwrap();
+        }
+
+        let reader = LegacyReader::open(&path).unwrap();
+        assert_eq!(
+            reader.warnings().len(),
+            2,
+            "warnings: {:?}",
+            reader.warnings()
+        );
+        assert!(reader.warnings()[0].contains("sessions table is missing"));
+        assert!(reader.warnings()[1].contains("messages table is missing"));
+
+        let sessions = reader.read_sessions().unwrap();
+        assert_eq!(sessions.len(), 1);
+        let s = &sessions[0];
+        assert_eq!(s.id, "old-1");
+        assert_eq!(s.tag.as_deref(), Some("legacy"));
+        assert!(s.namespace.is_none());
+        assert!(s.machine_id.is_none());
+        assert!(s.metadata.is_none());
+        assert!(s.title.is_none());
+        assert_eq!(s.created_at, 100);
+        assert_eq!(s.updated_at, 200);
+
+        let msgs = reader.messages_for_session("old-1").unwrap();
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].seq, 1);
+        assert_eq!(msgs[0].content, Value::String("not json at all".into()));
+        assert!(msgs[0].local_id.is_none());
+        assert!(msgs[0].invoked_at.is_none());
+        assert_eq!(msgs[0].delivery_state, None);
+
+        drop(reader);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn decodes_zstd_compressed_content_blob() {
+        let path = unique_temp_path("zstd");
+        let long_text = "line-".repeat(120); // > 256 chars so legacy would compress
+        let payload = serde_json::json!({
+            "role": "agent",
+            "content": {
+                "type": "codex",
+                "data": { "type": "message", "message": long_text.clone() }
+            }
+        });
+        let json = serde_json::to_vec(&payload).unwrap();
+        let compressed = zstd::stream::encode_all(Cursor::new(&json), 3).unwrap();
+        {
+            let conn = Connection::open(&path).unwrap();
+            create_full_schema(&conn);
+            insert_session(&conn, "sess-z", "z", "{}", 10);
+            conn.execute(
+                "INSERT INTO messages (id, session_id, content, created_at, seq, local_id, invoked_at, delivery_state)
+                 VALUES ('mz1', 'sess-z', ?1, 11, 1, NULL, NULL, 'queued')",
+                rusqlite::params![compressed],
+            )
+            .unwrap();
+        }
+
+        let reader = LegacyReader::open(&path).unwrap();
+        let msgs = reader.messages_for_session("sess-z").unwrap();
+        assert_eq!(msgs.len(), 1);
+        assert!(!msgs[0].content_undecodable);
+        assert_eq!(
+            msgs[0].content["content"]["data"]["message"],
+            Value::String(long_text)
+        );
+
+        drop(reader);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn rejects_missing_file_and_missing_sessions_table() {
+        let missing = unique_temp_path("missing");
+        let err = LegacyReader::open(&missing).unwrap_err();
+        assert!(matches!(err, ImportError::SqliteNotFound(_)));
+
+        let path = unique_temp_path("notable");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch("CREATE TABLE unrelated (x INTEGER)")
+                .unwrap();
+        }
+        let err = LegacyReader::open(&path).unwrap_err();
+        assert!(matches!(err, ImportError::InvalidSchema(_)));
+        let _ = std::fs::remove_file(&path);
+    }
+}

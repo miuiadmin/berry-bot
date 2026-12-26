@@ -13,6 +13,13 @@ const NOT_SETTINGS_KEYS = new Set([
     // Credentials, hub, device-bound state
     'berry_access_token::',
     'berry_passkey_session::',
+    // Rust Core bridge (v0.4): mode selection, hub URL, credentials and cached user identity are device-bound, not settings
+    'berry_core_',
+    'berry_core_mode',
+    'berry_core_hub_url',
+    'berry_core_access_token::',
+    'berry_core_auth_kind::',
+    'berry_core_user',
     'berry_hub_url',
     'berry_fallback_origins',
     'berry.push.disabled',

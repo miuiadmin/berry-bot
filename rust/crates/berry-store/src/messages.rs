@@ -1,0 +1,764 @@
+//! Message projection table helpers (REST timeline reads) and the
+//! full-text search index kept in sync with the `messages` projection.
+
+use std::collections::HashSet;
+
+use serde_json::Value;
+use sqlx::mysql::{MySql, MySqlRow};
+use sqlx::{Row, Transaction};
+
+use crate::models::{MessageDeleteOutcome, MessageRow, NewMessage};
+use crate::{Result, Store};
+
+fn row_to_message(row: &MySqlRow) -> Result<MessageRow> {
+    let content_raw: String = row.try_get("content")?;
+    let content: Value = serde_json::from_str(&content_raw)?;
+    Ok(MessageRow {
+        id: row.try_get("id")?,
+        session_id: row.try_get("session_id")?,
+        seq: row.try_get("seq")?,
+        local_id: row.try_get("local_id")?,
+        role: row.try_get("role")?,
+        content,
+        created_at: row.try_get("created_at")?,
+        invoked_at: row.try_get("invoked_at")?,
+        delivery_state: row.try_get("delivery_state")?,
+    })
+}
+
+const MESSAGE_COLUMNS: &str =
+    "id, session_id, seq, local_id, role, content, created_at, invoked_at, delivery_state";
+
+/// Recursively collect searchable text from a `messages.content` JSON value.
+///
+/// Supported shapes:
+/// - a bare JSON string (`"hello"`);
+/// - a text block object (`{"type":"text","text":"..."}`);
+/// - an array of blocks (`[{"type":"text","text":"..."}, ...]`);
+/// - nested containers holding `text` fields (e.g. `{"content": [...]}`, so
+///   any nested object/array is walked too).
+///
+/// Only `text` string values are indexed — JSON keys, `type`/`id` tags and
+/// unrelated scalars are deliberately skipped, and nothing is escaped: the
+/// stored index text is plain UTF-8 ready for snippet highlighting.
+fn collect_text(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::String(s) => {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                out.push(trimmed.to_string());
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_text(item, out);
+            }
+        }
+        Value::Object(map) => {
+            if let Some(Value::String(text)) = map.get("text") {
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    out.push(trimmed.to_string());
+                }
+            }
+            for (key, child) in map {
+                if key == "text" {
+                    continue;
+                }
+                if child.is_array() || child.is_object() {
+                    collect_text(child, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Extract the plain text indexed in `message_search` from a message's
+/// `content` JSON. Returns an empty string when the content carries no text.
+pub fn extract_searchable_text(content: &Value) -> String {
+    let mut parts = Vec::new();
+    collect_text(content, &mut parts);
+    parts.join("\n").trim().to_string()
+}
+
+/// Upsert (or clear) one `message_search` row inside `tx`. Empty text removes
+/// the row so stale content never stays searchable.
+pub(crate) async fn write_search_row(
+    tx: &mut Transaction<'_, MySql>,
+    session_id: &str,
+    message_id: &str,
+    seq: i64,
+    text: &str,
+) -> Result<()> {
+    if text.trim().is_empty() {
+        sqlx::query("DELETE FROM message_search WHERE session_id = ? AND message_id = ?")
+            .bind(session_id)
+            .bind(message_id)
+            .execute(&mut **tx)
+            .await?;
+    } else {
+        sqlx::query(
+            "INSERT INTO message_search (session_id, message_id, seq, text) VALUES (?, ?, ?, ?) \
+             ON DUPLICATE KEY UPDATE seq = VALUES(seq), text = VALUES(text)",
+        )
+        .bind(session_id)
+        .bind(message_id)
+        .bind(seq)
+        .bind(text)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Lock the owning `sessions` row for the rest of `tx`.
+///
+/// Per-session projected-message `seq` allocation takes this row lock first,
+/// then reads the session's current `MAX(seq)` and inserts `MAX(seq) + 1`.
+/// Serializing on the session row (instead of relying on `MAX(seq)`
+/// gap-locking, which is fragile on an empty table / index end) guarantees
+/// concurrent writers for the same session never receive the same `seq`.
+async fn lock_session_for_messages(
+    tx: &mut Transaction<'_, MySql>,
+    session_id: &str,
+) -> Result<()> {
+    let row = sqlx::query("SELECT id FROM sessions WHERE id = ? FOR UPDATE")
+        .bind(session_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    if row.is_none() {
+        return Err(crate::StoreError::SessionNotFound(session_id.to_string()));
+    }
+    Ok(())
+}
+
+/// Read `COALESCE(MAX(seq), 0) + 1` for one session inside `tx` (caller holds
+/// [`lock_session_for_messages`]). The `FOR UPDATE` read keeps the lookup a
+/// current read, so it always sees rows committed by the previous lock owner.
+async fn next_message_seq_in_tx(tx: &mut Transaction<'_, MySql>, session_id: &str) -> Result<i64> {
+    let max: Option<i64> = sqlx::query_scalar(
+        "SELECT seq FROM messages WHERE session_id = ? ORDER BY seq DESC LIMIT 1 FOR UPDATE",
+    )
+    .bind(session_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(max.unwrap_or(0) + 1)
+}
+
+impl Store {
+    /// Upsert a projected message by id with an explicit `seq`. The full-text
+    /// search index (`message_search`) is updated in the same transaction so
+    /// indexed text always mirrors the stored content.
+    ///
+    /// This is the legacy/importer/fork path: callers supply the row's `seq`
+    /// (imported history keeps its original, possibly interleaved, legacy seq).
+    /// New live projections should use [`Store::insert_message_next_seq`].
+    pub async fn insert_message(&self, new: NewMessage) -> Result<()> {
+        let content_json = serde_json::to_string(&new.content)?;
+        let search_text = extract_searchable_text(&new.content);
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "INSERT INTO messages (id, session_id, seq, local_id, role, content, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?) \
+             ON DUPLICATE KEY UPDATE content = VALUES(content), seq = VALUES(seq), \
+               local_id = VALUES(local_id), role = VALUES(role), created_at = VALUES(created_at)",
+        )
+        .bind(&new.id)
+        .bind(&new.session_id)
+        .bind(new.seq)
+        .bind(&new.local_id)
+        .bind(&new.role)
+        .bind(&content_json)
+        .bind(new.created_at)
+        .execute(&mut *tx)
+        .await?;
+        write_search_row(&mut tx, &new.session_id, &new.id, new.seq, &search_text).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Insert or update one projected message, assigning the session's next
+    /// monotonic `seq` (`COALESCE(MAX(seq), 0) + 1`) inside a transaction that
+    /// locks the owner `sessions` row (`SELECT ... FOR UPDATE`).
+    ///
+    /// - `new.seq` is ignored; the assigned (or retained, see below) `seq` is
+    ///   returned.
+    /// - A new message receives `MAX(seq) + 1`, so live projections follow
+    ///   insertion order and legacy rows imported with explicit (interleaved)
+    ///   seq values keep their original positions — the first new message
+    ///   lands at `legacy_max + 1`.
+    /// - Re-projecting an existing `(session_id, id)` (idempotent retry /
+    ///   re-settle) updates the row in place and keeps its **original** `seq`,
+    ///   so a retried prompt or re-settled assistant item never jumps later in
+    ///   the timeline.
+    /// - `message_search` stays in sync in the same transaction.
+    ///
+    /// Concurrent writers for one session are serialized by the session row
+    /// lock, so they never collide on `seq`. Different sessions are independent.
+    pub async fn insert_message_next_seq(&self, new: NewMessage) -> Result<i64> {
+        let content_json = serde_json::to_string(&new.content)?;
+        let search_text = extract_searchable_text(&new.content);
+        let mut tx = self.pool.begin().await?;
+        lock_session_for_messages(&mut tx, &new.session_id).await?;
+        let existing =
+            sqlx::query("SELECT seq FROM messages WHERE session_id = ? AND id = ? FOR UPDATE")
+                .bind(&new.session_id)
+                .bind(&new.id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let seq = match existing {
+            Some(row) => {
+                let seq: i64 = row.try_get("seq")?;
+                sqlx::query(
+                    "UPDATE messages SET local_id = ?, role = ?, content = ?, created_at = ? \
+                     WHERE session_id = ? AND id = ?",
+                )
+                .bind(&new.local_id)
+                .bind(&new.role)
+                .bind(&content_json)
+                .bind(new.created_at)
+                .bind(&new.session_id)
+                .bind(&new.id)
+                .execute(&mut *tx)
+                .await?;
+                seq
+            }
+            None => {
+                let seq = next_message_seq_in_tx(&mut tx, &new.session_id).await?;
+                sqlx::query(
+                    "INSERT INTO messages (id, session_id, seq, local_id, role, content, created_at) \
+                     VALUES (?, ?, ?, ?, ?, ?, ?)",
+                )
+                .bind(&new.id)
+                .bind(&new.session_id)
+                .bind(seq)
+                .bind(&new.local_id)
+                .bind(&new.role)
+                .bind(&content_json)
+                .bind(new.created_at)
+                .execute(&mut *tx)
+                .await?;
+                seq
+            }
+        };
+        write_search_row(&mut tx, &new.session_id, &new.id, seq, &search_text).await?;
+        tx.commit().await?;
+        Ok(seq)
+    }
+
+    /// Hard-delete one projected message row and its `message_search` row
+    /// without writing a `deleted_messages` tombstone or applying the
+    /// [`Store::delete_message`] closure. Used to roll back a projection that
+    /// was written just before a runner command send failed.
+    pub async fn remove_projected_message(
+        &self,
+        session_id: &str,
+        message_id: &str,
+    ) -> Result<bool> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("DELETE FROM message_search WHERE session_id = ? AND message_id = ?")
+            .bind(session_id)
+            .bind(message_id)
+            .execute(&mut *tx)
+            .await?;
+        let deleted = sqlx::query("DELETE FROM messages WHERE session_id = ? AND id = ?")
+            .bind(session_id)
+            .bind(message_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(deleted.rows_affected() > 0)
+    }
+
+    /// Position a queued prompt's projected user message at the boundary
+    /// between the already-ordered timeline and the prompts still waiting in
+    /// `session_prompt_queue`.
+    ///
+    /// Called when a queued prompt is dispatched (and when a failed dispatch
+    /// is rolled back): rows that are **not** still in the durable queue keep
+    /// their relative order; `message_id` is placed directly after them
+    /// (`MAX(non-queued seq) + 1`); the remaining queued prompts follow in
+    /// ascending `seq` order (FIFO), bumping any `seq` that would not increase.
+    /// `message_search.seq` is updated in the same transaction.
+    ///
+    /// Why: a prompt queued while a turn is active is projected at enqueue time
+    /// (`delivery_state = "queued"`), so its first `seq` predates the assistant
+    /// `message.settled` projected for the running turn (which takes
+    /// `MAX(seq) + 1`). Re-sequencing at dispatch time moves the dispatched
+    /// prompt after that settlement — and keeps the other queued prompts behind
+    /// it — so reloading history shows the turns in conversational order.
+    ///
+    /// Returns `Ok(Some(new_seq))` for the positioned row, `Ok(None)` when the
+    /// message row does not exist (projection failed at enqueue time), or an
+    /// error when the session is missing / the transaction fails.
+    pub async fn resequence_queued_prompt(
+        &self,
+        session_id: &str,
+        message_id: &str,
+    ) -> Result<Option<i64>> {
+        let mut tx = self.pool.begin().await?;
+        lock_session_for_messages(&mut tx, session_id).await?;
+        let rows = sqlx::query(
+            "SELECT id, seq FROM messages WHERE session_id = ? ORDER BY seq ASC, id ASC FOR UPDATE",
+        )
+        .bind(session_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let queue_rows =
+            sqlx::query("SELECT client_message_id FROM session_prompt_queue WHERE session_id = ?")
+                .bind(session_id)
+                .fetch_all(&mut *tx)
+                .await?;
+        let queued_ids: HashSet<String> = queue_rows
+            .iter()
+            .filter_map(|row| row.try_get::<String, _>("client_message_id").ok())
+            .collect();
+
+        let mut ordered: Vec<(String, i64)> = Vec::with_capacity(rows.len());
+        for row in &rows {
+            ordered.push((row.try_get("id")?, row.try_get("seq")?));
+        }
+        let Some(target_seq) = ordered
+            .iter()
+            .find(|(id, _)| id == message_id)
+            .map(|(_, seq)| *seq)
+        else {
+            return Ok(None);
+        };
+
+        // Everything not still in the durable queue keeps its relative order;
+        // the target is treated as the head of the queue block (even if the
+        // caller has not deleted its queue row yet).
+        let mut max_fixed: i64 = 0;
+        let mut queued: Vec<(String, i64)> = Vec::new();
+        for (id, seq) in &ordered {
+            if id == message_id {
+                continue;
+            }
+            if queued_ids.contains(id) {
+                queued.push((id.clone(), *seq));
+            } else {
+                max_fixed = max_fixed.max(*seq);
+            }
+        }
+        let queued_increasing = queued.windows(2).all(|w| w[0].1 < w[1].1);
+        let already_placed = target_seq > max_fixed
+            && queued.iter().all(|(_, seq)| *seq > target_seq)
+            && queued_increasing;
+        if already_placed {
+            return Ok(Some(target_seq));
+        }
+
+        let mut updates: Vec<(String, i64)> = Vec::new();
+        let new_seq = max_fixed + 1;
+        let mut prev = new_seq;
+        updates.push((message_id.to_string(), new_seq));
+        for (id, seq) in queued {
+            if seq > prev {
+                prev = seq;
+            } else {
+                prev += 1;
+                updates.push((id, prev));
+            }
+        }
+        for (id, seq) in &updates {
+            sqlx::query("UPDATE messages SET seq = ? WHERE session_id = ? AND id = ?")
+                .bind(seq)
+                .bind(session_id)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query(
+                "UPDATE message_search SET seq = ? WHERE session_id = ? AND message_id = ?",
+            )
+            .bind(seq)
+            .bind(session_id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(Some(new_seq))
+    }
+
+    /// Fetch one projected message by `(session_id, id)`.
+    pub async fn get_message(
+        &self,
+        session_id: &str,
+        message_id: &str,
+    ) -> Result<Option<MessageRow>> {
+        let sql = format!("SELECT {MESSAGE_COLUMNS} FROM messages WHERE session_id = ? AND id = ?");
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(session_id)
+            .bind(message_id)
+            .fetch_optional(&self.pool)
+            .await?;
+        match row {
+            Some(row) => Ok(Some(row_to_message(&row)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Update one projected message's `delivery_state`
+    /// (`queued` / `dispatched` / `cancelled` ...). Returns `true` when a row
+    /// was updated, `false` when no `(session_id, id)` row exists.
+    pub async fn set_message_delivery_state(
+        &self,
+        session_id: &str,
+        message_id: &str,
+        state: &str,
+    ) -> Result<bool> {
+        let res =
+            sqlx::query("UPDATE messages SET delivery_state = ? WHERE session_id = ? AND id = ?")
+                .bind(state)
+                .bind(session_id)
+                .bind(message_id)
+                .execute(&self.pool)
+                .await?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    /// List projected messages for a session in ascending `seq` order.
+    ///
+    /// - `before_seq`: exclusive upper bound; returns the newest `limit` rows
+    ///   below it (backward pagination).
+    /// - `after_seq`: exclusive lower bound; when used alone returns the
+    ///   earliest `limit` rows above it (forward catch-up).
+    /// - both: returns the newest `limit` rows inside the open range
+    ///   `(after_seq, before_seq)`.
+    /// - neither: returns the newest `limit` rows (tail window).
+    ///
+    /// Rows are ordered by `(seq, id)` so duplicate legacy `seq` values order
+    /// deterministically.
+    pub async fn list_messages_window(
+        &self,
+        session_id: &str,
+        limit: i64,
+        before_seq: Option<i64>,
+        after_seq: Option<i64>,
+    ) -> Result<Vec<MessageRow>> {
+        let limit = limit.clamp(1, 500);
+        let (rows, flip) = match (before_seq, after_seq) {
+            (None, Some(after)) => {
+                let sql = format!(
+                    "SELECT {MESSAGE_COLUMNS} FROM messages \
+                     WHERE session_id = ? AND seq > ? ORDER BY seq ASC, id ASC LIMIT ?"
+                );
+                let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .bind(session_id)
+                    .bind(after)
+                    .bind(limit)
+                    .fetch_all(&self.pool)
+                    .await?;
+                (rows, false)
+            }
+            (Some(before), None) => {
+                let sql = format!(
+                    "SELECT {MESSAGE_COLUMNS} FROM messages \
+                     WHERE session_id = ? AND seq < ? ORDER BY seq DESC, id DESC LIMIT ?"
+                );
+                let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .bind(session_id)
+                    .bind(before)
+                    .bind(limit)
+                    .fetch_all(&self.pool)
+                    .await?;
+                (rows, true)
+            }
+            (Some(before), Some(after)) => {
+                let sql = format!(
+                    "SELECT {MESSAGE_COLUMNS} FROM messages \
+                     WHERE session_id = ? AND seq > ? AND seq < ? \
+                     ORDER BY seq DESC, id DESC LIMIT ?"
+                );
+                let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .bind(session_id)
+                    .bind(after)
+                    .bind(before)
+                    .bind(limit)
+                    .fetch_all(&self.pool)
+                    .await?;
+                (rows, true)
+            }
+            (None, None) => {
+                let sql = format!(
+                    "SELECT {MESSAGE_COLUMNS} FROM messages \
+                     WHERE session_id = ? ORDER BY seq DESC, id DESC LIMIT ?"
+                );
+                let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .bind(session_id)
+                    .bind(limit)
+                    .fetch_all(&self.pool)
+                    .await?;
+                (rows, true)
+            }
+        };
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            out.push(row_to_message(row)?);
+        }
+        if flip {
+            out.reverse();
+        }
+        Ok(out)
+    }
+
+    /// List messages for a session in ascending seq order (tail window).
+    pub async fn list_messages(
+        &self,
+        session_id: &str,
+        limit: i64,
+        before_seq: Option<i64>,
+    ) -> Result<Vec<MessageRow>> {
+        self.list_messages_window(session_id, limit, before_seq, None)
+            .await
+    }
+
+    /// List up to `limit` messages with `seq > after_seq`, ascending
+    /// (earliest first) — forward catch-up from a known cursor.
+    pub async fn list_messages_after(
+        &self,
+        session_id: &str,
+        limit: i64,
+        after_seq: i64,
+    ) -> Result<Vec<MessageRow>> {
+        self.list_messages_window(session_id, limit, None, Some(after_seq))
+            .await
+    }
+}
+
+impl Store {
+    /// Delete one projected message plus its closure (B-04).
+    ///
+    /// The closure over the `messages` projection is:
+    /// - the target row itself;
+    /// - projection duplicates sharing the same `seq`;
+    /// - rows sharing the same non-empty `local_id` (client message id).
+    ///
+    /// Associated `message_search` rows are removed and tombstones are written
+    /// to `deleted_messages` in the same transaction. If the target carries a
+    /// `local_id` and a queued prompt with that client message id is still in
+    /// `session_prompt_queue`, that queued prompt row is removed too.
+    ///
+    /// The immutable event log (`session_events`) is **not** rewritten: no
+    /// `message.deleted` event variant exists in protocol v1, so event replay
+    /// / live events remain untouched (documented in `protocol-v1.md`).
+    /// Returns `StoreError::MessageNotFound` when the target is absent.
+    pub async fn delete_message(
+        &self,
+        session_id: &str,
+        message_id: &str,
+    ) -> Result<MessageDeleteOutcome> {
+        let mut tx = self.pool.begin().await?;
+        let target = sqlx::query(
+            "SELECT id, seq, local_id FROM messages WHERE session_id = ? AND id = ? FOR UPDATE",
+        )
+        .bind(session_id)
+        .bind(message_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(target) = target else {
+            return Err(crate::StoreError::MessageNotFound(message_id.to_string()));
+        };
+        let target_seq: i64 = target.try_get("seq")?;
+        let target_local_id: Option<String> = target.try_get("local_id")?;
+
+        let rows = match target_local_id.as_deref().filter(|s| !s.trim().is_empty()) {
+            Some(local_id) => {
+                sqlx::query(
+                    "SELECT id, seq, local_id FROM messages \
+                     WHERE session_id = ? AND (seq = ? OR local_id = ?) \
+                     ORDER BY seq ASC, id ASC",
+                )
+                .bind(session_id)
+                .bind(target_seq)
+                .bind(local_id)
+                .fetch_all(&mut *tx)
+                .await?
+            }
+            None => {
+                sqlx::query(
+                    "SELECT id, seq, local_id FROM messages \
+                     WHERE session_id = ? AND seq = ? ORDER BY seq ASC, id ASC",
+                )
+                .bind(session_id)
+                .bind(target_seq)
+                .fetch_all(&mut *tx)
+                .await?
+            }
+        };
+        let now = crate::store::now_ms();
+        let mut deleted_ids = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let id: String = row.try_get("id")?;
+            let seq: i64 = row.try_get("seq")?;
+            let local_id: Option<String> = row.try_get("local_id")?;
+            sqlx::query("DELETE FROM message_search WHERE session_id = ? AND message_id = ?")
+                .bind(session_id)
+                .bind(&id)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM messages WHERE session_id = ? AND id = ?")
+                .bind(session_id)
+                .bind(&id)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query(
+                "INSERT INTO deleted_messages (session_id, message_id, seq, deleted_at) \
+                 VALUES (?, ?, ?, ?) \
+                 ON DUPLICATE KEY UPDATE seq = VALUES(seq), deleted_at = VALUES(deleted_at)",
+            )
+            .bind(session_id)
+            .bind(&id)
+            .bind(seq)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+            if let Some(local_id) = local_id.as_deref().filter(|s| !s.trim().is_empty()) {
+                sqlx::query(
+                    "DELETE FROM session_prompt_queue WHERE session_id = ? AND client_message_id = ?",
+                )
+                .bind(session_id)
+                .bind(local_id)
+                .execute(&mut *tx)
+                .await?;
+            }
+            deleted_ids.push(id);
+        }
+        tx.commit().await?;
+        let deleted_count = deleted_ids.len() as u64;
+        Ok(MessageDeleteOutcome {
+            deleted_message_ids: deleted_ids,
+            deleted_count,
+            expanded_reason: (deleted_count > 1).then(|| "projection_group".to_string()),
+        })
+    }
+
+    /// Truncate the projected message timeline: delete every `messages` row of
+    /// `session_id` with `seq >= from_seq` (inclusive), along with its
+    /// `message_search` rows and matching queued prompts, writing tombstones.
+    /// `from_seq` must be `>= 0` (`StoreError::InvalidEvent` otherwise).
+    pub async fn truncate_messages(
+        &self,
+        session_id: &str,
+        from_seq: i64,
+    ) -> Result<MessageDeleteOutcome> {
+        if from_seq < 0 {
+            return Err(crate::StoreError::InvalidEvent(format!(
+                "from_seq must be >= 0 (got {from_seq})"
+            )));
+        }
+        let mut tx = self.pool.begin().await?;
+        let rows = sqlx::query(
+            "SELECT id, seq, local_id FROM messages \
+             WHERE session_id = ? AND seq >= ? ORDER BY seq ASC, id ASC FOR UPDATE",
+        )
+        .bind(session_id)
+        .bind(from_seq)
+        .fetch_all(&mut *tx)
+        .await?;
+        let now = crate::store::now_ms();
+        let mut deleted_ids = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let id: String = row.try_get("id")?;
+            let seq: i64 = row.try_get("seq")?;
+            let local_id: Option<String> = row.try_get("local_id")?;
+            sqlx::query("DELETE FROM message_search WHERE session_id = ? AND message_id = ?")
+                .bind(session_id)
+                .bind(&id)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM messages WHERE session_id = ? AND id = ?")
+                .bind(session_id)
+                .bind(&id)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query(
+                "INSERT INTO deleted_messages (session_id, message_id, seq, deleted_at) \
+                 VALUES (?, ?, ?, ?) \
+                 ON DUPLICATE KEY UPDATE seq = VALUES(seq), deleted_at = VALUES(deleted_at)",
+            )
+            .bind(session_id)
+            .bind(&id)
+            .bind(seq)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+            if let Some(local_id) = local_id.as_deref().filter(|s| !s.trim().is_empty()) {
+                sqlx::query(
+                    "DELETE FROM session_prompt_queue WHERE session_id = ? AND client_message_id = ?",
+                )
+                .bind(session_id)
+                .bind(local_id)
+                .execute(&mut *tx)
+                .await?;
+            }
+            deleted_ids.push(id);
+        }
+        tx.commit().await?;
+        let deleted_count = deleted_ids.len() as u64;
+        Ok(MessageDeleteOutcome {
+            deleted_message_ids: deleted_ids,
+            deleted_count,
+            expanded_reason: None,
+        })
+    }
+
+    /// List tombstones recorded by message deletion (diagnostics / tests).
+    pub async fn list_deleted_message_ids(&self, session_id: &str) -> Result<Vec<String>> {
+        let rows = sqlx::query(
+            "SELECT message_id FROM deleted_messages WHERE session_id = ? ORDER BY seq ASC, message_id ASC",
+        )
+        .bind(session_id)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            out.push(row.try_get("message_id")?);
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn extracts_text_from_supported_content_shapes() {
+        assert_eq!(
+            extract_searchable_text(&json!({"type": "text", "text": "你好 world"})),
+            "你好 world"
+        );
+        assert_eq!(
+            extract_searchable_text(&json!("plain string")),
+            "plain string"
+        );
+        assert_eq!(
+            extract_searchable_text(&json!([
+                {"type": "text", "text": "第一段"},
+                {"type": "tool_use", "name": "Bash", "input": {"command": "ls"}},
+                {"type": "text", "text": "第二段"}
+            ])),
+            "第一段\n第二段"
+        );
+        // Nested wrappers are walked; JSON keys / tags are never indexed.
+        assert_eq!(
+            extract_searchable_text(&json!({"content": [{"blocks": [{"text": "nested"}]}]})),
+            "nested"
+        );
+        // No text anywhere -> empty (caller skips writing an index row).
+        assert_eq!(
+            extract_searchable_text(&json!({"type": "tool_use", "id": "t1"})),
+            ""
+        );
+        assert_eq!(extract_searchable_text(&json!(42)), "");
+        assert_eq!(extract_searchable_text(&json!("")), "");
+        assert_eq!(
+            extract_searchable_text(&json!({"type": "text", "text": "   "})),
+            ""
+        );
+    }
+}

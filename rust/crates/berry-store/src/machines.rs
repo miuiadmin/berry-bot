@@ -1,0 +1,117 @@
+//! Machine (runner) registry.
+
+use serde_json::Value;
+use sqlx::Row;
+use sqlx::mysql::MySqlRow;
+
+use crate::models::{MachineRow, NewMachine};
+use crate::store::now_ms;
+use crate::{Result, Store, StoreError};
+
+fn row_to_machine(row: &MySqlRow) -> Result<MachineRow> {
+    let caps_raw: Option<String> = row.try_get("capabilities")?;
+    let meta_raw: Option<String> = row.try_get("metadata")?;
+    Ok(MachineRow {
+        id: row.try_get("id")?,
+        namespace: row.try_get("namespace")?,
+        name: row.try_get("name")?,
+        runner_version: row.try_get("runner_version")?,
+        capabilities: parse_opt_json(caps_raw)?,
+        online_state: row.try_get("online_state")?,
+        last_seen_at: row.try_get("last_seen_at")?,
+        metadata: parse_opt_json(meta_raw)?,
+        created_at: row.try_get("created_at")?,
+        updated_at: row.try_get("updated_at")?,
+    })
+}
+
+fn parse_opt_json(raw: Option<String>) -> Result<Option<Value>> {
+    match raw {
+        Some(s) if !s.is_empty() => Ok(Some(serde_json::from_str(&s)?)),
+        _ => Ok(None),
+    }
+}
+
+const MACHINE_COLUMNS: &str = "id, namespace, name, runner_version, capabilities, online_state, last_seen_at, metadata, created_at, updated_at";
+
+impl Store {
+    /// Insert or update a machine by id.
+    pub async fn upsert_machine(&self, new: NewMachine) -> Result<MachineRow> {
+        let namespace = new.namespace.unwrap_or_else(|| "default".to_string());
+        let now = now_ms();
+        let caps = match new.capabilities {
+            Some(v) => Some(serde_json::to_string(&v)?),
+            None => None,
+        };
+        let online = if new.online { "online" } else { "offline" };
+        sqlx::query(
+            "INSERT INTO machines (id, namespace, name, runner_version, capabilities, online_state, last_seen_at, metadata, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?) \
+             ON DUPLICATE KEY UPDATE name = VALUES(name), runner_version = VALUES(runner_version), capabilities = VALUES(capabilities), \
+               online_state = VALUES(online_state), last_seen_at = VALUES(last_seen_at), updated_at = VALUES(updated_at)",
+        )
+        .bind(&new.id)
+        .bind(&namespace)
+        .bind(&new.name)
+        .bind(&new.runner_version)
+        .bind(&caps)
+        .bind(online)
+        .bind(now)
+        .bind(now)
+        .bind(now)
+        .execute(&self.pool)
+        .await?;
+        self.get_machine(&new.id)
+            .await?
+            .ok_or_else(|| StoreError::MachineNotFound(new.id.clone()))
+    }
+
+    pub async fn get_machine(&self, id: &str) -> Result<Option<MachineRow>> {
+        let sql = format!("SELECT {MACHINE_COLUMNS} FROM machines WHERE id = ?");
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?;
+        match row {
+            Some(row) => Ok(Some(row_to_machine(&row)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub async fn list_machines(&self, namespace: Option<&str>) -> Result<Vec<MachineRow>> {
+        let rows = match namespace {
+            Some(ns) => {
+                let sql = format!(
+                    "SELECT {MACHINE_COLUMNS} FROM machines WHERE namespace = ? ORDER BY last_seen_at DESC, id ASC"
+                );
+                sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .bind(ns)
+                    .fetch_all(&self.pool)
+                    .await?
+            }
+            None => {
+                let sql = format!(
+                    "SELECT {MACHINE_COLUMNS} FROM machines ORDER BY last_seen_at DESC, id ASC"
+                );
+                sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .fetch_all(&self.pool)
+                    .await?
+            }
+        };
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            out.push(row_to_machine(&row)?);
+        }
+        Ok(out)
+    }
+
+    pub async fn mark_machine_offline(&self, id: &str) -> Result<()> {
+        let now = now_ms();
+        sqlx::query("UPDATE machines SET online_state = 'offline', updated_at = ? WHERE id = ?")
+            .bind(now)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+}

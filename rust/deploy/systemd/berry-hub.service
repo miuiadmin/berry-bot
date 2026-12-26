@@ -1,0 +1,34 @@
+[Unit]
+Description=Berry Core (berry-hub) — Rust hub
+Documentation=file:/opt/berry/docs/quickstart.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=berry
+Group=berry
+EnvironmentFile=/etc/berry/hub.env
+WorkingDirectory=/var/lib/berry
+ExecStart=/opt/berry/bin/berry-hub
+Restart=always
+RestartSec=2
+TimeoutStopSec=20
+LimitNOFILE=65535
+StateDirectory=berry
+StateDirectoryMode=0750
+# 基本加固；如需目录浏览 BERRY_DIRECTORY_ROOTS 指向 /home 下，保留 ProtectHome 未开启。
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+PrivateTmp=true
+PrivateDevices=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/var/lib/berry
+
+[Install]
+WantedBy=multi-user.target

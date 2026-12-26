@@ -1,0 +1,456 @@
+//! H-16 child-process tracking and orphan reaping.
+//!
+//! Every agent child process spawned by an adapter is recorded under
+//! `<state_dir>/children/<pid>.json` (`0600`) together with the owning runner
+//! pid, session/turn ids and the process start marker (`ps -o lstart=`). The
+//! record is removed when the child exits normally. On runner startup
+//! [`reap_orphans`] removes records whose pid is dead, refuses to touch a pid
+//! whose start marker changed (pid reuse), and terminates still-running agent
+//! children left behind by a runner process that is gone (`SIGTERM`, then
+//! `SIGKILL` after a short grace). Set `BERRY_RUNNER_REAP_ORPHAN_CHILDREN=0`
+//! to disable terminating live orphans (dead records are still cleaned).
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::state::{atomic_write_json, now_ms};
+
+pub const CHILDREN_DIR: &str = "children";
+/// Set to `0`/`false` to disable killing live orphan children on startup.
+pub const REAP_ENV: &str = "BERRY_RUNNER_REAP_ORPHAN_CHILDREN";
+
+/// Persisted record of one spawned agent child.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChildRecord {
+    pub pid: u32,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub agent: Option<String>,
+    #[serde(default)]
+    pub turn_id: Option<String>,
+    /// Runner process that spawned the child.
+    pub runner_pid: u32,
+    #[serde(default)]
+    pub started_at: i64,
+    /// `ps -o lstart=` start marker; guards against pid reuse.
+    #[serde(default)]
+    pub start_marker: Option<String>,
+}
+
+/// `kill(pid, 0)` liveness probe (Unix). Returns `false` for pid 0.
+pub fn pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        // SAFETY: `kill(pid, 0)` performs only a permission/existence check.
+        unsafe extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        let rc = unsafe { kill(pid as i32, 0) };
+        if rc == 0 {
+            return true;
+        }
+        // EPERM (1) means the process exists but is owned by someone else.
+        std::io::Error::last_os_error().raw_os_error() == Some(1)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
+/// Send a signal to `pid` (Unix).
+fn signal_pid(pid: u32, sig: i32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        // SAFETY: plain `kill(2)` invocation; errors are ignored by caller.
+        unsafe extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        unsafe { kill(pid as i32, sig) == 0 }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (pid, sig);
+        false
+    }
+}
+
+/// Process start marker from `ps -o lstart= -p <pid>` (None when unavailable).
+pub fn process_start_marker(pid: u32) -> Option<String> {
+    let output = std::process::Command::new("ps")
+        .args(["-o", "lstart=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if text.is_empty() { None } else { Some(text) }
+}
+
+/// Records spawned agent children under `<state_dir>/children/`.
+#[derive(Debug)]
+pub struct ProcessTracker {
+    dir: PathBuf,
+}
+
+impl ProcessTracker {
+    pub fn new(state_dir: &Path) -> Self {
+        Self {
+            dir: state_dir.join(CHILDREN_DIR),
+        }
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    fn record_path(&self, pid: u32) -> PathBuf {
+        self.dir.join(format!("{pid}.json"))
+    }
+
+    /// Record a spawned child. Returns the record on success.
+    pub fn track(
+        &self,
+        pid: u32,
+        session_id: &str,
+        agent: &str,
+        turn_id: &str,
+    ) -> Option<ChildRecord> {
+        if pid == 0 {
+            return None;
+        }
+        let record = ChildRecord {
+            pid,
+            session_id: Some(session_id.to_string()),
+            agent: Some(agent.to_string()),
+            turn_id: Some(turn_id.to_string()),
+            runner_pid: std::process::id(),
+            started_at: now_ms(),
+            start_marker: process_start_marker(pid),
+        };
+        let path = self.record_path(pid);
+        match atomic_write_json(&path, &record) {
+            Ok(()) => Some(record),
+            Err(err) => {
+                tracing::debug!(path = %path.display(), error = %err, "failed to persist child record");
+                None
+            }
+        }
+    }
+
+    /// Remove the record for a child that has exited.
+    pub fn untrack(&self, pid: u32) {
+        let _ = std::fs::remove_file(self.record_path(pid));
+    }
+
+    /// All readable child records.
+    pub fn records(&self) -> Vec<ChildRecord> {
+        let mut out = Vec::new();
+        let Ok(entries) = std::fs::read_dir(&self.dir) else {
+            return out;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            if let Ok(raw) = std::fs::read_to_string(&path)
+                && let Ok(record) = serde_json::from_str::<ChildRecord>(&raw)
+            {
+                out.push(record);
+            }
+        }
+        out.sort_by_key(|r| r.pid);
+        out
+    }
+}
+
+/// Result of a startup orphan sweep.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ReapReport {
+    /// Records for dead children removed.
+    pub dead_removed: usize,
+    /// Records for reused pids / corrupt records removed.
+    pub stale_removed: usize,
+    /// Live orphan children terminated.
+    pub children_terminated: usize,
+}
+
+/// Startup orphan cleanup for `<state_dir>/children/`.
+///
+/// - dead pid → remove record;
+/// - alive pid whose start marker changed → pid reuse, remove record only;
+/// - alive pid owned by a dead runner (and marker matches) → terminate child
+///   (`SIGTERM`, then `SIGKILL` after a short grace) and remove record.
+pub fn reap_orphans(state_dir: &Path) -> ReapReport {
+    let mut report = ReapReport::default();
+    let dir = state_dir.join(CHILDREN_DIR);
+    let kill_enabled = std::env::var(REAP_ENV)
+        .ok()
+        .map(|v| {
+            let v = v.trim().to_ascii_lowercase();
+            !(v == "0" || v == "false" || v == "off")
+        })
+        .unwrap_or(true);
+    let self_pid = std::process::id();
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return report;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            if path.to_string_lossy().contains(".tmp-") {
+                let _ = std::fs::remove_file(&path);
+            }
+            continue;
+        }
+        let raw = match std::fs::read_to_string(&path) {
+            Ok(raw) => raw,
+            Err(_) => {
+                let _ = std::fs::remove_file(&path);
+                report.stale_removed += 1;
+                continue;
+            }
+        };
+        let record: ChildRecord = match serde_json::from_str(&raw) {
+            Ok(record) => record,
+            Err(_) => {
+                let _ = std::fs::remove_file(&path);
+                report.stale_removed += 1;
+                continue;
+            }
+        };
+        if !pid_alive(record.pid) {
+            let _ = std::fs::remove_file(&path);
+            report.dead_removed += 1;
+            continue;
+        }
+        // Verify the pid still refers to the process we spawned.
+        if let (Some(expected), Some(actual)) = (
+            record.start_marker.as_deref(),
+            process_start_marker(record.pid),
+        ) && expected.trim() != actual.trim()
+        {
+            tracing::warn!(
+                pid = record.pid,
+                "child record pid was reused by another process; removing stale record"
+            );
+            let _ = std::fs::remove_file(&path);
+            report.stale_removed += 1;
+            continue;
+        }
+        // Live child: only reap when its owning runner is gone and we are the
+        // process actually starting up.
+        let owner_alive = record.runner_pid == self_pid || pid_alive(record.runner_pid);
+        if owner_alive {
+            continue;
+        }
+        if kill_enabled && record.start_marker.is_some() {
+            tracing::warn!(
+                pid = record.pid,
+                session_id = ?record.session_id,
+                agent = ?record.agent,
+                "terminating orphaned agent child left by a dead runner"
+            );
+            terminate_child(record.pid);
+            report.children_terminated += 1;
+        }
+        let _ = std::fs::remove_file(&path);
+        report.stale_removed += 1;
+    }
+    report
+}
+
+/// Terminate a child: `SIGTERM`, wait up to ~500ms, then `SIGKILL`.
+fn terminate_child(pid: u32) {
+    #[cfg(unix)]
+    {
+        signal_pid(pid, 15);
+        let deadline = std::time::Instant::now() + Duration::from_millis(500);
+        while std::time::Instant::now() < deadline {
+            if !pid_alive(pid) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if pid_alive(pid) {
+            signal_pid(pid, 9);
+            let deadline = std::time::Instant::now() + Duration::from_millis(200);
+            while std::time::Instant::now() < deadline && pid_alive(pid) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+    }
+}
+
+/// Stable short hash helper (used by tests / diagnostics).
+pub fn short_hash(input: &str) -> String {
+    let digest = Sha256::digest(input.as_bytes());
+    hex::encode(&digest[..4])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let seq = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "berry-runner-process-{tag}-{}-{nanos:x}-{seq}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[cfg(unix)]
+    fn spawn_sleeper() -> std::process::Child {
+        std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep")
+    }
+
+    #[test]
+    fn pid_alive_detects_current_process_and_rejects_zero() {
+        assert!(pid_alive(std::process::id()));
+        assert!(!pid_alive(0));
+    }
+
+    #[test]
+    fn track_untrack_roundtrip() {
+        let dir = temp_dir("track");
+        let tracker = ProcessTracker::new(&dir);
+        let rec = tracker
+            .track(std::process::id(), "sess-1", "claude", "turn_1")
+            .expect("tracked");
+        assert_eq!(rec.pid, std::process::id());
+        assert_eq!(rec.runner_pid, std::process::id());
+        assert_eq!(rec.session_id.as_deref(), Some("sess-1"));
+        let records = tracker.records();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].pid, std::process::id());
+        tracker.untrack(std::process::id());
+        assert!(tracker.records().is_empty());
+        assert!(tracker.track(0, "s", "a", "t").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reap_removes_dead_child_records() {
+        let dir = temp_dir("dead");
+        let tracker = ProcessTracker::new(&dir);
+        let mut child = spawn_sleeper();
+        let pid = child.id();
+        // Record the child then let it exit.
+        tracker
+            .track(pid, "sess-dead", "mock", "turn_1")
+            .expect("track");
+        let _ = child.wait();
+        let report = reap_orphans(&dir);
+        assert_eq!(report.dead_removed, 1, "{report:?}");
+        assert!(tracker.records().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reap_terminates_live_orphan_from_dead_runner() {
+        let dir = temp_dir("orphan");
+        let tracker = ProcessTracker::new(&dir);
+        let mut child = spawn_sleeper();
+        let pid = child.id();
+        let record = ChildRecord {
+            pid,
+            session_id: Some("sess-orphan".into()),
+            agent: Some("mock".into()),
+            turn_id: Some("turn_1".into()),
+            // A pid that is guaranteed dead (we reaped it above).
+            runner_pid: 1_000_000_000,
+            started_at: now_ms(),
+            start_marker: process_start_marker(pid),
+        };
+        atomic_write_json(&tracker.record_path(pid), &record).unwrap();
+        let report = reap_orphans(&dir);
+        assert_eq!(report.children_terminated, 1, "{report:?}");
+        assert!(tracker.records().is_empty());
+        let status = child.wait().expect("reaped child exits");
+        assert!(
+            !status.success(),
+            "terminated child should not report success"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reap_leaves_children_of_live_runners_alone() {
+        let dir = temp_dir("live");
+        let tracker = ProcessTracker::new(&dir);
+        let mut child = spawn_sleeper();
+        let pid = child.id();
+        tracker
+            .track(pid, "sess-live", "mock", "turn_1")
+            .expect("track");
+        let report = reap_orphans(&dir);
+        assert_eq!(report, ReapReport::default());
+        assert_eq!(tracker.records().len(), 1);
+        let _ = child.kill();
+        let _ = child.wait();
+        tracker.untrack(pid);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reap_removes_corrupt_and_mismatched_marker_records() {
+        let dir = temp_dir("corrupt");
+        let children = dir.join(CHILDREN_DIR);
+        std::fs::create_dir_all(&children).unwrap();
+        std::fs::write(children.join("12345.json"), "{bad").unwrap();
+        let record = ChildRecord {
+            pid: std::process::id(),
+            session_id: None,
+            agent: None,
+            turn_id: None,
+            runner_pid: 1_000_000_000,
+            started_at: now_ms(),
+            start_marker: Some("Thu Jan  1 00:00:00 1970".into()),
+        };
+        atomic_write_json(
+            &children.join(format!("{}.json", std::process::id())),
+            &record,
+        )
+        .unwrap();
+        let report = reap_orphans(&dir);
+        assert_eq!(report.dead_removed, 0);
+        assert_eq!(report.stale_removed, 2, "{report:?}");
+        assert_eq!(report.children_terminated, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

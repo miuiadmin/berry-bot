@@ -1,0 +1,901 @@
+//! Per-session prompt queue + active-turn coordination (M3 B3a/B3b).
+//!
+//! A prompt posted while the session has no active turn takes the existing
+//! immediate dispatch path (no hub events, state `dispatched`). When a turn is
+//! active the prompt is queued in the durable `session_prompt_queue` table
+//! (`prompt.queued`), and the queue head is dispatched (`prompt.consumed` +
+//! `hub.command.prompt`) as soon as the active turn ends. Because the queue is
+//! persisted in MySQL it survives a hub restart: a fresh hub sees the queued
+//! rows via `GET .../queue` and dispatches the head on runner `runner.hello`
+//! (or the next `turn.ended`).
+//!
+//! Lock discipline: `active_turns` and `stale_turns` are only held for short
+//! synchronous sections — never across `.await` on I/O or a channel send.
+//! Cross-step transitions (active check -> peek/pop -> append event -> send
+//! frame) are serialized by [`AppState::queue_gate`]; the data locks are
+//! acquired and released inside the gate's critical section.
+
+use std::collections::HashSet;
+
+use berry_protocol::{
+    AttachmentRef, BERRY_EVENT_SCHEMA_VERSION, BerryEvent, BerryEventPayload, CancelCommandParams,
+    Channel, CommandResponse, EventIdInput, EventSource, Origin, PromptCommandParams,
+    QueuedPromptActionResponse, QueuedPromptDto, SourceKind, derive_event_id, methods,
+};
+use berry_store::{NewMessage, QueuedPromptRow, SessionRow};
+use sqlx::Row;
+
+use crate::error::ApiError;
+use crate::http::{record_command, runner_sender_for_session, send_command_frame, session_cwd};
+use crate::state::{ActiveTurn, AppState, broadcast_event, now_ms};
+use crate::ws_util::notification;
+
+/// Read the session's active turn snapshot.
+pub async fn active_turn(state: &AppState, session_id: &str) -> Option<ActiveTurn> {
+    state.active_turns.read().await.get(session_id).cloned()
+}
+
+/// Enqueue a prompt for a session that currently has an active turn.
+///
+/// Caller must hold `state.queue_gate`. Returns 202-equivalent
+/// `CommandResponse { state: "queued" }`; re-posting the same
+/// `clientMessageId` while it is still queued is idempotent (DB-backed) and
+/// returns the original `commandId` without emitting a new event.
+pub async fn enqueue_prompt_locked(
+    state: &AppState,
+    session: &SessionRow,
+    prompt: &str,
+    command_id: Option<&str>,
+    client_message_id: Option<&str>,
+    cwd: Option<&str>,
+    attachments: &[AttachmentRef],
+) -> Result<CommandResponse, ApiError> {
+    let session_id = &session.id;
+    let now = now_ms();
+    let explicit_id = client_message_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let msg_id = explicit_id.clone().unwrap_or_else(|| state.gen_id("msg"));
+
+    // Idempotency: an item with this id is already waiting in the durable queue.
+    if let Some(existing) = state
+        .store
+        .find_queued_prompt(session_id, &msg_id)
+        .await
+        .map_err(ApiError::from_store)?
+    {
+        return Ok(CommandResponse {
+            command_id: existing.command_id,
+            state: "queued".to_string(),
+            error: None,
+        });
+    }
+
+    // M-10: bound the durable queue per session. `queue_max_per_session == 0`
+    // means unlimited. Checked before inserting the queue row, message
+    // projection or `prompt.queued` event, so a full queue rejects cleanly
+    // with 409 `queue_full` and leaves no partial state behind.
+    let max_queued = state.config.queue_max_per_session;
+    if max_queued > 0 {
+        let queued = state
+            .store
+            .count_queued_prompts(session_id)
+            .await
+            .map_err(ApiError::from_store)?;
+        if queued >= max_queued as i64 {
+            return Err(ApiError::conflict(
+                "queue_full",
+                format!("session {session_id} queue is full (at most {max_queued} queued prompts)"),
+            ));
+        }
+    }
+
+    let command_id = match command_id.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(id) => id.to_string(),
+        None => state.gen_id("cmd"),
+    };
+
+    // Persist the queue row first so the durable queue and the `prompt.queued`
+    // event never disagree: a broadcast/visible queued prompt is always in DB.
+    let stored = state
+        .store
+        .enqueue_prompt_with_attachments(
+            session_id,
+            &msg_id,
+            &command_id,
+            prompt,
+            cwd,
+            attachments,
+            now,
+        )
+        .await
+        .map_err(ApiError::from_store)?;
+    let command_id = stored.command_id;
+
+    // User message projection (id = clientMessageId, queued state). The store
+    // assigns the session's next monotonic seq (insertion order); when the
+    // prompt is later dispatched its projection is re-sequenced past the
+    // previous turn's settled assistant messages (see
+    // `resequence_queued_prompt`).
+    let message = NewMessage {
+        id: msg_id.clone(),
+        session_id: session_id.clone(),
+        // Ignored by `insert_message_next_seq` (seq is allocated in the store).
+        seq: 0,
+        local_id: explicit_id.clone(),
+        role: Some("user".to_string()),
+        content: crate::files::user_message_content(prompt, attachments),
+        created_at: now,
+    };
+    if let Err(err) = state.store.insert_message_next_seq(message).await {
+        tracing::warn!(error = %err, session_id = %session_id, "failed to project queued user message");
+    }
+    if let Err(err) = state
+        .store
+        .set_message_delivery_state(session_id, &msg_id, "queued")
+        .await
+    {
+        tracing::warn!(error = %err, session_id = %session_id, "failed to mark queued message state");
+    }
+
+    // Hub event `prompt.queued` (deterministic event id => retries dedupe).
+    let event = build_hub_event(
+        session_id,
+        "prompt.queued",
+        &msg_id,
+        BerryEventPayload::PromptQueued {
+            client_message_id: Some(msg_id.clone()),
+            local_id: Some(msg_id.clone()),
+            text: Some(prompt.to_string()),
+        },
+    );
+    if let Err(err) = append_hub_event(state, session_id, event).await {
+        // Roll back the queue row so a later retry can enqueue cleanly.
+        if let Err(del_err) = state.store.delete_queued_prompt(session_id, &msg_id).await {
+            tracing::warn!(error = %del_err, session_id = %session_id, "failed to roll back queued prompt row");
+        }
+        return Err(err);
+    }
+    Ok(CommandResponse {
+        command_id,
+        state: "queued".to_string(),
+        error: None,
+    })
+}
+
+/// Snapshot the session's durably queued prompts in FIFO order.
+pub async fn list_queue(state: &AppState, session_id: &str) -> Vec<QueuedPromptDto> {
+    match state.store.list_queued_prompts(session_id).await {
+        Ok(rows) => rows
+            .into_iter()
+            .map(|it| QueuedPromptDto {
+                client_message_id: it.client_message_id,
+                command_id: Some(it.command_id),
+                prompt: Some(it.prompt),
+                enqueued_at: it.enqueued_at,
+            })
+            .collect(),
+        Err(err) => {
+            tracing::warn!(error = %err, session_id = %session_id, "failed to list queued prompts");
+            Vec::new()
+        }
+    }
+}
+
+/// Cancel one queued prompt: remove its DB row, project `cancelled`, emit
+/// `prompt.cancelled` + broadcast, return `{clientMessageId, state:"cancelled"}`.
+pub async fn cancel_queued_prompt(
+    state: &AppState,
+    session: &SessionRow,
+    client_message_id: &str,
+) -> Result<QueuedPromptActionResponse, ApiError> {
+    let _gate = state.queue_gate.lock().await;
+    let session_id = &session.id;
+    // Delete first: only the caller that actually removes the row may cancel it.
+    let deleted = state
+        .store
+        .delete_queued_prompt(session_id, client_message_id)
+        .await
+        .map_err(ApiError::from_store)?;
+    if !deleted {
+        return Err(not_in_queue_error(state, session_id, client_message_id).await);
+    }
+
+    let event = build_hub_event(
+        session_id,
+        "prompt.cancelled",
+        client_message_id,
+        BerryEventPayload::PromptCancelled {
+            client_message_id: Some(client_message_id.to_string()),
+            local_id: Some(client_message_id.to_string()),
+            reason: Some("user".to_string()),
+        },
+    );
+    append_hub_event(state, session_id, event).await?;
+    if let Err(err) = state
+        .store
+        .set_message_delivery_state(session_id, client_message_id, "cancelled")
+        .await
+    {
+        tracing::warn!(error = %err, session_id = %session_id, "failed to mark cancelled message state");
+    }
+    Ok(QueuedPromptActionResponse {
+        client_message_id: client_message_id.to_string(),
+        state: "cancelled".to_string(),
+    })
+}
+
+/// Steer one queued prompt: read the queued row from the DB, if a turn is
+/// active send `hub.command.cancel` (reason `steer`) then immediately dispatch
+/// the prompt (`hub.command.prompt`, using the queued item's `commandId`),
+/// emit `prompt.steered` + broadcast, project `dispatched`, and return
+/// `{clientMessageId, state:"steered"}`.
+pub async fn steer_queued_prompt(
+    state: &AppState,
+    session: &SessionRow,
+    client_message_id: &str,
+) -> Result<QueuedPromptActionResponse, ApiError> {
+    let _gate = state.queue_gate.lock().await;
+    let session_id = &session.id;
+    let item = match state
+        .store
+        .find_queued_prompt(session_id, client_message_id)
+        .await
+        .map_err(ApiError::from_store)?
+    {
+        Some(item) => item,
+        None => return Err(not_in_queue_error(state, session_id, client_message_id).await),
+    };
+
+    // A steered prompt is dispatched immediately, so an online runner is
+    // required; when unavailable the queue is left untouched.
+    let runner = runner_sender_for_session(state, session).await?;
+
+    // Remove the row from the durable queue. `false` means it was concurrently
+    // dispatched/cancelled elsewhere -> existing not-queued errors.
+    let deleted = state
+        .store
+        .delete_queued_prompt(session_id, client_message_id)
+        .await
+        .map_err(ApiError::from_store)?;
+    if !deleted {
+        return Err(not_in_queue_error(state, session_id, client_message_id).await);
+    }
+
+    // Move the steered prompt's projection after the timeline already settled
+    // (e.g. the superseded turn's assistant messages) and ahead of the prompts
+    // still queued behind it.
+    if let Err(err) = state
+        .store
+        .resequence_queued_prompt(session_id, client_message_id)
+        .await
+    {
+        tracing::warn!(error = %err, session_id = %session_id, "failed to re-sequence steered prompt projection");
+    }
+
+    let active_before = active_turn(state, session_id).await;
+    let cancel_command_id = active_before.as_ref().map(|_| state.gen_id("cmd"));
+    let old_turn_id = active_before.as_ref().and_then(|a| a.turn_id.clone());
+    let now = now_ms();
+
+    // Build the cancel frame before touching active tracking so a serialization
+    // failure can just restore the queue row.
+    let cancel_frame = match &cancel_command_id {
+        Some(cancel_id) => {
+            let params = CancelCommandParams {
+                command_id: cancel_id.clone(),
+                session_id: session_id.clone(),
+                reason: Some("steer".to_string()),
+            };
+            match serde_json::to_value(&params) {
+                Ok(value) => Some(notification(methods::HUB_COMMAND_CANCEL, value)),
+                Err(_) => {
+                    restore_queue_row(state, &item, session_id).await;
+                    return Err(ApiError::internal("failed to serialize command params"));
+                }
+            }
+        }
+        None => None,
+    };
+
+    // Install the active placeholder and remember the superseded turn BEFORE
+    // sending any frame, so the runner's events classify correctly even when
+    // its old `turn.ended` arrives after the new `turn.started`.
+    {
+        let mut guard = state.active_turns.write().await;
+        guard.insert(
+            session_id.clone(),
+            ActiveTurn {
+                turn_id: None,
+                started_at_ms: now,
+                command_id: Some(item.command_id.clone()),
+            },
+        );
+    }
+    if let Some(old_id) = old_turn_id.clone() {
+        let mut stale = state.stale_turns.write().await;
+        stale.entry(session_id.clone()).or_default().push(old_id);
+    }
+
+    // 1. Cancel the currently running turn (reason `steer`).
+    if let Some(frame) = &cancel_frame
+        && let Err(err) = send_command_frame(&runner, frame).await
+    {
+        restore_active(
+            state,
+            session_id,
+            active_before.clone(),
+            old_turn_id.as_deref(),
+        )
+        .await;
+        restore_queue_row(state, &item, session_id).await;
+        return Err(err);
+    }
+
+    // 2. Append `prompt.steered` + broadcast BEFORE sending the prompt so its
+    //    seq precedes the new turn's events.
+    let event = build_hub_event(
+        session_id,
+        "prompt.steered",
+        &item.client_message_id,
+        BerryEventPayload::PromptSteered {
+            client_message_id: Some(item.client_message_id.clone()),
+            local_id: Some(item.client_message_id.clone()),
+        },
+    );
+    if let Err(err) = append_hub_event(state, session_id, event).await {
+        restore_active(state, session_id, active_before, old_turn_id.as_deref()).await;
+        restore_queue_row(state, &item, session_id).await;
+        return Err(err);
+    }
+    if let Err(err) = state
+        .store
+        .set_message_delivery_state(session_id, &item.client_message_id, "dispatched")
+        .await
+    {
+        tracing::warn!(error = %err, session_id = %session_id, "failed to mark steered message state");
+    }
+
+    // 3. Dispatch the steered prompt with the queued item's commandId.
+    let params = PromptCommandParams {
+        command_id: item.command_id.clone(),
+        session_id: session_id.clone(),
+        prompt: item.prompt.clone(),
+        client_message_id: Some(item.client_message_id.clone()),
+        // H-01: always the session's own cwd (never the client-supplied one
+        // persisted in the queue row).
+        cwd: session_cwd(session),
+        attachments: (!item.attachments.is_empty()).then(|| item.attachments.clone()),
+    };
+    let frame = match serde_json::to_value(&params) {
+        Ok(value) => notification(methods::HUB_COMMAND_PROMPT, value),
+        Err(_) => {
+            restore_active(state, session_id, active_before, old_turn_id.as_deref()).await;
+            restore_queue_row(state, &item, session_id).await;
+            return Err(ApiError::internal("failed to serialize command params"));
+        }
+    };
+    if let Err(err) = send_command_frame(&runner, &frame).await {
+        // Roll back the durable queue row (original queue_id => still the head),
+        // the active bookkeeping, and tell clients the prompt is queued again.
+        restore_queue_row(state, &item, session_id).await;
+        restore_active(state, session_id, active_before, old_turn_id.as_deref()).await;
+        if let Err(state_err) = state
+            .store
+            .set_message_delivery_state(session_id, &item.client_message_id, "queued")
+            .await
+        {
+            tracing::warn!(error = %state_err, session_id = %session_id, "failed to revert steered message state");
+        }
+        let retry = build_hub_event(
+            session_id,
+            "prompt.requeued",
+            &item.client_message_id,
+            BerryEventPayload::PromptRequeued {
+                client_message_id: Some(item.client_message_id.clone()),
+                local_id: Some(item.client_message_id.clone()),
+                reason: Some("runner_unavailable".to_string()),
+            },
+        );
+        if let Err(event_err) = append_hub_event(state, session_id, retry).await {
+            tracing::warn!(error = %event_err, session_id = %session_id, "failed to append prompt.requeued");
+        }
+        return Err(err);
+    }
+
+    if let Some(cancel_id) = &cancel_command_id {
+        record_command(state, cancel_id, session_id, "cancel").await;
+    }
+    record_command(state, &item.command_id, session_id, "prompt").await;
+
+    Ok(QueuedPromptActionResponse {
+        client_message_id: item.client_message_id,
+        state: "steered".to_string(),
+    })
+}
+
+/// Apply turn lifecycle events (`turn.started` / `turn.ended`) from a runner
+/// batch in order, then dispatch the next queued prompt for every session that
+/// became idle. Acquires `queue_gate`; call after the `runner.event` response
+/// has been sent so the runner sees its response before any new command.
+pub async fn handle_turn_end_transitions(state: &AppState, turn_events: &[(String, BerryEvent)]) {
+    if turn_events.is_empty() {
+        return;
+    }
+    let _gate = state.queue_gate.lock().await;
+    let mut cleared: HashSet<String> = HashSet::new();
+    for (session_id, event) in turn_events {
+        if observe_turn_event(state, session_id, event).await {
+            cleared.insert(session_id.clone());
+        }
+    }
+    for session_id in cleared {
+        dispatch_next_queued_locked(state, &session_id).await;
+    }
+}
+
+/// Dispatch the durable queue head to the session's online runner.
+/// Leaves the queue untouched when there is no online runner (retried on
+/// `runner.hello`).
+pub async fn dispatch_next_queued(state: &AppState, session_id: &str) {
+    let _gate = state.queue_gate.lock().await;
+    dispatch_next_queued_locked(state, session_id).await;
+}
+
+/// Peek the head, confirm an online runner exists, then remove the head from
+/// the DB and dispatch it. Peeking before the destructive step keeps the queue
+/// intact when no runner is online; the removal is confirmed by
+/// `delete_queued_prompt` returning `true` (if a concurrent cancel/steer took
+/// the row first, we simply re-read the new head).
+async fn dispatch_next_queued_locked(state: &AppState, session_id: &str) {
+    loop {
+        // Never dispatch while a turn is active.
+        if active_turn(state, session_id).await.is_some() {
+            return;
+        }
+        let item = match state.store.peek_next_queued_prompt(session_id).await {
+            Ok(Some(item)) => item,
+            Ok(None) => return,
+            Err(err) => {
+                tracing::warn!(error = %err, session_id = %session_id, "queued head lookup failed");
+                return;
+            }
+        };
+        let session = match state.store.get_session(session_id).await {
+            Ok(Some(session)) => session,
+            Ok(None) => {
+                tracing::warn!(session_id = %session_id, "queued prompt skipped: session not found");
+                return;
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, session_id = %session_id, "queued dispatch session lookup failed");
+                return;
+            }
+        };
+        // No online runner: keep the prompt queued (runner.hello retries dispatch).
+        let Ok(runner) = runner_sender_for_session(state, &session).await else {
+            return;
+        };
+        let now = now_ms();
+        let params = PromptCommandParams {
+            command_id: item.command_id.clone(),
+            session_id: session_id.to_string(),
+            prompt: item.prompt.clone(),
+            client_message_id: Some(item.client_message_id.clone()),
+            // H-01: always the session's own cwd (never the client-supplied
+            // one persisted in the queue row).
+            cwd: session_cwd(&session),
+            attachments: (!item.attachments.is_empty()).then(|| item.attachments.clone()),
+        };
+        let frame = match serde_json::to_value(&params) {
+            Ok(value) => notification(methods::HUB_COMMAND_PROMPT, value),
+            Err(err) => {
+                tracing::warn!(error = %err, session_id = %session_id, "failed to serialize queued prompt frame");
+                return;
+            }
+        };
+
+        // Remove the head we just peeked. `false` => someone else (concurrent
+        // cancel/steer/pop) removed it: re-read the queue and try the new head.
+        match state
+            .store
+            .delete_queued_prompt(session_id, &item.client_message_id)
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(err) => {
+                tracing::warn!(error = %err, session_id = %session_id, "failed to pop queued prompt");
+                return;
+            }
+        }
+
+        // Re-sequence the dispatched prompt's projection before broadcasting
+        // `prompt.consumed`: queued prompts were projected at enqueue time, so
+        // this moves the head past the just-settled assistant messages of the
+        // previous turn while keeping the remaining queued prompts behind it.
+        if let Err(err) = state
+            .store
+            .resequence_queued_prompt(session_id, &item.client_message_id)
+            .await
+        {
+            tracing::warn!(error = %err, session_id = %session_id, "failed to re-sequence dispatched queued prompt");
+        }
+
+        // Install the active placeholder under the gate.
+        {
+            let mut guard = state.active_turns.write().await;
+            guard.insert(
+                session_id.to_string(),
+                ActiveTurn {
+                    turn_id: None,
+                    started_at_ms: now,
+                    command_id: Some(item.command_id.clone()),
+                },
+            );
+        }
+
+        // `prompt.consumed` is appended before the prompt frame so its seq
+        // precedes any `turn.started` emitted for this prompt.
+        let event = build_hub_event(
+            session_id,
+            "prompt.consumed",
+            &item.client_message_id,
+            BerryEventPayload::PromptConsumed {
+                client_message_id: Some(item.client_message_id.clone()),
+                local_id: Some(item.client_message_id.clone()),
+            },
+        );
+        if let Err(err) = append_hub_event(state, session_id, event).await {
+            tracing::warn!(error = %err, session_id = %session_id, "failed to append prompt.consumed");
+        }
+        // Mark the projection `dispatched` before the runner (and therefore any
+        // observer) can see the prompt command.
+        if let Err(err) = state
+            .store
+            .set_message_delivery_state(session_id, &item.client_message_id, "dispatched")
+            .await
+        {
+            tracing::warn!(error = %err, session_id = %session_id, "failed to mark dispatched message state");
+        }
+
+        if let Err(err) = send_command_frame(&runner, &frame).await {
+            tracing::warn!(error = %err, session_id = %session_id, "failed to send queued prompt; re-queueing");
+            // Restore the row at its original queue_id so it stays the head.
+            restore_queue_row(state, &item, session_id).await;
+            {
+                let mut guard = state.active_turns.write().await;
+                let ours = guard
+                    .get(session_id)
+                    .map(|a| {
+                        a.turn_id.is_none()
+                            && a.command_id.as_deref() == Some(item.command_id.as_str())
+                    })
+                    .unwrap_or(false);
+                if ours {
+                    guard.remove(session_id);
+                }
+            }
+            if let Err(state_err) = state
+                .store
+                .set_message_delivery_state(session_id, &item.client_message_id, "queued")
+                .await
+            {
+                tracing::warn!(error = %state_err, session_id = %session_id, "failed to revert queued message state");
+            }
+            let retry = build_hub_event(
+                session_id,
+                "prompt.requeued",
+                &item.client_message_id,
+                BerryEventPayload::PromptRequeued {
+                    client_message_id: Some(item.client_message_id.clone()),
+                    local_id: Some(item.client_message_id.clone()),
+                    reason: Some("runner_unavailable".to_string()),
+                },
+            );
+            if let Err(event_err) = append_hub_event(state, session_id, retry).await {
+                tracing::warn!(error = %event_err, session_id = %session_id, "failed to append prompt.requeued");
+            }
+            return;
+        }
+
+        record_command(state, &item.command_id, session_id, "prompt").await;
+        return;
+    }
+}
+
+/// Clear active/stale turn tracking for every session owned by `machine_id`
+/// (runner disconnect or fresh hello).
+pub async fn clear_machine_active_turns(state: &AppState, machine_id: &str) {
+    let _gate = state.queue_gate.lock().await;
+    for session_id in machine_session_ids(state, machine_id).await {
+        clear_session_active_turns_locked(state, &session_id).await;
+    }
+}
+
+/// Mark every non-terminal background task of `machine_id`'s sessions as lost
+/// after the runner disconnected (the legacy session cache cleared
+/// `backgroundTasks` on process death/session end). Each task gets a hub
+/// `background.lost{reason:"runner_offline"}` event appended+broadcast, so the
+/// event log, `session_state` projection and live clients stay in agreement.
+/// `turn.ended` deliberately does **not** mark background tasks lost: they are
+/// session-scoped and outlive a turn.
+pub async fn mark_runner_offline_background_lost(state: &AppState, machine_id: &str) {
+    for session_id in machine_session_ids(state, machine_id).await {
+        let projection = match state.store.get_session_state(&session_id).await {
+            Ok(Some(projection)) => projection,
+            Ok(None) => continue,
+            Err(err) => {
+                tracing::warn!(error = %err, session_id = %session_id, "failed to read session_state for background.lost");
+                continue;
+            }
+        };
+        for task in projection.background {
+            if matches!(
+                task.status.as_str(),
+                "completed" | "failed" | "cancelled" | "lost"
+            ) {
+                continue;
+            }
+            let event = build_hub_event(
+                &session_id,
+                "background.lost",
+                &format!("bg-lost:{machine_id}:{}:{}", task.task_id, now_ms()),
+                BerryEventPayload::BackgroundLost {
+                    task_id: task.task_id.clone(),
+                    reason: Some("runner_offline".to_string()),
+                },
+            );
+            if let Err(err) = append_hub_event(state, &session_id, event).await {
+                tracing::warn!(
+                    error = %err,
+                    session_id = %session_id,
+                    task_id = %task.task_id,
+                    "failed to append background.lost on runner disconnect"
+                );
+            }
+        }
+    }
+}
+
+/// After a runner (re)connects, clear any stale active tracking for its
+/// sessions and try to dispatch the head of each session's durable queue.
+pub async fn dispatch_queue_for_machine(state: &AppState, machine_id: &str) {
+    let _gate = state.queue_gate.lock().await;
+    for session_id in machine_session_ids(state, machine_id).await {
+        clear_session_active_turns_locked(state, &session_id).await;
+        dispatch_next_queued_locked(state, &session_id).await;
+    }
+}
+
+async fn clear_session_active_turns_locked(state: &AppState, session_id: &str) {
+    state.active_turns.write().await.remove(session_id);
+    state.stale_turns.write().await.remove(session_id);
+}
+
+async fn machine_session_ids(state: &AppState, machine_id: &str) -> Vec<String> {
+    match sqlx::query(
+        "SELECT id FROM sessions WHERE machine_id = ? ORDER BY updated_at ASC, id ASC",
+    )
+    .bind(machine_id)
+    .fetch_all(state.store.pool())
+    .await
+    {
+        Ok(rows) => rows
+            .iter()
+            .filter_map(|row| row.try_get::<String, _>("id").ok())
+            .collect(),
+        Err(err) => {
+            tracing::warn!(error = %err, machine_id = %machine_id, "failed to list sessions for machine");
+            Vec::new()
+        }
+    }
+}
+
+/// Update active-turn tracking for one event. Returns `true` when a
+/// `turn.ended` cleared the active turn (caller may dispatch the next prompt).
+async fn observe_turn_event(state: &AppState, session_id: &str, event: &BerryEvent) -> bool {
+    match &event.payload {
+        BerryEventPayload::TurnStarted { .. } => {
+            let turn_id = event
+                .turn_id
+                .clone()
+                .or_else(|| event.source.native_turn_id.clone());
+            let started = if event.timestamp > 0 {
+                event.timestamp
+            } else {
+                now_ms()
+            };
+            let mut guard = state.active_turns.write().await;
+            let entry = guard
+                .entry(session_id.to_string())
+                .or_insert_with(|| ActiveTurn {
+                    turn_id: None,
+                    started_at_ms: started,
+                    command_id: None,
+                });
+            entry.turn_id = turn_id;
+            entry.started_at_ms = started;
+            false
+        }
+        BerryEventPayload::TurnEnded { .. } => {
+            let ended_turn = event
+                .turn_id
+                .clone()
+                .or_else(|| event.source.native_turn_id.clone());
+            // A superseded turn (steer/cancel race) ending must never clear the
+            // newer active turn or trigger queue dispatch.
+            {
+                let mut stale = state.stale_turns.write().await;
+                if let Some(list) = stale.get_mut(session_id) {
+                    match ended_turn.as_deref() {
+                        Some(ended) => {
+                            if let Some(pos) = list.iter().position(|t| t == ended) {
+                                list.remove(pos);
+                                if list.is_empty() {
+                                    stale.remove(session_id);
+                                }
+                                return false;
+                            }
+                        }
+                        None if !list.is_empty() => {
+                            list.remove(0);
+                            if list.is_empty() {
+                                stale.remove(session_id);
+                            }
+                            return false;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let mut guard = state.active_turns.write().await;
+            let Some(active) = guard.get(session_id) else {
+                return false;
+            };
+            if let (Some(current), Some(ended)) = (active.turn_id.as_deref(), ended_turn.as_deref())
+                && current != ended
+            {
+                // An older turn ended after a newer turn started: ignore.
+                return false;
+            }
+            guard.remove(session_id);
+            true
+        }
+        _ => false,
+    }
+}
+
+fn build_hub_event(
+    session_id: &str,
+    event_type: &'static str,
+    native_item_id: &str,
+    payload: BerryEventPayload,
+) -> BerryEvent {
+    let event_id = derive_event_id(&EventIdInput {
+        session_id,
+        agent: None,
+        native_session_id: None,
+        native_turn_id: None,
+        native_item_id: Some(native_item_id),
+        event_type,
+        revision: None,
+    });
+    BerryEvent {
+        schema_version: BERRY_EVENT_SCHEMA_VERSION,
+        event_id,
+        session_id: session_id.to_string(),
+        turn_id: None,
+        epoch: None,
+        seq: None,
+        timestamp: now_ms(),
+        source_seq: None,
+        ingested_at: None,
+        source: EventSource {
+            kind: SourceKind::Hub,
+            ..Default::default()
+        },
+        parent_event_id: None,
+        correlation_id: None,
+        channel: Channel::State,
+        origin: Some(Origin::Live),
+        payload,
+    }
+}
+
+async fn append_hub_event(
+    state: &AppState,
+    session_id: &str,
+    event: BerryEvent,
+) -> Result<(), ApiError> {
+    let outcome = state
+        .store
+        .append_event(session_id, event)
+        .await
+        .map_err(ApiError::from_store)?;
+    if !outcome.deduplicated {
+        broadcast_event(state, session_id, &outcome.event).await;
+    }
+    Ok(())
+}
+
+/// Re-insert a removed queue row at its original `queue_id` after a failed
+/// dispatch/steer step.
+async fn restore_queue_row(state: &AppState, item: &QueuedPromptRow, session_id: &str) {
+    if let Err(err) = state.store.restore_queued_prompt(item).await {
+        tracing::warn!(
+            error = %err,
+            session_id = %session_id,
+            client_message_id = %item.client_message_id,
+            "failed to restore queued prompt row"
+        );
+        return;
+    }
+    // Re-align the queued block's projection order with the restored queue:
+    // the head goes back to the boundary after settled timeline rows and the
+    // remaining queued prompts follow it in FIFO order.
+    if let Ok(Some(head)) = state.store.peek_next_queued_prompt(session_id).await
+        && let Err(err) = state
+            .store
+            .resequence_queued_prompt(session_id, &head.client_message_id)
+            .await
+    {
+        tracing::warn!(
+            error = %err,
+            session_id = %session_id,
+            "failed to re-align queued prompt projections after restore"
+        );
+    }
+}
+
+/// Map "the client asked to cancel/steer an id that is not in the queue" to
+/// either 409 `not_queued` (a message row exists and is no longer queued) or
+/// 404 `queued_prompt_not_found`.
+async fn not_in_queue_error(
+    state: &AppState,
+    session_id: &str,
+    client_message_id: &str,
+) -> ApiError {
+    match state.store.get_message(session_id, client_message_id).await {
+        Ok(Some(row)) if row.delivery_state != "queued" => ApiError::conflict(
+            "not_queued",
+            format!("prompt {client_message_id} is not queued"),
+        ),
+        Ok(_) => ApiError::not_found(
+            "queued_prompt_not_found",
+            format!("queued prompt {client_message_id} not found"),
+        ),
+        Err(err) => ApiError::from_store(err),
+    }
+}
+
+/// Restore the active turn state after a failed steer dispatch and drop any
+/// stale-turn entry we pushed for the superseded turn.
+async fn restore_active(
+    state: &AppState,
+    session_id: &str,
+    active_before: Option<ActiveTurn>,
+    pushed_stale: Option<&str>,
+) {
+    if let Some(old_id) = pushed_stale {
+        let mut stale = state.stale_turns.write().await;
+        if let Some(list) = stale.get_mut(session_id) {
+            if let Some(pos) = list.iter().position(|t| t == old_id) {
+                list.remove(pos);
+            }
+            if list.is_empty() {
+                stale.remove(session_id);
+            }
+        }
+    }
+    let mut guard = state.active_turns.write().await;
+    match active_before {
+        Some(active) => {
+            guard.insert(session_id.to_string(), active);
+        }
+        None => {
+            guard.remove(session_id);
+        }
+    }
+}

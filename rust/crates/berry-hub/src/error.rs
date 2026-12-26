@@ -1,0 +1,122 @@
+//! Unified JSON error type for REST handlers.
+
+use axum::Json;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use berry_store::StoreError;
+use serde_json::json;
+
+/// `{"error":{"code","message"}}` with an HTTP status.
+#[derive(Debug, Clone)]
+pub struct ApiError {
+    pub status: StatusCode,
+    pub code: String,
+    pub message: String,
+    /// Optional `Retry-After` header value in seconds (rate limiting).
+    pub retry_after: Option<u64>,
+}
+
+impl ApiError {
+    pub fn new(status: StatusCode, code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            code: code.into(),
+            message: message.into(),
+            retry_after: None,
+        }
+    }
+
+    /// Attach a `Retry-After` header (seconds) to the response.
+    pub fn with_retry_after(mut self, seconds: u64) -> Self {
+        self.retry_after = Some(seconds);
+        self
+    }
+
+    pub fn bad_request(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::new(StatusCode::BAD_REQUEST, code, message)
+    }
+
+    pub fn unauthorized(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::UNAUTHORIZED, "unauthorized", message)
+    }
+
+    pub fn not_found(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::new(StatusCode::NOT_FOUND, code, message)
+    }
+
+    pub fn conflict(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::new(StatusCode::CONFLICT, code, message)
+    }
+
+    pub fn forbidden(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::new(StatusCode::FORBIDDEN, code, message)
+    }
+
+    pub fn unsupported_media_type(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::new(StatusCode::UNSUPPORTED_MEDIA_TYPE, code, message)
+    }
+
+    pub fn payload_too_large(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::new(StatusCode::PAYLOAD_TOO_LARGE, code, message)
+    }
+
+    pub fn internal(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", message)
+    }
+
+    /// Map a store error: missing session -> 404, invalid input -> 400,
+    /// conflict -> 409, everything else -> 500.
+    pub fn from_store(err: StoreError) -> Self {
+        match err {
+            StoreError::SessionNotFound(id) => {
+                Self::not_found("session_not_found", format!("session {id} not found"))
+            }
+            StoreError::MessageNotFound(id) => {
+                Self::not_found("message_not_found", format!("message {id} not found"))
+            }
+            StoreError::InvalidEvent(message) => Self::bad_request("invalid_request", message),
+            StoreError::ForkTooLarge(message) => Self::bad_request("fork_too_large", message),
+            StoreError::DeviceOwnedByOther(message) => {
+                Self::conflict("device_owned_by_other", message)
+            }
+            StoreError::UploadNotFound(id) => {
+                Self::not_found("upload_not_found", format!("upload {id} not found"))
+            }
+            StoreError::UploadConflict(message) => Self::conflict("upload_conflict", message),
+            StoreError::Conflict(message) => Self::conflict("conflict", message),
+            other => {
+                tracing::error!(error = %other, "berry-store error");
+                Self::internal("internal store error")
+            }
+        }
+    }
+
+    pub fn from_db(err: sqlx::Error) -> Self {
+        tracing::error!(error = %err, "database error");
+        Self::internal("internal database error")
+    }
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {} ({})", self.code, self.message, self.status)
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let body = json!({
+            "error": {
+                "code": self.code,
+                "message": self.message,
+            }
+        });
+        let mut response = (self.status, Json(body)).into_response();
+        if let Some(seconds) = self.retry_after
+            && let Ok(value) = axum::http::HeaderValue::from_str(&seconds.to_string())
+        {
+            response.headers_mut().insert("retry-after", value);
+        }
+        response
+    }
+}

@@ -3,7 +3,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AuthProxyRedirectError } from '@/api/authProxy'
 import { ApiClient, ApiError } from '@/api/client'
 import type { AuthResponse } from '@/types/api'
-import { isAuthRejectionStatus, TELEGRAM_AUTH_DISABLED_MESSAGE, type AuthConnectionFailure } from '@/lib/authConnection'
+import {
+    clearCoreAuthStorage,
+    isAuthRejectionStatus,
+    isCoreAuthUnsupportedError,
+    TELEGRAM_AUTH_DISABLED_MESSAGE,
+    type AuthConnectionFailure
+} from '@/lib/authConnection'
+import { isCoreModeEnabled, resolveCoreConfig } from '@/core-bridge/config'
 import {
     buildOfflineCacheScope,
     clearOfflineAuthHint,
@@ -74,8 +81,21 @@ function getAuthPayload(
 
 type AuthErrorKind = 'not_bound' | 'rejected' | 'redirected' | 'transient'
 
+/** Close the core facade's bridge WS (no-op in old mode). */
+function disposeCoreBridgeSoon(): void {
+    if (!isCoreModeEnabled()) return
+    void import('@/core-bridge/facade')
+        .then((mod) => { mod.dispose() })
+        .catch(() => { /* bridge chunk unavailable: nothing to close */ })
+}
+
 function classifyAuthError(error: unknown): AuthErrorKind {
     if (error instanceof ApiError) {
+        if (isCoreAuthUnsupportedError(error)) {
+            // Passkey / Telegram initData are not implemented by the Rust hub;
+            // retrying (the transient branch) would loop forever.
+            return 'rejected'
+        }
         if (error.status === 401 && error.code === 'not_bound') {
             return 'not_bound'
         }
@@ -242,6 +262,12 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
                     transientFailureCountRef.current = 0
                     nextTransientRetryWaitRef.current = null
                     tokenRef.current = null
+                    if (isCoreModeEnabled()) {
+                        // Drop the core copies (old key untouched, as before) and
+                        // stop any bridge still reconnecting under the bad token.
+                        clearCoreAuthStorage(resolveCoreConfig().hubOrigin)
+                        disposeCoreBridgeSoon()
+                    }
                     if (activeScopeRef.current) {
                         void clearOfflineScope(activeScopeRef.current)
                     } else if (isIndexedDbAvailable()) {
@@ -371,6 +397,10 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
     }, [baseUrl, refreshAuth, hasToken])
 
     useEffect(() => {
+        // A new auth source is a new identity: close any bridge still bound to
+        // the previous token before re-authenticating. Reconnect builds a new
+        // one on the next request / SSE subscription.
+        disposeCoreBridgeSoon()
         authEpochRef.current += 1
         authAbortRef.current?.abort()
         authAbortRef.current = null

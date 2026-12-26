@@ -1,0 +1,2398 @@
+//! ACP (Agent Client Protocol) adapter: JSON-RPC 2.0 over NDJSON stdin/stdout.
+//!
+//! One child process is spawned per turn. Requests written by the runner use
+//! incrementing JSON numbers as `id`. Responses are matched by stringified
+//! id. Reverse requests (`session/request_permission`, and anything else with
+//! an `id` + `method`) are answered inline: permission requests follow the
+//! configured [`PermissionMode`] — `auto` selects the first `allow_once` /
+//! `allow_always` option (else the first option) immediately, while `defer`
+//! registers a waiter with the shared [`PermissionBroker`] and awaits a
+//! `hub.command.respond_permission` decision, the turn cancel token, or a
+//! timeout.
+//!
+//! Question/elicitation reverse requests (`elicitation/create` — ACP form
+//! elicitation — and Cursor's `cursor/ask_question` extension) emit
+//! `question.requested`, register a waiter with the shared [`QuestionBroker`]
+//! and await a `hub.command.respond_question` answer, the turn cancel token,
+//! or a timeout. The agent receives ACP `{"action":"accept","content":...}` /
+//! `{"action":"decline"}` / `{"action":"cancel"}` (Cursor gets its nested
+//! `{"outcome":{...}}` envelope). Any other reverse request gets JSON-RPC
+//! error `-32601`.
+//!
+//! Cancellation semantics: when `ctx.cancel` fires while `session/prompt` is
+//! pending, the runner sends the `session/cancel` notification and waits up to
+//! 1 second for the agent to answer the in-flight prompt request; whether or
+//! not an answer arrives the outcome is `cancelled` and the child is killed.
+
+use std::collections::HashMap;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use berry_protocol::{
+    BerryEventPayload, Channel, PermissionOption, PermissionRequestRecord, PlanEntry, PlanRecord,
+    QuestionRecord, StreamRef, ToolCallRecord, ToolKind, ToolStatus, UsageRecord,
+};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{ChildStdin, ChildStdout, Command};
+use tokio::sync::{mpsc, oneshot};
+use tokio_util::sync::CancellationToken;
+
+use crate::adapter::{AdapterEvent, AdapterOutcome, AgentAdapter, TurnContext};
+use crate::config::PermissionMode;
+use crate::permission::{PermissionBroker, PermissionDecision};
+use crate::question::{QuestionBroker, QuestionDecision};
+use crate::util::lock_or_recover;
+
+/// Default time to wait for a client permission decision in `defer` mode.
+pub const DEFAULT_PERMISSION_TIMEOUT: Duration = Duration::from_secs(300);
+/// Default time to wait for a client's answer to an ACP question/elicitation.
+pub const DEFAULT_QUESTION_TIMEOUT: Duration = Duration::from_secs(300);
+/// Env override for the question timeout in milliseconds (default 300000).
+pub const QUESTION_TIMEOUT_ENV: &str = "BERRY_RUNNER_QUESTION_TIMEOUT_MS";
+
+fn question_timeout_from_env() -> Duration {
+    std::env::var(QUESTION_TIMEOUT_ENV)
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+        .map(Duration::from_millis)
+        .unwrap_or(DEFAULT_QUESTION_TIMEOUT)
+}
+
+pub struct AcpAdapter {
+    command: Vec<String>,
+    permission_mode: PermissionMode,
+    permission_timeout: Duration,
+    question_timeout: Duration,
+    /// Adapter name reported to `AgentAdapter::name()` (and therefore
+    /// `event.source.agent`). `acp` for raw `acp:`/`mock:` specs; the flavor
+    /// key for declarative flavor specs (see [`crate::flavors`]).
+    name: &'static str,
+    /// Flavor key whose env defaults/removals apply when spawning (see
+    /// [`crate::flavors::apply_flavor_env`]).
+    flavor: Option<&'static str>,
+}
+
+impl AcpAdapter {
+    /// Construct with the default permission mode (`defer`).
+    pub fn new(command: Vec<String>) -> Self {
+        Self::with_permission_mode(command, PermissionMode::Defer)
+    }
+
+    pub fn with_permission_mode(command: Vec<String>, permission_mode: PermissionMode) -> Self {
+        Self {
+            command,
+            permission_mode,
+            permission_timeout: DEFAULT_PERMISSION_TIMEOUT,
+            question_timeout: question_timeout_from_env(),
+            name: "acp",
+            flavor: None,
+        }
+    }
+
+    /// Tag this adapter as a declarative ACP flavor: `name()` returns the
+    /// flavor key and the flavor's env defaults are applied at spawn.
+    pub fn with_flavor(mut self, key: &'static str) -> Self {
+        self.flavor = Some(key);
+        self.name = key;
+        self
+    }
+
+    pub fn flavor(&self) -> Option<&'static str> {
+        self.flavor
+    }
+
+    /// Override the `defer` decision timeout (defaults to 300s).
+    pub fn with_permission_timeout(mut self, timeout: Duration) -> Self {
+        self.permission_timeout = timeout;
+        self
+    }
+
+    /// Override the question/elicitation wait timeout (defaults to 300s or
+    /// `BERRY_RUNNER_QUESTION_TIMEOUT_MS`).
+    pub fn with_question_timeout(mut self, timeout: Duration) -> Self {
+        self.question_timeout = timeout;
+        self
+    }
+
+    pub fn permission_mode(&self) -> PermissionMode {
+        self.permission_mode
+    }
+
+    pub fn command(&self) -> &[String] {
+        &self.command
+    }
+}
+
+type PendingMap = Arc<Mutex<HashMap<String, oneshot::Sender<Result<Value, String>>>>>;
+
+struct Connection {
+    writer: mpsc::UnboundedSender<String>,
+    pending: PendingMap,
+    next_id: AtomicU64,
+}
+
+impl Connection {
+    /// Send a JSON-RPC request and await its result.
+    async fn request(&self, method: &str, params: Value) -> Result<Value, String> {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst) + 1;
+        let key = id.to_string();
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut pending = lock_or_recover(&self.pending);
+            pending.insert(key.clone(), tx);
+        }
+        let frame = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        if self.writer.send(frame.to_string()).is_err() {
+            lock_or_recover(&self.pending).remove(&key);
+            return Err("agent stdin is closed".into());
+        }
+        match rx.await {
+            Ok(result) => result,
+            Err(_) => Err("agent connection closed before responding".into()),
+        }
+    }
+
+    fn send_value(&self, value: Value) {
+        let _ = self.writer.send(value.to_string());
+    }
+
+    fn notify(&self, method: &str, params: Value) {
+        self.send_value(json!({"jsonrpc": "2.0", "method": method, "params": params}));
+    }
+}
+
+struct AcpTurnState {
+    session_id: String,
+    turn_id: String,
+    text: String,
+    text_settled: bool,
+    thinking: String,
+    thinking_settled: bool,
+    tools: HashMap<String, ToolCallRecord>,
+    /// Semantic tool name per call (title/name/rawInput-derived), used by the
+    /// goal / workflow / subagent / background projections.
+    tool_semantic_names: HashMap<String, String>,
+    goal: crate::goal::GoalState,
+    workflow: crate::workflow::WorkflowState,
+    subagents: crate::subagent::SubagentState,
+    background: crate::background::BackgroundState,
+    compaction_count: u32,
+    diag: crate::diag::DiagState,
+}
+
+impl AcpTurnState {
+    fn new(session_id: String, turn_id: String) -> Self {
+        Self {
+            session_id,
+            turn_id,
+            text: String::new(),
+            text_settled: false,
+            thinking: String::new(),
+            thinking_settled: false,
+            tools: HashMap::new(),
+            tool_semantic_names: HashMap::new(),
+            goal: crate::goal::GoalState::new(),
+            workflow: crate::workflow::WorkflowState::new(),
+            subagents: crate::subagent::SubagentState::new(),
+            background: crate::background::BackgroundState::new(),
+            compaction_count: 0,
+            diag: crate::diag::DiagState::new(),
+        }
+    }
+
+    fn text_stream(&self) -> StreamRef {
+        StreamRef::text(format!("msg-{}", self.turn_id))
+    }
+
+    fn thinking_stream(&self) -> StreamRef {
+        StreamRef::reasoning(format!("think-{}", self.turn_id))
+    }
+
+    fn push_text(&mut self, text: &str, events: &crate::adapter::EventSink) {
+        if text.is_empty() {
+            return;
+        }
+        let offset = self.text.len() as u64;
+        self.text.push_str(text);
+        let _ = events.send(AdapterEvent::new(BerryEventPayload::MessageDelta {
+            stream: self.text_stream(),
+            offset,
+            delta: text.to_string(),
+            revision: Some(1),
+        }));
+    }
+
+    fn push_thinking(&mut self, text: &str, events: &crate::adapter::EventSink) {
+        if text.is_empty() {
+            return;
+        }
+        let offset = self.thinking.len() as u64;
+        self.thinking.push_str(text);
+        let _ = events.send(AdapterEvent::new(BerryEventPayload::ThinkingDelta {
+            stream: self.thinking_stream(),
+            offset,
+            delta: text.to_string(),
+            revision: Some(1),
+        }));
+    }
+
+    /// Flush any open text/thinking streams (message first, then thinking).
+    fn flush_streams(&mut self, events: &crate::adapter::EventSink) {
+        if !self.text.is_empty() && !self.text_settled {
+            self.text_settled = true;
+            let _ = events.send(AdapterEvent::new(BerryEventPayload::MessageSettled {
+                stream: self.text_stream(),
+                item_id: Some(format!("msg-{}", self.turn_id)),
+                final_text: self.text.clone(),
+                supersedes_stream_id: None,
+            }));
+        }
+        if !self.thinking.is_empty() && !self.thinking_settled {
+            self.thinking_settled = true;
+            let _ = events.send(AdapterEvent::new(BerryEventPayload::ThinkingSettled {
+                stream: self.thinking_stream(),
+                item_id: Some(format!("think-{}", self.turn_id)),
+                final_text: self.thinking.clone(),
+                supersedes_stream_id: None,
+            }));
+        }
+    }
+}
+
+fn id_key(id: &Value) -> String {
+    match id {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+pub fn map_kind(kind: Option<&str>) -> ToolKind {
+    match kind.map(|k| k.to_ascii_lowercase()).as_deref() {
+        Some("read") => ToolKind::Read,
+        Some("edit") => ToolKind::Edit,
+        Some("write") => ToolKind::Write,
+        Some("delete") => ToolKind::Delete,
+        Some("move") => ToolKind::Move,
+        Some("search") => ToolKind::Search,
+        Some("execute") => ToolKind::Execute,
+        Some("fetch") => ToolKind::Fetch,
+        Some("think") => ToolKind::Think,
+        Some("switch_mode") | Some("switchmode") | Some("switch-mode") => ToolKind::SwitchMode,
+        _ => ToolKind::Other,
+    }
+}
+
+pub fn map_status(status: Option<&str>) -> ToolStatus {
+    match status.map(|s| s.to_ascii_lowercase()).as_deref() {
+        Some("pending") => ToolStatus::Pending,
+        Some("in_progress") | Some("inprogress") | Some("in-progress") => ToolStatus::InProgress,
+        Some("awaiting_approval") | Some("awaitingapproval") => ToolStatus::AwaitingApproval,
+        Some("completed") | Some("complete") => ToolStatus::Completed,
+        Some("failed") | Some("error") => ToolStatus::Failed,
+        Some("cancelled") | Some("canceled") => ToolStatus::Cancelled,
+        Some("interrupted") => ToolStatus::Interrupted,
+        Some("unverifiable") => ToolStatus::Unverifiable,
+        _ => ToolStatus::Pending,
+    }
+}
+
+fn emit_error(events: &crate::adapter::EventSink, turn_id: &str, message: &str) {
+    let _ = events.send(AdapterEvent::new(BerryEventPayload::ErrorOccurred {
+        error: berry_protocol::ErrorRecord {
+            id: format!("err-{turn_id}"),
+            kind: "provider_error".into(),
+            message: message.to_string(),
+            ..Default::default()
+        },
+    }));
+}
+
+struct ReaderCtx {
+    conn: Arc<Connection>,
+    events: crate::adapter::EventSink,
+    state: Arc<Mutex<AcpTurnState>>,
+    pending: PendingMap,
+    permission_mode: PermissionMode,
+    permissions: Option<Arc<PermissionBroker>>,
+    permission_timeout: Duration,
+    /// Cancelled when the turn is over (or the parent turn token fires), so
+    /// pending permission waiters wake up and answer the agent.
+    permission_cancel: CancellationToken,
+    questions: Option<Arc<QuestionBroker>>,
+    question_timeout: Duration,
+    /// Child of the turn token: wakes pending question waiters when the turn
+    /// ends or is cancelled.
+    question_cancel: CancellationToken,
+    /// Adapter/flavor name (`acp`, `dsh`, `cursor`, ...) used as subagent
+    /// driver attribution.
+    agent_name: &'static str,
+}
+
+async fn handle_frame(frame: Value, ctx: &ReaderCtx) {
+    let method = frame
+        .get("method")
+        .and_then(|m| m.as_str())
+        .map(String::from);
+    let id = frame.get("id").cloned();
+    match (method, id) {
+        (Some(method), Some(id)) => {
+            handle_reverse_request(&method, id, frame.get("params"), ctx).await
+        }
+        (Some(method), None) => {
+            if method == "session/update"
+                && let Some(params) = frame.get("params")
+            {
+                handle_session_update(params, ctx);
+            }
+        }
+        (None, Some(id)) => {
+            let key = id_key(&id);
+            let tx = lock_or_recover(&ctx.pending).remove(&key);
+            if let Some(tx) = tx {
+                if let Some(err) = frame.get("error").filter(|e| !e.is_null()) {
+                    let message = err
+                        .get("message")
+                        .and_then(|m| m.as_str())
+                        .map(String::from)
+                        .unwrap_or_else(|| err.to_string());
+                    let _ = tx.send(Err(message));
+                } else {
+                    let result = frame.get("result").cloned().unwrap_or(Value::Null);
+                    let _ = tx.send(Ok(result));
+                }
+            }
+        }
+        (None, None) => {}
+    }
+}
+
+async fn handle_reverse_request(method: &str, id: Value, params: Option<&Value>, ctx: &ReaderCtx) {
+    if method == "session/request_permission" {
+        handle_permission(id, params, ctx).await;
+    } else if let Some(kind) = question_method(method) {
+        handle_question(kind, id, params, ctx).await;
+    } else {
+        ctx.conn.send_value(json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": {"code": -32601, "message": "method not supported"}
+        }));
+    }
+}
+
+/// How a deferred permission wait ended.
+enum WaitOutcome {
+    Decision(Result<PermissionDecision, oneshot::error::RecvError>),
+    Cancelled,
+    Timeout,
+}
+
+fn decision_reason(payload: Option<&Value>) -> String {
+    payload
+        .and_then(|p| p.get("reason"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("cancelled")
+        .to_string()
+}
+
+fn build_permission_record(
+    request_id: String,
+    session_id: String,
+    turn_id: String,
+    tool_call_id: Option<String>,
+    title: Option<String>,
+    input: Option<Value>,
+    options: Vec<PermissionOption>,
+) -> PermissionRequestRecord {
+    PermissionRequestRecord {
+        request_id,
+        session_id: Some(session_id),
+        turn_id: Some(turn_id),
+        tool_call_id,
+        kind: Some("approval".into()),
+        title,
+        description: None,
+        input,
+        options,
+        outlives_turn: None,
+    }
+}
+
+async fn handle_permission(id: Value, params: Option<&Value>, ctx: &ReaderCtx) {
+    let params = params.cloned().unwrap_or(Value::Null);
+    let request_id = format!("perm-{}", id_key(&id));
+    let tool_call = params.get("toolCall").cloned().unwrap_or(Value::Null);
+    let tool_call_id = tool_call
+        .get("toolCallId")
+        .and_then(|v| v.as_str())
+        .map(String::from);
+    let title = tool_call
+        .get("title")
+        .and_then(|v| v.as_str())
+        .map(String::from);
+    let input = tool_call.get("rawInput").filter(|v| !v.is_null()).cloned();
+
+    let options: Vec<PermissionOption> = params
+        .get("options")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .map(|o| PermissionOption {
+                    option_id: o
+                        .get("optionId")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    name: o
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    kind: o
+                        .get("kind")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let (session_id, turn_id) = {
+        let state = lock_or_recover(&ctx.state);
+        (state.session_id.clone(), state.turn_id.clone())
+    };
+    // Broker waiters are bound to this session so a response addressed to
+    // another session can never resolve this request (M-04).
+    let broker_session_id = session_id.clone();
+
+    let record = build_permission_record(
+        request_id.clone(),
+        session_id,
+        turn_id,
+        tool_call_id,
+        title,
+        input,
+        options.clone(),
+    );
+
+    match ctx.permission_mode {
+        PermissionMode::Auto => {
+            let chosen = options
+                .iter()
+                .find(|o| o.kind == "allow_once" || o.kind == "allow_always")
+                .or_else(|| options.first())
+                .map(|o| o.option_id.clone())
+                .unwrap_or_default();
+
+            let _ = ctx.events.send(
+                AdapterEvent::new(BerryEventPayload::PermissionRequested { request: record })
+                    .with_item(request_id.clone())
+                    .with_channel(Channel::Control),
+            );
+
+            ctx.conn.send_value(json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {"outcome": {"outcome": "selected", "optionId": chosen}}
+            }));
+
+            let _ = ctx.events.send(
+                AdapterEvent::new(BerryEventPayload::PermissionResolved {
+                    request_id,
+                    option_id: Some(chosen),
+                    outcome: "selected".into(),
+                    resolved_by: Some("runner_auto".into()),
+                })
+                .with_channel(Channel::Control),
+            );
+        }
+        PermissionMode::Defer => {
+            let Some(broker) = ctx.permissions.clone() else {
+                // No broker wired (e.g. a bare TurnRunner without a hub):
+                // cancel the request instead of hanging the agent.
+                let _ = ctx.events.send(
+                    AdapterEvent::new(BerryEventPayload::PermissionRequested { request: record })
+                        .with_item(request_id.clone())
+                        .with_channel(Channel::Control),
+                );
+                let _ = ctx.events.send(
+                    AdapterEvent::new(BerryEventPayload::PermissionCancelled {
+                        request_id,
+                        reason: Some("unavailable".into()),
+                    })
+                    .with_channel(Channel::Control),
+                );
+                ctx.conn.send_value(json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {"outcome": {"outcome": "cancelled"}}
+                }));
+                return;
+            };
+
+            // Register before emitting `permission.requested` so a fast client
+            // decision cannot race ahead of the waiter registration.
+            let registration = broker
+                .register(broker_session_id.clone(), request_id.clone())
+                .await;
+
+            let _ = ctx.events.send(
+                AdapterEvent::new(BerryEventPayload::PermissionRequested { request: record })
+                    .with_item(request_id.clone())
+                    .with_channel(Channel::Control),
+            );
+
+            let conn = ctx.conn.clone();
+            let events = ctx.events.clone();
+            let cancel = ctx.permission_cancel.clone();
+            let timeout = ctx.permission_timeout;
+            let request_id_task = request_id.clone();
+            let session_id_task = broker_session_id;
+            let rpc_id = id;
+            tokio::spawn(async move {
+                let outcome = tokio::select! {
+                    biased;
+                    res = registration.receiver => WaitOutcome::Decision(res),
+                    _ = cancel.cancelled() => WaitOutcome::Cancelled,
+                    _ = tokio::time::sleep(timeout) => WaitOutcome::Timeout,
+                };
+                let (chosen, cancel_reason): (Option<String>, Option<String>) = match outcome {
+                    WaitOutcome::Decision(Ok(decision)) => match decision.option_id {
+                        Some(option) if options.iter().any(|o| o.option_id == option) => {
+                            (Some(option), None)
+                        }
+                        Some(_) => (None, Some("invalid_option".to_string())),
+                        None => (None, Some(decision_reason(decision.payload.as_ref()))),
+                    },
+                    WaitOutcome::Decision(Err(_)) => (None, Some("cancelled".to_string())),
+                    WaitOutcome::Cancelled => {
+                        broker
+                            .cancel_registration(
+                                &session_id_task,
+                                &request_id_task,
+                                registration.generation,
+                            )
+                            .await;
+                        (None, Some("cancelled".to_string()))
+                    }
+                    WaitOutcome::Timeout => {
+                        broker
+                            .cancel_registration(
+                                &session_id_task,
+                                &request_id_task,
+                                registration.generation,
+                            )
+                            .await;
+                        (None, Some("timeout".to_string()))
+                    }
+                };
+
+                if let Some(option_id) = chosen {
+                    let _ = events.send(
+                        AdapterEvent::new(BerryEventPayload::PermissionResolved {
+                            request_id: request_id_task,
+                            option_id: Some(option_id.clone()),
+                            outcome: "selected".into(),
+                            resolved_by: Some("client".into()),
+                        })
+                        .with_channel(Channel::Control),
+                    );
+                    conn.send_value(json!({
+                        "jsonrpc": "2.0",
+                        "id": rpc_id,
+                        "result": {"outcome": {"outcome": "selected", "optionId": option_id}}
+                    }));
+                } else {
+                    let reason = cancel_reason.unwrap_or_else(|| "cancelled".to_string());
+                    let _ = events.send(
+                        AdapterEvent::new(BerryEventPayload::PermissionCancelled {
+                            request_id: request_id_task,
+                            reason: Some(reason),
+                        })
+                        .with_channel(Channel::Control),
+                    );
+                    conn.send_value(json!({
+                        "jsonrpc": "2.0",
+                        "id": rpc_id,
+                        "result": {"outcome": {"outcome": "cancelled"}}
+                    }));
+                }
+            });
+        }
+    }
+}
+
+/// Reverse-request methods answered through the shared [`QuestionBroker`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum QuestionMethod {
+    /// ACP form elicitation (`elicitation/create`; used by OpenCode, agy,
+    /// JetBrains-style ACP agents). Response: `{action: "accept", content}`
+    /// | `{action: "decline"}` | `{action: "cancel"}`.
+    Elicitation,
+    /// Legacy Cursor ACP extension (`cursor/ask_question`). Response nests the
+    /// outcome: `{outcome: {outcome: "answered", answers: [{questionId,
+    /// selectedOptionIds}]}}` | `{outcome: {outcome: "skipped"}}` |
+    /// `{outcome: {outcome: "cancelled"}}`.
+    CursorAskQuestion,
+}
+
+fn question_method(method: &str) -> Option<QuestionMethod> {
+    match method {
+        "elicitation/create" => Some(QuestionMethod::Elicitation),
+        "cursor/ask_question" => Some(QuestionMethod::CursorAskQuestion),
+        _ => None,
+    }
+}
+
+fn first_nonempty_str<'a>(obj: &'a Value, keys: &[&str]) -> Option<&'a str> {
+    for key in keys {
+        if let Some(value) = obj.get(*key).and_then(Value::as_str)
+            && !value.trim().is_empty()
+        {
+            return Some(value);
+        }
+    }
+    None
+}
+
+fn build_question_record(
+    method: QuestionMethod,
+    request_id: String,
+    session_id: String,
+    turn_id: String,
+    params: &Value,
+) -> QuestionRecord {
+    let tool_call_id = params
+        .get("toolCallId")
+        .and_then(Value::as_str)
+        .map(String::from);
+    match method {
+        QuestionMethod::Elicitation => {
+            let prompt = first_nonempty_str(params, &["message", "prompt", "title"]).unwrap_or("");
+            let schema = params
+                .get("requestedSchema")
+                .or_else(|| params.get("schema"))
+                .or_else(|| params.get("fields"))
+                .filter(|v| !v.is_null())
+                .cloned();
+            let fields = match schema {
+                Some(schema) => Some(schema),
+                // Some agents send plain choices instead of a JSON Schema.
+                None => params
+                    .get("options")
+                    .filter(|v| !v.is_null())
+                    .map(|options| json!({"options": options})),
+            };
+            QuestionRecord {
+                request_id,
+                session_id: Some(session_id),
+                turn_id: Some(turn_id),
+                tool_call_id,
+                prompt: Some(prompt.to_string()),
+                fields,
+            }
+        }
+        QuestionMethod::CursorAskQuestion => {
+            let questions = params.get("questions").filter(|v| !v.is_null()).cloned();
+            let prompt = first_nonempty_str(params, &["message", "prompt", "title"])
+                .or_else(|| {
+                    questions
+                        .as_ref()
+                        .and_then(|q| q.as_array())
+                        .and_then(|arr| arr.first())
+                        .and_then(|first| {
+                            first_nonempty_str(first, &["question", "prompt", "title", "header"])
+                        })
+                })
+                .unwrap_or("")
+                .to_string();
+            let fields = questions.map(|qs| json!({"questions": qs}));
+            QuestionRecord {
+                request_id,
+                session_id: Some(session_id),
+                turn_id: Some(turn_id),
+                tool_call_id,
+                prompt: Some(prompt),
+                fields,
+            }
+        }
+    }
+}
+
+/// Build the JSON-RPC `result` for an accepted answer.
+fn question_answer_response(method: QuestionMethod, params: &Value, answers: &Value) -> Value {
+    match method {
+        QuestionMethod::Elicitation => json!({"action": "accept", "content": answers}),
+        QuestionMethod::CursorAskQuestion => {
+            let questions = params
+                .get("questions")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            // Accept either the bare `{questionId: [...]}` map or an
+            // `{answers: {...}}` envelope.
+            let answer_map = answers
+                .get("answers")
+                .filter(|v| v.is_object())
+                .unwrap_or(answers);
+            let mut out = Vec::new();
+            for question in &questions {
+                let Some(qid) = question.get("id").and_then(Value::as_str) else {
+                    continue;
+                };
+                let selected: Vec<String> = match answer_map.get(qid) {
+                    Some(Value::Array(items)) => items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(String::from)
+                        .collect(),
+                    Some(Value::String(s)) => vec![s.clone()],
+                    _ => Vec::new(),
+                };
+                if !selected.is_empty() {
+                    out.push(json!({"questionId": qid, "selectedOptionIds": selected}));
+                }
+            }
+            json!({"outcome": {"outcome": "answered", "answers": out}})
+        }
+    }
+}
+
+/// Build the JSON-RPC `result` for a declined (`"decline"`) or cancelled
+/// (`"cancel"`) question.
+fn question_cancel_response(method: QuestionMethod, outcome: &str) -> Value {
+    match method {
+        QuestionMethod::Elicitation => {
+            if outcome == "decline" {
+                json!({"action": "decline"})
+            } else {
+                json!({"action": "cancel"})
+            }
+        }
+        QuestionMethod::CursorAskQuestion => {
+            let label = if outcome == "decline" {
+                "skipped"
+            } else {
+                "cancelled"
+            };
+            json!({"outcome": {"outcome": label}})
+        }
+    }
+}
+
+/// How a deferred question wait ended.
+enum QuestionWait {
+    Decision(Result<QuestionDecision, oneshot::error::RecvError>),
+    Cancelled,
+    Timeout,
+}
+
+async fn handle_question(
+    method: QuestionMethod,
+    id: Value,
+    params: Option<&Value>,
+    ctx: &ReaderCtx,
+) {
+    let params = params.cloned().unwrap_or(Value::Null);
+    let request_id = format!("q-{}", id_key(&id));
+    let (session_id, turn_id) = {
+        let state = lock_or_recover(&ctx.state);
+        (state.session_id.clone(), state.turn_id.clone())
+    };
+    // Broker waiters are bound to this session (M-04).
+    let broker_session_id = session_id.clone();
+    let record = build_question_record(method, request_id.clone(), session_id, turn_id, &params);
+
+    let Some(broker) = ctx.questions.clone() else {
+        // No broker wired (e.g. a bare TurnRunner without a hub): emit the
+        // question then cancel it immediately instead of hanging the agent.
+        let _ = ctx.events.send(
+            AdapterEvent::new(BerryEventPayload::QuestionRequested { question: record })
+                .with_item(request_id.clone())
+                .with_channel(Channel::Control),
+        );
+        let _ = ctx.events.send(
+            AdapterEvent::new(BerryEventPayload::QuestionCancelled {
+                request_id,
+                reason: Some("unavailable".into()),
+            })
+            .with_channel(Channel::Control),
+        );
+        ctx.conn.send_value(json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": question_cancel_response(method, "cancel")
+        }));
+        return;
+    };
+
+    // Register before emitting `question.requested` so a fast client answer
+    // cannot race ahead of the waiter registration.
+    let registration = broker
+        .register(broker_session_id.clone(), request_id.clone())
+        .await;
+
+    let _ = ctx.events.send(
+        AdapterEvent::new(BerryEventPayload::QuestionRequested { question: record })
+            .with_item(request_id.clone())
+            .with_channel(Channel::Control),
+    );
+
+    let conn = ctx.conn.clone();
+    let events = ctx.events.clone();
+    let cancel = ctx.question_cancel.clone();
+    let timeout = ctx.question_timeout;
+    let request_id_task = request_id.clone();
+    let session_id_task = broker_session_id;
+    let rpc_id = id;
+    tokio::spawn(async move {
+        let outcome = tokio::select! {
+            biased;
+            res = registration.receiver => QuestionWait::Decision(res),
+            _ = cancel.cancelled() => QuestionWait::Cancelled,
+            _ = tokio::time::sleep(timeout) => QuestionWait::Timeout,
+        };
+        match outcome {
+            QuestionWait::Decision(Ok(decision)) => match decision.answers {
+                Some(answers) => {
+                    let response = question_answer_response(method, &params, &answers);
+                    let _ = events.send(
+                        AdapterEvent::new(BerryEventPayload::QuestionResolved {
+                            request_id: request_id_task,
+                            answers: Some(answers),
+                        })
+                        .with_channel(Channel::Control),
+                    );
+                    conn.send_value(json!({
+                        "jsonrpc": "2.0",
+                        "id": rpc_id,
+                        "result": response
+                    }));
+                }
+                None => {
+                    let _ = events.send(
+                        AdapterEvent::new(BerryEventPayload::QuestionCancelled {
+                            request_id: request_id_task,
+                            reason: Some("declined".into()),
+                        })
+                        .with_channel(Channel::Control),
+                    );
+                    conn.send_value(json!({
+                        "jsonrpc": "2.0",
+                        "id": rpc_id,
+                        "result": question_cancel_response(method, "decline")
+                    }));
+                }
+            },
+            QuestionWait::Decision(Err(_)) => {
+                // Broker dropped the waiter (connection closed / cancel_all).
+                let _ = events.send(
+                    AdapterEvent::new(BerryEventPayload::QuestionCancelled {
+                        request_id: request_id_task,
+                        reason: Some("cancelled".into()),
+                    })
+                    .with_channel(Channel::Control),
+                );
+                conn.send_value(json!({
+                    "jsonrpc": "2.0",
+                    "id": rpc_id,
+                    "result": question_cancel_response(method, "cancel")
+                }));
+            }
+            QuestionWait::Cancelled => {
+                broker
+                    .cancel_registration(
+                        &session_id_task,
+                        &request_id_task,
+                        registration.generation,
+                    )
+                    .await;
+                let _ = events.send(
+                    AdapterEvent::new(BerryEventPayload::QuestionCancelled {
+                        request_id: request_id_task,
+                        reason: Some("cancelled".into()),
+                    })
+                    .with_channel(Channel::Control),
+                );
+                conn.send_value(json!({
+                    "jsonrpc": "2.0",
+                    "id": rpc_id,
+                    "result": question_cancel_response(method, "cancel")
+                }));
+            }
+            QuestionWait::Timeout => {
+                broker
+                    .cancel_registration(
+                        &session_id_task,
+                        &request_id_task,
+                        registration.generation,
+                    )
+                    .await;
+                let _ = events.send(
+                    AdapterEvent::new(BerryEventPayload::QuestionCancelled {
+                        request_id: request_id_task,
+                        reason: Some("timeout".into()),
+                    })
+                    .with_channel(Channel::Control),
+                );
+                conn.send_value(json!({
+                    "jsonrpc": "2.0",
+                    "id": rpc_id,
+                    "result": question_cancel_response(method, "decline")
+                }));
+            }
+        }
+    });
+}
+
+fn content_text(content: Option<&Value>) -> Option<String> {
+    match content? {
+        Value::String(s) => Some(s.clone()),
+        Value::Object(o) => o.get("text").and_then(|v| v.as_str()).map(String::from),
+        _ => None,
+    }
+}
+
+fn is_bare_tool_identifier(text: &str) -> bool {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_alphabetic() || first == '_' => {}
+        _ => return false,
+    }
+    text.chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+}
+
+/// Derive the semantic tool name the way the legacy ACP handler does:
+/// explicit `name`, rawInput `name` / `tool`, else the title (stripping a
+/// `": <preview>"` suffix from a bare tool identifier).
+fn acp_semantic_tool_name(update: &Value, title: Option<&str>) -> String {
+    if let Some(name) = update
+        .get("name")
+        .or_else(|| update.get("nativeName"))
+        .or_else(|| update.get("native_name"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return name.to_string();
+    }
+    if let Some(input) = update.get("rawInput").and_then(Value::as_object)
+        && let Some(name) = input
+            .get("name")
+            .or_else(|| input.get("tool"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        return name.to_string();
+    }
+    let title = title.unwrap_or_default().trim();
+    if let Some((prefix, _)) = title.split_once(": ")
+        && is_bare_tool_identifier(prefix)
+    {
+        return prefix.to_string();
+    }
+    title.to_string()
+}
+
+/// Find a known tool identifier inside a free-text ACP title (agy titles look
+/// like `"Run invoke_subagent"` / `"Run workflow"`).
+fn acp_title_tool_candidate(title: &str) -> Option<&'static str> {
+    let lower = title.to_ascii_lowercase();
+    let tokens: Vec<&str> = lower
+        .split(|c: char| {
+            !(c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '/' || c == '-')
+        })
+        .filter(|token| !token.is_empty())
+        .collect();
+    for token in tokens {
+        let bare = token.strip_prefix("functions.").unwrap_or(token);
+        if crate::goal::is_goal_tool_name(bare) {
+            return match bare {
+                "create_goal" => Some("create_goal"),
+                "get_goal" => Some("get_goal"),
+                "update_goal" => Some("update_goal"),
+                _ => None,
+            };
+        }
+        match bare {
+            "workflow" => return Some("workflow"),
+            "task" | "agent" | "subagent" | "invoke_subagent" | "spawn_agent" | "run_subagent"
+            | "cursor/task" => return Some("invoke_subagent"),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn acp_canonical_tool(semantic: &str, title: Option<&str>) -> String {
+    if crate::goal::is_goal_tool_name(semantic)
+        || crate::workflow::is_workflow_tool_name(semantic)
+        || crate::subagent::is_subagent_tool_name(semantic)
+    {
+        return semantic.to_string();
+    }
+    if let Some(title) = title
+        && let Some(found) = acp_title_tool_candidate(title)
+    {
+        return found.to_string();
+    }
+    semantic.to_string()
+}
+
+fn acp_output_text(output: &Value) -> Option<String> {
+    match output {
+        Value::String(text) if !text.is_empty() => Some(text.clone()),
+        Value::Array(blocks) => {
+            let parts: Vec<&str> = blocks
+                .iter()
+                .filter_map(Value::as_object)
+                .filter_map(|block| {
+                    let kind = block.get("type").and_then(Value::as_str);
+                    if kind == Some("text") {
+                        block.get("text").and_then(Value::as_str)
+                    } else if kind == Some("content") {
+                        block
+                            .get("content")
+                            .and_then(|c| c.get("text"))
+                            .and_then(Value::as_str)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if parts.is_empty() {
+                None
+            } else {
+                Some(parts.join("\n"))
+            }
+        }
+        Value::Null => None,
+        other => other.get("text").and_then(Value::as_str).map(String::from),
+    }
+}
+
+fn acp_workflow_background_events(
+    state: &mut AcpTurnState,
+    workflow_events: &[AdapterEvent],
+    call_id: &str,
+    now_ms: i64,
+) -> Vec<AdapterEvent> {
+    let mut out = Vec::new();
+    for event in workflow_events {
+        if matches!(
+            event.payload,
+            BerryEventPayload::WorkflowBackgrounded { .. }
+                | BerryEventPayload::WorkflowCompleted { .. }
+                | BerryEventPayload::WorkflowFailed { .. }
+                | BerryEventPayload::WorkflowCancelled { .. }
+        ) {
+            out.extend(
+                state
+                    .background
+                    .on_workflow_event(&event.payload, call_id, now_ms),
+            );
+        }
+    }
+    out
+}
+
+fn acp_tool_start_events(
+    state: &mut AcpTurnState,
+    call_id: &str,
+    semantic: &str,
+    input: Option<&Value>,
+    record: &ToolCallRecord,
+    driver: &'static str,
+    now_ms: i64,
+) -> Vec<AdapterEvent> {
+    let mut out = Vec::new();
+    let turn_id = state.turn_id.clone();
+    let session_id = state.session_id.clone();
+    if crate::workflow::is_workflow_tool_name(semantic) {
+        let wf_events = state
+            .workflow
+            .on_tool_start(call_id, semantic, input, &turn_id, now_ms);
+        out.extend(state.subagents.project_workflow_events(
+            &wf_events,
+            driver,
+            &turn_id,
+            &session_id,
+        ));
+        out.extend(wf_events);
+    }
+    if crate::subagent::is_subagent_tool_name(semantic) {
+        out.extend(state.subagents.on_tool_start(
+            call_id,
+            semantic,
+            input,
+            &turn_id,
+            &session_id,
+            driver,
+            None,
+            None,
+            now_ms,
+        ));
+    }
+    if let Some(input) = input {
+        let background = input
+            .get("run_in_background")
+            .or_else(|| input.get("runInBackground"))
+            .or_else(|| input.get("background"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if background {
+            out.extend(
+                state
+                    .background
+                    .on_background_tool_start(call_id, semantic, input, record, now_ms),
+            );
+        }
+    }
+    out
+}
+
+fn acp_tool_terminal_events(
+    state: &mut AcpTurnState,
+    call_id: &str,
+    semantic: &str,
+    output: &Value,
+    status: ToolStatus,
+    driver: &'static str,
+    now_ms: i64,
+) -> Vec<AdapterEvent> {
+    let mut out = Vec::new();
+    let session_id = state.session_id.clone();
+    let turn_id = state.turn_id.clone();
+    let failed = status == ToolStatus::Failed;
+    if crate::goal::is_goal_tool_name(semantic) {
+        out.extend(state.goal.handle_goal_tool_result(
+            semantic,
+            output,
+            failed,
+            Some(&session_id),
+            Some(&turn_id),
+            now_ms,
+        ));
+    }
+    if crate::workflow::is_workflow_tool_name(semantic) {
+        if status == ToolStatus::Cancelled {
+            out.extend(
+                state
+                    .workflow
+                    .on_tool_cancelled(call_id, semantic, Some("cancelled")),
+            );
+        } else {
+            let workflow_events = state
+                .workflow
+                .on_tool_result(call_id, semantic, output, failed, now_ms);
+            out.extend(acp_workflow_background_events(
+                state,
+                &workflow_events,
+                call_id,
+                now_ms,
+            ));
+            out.extend(state.subagents.project_workflow_events(
+                &workflow_events,
+                driver,
+                &turn_id,
+                &session_id,
+            ));
+            out.extend(workflow_events);
+        }
+    }
+    if crate::subagent::is_subagent_tool_name(semantic) {
+        if status == ToolStatus::Cancelled {
+            out.extend(state.subagents.on_cancelled(call_id, Some("cancelled")));
+        } else {
+            out.extend(state.subagents.on_tool_end(call_id, Some(output), failed));
+        }
+    }
+    let tracked_background = state.background.tasks.get(call_id).is_some_and(|task| {
+        task.tool_call_id.as_deref() == Some(call_id) || task.task_id == call_id
+    });
+    if tracked_background {
+        let text = acp_output_text(output);
+        out.extend(state.background.on_background_tool_result(
+            call_id,
+            text.as_deref(),
+            failed,
+            now_ms,
+        ));
+    }
+    out
+}
+
+fn handle_session_update(params: &Value, ctx: &ReaderCtx) {
+    let update = match params.get("update") {
+        Some(u) => u,
+        None => return,
+    };
+    let update_type = match update.get("sessionUpdate").and_then(|v| v.as_str()) {
+        Some(t) => t,
+        None => return,
+    };
+    match update_type {
+        "agent_message_chunk" => {
+            if let Some(text) = content_text(update.get("content")) {
+                let mut state = lock_or_recover(&ctx.state);
+                state.push_text(&text, &ctx.events);
+            }
+        }
+        "agent_thought_chunk" => {
+            if let Some(text) = content_text(update.get("content")) {
+                let mut state = lock_or_recover(&ctx.state);
+                state.push_thinking(&text, &ctx.events);
+            }
+        }
+        "tool_call" => handle_tool_call(update, ctx),
+        "tool_call_update" => handle_tool_call_update(update, ctx),
+        "plan" => handle_plan(update, ctx),
+        "usage_update" => handle_usage_update(update, ctx),
+        "goal_update" | "goal_updated" | "goal" => {
+            let mut state = lock_or_recover(&ctx.state);
+            let session_id = state.session_id.clone();
+            let turn_id = state.turn_id.clone();
+            let events = state.goal.handle_acp_goal_update(
+                update,
+                &session_id,
+                &turn_id,
+                "provider_native",
+                crate::turn::now_ms(),
+            );
+            for event in events {
+                let _ = ctx.events.send(event);
+            }
+        }
+        "goal_cleared" | "goal_clear" => {
+            let mut state = lock_or_recover(&ctx.state);
+            let session_id = state.session_id.clone();
+            let events = state.goal.handle_acp_goal_cleared(update, &session_id);
+            for event in events {
+                let _ = ctx.events.send(event);
+            }
+        }
+        "compaction_start" | "context_compaction_started" | "compaction_started" => {
+            let mut state = lock_or_recover(&ctx.state);
+            state.compaction_count += 1;
+            let id = update
+                .get("compactionId")
+                .or_else(|| update.get("compaction_id"))
+                .or_else(|| update.get("id"))
+                .and_then(Value::as_str)
+                .map(String::from)
+                .unwrap_or_else(|| {
+                    format!(
+                        "acp-compaction-{}-{}",
+                        state.turn_id, state.compaction_count
+                    )
+                });
+            let trigger = update
+                .get("trigger")
+                .or_else(|| update.get("reason"))
+                .and_then(Value::as_str)
+                .map(String::from);
+            let _ = ctx.events.send(
+                AdapterEvent::new(BerryEventPayload::CompactionStarted {
+                    compaction_id: Some(id.clone()),
+                    trigger,
+                })
+                .with_item(id),
+            );
+        }
+        "compaction_end" | "compaction_completed" | "context_compaction_completed" => {
+            let state = lock_or_recover(&ctx.state);
+            let id = update
+                .get("compactionId")
+                .or_else(|| update.get("compaction_id"))
+                .or_else(|| update.get("id"))
+                .and_then(Value::as_str)
+                .map(String::from)
+                .unwrap_or_else(|| format!("acp-compaction-{}", state.turn_id));
+            let failed = update
+                .get("status")
+                .and_then(Value::as_str)
+                .is_some_and(|s| matches!(s.to_ascii_lowercase().as_str(), "failed" | "error"))
+                || update
+                    .get("error")
+                    .or_else(|| update.get("errorMessage"))
+                    .is_some_and(|v| !v.is_null());
+            let error = update
+                .get("error")
+                .or_else(|| update.get("errorMessage"))
+                .and_then(Value::as_str)
+                .map(String::from);
+            let events = crate::compaction::codex_compaction_end_events(
+                &id,
+                update,
+                failed,
+                error.as_deref(),
+            );
+            for event in events {
+                let _ = ctx.events.send(event);
+            }
+            let _ = &state.compaction_count;
+        }
+        "error" | "session_error" => {
+            let message = update
+                .get("message")
+                .or_else(|| update.get("error"))
+                .or_else(|| update.get("detail"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("agent error")
+                .to_string();
+            let kind = crate::diag::classify_error_kind(&message, None);
+            let _ = ctx
+                .events
+                .send(AdapterEvent::new(BerryEventPayload::ErrorOccurred {
+                    error: berry_protocol::ErrorRecord {
+                        id: format!("acp-error-{}", ctx.agent_name),
+                        kind: kind.to_string(),
+                        message,
+                        source: Some(ctx.agent_name.to_string()),
+                        ..Default::default()
+                    },
+                }));
+        }
+        "notice" => {
+            let mut state = lock_or_recover(&ctx.state);
+            let message = update
+                .get("message")
+                .or_else(|| update.get("text"))
+                .and_then(Value::as_str)
+                .map(String::from);
+            let severity = update
+                .get("severity")
+                .or_else(|| update.get("level"))
+                .and_then(Value::as_str)
+                .unwrap_or("info")
+                .to_string();
+            let events = state.diag.notice(&severity, None, None, message);
+            drop(state);
+            for event in events {
+                let _ = ctx.events.send(event);
+            }
+        }
+        "rate_limit" | "usage_rate_limit" => {
+            let info = update
+                .get("info")
+                .or_else(|| update.get("rateLimitInfo"))
+                .cloned()
+                .unwrap_or_else(|| update.clone());
+            let _ = ctx
+                .events
+                .send(AdapterEvent::new(BerryEventPayload::UsageRateLimit {
+                    info,
+                }));
+        }
+        "current_mode_update" => {
+            let mode = update
+                .get("currentModeId")
+                .or_else(|| update.get("mode"))
+                .and_then(|v| v.as_str())
+                .map(String::from);
+            if let Some(mode) = mode {
+                let _ = ctx
+                    .events
+                    .send(AdapterEvent::new(BerryEventPayload::SessionModeChanged {
+                        mode: Some(mode),
+                        permission_mode: None,
+                        interaction_mode: None,
+                    }));
+            }
+        }
+        _ => {}
+    }
+}
+
+fn handle_tool_call(update: &Value, ctx: &ReaderCtx) {
+    let call_id = match update.get("toolCallId").and_then(|v| v.as_str()) {
+        Some(id) => id.to_string(),
+        None => return,
+    };
+    let title = update
+        .get("title")
+        .and_then(|v| v.as_str())
+        .map(String::from);
+    let kind = map_kind(update.get("kind").and_then(|v| v.as_str()));
+    let status = map_status(update.get("status").and_then(|v| v.as_str()));
+    let raw_input = update.get("rawInput").filter(|v| !v.is_null()).cloned();
+    let raw_output = update.get("rawOutput").filter(|v| !v.is_null()).cloned();
+    let semantic = acp_canonical_tool(
+        &acp_semantic_tool_name(update, title.as_deref()),
+        title.as_deref(),
+    );
+
+    let mut state = lock_or_recover(&ctx.state);
+    // A tool call is an item boundary: settle open text/thinking streams first.
+    state.flush_streams(&ctx.events);
+    let existed = state.tools.contains_key(&call_id);
+    let record = ToolCallRecord {
+        call_id: call_id.clone(),
+        native_call_id: Some(call_id.clone()),
+        name: title.clone(),
+        native_name: title.clone(),
+        title,
+        kind,
+        status,
+        input: raw_input.clone(),
+        output: raw_output,
+        ..Default::default()
+    };
+    state.tools.insert(call_id.clone(), record.clone());
+    if !semantic.is_empty() {
+        state
+            .tool_semantic_names
+            .insert(call_id.clone(), semantic.clone());
+    }
+    let payload = match (existed, record.status) {
+        (true, ToolStatus::Completed) => BerryEventPayload::ToolCompleted {
+            tool: record.clone(),
+        },
+        (true, ToolStatus::Failed) => BerryEventPayload::ToolFailed {
+            tool: record.clone(),
+        },
+        (true, ToolStatus::Cancelled) => BerryEventPayload::ToolCancelled {
+            tool: record.clone(),
+        },
+        (true, _) => BerryEventPayload::ToolUpdated {
+            tool: record.clone(),
+        },
+        (false, ToolStatus::Completed) => BerryEventPayload::ToolCompleted {
+            tool: record.clone(),
+        },
+        (false, ToolStatus::Failed) => BerryEventPayload::ToolFailed {
+            tool: record.clone(),
+        },
+        (false, ToolStatus::Cancelled) => BerryEventPayload::ToolCancelled {
+            tool: record.clone(),
+        },
+        (false, _) => BerryEventPayload::ToolStarted {
+            tool: record.clone(),
+        },
+    };
+    let _ = ctx
+        .events
+        .send(AdapterEvent::new(payload).with_item(call_id.clone()));
+    let now = crate::turn::now_ms();
+    if !semantic.is_empty() {
+        if !existed {
+            let events = acp_tool_start_events(
+                &mut state,
+                &call_id,
+                &semantic,
+                raw_input.as_ref(),
+                &record,
+                ctx.agent_name,
+                now,
+            );
+            for event in events {
+                let _ = ctx.events.send(event);
+            }
+        }
+        if matches!(
+            record.status,
+            ToolStatus::Completed | ToolStatus::Failed | ToolStatus::Cancelled
+        ) {
+            let output = record.output.clone().unwrap_or(Value::Null);
+            let events = acp_tool_terminal_events(
+                &mut state,
+                &call_id,
+                &semantic,
+                &output,
+                record.status,
+                ctx.agent_name,
+                now,
+            );
+            for event in events {
+                let _ = ctx.events.send(event);
+            }
+        }
+    }
+}
+
+fn handle_tool_call_update(update: &Value, ctx: &ReaderCtx) {
+    let call_id = match update.get("toolCallId").and_then(|v| v.as_str()) {
+        Some(id) => id.to_string(),
+        None => return,
+    };
+    let mut state = lock_or_recover(&ctx.state);
+    let existed = state.tools.contains_key(&call_id);
+    let mut record = state.tools.get(&call_id).cloned().unwrap_or_default();
+    record.call_id = call_id.clone();
+    if record.native_call_id.is_none() {
+        record.native_call_id = Some(call_id.clone());
+    }
+    if let Some(title) = update.get("title").and_then(|v| v.as_str()) {
+        record.title = Some(title.to_string());
+        record.name = Some(title.to_string());
+    }
+    if let Some(kind) = update.get("kind").and_then(|v| v.as_str()) {
+        record.kind = map_kind(Some(kind));
+    }
+    if let Some(status) = update.get("status").and_then(|v| v.as_str()) {
+        record.status = map_status(Some(status));
+    }
+    if let Some(input) = update.get("rawInput").filter(|v| !v.is_null()) {
+        record.input = Some(input.clone());
+    }
+    if let Some(output) = update.get("rawOutput").filter(|v| !v.is_null()) {
+        record.output = Some(output.clone());
+    }
+    if let Some(content) = update.get("content").filter(|v| !v.is_null())
+        && record.output.is_none()
+    {
+        record.output = Some(content.clone());
+    }
+    let candidate = acp_canonical_tool(
+        &acp_semantic_tool_name(update, record.title.as_deref()),
+        record.title.as_deref(),
+    );
+    let candidate_is_special = crate::goal::is_goal_tool_name(&candidate)
+        || crate::workflow::is_workflow_tool_name(&candidate)
+        || crate::subagent::is_subagent_tool_name(&candidate);
+    let semantic = if candidate_is_special || !state.tool_semantic_names.contains_key(&call_id) {
+        candidate
+    } else {
+        state
+            .tool_semantic_names
+            .get(&call_id)
+            .cloned()
+            .unwrap_or_default()
+    };
+    if !semantic.is_empty()
+        && (candidate_is_special || !state.tool_semantic_names.contains_key(&call_id))
+    {
+        state
+            .tool_semantic_names
+            .insert(call_id.clone(), semantic.clone());
+    }
+    state.tools.insert(call_id.clone(), record.clone());
+    let payload = match record.status {
+        ToolStatus::Completed => BerryEventPayload::ToolCompleted {
+            tool: record.clone(),
+        },
+        ToolStatus::Failed => BerryEventPayload::ToolFailed {
+            tool: record.clone(),
+        },
+        ToolStatus::Cancelled => BerryEventPayload::ToolCancelled {
+            tool: record.clone(),
+        },
+        _ if existed => BerryEventPayload::ToolUpdated {
+            tool: record.clone(),
+        },
+        _ => BerryEventPayload::ToolStarted {
+            tool: record.clone(),
+        },
+    };
+    let _ = ctx
+        .events
+        .send(AdapterEvent::new(payload).with_item(call_id.clone()));
+    let now = crate::turn::now_ms();
+    if !semantic.is_empty() {
+        if !existed {
+            let events = acp_tool_start_events(
+                &mut state,
+                &call_id,
+                &semantic,
+                record.input.as_ref(),
+                &record,
+                ctx.agent_name,
+                now,
+            );
+            for event in events {
+                let _ = ctx.events.send(event);
+            }
+        }
+        if !matches!(
+            record.status,
+            ToolStatus::Completed | ToolStatus::Failed | ToolStatus::Cancelled
+        ) && crate::workflow::is_workflow_tool_name(&semantic)
+        {
+            let turn_id = state.turn_id.clone();
+            let session_id = state.session_id.clone();
+            let progress_events = state.workflow.on_tool_progress(&call_id, &semantic, now);
+            let agent_events = state.subagents.project_workflow_events(
+                &progress_events,
+                ctx.agent_name,
+                &turn_id,
+                &session_id,
+            );
+            for event in progress_events.into_iter().chain(agent_events) {
+                let _ = ctx.events.send(event);
+            }
+        }
+        if matches!(
+            record.status,
+            ToolStatus::Completed | ToolStatus::Failed | ToolStatus::Cancelled
+        ) {
+            let output = record.output.clone().unwrap_or(Value::Null);
+            let events = acp_tool_terminal_events(
+                &mut state,
+                &call_id,
+                &semantic,
+                &output,
+                record.status,
+                ctx.agent_name,
+                now,
+            );
+            for event in events {
+                let _ = ctx.events.send(event);
+            }
+        }
+    }
+}
+
+fn handle_plan(update: &Value, ctx: &ReaderCtx) {
+    let entries: Vec<PlanEntry> = update
+        .get("entries")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .map(|e| {
+                    let content = e
+                        .get("content")
+                        .or_else(|| e.get("text"))
+                        .or_else(|| e.get("title"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    PlanEntry {
+                        id: e.get("id").and_then(|v| v.as_str()).map(String::from),
+                        content,
+                        status: e.get("status").and_then(|v| v.as_str()).map(String::from),
+                        priority: e.get("priority").and_then(|v| v.as_str()).map(String::from),
+                        active_form: e
+                            .get("activeForm")
+                            .or_else(|| e.get("active_form"))
+                            .and_then(|v| v.as_str())
+                            .map(String::from),
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let markdown = update
+        .get("markdown")
+        .or_else(|| update.get("plan"))
+        .or_else(|| update.get("content"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let status = update
+        .get("status")
+        .and_then(|v| v.as_str())
+        .map(String::from);
+    let mut state = lock_or_recover(&ctx.state);
+    let plan_id = format!("acp-plan-{}", state.session_id);
+    state.flush_streams(&ctx.events);
+    if entries.is_empty() && markdown.is_none() {
+        let _ = ctx.events.send(
+            AdapterEvent::new(BerryEventPayload::PlanRemoved {
+                plan_id: plan_id.clone(),
+            })
+            .with_item(plan_id),
+        );
+        return;
+    }
+    let kind = if entries.is_empty() {
+        "proposed_plan"
+    } else {
+        "todo_list"
+    };
+    let payload = BerryEventPayload::PlanUpdated {
+        plan: PlanRecord {
+            plan_id: plan_id.clone(),
+            kind: Some(kind.into()),
+            status,
+            entries: if entries.is_empty() {
+                None
+            } else {
+                Some(entries)
+            },
+            markdown,
+            source: None,
+        },
+    };
+    let _ = ctx
+        .events
+        .send(AdapterEvent::new(payload).with_item(plan_id));
+}
+
+fn handle_usage_update(update: &Value, ctx: &ReaderCtx) {
+    let used = update.get("used").and_then(|v| v.as_i64());
+    let size = update.get("size").and_then(|v| v.as_i64());
+    let input_tokens = update
+        .get("inputTokens")
+        .or_else(|| update.get("input_tokens"))
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let output_tokens = update
+        .get("outputTokens")
+        .or_else(|| update.get("output_tokens"))
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let cache_read = update
+        .get("cacheReadTokens")
+        .or_else(|| update.get("cachedReadTokens"))
+        .and_then(|v| v.as_i64());
+    let cache_creation = update
+        .get("cacheCreationTokens")
+        .or_else(|| update.get("cachedWriteTokens"))
+        .and_then(|v| v.as_i64());
+    let usage = UsageRecord {
+        input_tokens,
+        output_tokens,
+        total_tokens: None,
+        thought_tokens: None,
+        cache_read_tokens: cache_read,
+        cache_creation_tokens: cache_creation,
+        context_tokens: used,
+        context_window: size,
+        model: None,
+    };
+    let _ = ctx
+        .events
+        .send(AdapterEvent::new(BerryEventPayload::UsageUpdated { usage }));
+}
+
+fn flush_acp_turn(state: &mut AcpTurnState) -> Vec<AdapterEvent> {
+    let now = crate::turn::now_ms();
+    let mut out = Vec::new();
+    let open_tools: Vec<ToolCallRecord> = state
+        .tools
+        .values()
+        .filter(|tool| {
+            matches!(
+                tool.status,
+                ToolStatus::Pending | ToolStatus::InProgress | ToolStatus::AwaitingApproval
+            )
+        })
+        .cloned()
+        .collect();
+    let semantic_names = state.tool_semantic_names.clone();
+    out.extend(
+        state
+            .background
+            .handoff_open_tools(&open_tools, &semantic_names, now),
+    );
+    out.extend(state.workflow.flush(now));
+    out.extend(state.subagents.flush());
+    out.extend(state.background.flush_lost("process_exit"));
+    out.extend(state.diag.resolve());
+    out
+}
+
+fn spawn_reader(stdout: ChildStdout, ctx: ReaderCtx) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line).await {
+                Ok(0) => break,
+                Ok(_) => {
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    match serde_json::from_str::<Value>(trimmed) {
+                        Ok(frame) => handle_frame(frame, &ctx).await,
+                        Err(err) => {
+                            tracing::warn!(error = %err, "acp: ignoring non-JSON stdout line");
+                        }
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "acp: stdout read error");
+                    break;
+                }
+            }
+        }
+        // EOF: fail every in-flight request so the turn does not hang.
+        let mut pending = lock_or_recover(&ctx.pending);
+        for (_, tx) in pending.drain() {
+            let _ = tx.send(Err("agent process exited".into()));
+        }
+    })
+}
+
+fn spawn_writer(mut stdin: ChildStdin, mut rx: mpsc::UnboundedReceiver<String>) {
+    tokio::spawn(async move {
+        while let Some(line) = rx.recv().await {
+            if stdin.write_all(line.as_bytes()).await.is_err() {
+                break;
+            }
+            if stdin.write_all(b"\n").await.is_err() {
+                break;
+            }
+            if stdin.flush().await.is_err() {
+                break;
+            }
+        }
+    });
+}
+
+#[async_trait]
+impl AgentAdapter for AcpAdapter {
+    fn name(&self) -> &'static str {
+        self.name
+    }
+
+    async fn run_turn(
+        &self,
+        ctx: TurnContext,
+        prompt: String,
+        events: mpsc::UnboundedSender<AdapterEvent>,
+    ) -> AdapterOutcome {
+        let events = crate::adapter::EventSink::new(events);
+        if self.command.is_empty() {
+            let message = "acp agent command is empty".to_string();
+            emit_error(&events, &ctx.turn_id, &message);
+            return AdapterOutcome::failed(message);
+        }
+        let mut cmd = Command::new(&self.command[0]);
+        cmd.args(&self.command[1..])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        if let Some(key) = self.flavor {
+            crate::flavors::apply_flavor_env(key, &mut cmd);
+        }
+        if let Some(cwd) = &ctx.cwd {
+            cmd.current_dir(cwd);
+        }
+        let mut child = match cmd.spawn() {
+            Ok(child) => child,
+            Err(err) => {
+                let message = format!(
+                    "failed to spawn acp agent {}: {err}",
+                    self.command.join(" ")
+                );
+                emit_error(&events, &ctx.turn_id, &message);
+                return AdapterOutcome::failed(message);
+            }
+        };
+        let child_pid = child.id();
+        ctx.register_child_named(child_pid, self.name);
+        // Stdio was requested piped right before spawn; if a handle is somehow
+        // missing, fail the turn instead of panicking the runner (L-13).
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take();
+        let (Some(stdin), Some(stdout)) = (stdin, stdout) else {
+            let message = "acp agent stdio was not piped".to_string();
+            emit_error(&events, &ctx.turn_id, &message);
+            let _ = child.kill().await;
+            ctx.unregister_child(child_pid);
+            return AdapterOutcome::failed(message);
+        };
+        let stderr = child.stderr.take();
+
+        if let Some(stderr) = stderr {
+            tokio::spawn(async move {
+                let mut reader = BufReader::new(stderr);
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    match reader.read_line(&mut line).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {
+                            tracing::debug!(target: "berry_runner::acp", "agent stderr: {}", line.trim_end())
+                        }
+                    }
+                }
+            });
+        }
+
+        let (writer_tx, writer_rx) = mpsc::unbounded_channel::<String>();
+        spawn_writer(stdin, writer_rx);
+        let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
+        let conn = Arc::new(Connection {
+            writer: writer_tx,
+            pending: pending.clone(),
+            next_id: AtomicU64::new(0),
+        });
+        let state = Arc::new(Mutex::new(AcpTurnState::new(
+            ctx.session_id.clone(),
+            ctx.turn_id.clone(),
+        )));
+        // Child tokens of the turn cancel token; cancelling them locally when
+        // the turn ends wakes any permission/question waiters still parked on
+        // the brokers.
+        let permission_cancel = ctx.cancel.child_token();
+        let question_cancel = ctx.cancel.child_token();
+        let reader_ctx = ReaderCtx {
+            conn: conn.clone(),
+            events: events.clone(),
+            state: state.clone(),
+            pending: pending.clone(),
+            permission_mode: self.permission_mode,
+            permissions: ctx.permissions.clone(),
+            permission_timeout: self.permission_timeout,
+            permission_cancel: permission_cancel.clone(),
+            questions: ctx.questions.clone(),
+            question_timeout: self.question_timeout,
+            question_cancel: question_cancel.clone(),
+            agent_name: self.name,
+        };
+        let reader_handle = spawn_reader(stdout, reader_ctx);
+
+        // 1. initialize
+        let init_params = json!({
+            "protocolVersion": 1,
+            "clientCapabilities": {
+                "fs": {"readTextFile": false, "writeTextFile": false},
+                "terminal": false,
+                "elicitation": {"form": {}}
+            }
+        });
+        let init_res = match tokio::time::timeout(
+            Duration::from_secs(30),
+            conn.request("initialize", init_params),
+        )
+        .await
+        {
+            Ok(Ok(v)) => Ok(v),
+            Ok(Err(e)) => Err(format!("initialize failed: {e}")),
+            Err(_) => Err("initialize timed out".into()),
+        };
+        let init_value = match init_res {
+            Ok(v) => v,
+            Err(message) => {
+                emit_error(&events, &ctx.turn_id, &message);
+                permission_cancel.cancel();
+                question_cancel.cancel();
+                ctx.unregister_child(child_pid);
+                finish_child(&mut child, reader_handle).await;
+                return AdapterOutcome::failed(message);
+            }
+        };
+        let load_supported = init_value
+            .get("agentCapabilities")
+            .and_then(|c| c.get("loadSession").or_else(|| c.get("load_session")))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+
+        // 2. session/load (H-08 resume) when the agent supports it and a
+        // native session id was persisted; on any failure fall back to
+        // session/new (a warning only; the turn still runs).
+        let cwd = ctx
+            .cwd
+            .as_ref()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|| ".".to_string());
+        let mut session_id: Option<String> = None;
+        let mut new_value = serde_json::Value::Null;
+        if let Some(native) = ctx
+            .native_session_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if load_supported {
+                let load_params = json!({"sessionId": native, "cwd": cwd, "mcpServers": []});
+                match tokio::time::timeout(
+                    Duration::from_secs(30),
+                    conn.request("session/load", load_params),
+                )
+                .await
+                {
+                    Ok(Ok(value)) => {
+                        new_value = value.clone();
+                        let returned = value
+                            .get("sessionId")
+                            .or_else(|| value.get("session_id"))
+                            .and_then(|s| s.as_str())
+                            .map(String::from);
+                        let id = returned.unwrap_or_else(|| native.to_string());
+                        tracing::info!(
+                            session_id = %ctx.session_id,
+                            native_session_id = %id,
+                            "acp session/load resumed native session"
+                        );
+                        session_id = Some(id);
+                    }
+                    Ok(Err(err)) => tracing::warn!(
+                        session_id = %ctx.session_id,
+                        native_session_id = native,
+                        error = %err,
+                        "acp session/load failed; falling back to a fresh session/new"
+                    ),
+                    Err(_) => tracing::warn!(
+                        session_id = %ctx.session_id,
+                        native_session_id = native,
+                        "acp session/load timed out; falling back to a fresh session/new"
+                    ),
+                }
+            } else {
+                tracing::warn!(
+                    session_id = %ctx.session_id,
+                    native_session_id = native,
+                    "acp agent does not advertise loadSession; starting a fresh session/new"
+                );
+            }
+        }
+        if session_id.is_none() {
+            let new_params = json!({"cwd": cwd, "mcpServers": []});
+            let new_res = match tokio::time::timeout(
+                Duration::from_secs(30),
+                conn.request("session/new", new_params),
+            )
+            .await
+            {
+                Ok(Ok(v)) => Ok(v),
+                Ok(Err(e)) => Err(format!("session/new failed: {e}")),
+                Err(_) => Err("session/new timed out".into()),
+            };
+            new_value = match new_res {
+                Ok(v) => v,
+                Err(message) => {
+                    emit_error(&events, &ctx.turn_id, &message);
+                    permission_cancel.cancel();
+                    question_cancel.cancel();
+                    ctx.unregister_child(child_pid);
+                    finish_child(&mut child, reader_handle).await;
+                    return AdapterOutcome::failed(message);
+                }
+            };
+            match new_value
+                .get("sessionId")
+                .or_else(|| new_value.get("session_id"))
+                .and_then(|s| s.as_str())
+                .map(String::from)
+            {
+                Some(s) => session_id = Some(s),
+                None => {
+                    let message = "session/new returned no sessionId".to_string();
+                    emit_error(&events, &ctx.turn_id, &message);
+                    permission_cancel.cancel();
+                    question_cancel.cancel();
+                    ctx.unregister_child(child_pid);
+                    finish_child(&mut child, reader_handle).await;
+                    return AdapterOutcome::failed(message);
+                }
+            }
+        }
+        let session_id = session_id.expect("session id resolved above");
+        // H-08: every subsequent event carries the native session id.
+        events.set_native_session_id(session_id.clone());
+
+        // 2a. H-12 model override: best-effort `session/set_model` (agents
+        // without the method answer method-not-found; the model is recorded
+        // and the turn proceeds).
+        if let Some(model) = ctx
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let set_model = conn.request(
+                "session/set_model",
+                json!({"sessionId": session_id, "modelId": model}),
+            );
+            match tokio::time::timeout(Duration::from_secs(10), set_model).await {
+                Ok(Ok(_)) => tracing::info!(
+                    session_id = %ctx.session_id,
+                    model = model,
+                    "model override applied via acp session/set_model"
+                ),
+                Ok(Err(err)) => tracing::warn!(
+                    session_id = %ctx.session_id,
+                    model = model,
+                    error = %err,
+                    "acp session/set_model failed; model recorded only"
+                ),
+                Err(_) => tracing::warn!(
+                    session_id = %ctx.session_id,
+                    model = model,
+                    "acp session/set_model timed out; model recorded only"
+                ),
+            }
+        }
+
+        // 2b. Apply the session mode configuration (`hub.command.session_config`)
+        // through ACP `session/set_mode` before prompting. Best effort: an agent
+        // that does not offer the mode (or answers `-32601`) is logged and the
+        // turn still runs.
+        match crate::commands::acp_mode_selection(self.flavor, &ctx.session_config, &new_value) {
+            Ok(Some(mode_id)) => {
+                let set_mode = conn.request(
+                    "session/set_mode",
+                    json!({"sessionId": session_id, "modeId": mode_id}),
+                );
+                match tokio::time::timeout(Duration::from_secs(10), set_mode).await {
+                    Ok(Ok(_)) => tracing::info!(
+                        session_id = %ctx.session_id,
+                        mode = %mode_id,
+                        "session_config: ACP mode applied via session/set_mode"
+                    ),
+                    Ok(Err(err)) => tracing::warn!(
+                        session_id = %ctx.session_id,
+                        mode = %mode_id,
+                        error = %err,
+                        "session_config: session/set_mode failed; mode recorded but not applied to agent"
+                    ),
+                    Err(_) => tracing::warn!(
+                        session_id = %ctx.session_id,
+                        mode = %mode_id,
+                        "session_config: session/set_mode timed out; mode recorded but not applied to agent"
+                    ),
+                }
+            }
+            Ok(None) => {}
+            Err(reason) => tracing::warn!(
+                session_id = %ctx.session_id,
+                reason = %reason,
+                "session_config: ACP mode not applied to agent"
+            ),
+        }
+
+        // 3. session/prompt (cancellable)
+        let prompt_params = json!({
+            "sessionId": session_id,
+            "prompt": [{"type": "text", "text": prompt}]
+        });
+        let mut cancelled = false;
+        let prompt_result: Result<Value, String> = {
+            let fut = conn.request("session/prompt", prompt_params);
+            tokio::pin!(fut);
+            tokio::select! {
+                // Poll prompt first so the request is on the wire before any
+                // `session/cancel` notification is written.
+                biased;
+                res = &mut fut => res,
+                _ = ctx.cancel.cancelled() => {
+                    cancelled = true;
+                    conn.notify("session/cancel", json!({"sessionId": session_id}));
+                    match tokio::time::timeout(Duration::from_millis(1000), &mut fut).await {
+                        Ok(res) => res,
+                        Err(_) => Err("prompt cancelled".into()),
+                    }
+                }
+            }
+        };
+        if ctx.cancel.is_cancelled() {
+            cancelled = true;
+        }
+        // Wake any permission/question waiters still parked on the brokers.
+        permission_cancel.cancel();
+        question_cancel.cancel();
+
+        // Settle any open streams in order (message then thinking), then
+        // terminalize projections (open tools hand off to background tasks
+        // before the per-turn child process exits).
+        {
+            let mut st = lock_or_recover(&state);
+            st.flush_streams(&events);
+            let projection_events = flush_acp_turn(&mut st);
+            drop(st);
+            for event in projection_events {
+                let _ = events.send(event);
+            }
+        }
+
+        let outcome = if cancelled {
+            AdapterOutcome::cancelled(Some("cancelled".into()))
+        } else {
+            match prompt_result {
+                Ok(result) => {
+                    let stop_reason = result
+                        .get("stopReason")
+                        .or_else(|| result.get("stop_reason"))
+                        .and_then(|v| v.as_str())
+                        .map(String::from);
+                    if stop_reason.as_deref() == Some("cancelled")
+                        || stop_reason.as_deref() == Some("canceled")
+                    {
+                        AdapterOutcome::cancelled(stop_reason)
+                    } else {
+                        AdapterOutcome::completed(stop_reason)
+                    }
+                }
+                Err(message) => {
+                    emit_error(&events, &ctx.turn_id, &message);
+                    AdapterOutcome::failed(message)
+                }
+            }
+        };
+
+        ctx.unregister_child(child_pid);
+        finish_child(&mut child, reader_handle).await;
+        outcome
+    }
+}
+
+async fn finish_child(
+    child: &mut tokio::process::Child,
+    reader_handle: tokio::task::JoinHandle<()>,
+) {
+    let _ = child.kill().await;
+    let _ = tokio::time::timeout(Duration::from_millis(500), child.wait()).await;
+    reader_handle.abort();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn question_method_names_select_handlers() {
+        assert_eq!(
+            question_method("elicitation/create"),
+            Some(QuestionMethod::Elicitation)
+        );
+        assert_eq!(
+            question_method("cursor/ask_question"),
+            Some(QuestionMethod::CursorAskQuestion)
+        );
+        assert_eq!(question_method("session/request_permission"), None);
+        assert_eq!(question_method("unknown/method"), None);
+    }
+
+    #[test]
+    fn elicitation_record_parses_message_schema_and_fallbacks() {
+        let params = json!({
+            "sessionId": "native-1",
+            "toolCallId": "call-1",
+            "mode": "form",
+            "message": "Pick one",
+            "requestedSchema": {"type": "object", "properties": {"q1": {"type": "string"}}}
+        });
+        let record = build_question_record(
+            QuestionMethod::Elicitation,
+            "q-1".into(),
+            "sess-1".into(),
+            "turn-1".into(),
+            &params,
+        );
+        assert_eq!(record.request_id, "q-1");
+        assert_eq!(record.session_id.as_deref(), Some("sess-1"));
+        assert_eq!(record.turn_id.as_deref(), Some("turn-1"));
+        assert_eq!(record.tool_call_id.as_deref(), Some("call-1"));
+        assert_eq!(record.prompt.as_deref(), Some("Pick one"));
+        assert_eq!(
+            record.fields,
+            Some(json!({"type": "object", "properties": {"q1": {"type": "string"}}}))
+        );
+
+        // `prompt` / `title` and `schema` / `fields` alternative keys.
+        let alt = json!({"title": "Choose", "fields": {"type": "object"}});
+        let record = build_question_record(
+            QuestionMethod::Elicitation,
+            "q-2".into(),
+            "sess-1".into(),
+            "turn-1".into(),
+            &alt,
+        );
+        assert_eq!(record.prompt.as_deref(), Some("Choose"));
+        assert_eq!(record.fields, Some(json!({"type": "object"})));
+        assert!(record.tool_call_id.is_none());
+
+        // Options without a JSON Schema become fields.options.
+        let options = json!({"prompt": "Pick", "options": ["A", "B"]});
+        let record = build_question_record(
+            QuestionMethod::Elicitation,
+            "q-3".into(),
+            "sess-1".into(),
+            "turn-1".into(),
+            &options,
+        );
+        assert_eq!(record.fields, Some(json!({"options": ["A", "B"]})));
+    }
+
+    #[test]
+    fn elicitation_accept_and_decline_shapes_match_acp() {
+        let params = json!({"message": "Pick one"});
+        assert_eq!(
+            question_answer_response(
+                QuestionMethod::Elicitation,
+                &params,
+                &json!({"choice": "A"})
+            ),
+            json!({"action": "accept", "content": {"choice": "A"}})
+        );
+        assert_eq!(
+            question_cancel_response(QuestionMethod::Elicitation, "decline"),
+            json!({"action": "decline"})
+        );
+        assert_eq!(
+            question_cancel_response(QuestionMethod::Elicitation, "cancel"),
+            json!({"action": "cancel"})
+        );
+    }
+
+    #[test]
+    fn cursor_ask_question_record_and_wrapped_outcome() {
+        let params = json!({
+            "toolCallId": "q-1",
+            "questions": [{
+                "id": "branch",
+                "prompt": "Pick one",
+                "options": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}]
+            }]
+        });
+        let record = build_question_record(
+            QuestionMethod::CursorAskQuestion,
+            "q-9".into(),
+            "sess-9".into(),
+            "turn-9".into(),
+            &params,
+        );
+        assert_eq!(record.tool_call_id.as_deref(), Some("q-1"));
+        assert_eq!(record.prompt.as_deref(), Some("Pick one"));
+        assert_eq!(
+            record.fields,
+            Some(json!({"questions": params["questions"]}))
+        );
+
+        // Answers may be a bare map or an `{answers: {...}}` envelope.
+        let expected = json!({
+            "outcome": {
+                "outcome": "answered",
+                "answers": [{"questionId": "branch", "selectedOptionIds": ["a"]}]
+            }
+        });
+        assert_eq!(
+            question_answer_response(
+                QuestionMethod::CursorAskQuestion,
+                &params,
+                &json!({"branch": ["a"]})
+            ),
+            expected
+        );
+        assert_eq!(
+            question_answer_response(
+                QuestionMethod::CursorAskQuestion,
+                &params,
+                &json!({"answers": {"branch": "a"}})
+            ),
+            expected
+        );
+        assert_eq!(
+            question_cancel_response(QuestionMethod::CursorAskQuestion, "decline"),
+            json!({"outcome": {"outcome": "skipped"}})
+        );
+        assert_eq!(
+            question_cancel_response(QuestionMethod::CursorAskQuestion, "cancel"),
+            json!({"outcome": {"outcome": "cancelled"}})
+        );
+    }
+
+    #[test]
+    fn question_timeout_env_defaults_and_overrides() {
+        assert_eq!(DEFAULT_QUESTION_TIMEOUT, Duration::from_secs(300));
+        assert_eq!(QUESTION_TIMEOUT_ENV, "BERRY_RUNNER_QUESTION_TIMEOUT_MS");
+    }
+}

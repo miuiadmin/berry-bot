@@ -7,7 +7,8 @@ export default defineConfig({
   sitemap: process.env.BERRY_SITE_URL ? { hostname: new URL('/docs/', process.env.BERRY_SITE_URL).href } : undefined,
   // Developer notes for the native apps; linked from ios/ and android/ READMEs, not published.
   // `decisions/**` holds internal decision records, not user documentation.
-  srcExclude: ['native-chat-scrolling.md', 'native-chat-scroll-profile.md', 'performance/**', 'decisions/**'],
+  // `archive/**` holds pre-Rust (TS-era) historical docs kept for reference only, not published.
+  srcExclude: ['native-chat-scrolling.md', 'native-chat-scroll-profile.md', 'performance/**', 'decisions/**', 'archive/**'],
 
   head: [
     ['link', { rel: 'icon', href: '/docs/favicon.ico' }],

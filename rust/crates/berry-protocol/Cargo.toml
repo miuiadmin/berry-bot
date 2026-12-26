@@ -1,0 +1,17 @@
+[package]
+name = "berry-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "berry-schema"
+path = "src/bin/berry-schema.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+schemars = { version = "1", features = ["derive"] }

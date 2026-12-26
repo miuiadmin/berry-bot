@@ -1,0 +1,151 @@
+//! Shared helpers for berry-runner integration tests (fake hub primitives).
+
+#![allow(dead_code)]
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use berry_protocol::AnyFrame;
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::tungstenite::Message;
+
+pub type Ws = tokio_tungstenite::WebSocketStream<TcpStream>;
+
+static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
+
+pub fn temp_dir(tag: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "berry-runner-it-{tag}-{}-{nanos:x}-{seq}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+pub fn mock_bin(env_value: Option<&str>, name: &str) -> String {
+    if let Some(path) = env_value
+        && Path::new(path).exists()
+    {
+        return path.to_string();
+    }
+    let exe = std::env::current_exe().expect("current exe");
+    let deps = exe.parent().expect("deps dir");
+    let debug = deps.parent().expect("debug dir");
+    let candidate = debug.join(name);
+    assert!(
+        candidate.exists(),
+        "binary {name} not found at {} (run `cargo build --bins -p berry-runner` first)",
+        candidate.display()
+    );
+    candidate.to_string_lossy().to_string()
+}
+
+pub fn mock_agent_path() -> String {
+    mock_bin(
+        option_env!("CARGO_BIN_EXE_berry-test-mock-agent"),
+        "berry-test-mock-agent",
+    )
+}
+
+pub fn mock_codex_path() -> String {
+    mock_bin(
+        option_env!("CARGO_BIN_EXE_berry-test-mock-codex"),
+        "berry-test-mock-codex",
+    )
+}
+
+pub fn mock_pi_path() -> String {
+    mock_bin(
+        option_env!("CARGO_BIN_EXE_berry-test-mock-pi"),
+        "berry-test-mock-pi",
+    )
+}
+
+pub async fn accept_ws(listener: &TcpListener) -> Ws {
+    let (tcp, _) = tokio::time::timeout(Duration::from_secs(10), listener.accept())
+        .await
+        .expect("accept runner")
+        .expect("accept ok");
+    tokio::time::timeout(Duration::from_secs(5), tokio_tungstenite::accept_async(tcp))
+        .await
+        .expect("ws handshake timeout")
+        .expect("ws handshake")
+}
+
+pub async fn send_value(ws: &mut Ws, value: &Value) {
+    let text = serde_json::to_string(value).expect("serialize");
+    ws.send(Message::Text(text.into())).await.expect("ws send");
+}
+
+pub async fn next_frame(ws: &mut Ws) -> Option<AnyFrame> {
+    loop {
+        match ws.next().await {
+            Some(Ok(Message::Text(text))) => {
+                let text = text.to_string();
+                if let Ok(frame) = serde_json::from_str::<AnyFrame>(&text) {
+                    return Some(frame);
+                }
+            }
+            Some(Ok(Message::Binary(bytes))) => {
+                if let Ok(text) = std::str::from_utf8(&bytes)
+                    && let Ok(frame) = serde_json::from_str::<AnyFrame>(text)
+                {
+                    return Some(frame);
+                }
+            }
+            Some(Ok(Message::Ping(payload))) => {
+                let _ = ws.send(Message::Pong(payload)).await;
+            }
+            Some(Ok(Message::Close(_))) | None => return None,
+            Some(Ok(_)) => {}
+            Some(Err(_)) => return None,
+        }
+    }
+}
+
+/// Read `runner.hello` and answer with a welcome-shaped result.
+pub async fn handshake(ws: &mut Ws) -> Value {
+    loop {
+        let Some(frame) = next_frame(ws).await else {
+            panic!("runner closed before hello");
+        };
+        if frame.method.as_deref() == Some("runner.hello") {
+            let id = frame.id.clone().expect("hello id");
+            send_value(
+                ws,
+                &json!({
+                    "id": id,
+                    "result": {"hubVersion": "fake-hub", "protocolVersion": 1, "apiVersion": 1}
+                }),
+            )
+            .await;
+            return frame.params.unwrap_or(Value::Null);
+        }
+    }
+}
+
+pub fn prompt_frame(command_id: &str, session_id: &str, prompt: &str) -> Value {
+    json!({
+        "method": "hub.command.prompt",
+        "params": {"commandId": command_id, "sessionId": session_id, "prompt": prompt}
+    })
+}
+
+pub fn receipt_state(frame: &AnyFrame) -> Option<(String, String, Option<Value>)> {
+    if frame.method.as_deref() != Some("runner.command.receipt") {
+        return None;
+    }
+    let params = frame.params.clone().unwrap_or(Value::Null);
+    let command_id = params["commandId"].as_str().unwrap_or("").to_string();
+    let state = params["state"].as_str().unwrap_or("").to_string();
+    let error = params.get("error").cloned();
+    Some((command_id, state, error))
+}

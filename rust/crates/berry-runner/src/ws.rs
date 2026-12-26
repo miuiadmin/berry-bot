@@ -1,0 +1,1304 @@
+//! WebSocket client for the hub runner channel.
+//!
+//! Wire protocol (Berry protocol v1):
+//! - → `runner.hello` (RpcRequest, id `hello-1`) then wait for its RpcResponse
+//! - → `runner.heartbeat` (RpcNotification, params `{machineId}`) every
+//!   `heartbeat_ms`
+//! - → `runner.event` (RpcNotification, params `RunnerEventBatch`) one event
+//!   per notification
+//! - → `runner.command.receipt` (RpcNotification, params )
+//! - ← `hub.command.prompt` (RpcNotification or any frame with `method`)
+//! - ← `hub.command.cancel`
+//! - ← `hub.command.respond_permission` / `hub.command.respond_question`
+//! - ← `hub.command.session_config` / `hub.command.goal` /
+//!   `hub.command.plan_response` (protocol §12 / B6h): validated, recorded in
+//!   the session's runner state and always answered with a
+//!   `runner.command.receipt` (`applied`, or `rejected` with an `RpcError` for
+//!   invalid params / invalid state transitions).
+//!
+//! "applied" is also used for cancelled turns (outcome `cancelled`, error
+//! `null`); failed turns send receipt state `failed` with an `RpcError`.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use berry_protocol::protocol::methods;
+use berry_protocol::{
+    AnyFrame, BerryEvent, BerryEventPayload, CancelCommandParams, GoalCommandParams,
+    PlanResponseCommandParams, PromptCommandParams, RespondPermissionParams, RespondQuestionParams,
+    RpcError, RpcNotification, RpcRequest, RunnerCommandReceipt, RunnerEventBatch, RunnerHello,
+    RunnerTerminalOpenParams, SessionConfigCommandParams, TerminalCloseParams, TerminalInputParams,
+    TerminalResizeParams,
+};
+use futures_util::{SinkExt, StreamExt};
+use serde::Serialize;
+use serde_json::{Value, json};
+use tokio::sync::{Semaphore, mpsc};
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tokio_util::sync::CancellationToken;
+
+use crate::adapter::{AgentAdapter, adapters_from_spec_with_permissions};
+use crate::commands::{
+    MAX_COMMAND_ID_CHARS, SessionConfigState, session_config_warnings, validate_command_id,
+    validate_goal_command, validate_plan_response, validate_session_config, validate_session_id,
+};
+use crate::config::RunnerConfig;
+use crate::permission::PermissionBroker;
+use crate::process::{ProcessTracker, reap_orphans};
+use crate::question::QuestionBroker;
+use crate::spool::{Outbox, SPOOL_MAX_BATCH, Spool};
+use crate::state::StateStore;
+use crate::terminal::TerminalManager;
+use crate::turn::{DEFAULT_STALL_MAX_NOTICES, TurnRunner};
+use crate::util::{OUTBOUND_QUEUE_ENV, lock_or_recover, resolve_outbound_queue_capacity};
+
+const INITIAL_BACKOFF: Duration = Duration::from_millis(500);
+const MAX_BACKOFF: Duration = Duration::from_secs(30);
+const HELLO_ID: &str = "hello-1";
+
+struct Shared {
+    config: RunnerConfig,
+    adapter: Arc<dyn AgentAdapter>,
+    /// Spool-aware outbound sink (H-09): events are appended to the offline
+    /// spool before live delivery and replayed after reconnect.
+    outbox: Arc<Outbox>,
+    sessions: Mutex<HashMap<String, Arc<TurnRunner>>>,
+    active: Mutex<HashMap<String, CancellationToken>>,
+    /// Per-session turn serialization (H-16).
+    session_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Spawned prompt task handles (joined on disconnect before the next
+    /// reconnect so late events reach the spool first).
+    tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    /// Global concurrent-turn limit (H-16); `None` = unlimited.
+    semaphore: Option<Arc<Semaphore>>,
+    /// H-08 persisted session state store (`None` = disabled).
+    state: Option<Arc<StateStore>>,
+    /// H-16 spawned-agent child tracker (`None` = disabled).
+    processes: Option<Arc<ProcessTracker>>,
+    permissions: Arc<PermissionBroker>,
+    questions: Arc<QuestionBroker>,
+    terminals: Arc<TerminalManager>,
+}
+
+/// Serialize and enqueue one outbound non-event frame on the live connection.
+/// Returns `false` when the queue is closed, disconnected, or serialization
+/// failed.
+async fn send_json<T: Serialize>(outbox: &Arc<Outbox>, value: &T) -> bool {
+    match serde_json::to_string(value) {
+        Ok(text) => outbox.send_raw(text).await,
+        Err(err) => {
+            tracing::warn!(error = %err, "failed to serialize outbound frame");
+            false
+        }
+    }
+}
+
+fn percent_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        let keep = byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~');
+        if keep {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+fn build_url(config: &RunnerConfig) -> String {
+    if config.token.is_empty() {
+        return config.hub_url.clone();
+    }
+    let sep = if config.hub_url.contains('?') {
+        '&'
+    } else {
+        '?'
+    };
+    format!(
+        "{}{}token={}",
+        config.hub_url,
+        sep,
+        percent_encode(&config.token)
+    )
+}
+
+/// Open the offline event spool when a spool directory is configured.
+fn open_spool(config: &RunnerConfig) -> Option<Arc<Spool>> {
+    let dir = config.spool_dir.as_ref()?;
+    match Spool::open(dir, config.spool_max_events, config.spool_max_bytes) {
+        Ok(spool) => Some(Arc::new(spool)),
+        Err(err) => {
+            tracing::warn!(dir = %dir.display(), error = %err, "failed to open event spool; offline buffering disabled");
+            None
+        }
+    }
+}
+
+/// Startup orphan/state cleanup (H-16 + H-08 expiry).
+fn startup_cleanup(config: &RunnerConfig) {
+    if let Some(dir) = &config.state_dir {
+        let report = reap_orphans(dir);
+        if report != Default::default() {
+            tracing::info!(
+                dead_removed = report.dead_removed,
+                stale_removed = report.stale_removed,
+                children_terminated = report.children_terminated,
+                "startup orphan reap finished"
+            );
+        }
+        let store = StateStore::open(dir);
+        let cleanup = store.cleanup();
+        if cleanup != Default::default() {
+            tracing::info!(
+                expired_removed = cleanup.expired_removed,
+                corrupt_removed = cleanup.corrupt_removed,
+                tmp_removed = cleanup.tmp_removed,
+                kept = cleanup.kept,
+                "startup session state cleanup finished"
+            );
+        }
+    }
+}
+
+/// Run forever, reconnecting with exponential backoff (500ms → 30s) until
+/// `shutdown` is cancelled. The offline event spool and outbox are shared
+/// across reconnects so events produced while disconnected are replayed after
+/// the next `runner.hello`.
+pub async fn run_forever(config: RunnerConfig, shutdown: CancellationToken) -> Result<(), String> {
+    startup_cleanup(&config);
+    let outbox = Outbox::new(open_spool(&config));
+    let mut backoff = INITIAL_BACKOFF;
+    loop {
+        if shutdown.is_cancelled() {
+            return Ok(());
+        }
+        let result = run_once_inner(&config, Some(&shutdown), &outbox).await;
+        if shutdown.is_cancelled() {
+            return Ok(());
+        }
+        match &result {
+            Ok(()) => {
+                tracing::warn!(hub = %config.hub_url, "hub connection closed; reconnecting");
+                backoff = INITIAL_BACKOFF;
+            }
+            Err(err) => {
+                tracing::warn!(hub = %config.hub_url, error = %err, "hub connection failed; reconnecting");
+            }
+        }
+        let wait = backoff;
+        backoff = (backoff * 2).min(MAX_BACKOFF);
+        tokio::select! {
+            _ = shutdown.cancelled() => return Ok(()),
+            _ = tokio::time::sleep(wait) => {}
+        }
+    }
+}
+
+/// Connect once and serve until the connection ends.
+pub async fn run_once(config: &RunnerConfig) -> Result<(), String> {
+    startup_cleanup(config);
+    let outbox = Outbox::new(open_spool(config));
+    run_once_inner(config, None, &outbox).await
+}
+
+async fn run_once_inner(
+    config: &RunnerConfig,
+    shutdown: Option<&CancellationToken>,
+    outbox: &Arc<Outbox>,
+) -> Result<(), String> {
+    let url = build_url(config);
+    let mut request = url
+        .as_str()
+        .into_client_request()
+        .map_err(|e| format!("invalid hub url `{}`: {e}", config.hub_url))?;
+    if !config.token.is_empty()
+        && let Ok(value) = HeaderValue::from_str(&format!("Bearer {}", config.token))
+    {
+        request.headers_mut().insert("Authorization", value);
+    }
+    // rustls 0.23 needs an explicit process-level CryptoProvider when both
+    // aws-lc-rs and ring are compiled in (the workspace pulls both transitively).
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let (ws, _response) = tokio_tungstenite::connect_async(request)
+        .await
+        .map_err(|e| format!("connect to {} failed: {e}", config.hub_url))?;
+    tracing::info!(hub = %config.hub_url, machine_id = %config.machine_id, "connected to hub");
+
+    let adapter: Arc<dyn AgentAdapter> = Arc::from(adapters_from_spec_with_permissions(
+        &config.agent_spec,
+        config.permissions,
+    )?);
+
+    let (mut sink, mut stream) = ws.split();
+    let outbound_capacity =
+        resolve_outbound_queue_capacity(std::env::var(OUTBOUND_QUEUE_ENV).ok().as_deref());
+    let (out_tx, mut out_rx) = mpsc::channel::<String>(outbound_capacity);
+
+    // Handshake: send runner.hello and wait for the matching response.
+    let hello = RpcRequest {
+        id: HELLO_ID.to_string(),
+        method: methods::RUNNER_HELLO.to_string(),
+        params: Some(
+            serde_json::to_value(RunnerHello {
+                machine_id: config.machine_id.clone(),
+                runner_version: Some(env!("CARGO_PKG_VERSION").to_string()),
+                capabilities: Some(json!({
+                    "agents": crate::flavors::supported_agents(),
+                    "streaming": true,
+                    "terminal": true,
+                    "platform": match std::env::consts::OS {
+                        "macos" => "darwin",
+                        "windows" => "win32",
+                        other => other
+                    }
+                })),
+                namespace: config.namespace.clone(),
+            })
+            .map_err(|e| format!("serialize hello: {e}"))?,
+        ),
+    };
+    let hello_text = serde_json::to_string(&hello).map_err(|e| format!("serialize hello: {e}"))?;
+    sink.send(Message::Text(hello_text.into()))
+        .await
+        .map_err(|e| format!("send runner.hello failed: {e}"))?;
+
+    let hello_wait = async {
+        loop {
+            match stream.next().await {
+                Some(Ok(Message::Text(text))) => {
+                    let frame: AnyFrame = match serde_json::from_str(text.as_str()) {
+                        Ok(f) => f,
+                        Err(_) => continue,
+                    };
+                    if frame.method.is_none() && frame.id.as_deref() == Some(HELLO_ID) {
+                        if let Some(err) = frame.error {
+                            return Err(format!("runner.hello rejected: {}", err.message));
+                        }
+                        return Ok(());
+                    }
+                }
+                Some(Ok(Message::Binary(bytes))) => {
+                    if let Ok(text) = std::str::from_utf8(&bytes)
+                        && let Ok(frame) = serde_json::from_str::<AnyFrame>(text)
+                        && frame.method.is_none()
+                        && frame.id.as_deref() == Some(HELLO_ID)
+                    {
+                        if let Some(err) = frame.error {
+                            return Err(format!("runner.hello rejected: {}", err.message));
+                        }
+                        return Ok(());
+                    }
+                }
+                Some(Ok(Message::Close(_))) | None => {
+                    return Err("hub closed connection during runner.hello".into());
+                }
+                Some(Ok(_)) => {}
+                Some(Err(e)) => return Err(format!("ws error during runner.hello: {e}")),
+            }
+        }
+    };
+    let hello_result = match shutdown {
+        Some(token) => tokio::select! {
+            _ = token.cancelled() => return Ok(()),
+            res = tokio::time::timeout(Duration::from_secs(10), hello_wait) => res,
+        },
+        None => tokio::time::timeout(Duration::from_secs(10), hello_wait).await,
+    };
+    match hello_result {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => return Err(e),
+        Err(_) => return Err("runner.hello timed out".into()),
+    }
+    tracing::info!(machine_id = %config.machine_id, version = env!("CARGO_PKG_VERSION"), "runner.hello accepted");
+
+    // Attach the live outbound queue, then replay any spooled offline events
+    // in protocol batches (≤256 events) as `runner.event` requests.
+    outbox.attach(out_tx.clone());
+    let mut replay_buffered: Vec<String> = Vec::new();
+    if let Err(err) = replay_spool(outbox, &mut sink, &mut stream, &mut replay_buffered).await {
+        outbox.detach();
+        return Err(err);
+    }
+
+    let state = config
+        .state_dir
+        .as_ref()
+        .map(|dir| StateStore::open_shared(dir, config.state_ttl_ms));
+    let processes = config
+        .state_dir
+        .as_ref()
+        .map(|dir| Arc::new(ProcessTracker::new(dir)));
+    let semaphore = if config.max_concurrent_turns == 0 {
+        None
+    } else {
+        Some(Arc::new(Semaphore::new(config.max_concurrent_turns)))
+    };
+
+    let terminals = Arc::new(TerminalManager::new(out_tx.clone(), config.cwd.clone()));
+    let shared = Arc::new(Shared {
+        config: config.clone(),
+        adapter,
+        outbox: outbox.clone(),
+        sessions: Mutex::new(HashMap::new()),
+        active: Mutex::new(HashMap::new()),
+        session_locks: Mutex::new(HashMap::new()),
+        tasks: Mutex::new(Vec::new()),
+        semaphore,
+        state,
+        processes,
+        permissions: Arc::new(PermissionBroker::new()),
+        questions: Arc::new(QuestionBroker::new()),
+        terminals,
+    });
+
+    let result = event_loop(
+        &shared,
+        &mut sink,
+        &mut stream,
+        &mut out_rx,
+        replay_buffered,
+        shutdown,
+    )
+    .await;
+
+    // Detach first so late events from cancelled turns are spooled instead of
+    // being dropped into a dead outbound queue.
+    outbox.detach();
+    // Kill any PTYs spawned for this hub connection: they belong to the
+    // connection lifetime and are not reattached on reconnect.
+    shared.terminals.close_all();
+    // Cancel any in-flight turns from this connection.
+    let tokens: Vec<CancellationToken> =
+        lock_or_recover(&shared.active).values().cloned().collect();
+    for token in tokens {
+        token.cancel();
+    }
+    // Drop any question waiters left open on this connection.
+    shared.questions.cancel_all().await;
+    // Wait briefly for prompt tasks to finish emitting their cancelled
+    // turn.ended / receipt before returning (and before any reconnect).
+    let handles = std::mem::take(&mut *lock_or_recover(&shared.tasks));
+    if !handles.is_empty() {
+        let join_all = futures_util::future::join_all(handles);
+        if tokio::time::timeout(Duration::from_secs(2), join_all)
+            .await
+            .is_err()
+        {
+            tracing::warn!("prompt tasks still running after disconnect grace period");
+        }
+    }
+    if let Some(spool) = outbox.spool() {
+        spool.flush();
+    }
+    result
+}
+
+/// Replay pending spooled events as `runner.event` requests (batches ≤ 256)
+/// after `runner.hello`. Frames received while waiting for the hub's reply
+/// (e.g. queued hub commands) are buffered and handed to the event loop.
+async fn replay_spool<S, R>(
+    outbox: &Arc<Outbox>,
+    sink: &mut S,
+    stream: &mut R,
+    buffered: &mut Vec<String>,
+) -> Result<usize, String>
+where
+    S: futures_util::Sink<Message> + Unpin,
+    S::Error: std::fmt::Display,
+    R: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    let Some(spool) = outbox.spool() else {
+        return Ok(0);
+    };
+    if spool.is_empty() {
+        return Ok(0);
+    }
+    let dropped = spool.dropped();
+    if dropped > 0 {
+        tracing::warn!(dropped, "event spool dropped oldest entries due to cap");
+    }
+    outbox.begin_replay();
+    let mut total = 0usize;
+    let mut seq = 0u64;
+    loop {
+        let batch = spool.take_pending(SPOOL_MAX_BATCH);
+        if batch.is_empty() {
+            if outbox.try_finish_replay() {
+                break;
+            }
+            continue;
+        }
+        let ids: Vec<String> = batch.iter().map(|e| e.event_id.clone()).collect();
+        seq += 1;
+        let req_id = format!("spool-replay-{seq}");
+        let request = RpcRequest {
+            id: req_id.clone(),
+            method: methods::RUNNER_EVENT.to_string(),
+            params: Some(json!(RunnerEventBatch { events: batch })),
+        };
+        let text =
+            serde_json::to_string(&request).map_err(|e| format!("serialize spool replay: {e}"))?;
+        sink.send(Message::Text(text.into()))
+            .await
+            .map_err(|e| format!("ws send failed during spool replay: {e}"))?;
+        let response = wait_for_rpc_response(sink, stream, &req_id, buffered).await?;
+        if let Some(err) = response.error {
+            tracing::warn!(
+                code = %err.code,
+                message = %err.message,
+                events = ids.len(),
+                "hub rejected a spool replay batch; dropping those events"
+            );
+        }
+        spool.ack_ids(&ids);
+        total += ids.len();
+    }
+    spool.flush();
+    tracing::info!(replayed = total, "offline event spool replayed");
+    Ok(total)
+}
+
+/// Wait for the RPC response matching `req_id`, buffering any other frames.
+async fn wait_for_rpc_response<S, R>(
+    sink: &mut S,
+    stream: &mut R,
+    req_id: &str,
+    buffered: &mut Vec<String>,
+) -> Result<AnyFrame, String>
+where
+    S: futures_util::Sink<Message> + Unpin,
+    S::Error: std::fmt::Display,
+    R: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    let fut = async {
+        loop {
+            match stream.next().await {
+                Some(Ok(Message::Text(text))) => {
+                    let text = text.to_string();
+                    if let Ok(frame) = serde_json::from_str::<AnyFrame>(&text)
+                        && frame.method.is_none()
+                        && frame.id.as_deref() == Some(req_id)
+                    {
+                        return Ok(frame);
+                    }
+                    if buffered.len() < 1024 {
+                        buffered.push(text);
+                    }
+                }
+                Some(Ok(Message::Binary(bytes))) => {
+                    if let Ok(text) = std::str::from_utf8(&bytes) {
+                        if let Ok(frame) = serde_json::from_str::<AnyFrame>(text)
+                            && frame.method.is_none()
+                            && frame.id.as_deref() == Some(req_id)
+                        {
+                            return Ok(frame);
+                        }
+                        if buffered.len() < 1024 {
+                            buffered.push(text.to_string());
+                        }
+                    }
+                }
+                Some(Ok(Message::Ping(payload))) => {
+                    let _ = sink.send(Message::Pong(payload)).await;
+                }
+                Some(Ok(Message::Close(_))) => {
+                    return Err("hub closed connection during spool replay".into());
+                }
+                None => return Err("hub connection ended during spool replay".into()),
+                Some(Err(e)) => return Err(format!("ws read error during spool replay: {e}")),
+                Some(Ok(_)) => {}
+            }
+        }
+    };
+    match tokio::time::timeout(Duration::from_secs(10), fut).await {
+        Ok(result) => result,
+        Err(_) => Err("spool replay response timed out".into()),
+    }
+}
+
+async fn event_loop<S, R>(
+    shared: &Arc<Shared>,
+    sink: &mut S,
+    stream: &mut R,
+    out_rx: &mut mpsc::Receiver<String>,
+    initial_frames: Vec<String>,
+    shutdown: Option<&CancellationToken>,
+) -> Result<(), String>
+where
+    S: futures_util::Sink<Message> + Unpin,
+    S::Error: std::fmt::Display,
+    R: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    let heartbeat_ms = shared.config.heartbeat_ms.max(1);
+    let heartbeat = Duration::from_millis(heartbeat_ms);
+    let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + heartbeat, heartbeat);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let shutdown_wait = async move {
+        match shutdown {
+            Some(token) => token.cancelled().await,
+            None => std::future::pending::<()>().await,
+        }
+    };
+    tokio::pin!(shutdown_wait);
+
+    // Frames received while the spool was being replayed (before the main
+    // loop started) are processed first.
+    for text in initial_frames {
+        handle_incoming(&text, shared).await;
+    }
+
+    loop {
+        tokio::select! {
+            biased;
+            _ = &mut shutdown_wait => {
+                tracing::info!("runner shutting down");
+                return Ok(());
+            }
+            // Incoming hub commands are checked before the outbound queue: a
+            // flooding PTY (terminal output pours into `out`) must not starve
+            // `terminal_input` / `terminal_close` / `cancel` frames.
+            incoming = stream.next() => {
+                match incoming {
+                    Some(Ok(Message::Text(text))) => handle_incoming(text.as_str(), shared).await,
+                    Some(Ok(Message::Binary(bytes))) => {
+                        if let Ok(text) = std::str::from_utf8(&bytes) {
+                            handle_incoming(text, shared).await;
+                        }
+                    }
+                    Some(Ok(Message::Ping(payload))) => {
+                        let _ = sink.send(Message::Pong(payload)).await;
+                    }
+                    Some(Ok(Message::Close(_))) => {
+                        return Err("hub closed connection".into());
+                    }
+                    Some(Ok(_)) => {}
+                    Some(Err(e)) => return Err(format!("ws read error: {e}")),
+                    None => return Err("hub connection ended".into()),
+                }
+            }
+            outgoing = out_rx.recv() => {
+                match outgoing {
+                    Some(text) => {
+                        sink.send(Message::Text(text.clone().into()))
+                            .await
+                            .map_err(|e| format!("ws send failed: {e}"))?;
+                        // A live runner.event frame that reached the socket is
+                        // acknowledged out of the spool (H-09).
+                        shared.outbox.confirm_frame(&text);
+                    }
+                    None => {
+                        return Ok(());
+                    }
+                }
+            }
+            _ = ticker.tick() => {
+                let notif = RpcNotification {
+                    method: methods::RUNNER_HEARTBEAT.to_string(),
+                    params: Some(json!({"machineId": shared.config.machine_id})),
+                };
+                let text = serde_json::to_string(&notif)
+                    .map_err(|e| format!("serialize heartbeat: {e}"))?;
+                sink.send(Message::Text(text.into()))
+                    .await
+                    .map_err(|e| format!("ws heartbeat send failed: {e}"))?;
+            }
+        }
+    }
+}
+
+async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
+    let frame: AnyFrame = match serde_json::from_str(text) {
+        Ok(frame) => frame,
+        Err(err) => {
+            tracing::warn!(error = %err, "ignoring non-RPC hub frame");
+            return;
+        }
+    };
+    let method = match frame.method {
+        Some(method) => method,
+        None => return,
+    };
+    match method.as_str() {
+        methods::HUB_COMMAND_PROMPT => {
+            let params = frame.params.unwrap_or(Value::Null);
+            match serde_json::from_value::<PromptCommandParams>(params) {
+                Ok(params) => {
+                    tracing::info!(command_id = %params.command_id, session_id = %params.session_id, "hub.command.prompt received");
+                    spawn_prompt(shared.clone(), params);
+                }
+                Err(err) => tracing::warn!(error = %err, "invalid hub.command.prompt params"),
+            }
+        }
+        methods::HUB_COMMAND_CANCEL => {
+            let params = frame.params.unwrap_or(Value::Null);
+            match serde_json::from_value::<CancelCommandParams>(params) {
+                Ok(params) => {
+                    let token = lock_or_recover(&shared.active)
+                        .get(&params.session_id)
+                        .cloned();
+                    match token {
+                        Some(token) => {
+                            tracing::info!(command_id = %params.command_id, session_id = %params.session_id, "hub.command.cancel received");
+                            token.cancel();
+                        }
+                        None => {
+                            tracing::info!(session_id = %params.session_id, "cancel for session with no active turn");
+                        }
+                    }
+                }
+                Err(err) => tracing::warn!(error = %err, "invalid hub.command.cancel params"),
+            }
+        }
+        methods::HUB_COMMAND_RESPOND_PERMISSION => {
+            let params = frame.params.unwrap_or(Value::Null);
+            match serde_json::from_value::<RespondPermissionParams>(params) {
+                Ok(params) => {
+                    tracing::info!(
+                        command_id = %params.command_id,
+                        session_id = %params.session_id,
+                        request_id = %params.request_id,
+                        option_id = ?params.option_id,
+                        "hub.command.respond_permission received"
+                    );
+                    let resolved = shared
+                        .permissions
+                        .resolve(
+                            &params.session_id,
+                            &params.request_id,
+                            params.option_id,
+                            params.payload,
+                        )
+                        .await;
+                    if !resolved {
+                        tracing::info!(
+                            session_id = %params.session_id,
+                            request_id = %params.request_id,
+                            "permission decision ignored: no pending request for session"
+                        );
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "invalid hub.command.respond_permission params")
+                }
+            }
+        }
+        methods::HUB_COMMAND_RESPOND_QUESTION => {
+            let params = frame.params.unwrap_or(Value::Null);
+            match serde_json::from_value::<RespondQuestionParams>(params) {
+                Ok(params) => {
+                    tracing::info!(
+                        command_id = %params.command_id,
+                        session_id = %params.session_id,
+                        request_id = %params.request_id,
+                        has_answers = params.answers.is_some(),
+                        "hub.command.respond_question received"
+                    );
+                    let resolved = shared
+                        .questions
+                        .resolve(&params.session_id, &params.request_id, params.answers)
+                        .await;
+                    if !resolved {
+                        tracing::info!(
+                            session_id = %params.session_id,
+                            request_id = %params.request_id,
+                            "question answer ignored: no pending request for session"
+                        );
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "invalid hub.command.respond_question params")
+                }
+            }
+        }
+        methods::HUB_COMMAND_SESSION_CONFIG => {
+            handle_session_config(shared, frame.params.unwrap_or(Value::Null)).await
+        }
+        methods::HUB_COMMAND_GOAL => {
+            handle_goal_command(shared, frame.params.unwrap_or(Value::Null)).await
+        }
+        methods::HUB_COMMAND_PLAN_RESPONSE => {
+            handle_plan_response(shared, frame.params.unwrap_or(Value::Null)).await
+        }
+        methods::HUB_COMMAND_TERMINAL_OPEN => {
+            let params = frame.params.unwrap_or(Value::Null);
+            match serde_json::from_value::<RunnerTerminalOpenParams>(params.clone()) {
+                Ok(params) => {
+                    tracing::debug!(terminal_id = %params.terminal_id, "hub.command.terminal_open received");
+                    shared.terminals.open(params);
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "invalid hub.command.terminal_open params");
+                    shared.terminals.emit_error(
+                        raw_terminal_id(&params),
+                        format!("invalid terminal_open params: {err}"),
+                    );
+                }
+            }
+        }
+        methods::HUB_COMMAND_TERMINAL_INPUT => {
+            let params = frame.params.unwrap_or(Value::Null);
+            match serde_json::from_value::<TerminalInputParams>(params.clone()) {
+                Ok(params) => shared.terminals.input(params),
+                Err(err) => {
+                    tracing::warn!(error = %err, "invalid hub.command.terminal_input params");
+                    shared.terminals.emit_error(
+                        raw_terminal_id(&params),
+                        format!("invalid terminal_input params: {err}"),
+                    );
+                }
+            }
+        }
+        methods::HUB_COMMAND_TERMINAL_RESIZE => {
+            let params = frame.params.unwrap_or(Value::Null);
+            match serde_json::from_value::<TerminalResizeParams>(params.clone()) {
+                Ok(params) => shared.terminals.resize(params),
+                Err(err) => {
+                    tracing::warn!(error = %err, "invalid hub.command.terminal_resize params");
+                    shared.terminals.emit_error(
+                        raw_terminal_id(&params),
+                        format!("invalid terminal_resize params: {err}"),
+                    );
+                }
+            }
+        }
+        methods::HUB_COMMAND_TERMINAL_CLOSE => {
+            let params = frame.params.unwrap_or(Value::Null);
+            match serde_json::from_value::<TerminalCloseParams>(params.clone()) {
+                Ok(params) => shared.terminals.close(params),
+                Err(err) => {
+                    tracing::warn!(error = %err, "invalid hub.command.terminal_close params");
+                    shared.terminals.emit_error(
+                        raw_terminal_id(&params),
+                        format!("invalid terminal_close params: {err}"),
+                    );
+                }
+            }
+        }
+        other => {
+            tracing::debug!(method = %other, "ignoring hub frame");
+        }
+    }
+}
+
+/// Best-effort commandId from unparsed params, so invalid frames can still be
+/// answered with a `rejected` receipt when the id is usable.
+fn raw_command_id(params: &Value) -> Option<String> {
+    params
+        .get("commandId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+async fn send_receipt(out: &Arc<Outbox>, command_id: &str, state: &str, error: Option<RpcError>) {
+    let receipt = RpcNotification {
+        method: methods::RUNNER_COMMAND_RECEIPT.to_string(),
+        params: Some(json!(RunnerCommandReceipt {
+            command_id: command_id.to_string(),
+            state: state.to_string(),
+            error,
+        })),
+    };
+    send_json(out, &receipt).await;
+}
+
+/// Answer an unparseable / invalid hub command with a `rejected` receipt when
+/// a usable commandId can be extracted; otherwise log and drop (the hub would
+/// reject a receipt with an empty id anyway).
+async fn reject_unparsed_command(
+    shared: &Arc<Shared>,
+    raw_params: &Value,
+    code: &str,
+    message: String,
+) {
+    let Some(command_id) = raw_command_id(raw_params) else {
+        tracing::warn!("rejected hub command has no usable commandId; no receipt can be sent");
+        return;
+    };
+    if command_id.chars().count() > MAX_COMMAND_ID_CHARS {
+        tracing::warn!(
+            command_id_len = command_id.chars().count(),
+            "rejected hub command commandId is too long; no receipt can be sent"
+        );
+        return;
+    }
+    send_receipt(
+        &shared.outbox,
+        &command_id,
+        "rejected",
+        Some(RpcError::new(code, message)),
+    )
+    .await;
+}
+
+async fn emit_runner_event(outbox: &Arc<Outbox>, event: BerryEvent) {
+    // `Outbox::send_event` encodes the single-event `runner.event`
+    // notification, spools it first when configured, and returns whether the
+    // event was queued live or durably spooled.
+    let _ = outbox.send_event(&event).await;
+}
+
+/// H-12 runner-local extension of `hub.command.session_config`: optional
+/// `model` / `reasoningEffort` (`reasoning_effort` / `effort` aliases). The
+/// protocol schema does not carry these yet; when present they are validated
+/// and recorded per session (forward-compatible).
+fn extract_model_extension(raw: &Value) -> Result<(Option<String>, Option<String>), RpcError> {
+    let read = |keys: &[&str]| -> Result<Option<String>, RpcError> {
+        for key in keys {
+            if let Some(value) = raw.get(*key) {
+                if value.is_null() {
+                    continue;
+                }
+                let Some(text) = value.as_str() else {
+                    return Err(RpcError::new(
+                        "invalid_params",
+                        format!("`{key}` must be a string"),
+                    ));
+                };
+                let text = text.trim();
+                if text.is_empty() || text.chars().count() > 128 {
+                    return Err(RpcError::new(
+                        "invalid_params",
+                        format!("`{key}` must be 1-128 characters"),
+                    ));
+                }
+                return Ok(Some(text.to_string()));
+            }
+        }
+        Ok(None)
+    };
+    Ok((
+        read(&["model"])?,
+        read(&["reasoningEffort", "reasoning_effort", "effort"])?,
+    ))
+}
+
+/// `hub.command.session_config` (D-03): validate, record per-session modes in
+/// runner memory, and answer with a receipt. Mapping to the adapter happens on
+/// the next turn (spawn-per-turn adapters); warnings name unmappable modes.
+/// Runner-local `model` / `reasoningEffort` extensions are recorded too.
+async fn handle_session_config(shared: &Arc<Shared>, raw_params: Value) {
+    let params: SessionConfigCommandParams = match serde_json::from_value(raw_params.clone()) {
+        Ok(params) => params,
+        Err(err) => {
+            tracing::warn!(error = %err, "invalid hub.command.session_config params");
+            reject_unparsed_command(
+                shared,
+                &raw_params,
+                "invalid_params",
+                format!("invalid session_config params: {err}"),
+            )
+            .await;
+            return;
+        }
+    };
+    if let Err(err) = validate_command_id(&params.command_id) {
+        tracing::warn!(
+            command_id = %params.command_id,
+            message = %err.message,
+            "hub.command.session_config has an invalid commandId; receipt not sent"
+        );
+        return;
+    }
+    let (model_ext, effort_ext) = match extract_model_extension(&raw_params) {
+        Ok(ext) => ext,
+        Err(err) => {
+            tracing::warn!(
+                command_id = %params.command_id,
+                session_id = %params.session_id,
+                code = %err.code,
+                message = %err.message,
+                "hub.command.session_config model extension rejected"
+            );
+            send_receipt(&shared.outbox, &params.command_id, "rejected", Some(err)).await;
+            return;
+        }
+    };
+    let flavor = shared.adapter.name();
+    let has_modes = params.permission_mode.is_some() || params.interaction_mode.is_some();
+    let config = if has_modes {
+        match validate_session_config(&params, flavor) {
+            Ok(config) => config,
+            Err(err) => {
+                tracing::warn!(
+                    command_id = %params.command_id,
+                    session_id = %params.session_id,
+                    code = %err.code,
+                    message = %err.message,
+                    "hub.command.session_config rejected"
+                );
+                send_receipt(&shared.outbox, &params.command_id, "rejected", Some(err)).await;
+                return;
+            }
+        }
+    } else {
+        if let Err(err) = validate_session_id(&params.session_id) {
+            send_receipt(&shared.outbox, &params.command_id, "rejected", Some(err)).await;
+            return;
+        }
+        if model_ext.is_none() && effort_ext.is_none() {
+            send_receipt(
+                &shared.outbox,
+                &params.command_id,
+                "rejected",
+                Some(RpcError::new(
+                    "invalid_params",
+                    "at least one of permissionMode, interactionMode or model is required",
+                )),
+            )
+            .await;
+            return;
+        }
+        SessionConfigState::default()
+    };
+    let runner = session_runner(shared, &params.session_id);
+    let active_turn = lock_or_recover(&shared.active).contains_key(&params.session_id);
+    if has_modes {
+        runner.apply_session_config(config.clone());
+    }
+    if model_ext.is_some() || effort_ext.is_some() {
+        runner.apply_model_config(model_ext.clone(), effort_ext.clone());
+    }
+    let warnings = session_config_warnings(flavor, &config);
+    if warnings.is_empty() {
+        tracing::info!(
+            command_id = %params.command_id,
+            session_id = %params.session_id,
+            adapter = flavor,
+            permission_mode = ?config.permission_mode,
+            interaction_mode = ?config.interaction_mode,
+            model = ?model_ext,
+            reasoning_effort = ?effort_ext,
+            active_turn,
+            "hub.command.session_config applied (takes effect on the next turn)"
+        );
+    } else {
+        for warning in &warnings {
+            tracing::warn!(
+                command_id = %params.command_id,
+                session_id = %params.session_id,
+                adapter = flavor,
+                active_turn,
+                warning = %warning,
+                "hub.command.session_config recorded with mapping limitation"
+            );
+        }
+    }
+    send_receipt(&shared.outbox, &params.command_id, "applied", None).await;
+}
+
+/// `hub.command.goal` (D-05): apply to the runner's local goal state machine.
+/// The hub appends the canonical `goal.command` + `goal.updated`/`goal.cleared`
+/// events itself (§12.2), so the runner only tracks/executes and never
+/// re-emits those canonical events.
+async fn handle_goal_command(shared: &Arc<Shared>, raw_params: Value) {
+    let params: GoalCommandParams = match serde_json::from_value(raw_params.clone()) {
+        Ok(params) => params,
+        Err(err) => {
+            tracing::warn!(error = %err, "invalid hub.command.goal params");
+            reject_unparsed_command(
+                shared,
+                &raw_params,
+                "invalid_params",
+                format!("invalid goal params: {err}"),
+            )
+            .await;
+            return;
+        }
+    };
+    if let Err(err) = validate_command_id(&params.command_id) {
+        tracing::warn!(
+            command_id = %params.command_id,
+            message = %err.message,
+            "hub.command.goal has an invalid commandId; receipt not sent"
+        );
+        return;
+    }
+    let command = match validate_goal_command(&params) {
+        Ok(command) => command,
+        Err(err) => {
+            tracing::warn!(
+                command_id = %params.command_id,
+                session_id = %params.session_id,
+                code = %err.code,
+                message = %err.message,
+                "hub.command.goal rejected"
+            );
+            send_receipt(&shared.outbox, &params.command_id, "rejected", Some(err)).await;
+            return;
+        }
+    };
+    let runner = session_runner(shared, &params.session_id);
+    match runner.apply_goal_command(&command) {
+        Ok(()) => {
+            tracing::info!(
+                command_id = %params.command_id,
+                session_id = %params.session_id,
+                action = command.action.as_str(),
+                adapter = shared.adapter.name(),
+                "hub.command.goal applied to runner state (canonical goal.* events belong to the hub)"
+            );
+            send_receipt(&shared.outbox, &params.command_id, "applied", None).await;
+        }
+        Err(err) => {
+            tracing::warn!(
+                command_id = %params.command_id,
+                session_id = %params.session_id,
+                action = command.action.as_str(),
+                code = %err.code,
+                message = %err.message,
+                "hub.command.goal rejected"
+            );
+            send_receipt(&shared.outbox, &params.command_id, "rejected", Some(err)).await;
+        }
+    }
+}
+
+/// `hub.command.plan_response` (D-06): record the decision. Approve relaxes
+/// plan mode and emits `session.mode.changed` so the hub session columns stay
+/// in sync (§12.1); reject carries feedback into the next prompt. The hub owns
+/// `plan.updated{status}` — the runner never re-emits it.
+async fn handle_plan_response(shared: &Arc<Shared>, raw_params: Value) {
+    let params: PlanResponseCommandParams = match serde_json::from_value(raw_params.clone()) {
+        Ok(params) => params,
+        Err(err) => {
+            tracing::warn!(error = %err, "invalid hub.command.plan_response params");
+            reject_unparsed_command(
+                shared,
+                &raw_params,
+                "invalid_params",
+                format!("invalid plan_response params: {err}"),
+            )
+            .await;
+            return;
+        }
+    };
+    if let Err(err) = validate_command_id(&params.command_id) {
+        tracing::warn!(
+            command_id = %params.command_id,
+            message = %err.message,
+            "hub.command.plan_response has an invalid commandId; receipt not sent"
+        );
+        return;
+    }
+    let response = match validate_plan_response(&params) {
+        Ok(response) => response,
+        Err(err) => {
+            tracing::warn!(
+                command_id = %params.command_id,
+                session_id = %params.session_id,
+                code = %err.code,
+                message = %err.message,
+                "hub.command.plan_response rejected"
+            );
+            send_receipt(&shared.outbox, &params.command_id, "rejected", Some(err)).await;
+            return;
+        }
+    };
+    let runner = session_runner(shared, &params.session_id);
+    match runner.apply_plan_response(&response) {
+        Ok(outcome) => {
+            if outcome.has_mode_change() {
+                let native_item_id = format!("plan-response:{}", params.command_id);
+                let event = runner.build_session_event(
+                    BerryEventPayload::SessionModeChanged {
+                        mode: None,
+                        permission_mode: outcome.permission_mode.clone(),
+                        interaction_mode: outcome.interaction_mode.clone(),
+                    },
+                    Some(native_item_id.as_str()),
+                );
+                emit_runner_event(&shared.outbox, event).await;
+            }
+            tracing::info!(
+                command_id = %params.command_id,
+                session_id = %params.session_id,
+                plan_id = %response.plan_id,
+                decision = response.decision.as_str(),
+                has_feedback = response.feedback.is_some(),
+                permission_mode = ?outcome.permission_mode,
+                interaction_mode = ?outcome.interaction_mode,
+                adapter = shared.adapter.name(),
+                "hub.command.plan_response applied (canonical plan.updated belongs to the hub)"
+            );
+            send_receipt(&shared.outbox, &params.command_id, "applied", None).await;
+        }
+        Err(err) => {
+            tracing::warn!(
+                command_id = %params.command_id,
+                session_id = %params.session_id,
+                plan_id = %params.plan_id,
+                code = %err.code,
+                message = %err.message,
+                "hub.command.plan_response rejected"
+            );
+            send_receipt(&shared.outbox, &params.command_id, "rejected", Some(err)).await;
+        }
+    }
+}
+
+/// Best-effort terminal id from an unparsed params object (for error reports).
+fn raw_terminal_id(params: &Value) -> &str {
+    params
+        .get("terminalId")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+}
+
+/// Get or create the per-session [`TurnRunner`] (holds the adapter handle,
+/// event seq counters and the runtime command state).
+fn session_runner(shared: &Arc<Shared>, session_id: &str) -> Arc<TurnRunner> {
+    let mut sessions = lock_or_recover(&shared.sessions);
+    sessions
+        .entry(session_id.to_string())
+        .or_insert_with(|| {
+            let mut runner = TurnRunner::new(session_id.to_string(), shared.adapter.clone())
+                .with_permissions(shared.permissions.clone())
+                .with_questions(shared.questions.clone())
+                .with_default_model(shared.config.model.clone());
+            if let Some(state) = &shared.state {
+                runner = runner.with_state(state.clone());
+            }
+            if let Some(processes) = &shared.processes {
+                runner = runner.with_processes(processes.clone());
+            }
+            if shared.config.turn_timeout_ms > 0 {
+                runner = runner
+                    .with_turn_timeout(Some(Duration::from_millis(shared.config.turn_timeout_ms)));
+            }
+            if shared.config.turn_stall_ms > 0 {
+                runner = runner.with_turn_stall(
+                    Some(Duration::from_millis(shared.config.turn_stall_ms)),
+                    DEFAULT_STALL_MAX_NOTICES,
+                );
+            }
+            let hook_outbox = shared.outbox.clone();
+            runner = runner.with_native_session_hook(Arc::new(move |session_id, native| {
+                let outbox = hook_outbox.clone();
+                let session_id = session_id.to_string();
+                let native = native.map(String::from);
+                let notif = RpcNotification {
+                    method: methods::RUNNER_SESSION_STATE.to_string(),
+                    params: Some(json!({
+                        "sessionId": session_id,
+                        "nativeSessionId": native,
+                    })),
+                };
+                tokio::spawn(async move {
+                    if let Ok(text) = serde_json::to_string(&notif) {
+                        outbox.send_raw(text).await;
+                    }
+                });
+            }));
+            Arc::new(runner)
+        })
+        .clone()
+}
+
+fn spawn_prompt(shared: Arc<Shared>, params: PromptCommandParams) {
+    let runner = session_runner(&shared, &params.session_id);
+    let cancel = CancellationToken::new();
+    let previous = {
+        let mut active = lock_or_recover(&shared.active);
+        // A newer prompt supersedes any previous turn for the same session.
+        active.insert(params.session_id.clone(), cancel.clone())
+    };
+    if let Some(prev) = previous
+        && prev != cancel
+    {
+        tracing::info!(
+            session_id = %params.session_id,
+            "new prompt supersedes an active turn; cancelling previous turn"
+        );
+        prev.cancel();
+    }
+    let turn_id = runner.next_turn_id();
+    let cwd = params
+        .cwd
+        .as_ref()
+        .map(PathBuf::from)
+        .or_else(|| shared.config.cwd.clone());
+    let command_id = params.command_id.clone();
+    let session_id = params.session_id.clone();
+    let prompt = params.prompt;
+    let session_lock = {
+        let mut locks = lock_or_recover(&shared.session_locks);
+        locks
+            .entry(session_id.clone())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
+    };
+
+    let task_shared = shared.clone();
+    let handle = tokio::spawn(async move {
+        // H-16 per-session serialization: at most one turn per session runs
+        // at a time. A superseding prompt cancelled the previous token above,
+        // so this wait is short; a cancel while waiting skips the adapter.
+        let _session_guard = tokio::select! {
+            guard = session_lock.lock() => Some(guard),
+            _ = cancel.cancelled() => None,
+        };
+        // H-16 global concurrency limit: turns beyond
+        // BERRY_RUNNER_MAX_CONCURRENT_TURNS queue (FIFO) for a permit. A
+        // cancel while queued drops the permit wait and runs an already
+        // cancelled turn (emits turn.started + turn.ended cancelled).
+        let _permit = match task_shared.semaphore.clone() {
+            Some(sem) => tokio::select! {
+                permit = sem.acquire_owned() => permit.ok(),
+                _ = cancel.cancelled() => None,
+            },
+            None => None,
+        };
+        let outbox = task_shared.outbox.clone();
+        let emit_outbox = outbox.clone();
+        let emit = move |event: BerryEvent| {
+            let outbox = emit_outbox.clone();
+            async move { emit_runner_event(&outbox, event).await }
+        };
+        let outcome = runner
+            .run_prompt_with_emitter(turn_id, prompt, cwd, cancel.clone(), emit)
+            .await;
+
+        {
+            let mut active = lock_or_recover(&task_shared.active);
+            let same = active
+                .get(&session_id)
+                .map(|current| current == &cancel)
+                .unwrap_or(false);
+            if same {
+                active.remove(&session_id);
+            }
+        }
+
+        let (state, error) = match outcome.outcome.as_str() {
+            "completed" | "cancelled" => ("applied", None),
+            _ => {
+                let code = if outcome.stop_reason.as_deref() == Some("timeout") {
+                    "turn_timeout"
+                } else {
+                    "turn_failed"
+                };
+                (
+                    "failed",
+                    Some(RpcError::new(
+                        code,
+                        outcome
+                            .error
+                            .clone()
+                            .unwrap_or_else(|| "turn failed".to_string()),
+                    )),
+                )
+            }
+        };
+        send_receipt(&outbox, &command_id, state, error).await;
+    });
+    let mut tasks = lock_or_recover(&shared.tasks);
+    tasks.retain(|h| !h.is_finished());
+    tasks.push(handle);
+}

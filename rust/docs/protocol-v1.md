@@ -1,0 +1,520 @@
+# Berry Protocol v1
+
+> 全套新协议：不兼容旧 Socket.IO / REST / SSE 线格式。类型以 `crates/berry-protocol` 为唯一真相源。
+> `PROTOCOL_VERSION = 1`，`API_VERSION = 1`。
+>
+> **术语缩写**：本文中的 `hub` = **Berry Core**（服务端，crate `berry-hub`）；`runner` = **Berry Agent**（runner / agent 宿主，crate `berry-runner`）；`client` = Berry Core 客户端（`berry-client-core` + 薄前端壳）。协议方法/字段前缀（`hub.*`、`runner.*`、`client.*`）与 `machineId` 保持代码名不变；完整术语见 [`architecture.md`](architecture.md)。
+
+## 1. 传输
+
+| 场景 | 通道 |
+|---|---|
+| 客户端查询 / 命令 / 快照 / 文件 | HTTPS REST `/api/v1/*`（JSON） |
+| 客户端实时（主） | WSS `/ws/v1/client`（双向 JSON 文本帧） |
+| 客户端实时（备/降级） | SSE `GET /api/v1/sessions/:id/events/stream?after=epoch:seq`（同一 `BerryEvent`、同一游标，`Last-Event-ID` 续传） |
+| runner ↔ hub | WSS `/ws/v1/runner`（长连接） |
+| 附件/文件 | HTTPS 上传下载（引用 `fileId`） |
+| 离线通知 | 推送（FCM/APNs/WebPush）与 Telegram/ServerChan 等（只发提示） |
+
+- 鉴权：`Authorization: Bearer <token>`；WS 也接受 `?token=<token>`。token 分 runner / client 两类。
+- WS 帧皆为 JSON 对象，三种形态：
+  - 请求：`{"id":"<str>","method":"<name>","params": <any>}` → 响应 `{"id":"<str>","result": <any>}` 或 `{"id":"<str>","error":{"code","message","detail?","retryable?"}}`
+  - 通知：`{"method":"<name>","params": <any>}`（无 `id`，不需响应）
+- 不认识的 `method` 回 `error.code = "method_not_found"`（不崩溃）；不认识的 `BerryEvent.payload.type` 解码为 `Unknown`，客户端忽略并前进游标。
+- 单帧上限（显式设置）：一个 WebSocket 帧 ≤ **1 MiB**（`WS_MAX_FRAME_BYTES = 1_048_576`），一条（可分片的）WebSocket 消息 ≤ **8 MiB**（`WS_MAX_MESSAGE_BYTES = 8_388_608`）；`/ws/v1/runner`、`/ws/v1/client`、`/ws/v1/terminal` 三个入口一致，超限由服务端拒绝并关闭连接。大字段截断/走 REST；HTTP JSON body 上限沿用 axum 默认 2 MiB。
+
+## 2. 握手与版本协商
+
+连接建立后第一帧为 hello（方向按端点）：
+
+- 客户端：`client.hello` params = `HubHello{protocolVersion, apiVersion, clientKind:"client", clientVersion?, capabilities?, token?}` → hub 回 `hub.welcome` params = `HubWelcome{hubVersion, protocolVersion, apiVersion, limits?, capabilities?}`。
+- runner：`runner.hello` params = `RunnerHello{machineId, runnerVersion?, capabilities?, namespace?}` → 响应 `{hubVersion, protocolVersion, apiVersion}`。
+- 版本不兼容：`error.code = "protocol_version_unsupported"` / 关闭连接。
+- 能力位 `capabilities` 由两端声明（agents、streaming、goal、workflow、background、terminal、attachments、voice 等）；服务端按能力下发/裁剪。未知能力忽略。
+
+## 3. 统一事件 `BerryEvent`
+
+完整字段见 `crates/berry-protocol/src/event.rs`。JSON 键为 camelCase：
+
+```jsonc
+{
+  "schemaVersion": 1,
+  "eventId": "evt_<32hex>",     // 原生身份确定性派生（derive_event_id），幂等键
+  "sessionId": "sess_...",
+  "turnId": "turn_...",          // 可为 null
+  "epoch": 0, "seq": 42,         // 仅 hub 分配；CLI/runner 发出时缺省
+  "timestamp": 1790000000000,    // 事件发生时刻(ms)
+  "sourceSeq": 17,               // 生产者连接内单调序号
+  "ingestedAt": 1790000000005,   // hub 落库时刻(ms)
+  "source": {
+    "kind": "agent",             // agent | hub | system | user | plugin
+    "agent": "claude", "backend": "claude-stream-json",
+    "nativeSessionId": null, "nativeTurnId": null, "nativeItemId": null,
+    "agentId": null, "parentAgentId": null, "producerKind": null, "attempt": null
+  },
+  "parentEventId": null, "correlationId": null,
+  "channel": "transcript",       // transcript | state | control | diagnostic
+  "origin": "live",              // live | replay
+  "payload": { "type": "message.delta", "stream": {"streamId":"s1","kind":"text"}, "offset": 0, "delta": "hi" }
+}
+```
+
+### 3.1 事件类型 taxonomy（payload.type）
+
+- lifecycle：`turn.started` `turn.updated` `turn.ended` `session.state.changed` `session.mode.changed` `session.title.changed`
+- message / thinking：`message.snapshot|delta|settled`、`thinking.snapshot|delta|settled`
+- tool：`tool.started|updated|output|diff|completed|failed|cancelled`（统一携带完整或增量 `ToolCallRecord`，按 `callId` 合并）
+- permission / question：`permission.requested|resolved|cancelled`、`question.requested|resolved|cancelled`
+- plan：`plan.updated` `plan.removed`
+- goal：`goal.command` `goal.updated` `goal.cleared`（`goal_status{met:true}` 语义 = `goal.updated{status:"complete"} + goal.cleared` 或 `goal.updated{status:"complete"}` 先到）
+- subagent：`subagent.started|updated|completed|failed|cancelled`
+- workflow：`workflow.started|updated|backgrounded|completed|failed|cancelled|removed`
+- background：`background.started|updated|finished|snapshot|lost|attention`
+- usage：`usage.updated` `usage.round_summary` `usage.rate_limit`
+- error / notice：`error.occurred|retry|resolved` `notice`
+- context：`context.compaction.started|summary|completed|failed`
+- artifact：`artifact.image` `artifact.diff`
+- prompt：`prompt.queued|consumed|steered|cancelled|requeued|indeterminate|delivery_verified|wait_changed`
+
+### 3.2 语义铁律
+
+1. **顺序**：hub 在单事务内为 `(sessionId, epoch)` 分配单调 `seq`（`session_event_heads` 行 `SELECT … FOR UPDATE` + `UPDATE`）；`epoch` 来自 `sessions.epoch`（rewind/fork/恢复时递增）。
+2. **幂等**：`UNIQUE(session_id, event_id)`。重复提交同 `eventId` 返回原 `(epoch, seq)` 且 `deduplicated=true`（不新增 seq、不重复广播）。
+3. **流式**：`snapshot` 权威、`delta` 优化、`settled` 终态；`StreamRef{streamId, kind}` 标识流，`offset` 为已发长度，`revision` 单调。跳号/乱序 → 客户端重拉快照（`snapshot_required`）。
+4. **终态结算**：turn 结束前须结算所有未完成 tool/subagent/background/permission；hub 投影/客户端对缺失终态可墓碑化。
+5. **回放**：`origin:"replay"` 的帧不驱动 live 状态/提醒。
+6. **状态投影（B-11 / D-04..D-12）**：hub 在 `Store::append_event*` 的同一事务内把每个事件折进 `session_state` 投影（`GET /sessions/{id}/snapshot` 的 `state` 字段返回同一份数据）；`goal.updated` 到达即反映（`status:"complete"` 立即完成），`goal.cleared` 对不匹配的 `goalId` 视为陈旧并忽略；`background.finished{exitCode!=0}` 隐含 `failed`、`background.attention` 隐含 `needsUserAction:true`+`status:"waiting"`；重复的 `error.occurred`（同 id 或同 `kind+message+code`）/内容相同的 `notice` 在投影里折叠为一条（事件日志仍保留全部原始事件），列表有上限（errors/notices/compactions≤50，turns≤100，goalCommands≤50）。
+7. **`background.lost` 判定**：`turn.ended` **不会**把后台任务判 lost（后台任务会话级、跨 turn 存活）。runner 显式 `background.lost{taskId, reason}` 由投影移除；runner 断线时 hub 为其名下会话中非终态（非 `completed|failed|cancelled|lost`）的后台任务各追加一条 `background.lost{taskId, reason:"runner_offline"}`（source `hub`）并广播。
+
+## 4. 游标与恢复
+
+- 客户端记录 `cursor = {epoch, seq}`，支持 `after=epoch:seq`。
+- `list_events`：`after` 的 epoch ≠ 当前 epoch → `snapshot_required(reason=epoch_changed)`；`seq` 越界（> max 或 < 0）→ `snapshot_required(cursor_out_of_range)`。返回 `EventBatchResponse{kind, events, nextCursor, hasMore, reason?}`。
+- 恢复流程：收到 `hub.snapshot-required` 或 `snapshot_required` → 拉 `GET /api/v1/sessions/:id/snapshot`（REST）得到状态与游标 → 重新 `subscribe`。
+- REST 端点：`GET /api/v1/sessions/:id/events?after=epoch:seq&limit=`；SSE `GET /api/v1/sessions/:id/events/stream?after=epoch:seq`。
+
+## 5. WS 方法
+
+### 5.1 runner ↔ hub（`/ws/v1/runner`）
+
+| 方向 | method | params |
+|---|---|---|
+| runner→hub | `runner.hello` | `RunnerHello{machineId, runnerVersion?, capabilities?, namespace?}`（请求，需响应） |
+| runner→hub | `runner.heartbeat` | `{machineId}` |
+| runner→hub | `runner.event` | `RunnerEventBatch{events: [BerryEvent]}` |
+| runner→hub | `runner.command.receipt` | `RunnerCommandReceipt{commandId, state, error?}` |
+| runner→hub | `runner.session.state` | `{sessionId, nativeSessionId?, state?}`（预留） |
+| hub→runner | `hub.command.prompt` | `PromptCommandParams{commandId, sessionId, prompt, clientMessageId?, cwd?}` |
+| hub→runner | `hub.command.cancel` | `CancelCommandParams{commandId, sessionId, reason?}` |
+| hub→runner | `hub.command.respond_permission` | `RespondPermissionParams{commandId, sessionId, requestId, optionId?, payload?}` |
+| hub→runner | `hub.command.respond_question` | `RespondQuestionParams{commandId, sessionId, requestId, answers?}` |
+| hub→runner | `hub.command.session_config` | `SessionConfigCommandParams{commandId, sessionId, permissionMode?, interactionMode?}`（D-03，见 §12） |
+| hub→runner | `hub.command.goal` | `GoalCommandParams{commandId, sessionId, command, objective?, tokenBudget?}`（D-05，见 §12） |
+| hub→runner | `hub.command.plan_response` | `PlanResponseCommandParams{commandId, sessionId, planId, decision, feedback?}`（D-06，见 §12） |
+| hub→runner | `hub.ping` | `{}` |
+
+- hub 对 `runner.event`（M-11）：
+  - **批与字段校验（先于任何落库）**：单批最多 **256** 条事件（`RUNNER_EVENT_MAX_BATCH`），超出整批拒绝 `error.code = "too_large"`；逐事件要求 `schemaVersion == 1`、`eventId` 非空且 ≤128 字符、`sessionId` 非空且 ≤64 字符、`turnId`（若提供）≤128、`parentEventId`/`correlationId`（若提供）≤128；序列化后的 `payload` ≤ **262144** 字节（256 KiB，超出 `too_large`）；其余非法字段 `error.code = "invalid_params"`。任何一条不合规 → **整批拒绝且不落库/不广播**（有 `id` 回 RPC error；无 `id` 的通知形式回 `hub.error{code, message}`）。
+  - 归属校验（M-03）：逐事件校验 session **存在**且归属匹配：`session.machine_id` 必须为 `Some` 且等于连接绑定 machineId（`machine_id` 为空的 session 不接受任何 runner 事件），且连接 `runner.hello.namespace`（缺省 `"default"`）必须等于 `session.namespace`；任何一条不符（含未知 session）拒绝整批、不落库/不广播，发 `hub.error{code:"session_not_owned", sessionId}`。
+  - **持久化**：按 `sessionId` 分组，每组调用 `Store::append_events`（**每组一个事务**，组内保持原批顺序、幂等/seq 分配语义不变）；组间按首次出现顺序依次提交。落库成功后的广播 / `message.settled`→`messages` 投影 / 通知器 / `turn.started|turn.ended` 活跃 turn 更新仍按**原批顺序**逐事件执行（跨 session 的原相对顺序保留，去重事件计入 `duplicates` 不广播/不通知）。
+  - 回响应 `{accepted, duplicates}`（有 `id` 时）；响应帧入队后再处理 turn 生命周期切换（可能派发队首 prompt）。
+- runner 下发命令（prompt / cancel / respond_permission / respond_question / queue 派发 / terminal.open）共用同一 runner 解析：要求 `session.machine_id` 非空、有在线 runner、且该 runner 连接 `runner.hello.namespace` 等于 session namespace；否则一律 409 `runner_unavailable`（terminal 通道报 `terminal.error{code:"runner_unavailable"}`，不泄露 namespace 细节）。
+- runner 离线：hub 的命令路由返回 409 `runner_unavailable`（REST）。
+- **权限审批**：runner 的 ACP 适配器 `--permissions auto|defer`（env `BERRY_RUNNER_PERMISSIONS`，默认 `defer`）。`defer`：收到 agent 的 `session/request_permission` → 发 `permission.requested`（`requestId = perm-<JSON-RPC id>`）并等待 `hub.command.respond_permission`（按 `requestId` 匹配）→ 合法 `optionId` 回 JSON-RPC `selected` + `permission.resolved{resolvedBy:"client"}`；缺失/非法/超时(300s)/取消 → 回 `cancelled` + `permission.cancelled{reason}`。`auto`：选首个 `allow_once|allow_always`（否则首个）并回 `permission.resolved{resolvedBy:"runner_auto"}`。
+- **提问 / elicitation**：runner 的 ACP 适配器 `initialize` 声明 `clientCapabilities.elicitation = {form:{}}`，并处理 agent 的逆向请求 `elicitation/create`（ACP form elicitation，OpenCode/agy/JetBrains 等）与 `cursor/ask_question`（Cursor ACP 扩展）：发 `question.requested{question: QuestionRecord{requestId:"q-<JSON-RPC id>", sessionId, turnId, toolCallId?, prompt, fields?}}`（`prompt` 取 params `message`/`prompt`/`title`；`fields` 为 `requestedSchema`，或 `schema`/`fields`，无 schema 而有 `options` 时为 `{options}`；Cursor 为 `{questions}`）并等 `hub.command.respond_question`（按 `requestId` 匹配）→ `answers` 非空：回 `{"action":"accept","content":<answers>}` + `question.resolved{requestId, answers}`；`answers` 缺省/null：回 `{"action":"decline"}` + `question.cancelled{reason:"declined"}`；超时（默认 300s，env `BERRY_RUNNER_QUESTION_TIMEOUT_MS` 可覆盖）：回 `{"action":"decline"}` + `question.cancelled{reason:"timeout"}`；turn 取消：回 `{"action":"cancel"}` + `question.cancelled{reason:"cancelled"}`；无 broker：回 `{"action":"cancel"}` + `question.cancelled{reason:"unavailable"}`。`cursor/ask_question` 响应为嵌套包裹形状：`{outcome:{outcome:"answered", answers:[{questionId, selectedOptionIds}]}}` / `{outcome:{outcome:"skipped"}}` / `{outcome:{outcome:"cancelled"}}`。其余逆向方法仍回 JSON-RPC `-32601`。**Codex app-server 适配器**：处理 `item/tool/requestUserInput`（`requestId=q-<id>`；`fields` 映射为 web-next 支持的 Cursor `{questions:[{id,prompt,options:[{id,label}]}]}` 形状并保留 header/isOther/isSecret/isBlocking；接受响应 `{"answers":{"<id>":{"answers":[...]}}}`，拒绝/超时/取消/无 broker 回 `{"answers":{}}`）与 `mcpServer/elicitation/request`（`requestedSchema` 直接进 `fields`；响应 `{"action":"accept","content":<coerced>}` / `{"action":"decline"}` / `{"action":"cancel"}`）；`thread/start` 的 approvalPolicy 为 granular 仅 `mcp_elicitations:true`（命令/沙箱审批仍自动拒绝、其余逆向请求 `-32601`）。
+
+### 5.2 client ↔ hub（`/ws/v1/client`）
+
+| 方向 | method | params |
+|---|---|---|
+| client→hub | `client.hello` | `HubHello` |
+| client→hub | `client.subscribe` | `ClientSubscribeParams{sessionId, after?}` |
+| client→hub | `client.unsubscribe` | `{sessionId}` |
+| client→hub | `client.ping` | `{}` |
+| hub→client | `hub.welcome` | `HubWelcome` |
+| hub→client | `hub.event` | `HubEventNotification{sessionId, event}` |
+| hub→client | `hub.subscribed` | `{sessionId, cursor}` |
+| hub→client | `hub.snapshot-required` | `HubSnapshotRequired{sessionId, reason}` |
+| hub→client | `hub.event-gap` | `{sessionId, ...}` |
+| hub→client | `hub.pong` | `{}` |
+| hub→client | `hub.error` | `{code, message}` |
+
+- `client.subscribe`：先 replay（分页 `list_events(after, 500)` 至 `hasMore=false`）；游标失效则只发 `hub.snapshot-required` 不注册订阅；replay 完成后注册实时订阅（有界队列，满则发 `snapshot-required` 并移除订阅）。每连接最多同时订阅 **64** 个不同 session（重新 subscribe 已订阅的 session 视为替换，不占新名额）；超过时立即回 `hub.error{code:"too_many_subscriptions", sessionId}` 且不 replay。`client.prompt` 的 `cwd` 字段被忽略（一律使用 session 的 `cwd`；prompt ≤ 256 KiB UTF-8 字节，`clientMessageId` ≤ 64 字符，见 §6）。
+
+### 5.3 SSE（客户端降级通道）
+
+- `GET /api/v1/sessions/:id/events/stream?after=epoch:seq`（`Accept: text/event-stream`），`event:` 为事件类型（`berry-event`/`snapshot-required`），`data:` 为 JSON（`BerryEvent` 或 `{sessionId, reason}`）。与 WS 同游标语义；`Last-Event-ID` 头可作 `after`。
+
+## 6. REST 端点（v1）
+
+已实现（M1/M2）：
+
+| 方法/路径 | 说明 |
+|---|---|
+| `GET /health` | `HealthResponse`（无需鉴权） |
+| `POST /api/v1/sessions` | 创建/获取会话（`CreateSessionRequest`，body 字段 camelCase：`sessionId?`, `namespace?`, `machineId?`, `tag?`, `agent?`, `model?`, `cwd?`, `metadata?`）→ `{session: SessionDto}`；客户端提供的 `sessionId` 必须为 1–64 字符且仅含 `[A-Za-z0-9_.:-]`，否则 400 `invalid_request`（省略则由服务端生成含 8 随机字节的 id） |
+| `GET /api/v1/sessions?namespace=&limit=&archived=&pinned=` | `{sessions, nextCursor?}`。排序：`pinned DESC, updated_at DESC, id ASC`（置顶优先）。`archived=all`（缺省/`false`/`0`，全部状态）、`true`/`only`/`archived`（仅 `status='archived'`）、`exclude`/`active`/`not_archived`（排除归档）；其它值 400 `invalid_query`。`pinned=true`/`1`/`only`（仅置顶）、`false`/`0`（仅未置顶）；其它值 400 `invalid_query`。每个 `SessionDto` 附带调用者视角的 `unreadCount = max(0, lastSeq - lastReadSeq)` 与 `lastReadSeq`（见 §15.3） |
+| `GET /api/v1/sessions/{id}` | `{session}`（含 `unreadCount` / `lastReadSeq` 及 `titleLocked` / `pinned` / `pinnedAt`）；404 `session_not_found` |
+| `PATCH /api/v1/sessions/{id}` | `{title?, model?, agent?, status?, epoch?, metadata?, pinned?}` → `{session}`。`status` 白名单 `active \| archived \| completed \| failed \| cancelled`，其它值 400 `invalid_status`；`title` trim 后 ≤200 字符（否则 400 `invalid_title`）：非空设置并 `titleLocked=true`（自动标题不再覆盖），空/空白清除为 `null` 并解锁；`pinned` 置顶/取消（置顶写 `pinnedAt=now`，取消清 `null`）。`epoch` 服务端所有（客户端传入忽略，L-04）。校验先于任何字段更新（见 §15.1/§15.2） |
+| `DELETE /api/v1/sessions/{id}` | 仅允许删除 `status='archived'` 的会话（否则 409 `session_not_archived`）；有排队 prompt 或活跃 turn → 409 `session_busy`；成功 204，级联删除该会话的事件/heads/messages/搜索/state/scratchlist/队列/read state/tombstones/turns/commands/files/observations 与会话行（见 §15.4） |
+| `GET /api/v1/sessions/{id}/events?after=epoch:seq&limit=` | `EventBatchResponse`（`kind: events`；游标失效 `kind: snapshot_required` + `reason`） |
+| `GET /api/v1/sessions/{id}/events/stream?after=epoch:seq` | **SSE**：`text/event-stream`；replay 分页（500/页，≤10 页）后实时推送；每条 `event: berry-event` + `data: <BerryEvent JSON>`；游标不可服务/超页 → `event: snapshot-required` + `data: {"sessionId","reason"}` 并结束流；每 15s `: ping` 心跳；未传 `after` 时读 `Last-Event-ID` 头；`?token=` 可用于鉴权 |
+| `GET /api/v1/sessions/{id}/snapshot?limit=200` | `{session, cursor:{epoch,seq}, recentEvents:[BerryEvent], state: SessionStateProjection}`（cursor 始终非空：无事件时为 `{epoch, seq:0}`；limit clamp 1..500，取当前 epoch 末尾事件；`state` 为持久化的 `session_state` 投影，见 §12：`state/mode/goal/goalCommands/plan/workflows/background/subagents/pendingPermissions/questions/usage/usageRoundSummaries/rateLimit/activeTurn/turns/errors/notices/compactions/prompts/waiting/tools/images/diffs`，与事件日志可重建一致） |
+| `GET /api/v1/sessions/{id}` / 列表 | `SessionDto` 新增 `permissionMode?` / `interactionMode?`（D-03 会话级模式，见 §12）以及 `titleLocked` / `pinned` / `pinnedAt` / `unreadCount?` / `lastReadSeq?`（见 §15） |
+| `POST /api/v1/sessions/{id}/mode` | body `SetSessionModeRequest{permissionMode?, interactionMode?, commandId?}` → 200 `SetSessionModeResponse{session, mode, dispatched, commandId}`（D-03，见 §12） |
+| `POST /api/v1/sessions/{id}/goal` | body `GoalCommandRequest{command:"set"\|"show"\|"clear"\|"pause"\|"resume", objective?, tokenBudget?（别名 budget）, commandId?}` → 200 `GoalCommandResponse{commandId, command, state, goal?, eventIds}`（D-05，见 §12） |
+| `POST /api/v1/sessions/{id}/plan/approve` | body `PlanResponseRequest{planId, decision:"approve"\|"reject", feedback?, commandId?}` → 202 `PlanResponseResponse{commandId, planId, decision, state, plan?, eventIds}`（D-06，见 §12） |
+| `GET /api/v1/sessions/{id}/messages?limit=&before=` | `{messages:[{id,sessionId,seq,localId,role,content,createdAt,invokedAt,deliveryState}]}` |
+| `DELETE /api/v1/sessions/{id}/messages/{messageId}` | 删除消息投影并执行闭包（同 `seq` / 同 `localId` 行 + 对应 `message_search` + 匹配的排队 prompt），写 `deleted_messages` 墓碑 → 200 `MessageDeleteResponse{deletedMessageIds, deletedCount, expandedReason?}`；消息不存在 → 404 `message_not_found`。事件日志（`session_events`）不可变、不重写（见 §15.5） |
+| `POST /api/v1/sessions/{id}/messages/truncate` | body `{fromSeq}`（≥0，否则 400 `invalid_request`）→ 200 `MessageDeleteResponse`：删除该会话投影中 `seq >= fromSeq` 的全部消息及搜索索引/匹配队列，写墓碑 |
+| `POST /api/v1/sessions/{id}/read` | body `{lastReadSeq?}`（缺省=当前 `lastSeq`；须 `0 <= lastReadSeq <= lastSeq`，否则 400 `invalid_request`）→ 200 `SessionReadStateResponse{lastReadSeq, lastReadAt?, unreadCount}`（按调用者隔离，见 §15.3） |
+| `GET /api/v1/sessions/{id}/read-state` | → 200 `SessionReadStateResponse`（无记录时 `lastReadSeq:0`, `lastReadAt:null`, `unreadCount:lastSeq`） |
+| `POST /api/v1/sessions/{id}/prompt` | body `{prompt, commandId?, clientMessageId?}`（客户端 `cwd` 字段被忽略，`hub.command.prompt.cwd` 恒为 session 的 `cwd`，空则 `null`；H-01）→ 202 `{commandId, state:"dispatched"}`（无活跃 turn：立即派发）或 202 `{commandId, state:"queued"}`（会话有活跃 turn：入队 + `prompt.queued` 事件 + 消息投影 `queued`；同 `clientMessageId` 在队列中幂等返回原 commandId，即使队列已满也不报错）；`prompt` 超过 256 KiB（262144 UTF-8 字节）→ 400 `invalid_request`；`clientMessageId` 超过 64 字符 → 400 `invalid_client_message_id`；无在线 runner/无 `machine_id`/runner namespace 与 session 不符 → 409 `runner_unavailable`；**队列已满（`BERRY_QUEUE_MAX_PER_SESSION`，默认 100）→ 409 `queue_full`，不插入队列行/消息/`prompt.queued` 事件**；`turn.ended` 后自动派发队首（`prompt.consumed` + 消息投影 `dispatched`）；runner 断线清 active、重连 `runner.hello` 自动重试派发 |
+| `POST /api/v1/sessions/{id}/cancel` | body `{commandId?, reason?}` → 202；无在线 runner → 409 |
+| `POST /api/v1/sessions/{id}/fork` | body `ForkSessionRequest{uptoSeq?, tag?, newId?}` → 200 `{"session": SessionDto}`；`newId`（若提供）同 `sessionId` 校验：1–64 字符 `[A-Za-z0-9_.:-]`，非法 400 `invalid_request`；事务内克隆源会话（namespace/machine/agent/model/cwd/元数据 + `forkedFrom`/`forkedAtSeq` lineage；tag 参数覆盖或沿用源 tag；新会话 epoch 0）当前 epoch 事件至 `uptoSeq`（缺省 lastSeq；越界 400 `invalid_request`）；**将复制的事件数超过 `BERRY_FORK_MAX_EVENTS`（默认 2000；`0` 不限）→ 400 `fork_too_large`，不写入任何数据**；复制事件保留原 `event_id/seq/timestamp/payload`，`origin="replay"`、`ingested_at=now`；复制对应 messages 投影（新 id、同步 message_search）→ 新会话可独立追加事件不影响源；新 id 冲突 409；不存在/跨 namespace 404 |
+| `POST /api/v1/sessions/{id}/rewind` | body `RewindSessionRequest{toSeq}` → 200 `{"session": SessionDto}`；校验 `0 ≤ toSeq ≤ lastSeq`（否则 400）；`epoch+1`、`last_seq=0`、旧 epoch 事件行保留审计（`list_events` 只读当前 epoch）；有活跃 turn → 409 `turn_active`；成功后向 WS/SSE 订阅者广播 `hub.snapshot-required{sessionId, reason:"epoch_changed"}`（SSE 流结束）；旧 epoch 游标 → `snapshot_required(epoch_changed)`；新事件从 `(new epoch, seq 1)` 开始 |
+| `GET /api/v1/sessions/{id}/queue` | 当前排队中的 prompt 列表 → `{items: QueuedPromptDto[]}`（client 鉴权 + namespace 校验）；队列**持久化**于 MySQL `session_prompt_queue`（按自增 queue_id FIFO；`(session_id, client_message_id)` 唯一幂等）；hub 重启保留队列，runner 重新 `hello` 后自动派发队首；peek→delete→派发在进程内串行（单实例 hub） |
+| `POST /api/v1/sessions/{id}/queue/{clientMessageId}/cancel` | 取消排队项：200 `{clientMessageId, state:"cancelled"}` + `prompt.cancelled{reason:"user"}` 事件；不在队列但消息存在且已非 queued → 409 `not_queued`；不存在 → 404 `queued_prompt_not_found` |
+| `POST /api/v1/sessions/{id}/queue/{clientMessageId}/steer` | 立即派发排队项：200 `{clientMessageId, state:"steered"}`；有活跃 turn 时先发 `hub.command.cancel{reason:"steer"}` 再发 `hub.command.prompt`（沿用队列项 commandId）；发 `prompt.steered` 事件；旧 turn 的迟到 `turn.ended` 被忽略（stale turn 防误派发） |
+| `POST /api/v1/sessions/{id}/permissions/{requestId}` | body `{commandId?, optionId?, payload?}` → 202 `{commandId, state:"dispatched"}`，向 session 所属 runner 下发 `hub.command.respond_permission`（`RespondPermissionParams{commandId, sessionId, requestId, optionId?, payload?}`）；**`payload` 序列化 JSON > 64 KiB（65536 字节）→ 400 `invalid_payload`（不下发）**；session 不存在 404 `session_not_found`；无在线 runner → 409 `runner_unavailable` |
+| `POST /api/v1/sessions/{id}/questions/{requestId}` | body `{commandId?, answers?}` → 202 `{commandId, state:"dispatched"}`，向 session 所属 runner 下发 `hub.command.respond_question`（`RespondQuestionParams{commandId, sessionId, requestId, answers?}`）；**`answers` 序列化 JSON > 64 KiB（65536 字节）→ 400 `invalid_payload`（不下发）**；`requestId` 空/空白 → 400 `invalid_request_id`；session 不存在/跨 namespace → 404 `session_not_found`；无在线 runner / 无 `machine_id` → 409 `runner_unavailable`；`answers` 缺省 = 拒绝/取消该问题 |
+| `GET /api/v1/search?q=&limit=&sessionId=` | 搜索（client 鉴权；q 必填 1–200 字符否则 400 `invalid_query`；limit 默认 20 clamp 1..100）→ `SearchResponse{sessions:[SessionDto], messages:[MessageSearchHit]}`；User 限自身 namespace，Admin 全量；带 `sessionId` 时先做会话授权（跨 namespace 404）且只搜该会话消息（`sessions:[]`）。MySQL 侧 `message_search` 表用 ngram FULLTEXT（中文 ≥2 字词；`COLLATE utf8mb4_unicode_ci`），snippet 在服务端生成（命中词前后各 40 字符） |
+| `GET /api/v1/sessions/{id}/messages/search?q=&limit=` | 限定某会话的消息搜索（同上授权与校验） |
+| `GET /api/v1/usage?sessionId=&from=&to=&namespace=` | 用量聚合（client 鉴权）：从 `session_events` 的 `usage.updated` 聚合 → 顶层 `UsageSummaryResponse{inputTokens,outputTokens,cacheReadTokens,cacheCreationTokens,thoughtTokens,totalTokens,events,firstTimestamp?,lastTimestamp?,byModel:[{model,inputTokens,outputTokens,cacheReadTokens,cacheCreationTokens,thoughtTokens,totalTokens,events}]}`；User 强制自身 namespace（忽略 query namespace）；Admin 可用 `namespace` 过滤或全量；带 `sessionId` 先做会话授权（跨 namespace 404）并覆盖 namespace；`from`/`to` 可选整数 ms，非整数或 from>to → 400 `invalid_query`；totalTokens 缺省回退 input+output，model 缺失归 `unknown`，畸形 payload 行跳过；byModel 按 model 升序 |
+| `GET /api/v1/models[?agent=]` | 模型目录（client 鉴权，Admin/User 均可）：返回 `ModelCatalogResponse{models:[ModelInfo], source:"builtin"\|"file:<path>", updatedAt?}`；`agent` 过滤 = 显式列出该 agent 的模型 + 通用模型（`agents:null`）；未知 agent → `{models:[]}`；目录来源：env `BERRY_MODEL_CATALOG_FILE`（`{"models":[...]}` 或裸数组；非法/缺失/重复 id 启动即失败）否则内置默认 11 条（claude opus/fable/sonnet/haiku、codex gpt-5.5、通用 gpt-5.2、gemini 5 条） |
+| `POST /api/v1/devices` | 推送设备登记（client 鉴权）：body `RegisterDeviceRequest{platform(1–32), pushToken(1–512), deviceId?(≤128)}` → 200 `{device: DeviceDto}`；按 `(platform, sha256(pushToken))` 幂等 upsert（沿用原 id、更新 deviceId/updatedAt）；User → userId=本人，Admin → null；**归属锁定（L-07）：已属某用户的设备不允许改绑其他用户 → 409 `device_owned_by_other`；Admin 刷新保留原 owner；无主设备（userId=null）可被用户首次认领**；违规 400 `invalid_device` |
+| `GET /api/v1/devices` | → `DeviceListResponse{devices}`；User 仅自己的，Admin 全部（createdAt ASC, id ASC） |
+| `DELETE /api/v1/devices/{id}` | 成功 204；不存在/不属于当前 User → 404 `device_not_found`；Admin 可删任意 |
+| `GET /api/v1/machines?namespace=` | `{machines:[{id, namespace, name, runnerVersion, capabilities, onlineState, lastSeenAt, createdAt, updatedAt}]}` |
+| `GET /api/v1/machines/{id}` | `{machine}`；404 `machine_not_found` |
+
+规划（M2–M4，全量 P0）：auth（login/refresh）、passkey、devices、files、models、bots / telegram / serverchan / relay / voice / telemetry / jobs / search / fork / rewind 等。
+
+错误响应形状：`{"error":{"code":"...","message":"..."}}`，常见 code：`unauthorized`（401）、`not_found` / `session_not_found` / `machine_not_found` / `queued_prompt_not_found`（404）、`invalid_request` / `invalid_cursor` / `invalid_status` / `invalid_namespace` / `invalid_client_message_id` / `invalid_payload`（400）、`invalid_permission_mode` / `invalid_interaction_mode`（400，D-03）、`fork_too_large`（400）、`origin_not_allowed`（403）、`runner_unavailable` / `queue_full` / `device_owned_by_other` / `turn_active` / `machine_capability_mismatch` / `goal_conflict` / `goal_not_found` / `stale_plan` / `plan_not_proposed` / `plan_resolved`（409）、`too_many_requests`（429，带 `Retry-After`）、`session_not_owned`、`too_many_subscriptions`、`method_not_found`、`internal_error`（500）。
+
+**全局 HTTP 限流（M-08）**：除 `/health` 外所有请求（含 SSE / 三个 WS upgrade）经过进程内固定窗口限流——每调用者每 60s 窗口最多 `BERRY_HTTP_RATE_LIMIT_PER_MIN`（默认 600，0 禁用）次请求，并有每 1s 突发上限 `BERRY_HTTP_RATE_LIMIT_BURST`（默认 100，0 不设）。调用者键 = bearer token（`Authorization: Bearer` 或 `?token=` 任一）的 SHA-256 前 16 位十六进制；请求不带 token 时取 `X-Forwarded-For` 首段，否则共享 `anonymous` 桶。超限返回 `429 {"error":{"code":"too_many_requests","message":"..."}}` + `Retry-After`（秒）。login/register 仍保留按 username 的更严限流（见 §9）。
+
+**Origin 白名单（L-15）**：设置 `BERRY_ALLOWED_ORIGINS`（逗号分隔，大小写与尾斜杠不敏感）后，`/api/*` 与 `/ws/v1/{client,runner,terminal}` 携带不匹配的 `Origin` → `403 {"error":{"code":"origin_not_allowed",...}}`；无 `Origin` 头的非浏览器请求放行；`/health` 豁免。未设置时不做校验。
+
+## 7. 命令与幂等
+
+- 命令带 `commandId`（客户端生成 UUID），重复提交同 id 幂等；prompt 另带 `clientMessageId` 与用户消息行绑定（乐观发送 → `prompt.*` 投递状态）。
+- runner 按 `commandId` 幂等执行后发 `runner.command.receipt{commandId, state, error?}`；state：`accepted|applied|rejected|failed`。hub 侧校验（L-10）：`state` 必须属上述枚举、`commandId` 非空且 ≤128 字符，否则 `error.code = "invalid_params"` 且不落库；**未知 `commandId`（hub 内存无该命令记录）的 receipt 只记日志、ack `{ok:true}`，不新建 `commands` 行**；已知命令更新既有行的 `state/error/updated_at`（`UPDATE`，不插入）。
+
+## 8. 版本与演进
+
+- `protocolVersion`/`apiVersion` 只在 hello 协商；破坏性变更升 `protocolVersion`。
+- 事件 payload 新增字段必须可选；删除/改名视为破坏性。
+- 未知事件类型必须可容忍（`BerryEventPayload::Unknown`）。
+
+## 9. 鉴权与多用户 / namespace（M3 B1）
+
+- **静态管理员 token**：`BERRY_CLIENT_TOKEN`（或 `BERRY_HUB_TOKEN` 回退）→ `Caller::Admin`，可访问所有 namespace（兼容现有工具链/测试）。
+- **用户 token**：`POST /api/v1/auth/login` 签发（32 字节随机 hex；库中只存 sha256 hex；记录 `subject_kind="user"`, `subject_id`, `namespace`, `scopes="client"`, `expires_at` 默认 30 天，env `BERRY_AUTH_TOKEN_TTL_DAYS`）→ `Caller::User{user_id, namespace}`，仅可访问自己 namespace 的会话/机器。
+- **runner**：`/ws/v1/runner` 用 `BERRY_RUNNER_TOKEN`（或 `BERRY_HUB_TOKEN`）；`runner.hello.namespace`（runner CLI `--namespace` / env `BERRY_RUNNER_NAMESPACE`，缺省 `default`）决定 machine 的 namespace。
+- **token 卫生（L-01）**：`POST /api/v1/auth/login` 成功后（best effort）删除已过期 `auth_tokens`（`expires_at IS NOT NULL AND expires_at < now`），并按 `BERRY_AUTH_MAX_TOKENS_PER_USER`（默认 20，0 不限）只保留该用户最新的 N 个 token（更旧的删除；同一登录窗口内仍以 3ms 级 created_at 排序，并列按 id 降序）。过期的 token 也会被保留策略 sweep 删除（见下）。
+- **认证端点**（login / register 均按「action + 用户名」维度做进程内固定窗口限流：默认 20 次 / 5 分钟，env `BERRY_AUTH_RATE_LIMIT_MAX` / `BERRY_AUTH_RATE_LIMIT_WINDOW_MS`；成功与失败都计数，用户名按大小写不敏感归一；超限 429 `too_many_requests` + `Retry-After` 秒头；全局 HTTP 限流见 §6）：
+  - `POST /api/v1/auth/register`：body `{username, password, namespace?}`；两条路径：
+    - **匿名 bootstrap**：仅当没有任何用户时允许，且首个用户**强制**落在 `default` namespace（请求其它 namespace → 400 `invalid_namespace`）；check-then-insert 由 MySQL 命名锁 `berry_auth_bootstrap` 原子化（`COUNT(*)==0` 才 INSERT），并发匿名请求恰一个 201、其余 403 `forbidden`。已有任何用户后匿名注册一律 403 `forbidden`。
+    - **Admin token**（`BERRY_CLIENT_TOKEN` / `BERRY_HUB_TOKEN`）：可指定 namespace，必须匹配 `^[A-Za-z0-9_.-]{1,64}$`，否则 400 `invalid_namespace`；缺省 `default`。
+    - 201 `{user}`；重名 409 `username_taken`；密码 8–256 / 用户名非法 400 `invalid_password`/`invalid_username`。
+  - `POST /api/v1/auth/login`：body `{username, password}` → `LoginResponse{accessToken, expiresAt?, user}`；失败一律 401 `invalid_credentials`；未知用户名（或用户无密码哈希）也会执行一次 dummy Argon2 校验以抹平与错误密码的时延差（无用户名存在性时序 oracle）。
+  - `GET /api/v1/auth/me`：用户 → `{user, scopes:"client", namespace}`；Admin → `{user:null, scopes:"admin"}`。
+  - `POST /api/v1/auth/logout`：吊销当前用户 token；Admin 为 204 no-op。
+  - 密码哈希：argon2（default + 随机盐）。
+  - passkey / 2FA / refresh：扩展点保留（未实现）。
+- **namespace 隔离语义**：
+  - 跨 namespace 的 session / machine 按**不存在**处理：REST 404 `session_not_found` / `machine_not_found`；WS client 订阅 → `hub.error{code:"session_not_found"}` 且不订阅/不回放；WS `client.prompt/cancel` 同语义。
+  - 列表强制钉在调用者 namespace（`GET /sessions`、`GET /machines` 忽略 `?namespace=` 的其它值）。
+  - `POST /api/v1/sessions`：用户强制自身 namespace；body 显式给不同 namespace → 403 `namespace_forbidden`；带 `machineId` 且该 machine 已存在但 namespace 不符 → 403 `machine_namespace_mismatch`；get-or-create 命中其它 namespace 的 sessionId → 404。
+  - Admin 不受限。
+
+## 10. 终端 / PTY 通道（M3 B8d）
+
+- **客户端 WS**：`GET /ws/v1/terminal?token=<client token>&sessionId=<sid>`（`Authorization: Bearer` 优先；无效凭据升级前 401）。`sessionId` query 仅兼容提示，**以 `terminal.open` 参数为准**。
+- client→hub（`{id?, method, params}`；带 `id` 时额外回 RpcResponse ack）：
+  - `terminal.open` `TerminalOpenParams{terminalId?, sessionId, cols, rows, cwd?, shell?}`（cols/rows ≥1）。**H-01 / L-06（服务端固定）**：客户端传入的 `terminalId`、`shell`、`cwd` 一律被**忽略**——`terminalId` 恒由 hub 生成（`term_` + 8 随机字节随机段，无法预测/抢占，故客户端不再能触发 `terminal_exists`）；下发给 runner 与回显 `terminal.opened` 的 `shell` = 服务端配置 `BERRY_TERMINAL_SHELL`（未设则 `null`，runner 回退自身 `$SHELL`/`/bin/sh`）；`cwd` = session 的 `cwd`（为空则 `null`，runner 回退自身配置 cwd）。hub 会记录一条 `terminal.open` 审计日志（terminalId/sessionId/machineId/namespace/shell/cwd）。
+  - `terminal.input` `TerminalInputParams{terminalId, data}`（RFC 4648 标准 base64 带 padding 无换行；解码后 ≤64 KiB）
+  - `terminal.resize` `TerminalResizeParams{terminalId, cols, rows}`
+  - `terminal.close` `TerminalCloseParams{terminalId}`
+- hub→client 通知：`terminal.opened{terminalId, sessionId, cols, rows, shell?}`、`terminal.output{terminalId, data(base64)}`、`terminal.exit{terminalId, exitCode?, signal?}`、`terminal.error{terminalId?, code, message}`（code：`invalid_frame` / `session_not_found` / `runner_unavailable` / `terminal_exists` / `terminal_not_found` / `terminal_failed` / `too_many_terminals` / `internal_error`；可选字段序列化为 `null`）。
+- **终端数量上限（M-05）**：`terminal.open` 在登记 registry 前原子检查——每连接 `BERRY_TERMINAL_MAX_PER_CONN`（默认 4）、每 session `BERRY_TERMINAL_MAX_PER_SESSION`（默认 4）、每 machine/runner `BERRY_TERMINAL_MAX_PER_MACHINE`（默认 16）；任一超限回 `terminal.error{terminalId, code:"too_many_terminals", message}`（带 `id` 时同时回 RPC error 同 code），**不向 runner 下发 `hub.command.terminal_open`**。
+- **终端 idle timeout（M-05）**：hub 记录每个终端 `last_activity_ms`，由 `terminal.open` / `terminal.input`（成功转发）/ `terminal.resize` / `runner.terminal_output` 刷新；周期 sweeper（间隔 = 超时一半，夹在 25ms..=60s）把 `now - last_activity >= BERRY_TERMINAL_IDLE_TIMEOUT_MS`（默认 900000 = 15 分钟；`0` 禁用）的终端从 registry 移除、尽力向 runner 发 `hub.command.terminal_close`、并给 client 发 `terminal.exit{terminalId, exitCode:null, signal:null}`。
+- hub→runner：`hub.command.terminal_open` `RunnerTerminalOpenParams{terminalId, sessionId, cols, rows, cwd?, shell?}`（`terminalId` 服务端生成；`cwd` = session.cwd 或 `null`；`shell` = `BERRY_TERMINAL_SHELL` 或 `null`；客户端值不下发）、`hub.command.terminal_input`、`hub.command.terminal_resize`、`hub.command.terminal_close`。
+- runner→hub：`runner.terminal_output{terminalId, data(base64)}`（原始字节 ≤16 KiB/帧）、`runner.terminal_exit{terminalId, exitCode?, signal?}`、`runner.terminal_error{terminalId, message}`。
+- 语义：`terminal.open` 立即回 `terminal.opened`（不等 runner ack）；`terminal.close` 立即移除 registry、尽力发 runner close、并回 `terminal.exit{exitCode:null,signal:null}`（迟到的 exit 丢弃）；runner 断线 → 其连接名下 terminals 逐个 `terminal.exit(null)` 并清理；client 断线 → 清理其 terminals 并通知 runner close；client 出站队列满（256）→ 丢弃该终端并向 runner 发 close（背压）；namespace 隔离同 §9（跨 namespace 报 `session_not_found`）；runner 解析同 §5.1（`session.machine_id` 非空、在线 runner、runner namespace == session namespace，否则 `terminal.error{code:"runner_unavailable"}`）。
+- runner 能力：`runner.hello.capabilities.terminal = true`；hub 下发 `shell` 仅取服务端配置 `BERRY_TERMINAL_SHELL`（缺省 `null` → runner 自身 `$SHELL` > `/bin/sh`），`cwd` 仅取 session.cwd（缺省 `null` → runner 配置 cwd > 进程 cwd）；客户端不再能指定 shell/cwd/id（H-01）。
+- 未实现（后续）：ring buffer / scrollback 重放 / 重连 reattach（断线即关 PTY，重连重新 open）、hub 侧输出速率限流。
+
+## 11. 保留 / 裁剪（M-10）
+
+- store `Store::prune_old_data(older_than_ms)` 删除：① **旧 epoch** `session_events`（`epoch < sessions.epoch` 且事件 `timestamp < older_than_ms`；当前 epoch 永不删）；② `commands`（`updated_at < older_than_ms`）；③ 过期 `auth_tokens`（`expires_at IS NOT NULL AND expires_at < now`）；④ 过期 `bind_codes`（`expires_at < older_than_ms`）；⑤ `telemetry_events`（`received_at < older_than_ms`）。返回 `PruneReport{events, commands, authTokens, bindCodes, telemetryEvents}`。未完成的 `session_prompt_queue`、sessions、messages、当前 epoch 事件不动。手动维护入口见 §14.5 `POST /api/v1/maintenance/prune`。
+- hub 在 `BERRY_RETENTION_DAYS > 0`（默认 0 = 禁用）时随启动 spawn 周期任务（`BERRY_RETENTION_SWEEP_MS`，默认 3600000 = 1h）：启动即跑一次，cutoff = `now - days*86400000`。
+- 队列/ fork 上限与 runner.event 校验分别见 §6 / §5.1。
+
+## 12. 会话模式 / goal / 计划审批 / 状态投影（M3 B6h）
+
+### 12.1 权限模式与交互模式（D-03）
+
+- 存储：迁移 `0007_modes_state_projection.sql` 给 `sessions` 加 `permission_mode` / `interaction_mode`（`VARCHAR(32) NULL`）；`SessionDto` 暴露 `permissionMode?` / `interactionMode?`（只增字段）。
+- **规范词表**（旧 `shared/src/modes.ts`）：`default`、`acceptEdits`、`auto`、`bypassPermissions`、`plan`、`ask`、`debug`、`autoReview`、`read-only`、`safe-yolo`、`yolo`、`request-review`、`always-proceed`。两个轴共用该词表；`permissionMode` 另受 flavor/agent 允许表约束（旧 `shared/src/flavors.ts` 的 `permissionModes`：claude=`default/acceptEdits/auto/bypassPermissions/plan`，codex=`default/read-only/autoReview/yolo`，dsh/copilot/gemini/kimi/berry/zcode=`default/read-only/safe-yolo/yolo`，cursor=`default/plan/ask/debug/autoReview/yolo`，agy=`request-review/acceptEdits/plan/always-proceed`，grok=`default/auto/plan/bypassPermissions`，opencode=`default/plan/yolo`，hermes=`default/safe-yolo/yolo`，pi=空（不支持设置），未知/缺省 flavor 回落 claude 表）。flavor 取值：`session.metadata.flavor` → `session.agent` → `claude`。
+- 端点：`POST /api/v1/sessions/{id}/mode`（**不**在 `PATCH /sessions/{id}` 上，保持旧 body 形状不变）。
+  - body 至少给一个字段；`permissionMode` 未知/不被 flavor 允许 → 400 `invalid_permission_mode`；`interactionMode` 未知 → 400 `invalid_interaction_mode`；`commandId` 可选（≤128 字符，缺省生成）。
+  - 机器能力约束：若 session 的 machine 在 `capabilities.permissionModes`（或 `permission_modes`）/ `capabilities.interactionModes`（或 `interaction_modes`）声明了数组（空数组也算声明），所请求模式不在其中 → 409 `machine_capability_mismatch`。
+  - 成功：更新 `sessions.permission_mode` / `interaction_mode` → 追加并广播 `session.mode.changed{permissionMode?, interactionMode?}`（`source.kind="hub"`, `channel="state"`）→ 若 session 所属 runner 在线，下发 `hub.command.session_config`（`SessionConfigCommandParams`）并 `dispatched:true`，离线则仅持久化 `dispatched:false`（恢复时由后续/runner 应用）。
+  - 读取：`GET /sessions/{id}` / 列表的 `SessionDto` 与 `GET /sessions/{id}/snapshot` 的 `state.mode{permissionMode,interactionMode}`。
+  - 事件同步：`session.mode.changed` 经 runner `runner.event` 到达时，append 事务同样把其中的 `permissionMode`/`interactionMode` 写回 `sessions` 列并投影到 `state.mode`。
+
+### 12.2 goal.command（D-04 / D-05）
+
+- 端点：`POST /api/v1/sessions/{id}/goal`，body `{command:"set"|"show"|"clear"|"pause"|"resume", objective?, tokenBudget?（别名 budget）, commandId?}`。
+  - `set` 必须有非空 `objective`（≤4000 字符，旧 `MAX_CODEX_GOAL_OBJECTIVE_CHARS`）；`tokenBudget`（若给）须 ≥0；其他非法 body → 400 `invalid_request`。
+  - `show`：纯本地，不要求 runner、活跃 turn 时也允许；追加 `goal.command{action:"show", executedLocally:true}`，返回投影中的当前 `goal`（无则 null），`state:"locally_executed"`。
+  - `set/clear/pause/resume`：需要无活跃 turn（否则 409 `turn_active`）且 runner 在线（否则 409 `runner_unavailable`）；与当前 goal 冲突 → 409：已有 active/paused goal 时 `set` → `goal_conflict`；`pause` 非 active / `resume` 非 paused → `goal_conflict`；无 goal 时 `pause/resume/clear` → `goal_not_found`。
+  - 成功顺序：下发 `hub.command.goal`（`GoalCommandParams{commandId, sessionId, command, objective?, tokenBudget?}`）→ 追加并广播 `goal.command{action, objective?, executedLocally:false}`（`channel:"control"`）→ 追加并广播规范化状态事件：`set`/`pause`/`resume` → `goal.updated`（`set` 生成 `goalId="goal_..."`, `status:"active"`, `origin:"synthesized"`, `tokenBudget`, `tokensUsed:0`, `createdAt/updatedAt=now`；`pause` → `status:"paused"`；`resume` → `status:"active"`），`clear` → `goal.cleared{goalId, reason:"user"}`。
+  - **runner 契约**：`hub.command.goal` 只对 `set`/`pause`/`resume`/`clear` 下发（`show` 纯 hub 本地，不下发）。runner 收到后只执行/跟踪本地状态并发 `runner.command.receipt`，**不得**为 hub 下发的 goal 命令重复发 `goal.command`/`goal.updated`/`goal.cleared`（canonical 事件恒由 hub 追加）；仅当 provider 自行报告 goal 变化（如 `thread/goal/updated`、`thread/goal/cleared` 的 usage/blocked/complete 迁移）时才发 `goal.updated`/`goal.cleared`，其到达按 seq 覆盖 hub 的 canonical goal 作为权威。
+  - `GoalCommandResponse{commandId, command, state:"dispatched"|"locally_executed", goal?, eventIds}`。
+  - 状态机（D-04）：`goal.updated{status:"complete"}` 立即投影为 complete（不延迟）；`goal.cleared` 若给出非空 `goalId` 且与当前 goal 不一致则忽略（陈旧），否则清空。`goal.command` 历史保存在 `state.goalCommands`（≤50 条）。
+
+### 12.3 计划审批（D-06）
+
+- 端点：`POST /api/v1/sessions/{id}/plan/approve`，body `{planId, decision:"approve"|"reject", feedback?, commandId?}`。
+  - 校验：`planId` 非空、`decision` 为 approve/reject、`feedback` ≤4000 字符，否则 400 `invalid_request`。
+  - 投影中无 plan 或 `planId` 与当前 plan 不一致 → 409 `stale_plan`；plan 的 `kind` 存在且非 `"proposed_plan"`（如 `todo_list`）→ 409 `plan_not_proposed`；plan 已是 `approved`/`rejected` → 409 `plan_resolved`；无在线 runner → 409 `runner_unavailable`。
+  - 成功：下发 `hub.command.plan_response`（`PlanResponseCommandParams{commandId, sessionId, planId, decision, feedback?}`）→ 追加并广播 `plan.updated{plan}`（保留原 entries/markdown/kind/source，`status` 设为 `"approved"`/`"rejected"`，`source.kind="hub"`）→ 202 `PlanResponseResponse{commandId, planId, decision, state:"dispatched", plan, eventIds}`。
+  - 说明：拒绝不改写为 `plan.removed`；计划保留在投影中带 `status:"rejected"` 供下一轮修改。**runner 契约**：收到 `hub.command.plan_response` 后按 decision 推进（如 Codex `implementCodexPlan`/继续 turn、或把 feedback 回给模型）并发 `runner.command.receipt`，**不得**为审批决定重复发 `plan.updated`（`status:"approved"|"rejected"` 恒由 hub 追加广播）；之后模型产出新 plan / 新 todo 的 `plan.updated` 照常由 runner 发。当前 runner 尚未处理该 method（忽略未知帧，见 §5.1「其余」），由 B6d/后续补齐。
+
+### 12.4 workflow 解析上移 hub（D-07）
+
+- 纯函数入口 `berry_hub::workflow`（无状态、无 DB，已从旧 `web/src/components/ToolCard/workflowParse.ts` 241 行移植）：
+  - `strip_workflow_truncation_markers(&str) -> (String, bool)`（`[berry: truncated N chars]`，大小写不敏感、可省 `s`/空白）；
+  - `parse_workflow_input(&Value) -> Option<WorkflowPlan>`（`meta.name/description/phases`、`run_in_background`、无 meta phases 时回落脚本 `phase('X')`；`label:` opts 1..=60 字符配对最近 `{...}` 内 `phase:` sibling，未声明 phase 追加、无 phase 归 `strayAgents`）；
+  - `parse_workflow_result(&Value) -> Option<WorkflowOutcome>`（`Completed{name, agents, returnValue}` 支持 fenced/bare JSON 与截断标记清理、`Background{name, jobId}` 从 `workflow "N" started in the background as job workflow-<hex>`、`Error{message}` 从 `Error:` 前缀；外层仅解包文档化容器 content/text/output/error/message/result）；
+  - `normalize_workflow_record(workflow_id, plan?, outcome?) -> WorkflowRecord`（phases→`WorkflowPhase{index,title,detail,status}`，agents→`WorkflowAgent{index,label,phaseIndex,state}`，状态 running/backgrounded/completed/failed，完成时 phases 全 completed，background 时首 phase in_progress）；
+  - `normalize_workflow_started(workflow_id, &Value)` / `normalize_workflow_outcome(workflow_id, plan?, &Value)`；
+  - `workflow_event_for_tool(&ToolCallRecord) -> Option<BerryEventPayload>`：工具名 `workflow` / `*.workflow` / `*:workflow` 时，进行中→`workflow.started`（`run_in_background` 为 `workflow.backgrounded`），完成→按结果 `workflow.completed` / `workflow.backgrounded` / `workflow.failed`，失败→`workflow.failed`，取消/中断→`workflow.cancelled`。
+- hub 自身投影消费结构化的 `workflow.*` 事件（见 §12.5）；**不**会从 `tool.*` 事件自动合成 `workflow.*`（避免与 runner adapter 双发导致 seq 分歧）——runner/适配器可在收到 `workflow` 工具记录时调用 `workflow_event_for_tool` 产出事件。该契约由 B6d/后续在 runner 侧接线；无需 runner 传额外字段（`ToolCallRecord.input/output` 已携带原始文本）。
+
+### 12.5 session_state 投影（B-11）
+
+- 持久化：`session_state` 表（迁移 0007 扩列）单行/会话；每次 `append_event*`（含 runner 事件、hub 事件、队列事件）在同一事务内 `projection.apply(event)` 后 upsert；`fork_session` 在克隆事务内折叠被复制事件生成投影；`rewind_session` 删除投影（新 epoch 从空开始，session 级 mode 列保留）。`Store::get_session_state(id)` / `Store::rebuild_session_state(id)`（从当前 epoch 事件全量重建，与增量投影序列化一致）。
+- 快照：`GET /api/v1/sessions/{id}/snapshot` 的 `state` 字段 = 投影（camelCase，字段对齐 client-core `SessionView`）：`state, mode{mode,permissionMode,interactionMode}, goal, goalCommands[], plan, workflows[], background[], subagents[], pendingPermissions[], questions[], usage, usageRoundSummaries[], rateLimit, activeTurn, turns[], errors[], notices[], compactions[], prompts[], waiting, tools[], images[], diffs[]`。快照的 `state.mode` 以 `sessions` 列为准。
+- 事件族映射：`permission.*`/`question.*` 增删 pending 列表；`plan.updated/removed`；`goal.*`；`workflow.started/updated/backgrounded/completed/failed/cancelled/removed`（合并字段、按 `(startedAt, workflowId)` 排序）；`background.started/updated/finished/snapshot/lost/attention`（snapshot 整体替换）；`subagent.started/updated/completed/failed/cancelled`；`usage.updated/round_summary/rate_limit`；`error.occurred/retry/resolved` 与 `notice`（**D-12 折叠**，见 §3.2.6）；`context.compaction.started/summary/completed/failed`（按 `compactionId` 合并，缺省用最后进行中的槽位）；`turn.started/updated/ended`（`activeTurn` + `turns[]`）；`session.state.changed`/`session.mode.changed`；`prompt.*`/`prompt.wait_changed`；`artifact.image/diff`；`tool.*`（按 `callId` 合并）。
+- 上限：`errors/notices/compactions ≤ 50`、`usageRoundSummaries/turns ≤ 100`、`workflows/background/subagents/tools ≤ 200`、`images/diffs ≤ 100`、`goalCommands ≤ 50`；超出丢最旧（errors/notices 先丢已 resolved）。
+- 未做（remaining）：`GET /sessions/{id}` 详情仍只返回 `session`（summary 状态在 snapshot `state` 里）；client-core 尚未消费 `state`（它继续用 `recentEvents` 重建，字段形状已对齐）；`messages/streams` 不写入 `session_state`（消息在 `messages` 表/事件流）；`workflow_event_for_tool` 尚未在 runner 侧接线。
+
+## 13. 文件 / 附件 / 图片 / Blob 存储（F-01..F-05）
+
+> 实现：迁移 `0008_files_attachments.sql`；hub `src/blobs.rs`（磁盘 blob 后端）+ `src/files.rs`（REST 处理）；store `src/files.rs`（元数据仓储）；协议 DTO 见 `crates/berry-protocol/src/protocol.rs` 的 `FileDto` / `AttachmentRef` / `InitFileUploadRequest` / `InitFileUploadResponse` / `UploadChunkResponse` / `CompleteFileUploadRequest` / `AbortFileUploadResponse` / `ScratchlistDto` / `ScratchlistResponse` / `PutScratchlistRequest`。
+
+### 13.1 Blob 存储后端（F-04，本地磁盘、内容寻址）
+
+- 根目录 = `BERRY_BLOB_DIR`（默认 `./data/blobs`，相对 hub 进程 cwd；构造时不碰盘，首次读写惰性 `create_dir_all`）。
+- 布局：
+  - 内容块：`<root>/<sha256[..2]>/<sha256>`（完整 64 位小写 hex）。写入 = 写 `<root>/tmp/<唯一名>.tmp`（Unix 权限 `0600`）→ `rename` 原子落位（同文件系统）；同内容只存一份（去重）。
+  - 分块暂存：`<root>/uploads/<uploadId>/<index>.part`（同样 tmp+rename 原子写，重传同 index 覆盖幂等）。
+- 路径安全：只有校验通过的 SHA-256（`^[0-9a-f]{64}$`）与 uploadId（`^[A-Za-z0-9_-]{1,64}$`，hub 生成 `upl_...`）才成为路径分量。**filename 只存 `files.name` 元数据，永不作为路径**；上传时拒绝控制字符、`/`、`\`、`.`、`..`。
+- 元数据：`files` 表 = 单条记录（`id=file_...`、`namespace`、`user_id`、`session_id?`、`name`、`mime`、`size`、`sha256`、`storage_key`=sha256、`status=complete`、`metadata?`、`created_at`、`updated_at`）；`storage_key`/`sha256` 指向 blob。`files` 不存 uploading 状态（未完成上传在 `file_uploads` / `file_upload_chunks`）。
+- 删除清理（F-04 最小实现）：`DELETE /api/v1/files/{id}` 删元数据后按 `COUNT(*) WHERE sha256=?` 引用计数：为 0 才删 blob 文件（best-effort）。孤儿 blob / 过期未完成上传（`file_uploads` 长期 `uploading`/`aborted` 与 `uploads/` 残留）/ 临时文件清理由 §14.5 `POST /api/v1/maintenance/prune` 完成（保守阈值：仅删除 mtime / `updated_at` 早于 cutoff 的条目，任何 `files` 行引用的 sha 永不删）。
+
+### 13.2 配置（env）
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `BERRY_BLOB_DIR` | `./data/blobs` | blob 根目录（相对 hub cwd） |
+| `BERRY_MAX_UPLOAD_BYTES` | `26214400`（25 MiB） | 单文件大小上限；简单上传与分块上传总量共用。超限 413 `file_too_large` |
+| `BERRY_UPLOAD_CHUNK_BYTES` | `4194304`（4 MiB） | 分块上传 chunkSize；上限夹到 8 MiB（`8388608`），值 ≥1；测试可设小值 |
+| `BERRY_UPLOAD_MIME_ALLOWLIST` | 常见安全集（见下） | 逗号分隔 `type/subtype` 或 `type/*` 通配；`*` = 允许任何语法合法 MIME；未设/空 = 默认集 |
+| `BERRY_MAX_ATTACHMENTS_PER_PROMPT` | `10` | 单条 prompt 的附件引用数上限；`0` = 不限；超限 400 `too_many_attachments` |
+| `BERRY_MAX_ATTACHMENT_BYTES_PER_PROMPT` | `104857600`（100 MiB） | 单条 prompt（及 scratchlist 条目）附件大小总和上限；`0` = 不限；超限 400 `attachments_too_large` |
+| `BERRY_MAX_SCRATCHLIST_ATTACHMENTS` | `20` | 单条 scratchlist 附件引用数上限；`0` = 不限 |
+
+默认 MIME 白名单：`image/png`、`image/jpeg`、`image/gif`、`image/webp`、`image/avif`、`application/pdf`、`text/plain`、`text/markdown`、`text/csv`、`application/json`、`application/zip`、`application/octet-stream`、`audio/*`、`video/*`（不含 `image/svg+xml`、`text/html` 等可带脚本类型；需要时用 `BERRY_UPLOAD_MIME_ALLOWLIST` 显式放开）。`Content-Type` 缺省按 `application/octet-stream`（随后仍受白名单约束）；参数（`; charset=...`）被剥离、转小写；语法非法/超 128 字符 → 400 `invalid_mime`；不在白名单 → **415 `unsupported_media_type`**。
+
+### 13.3 权限与 namespace
+
+- 所有 `/api/v1/files*` 与 `/api/v1/sessions/{id}/scratchlist` 均需 client 鉴权（`Authorization: Bearer`；缺失/无效 401 `unauthorized`）。
+- 与 session/machine 同一可见性约定：**User 钉在自己 namespace（同 namespace 用户彼此可见），Admin 跨 namespace**。跨 namespace 的 file / upload / session 一律按**不存在**：404 `file_not_found` / `upload_not_found` / `session_not_found`（不返回 403 泄露存在性）。
+- 写入目标 namespace：User = 自身 namespace（显式 `?namespace=` 不同 → 403 `namespace_forbidden`）；Admin = `?namespace=`（须 `^[A-Za-z0-9_.-]{1,64}$`，否则 400 `invalid_namespace`）或 `default`。若给了 `?sessionId=`（或分块 init body 的 `sessionId`），会话须可访问且其 namespace 为准（Admin 显式 namespace 冲突 → 400 `invalid_request`；User 冲突 → 403）。
+- 归属记录：`files.user_id` 上传者（Admin 上传为 null），`files.session_id` 可选绑定；列表对 User 强制本 namespace（忽略 `?namespace=`），Admin 可过滤或全量。
+
+### 13.4 REST 端点
+
+| 方法/路径 | 说明 |
+|---|---|
+| `POST /api/v1/files?sessionId=&namespace=&filename=` | **简单直传**：raw body 字节；`Content-Type` = MIME（白名单校验）；文件名取 `?filename=` 优先，否则 `X-Berry-Filename` 头（支持百分号编码 UTF-8；先解码再校验：1–255 字符、无控制字符/`/`/`\`、非 `.`/`..`，否则 400 `invalid_filename`）。body 上限 `BERRY_MAX_UPLOAD_BYTES`（预检 `Content-Length` + `axum::body::to_bytes` 流式封顶，超限 413 `file_too_large`；注意全局 JSON body 2 MiB 限制不适用于本路由，因直接读 `Body`）。同 sha256 复用 blob（去重）但生成独立 file 记录。成功 **201 `FileDto`**（顶层对象）；可选 `?sessionId=` 绑定 |
+| `GET /api/v1/files/{id}` | `{"file": FileDto}`；未知/非法 id/跨 ns → 404 `file_not_found` |
+| `GET /api/v1/files?sessionId=&namespace=&limit=` | `FileListResponse{files:[FileDto]}`（`limit` 默认 50，夹 1..500；新→旧 `createdAt DESC, id DESC`；`sessionId` 若给先做会话授权，跨 ns 404 `session_not_found`） |
+| `GET /api/v1/files/{id}/content?inline=1` | 下载字节：`Content-Type` = 存储 MIME（默认 `application/octet-stream`）、`Content-Length`、`Content-Disposition: attachment; filename="<ASCII 回退>"; filename*=UTF-8''<RFC5987>`（`?inline=1` 改为 `inline`）、`X-Content-Type-Options: nosniff`、`ETag: "<sha256>"`、`Cache-Control: private, max-age=0`。blob 缺失 → 404 `file_not_found`。未做 HTTP Range |
+| `DELETE /api/v1/files/{id}` | 成功 204；删元数据 + sha 引用计数为 0 时删 blob（best-effort）；未知/跨 ns → 404 `file_not_found` |
+| `POST /api/v1/files/uploads[?sessionId=&namespace=]` | **分块上传 init**：body `InitFileUploadRequest{filename, mime?, size?, sha256?, sessionId?}`（`mime` 亦接受别名 `mimeType`；`mime` 缺省 `application/octet-stream`；`sha256` 可选，须 64 位 hex，作为整文件期望校验和）。校验 filename / MIME 白名单 / `size`（负数 400 `invalid_request`；`size > BERRY_MAX_UPLOAD_BYTES` → 413 `file_too_large`；chunk 数 > 10000 → 400 `invalid_request`）。`size` 可省略 = 未知总大小模式。成功 **201 `InitFileUploadResponse{uploadId, chunkSize, totalChunks?, maxUploadBytes, status:"uploading"}`**（`totalChunks`：`ceil(size/chunkSize)`；size=0 时为 0；未知大小时省略） |
+| `PUT /api/v1/files/uploads/{id}/chunks/{index}` | 上传第 `index` 块（raw body；`index` 为非负十进制整数 < `totalChunks`（已知大小）或 < 10000（未知大小），否则 400 `upload_invalid_chunk`）。块大小：已知大小 = `min(chunkSize, size - index*chunkSize)` 必须精确相等（过大 → 413 `upload_chunk_too_large`；偏小 → 400 `upload_invalid_chunk`）；未知大小 = `1..=chunkSize`（非末块必须 = chunkSize，在 complete 校验）。body 上限 chunkSize（超限 413 `upload_chunk_too_large`）。同 index 可重传覆盖（幂等）。成功 200 `UploadChunkResponse{uploadId, chunkIndex, size, receivedChunks, receivedBytes, totalChunks?}`（计数按不同 index 累计）。上传非 `uploading`：已 abort → 409 `upload_aborted`，已完成 → 409 `upload_conflict` |
+| `POST /api/v1/files/uploads/{id}/complete` | 可选 body `CompleteFileUploadRequest{sha256?}`（空 body / `{}` 均可；若 init 已给 `sha256` 且 body 不同 → 400 `invalid_request`）。校验：已知大小要求块数 == `totalChunks`、index 连续 0..n-1、每块大小正确（缺块 409 `upload_incomplete`，大小不符 409 `upload_size_mismatch`）；未知大小要求至少 1 块、index 连续、非末块 = chunkSize（否则 400 `upload_invalid_chunk`）。按序拼接（逐块校验 size+sha256）→ 期望 sha256 不符 → 409 `upload_checksum_mismatch`（**暂存块保留**，可重传后重试）；通过则提交 blob（内容寻址，去重）→ 单事务写 `files` 行 + 删 chunk 行 + `file_uploads.status='completed'` → 删 `uploads/<id>/` → **201 `FileDto`**。已 abort → 409 `upload_aborted`；已完成 → 409 `upload_conflict` |
+| `DELETE /api/v1/files/uploads/{id}` | 中止上传：删暂存块 + `status='aborted'`；200 `AbortFileUploadResponse{uploadId, state:"aborted"}`（已 abort 幂等 200）；未知/跨 ns → 404 `upload_not_found`；已完成 → 409 `upload_conflict`；已 abort 后再 chunk/complete → 409 `upload_aborted` |
+| `GET /api/v1/sessions/{id}/scratchlist` | 会话草稿（F-03 单例）：200 `ScratchlistResponse{scratchlist: ScratchlistDto \| null}`；会话不存在/跨 ns → 404 `session_not_found` |
+| `PUT /api/v1/sessions/{id}/scratchlist` | body `PutScratchlistRequest{content, attachments?}`（`content` ≤ 256 KiB UTF-8 字节，否则 400 `invalid_request`）→ upsert 单例，返回 200 `ScratchlistResponse{scratchlist}`；`attachments` 按 §13.5 规则校验（上限 `BERRY_MAX_SCRATCHLIST_ATTACHMENTS`、总大小 `BERRY_MAX_ATTACHMENT_BYTES_PER_PROMPT`、同 ns、同/未绑定会话）并绑定未绑定文件 |
+
+错误响应形状沿用 `{"error":{"code","message"}}`。文件/上传相关新增 code：`invalid_filename`(400)、`invalid_mime`(400)、`unsupported_media_type`(415)、`file_too_large`(413)、`upload_chunk_too_large`(413)、`upload_invalid_chunk`(400)、`upload_not_found`(404)、`upload_conflict`(409)、`upload_aborted`(409)、`upload_incomplete`(409)、`upload_size_mismatch`(409)、`upload_checksum_mismatch`(409)、`file_not_found`(404)、`invalid_attachment`(400)、`too_many_attachments`(400)、`attachments_too_large`(400)、`invalid_namespace`(400)、`namespace_forbidden`(403)。
+
+### 13.5 附件在 prompt 与事件中的引用（F-05）
+
+- **`AttachmentRef{fileId, filename?, mime?, size?}`**：客户端只需给 `fileId`；hub 从 `files` 记录回填（覆盖）`filename`/`mime`/`size`（权威值）。
+- **`POST /api/v1/sessions/{id}/prompt`** body 增可选 `attachments: [AttachmentRef]`；client WS `client.prompt` params 同样接受可选 `attachments`。校验顺序/规则（校验全部通过前**不产生任何绑定副作用**）：
+  1. 数量 ≤ `BERRY_MAX_ATTACHMENTS_PER_PROMPT`（超限 400 `too_many_attachments`；`0` 不限）。
+  2. 每个 `fileId` 格式合法（`file_...`）、存在、`status=complete` 且 `namespace == session.namespace`；否则 404 `file_not_found`（跨 ns 不泄露存在性）。
+  3. `files.session_id` 为空 → 随后绑定到该 session（`bind_file_session`）；若已绑定到**其它** session → 400 `invalid_attachment`。
+  4. 附件 `size` 总和 ≤ `BERRY_MAX_ATTACHMENT_BYTES_PER_PROMPT`（超限 400 `attachments_too_large`；`0` 不限）。
+- **下发 runner**：`hub.command.prompt` 的 `PromptCommandParams` 新增可选字段 `attachments`（`Vec<AttachmentRef>`；无附件时**省略键**，旧帧不变；老客户端/runner 反序列化忽略未知字段）。**runner 尚未消费**（仅解析参数；blob 内容需后续经 `GET /api/v1/files/{id}/content` 拉取或由 runner 侧接线）。
+- **消息投影**：追加/入队的 `USER_MESSAGE`（`messages` 表 `content` JSON）在无附件时保持 `{"type":"text","text":...}`；有附件时为 `{"type":"text","text":...,"attachments":[AttachmentRef...]}`（仅增可选字段）。
+- **排队**：`session_prompt_queue.attachments`（LONGTEXT，迁移 0008）持久化已校验的附件引用；steer / `turn.ended` 自动派发队首时 `hub.command.prompt` 带上同一 `attachments`。`prompt.queued` / `prompt.consumed` / `prompt.steered` 事件 payload 形状**未改**（为兼容既有事件匹配，不新增字段）；附件元数据在消息投影 `content.attachments` 与下发的 prompt 命令里。
+- **F-02 图像/媒体内联引用契约**：上传后 `FileDto.url` = `/api/v1/files/{fileId}/content`；展示图片请用 `?inline=1` 取 `inline` disposition。内联媒体引用统一形状（写在自由结构里，如 `artifact.image.source` 这个已有 `Value?` 字段）：
+  ```jsonc
+  { "kind": "file", "fileId": "file_...", "url": "/api/v1/files/file_.../content",
+    "filename": "pic.png", "mime": "image/png", "size": 1234 }
+  ```
+  `artifact.image` payload 本身（`imageId, fileName?, mimeType?, source?`）**未加字段**（避免破坏已消费该 payload 的客户端匹配）；`imageId` 可直接等于 `fileId`，或在 `source` 放上述 file 引用（`source: {"kind":"file","fileId":...}`）；`source` 也可保留既有内联 base64/data 形式（`{"kind":"data","mimeType":...,"data":...}` 等由 producer 定义）。
+- **scratchlist**：`GET/PUT /api/v1/sessions/{id}/scratchlist` 的 `attachments` 使用同一 `AttachmentRef` 校验/绑定规则（数量上限 `BERRY_MAX_SCRATCHLIST_ATTACHMENTS`；总大小用 `BERRY_MAX_ATTACHMENT_BYTES_PER_PROMPT`）。
+
+### 13.6 未实现 / remaining
+
+- runner 消费 `PromptCommandParams.attachments`（拉取内容/转 base64 传给 agent）、`artifact.image` 的 file 源渲染。
+- HTTP Range 下载 / 分块流式响应（当前下载一次性读入内存）。
+- blob 孤儿清扫 / 过期未完成上传清理 / 生命周期维护任务；`files` 行与 blob 在极端失败下的补偿清理。
+- prompt 队列项入队后文件被删除时派发不再校验（已入队即按元数据下发）。
+- F-02 的 `generated_image` / `inlineMediaSource` 归一化逻辑（旧 TS `shared`/normalize）未移植成 hub 侧归一化器，仅建立存储与引用契约。
+- scratchlist 与旧 TS v2 多条目 + 每条目上传/限流/SSE `scratchlistUpdatedAt` 的完整 parity（当前为单例 `content + attachments` 最小集）。
+
+## 14. 辅助路由（G-10..G-15）
+
+> 实现：迁移 `0009_auxiliary_routes.sql`（`hub_settings` / `hub_audit` / `bind_codes` / `observations` / `telemetry_events`）；store `src/{settings,bind,observations,telemetry,maintenance}.rs`；hub `src/{bootstrap,directory,bind,maintenance,activity,telemetry}.rs`；DTO 见 `crates/berry-protocol/src/protocol.rs`（§14.7 所列类型，全部只增）。除 `GET /api/v1/bootstrap` 与 `POST /api/v1/bind/complete` 外均需 client Bearer 鉴权（401 `unauthorized`）；标 **Admin** 的端点对用户 token 返回 403 `forbidden`。所有路径受 §6 全局 HTTP 限流与 §6 Origin 白名单约束。
+
+### 14.1 引导与能力发现（G-10）
+
+| 方法/路径 | 说明 |
+|---|---|
+| `GET /api/v1/bootstrap` | **无需鉴权**（登录前/后冷启动）。200 `BootstrapResponse{hubVersion, protocolVersion, apiVersion, needsBootstrap, loginMethods, features, settings}`；`needsBootstrap = users==0`（匿名首用户注册开放）；`loginMethods` 仅列机制名（`"password"`，配置了静态 Admin token 时追加 `"adminToken"`）；`features` 为 `FeatureFlagDto[]`；`settings` 为公开子集 `PublicHubSettingsDto{siteName?, registrationEnabled, defaultModel?, telemetryEnabled}`。**绝不返回任何凭据/DSN/token** |
+| `GET /api/v1/features` | client 鉴权（Admin/User）。200 `FeaturesResponse{features:[FeatureFlagDto{name, enabled}]}`，静态/由配置推导：`auth, registration, files, terminal, permissions, questions, goal, plan, workflow, queue, notifications(配置了任一通知 sink), bind, directory(BERRY_DIRECTORY_ROOTS 非空), activity, telemetry(设置 telemetryEnabled), git:false, codexDesktop:false, voice:false, githubProxy:false`（后四项为未实现占位，恒 `false`） |
+
+### 14.2 Hub 设置与审计（G-10）
+
+- 存储：`hub_settings(setting_key PK, value_json, updated_by, updated_at)`；白名单键（**不存任何秘密凭据**）：
+  - `siteName`：字符串，trim 后 1..=64 字符；
+  - `registrationEnabled`：bool（默认 `true`）；仅影响「已有用户时的匿名注册」——`users==0` 时匿名首用户注册始终允许（首用户规则优先），Admin token 注册始终允许；
+  - `defaultModel`：字符串，trim 后 1..=191 字符；
+  - `telemetryEnabled`：bool（默认 `true`，仅作能力开关与摘要，不影响 ingest 存储）；
+  - `featureFlags`：对象，≤32 项，键 `[A-Za-z0-9_.-]{1,40}`，值 bool。
+- `GET /api/v1/hub/settings`（client 鉴权）→ 200 `HubSettingsResponse{settings: HubSettingsDto{siteName?, registrationEnabled, defaultModel?, telemetryEnabled, featureFlags}, updatedAt?, restricted}`。Admin 得全量（`restricted:false`，`updatedAt` = 最新行 `updated_at`）；User 得公开子集（`restricted:true`，`featureFlags:{}`，`updatedAt:null`）。
+- `PUT /api/v1/hub/settings`（**Admin**）→ 200 同上全量视图。body 为 JSON 对象，键必须全部在白名单内（任一未知键 → 400 `unknown_setting`；空对象 → 400 `invalid_request`）；值非法 → 400 `invalid_setting`；所有键一次性校验通过后单事务 upsert 并写 `hub_audit`（`action="hub.settings.update"`，`actor="admin"`，`target`=键名逗号连接，`detail={"changes":{...}}`）。
+- `GET /api/v1/hub/audit?limit=`（**Admin**）→ 200 `HubAuditResponse{entries:[HubAuditDto{id, actor, action, target, detail?, createdAt}]}`，新→旧（`created_at DESC, id DESC`），`limit` 默认 50 夹 1..=500。审计动作：`hub.settings.update`、`maintenance.prune`。
+- 相关错误码：`unknown_setting`(400)、`invalid_setting`(400)、`forbidden`(403)。
+
+### 14.3 Agent 目录浏览（G-11）
+
+- `GET /api/v1/agent/directory?path=&machineId=&includeHidden=`（**Admin**）→ 200 `AgentDirectoryResponse{path, parent?, entries:[DirectoryEntryDto{name, path, isDir, isSymlink, hidden, size?}], truncated, maxEntries}`。
+- 配置：`BERRY_DIRECTORY_ROOTS`（`:` 分隔的目录根；**默认空 = 端点禁用**，请求返回 403 `directory_disabled`）。`BERRY_DIRECTORY_MAX_ENTRIES`（默认 500，夹 1..=10000）。
+- 安全限制：
+  1. 每次请求对配置根与请求路径做 `canonicalize`（解析 `..` 与符号链接）；规范化后的路径必须等于或位于某个规范化根之下，否则 403 `directory_forbidden`（不泄露存在性）。
+  2. 列目录用 `symlink_metadata`：指向任何根之外的符号链接**整条省略**；指向根内的符号链接照常列出（`isSymlink:true`，`isDir` 取目标类型），直接导航到外链 symlink 同样被规范化检查拒绝 403。非 UTF-8 文件名跳过。
+  3. 只返回目录条目（路径非目录 → 400 `not_a_directory`；不存在 → 404 `directory_not_found`；相对路径 → 400 `invalid_path`）。
+  4. 条目排序：目录优先（含指向目录的根内 symlink），随后按名称忽略大小写升序；超过 `maxEntries` 截断并置 `truncated:true`。
+  5. `includeHidden` 默认 `true`；`false`/`0` 省略 `.` 开头的条目。`hidden` 字段标记点文件。
+  6. `parent`：父目录仍在某根内时给出，否则 `null`（根自身、或父目录越界）。
+  7. `machineId` 非空 → **501 `machine_directory_unsupported`**（runner 侧目录浏览未实现，见 remaining）；省略时仅列 hub 本机。
+- 示例：`GET /api/v1/agent/directory` 缺省列出第一个配置根。
+
+### 14.4 设备绑定码（G-12）
+
+| 方法/路径 | 说明 |
+|---|---|
+| `POST /api/v1/bind/codes` | **用户 token**（Admin 静态 token → 403 `forbidden`）。201 `BindCodeResponse{code, expiresAt, bindUri}`。`code` = 8 位、32 符号无歧义大写字母表（约 40 bit，随机 `OsRng`），仅存 SHA-256 hex；`expiresAt = now + BERRY_BIND_CODE_TTL_MS`（默认 300000 = 5 分钟）；`bindUri = berry://bind?hub=<percent-encoded BERRY_PUBLIC_URL>&code=<code>`（`BERRY_PUBLIC_URL` 未设时 `berry://bind?code=<code>`）。hub 不生成二维码图像（客户端自行渲染 URI） |
+| `POST /api/v1/bind/complete` | **无需鉴权**（新设备兑换）。body `CompleteBindRequest{code}`（大小写不敏感、trim）。单事务 `SELECT ... FOR UPDATE` 校验→标记 used→插入新 `auth_tokens` 行（`subject_kind="user"`, `scopes="client"`, TTL `BERRY_AUTH_TOKEN_TTL_DAYS`）→ 200 `CompleteBindResponse{accessToken, expiresAt, user, namespace}`。未知/格式非法（非 8 位合法字母）→ 404 `bind_code_not_found`；已用 → 409 `bind_code_used`；过期 → 400 `bind_code_expired`；原账号已不存在 → 409 `bind_user_missing`。成功后同 login 做 L-01 token 清理（回收过期 token、按 `BERRY_AUTH_MAX_TOKENS_PER_USER` 裁旧） |
+| `GET /api/v1/bind/codes/{code}` | client 鉴权；仅创建者或 Admin 可见（其它用户/跨 namespace → 404 `bind_code_not_found`）。200 `BindCodeStatusResponse{status:"valid"\|"used"\|"expired", expiresAt, usedAt?}` |
+
+- 隔离：绑定码归属于创建者的 `user_id` + `namespace`；兑换得到的新 token 即该账号身份与 namespace。**一次性**由事务保证（并发兑换恰一个成功）。
+- 相关错误码：`bind_code_not_found`(404)、`bind_code_used`(409)、`bind_code_expired`(400)、`bind_user_missing`(409)、`forbidden`(403)。
+
+### 14.5 维护：修剪与状态（G-13）
+
+- `POST /api/v1/maintenance/prune`（**Admin**）body `MaintenancePruneRequest{olderThanMs?, days?}`（均可选；两者同时给 → 400 `invalid_request`）。`olderThanMs` = 年龄毫秒（`cutoff = now - olderThanMs`）；`days` = 年龄天数；都不给时 `BERRY_RETENTION_DAYS>0` 用其值，否则 `BERRY_MAINTENANCE_DEFAULT_DAYS`（默认 30）→ `cutoff = now - age`。执行（顺序）：
+  1. `Store::prune_old_data(cutoff)`（见 §11，含 bind_codes / telemetry_events）；
+  2. 过期未完成分块上传：`file_uploads` 中 `status IN ('uploading','aborted') AND updated_at < cutoff` 的行及其 `file_upload_chunks` 删除，并尽力删除对应 `uploads/<uploadId>/` 暂存目录；
+  3. 孤儿 blob：扫描 `<BERRY_BLOB_DIR>/<2hex>/<sha>`，仅删除「不在任何 `files.sha256` 引用集合」且 mtime ≤ cutoff 的文件（被引用内容永不删；空前缀目录 best-effort 清理）；
+  4. 孤儿上传目录：`<BERRY_BLOB_DIR>/uploads/<id>` 不在 `file_uploads` 任何行且目录 mtime ≤ cutoff；
+  5. 陈旧临时文件：`<BERRY_BLOB_DIR>/tmp/*` 且 mtime ≤ cutoff。
+  6. 写入 `hub_audit`：`action="maintenance.prune"`, `actor="admin"`, `target="prune"`, `detail={"source","ageMs","cutoffMs","report"}`。
+  → 200 `MaintenancePruneResponse{cutoffMs, events, commands, authTokens, bindCodes, telemetryEvents, archivedSessions, archivedSessionEvents, archivedSessionMessages, expiredUploads, expiredUploadChunks, expiredUploadDirs, orphanBlobs, orphanUploadDirs, tmpFiles}`（`archivedSessions*` 为 B-08 归档会话清理：仅清理 `status='archived' AND updated_at < cutoff` 且无排队 prompt / 无活跃 turn 的会话，级联删除见 §15.4）。
+- `GET /api/v1/maintenance/status`（**Admin**）→ 200 `MaintenanceStatusResponse{sessions, events, messages, machines, devices, files, fileUploads, authTokens, bindCodes, observations, telemetryEvents, hubSettings, blobFiles, blobBytes}`（表行数 + blob 根下合法内容块计数/字节和）。
+- 说明：`olderThanMs: 0` 表示 cutoff=now（几乎删除所有孤儿/陈旧项，含刚创建的未完成上传）——生产应使用保守的 `days`。
+
+### 14.6 活动 / 观察流（G-15）
+
+- 存储：`observations(seq BIGINT AUTO_INCREMENT PK, id, namespace, session_id?, machine_id?, kind, summary?, payload?, created_at)`。Hub 在关键点 best-effort 记录（失败仅 warn，不影响主请求）：
+  - `session.created`：`POST /api/v1/sessions` 创建/命中会话（summary = tag/title/agent 优先序；payload `{machineId, agent, model}`）；
+  - `turn.started` / `turn.ended`：`runner.event` 新落库（非重复）的对应事件（summary = `turnId`；payload `{eventId, turnId}`）；
+  - `machine.online`：`runner.hello` 成功（payload `{runnerVersion}`）；
+  - `machine.offline`：当前 runner 连接断开并标离线；
+  - `file.uploaded`：简单上传成功（summary = filename；payload `{fileId, size, mime}`）。
+- `GET /api/v1/activity?namespace=&sessionId=&machineId=&kind=&since=&before=&limit=`（client 鉴权）→ 200 `ActivityResponse{items:[ObservationDto{seq, id, namespace, sessionId?, machineId?, kind, summary?, payload?, createdAt}], nextCursor?}`。新→旧（`seq DESC`）。User 强制自身 namespace（忽略 `namespace` 参数）；Admin 可按合法 `namespace` 过滤或看全量。`since` 为 `created_at > since`（epoch ms）；`before` 为排他 `seq` 游标（用上一页 `nextCursor`）；`limit` 默认 50 夹 1..=200。返回满页时 `nextCursor` = 本页最后一条 `seq` 的十进制字符串（下一页无数据时返回空 `items`）。`since`/`before` 非整数 → 400 `invalid_query`；`kind` >64 字符 → 400 `invalid_query`；Admin 非法 `namespace` → 400 `invalid_namespace`。
+- `GET /api/v1/sessions/{id}/observations?kind=&since=&before=&limit=`（client 鉴权）：先做会话授权（不存在/跨 namespace → 404 `session_not_found`），固定该会话 + 其 namespace，分页语义同上。
+- **liveTail**：复用既有 `GET /api/v1/sessions/{id}/events/stream`（SSE）与 WS `client.subscribe`；本批次不新增 activity SSE。
+
+### 14.7 遥测（G-14）
+
+- `POST /api/v1/telemetry/events[?namespace=]`（client 鉴权）body `TelemetryIngestRequest{events:[TelemetryEventInput{type, name, value?, ts?, attributes?}]}` → **202** `TelemetryIngestResponse{accepted}`。校验（先全量校验后单事务插入，任一失败整批拒绝不落库）：
+  - `events` 非空（空 → 400 `invalid_request`）；数量 ≤ `BERRY_TELEMETRY_MAX_BATCH`（默认 100，夹 1..=500；超限 → 400 `too_many_events`）；
+  - `type` 1..=64、`name` 1..=128 字符且仅 `[A-Za-z0-9_.:-]`；`value` 若给须有限浮点数；`ts` 若给须 `0 ≤ ts ≤ now + 300000`（缺省 `now`）；`attributes` 若给须为 JSON 对象且序列化 ≤4096 字节。违规 → 400 `invalid_event`（消息含 `events[i]`）；
+  - namespace：User 钉在自身 namespace（`?namespace=` 不同 → 403 `namespace_forbidden`）；Admin 用 `?namespace=`（须合法）或 `default`。
+- `GET /api/v1/telemetry/summary?from=&to=&namespace=`（**Admin**）→ 200 `TelemetrySummaryResponse{from?, to?, total, byType:[TelemetryBucketDto{key, count, sum?, avg?, min?, max?}], byName:[...]}`。`from`/`to` 为 `ts` 的闭区间（epoch ms）；非法整数或 `from > to` → 400 `invalid_query`；Admin `?namespace=` 非法 → 400 `invalid_namespace`。聚合 `SUM/AVG/MIN/MAX(value)` 忽略 NULL `value`（全 NULL 桶的统计字段为 `null`），桶按键升序。
+- `GET /api/v1/telemetry/events?namespace=&type=&name=&from=&to=&limit=`（**Admin**）→ 200 `TelemetryEventsResponse{events:[TelemetryEventDto{id, namespace, userId?, type, name, value?, ts, attributes?, receivedAt}]}`，新→旧（`received_at DESC, id DESC`），`limit` 默认 50 夹 1..=500。JSON 键 `type` 对应 Rust 字段 `event_type`。
+- 保留：`prune_old_data` 删除 `received_at < cutoff` 的 `telemetry_events`（见 §11/§14.5）。
+
+### 14.8 新增错误码摘要
+
+`unknown_setting`(400)、`invalid_setting`(400)、`directory_disabled`(403)、`directory_forbidden`(403)、`directory_not_found`(404)、`invalid_path`(400)、`not_a_directory`(400)、`machine_directory_unsupported`(501)、`bind_code_not_found`(404)、`bind_code_used`(409)、`bind_code_expired`(400)、`bind_user_missing`(409)、`invalid_query`(400)、`invalid_event`(400)、`too_many_events`(400)、`forbidden`(403)、`invalid_namespace`(400)、`namespace_forbidden`(403)。
+
+### 14.9 未做（remaining）
+
+- G-09 git / GitHub 代理与 PR 感知：`routes/git.ts`、`routes/githubProxy.ts` 未移植（git 状态在 runner 会话 cwd，属 runner 侧只读能力；外发代理与安全策略另批）。
+- G-08 codexDesktop、G-06 relay、G-07 voice、G-03 Telegram、G-05 bots 等旧辅助路由不在本批（`features` 中 `codexDesktop/voice/githubProxy/git` 恒 `false` 占位）。
+- 目录浏览的 `machineId`（runner 侧列目录）未实现 → 501 `machine_directory_unsupported`。
+- 活动流 live SSE（`/activity/stream`）未做（复用会话事件 SSE/WS）；旧 `observations` 的完整历史回填未迁移（仅新事件记录）。
+
+
+## 15. 日常使用体验：标题 / 置顶 / 已读 / 归档删除 / 消息删除（B-07/B-10/B-09/B-08/B-04）
+
+> 迁移：`crates/berry-store/migrations/0010_daily_ux.sql`（`sessions.pinned` / `pinned_at` / `title_locked`、`session_read_state`、`deleted_messages`）。全部为只增字段/端点；既有事件类型与顺序语义不变。
+
+### 15.1 会话标题（B-07）
+
+- **自动标题**：创建后 title 为空且 `titleLocked=false` 的会话，在**首个被接受的 prompt**（REST `/prompt` 或 WS `client.prompt`，直接派发或入队路径均适用）落库后自动生成标题：取 prompt 文本，空白折叠为单个空格并 trim；空文本或 `/` 开头的 slash 命令跳过；超过 60 字符截断为前 59 字符 + `…`（总长 ≤60）。条件更新 `UPDATE sessions SET title=? WHERE id=? AND title_locked=0 AND (title IS NULL OR TRIM(title)='')`，成功时追加并广播 `session.title.changed{title}`（`source.kind="hub"`, `channel="state"`）事件（会占用一个 seq 并进入事件日志）。失败/title 非空/已锁均静默跳过，不影响 prompt 接收。
+- **手动改名**：`PATCH /api/v1/sessions/{id}` `{title}`（trim；>200 字符 → 400 `invalid_title`，校验先于任何字段写入）。非空 → 写库并 `titleLocked=true`；空/空白 → `title=null`、`titleLocked=false`（解锁，允许下次自动标题）。手动改名直接更新行并返回 `{session: SessionDto}`，**不**追加事件（保持既有事件 seq 语义）。
+- **锁语义**：`titleLocked=true` 时自动标题与 runner/导入的 `session.title.changed` 事件都不会覆盖会话标题；未锁定时 `session.title.changed` 事件（非空 title）会在 append 事务内同步写入 `sessions.title`。
+- **DTO**：`SessionDto.titleLocked: bool`；`SessionDto.title` 为 `null` 表示未命名。
+
+### 15.2 置顶（B-10）
+
+- `sessions.pinned`（0/1）+ `sessions.pinned_at`（置顶时 now，取消置顶清 `NULL`）。
+- `PATCH /api/v1/sessions/{id}` `{pinned: bool}` → 200 `{session}`，`SessionDto.pinned` / `pinnedAt` 反映结果。
+- `GET /api/v1/sessions` 排序改为 `pinned DESC, updated_at DESC, id ASC`；`?pinned=true|1|only` 仅置顶、`?pinned=false|0` 仅未置顶、缺省不过滤，非法值 400 `invalid_query`。
+- Fork 出的会话默认 `pinned=false`、`titleLocked` 沿用源会话。
+
+### 15.3 已读 / 未读（B-09）
+
+- 存储 `session_read_state(session_id, namespace, reader, user_id?, last_read_seq, last_read_at)`，主键 `(session_id, reader)`。调用者键：`Caller::User` → `user:<userId>`，静态 Admin token → `admin`；不同用户/管理员互不影响，跨 namespace 会话访问仍为 404 `session_not_found`。
+- 未读口径：`unreadCount = max(0, sessions.last_seq - last_read_seq)`；无读取记录视 `last_read_seq = 0`（即 `last_seq` 全为未读）。此处 `last_seq` 为事件日志高水位（runner/事件 `seq`），**不是** `messages` 投影条数。
+- `POST /api/v1/sessions/{id}/read` body `{lastReadSeq?}`：缺省读到当前 `lastSeq`；`lastReadSeq` 必须 `0 <= lastReadSeq <= lastSeq`，否则 400 `invalid_request`；返回 `SessionReadStateResponse{lastReadSeq, lastReadAt, unreadCount}`。
+- `GET /api/v1/sessions/{id}/read-state` → 同形状（无记录：`lastReadSeq:0`, `lastReadAt:null`, `unreadCount:lastSeq`）。
+- `GET /api/v1/sessions` 与 `GET /api/v1/sessions/{id}` 的 `SessionDto` 附 `unreadCount` 与 `lastReadSeq`（按调用者计算）；新事件到达使 `lastSeq` 增长即令 `unreadCount` 重新变大。
+
+### 15.4 归档 / 恢复 / 清理（B-08）
+
+- 归档/恢复沿用 `PATCH /api/v1/sessions/{id}` `{status:"archived"|"active"}`；列表用 `?archived=all|true|only|exclude|active` 筛选（见 §6）。
+- `DELETE /api/v1/sessions/{id}`：仅 `status='archived'` 可删（否则 409 `session_not_archived`）；若存在排队 prompt（`session_prompt_queue`）或活跃 turn（hub 内存）→ 409 `session_busy`；成功 204 并在单事务内级联删除：`session_events`、`session_event_heads`、`messages`、`message_search`、`session_state`、`session_scratchlist`、`session_prompt_queue`、`session_read_state`、`deleted_messages`、`turns`、`commands`、`observations`、`files`/`file_upload_chunks`/`file_uploads`（文件行删除后 blob 由维护孤儿清理）；被删文件引用的 blob 不在此处直接删除磁盘文件。
+- `Store::delete_archived_sessions(older_than_ms)` / `purge_archived_sessions(older_than_ms, exclude)`：清理 `status='archived' AND updated_at < cutoff` 且无排队 prompt 的会话（hub 还排除活跃 turn 的 session），返回 `ArchivedSessionPurge` 各表计数；已接入 `POST /api/v1/maintenance/prune`（报告 `archivedSessions` / `archivedSessionEvents` / `archivedSessionMessages`）。
+- 归档但未超过 cutoff 的会话保留；`active`/其它状态永不自动清理。
+
+### 15.5 消息删除 / 截断（B-04）
+
+- `DELETE /api/v1/sessions/{id}/messages/{messageId}`：对 `messages` 投影执行闭包删除——目标行 + 同 `seq` 的投影重复行 + 同非空 `local_id` 行（`local_id` 唯一键下通常仅目标），并删除对应 `message_search` 行；若被删行携带 `local_id`，同时删除 `session_prompt_queue` 中匹配的排队项；每行写入 `deleted_messages(session_id, message_id, seq, deleted_at)` 墓碑。返回 `MessageDeleteResponse{deletedMessageIds, deletedCount, expandedReason?}`（扩展时 `expandedReason="projection_group"`；否则 `null`）。未知消息 404 `message_not_found`；跨 namespace 会话 404 `session_not_found`。
+- `POST /api/v1/sessions/{id}/messages/truncate` body `{fromSeq}`：删除该会话投影中 `seq >= fromSeq` 的全部消息（含搜索索引、匹配排队项、墓碑），`fromSeq<0` → 400 `invalid_request`。
+- **口径与限制**：事件日志（`session_events`）只追加、不重写；供聚合/公开 API 的只读事件类型固定，当前无 `message.deleted` 事件类型，因此删除仅作用于 `messages`/`message_search` 投影与墓碑（`deleted_messages` 供后续扩展使用）。fork 复制 `messages` 投影时自然不会复制已删行；已经通过事件回放重建到客户端内存的 assistant 时间线不会因删除被撤回（web-next 的删除入口延后，见 remaining）。

@@ -1,0 +1,907 @@
+//! Runner WebSocket endpoint (`/ws/v1/runner`).
+//!
+//! Frames are JSON `AnyFrame`s: `runner.hello`, `runner.heartbeat`,
+//! `runner.event`, `runner.command.receipt`.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Query, State};
+use axum::http::HeaderMap;
+use axum::response::{IntoResponse, Response};
+use berry_protocol::{
+    API_VERSION, AnyFrame, BERRY_EVENT_SCHEMA_VERSION, BerryEvent, BerryEventPayload, HubWelcome,
+    PROTOCOL_VERSION, RunnerCommandReceipt, RunnerEventBatch, RunnerHello, methods,
+};
+use berry_store::{AppendOutcome, NewMachine, NewMessage as StoreNewMessage};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tokio::sync::{Notify, mpsc};
+
+use crate::auth::{bearer_from_headers, token_matches};
+use crate::error::ApiError;
+use crate::state::{AppState, CONNECTION_BUFFER, RunnerHandle, broadcast_event, now_ms};
+use crate::ws_util::{notification, rpc_error, rpc_result, send_value, with_ws_limits};
+
+/// Maximum events accepted in one `runner.event` batch (M-11). Larger batches
+/// are rejected whole with RPC error `too_large` and nothing is persisted.
+pub const RUNNER_EVENT_MAX_BATCH: usize = 256;
+/// Maximum serialized JSON payload size for one event (256 KiB, M-11).
+pub const MAX_EVENT_PAYLOAD_BYTES: usize = 256 * 1024;
+/// Column-length limits mirroring `session_events` (M-11).
+const MAX_EVENT_ID_CHARS: usize = 128;
+const MAX_SESSION_ID_CHARS: usize = 64;
+const MAX_TURN_ID_CHARS: usize = 128;
+/// Allowed `runner.command.receipt.state` values (L-10).
+const RECEIPT_STATES: &[&str] = &["accepted", "applied", "rejected", "failed"];
+/// `commands.command_id` column length (L-10).
+const MAX_COMMAND_ID_CHARS: usize = 128;
+
+/// Reply with an RPC error (when `id` is present) or a `hub.error`
+/// notification (when it is not).
+async fn respond_runner_error(
+    out_tx: &mpsc::Sender<String>,
+    id: Option<String>,
+    code: &str,
+    message: &str,
+) -> bool {
+    match id {
+        Some(id) => send_value(out_tx, &rpc_error(&id, code, message)).await,
+        None => {
+            let n = notification(
+                methods::HUB_ERROR,
+                json!({"code": code, "message": message}),
+            );
+            send_value(out_tx, &n).await
+        }
+    }
+}
+
+/// Per-event validation for `runner.event` (M-11). Any violation rejects the
+/// whole batch before anything is written (see `handle_events`).
+fn validate_runner_event(event: &BerryEvent) -> Result<(), (&'static str, String)> {
+    if event.schema_version != BERRY_EVENT_SCHEMA_VERSION {
+        return Err((
+            "invalid_params",
+            format!(
+                "unsupported schemaVersion {} (expected {BERRY_EVENT_SCHEMA_VERSION})",
+                event.schema_version
+            ),
+        ));
+    }
+    if event.event_id.trim().is_empty() {
+        return Err(("invalid_params", "eventId must not be empty".to_string()));
+    }
+    if event.event_id.chars().count() > MAX_EVENT_ID_CHARS {
+        return Err((
+            "invalid_params",
+            format!("eventId must be at most {MAX_EVENT_ID_CHARS} characters"),
+        ));
+    }
+    if event.session_id.trim().is_empty() {
+        return Err(("invalid_params", "sessionId must not be empty".to_string()));
+    }
+    if event.session_id.chars().count() > MAX_SESSION_ID_CHARS {
+        return Err((
+            "invalid_params",
+            format!("sessionId must be at most {MAX_SESSION_ID_CHARS} characters"),
+        ));
+    }
+    if let Some(turn_id) = &event.turn_id
+        && turn_id.chars().count() > MAX_TURN_ID_CHARS
+    {
+        return Err((
+            "invalid_params",
+            format!("turnId must be at most {MAX_TURN_ID_CHARS} characters"),
+        ));
+    }
+    if let Some(parent_event_id) = &event.parent_event_id
+        && parent_event_id.chars().count() > MAX_EVENT_ID_CHARS
+    {
+        return Err((
+            "invalid_params",
+            format!("parentEventId must be at most {MAX_EVENT_ID_CHARS} characters"),
+        ));
+    }
+    if let Some(correlation_id) = &event.correlation_id
+        && correlation_id.chars().count() > MAX_EVENT_ID_CHARS
+    {
+        return Err((
+            "invalid_params",
+            format!("correlationId must be at most {MAX_EVENT_ID_CHARS} characters"),
+        ));
+    }
+    let payload = serde_json::to_vec(&event.payload).map_err(|err| {
+        (
+            "invalid_params",
+            format!("payload is not serializable: {err}"),
+        )
+    })?;
+    if payload.len() > MAX_EVENT_PAYLOAD_BYTES {
+        return Err((
+            "too_large",
+            format!(
+                "event payload is {} bytes (max {MAX_EVENT_PAYLOAD_BYTES})",
+                payload.len()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+pub async fn runner_ws_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+    ws: WebSocketUpgrade,
+) -> Response {
+    let token = bearer_from_headers(&headers).or_else(|| query.get("token").cloned());
+    if !token_matches(state.config.runner_token.as_deref(), token.as_deref()) {
+        return ApiError::unauthorized("invalid or missing runner token").into_response();
+    }
+    with_ws_limits(ws).on_upgrade(move |socket| handle_runner_socket(state, socket))
+}
+
+async fn handle_runner_socket(state: AppState, socket: WebSocket) {
+    let (mut sink, mut stream) = socket.split();
+    let (out_tx, mut out_rx) = mpsc::channel::<String>(CONNECTION_BUFFER);
+    let writer = tokio::spawn(async move {
+        while let Some(text) = out_rx.recv().await {
+            if sink.send(Message::Text(text.into())).await.is_err() {
+                break;
+            }
+        }
+        let _ = sink.close().await;
+    });
+
+    let conn_id = state.next_conn_id();
+    let shutdown = Arc::new(Notify::new());
+    let mut machine_id: Option<String> = None;
+    // Namespace asserted by `runner.hello` on this connection (M-03).
+    let mut namespace: Option<String> = None;
+
+    loop {
+        tokio::select! {
+            biased;
+            _ = shutdown.notified() => {
+                tracing::info!(conn_id, "runner connection replaced by a newer connection");
+                break;
+            }
+            incoming = stream.next() => {
+                let Some(incoming) = incoming else { break };
+                let msg = match incoming {
+                    Ok(m) => m,
+                    Err(_) => break,
+                };
+                match msg {
+                    Message::Text(text) => {
+                        let keep = handle_frame(
+                            &state,
+                            conn_id,
+                            &mut machine_id,
+                            &mut namespace,
+                            &shutdown,
+                            &out_tx,
+                            text.as_str(),
+                        )
+                        .await;
+                        if !keep {
+                            break;
+                        }
+                    }
+                    Message::Binary(_) => {}
+                    Message::Close(_) => break,
+                    Message::Ping(_) | Message::Pong(_) => {}
+                }
+            }
+        }
+    }
+
+    // Disconnect cleanup: only unregister / mark offline when this connection
+    // is still the current registration for its machine. Mark offline before
+    // removing the registry entry so "runner_unavailable" implies the machine
+    // row is already offline.
+    if let Some(mid) = machine_id {
+        let is_current = {
+            let guard = state.runners.read().await;
+            guard
+                .get(&mid)
+                .map(|h| h.conn_id == conn_id)
+                .unwrap_or(false)
+        };
+        if is_current {
+            if let Err(err) = state.store.mark_machine_offline(&mid).await {
+                tracing::warn!(error = %err, machine_id = %mid, "failed to mark machine offline");
+            }
+            crate::activity::record_observation(
+                &state,
+                namespace.as_deref().unwrap_or("default"),
+                None,
+                Some(&mid),
+                "machine.offline",
+                Some(&mid),
+                None,
+            )
+            .await;
+            // No runner is online for this machine anymore: clear its sessions'
+            // active-turn tracking. Queued prompts stay in the durable
+            // `session_prompt_queue` table and are retried when the runner
+            // reconnects (`runner.hello`).
+            crate::queue::clear_machine_active_turns(&state, &mid).await;
+            // Running background tasks of this machine's sessions cannot
+            // survive the runner process going away: tombstone them with
+            // `background.lost{reason:"runner_offline"}` (D-08).
+            crate::queue::mark_runner_offline_background_lost(&state, &mid).await;
+            let mut guard = state.runners.write().await;
+            if guard
+                .get(&mid)
+                .map(|h| h.conn_id == conn_id)
+                .unwrap_or(false)
+            {
+                guard.remove(&mid);
+            }
+        }
+    }
+
+    // Any terminals opened on this runner connection are dead: remove them and
+    // synthesize `terminal.exit` for their clients (also covers a connection
+    // replaced by a newer hello for the same machine).
+    crate::terminal::cleanup_runner_terminals(&state, conn_id);
+    drop(out_tx);
+    writer.abort();
+}
+
+async fn handle_frame(
+    state: &AppState,
+    conn_id: u64,
+    machine_id: &mut Option<String>,
+    namespace: &mut Option<String>,
+    shutdown: &Arc<Notify>,
+    out_tx: &mpsc::Sender<String>,
+    text: &str,
+) -> bool {
+    let frame: AnyFrame = match serde_json::from_str(text) {
+        Ok(frame) => frame,
+        Err(err) => {
+            let n = notification(
+                methods::HUB_ERROR,
+                json!({"code": "invalid_frame", "message": err.to_string()}),
+            );
+            return send_value(out_tx, &n).await;
+        }
+    };
+    let Some(method) = frame.method.clone() else {
+        return true;
+    };
+    let id = frame.id.clone();
+    let params = frame.params.clone().unwrap_or(Value::Null);
+
+    match method.as_str() {
+        methods::RUNNER_HELLO => {
+            handle_hello(
+                state, conn_id, machine_id, namespace, shutdown, out_tx, id, params,
+            )
+            .await
+        }
+        methods::RUNNER_HEARTBEAT => handle_heartbeat(state, machine_id, out_tx, id, params).await,
+        methods::RUNNER_EVENT => {
+            handle_events(
+                state,
+                machine_id.as_deref(),
+                namespace.as_deref(),
+                out_tx,
+                id,
+                params,
+            )
+            .await
+        }
+        methods::RUNNER_COMMAND_RECEIPT => handle_command_receipt(state, out_tx, id, params).await,
+        methods::RUNNER_SESSION_STATE => {
+            if let Some(id) = id {
+                send_value(out_tx, &rpc_result(&id, json!({"ok": true}))).await
+            } else {
+                true
+            }
+        }
+        methods::RUNNER_TERMINAL_OUTPUT => {
+            crate::terminal::handle_runner_terminal_output(
+                state,
+                machine_id.as_deref(),
+                out_tx,
+                id,
+                params,
+            )
+            .await
+        }
+        methods::RUNNER_TERMINAL_EXIT => {
+            crate::terminal::handle_runner_terminal_exit(
+                state,
+                machine_id.as_deref(),
+                out_tx,
+                id,
+                params,
+            )
+            .await
+        }
+        methods::RUNNER_TERMINAL_ERROR => {
+            crate::terminal::handle_runner_terminal_error(
+                state,
+                machine_id.as_deref(),
+                out_tx,
+                id,
+                params,
+            )
+            .await
+        }
+        other => {
+            tracing::debug!(method = %other, "unknown runner method");
+            if let Some(id) = id {
+                send_value(
+                    out_tx,
+                    &rpc_error(&id, "method_not_found", &format!("unknown method {other}")),
+                )
+                .await
+            } else {
+                true
+            }
+        }
+    }
+}
+
+fn hub_welcome(state: &AppState) -> HubWelcome {
+    HubWelcome {
+        hub_version: state.config.hub_version.clone(),
+        protocol_version: PROTOCOL_VERSION,
+        api_version: API_VERSION,
+        limits: None,
+        capabilities: None,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn handle_hello(
+    state: &AppState,
+    conn_id: u64,
+    machine_id: &mut Option<String>,
+    namespace: &mut Option<String>,
+    shutdown: &Arc<Notify>,
+    out_tx: &mpsc::Sender<String>,
+    id: Option<String>,
+    params: Value,
+) -> bool {
+    let hello: RunnerHello = match serde_json::from_value(params) {
+        Ok(h) => h,
+        Err(err) => {
+            return match id {
+                Some(id) => {
+                    send_value(out_tx, &rpc_error(&id, "invalid_params", &err.to_string())).await
+                }
+                None => true,
+            };
+        }
+    };
+
+    // M-03: bind the connection to the machine namespace asserted in hello
+    // (blank/missing -> "default"). Events and commands are only routed for
+    // sessions whose namespace matches this connection.
+    let hello_namespace = hello
+        .namespace
+        .as_deref()
+        .map(str::trim)
+        .filter(|ns| !ns.is_empty())
+        .unwrap_or("default")
+        .to_string();
+    *machine_id = Some(hello.machine_id.clone());
+    *namespace = Some(hello_namespace.clone());
+    let machine_id = hello.machine_id.clone();
+
+    if let Ok(Some(existing)) = state.store.get_machine(&hello.machine_id).await
+        && existing.namespace != hello_namespace
+    {
+        tracing::warn!(
+            machine_id = %hello.machine_id,
+            stored_namespace = %existing.namespace,
+            hello_namespace = %hello_namespace,
+            "runner.hello namespace differs from registered machine namespace; events/commands for other namespaces will be rejected"
+        );
+    }
+    if let Err(err) = state
+        .store
+        .upsert_machine(NewMachine {
+            id: hello.machine_id.clone(),
+            namespace: Some(hello_namespace.clone()),
+            name: None,
+            runner_version: hello.runner_version.clone(),
+            capabilities: hello.capabilities.clone(),
+            online: true,
+        })
+        .await
+    {
+        tracing::warn!(error = %err, machine_id = %hello.machine_id, "failed to upsert machine on hello");
+    }
+    crate::activity::record_observation(
+        state,
+        &hello_namespace,
+        None,
+        Some(&hello.machine_id),
+        "machine.online",
+        hello.runner_version.as_deref(),
+        Some(json!({"runnerVersion": hello.runner_version})),
+    )
+    .await;
+    let welcome = serde_json::to_value(hub_welcome(state)).unwrap_or_else(|_| json!({}));
+    let keep = match id {
+        Some(id) => send_value(out_tx, &rpc_result(&id, welcome)).await,
+        None => {
+            let n = notification(methods::HUB_WELCOME, welcome);
+            send_value(out_tx, &n).await
+        }
+    };
+    if !keep {
+        return false;
+    }
+    // Register the runner only *after* its welcome response is on the wire:
+    // commands dispatched by concurrent HTTP requests must queue behind the
+    // handshake response, otherwise the runner (which ignores notifications
+    // while waiting for hello-1) would drop the first prompt.
+    let handle = RunnerHandle {
+        conn_id,
+        tx: out_tx.clone(),
+        shutdown: shutdown.clone(),
+        namespace: hello_namespace.clone(),
+    };
+    let old = {
+        let mut guard = state.runners.write().await;
+        guard.insert(machine_id.clone(), handle)
+    };
+    if let Some(old) = old {
+        let replaced = notification(
+            methods::HUB_ERROR,
+            json!({
+                "code": "connection_replaced",
+                "message": "runner connection replaced by a newer connection"
+            }),
+        );
+        if let Ok(text) = serde_json::to_string(&replaced) {
+            let _ = old.tx.try_send(text);
+        }
+        old.shutdown.notify_one();
+    }
+    // A fresh hello replaces any previous connection for this machine: clear
+    // stale active tracking and try to dispatch the head of each session's
+    // queue (runner reconnect auto-dispatch).
+    crate::queue::dispatch_queue_for_machine(state, &machine_id).await;
+    true
+}
+
+async fn handle_heartbeat(
+    state: &AppState,
+    machine_id: &mut Option<String>,
+    out_tx: &mpsc::Sender<String>,
+    id: Option<String>,
+    params: Value,
+) -> bool {
+    let hb: Option<RunnerHello> = serde_json::from_value(params).ok();
+    let mid = machine_id
+        .clone()
+        .or_else(|| hb.as_ref().map(|h| h.machine_id.clone()));
+    let Some(mid) = mid else {
+        return match id {
+            Some(id) => {
+                send_value(
+                    out_tx,
+                    &rpc_error(
+                        &id,
+                        "not_registered",
+                        "runner.hello required before heartbeat",
+                    ),
+                )
+                .await
+            }
+            None => true,
+        };
+    };
+
+    let existing = state.store.get_machine(&mid).await.ok().flatten();
+    let new_machine = NewMachine {
+        id: mid.clone(),
+        namespace: hb
+            .as_ref()
+            .and_then(|h| h.namespace.clone())
+            .or_else(|| existing.as_ref().map(|m| m.namespace.clone())),
+        name: existing.as_ref().and_then(|m| m.name.clone()),
+        runner_version: hb
+            .as_ref()
+            .and_then(|h| h.runner_version.clone())
+            .or_else(|| existing.as_ref().and_then(|m| m.runner_version.clone())),
+        capabilities: hb
+            .as_ref()
+            .and_then(|h| h.capabilities.clone())
+            .or_else(|| existing.as_ref().and_then(|m| m.capabilities.clone())),
+        online: true,
+    };
+    if let Err(err) = state.store.upsert_machine(new_machine).await {
+        tracing::warn!(error = %err, machine_id = %mid, "failed to upsert machine on heartbeat");
+    }
+
+    match id {
+        Some(id) => send_value(out_tx, &rpc_result(&id, json!({"ok": true}))).await,
+        None => true,
+    }
+}
+
+async fn handle_events(
+    state: &AppState,
+    machine_id: Option<&str>,
+    namespace: Option<&str>,
+    out_tx: &mpsc::Sender<String>,
+    id: Option<String>,
+    params: Value,
+) -> bool {
+    let batch: RunnerEventBatch = match serde_json::from_value(params) {
+        Ok(b) => b,
+        Err(err) => {
+            return match id {
+                Some(id) => {
+                    send_value(out_tx, &rpc_error(&id, "invalid_params", &err.to_string())).await
+                }
+                None => true,
+            };
+        }
+    };
+
+    // M-11: batch-size and per-event validation before any DB access. The
+    // whole batch is rejected (RPC error `too_large` / `invalid_params`) and
+    // nothing is persisted on the first violation.
+    if batch.events.len() > RUNNER_EVENT_MAX_BATCH {
+        return respond_runner_error(
+            out_tx,
+            id,
+            "too_large",
+            &format!(
+                "runner.event batch exceeds the {RUNNER_EVENT_MAX_BATCH}-event limit (got {})",
+                batch.events.len()
+            ),
+        )
+        .await;
+    }
+    for (index, event) in batch.events.iter().enumerate() {
+        if let Err((code, message)) = validate_runner_event(event) {
+            return respond_runner_error(out_tx, id, code, &format!("event[{index}]: {message}"))
+                .await;
+        }
+    }
+
+    // Pre-validate ownership for the whole batch before persisting anything
+    // (M-03): the session must exist, `session.machine_id` must be `Some` and
+    // equal the connection's machine id (a `None` machine is rejected), and
+    // the connection's `runner.hello` namespace must equal the session
+    // namespace. Any mismatch rejects the whole batch with
+    // `hub.error{code:"session_not_owned"}`.
+    let mut valid: Vec<(String, BerryEvent)> = Vec::new();
+    let mut session_namespaces: HashMap<String, String> = HashMap::new();
+    for event in batch.events {
+        let session_id = event.session_id.clone();
+        match state.store.get_session(&session_id).await {
+            Err(err) => {
+                tracing::warn!(error = %err, session_id = %session_id, "failed to look up session for event");
+            }
+            Ok(None) => {
+                tracing::warn!(
+                    session_id = %session_id,
+                    event_id = %event.event_id,
+                    "event for unknown session rejected"
+                );
+                let n = notification(
+                    methods::HUB_ERROR,
+                    json!({
+                        "code": "session_not_owned",
+                        "message": format!("session {session_id} not found"),
+                        "sessionId": session_id,
+                    }),
+                );
+                return send_value(out_tx, &n).await;
+            }
+            Ok(Some(session)) => {
+                let machine_match = match (machine_id, session.machine_id.as_deref()) {
+                    (Some(conn_machine), Some(owner)) => {
+                        !owner.trim().is_empty() && owner == conn_machine
+                    }
+                    _ => false,
+                };
+                let namespace_match = match namespace {
+                    Some(conn_namespace) => conn_namespace == session.namespace.as_str(),
+                    None => false,
+                };
+                if !machine_match || !namespace_match {
+                    tracing::warn!(
+                        session_id = %session_id,
+                        event_id = %event.event_id,
+                        session_machine = ?session.machine_id,
+                        conn_machine = ?machine_id,
+                        session_namespace = %session.namespace,
+                        conn_namespace = ?namespace,
+                        "event rejected: session not owned by this runner connection"
+                    );
+                    let message = if !machine_match {
+                        format!("session {session_id} is not owned by this machine")
+                    } else {
+                        format!("runner namespace does not match session {session_id} namespace")
+                    };
+                    let n = notification(
+                        methods::HUB_ERROR,
+                        json!({
+                            "code": "session_not_owned",
+                            "message": message,
+                            "sessionId": session_id,
+                        }),
+                    );
+                    return send_value(out_tx, &n).await;
+                }
+                session_namespaces
+                    .entry(session_id.clone())
+                    .or_insert_with(|| session.namespace.clone());
+                valid.push((session_id, event));
+            }
+        }
+    }
+
+    // M-11: persist via `Store::append_events` — one transaction per session
+    // group. Groups are built in first-appearance order and every event keeps
+    // its original index so the observable post-persist work (broadcast,
+    // message projection, notifier, active-turn events) still runs in the
+    // original batch order exactly as before; within a session group the
+    // original event order is preserved (seq allocation + dedup unchanged).
+    struct EventGroup {
+        session_id: String,
+        events: Vec<BerryEvent>,
+        original_indices: Vec<usize>,
+    }
+    let total_events = valid.len();
+    let mut original_order: Vec<(usize, String)> = Vec::with_capacity(total_events);
+    let mut groups: Vec<EventGroup> = Vec::new();
+    let mut group_pos: HashMap<String, usize> = HashMap::new();
+    for (index, (session_id, event)) in valid.into_iter().enumerate() {
+        let group_index = match group_pos.get(&session_id) {
+            Some(existing) => *existing,
+            None => {
+                let new_index = groups.len();
+                groups.push(EventGroup {
+                    session_id: session_id.clone(),
+                    events: Vec::new(),
+                    original_indices: Vec::new(),
+                });
+                group_pos.insert(session_id.clone(), new_index);
+                new_index
+            }
+        };
+        groups[group_index].events.push(event);
+        groups[group_index].original_indices.push(index);
+        original_order.push((index, session_id));
+    }
+
+    let mut outcomes: Vec<Option<AppendOutcome>> = (0..total_events).map(|_| None).collect();
+    for group in groups {
+        let error_indices = group.original_indices.clone();
+        match state
+            .store
+            .append_events(&group.session_id, group.events)
+            .await
+        {
+            Ok(results) => {
+                for (index, outcome) in group.original_indices.into_iter().zip(results) {
+                    outcomes[index] = Some(outcome);
+                }
+            }
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    session_id = %group.session_id,
+                    events = error_indices.len(),
+                    "failed to append event batch; session group dropped"
+                );
+            }
+        }
+    }
+
+    let mut accepted: u64 = 0;
+    let mut duplicates: u64 = 0;
+    // Turn lifecycle events are applied to active-turn tracking (and may
+    // dispatch the next queued prompt) after the runner.event response frame
+    // is queued, so the runner sees its response before any new command.
+    let mut turn_events: Vec<(String, BerryEvent)> = Vec::new();
+    // `original_order` records (original index, session_id) in batch order;
+    // look outcomes up by original index.
+    for (index, session_id) in original_order {
+        let Some(outcome) = outcomes[index].take() else {
+            continue;
+        };
+        if outcome.deduplicated {
+            duplicates += 1;
+        } else {
+            accepted += 1;
+            broadcast_event(state, &session_id, &outcome.event).await;
+            project_event(state, &session_id, &outcome.event).await;
+            // Outbound notifications are best-effort and detached:
+            // never block persistence, the runner response or the
+            // active-turn transition below. Only newly accepted runner
+            // events trigger; hub-generated queue events do not.
+            if let Some(notifier) = &state.notifier {
+                notifier.notify_event_detached(&outcome.event);
+            }
+            match &outcome.event.payload {
+                BerryEventPayload::TurnStarted { .. } | BerryEventPayload::TurnEnded { .. } => {
+                    let kind = if matches!(
+                        &outcome.event.payload,
+                        BerryEventPayload::TurnStarted { .. }
+                    ) {
+                        "turn.started"
+                    } else {
+                        "turn.ended"
+                    };
+                    let namespace = session_namespaces
+                        .get(&session_id)
+                        .map(String::as_str)
+                        .unwrap_or("default");
+                    crate::activity::record_observation(
+                        state,
+                        namespace,
+                        Some(&session_id),
+                        None,
+                        kind,
+                        outcome.event.turn_id.as_deref(),
+                        Some(json!({
+                            "eventId": outcome.event.event_id,
+                            "turnId": outcome.event.turn_id,
+                        })),
+                    )
+                    .await;
+                    turn_events.push((session_id, outcome.event));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let result = json!({"accepted": accepted, "duplicates": duplicates});
+    let keep = match id {
+        Some(id) => send_value(out_tx, &rpc_result(&id, result)).await,
+        None => true,
+    };
+    if keep {
+        crate::queue::handle_turn_end_transitions(state, &turn_events).await;
+    }
+    keep
+}
+
+/// Project durable message events into the `messages` table.
+///
+/// Assistant messages use the session's next monotonic projected-message seq
+/// (`insert_message_next_seq`) — the same sequence space as user prompts —
+/// not the runner event log `seq`: event seq restarts per epoch and advances
+/// on every streamed delta/tool event, while the timeline `messages` table is
+/// one per-session sequence ordered by insertion.
+async fn project_event(state: &AppState, session_id: &str, event: &BerryEvent) {
+    if let BerryEventPayload::MessageSettled {
+        final_text,
+        item_id,
+        ..
+    } = &event.payload
+    {
+        let event_seq = event.seq.unwrap_or(0);
+        let id = item_id.clone().unwrap_or_else(|| format!("m_{event_seq}"));
+        let msg = StoreNewMessage {
+            id,
+            session_id: session_id.to_string(),
+            // Ignored by `insert_message_next_seq` (seq is allocated in the store
+            // under the session row lock).
+            seq: 0,
+            local_id: None,
+            role: Some("assistant".to_string()),
+            content: json!({"type": "text", "text": final_text}),
+            created_at: event.timestamp,
+        };
+        if let Err(err) = state.store.insert_message_next_seq(msg).await {
+            tracing::warn!(error = %err, session_id = %session_id, "failed to project message");
+        }
+    }
+}
+
+async fn handle_command_receipt(
+    state: &AppState,
+    out_tx: &mpsc::Sender<String>,
+    id: Option<String>,
+    params: Value,
+) -> bool {
+    let receipt: RunnerCommandReceipt = match serde_json::from_value(params) {
+        Ok(r) => r,
+        Err(err) => {
+            return match id {
+                Some(id) => {
+                    send_value(out_tx, &rpc_error(&id, "invalid_params", &err.to_string())).await
+                }
+                None => true,
+            };
+        }
+    };
+    // L-10: validate the receipt shape before touching the database.
+    if !RECEIPT_STATES.contains(&receipt.state.as_str()) {
+        return respond_runner_error(
+            out_tx,
+            id,
+            "invalid_params",
+            &format!(
+                "invalid receipt state {:?}; expected one of {}",
+                receipt.state,
+                RECEIPT_STATES.join(", ")
+            ),
+        )
+        .await;
+    }
+    if receipt.command_id.trim().is_empty()
+        || receipt.command_id.chars().count() > MAX_COMMAND_ID_CHARS
+    {
+        return respond_runner_error(
+            out_tx,
+            id,
+            "invalid_params",
+            &format!("commandId must be 1-{MAX_COMMAND_ID_CHARS} characters"),
+        )
+        .await;
+    }
+    tracing::info!(
+        command_id = %receipt.command_id,
+        state = %receipt.state,
+        "runner command receipt"
+    );
+
+    let meta = {
+        let guard = state.commands.read().await;
+        guard.get(&receipt.command_id).cloned()
+    };
+    // L-10: a receipt for an unknown command is logged and ignored — no
+    // `commands` row is created for it.
+    let Some(meta) = meta else {
+        tracing::warn!(
+            command_id = %receipt.command_id,
+            state = %receipt.state,
+            "receipt for unknown command ignored"
+        );
+        return match id {
+            Some(id) => send_value(out_tx, &rpc_result(&id, json!({"ok": true}))).await,
+            None => true,
+        };
+    };
+    let error_json = receipt
+        .error
+        .as_ref()
+        .and_then(|e| serde_json::to_string(e).ok());
+    let now = now_ms();
+    let res = sqlx::query(
+        "UPDATE commands SET state = ?, error = ?, updated_at = ? WHERE command_id = ?",
+    )
+    .bind(&receipt.state)
+    .bind(&error_json)
+    .bind(now)
+    .bind(&receipt.command_id)
+    .execute(state.store.pool())
+    .await;
+    match res {
+        Ok(result) if result.rows_affected() == 0 => {
+            tracing::warn!(
+                command_id = %receipt.command_id,
+                session_id = ?meta.session_id,
+                kind = %meta.kind,
+                "command receipt did not match a commands row"
+            );
+        }
+        Ok(_) => {}
+        Err(err) => tracing::warn!(error = %err, "failed to persist command receipt"),
+    }
+
+    match id {
+        Some(id) => send_value(out_tx, &rpc_result(&id, json!({"ok": true}))).await,
+        None => true,
+    }
+}

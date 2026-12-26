@@ -1,0 +1,12 @@
+# Build outputs (not committed)
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+
+# Native Rust library (+ generated binding is tracked, .so is not)
+app/src/main/jniLibs/
+
+# Locally built APK artifacts kept for manual install (dist/berry-next-b10c-debug.apk)
+dist/
