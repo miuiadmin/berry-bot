@@ -197,6 +197,10 @@ bash rust/deploy/scripts/migrate.sh --legacy /path/berry.db --apply
 ```bash
 berry-importer legacy-machines --sqlite /path/berry.db --mysql "$MYSQL_DSN" --dry-run   # 先看 machines_total
 berry-importer legacy-machines --sqlite /path/berry.db --mysql "$MYSQL_DSN"           # 登记为离线机器（幂等）
+# 旧中枢的模型目录（网关、模型、各机器用什么）：从旧 settings.json 导入；先 dry-run 看计数。
+# 旧设置里没有 key（key 在各机器上）——Rust runner 连上后由中枢向上采集。可重跑：只补缺的行；--replace 用旧记录覆盖已有行（key 不动）。
+berry-importer catalog --settings /root/.berry-bot/settings.json --mysql "$MYSQL_DSN" --dry-run
+berry-importer catalog --settings /root/.berry-bot/settings.json --mysql "$MYSQL_DSN"
 ```
 
 机器行以离线状态落库，保留旧名称（`metadata.displayName`，否则 `host`）与 namespace；已有行（其 Runner 可能已连上）只补空的名称/版本，不动在线状态。这样已导入会话的 `availability` 从 `no_machine` 变为如实的 `machine_offline`，等该机器的 Runner 以**同一个机器 ID** 连上新 hub 即变 `ready`（Rust runner 未配置 `BERRY_MACHINE_ID` 时会自动沿用本机旧安装的机器 ID）。
@@ -274,7 +278,9 @@ FLUSH PRIVILEGES;
 ```
 
 填好 `hub.env` 与 `runner.env`（模板逐项注释；必改项：`BERRY_HUB_MYSQL_URL`、`BERRY_RUNNER_TOKEN`、`BERRY_CLIENT_TOKEN`、
-`BERRY_PUBLIC_URL`、`BERRY_ALLOWED_ORIGINS`，以及 runner 的 `BERRY_HUB_URL`、`BERRY_RUNNER_TOKEN`、`BERRY_MACHINE_ID`、`BERRY_AGENT_SPEC`）。
+`BERRY_PUBLIC_URL`、`BERRY_ALLOWED_ORIGINS`、`BERRY_SECRET_KEY`（封存网关 key，`openssl rand -base64 32`，只生成一次），以及 runner 的 `BERRY_HUB_URL`、`BERRY_RUNNER_TOKEN`、`BERRY_MACHINE_ID`、`BERRY_AGENT_SPEC`）。
+
+> **模型目录要在中枢里可用，需要三样**：`BERRY_SECRET_KEY`（中枢才能封存 runner 交上来的 key）、`BERRY_PUBLIC_URL`（会话的中继地址）、以及导入或在设置页读出目录。缺密钥时会话仍能跑，但只能用机器自己持 key 的网关，设置页会说明目录为何 `broken`。
 token 生成：`openssl rand -hex 24`。
 
 > **不要**把 `rust/deploy/env/web.env.example` / `systemd/berry-web.service` 拷到生产：它们只服务 `web-next` 本地协议原型（prototype-only / NOT for production）。生产不需要 bun。

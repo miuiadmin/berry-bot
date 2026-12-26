@@ -19,28 +19,32 @@
 
 ## 2. Workspace crate 地图与依赖方向
 
-实际 workspace = `rust/Cargo.toml` 的 `crates/*`，共 9 个 crate：
+实际 workspace = `rust/Cargo.toml` 的 `crates/*`，共 10 个 crate：
 
 | crate | 角色 | 一句话职责 |
 |---|---|---|
 | `berry-protocol` | 协议库 + `berry-schema` bin | 协议 v1 唯一真相源：`BerryEvent` 信封 + 全量 payload taxonomy、record、WS 帧、REST DTO、版本/能力常量；生成 `schema/berry-protocol.schema.json` 并自带 schema 新鲜度测试。 |
-| `berry-store` | MySQL 仓储库 | sqlx（MySQL 8）：`migrations/0001…0005`、仓储（sessions / events / messages / queue / auth / devices / machines / models / search）；事件日志事务内 `(epoch, seq)` 分配、幂等、游标分页与 `snapshot_required`。 |
-| `berry-hub` | 服务端 bin | axum：REST `/api/v1/*`、WS `/ws/v1/client` `/ws/v1/runner` `/ws/v1/terminal`、SSE、Bearer 鉴权 + 多用户 namespace 隔离、模型目录、队列、权限/提问路由、出站通知（webhook / Telegram / ServerChan）。 |
-| `berry-runner` | Berry Agent daemon bin + 测试 mock bins | WS 客户端 + 心跳/重连；`AgentAdapter`（通用 ACP、Claude stream-json、Codex app-server、Pi、9 个声明式 ACP flavor）；权限审批 / 提问 broker；终端 PTY（portable-pty）。测试用 `berry-test-mock-agent` / `-codex` / `-pi`。 |
+| `berry-store` | MySQL 仓储库 | sqlx（MySQL 8）：`migrations/0001…0012`、仓储（sessions / events / messages / queue / auth / devices / machines / models / search / 模型目录 `catalog` / 中继令牌与调用审计 `relay`）；事件日志事务内 `(epoch, seq)` 分配、幂等、游标分页与 `snapshot_required`。 |
+| `berry-hub` | 服务端 bin | axum：REST `/api/v1/*`、WS `/ws/v1/client` `/ws/v1/runner` `/ws/v1/terminal`、SSE、Bearer 鉴权 + 多用户 namespace 隔离、模型目录与模型网关（`model_catalog` / `model_catalog_http` / `relay` / `model_keys`，见 §3.1）、队列、权限/提问路由、出站通知（webhook / Telegram / ServerChan）。 |
+| `berry-runner` | Berry Agent daemon bin + 测试 mock bins | WS 客户端 + 心跳/重连；`AgentAdapter`（通用 ACP、Claude stream-json、Codex app-server、Pi、9 个声明式 ACP flavor）；按会话的模型启动（`model_launch`：Claude Code 环境注入、dsh 叠加提供方）、本机设置采集与网关探测（`collect` / `probe`）；权限审批 / 提问 broker；终端 PTY（portable-pty）。测试用 `berry-test-mock-agent` / `-codex` / `-pi`。 |
 | `berry-client-core` | 客户端核心库 | 平台无关：`apply_event` 状态机、`ClientSnapshot`、REST 客户端、WS 与自动重连、SSE 解码/客户端、内存 outbox、`ClientStorage`（native `SqliteStorage`）。wasm32 仅编译纯状态机部分。 |
 | `berry-client-wasm` | wasm-bindgen 封装 | `BerryCoreWasm`（applyEventJson / ingestHubFrameJson / snapshotJson / listener 等）→ `pkg/` 供**旧 `web/` 壳改造**（`web/src/core-bridge/`）接入；网络由 JS host 喂帧。`web-next/` 仅原型用法参考，非产品 |
 | `berry-client-uniffi` | UniFFI 封装 | `BerryClientFfi`（async REST/WS/SSE 方法 + listener 回调）→ `generated/{kotlin,swift}` 供**旧 `android/`（Kotlin）与旧 `ios/`（Swift，只写码不测试）壳后续改造**；`android-next/`、`ios-next/` 仅原型，非产品 |
 | `berry-importer` | 迁移 / 导入 bin | 旧 Berry SQLite（三家族消息解码成 `BerryEvent` `origin:replay`，未知 raw 兜底）与 Claude / Codex / OpenCode / Pi / Cursor 本地会话导入；`--dry-run` 只读统计；幂等重跑。 |
+| `berry-probe` | 网关探测库 | 问一个网关「这把 key 通不通、有哪些模型」：模型列表（各协议、兼容后缀回退）与单 token 请求；hub（持 key）与 runner（持本机 key）共用。只返回结论，不返回 key 与响应体。 |
 | `berry-e2e` | 进程级 e2e 测试 | 拉起真实 `berry-hub` + 真实 `berry-runner`（驱动 mock ACP agent）+ 真实 WS/REST 客户端；临时 MySQL 库（`BERRY_TEST_MYSQL_URL` 未设则 skip）。 |
 
 依赖方向（无环）：
 
 ```text
 berry-protocol
-  ├─► berry-store ──► berry-hub
-  │       └───────► berry-importer
-  ├─► berry-runner          （AgentAdapter / mock bins 同在 runner crate 内）
-  └─► berry-client-core
+  ├─► berry-store ──► berry-hub ◄──┐
+  │       └───────► berry-importer │
+  ├─► berry-runner ────────────────┤
+  └─► berry-client-core            │
+          │                 berry-probe（依赖 berry-protocol）
+          ├─► berry-client-wasm
+          └─► berry-client-uniffi
           ├─► berry-client-wasm
           └─► berry-client-uniffi
 
@@ -50,6 +54,21 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 > 总方案草案中列的 `berry-runner-agents` / `berry-testkit` 未单独成 crate：适配器与测试 mock 二进制目前都在 `berry-runner` 内。
 
 ## 3. 数据流
+
+### 3.1 模型目录与模型网关（E-07 / E-08 / H-12）
+
+**目录在中枢、key 也在中枢。** 与旧实现（key 留在机器、中枢经帧化 WS 转给持 key 的 runner）不同，Rust 中枢自己持有每个网关的 key 并直接调用上游：
+
+- **存储**（迁移 `0012_model_catalog`）：`model_sources`（网关记录 + 封存的 key `api_key_enc`）、`catalog_models`、`catalog_machines`（每台机器用哪个网关/档位/座席的记录）、`catalog_state`（revision、关闭开关、被忘记的机器）、`relay_tokens`（按会话的中继令牌，只存 SHA-256）、`model_call_audit`（经中继的每次调用/拒绝，**不含 key、令牌与内容**，保留 7 天）。
+- **key 的来向只有一个：向上。** runner 在 `hub.collect` 里把本机 Claude Code 设置（`~/.claude/settings.json` 的 `env`）与 dsh 凭据里被点名的环境变量值交给中枢；中枢用 `BERRY_SECRET_KEY`（XChaCha20-Poly1305）封存。中枢从不把 key 下发给 runner。中枢在 runner `hello` 时若该机器记录缺失或超过 10 分钟即重读（`collect_if_stale`）。
+- **可达规则**（`model_catalog/plan.rs::reach`）：`Relay`——中枢持有该网关 key；`Direct`——网关登记在某台机器名下（loopback 地址）且就是这台机器，或中枢没有 key 而这台机器自己有；否则 `no-key` / `machine-local`。一个 key 都没有的网关不会被假装可用。
+- **启动计划随每条 prompt 下发**：`PromptSession.modelLaunch`（Claude：座席环境、`--model`、网关地址、`keyHere`；dsh：叠加提供方路由与固定路由改址）与 `PromptSession.relay`（`RelayGrant{urlBase, token, sources, expiresAt}`，仅当计划里有需要经中枢的网关）。runner 据此为**子进程**注入环境——令牌是短命、限定会话与网关、可撤销的；真 key 只在 `Direct` 模式下使用且本就是机器自己的。dsh 的叠加文件 0600、每轮新建、进程退出即删，文件里只有 `apiKeyEnv` 名字。
+- **中继**（`relay.rs`，`/api/v1/relay/{claude|dsh}/{sourceId}/{tail}`）：流式反代，令牌鉴权（会话绑定、网关限定、12h 空闲过期、每会话最多 8 个），匿名/按地址/按会话三级令牌桶，首字节 180s、流空闲 300s、单次 30min、body 32MiB；拒绝码：`no-token`、`token-unknown`、`origin-refused`、`gateway-unknown`、`gateway-no-key`、`rate-limit-*`、`body-too-large`……（响应头 `x-berry-relay-reason`）。会话归档/删除即撤销令牌。
+- **管理 REST**（`model_catalog_http.rs`，仅 owner）：目录状态（全部机器，含未读取的与已离开的）、网关改名/改址/删除（在用拒绝 `gateway-in-use`）、模型增（已存在则重新勾选）/改/勾选/删（机器在用拒绝 `model-in-use`）、发现模型、全量或单机重读、探测、忘记机器（离开期间不再列出，回来即重读）、关闭目录。
+- **探测**（`hub.probe` / `berry-probe`）：中枢持 key 的网关由中枢自己探；只有机器持 key 的网关由 runner 用本机 key 探（请求不带 key）。结果只在内存里（连接时、在线每 10 分钟、页面要求时重探；离开 10 分钟即忘）。设置页每个模型×每台机器的 ✓/✗ 即来自这里。
+- **多写者**：导入器 `berry-importer catalog` 在中枢之外写目录表。每次写入（中枢或导入器）的戳都严格大于库里的戳；中枢每 30 秒对一次戳，有更新的就整体重载（持写锁，不丢自己的改动）。revision 以旧目录的 revision 为底线只增不减。
+- **读不出来不致命**：密钥不对时中枢照常启动，目录为 `broken`（页面显示原因），所有目录写操作 503，会话按机器自己的配置运行。
+
 
 ```text
                    ┌──────────────────────────────────────────────┐
@@ -123,6 +142,8 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 | `BERRY_RUNNER_TOKEN` | 回退 `BERRY_HUB_TOKEN` | runner 端点 Bearer token（缺省则一律 401）。 |
 | `BERRY_CLIENT_TOKEN` | 回退 `BERRY_HUB_TOKEN` | 静态管理员（Admin）token。 |
 | `BERRY_HUB_VERSION` | crate 版本 | `/health` 返回的 `version`。 |
+| `BERRY_PUBLIC_URL` | 未设 | 中枢的公网地址（如 `https://berry.example.com`）：会话的中继令牌指向 `{url}/api/v1/relay`。未设时会话的中转无法进行，只有本机持 key 的网关可用。 |
+| `BERRY_SECRET_KEY` | 未设 | 封存模型目录网关 key 的密钥（32 字节 base64，或任意文本——按 SHA-256 派生）。未设：中枢不持有任何 key，会话只能用机器自己持 key 的网关（`Direct`）。已封存的 key 换密钥后打不开：中枢照常启动，目录报 `broken`（见 §3.1），设置页可见。 |
 | `BERRY_AUTH_TOKEN_TTL_DAYS` | `30` | 用户 access token 过期天数（无效值回退默认）。 |
 | `BERRY_MODEL_CATALOG_FILE` | 内置 11 条目录 | 模型目录 JSON 路径（`{"models":[...]}` 或裸数组）；非法/缺失/重复 id 启动即失败。 |
 | `BERRY_NOTIFY_WEBHOOK_URL` | 未设禁用 | 出站通知 webhook（POST JSON）。 |
