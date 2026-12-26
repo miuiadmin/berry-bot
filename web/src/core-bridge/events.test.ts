@@ -52,6 +52,7 @@ function dtoOf(overrides: Partial<NormalizedSessionDto> = {}): NormalizedSession
         id: 's1',
         namespace: 'default',
         machineId: null,
+        availability: null,
         tag: null,
         agent: 'claude',
         model: 'm1',
@@ -817,6 +818,51 @@ describe('subscribeCoreEvents — global list diff + synthetic handshake', () =>
         sessions = [sessions[0]!]
         await waitUntil(() => events.some((e) => e.type === 'session-removed'), 300)
         expect(events.find((e) => e.type === 'session-removed')).toMatchObject({ sessionId: 's2' })
+
+        subscription.dispose()
+    })
+
+    it('re-announces a session whose row changed only in availability', async () => {
+        // Offline at first: the hub states the machine is offline.
+        let sessions: Record<string, unknown>[] = [
+            {
+                id: 's1', namespace: 'default', machineId: 'home', agent: 'dsh', title: 'One', epoch: 1, lastSeq: 1,
+                createdAt: 100, updatedAt: 200, status: 'active',
+                availability: { state: 'unavailable', reason: 'machine_offline' }
+            }
+        ]
+        const handler: FakeHttpHandler = (req) => {
+            if (req.path === '/api/v1/sessions') return { body: { sessions, nextCursor: null } }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        }
+        const { bridge, ws } = realBridge(handler, {})
+        await bridge.listSessions({ limit: 500, archived: 'all' })
+        const events: Array<Record<string, unknown>> = []
+        const subscription = subscribeCoreEvents({
+            bridge,
+            scope: 'global',
+            pollIntervalMs: 15,
+            heartbeatMs: 0,
+            onEvent: (event) => { events.push(event as unknown as Record<string, unknown>) }
+        })
+        await waitUntil(() => ws.sockets.length > 0)
+        const socket = ws.sockets[0]!
+        socket.open()
+        const hello = socket.framesByMethod('client.hello')[0]!
+        socket.receive({ id: hello.id, result: { hubVersion: 'hub-1', protocolVersion: 1, apiVersion: 1 } })
+        await waitUntil(() => events.some((event) => event.type === 'connection-changed'))
+        expect(events.filter((event) => event.type === 'session-updated')).toHaveLength(0)
+
+        // The row is otherwise identical; only the machine's runner came online.
+        sessions = [{ ...sessions[0]!, availability: { state: 'ready' } }]
+        await waitUntil(() => events.some((e) => e.type === 'session-updated'), 300)
+        const updated = events.filter((e) => e.type === 'session-updated')
+        expect(updated).toHaveLength(1)
+        expect(updated[0]).toMatchObject({ sessionId: 's1', data: { active: true } })
+
+        // Nothing left to announce: an unchanged row is not repeated.
+        await new Promise((resolve) => setTimeout(resolve, 60))
+        expect(events.filter((e) => e.type === 'session-updated')).toHaveLength(1)
 
         subscription.dispose()
     })

@@ -46,6 +46,7 @@ function dtoOf(id: string, overrides: Partial<NormalizedSessionDto> = {}): Norma
         id,
         namespace: 'default',
         machineId: null,
+        availability: null,
         tag: null,
         agent: 'claude',
         model: 'm1',

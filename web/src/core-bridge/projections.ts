@@ -22,6 +22,8 @@ export interface SessionDtoLike {
     id?: string
     namespace?: string
     machineId?: string | null
+    /** The hub's verdict on whether the session can take a prompt now. */
+    availability?: unknown
     tag?: string | null
     agent?: string | null
     model?: string | null
@@ -43,10 +45,22 @@ export interface SessionDtoLike {
     metadata?: Record<string, unknown> | null
 }
 
+/**
+ * What the hub states about a session right now: `ready`, or `unavailable`
+ * with the one thing that keeps it from taking a prompt — `session_archived`,
+ * `no_machine`, `machine_offline` or `agent_unsupported`.
+ */
+export interface SessionAvailability {
+    state: string
+    reason: string | null
+}
+
 export interface NormalizedSessionDto {
     id: string
     namespace: string
     machineId: string | null
+    /** `null` when the hub stated nothing (a hub that predates the field). */
+    availability: SessionAvailability | null
     tag: string | null
     agent: string | null
     model: string | null
@@ -643,8 +657,9 @@ export interface ProjectionContext {
     now?: number
     pendingSeenAt?: ReadonlyMap<string, number> | Readonly<Record<string, number>>
     resolved?: ResolvedLogContainer
-    /** Online machine ids for the current caller (when known), so imported
-     * sessions bound to dead legacy machine UUIDs are not shown as active. */
+    /** Online machine ids for the current caller. Used only for a session
+     * whose DTO states no `availability` (a hub that predates the field): an
+     * active session whose machine is in the set is taken as attached. */
     onlineMachineIds?: ReadonlySet<string>
 }
 
@@ -766,6 +781,7 @@ export function normalizeSessionDto(raw: unknown, fallbackView?: NormalizedSessi
         id: asString(source.id) ?? asString(view.sessionId) ?? '',
         namespace: asString(source.namespace) ?? 'default',
         machineId: asString(source.machineId),
+        availability: normalizeAvailability(source.availability),
         tag: asString(source.tag),
         agent: asString(source.agent),
         model: asString(source.model),
@@ -786,6 +802,13 @@ export function normalizeSessionDto(raw: unknown, fallbackView?: NormalizedSessi
         lastEventAt: asNumber(source.lastEventAt),
         metadata: metadata ? { ...metadata } : null
     }
+}
+
+/** `null` unless the hub stated an availability object; an object without a
+ *  usable `state` is kept as `unknown`, which is not `ready`. */
+export function normalizeAvailability(value: unknown): SessionAvailability | null {
+    if (!isRecord(value)) return null
+    return { state: nonEmptyString(value.state) ?? 'unknown', reason: nonEmptyString(value.reason) }
 }
 
 export function normalizeSessionView(raw: unknown): NormalizedSessionView | null {
@@ -1429,6 +1452,32 @@ function projectBackgroundTasks(view: NormalizedSessionView | null): LegacyBackg
 // Session summary / session projections
 // ---------------------------------------------------------------------------
 
+/**
+ * Legacy `active`: the session is attached to a runner that can take a
+ * prompt now.
+ *
+ * The hub decides this — its runner is connected, offers the session's agent
+ * and the session is not archived — and states it in `availability`. That
+ * verdict is final when present: a turn the view still shows as running does
+ * not make a session reachable whose runner has gone. Without the field (a
+ * hub that predates it) it is inferred as before: a running turn, a pending
+ * request or a wait mean attached, and so does an active session's machine id
+ * when it is in the online set — or whenever no set is known.
+ */
+function legacyActive(
+    dto: NormalizedSessionDto,
+    thinking: boolean,
+    waiting: boolean,
+    pendingRequestsCount: number,
+    ctx?: ProjectionContext
+): boolean {
+    if (dto.status === 'archived') return false
+    if (dto.availability) return dto.availability.state === 'ready'
+    const machineAttached = dto.status === 'active' && Boolean(dto.machineId)
+        && (!ctx?.onlineMachineIds || ctx.onlineMachineIds.has(dto.machineId!))
+    return thinking || waiting || pendingRequestsCount > 0 || machineAttached
+}
+
 export function projectSessionListItem(raw: unknown): SessionListItem {
     const dto = normalizeSessionDto(raw)
     return {
@@ -1470,15 +1519,9 @@ function projectSessionSummaryNormalized(dto: NormalizedSessionDto, view: Normal
     const thinking = activeTurn !== null
     // Legacy `active` means the session is attached to a live runner, not
     // only "a turn is currently running": the old header shows an offline
-    // banner and the composer warns when it is false. Rust sessions carry the
+    // label and the composer warns when it is false. Rust sessions carry the
     // assigned machine id (null for migrated read-only history).
-    const machineAttached = Boolean(dto.machineId) && dto.status === 'active' && (!ctx?.onlineMachineIds || ctx.onlineMachineIds.has(dto.machineId!))
-    const active = dto.status !== 'archived' && (
-        thinking
-        || pendingRequestsCount > 0
-        || view?.waiting?.waiting === true
-        || machineAttached
-    )
+    const active = legacyActive(dto, thinking, view?.waiting?.waiting === true, pendingRequestsCount, ctx)
     const updatedAt = dto.lastEventAt ?? dto.updatedAt
     const metadata = projectSummaryMetadata(dto, view)
     const promptWait = computePromptWait(dto, view)
@@ -1533,12 +1576,7 @@ function projectSessionNormalized(dto: NormalizedSessionDto, view: NormalizedSes
     const activeTurn = view?.activeTurn ?? null
     const activeTurnStartedAt = activeTurn ? asNumber(activeTurn.startedAt) : null
     const thinking = activeTurn !== null
-    const active = dto.status !== 'archived' && (
-        thinking
-        || pendingRequestsCount > 0
-        || view?.waiting?.waiting === true
-        || (Boolean(dto.machineId) && dto.status === 'active' && (!ctx?.onlineMachineIds || ctx.onlineMachineIds.has(dto.machineId!)))
-    )
+    const active = legacyActive(dto, thinking, view?.waiting?.waiting === true, pendingRequestsCount, ctx)
     const updatedAt = dto.lastEventAt ?? dto.updatedAt
     const metadata = projectMetadataNormalized(dto, view)
     const metadataRecord = dto.metadata ?? {}
@@ -2086,12 +2124,7 @@ function projectSessionStatusNormalized(dto: NormalizedSessionDto, view: Normali
     const pending = buildPendingProjection(dto, view)
     const activeTurn = view?.activeTurn ?? null
     const thinking = activeTurn !== null
-    const active = dto.status !== 'archived' && (
-        thinking
-        || pending.pendingRequestsCount > 0
-        || view?.waiting?.waiting === true
-        || (Boolean(dto.machineId) && dto.status === 'active' && (!ctx?.onlineMachineIds || ctx.onlineMachineIds.has(dto.machineId!)))
-    )
+    const active = legacyActive(dto, thinking, view?.waiting?.waiting === true, pending.pendingRequestsCount, ctx)
     const rawPermissionMode = dto.permissionMode ?? view?.mode?.permissionMode ?? null
     const rawInteractionMode = dto.interactionMode ?? view?.mode?.interactionMode ?? null
     return {

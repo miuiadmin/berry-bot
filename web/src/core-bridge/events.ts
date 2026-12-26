@@ -1751,11 +1751,15 @@ function releaseHub(bridge: BerryCoreBridge, shared: SharedHub): void {
     }
 }
 
+/** What makes a session in the list worth re-announcing: its row as the old
+ *  shell shows it. `availability` is in it because a runner connecting or
+ *  going changes whether the session is online, and nothing else in the row. */
 function dtoFingerprint(dto: NormalizedSessionDto): string {
     return JSON.stringify([
         dto.updatedAt, dto.lastSeq, dto.title, dto.titleLocked, dto.pinned,
         dto.status, dto.unreadCount, dto.lastReadSeq, dto.permissionMode,
-        dto.interactionMode, dto.lastEventAt, dto.model, dto.agent
+        dto.interactionMode, dto.lastEventAt, dto.model, dto.agent,
+        dto.availability?.state, dto.availability?.reason
     ])
 }
 

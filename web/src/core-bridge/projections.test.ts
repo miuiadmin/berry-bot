@@ -3,6 +3,7 @@ import { normalizeDecryptedMessage } from '@/chat/normalize'
 import type { DecryptedMessage } from '@/types/api'
 import {
     normalizeQuestionFields,
+    normalizeSessionDto,
     projectAgentState,
     projectCoreMessage,
     projectMessageRow,
@@ -313,6 +314,71 @@ describe('projectSessionSummary', () => {
         expect(summary.updatedAt).toBe(700)
         expect(summary.activeAt).toBe(700)
         expect(summary.createdAt).toBe(500)
+    })
+})
+
+describe('availability: the hub decides whether a session is attached', () => {
+    const attached = { id: 'a1', machineId: 'home', agent: 'dsh', cwd: '/work', status: 'active' }
+    // A view left over from before the machine went away.
+    const busyView = {
+        activeTurn: { turnId: 't', startedAt: 5, status: 'running' },
+        pendingPermissions: [{ requestId: 'p', input: {} }],
+        waiting: { waiting: true }
+    }
+    const activeOf = (raw: unknown, rawView: unknown, ctx?: ProjectionContext) => [
+        projectSessionSummary(raw, rawView, ctx).active,
+        projectSession(raw, rawView, ctx).active,
+        projectSessionStatus(raw, rawView, ctx).active
+    ]
+
+    it('follows the hub over what the view still shows', () => {
+        const offline = { ...attached, availability: { state: 'unavailable', reason: 'machine_offline' } }
+        expect(activeOf(offline, busyView)).toEqual([false, false, false])
+        expect(activeOf(offline, null)).toEqual([false, false, false])
+        // What the view shows is still reported for what it is.
+        expect(projectSessionSummary(offline, busyView).thinking).toBe(true)
+        expect(projectSessionStatus(offline, busyView).pendingRequestsCount).toBe(1)
+
+        const ready = { ...attached, availability: { state: 'ready' } }
+        expect(activeOf(ready, null)).toEqual([true, true, true])
+        expect(activeOf(ready, busyView)).toEqual([true, true, true])
+    })
+
+    it('is not second-guessed by the online machine set', () => {
+        // The machine is online but its runner does not offer the agent.
+        const unsupported = { ...attached, availability: { state: 'unavailable', reason: 'agent_unsupported' } }
+        expect(activeOf(unsupported, null, { onlineMachineIds: new Set(['home']) })).toEqual([false, false, false])
+        // Ready, whatever a cached machine list says.
+        const ready = { ...attached, availability: { state: 'ready' } }
+        expect(activeOf(ready, null, { onlineMachineIds: new Set() })).toEqual([true, true, true])
+    })
+
+    it('keeps an archived session inactive whatever the hub says', () => {
+        const archived = { ...attached, status: 'archived', availability: { state: 'ready' } }
+        expect(activeOf(archived, busyView)).toEqual([false, false, false])
+    })
+
+    it('infers as before only when the hub states nothing', () => {
+        // No field, a null, or something that is not an object.
+        for (const unstated of [undefined, null, 'ready', 1]) {
+            const raw = { ...attached, availability: unstated }
+            expect(activeOf(raw, null)).toEqual([true, true, true])
+            expect(activeOf(raw, null, { onlineMachineIds: new Set(['home']) })).toEqual([true, true, true])
+            expect(activeOf(raw, null, { onlineMachineIds: new Set() })).toEqual([false, false, false])
+        }
+        expect(activeOf({ ...attached, machineId: null }, null)).toEqual([false, false, false])
+        expect(activeOf({ ...attached, machineId: null }, busyView)).toEqual([true, true, true])
+        // A stated object without a usable state is not ready.
+        expect(activeOf({ ...attached, availability: {} }, null)).toEqual([false, false, false])
+    })
+
+    it('normalizes the field', () => {
+        expect(normalizeSessionDto({ id: 'a' }).availability).toBeNull()
+        expect(normalizeSessionDto({ id: 'a', availability: { state: 'ready' } }).availability).toEqual({ state: 'ready', reason: null })
+        expect(normalizeSessionDto({ id: 'a', availability: { state: ' unavailable ', reason: ' machine_offline ' } }).availability)
+            .toEqual({ state: 'unavailable', reason: 'machine_offline' })
+        expect(normalizeSessionDto({ id: 'a', availability: { reason: 'no_machine' } }).availability)
+            .toEqual({ state: 'unknown', reason: 'no_machine' })
     })
 })
 
