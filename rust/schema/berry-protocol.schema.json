@@ -6709,6 +6709,26 @@
     },
     "CreateSessionResponse": {
       "$defs": {
+        "SessionAvailability": {
+          "description": "What stands between a session and its next prompt.\n\nA prompt reaches a session through the runner of the machine it belongs to,\nso a session is `ready` when that runner is connected and can run the\nsession's agent. Everything else is `unavailable`, with the first reason\nthat applies:\n\n- `session_archived` — the session is archived;\n- `no_machine` — the session belongs to no machine;\n- `machine_offline` — no runner is connected for its machine;\n- `agent_unsupported` — the runner is connected but does not offer the\n  session's agent.",
+          "properties": {
+            "reason": {
+              "description": "Why the session is unavailable; `None` when it is ready.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "description": "`ready` or `unavailable`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
         "SessionDto": {
           "description": "A stored session summary (REST).",
           "properties": {
@@ -6718,6 +6738,17 @@
                 "string",
                 "null"
               ]
+            },
+            "availability": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SessionAvailability"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Whether the hub can route a prompt to this session right now, and when\nnot, why. Filled on session list and detail reads; absent elsewhere."
             },
             "createdAt": {
               "default": 0,
@@ -10549,6 +10580,26 @@
     },
     "ForkSessionResponse": {
       "$defs": {
+        "SessionAvailability": {
+          "description": "What stands between a session and its next prompt.\n\nA prompt reaches a session through the runner of the machine it belongs to,\nso a session is `ready` when that runner is connected and can run the\nsession's agent. Everything else is `unavailable`, with the first reason\nthat applies:\n\n- `session_archived` — the session is archived;\n- `no_machine` — the session belongs to no machine;\n- `machine_offline` — no runner is connected for its machine;\n- `agent_unsupported` — the runner is connected but does not offer the\n  session's agent.",
+          "properties": {
+            "reason": {
+              "description": "Why the session is unavailable; `None` when it is ready.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "description": "`ready` or `unavailable`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
         "SessionDto": {
           "description": "A stored session summary (REST).",
           "properties": {
@@ -10558,6 +10609,17 @@
                 "string",
                 "null"
               ]
+            },
+            "availability": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SessionAvailability"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Whether the hub can route a prompt to this session right now, and when\nnot, why. Filled on session list and detail reads; absent elsewhere."
             },
             "createdAt": {
               "default": 0,
@@ -16234,6 +16296,26 @@
     },
     "RewindSessionResponse": {
       "$defs": {
+        "SessionAvailability": {
+          "description": "What stands between a session and its next prompt.\n\nA prompt reaches a session through the runner of the machine it belongs to,\nso a session is `ready` when that runner is connected and can run the\nsession's agent. Everything else is `unavailable`, with the first reason\nthat applies:\n\n- `session_archived` — the session is archived;\n- `no_machine` — the session belongs to no machine;\n- `machine_offline` — no runner is connected for its machine;\n- `agent_unsupported` — the runner is connected but does not offer the\n  session's agent.",
+          "properties": {
+            "reason": {
+              "description": "Why the session is unavailable; `None` when it is ready.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "description": "`ready` or `unavailable`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
         "SessionDto": {
           "description": "A stored session summary (REST).",
           "properties": {
@@ -16243,6 +16325,17 @@
                 "string",
                 "null"
               ]
+            },
+            "availability": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SessionAvailability"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Whether the hub can route a prompt to this session right now, and when\nnot, why. Filled on session list and detail reads; absent elsewhere."
             },
             "createdAt": {
               "default": 0,
@@ -19933,6 +20026,26 @@
           ],
           "type": "object"
         },
+        "SessionAvailability": {
+          "description": "What stands between a session and its next prompt.\n\nA prompt reaches a session through the runner of the machine it belongs to,\nso a session is `ready` when that runner is connected and can run the\nsession's agent. Everything else is `unavailable`, with the first reason\nthat applies:\n\n- `session_archived` — the session is archived;\n- `no_machine` — the session belongs to no machine;\n- `machine_offline` — no runner is connected for its machine;\n- `agent_unsupported` — the runner is connected but does not offer the\n  session's agent.",
+          "properties": {
+            "reason": {
+              "description": "Why the session is unavailable; `None` when it is ready.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "description": "`ready` or `unavailable`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
         "SessionDto": {
           "description": "A stored session summary (REST).",
           "properties": {
@@ -19942,6 +20055,17 @@
                 "string",
                 "null"
               ]
+            },
+            "availability": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SessionAvailability"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Whether the hub can route a prompt to this session right now, and when\nnot, why. Filled on session list and detail reads; absent elsewhere."
             },
             "createdAt": {
               "default": 0,
@@ -20139,6 +20263,28 @@
       "type": "object"
     },
     "SessionDto": {
+      "$defs": {
+        "SessionAvailability": {
+          "description": "What stands between a session and its next prompt.\n\nA prompt reaches a session through the runner of the machine it belongs to,\nso a session is `ready` when that runner is connected and can run the\nsession's agent. Everything else is `unavailable`, with the first reason\nthat applies:\n\n- `session_archived` — the session is archived;\n- `no_machine` — the session belongs to no machine;\n- `machine_offline` — no runner is connected for its machine;\n- `agent_unsupported` — the runner is connected but does not offer the\n  session's agent.",
+          "properties": {
+            "reason": {
+              "description": "Why the session is unavailable; `None` when it is ready.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "description": "`ready` or `unavailable`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "A stored session summary (REST).",
       "properties": {
@@ -20148,6 +20294,17 @@
             "string",
             "null"
           ]
+        },
+        "availability": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionAvailability"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether the hub can route a prompt to this session right now, and when\nnot, why. Filled on session list and detail reads; absent elsewhere."
         },
         "createdAt": {
           "default": 0,
@@ -20291,6 +20448,26 @@
     },
     "SessionListResponse": {
       "$defs": {
+        "SessionAvailability": {
+          "description": "What stands between a session and its next prompt.\n\nA prompt reaches a session through the runner of the machine it belongs to,\nso a session is `ready` when that runner is connected and can run the\nsession's agent. Everything else is `unavailable`, with the first reason\nthat applies:\n\n- `session_archived` — the session is archived;\n- `no_machine` — the session belongs to no machine;\n- `machine_offline` — no runner is connected for its machine;\n- `agent_unsupported` — the runner is connected but does not offer the\n  session's agent.",
+          "properties": {
+            "reason": {
+              "description": "Why the session is unavailable; `None` when it is ready.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "description": "`ready` or `unavailable`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
         "SessionDto": {
           "description": "A stored session summary (REST).",
           "properties": {
@@ -20300,6 +20477,17 @@
                 "string",
                 "null"
               ]
+            },
+            "availability": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SessionAvailability"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Whether the hub can route a prompt to this session right now, and when\nnot, why. Filled on session list and detail reads; absent elsewhere."
             },
             "createdAt": {
               "default": 0,
@@ -20603,6 +20791,26 @@
     },
     "SetSessionModeResponse": {
       "$defs": {
+        "SessionAvailability": {
+          "description": "What stands between a session and its next prompt.\n\nA prompt reaches a session through the runner of the machine it belongs to,\nso a session is `ready` when that runner is connected and can run the\nsession's agent. Everything else is `unavailable`, with the first reason\nthat applies:\n\n- `session_archived` — the session is archived;\n- `no_machine` — the session belongs to no machine;\n- `machine_offline` — no runner is connected for its machine;\n- `agent_unsupported` — the runner is connected but does not offer the\n  session's agent.",
+          "properties": {
+            "reason": {
+              "description": "Why the session is unavailable; `None` when it is ready.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "description": "`ready` or `unavailable`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
         "SessionDto": {
           "description": "A stored session summary (REST).",
           "properties": {
@@ -20612,6 +20820,17 @@
                 "string",
                 "null"
               ]
+            },
+            "availability": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SessionAvailability"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Whether the hub can route a prompt to this session right now, and when\nnot, why. Filled on session list and detail reads; absent elsewhere."
             },
             "createdAt": {
               "default": 0,

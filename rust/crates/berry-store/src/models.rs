@@ -58,6 +58,8 @@ impl SessionRow {
             updated_at: self.updated_at,
             last_event_at: self.last_event_at,
             metadata: self.metadata.clone(),
+            // Decided by the hub from the runners connected right now.
+            availability: None,
         }
     }
 }
@@ -97,6 +99,19 @@ pub struct NewMachine {
     pub runner_version: Option<String>,
     pub capabilities: Option<Value>,
     pub online: bool,
+}
+
+/// A machine registered without a live runner, as the legacy importer does for
+/// the machines of an old installation: it exists so sessions can name their
+/// machine, but nothing is connected for it yet.
+#[derive(Debug, Clone, Default)]
+pub struct MachineRegistration {
+    pub id: String,
+    pub namespace: Option<String>,
+    pub name: Option<String>,
+    pub runner_version: Option<String>,
+    /// When the machine was first registered in the old installation.
+    pub created_at: Option<i64>,
 }
 
 /// Result of appending one event. `event.epoch/seq/ingested_at` are filled in;

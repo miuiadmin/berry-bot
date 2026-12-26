@@ -759,10 +759,13 @@ async fn list_sessions(
         .read_state_seqs_for_reader(&reader)
         .await
         .map_err(ApiError::from_store)?;
+    // One look at the connected runners serves the whole list.
+    let runners = crate::availability::MachineDirectory::snapshot(&state).await;
     let mut sessions = Vec::with_capacity(rows.len());
     for row in &rows {
         let mut dto = row.to_dto();
         apply_read_fields(&mut dto, row.last_seq, read_seqs.get(&row.id).copied());
+        runners.decorate(&mut dto, row);
         sessions.push(dto);
     }
     Ok(Json(SessionListResponse {
@@ -837,6 +840,9 @@ async fn decorate_session_dto_for_caller(
         .map(|r| r.last_read_seq);
     let mut dto = row.to_dto();
     apply_read_fields(&mut dto, row.last_seq, last_read);
+    crate::availability::MachineDirectory::snapshot(state)
+        .await
+        .decorate(&mut dto, row);
     Ok(dto)
 }
 
@@ -2425,8 +2431,10 @@ pub(crate) fn session_cwd(session: &SessionRow) -> Option<String> {
 ///
 /// Requires `session.machine_id` to be present, a live runner connection for
 /// that machine, and the connection's `runner.hello` namespace to equal the
-/// session's namespace. Every failure maps to the same 409
-/// `runner_unavailable` (no namespace leak).
+/// session's namespace. Each failure maps to the same 409
+/// `runner_unavailable` (no namespace leak). A connected runner that offered
+/// a list of agents not containing the session's agent answers 409
+/// `agent_unsupported` instead.
 pub(crate) async fn runner_for_session(
     state: &AppState,
     session: &SessionRow,
@@ -2470,6 +2478,18 @@ pub(crate) async fn runner_for_session(
         return Err(ApiError::conflict(
             "runner_unavailable",
             format!("no online runner for machine {machine_id}"),
+        ));
+    }
+    // The runner has to be able to run this session's agent; one that offered
+    // a list of agents runs only those. Checked after the namespace, so a
+    // runner of another namespace learns nothing about the session.
+    if !handle.supports_agent(session.agent.as_deref()) {
+        return Err(ApiError::conflict(
+            "agent_unsupported",
+            format!(
+                "the runner on machine {machine_id} does not offer agent {}",
+                session.agent.as_deref().unwrap_or_default()
+            ),
         ));
     }
     Ok((machine_id, handle))

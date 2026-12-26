@@ -2,6 +2,7 @@
 
 pub mod activity;
 pub mod auth;
+pub mod availability;
 pub mod bind;
 pub mod blobs;
 pub mod bootstrap;

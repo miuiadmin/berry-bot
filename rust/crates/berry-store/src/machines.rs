@@ -4,7 +4,7 @@ use serde_json::Value;
 use sqlx::Row;
 use sqlx::mysql::MySqlRow;
 
-use crate::models::{MachineRow, NewMachine};
+use crate::models::{MachineRegistration, MachineRow, NewMachine};
 use crate::store::now_ms;
 use crate::{Result, Store, StoreError};
 
@@ -35,7 +35,12 @@ fn parse_opt_json(raw: Option<String>) -> Result<Option<Value>> {
 const MACHINE_COLUMNS: &str = "id, namespace, name, runner_version, capabilities, online_state, last_seen_at, metadata, created_at, updated_at";
 
 impl Store {
-    /// Insert or update a machine by id.
+    /// Insert or update a machine by id, as a connecting runner does.
+    ///
+    /// The connection's version, capabilities and online state replace what
+    /// was stored; a name the connection does not carry (`None`) keeps the one
+    /// the row already has, so a machine named by an import or by its owner is
+    /// not renamed to nothing every time its runner says hello.
     pub async fn upsert_machine(&self, new: NewMachine) -> Result<MachineRow> {
         let namespace = new.namespace.unwrap_or_else(|| "default".to_string());
         let now = now_ms();
@@ -47,8 +52,13 @@ impl Store {
         sqlx::query(
             "INSERT INTO machines (id, namespace, name, runner_version, capabilities, online_state, last_seen_at, metadata, created_at, updated_at) \
              VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?) \
-             ON DUPLICATE KEY UPDATE name = VALUES(name), runner_version = VALUES(runner_version), capabilities = VALUES(capabilities), \
-               online_state = VALUES(online_state), last_seen_at = VALUES(last_seen_at), updated_at = VALUES(updated_at)",
+             ON DUPLICATE KEY UPDATE \
+               runner_version = COALESCE(VALUES(runner_version), runner_version), \
+               capabilities = COALESCE(VALUES(capabilities), capabilities), \
+               name = COALESCE(VALUES(name), name), \
+               online_state = VALUES(online_state), \
+               last_seen_at = VALUES(last_seen_at), \
+               updated_at = VALUES(updated_at)",
         )
         .bind(&new.id)
         .bind(&namespace)
@@ -64,6 +74,39 @@ impl Store {
         self.get_machine(&new.id)
             .await?
             .ok_or_else(|| StoreError::MachineNotFound(new.id.clone()))
+    }
+
+    /// Register a machine that has no live runner (the machines of an old
+    /// installation, carried over by the legacy importer).
+    ///
+    /// A new row starts `offline` with no last-seen time. An existing row is
+    /// left as it is — above all a machine whose runner is connected right now
+    /// keeps its online state, version and capabilities — and only gains a
+    /// name and a runner version where it had none.
+    pub async fn register_machine(&self, reg: MachineRegistration) -> Result<MachineRow> {
+        let namespace = reg
+            .namespace
+            .clone()
+            .unwrap_or_else(|| "default".to_string());
+        let now = now_ms();
+        sqlx::query(
+            "INSERT INTO machines (id, namespace, name, runner_version, capabilities, online_state, last_seen_at, metadata, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, NULL, 'offline', NULL, NULL, ?, ?) \
+             ON DUPLICATE KEY UPDATE \
+               name = COALESCE(name, VALUES(name)), \
+               runner_version = COALESCE(runner_version, VALUES(runner_version))",
+        )
+        .bind(&reg.id)
+        .bind(&namespace)
+        .bind(&reg.name)
+        .bind(&reg.runner_version)
+        .bind(reg.created_at.filter(|at| *at > 0).unwrap_or(now))
+        .bind(now)
+        .execute(&self.pool)
+        .await?;
+        self.get_machine(&reg.id)
+            .await?
+            .ok_or_else(|| StoreError::MachineNotFound(reg.id.clone()))
     }
 
     pub async fn get_machine(&self, id: &str) -> Result<Option<MachineRow>> {

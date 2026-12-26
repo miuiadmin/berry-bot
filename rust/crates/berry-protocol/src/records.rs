@@ -600,4 +600,53 @@ pub struct SessionDto {
     pub last_event_at: Option<i64>,
     #[serde(default)]
     pub metadata: Option<Value>,
+    /// Whether the hub can route a prompt to this session right now, and when
+    /// not, why. Filled on session list and detail reads; absent elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub availability: Option<SessionAvailability>,
+}
+
+/// What stands between a session and its next prompt.
+///
+/// A prompt reaches a session through the runner of the machine it belongs to,
+/// so a session is `ready` when that runner is connected and can run the
+/// session's agent. Everything else is `unavailable`, with the first reason
+/// that applies:
+///
+/// - `session_archived` — the session is archived;
+/// - `no_machine` — the session belongs to no machine;
+/// - `machine_offline` — no runner is connected for its machine;
+/// - `agent_unsupported` — the runner is connected but does not offer the
+///   session's agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionAvailability {
+    /// `ready` or `unavailable`.
+    pub state: String,
+    /// Why the session is unavailable; `None` when it is ready.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl SessionAvailability {
+    pub const READY: &'static str = "ready";
+    pub const UNAVAILABLE: &'static str = "unavailable";
+
+    pub fn ready() -> Self {
+        Self {
+            state: Self::READY.to_string(),
+            reason: None,
+        }
+    }
+
+    pub fn unavailable(reason: &str) -> Self {
+        Self {
+            state: Self::UNAVAILABLE.to_string(),
+            reason: Some(reason.to_string()),
+        }
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.state == Self::READY
+    }
 }

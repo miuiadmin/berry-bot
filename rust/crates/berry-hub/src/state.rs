@@ -29,7 +29,7 @@ pub const SUBSCRIBER_BUFFER: usize = 256;
 pub const CONNECTION_BUFFER: usize = 256;
 
 /// Handle to one live runner WS connection.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct RunnerHandle {
     pub conn_id: u64,
     pub tx: mpsc::Sender<String>,
@@ -39,6 +39,24 @@ pub struct RunnerHandle {
     /// (normalized, default `"default"`). Used to bind sessions to the
     /// connection's namespace (M-03).
     pub namespace: String,
+    /// The agents this runner offered in `capabilities.agents`. `None` when it
+    /// offered no list, in which case every agent is taken as supported.
+    pub agents: Option<Vec<String>>,
+}
+
+impl RunnerHandle {
+    /// Whether this runner can run `agent`. A session with no agent is sent
+    /// as the runner's own default, and a runner that offered no list of
+    /// agents is taken as able to run any.
+    pub fn supports_agent(&self, agent: Option<&str>) -> bool {
+        let (Some(agents), Some(agent)) = (
+            self.agents.as_deref(),
+            agent.map(str::trim).filter(|a| !a.is_empty()),
+        ) else {
+            return true;
+        };
+        agents.iter().any(|offered| offered == agent)
+    }
 }
 
 /// One client subscription: a bounded event queue plus a handle to the owning

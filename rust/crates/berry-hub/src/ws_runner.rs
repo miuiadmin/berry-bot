@@ -450,6 +450,7 @@ async fn handle_hello(
         tx: out_tx.clone(),
         shutdown: shutdown.clone(),
         namespace: hello_namespace.clone(),
+        agents: crate::availability::advertised_agents(hello.capabilities.as_ref()),
     };
     let old = {
         let mut guard = state.runners.write().await;
@@ -523,6 +524,16 @@ async fn handle_heartbeat(
     };
     if let Err(err) = state.store.upsert_machine(new_machine).await {
         tracing::warn!(error = %err, machine_id = %mid, "failed to upsert machine on heartbeat");
+    }
+    // A heartbeat may repeat the capabilities: keep what the routing handle
+    // believes the runner can run in step with them.
+    if let Some(agents) =
+        crate::availability::advertised_agents(hb.as_ref().and_then(|h| h.capabilities.as_ref()))
+    {
+        let mut guard = state.runners.write().await;
+        if let Some(handle) = guard.get_mut(&mid) {
+            handle.agents = Some(agents);
+        }
     }
 
     match id {

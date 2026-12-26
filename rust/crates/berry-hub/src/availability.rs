@@ -1,0 +1,201 @@
+//! Whether the hub can route a prompt to a session right now, and when not,
+//! why.
+//!
+//! A prompt reaches a session through the runner of the machine the session
+//! belongs to. The runners connected at this moment are the whole truth here:
+//! the `machines` table says when a runner was last seen, while
+//! `state.runners` says which ones a prompt can actually be sent to.
+
+use std::collections::HashMap;
+
+use berry_protocol::{SessionAvailability, SessionDto};
+use berry_store::SessionRow;
+use serde_json::Value;
+
+use crate::state::{AppState, RunnerHandle};
+
+/// The session is archived.
+pub const SESSION_ARCHIVED: &str = "session_archived";
+/// The session belongs to no machine.
+pub const NO_MACHINE: &str = "no_machine";
+/// No runner is connected for the session's machine.
+pub const MACHINE_OFFLINE: &str = "machine_offline";
+/// The runner is connected but does not offer the session's agent.
+pub const AGENT_UNSUPPORTED: &str = "agent_unsupported";
+
+/// The agents a runner offered in the `agents` field of its capabilities;
+/// `None` when it offered none.
+pub fn advertised_agents(capabilities: Option<&Value>) -> Option<Vec<String>> {
+    let offered = capabilities?.get("agents")?.as_array()?;
+    Some(
+        offered
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect(),
+    )
+}
+
+/// The runners connected at the moment of the snapshot, by machine id.
+#[derive(Clone, Default)]
+pub struct MachineDirectory {
+    runners: HashMap<String, RunnerHandle>,
+}
+
+impl MachineDirectory {
+    /// Take a snapshot of the runners connected now.
+    pub async fn snapshot(state: &AppState) -> Self {
+        let guard = state.runners.read().await;
+        Self {
+            runners: guard.clone(),
+        }
+    }
+
+    /// The availability of one session under this snapshot.
+    pub fn availability(&self, session: &SessionRow) -> SessionAvailability {
+        if session.status == "archived" {
+            return SessionAvailability::unavailable(SESSION_ARCHIVED);
+        }
+        let Some(machine_id) = session
+            .machine_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        else {
+            return SessionAvailability::unavailable(NO_MACHINE);
+        };
+        let Some(runner) = self.runners.get(machine_id) else {
+            return SessionAvailability::unavailable(MACHINE_OFFLINE);
+        };
+        if !runner.supports_agent(session.agent.as_deref()) {
+            return SessionAvailability::unavailable(AGENT_UNSUPPORTED);
+        }
+        SessionAvailability::ready()
+    }
+
+    /// Put the session's availability on its DTO.
+    pub fn decorate(&self, dto: &mut SessionDto, session: &SessionRow) {
+        dto.availability = Some(self.availability(session));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn runner(agents: Option<&[&str]>) -> RunnerHandle {
+        RunnerHandle {
+            conn_id: 1,
+            tx: tokio::sync::mpsc::channel(1).0,
+            shutdown: std::sync::Arc::new(tokio::sync::Notify::new()),
+            namespace: "default".to_string(),
+            agents: agents.map(|offered| {
+                offered
+                    .iter()
+                    .map(|agent| (*agent).to_string())
+                    .collect::<Vec<_>>()
+            }),
+        }
+    }
+
+    fn directory(entries: &[(&str, Option<&[&str]>)]) -> MachineDirectory {
+        MachineDirectory {
+            runners: entries
+                .iter()
+                .map(|(id, agents)| ((*id).to_string(), runner(*agents)))
+                .collect(),
+        }
+    }
+
+    fn session(status: &str, machine: Option<&str>, agent: Option<&str>) -> SessionRow {
+        SessionRow {
+            id: "sess-1".to_string(),
+            namespace: "default".to_string(),
+            machine_id: machine.map(str::to_string),
+            tag: None,
+            agent: agent.map(str::to_string),
+            model: None,
+            cwd: None,
+            status: status.to_string(),
+            title: None,
+            title_locked: false,
+            pinned: false,
+            pinned_at: None,
+            permission_mode: None,
+            interaction_mode: None,
+            metadata: None,
+            epoch: 0,
+            last_seq: 0,
+            last_event_at: None,
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
+    fn reason(status: &str, machine: Option<&str>, agent: Option<&str>) -> SessionAvailability {
+        directory(&[("m1", Some(&["claude", "dsh"]))])
+            .availability(&session(status, machine, agent))
+    }
+
+    #[test]
+    fn a_session_is_ready_when_its_runner_is_connected_and_runs_its_agent() {
+        assert!(reason("active", Some("m1"), Some("dsh")).is_ready());
+        assert!(reason("active", Some("m1"), None).is_ready());
+    }
+
+    #[test]
+    fn each_obstacle_is_named_in_turn() {
+        // The first reason that applies wins.
+        assert_eq!(
+            reason("archived", None, None).reason.as_deref(),
+            Some(SESSION_ARCHIVED)
+        );
+        assert_eq!(
+            reason("active", None, None).reason.as_deref(),
+            Some(NO_MACHINE)
+        );
+        assert_eq!(
+            reason("active", Some("  "), Some("dsh")).reason.as_deref(),
+            Some(NO_MACHINE)
+        );
+        assert_eq!(
+            reason("active", Some("m2"), Some("dsh")).reason.as_deref(),
+            Some(MACHINE_OFFLINE)
+        );
+        assert_eq!(
+            reason("active", Some("m1"), Some("pi")).reason.as_deref(),
+            Some(AGENT_UNSUPPORTED)
+        );
+    }
+
+    #[test]
+    fn a_runner_that_offered_no_agents_runs_any_of_them() {
+        let offered_none = directory(&[("m1", None)]);
+        assert!(
+            offered_none
+                .availability(&session("active", Some("m1"), Some("pi")))
+                .is_ready()
+        );
+        // An empty list is a list: it offers nothing.
+        let offered_empty = directory(&[("m1", Some(&[]))]);
+        assert!(
+            !offered_empty
+                .availability(&session("active", Some("m1"), Some("dsh")))
+                .is_ready()
+        );
+    }
+
+    #[test]
+    fn advertised_agents_reads_the_list_and_nothing_else() {
+        let with = serde_json::json!({"agents": ["claude", "dsh"], "terminal": true});
+        assert_eq!(
+            advertised_agents(Some(&with)),
+            Some(vec!["claude".to_string(), "dsh".to_string()])
+        );
+        let wrong_shape = serde_json::json!({"agents": "claude"});
+        assert_eq!(advertised_agents(Some(&wrong_shape)), None);
+        let other = serde_json::json!({"terminal": true});
+        assert_eq!(advertised_agents(Some(&other)), None);
+        assert_eq!(advertised_agents(None), None);
+    }
+}
