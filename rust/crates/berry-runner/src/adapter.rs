@@ -353,12 +353,77 @@ pub fn adapters_from_spec_with_permissions(
     Err(format!("unknown agent spec: {spec}"))
 }
 
+/// The agent a spec serves: the name a session's `agent` must carry for this
+/// runner to be given it. A runner process runs one adapter, so it offers
+/// exactly one agent — `mock:…` serves `mock`, `acp:…` serves `acp`, `claude`,
+/// `codex` and `pi` (with or without a command) serve their own name, and a
+/// flavor serves its key. `None` for a spec that is none of these; such a
+/// runner offers nothing in particular and fails on its first turn instead.
+pub fn agent_of_spec(spec: &str) -> Option<&str> {
+    let spec = spec.trim();
+    if let Some(rest) = spec.strip_prefix("acp:")
+        && !rest.trim().is_empty()
+    {
+        return Some("acp");
+    }
+    if let Some(rest) = spec.strip_prefix("mock:")
+        && !rest.trim().is_empty()
+    {
+        return Some("mock");
+    }
+    for name in ["claude", "codex", "pi"] {
+        if spec == name
+            || spec.starts_with(&format!("{name} "))
+            || spec.starts_with(&format!("{name}:"))
+        {
+            return Some(name);
+        }
+    }
+    match crate::flavors::match_flavor_spec(spec)? {
+        Ok((flavor, _)) => Some(flavor.key),
+        Err(_) => None,
+    }
+}
+
 fn split_command(rest: &str) -> Result<Vec<String>, String> {
     let parts: Vec<String> = rest.split_whitespace().map(|s| s.to_string()).collect();
     if parts.is_empty() {
         return Err("agent spec is missing a command after prefix".into());
     }
     Ok(parts)
+}
+
+#[cfg(test)]
+mod spec_agent_tests {
+    use super::agent_of_spec;
+
+    #[test]
+    fn a_spec_serves_exactly_the_agent_it_names() {
+        assert_eq!(
+            agent_of_spec("mock:/bin/mock-agent --delay-ms 150"),
+            Some("mock")
+        );
+        assert_eq!(agent_of_spec("acp:/bin/agent --profile x"), Some("acp"));
+        assert_eq!(agent_of_spec("claude"), Some("claude"));
+        assert_eq!(agent_of_spec(" claude --model m "), Some("claude"));
+        assert_eq!(agent_of_spec("claude:/bin/claude"), Some("claude"));
+        assert_eq!(agent_of_spec("codex"), Some("codex"));
+        assert_eq!(agent_of_spec("codex:/bin/mock-codex"), Some("codex"));
+        assert_eq!(agent_of_spec("pi:/bin/mock-pi"), Some("pi"));
+        assert_eq!(agent_of_spec("dsh"), Some("dsh"));
+        assert_eq!(agent_of_spec("dsh --profile acp"), Some("dsh"));
+        assert_eq!(agent_of_spec("cursor:/bin/cursor acp"), Some("cursor"));
+    }
+
+    #[test]
+    fn a_spec_that_is_no_agent_serves_none() {
+        assert_eq!(agent_of_spec(""), None);
+        assert_eq!(agent_of_spec("claudeish"), None);
+        assert_eq!(agent_of_spec("mock:"), None);
+        assert_eq!(agent_of_spec("dsh:"), None);
+        assert_eq!(agent_of_spec("berry"), None);
+        assert_eq!(agent_of_spec("/usr/local/bin/agent"), None);
+    }
 }
 
 #[cfg(test)]

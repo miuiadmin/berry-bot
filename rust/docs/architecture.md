@@ -142,7 +142,7 @@ CLI 参数（`--hub` / `--token` / `--machine-id` / `--agent` / `--cwd` / `--hea
 |---|---|---|
 | `BERRY_HUB_URL` | （必填，或 `--hub`） | Berry Core WS URL，如 `ws://127.0.0.1:8787/ws/v1/runner`。 |
 | `BERRY_RUNNER_TOKEN` | （必填，或 `--token`） | runner Bearer token。 |
-| `BERRY_MACHINE_ID` | （必填，或 `--machine-id`） | `runner.hello` 中的稳定 machine id。 |
+| `BERRY_MACHINE_ID` | 旧安装的机器 ID，否则主机名 | `runner.hello` 中的稳定 machine id（或 `--machine-id`）。未配置时依次取本机旧安装的 `~/.berry-bot/settings.json` → `machineId`、`runner.state.json` → `startedWithMachineId`（兼容 `~/.hapi`），都没有才用主机名；这样迁移过来的会话仍属于本机。旧 Runner 还在同一机器 ID 下运行时拒绝启动（`BERRY_RUNNER_ALLOW_LEGACY_RUNNER=1` 可越过）。 |
 | `BERRY_AGENT_SPEC` | `claude` | agent spec：`claude`、`codex[:cmd]`、`pi[:cmd]`、`acp:<cmd> [args…]`、`mock:<path>` 或声明式 flavor（`dsh`/`cursor`/`opencode`/`kimi`/`hermes`/`grok`/`zcode`/`copilot`/`agy`）。 |
 | `BERRY_AGENT_CWD` | 进程 cwd | turn 默认工作目录。 |
 | `BERRY_RUNNER_HEARTBEAT_MS` | `15000` | 心跳间隔。 |

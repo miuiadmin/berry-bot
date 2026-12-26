@@ -79,7 +79,9 @@ pub struct RunArgs {
     /// Runner bearer token (falls back to BERRY_RUNNER_TOKEN, then stored auth).
     #[arg(long)]
     pub token: Option<String>,
-    /// Stable machine id reported in `runner.hello`.
+    /// Stable machine id reported in `runner.hello`. Defaults to
+    /// `BERRY_MACHINE_ID`, then the machine id of an old Berry installation on
+    /// this machine, then the host name.
     #[arg(long = "machine-id")]
     pub machine_id: Option<String>,
     /// Agent spec: `acp:<cmd> [args...]`, `mock:<path>`, `claude`, `codex`,
@@ -328,10 +330,16 @@ impl RunnerConfig {
             .or_else(|| env_nonempty("BERRY_HUB_TOKEN"))
             .or_else(|| stored_auth.as_ref().map(|a| a.token.clone()))
             .ok_or_else(|| "missing --token (or BERRY_RUNNER_TOKEN)".to_string())?;
-        let machine_id = args
-            .machine_id
-            .or_else(|| env_nonempty("BERRY_MACHINE_ID"))
-            .ok_or_else(|| "missing --machine-id (or BERRY_MACHINE_ID)".to_string())?;
+        let machine_id = crate::machine_id::resolve(
+            args.machine_id.as_deref(),
+            env_nonempty("BERRY_MACHINE_ID").as_deref(),
+        )?;
+        tracing::info!(
+            machine_id = %machine_id.id,
+            from = %machine_id.source.describe(),
+            "machine id resolved"
+        );
+        let machine_id = machine_id.id;
         let agent_spec = args
             .agent
             .or_else(|| env_nonempty("BERRY_AGENT_SPEC"))

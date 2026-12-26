@@ -624,6 +624,162 @@ async fn runner_cli_binary_roundtrip_with_env() {
     assert_event_invariants(&result.events);
 }
 
+/// An old Berry installation's home directory (`BERRY_HOME`), holding its
+/// machine id and, unless `runner_pid` is `None`, the state file of a runner
+/// under that id. Removed on drop.
+struct OldInstallation(std::path::PathBuf);
+
+impl OldInstallation {
+    fn new(tag: &str, machine_id: &str, runner_pid: Option<i64>) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "berry-runner-old-installation-{tag}-{}-{:x}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("create old installation dir");
+        std::fs::write(
+            dir.join("settings.json"),
+            format!(r#"{{"machineId":"{machine_id}"}}"#),
+        )
+        .expect("write settings.json");
+        if let Some(pid) = runner_pid {
+            std::fs::write(
+                dir.join("runner.state.json"),
+                format!(r#"{{"pid":{pid},"startedWithMachineId":"{machine_id}"}}"#),
+            )
+            .expect("write runner.state.json");
+        }
+        Self(dir)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for OldInstallation {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[tokio::test]
+async fn runner_without_a_machine_id_takes_the_one_of_the_old_installation() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let hub = tokio::spawn(fake_hub(listener, HubBehavior::default()));
+
+    // The old runner is not running: its sessions on the hub still belong to
+    // this machine id, so the new runner must report the same one. Shaped
+    // like a legacy id, and not any real one, so an old runner happening to
+    // run on the machine that runs the tests changes nothing.
+    const OLD_ID: &str = "11111111-2222-4333-8444-555555555555";
+    let old = OldInstallation::new("takeover", OLD_ID, None);
+    let bin = runner_bin_path();
+    let spec = format!("acp:{}", mock_agent_path());
+    let hub_url = format!("ws://{addr}/ws/v1/runner");
+    let mut child = tokio::process::Command::new(&bin)
+        .args(["run"])
+        .env("BERRY_HOME", old.path())
+        .env("BERRY_HUB_URL", &hub_url)
+        .env("BERRY_RUNNER_TOKEN", "tok-env")
+        .env_remove("BERRY_MACHINE_ID")
+        .env_remove("BERRY_RUNNER_ALLOW_LEGACY_RUNNER")
+        .env("BERRY_AGENT_SPEC", &spec)
+        .env("BERRY_RUNNER_HEARTBEAT_MS", "25")
+        .env("BERRY_RUNNER_PERMISSIONS", "auto")
+        .env("RUST_LOG", "error")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("spawn berry-runner binary");
+
+    let result = tokio::time::timeout(Duration::from_secs(20), hub)
+        .await
+        .expect("fake hub finished in time")
+        .expect("fake hub task ok");
+    let _ = child.kill().await;
+    let _ = child.wait().await;
+
+    assert_eq!(result.hello.unwrap().machine_id, OLD_ID);
+    assert_eq!(result.receipts.len(), 1);
+    assert_event_invariants(&result.events);
+}
+
+#[tokio::test]
+async fn runner_refuses_to_run_beside_the_old_runner_under_the_same_id() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    // Nothing should ever reach the hub from the refused runner.
+    let hub_url = format!("ws://{addr}/ws/v1/runner");
+    let bin = runner_bin_path();
+    let spec = format!("acp:{}", mock_agent_path());
+    const ID: &str = "11111111-2222-4333-8444-555555555555";
+
+    // The test process stands in for the old runner: alive while the runner
+    // decides, and named by the old runner's state file.
+    let old = OldInstallation::new("beside", ID, Some(std::process::id() as i64));
+    let mut command = tokio::process::Command::new(&bin);
+    command
+        .args(["run"])
+        .env("BERRY_HOME", old.path())
+        .env("BERRY_HUB_URL", &hub_url)
+        .env("BERRY_RUNNER_TOKEN", "tok-env")
+        .env_remove("BERRY_MACHINE_ID")
+        .env_remove("BERRY_RUNNER_ALLOW_LEGACY_RUNNER")
+        .env("BERRY_AGENT_SPEC", &spec)
+        .env("RUST_LOG", "error")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+
+    let child = command.spawn().expect("spawn berry-runner binary");
+    let output = tokio::time::timeout(Duration::from_secs(10), child.wait_with_output())
+        .await
+        .expect("the runner exits instead of connecting")
+        .expect("wait for berry-runner");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("the old Berry runner is still running") && stderr.contains(ID),
+        "stderr: {stderr}"
+    );
+    assert!(stderr.contains("runner.state.json"), "stderr: {stderr}");
+
+    // An explicit choice to start anyway is honoured.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let hub = tokio::spawn(fake_hub(listener, HubBehavior::default()));
+    let mut child = command
+        .env("BERRY_HUB_URL", format!("ws://{addr}/ws/v1/runner"))
+        .env("BERRY_RUNNER_HEARTBEAT_MS", "25")
+        .env("BERRY_RUNNER_ALLOW_LEGACY_RUNNER", "1")
+        .spawn()
+        .expect("spawn berry-runner binary");
+    let mut stderr = child.stderr.take().expect("stderr is piped");
+    let log = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        let _ = tokio::io::AsyncReadExt::read_to_end(&mut stderr, &mut buf).await;
+        buf
+    });
+    let result = tokio::time::timeout(Duration::from_secs(20), hub).await;
+    let _ = child.kill().await;
+    let _ = child.wait().await;
+    let runner_stderr = String::from_utf8_lossy(&log.await.unwrap()).into_owned();
+    let result = result
+        .expect("fake hub finished in time")
+        .unwrap_or_else(|err| {
+            panic!("fake hub task failed: {err}; runner stderr:\n{runner_stderr}")
+        });
+    assert_eq!(result.hello.unwrap().machine_id, ID);
+}
+
 #[tokio::test]
 async fn runner_permission_defer_roundtrip_with_fake_hub() {
     let (hub, runner_result) = drive_runner_with(
@@ -1078,24 +1234,13 @@ async fn runner_pi_roundtrip_with_fake_hub() {
 
     let hello = hub.hello.expect("hello received");
     let caps = hello.capabilities.expect("capabilities present");
-    let agents = caps["agents"].as_array().expect("agents array");
-    assert!(
-        agents.iter().any(|a| a == "pi"),
-        "pi should be advertised in capabilities: {agents:?}"
+    // The one agent this process runs, and no other: the hub would otherwise
+    // take a `claude` or `dsh` session to be runnable here.
+    assert_eq!(
+        caps["agents"],
+        json!(["pi"]),
+        "a runner offers exactly the agent its spec serves"
     );
-    for expected in ["acp", "claude", "codex", "pi"] {
-        assert!(
-            agents.iter().any(|a| a == expected),
-            "{expected} should be advertised in capabilities: {agents:?}"
-        );
-    }
-    for flavor in berry_runner::flavors::flavor_specs() {
-        assert!(
-            agents.iter().any(|a| a == flavor.key),
-            "flavor {} should be advertised in capabilities: {agents:?}",
-            flavor.key
-        );
-    }
 
     assert_event_invariants(&hub.events);
     let types: Vec<&str> = hub.events.iter().map(|e| e.payload.type_name()).collect();

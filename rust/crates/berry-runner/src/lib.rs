@@ -17,6 +17,7 @@ pub mod diag;
 pub mod doctor;
 pub mod flavors;
 pub mod goal;
+pub mod machine_id;
 pub mod permission;
 pub mod pi;
 pub mod process;

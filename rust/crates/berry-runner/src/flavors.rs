@@ -216,8 +216,9 @@ fn default_argv(flavor: &AcpFlavor) -> Vec<String> {
         .collect()
 }
 
-/// Every agent name advertised in `runner.hello.capabilities.agents`: the
-/// base adapters followed by the flavor keys.
+/// Every agent name the runner knows how to serve: the base adapters
+/// followed by the flavor keys. What a runner offers the hub is narrower —
+/// only the agent its spec serves ([`crate::adapter::agent_of_spec`]).
 pub fn supported_agents() -> Vec<&'static str> {
     let mut agents: Vec<&'static str> = BASE_AGENTS.to_vec();
     for flavor in FLAVORS {

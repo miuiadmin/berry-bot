@@ -170,6 +170,7 @@ fn startup_cleanup(config: &RunnerConfig) {
 /// across reconnects so events produced while disconnected are replayed after
 /// the next `runner.hello`.
 pub async fn run_forever(config: RunnerConfig, shutdown: CancellationToken) -> Result<(), String> {
+    crate::machine_id::check_no_legacy_runner(&config.machine_id)?;
     startup_cleanup(&config);
     let outbox = Outbox::new(open_spool(&config));
     let mut backoff = INITIAL_BACKOFF;
@@ -201,6 +202,7 @@ pub async fn run_forever(config: RunnerConfig, shutdown: CancellationToken) -> R
 
 /// Connect once and serve until the connection ends.
 pub async fn run_once(config: &RunnerConfig) -> Result<(), String> {
+    crate::machine_id::check_no_legacy_runner(&config.machine_id)?;
     startup_cleanup(config);
     let outbox = Outbox::new(open_spool(config));
     run_once_inner(config, None, &outbox).await
@@ -248,7 +250,10 @@ async fn run_once_inner(
                 machine_id: config.machine_id.clone(),
                 runner_version: Some(env!("CARGO_PKG_VERSION").to_string()),
                 capabilities: Some(json!({
-                    "agents": crate::flavors::supported_agents(),
+                    // What this process serves: one adapter, so one agent. The
+                    // hub refuses a session whose agent is another one instead
+                    // of handing it here to be run by the wrong adapter.
+                    "agents": crate::adapter::agent_of_spec(&config.agent_spec).map(|agent| vec![agent]),
                     "streaming": true,
                     "terminal": true,
                     "platform": match std::env::consts::OS {
