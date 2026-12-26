@@ -14,6 +14,9 @@ pub struct ApiError {
     pub message: String,
     /// Optional `Retry-After` header value in seconds (rate limiting).
     pub retry_after: Option<u64>,
+    /// Extra fields the page reads (merged into the body's `error` object
+    /// and, for the legacy shell, at its top level too).
+    pub details: Option<serde_json::Value>,
 }
 
 impl ApiError {
@@ -23,7 +26,14 @@ impl ApiError {
             code: code.into(),
             message: message.into(),
             retry_after: None,
+            details: None,
         }
+    }
+
+    /// Attach fields the page reads off the error (e.g. a `reasonCode`).
+    pub fn with_details(mut self, details: serde_json::Value) -> Self {
+        self.details = Some(details);
+        self
     }
 
     /// Attach a `Retry-After` header (seconds) to the response.
@@ -105,12 +115,28 @@ impl std::fmt::Display for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let body = json!({
-            "error": {
-                "code": self.code,
-                "message": self.message,
-            }
+        let details = self.details;
+        let mut error = json!({
+            "code": self.code,
+            "message": self.message,
         });
+        if let (Some(error_object), Some(fields)) = (
+            error.as_object_mut(),
+            details.as_ref().and_then(serde_json::Value::as_object),
+        ) {
+            for (key, value) in fields {
+                error_object.insert(key.clone(), value.clone());
+            }
+        }
+        let mut body = json!({ "error": error });
+        if let (Some(body_object), Some(fields)) = (
+            body.as_object_mut(),
+            details.as_ref().and_then(serde_json::Value::as_object),
+        ) {
+            for (key, value) in fields {
+                body_object.insert(key.clone(), value.clone());
+            }
+        }
         let mut response = (self.status, Json(body)).into_response();
         if let Some(seconds) = self.retry_after
             && let Ok(value) = axum::http::HeaderValue::from_str(&seconds.to_string())

@@ -1,4 +1,5 @@
 //! `berry-importer legacy --sqlite <path> --mysql <url> [--dry-run]`
+//! `berry-importer catalog --settings <settings.json> --mysql <url> [--dry-run] [--replace]`
 //! `berry-importer legacy-machines --sqlite <path> --mysql <url> [--dry-run]`
 //! `berry-importer claude --root <dir> --mysql <url> [--dry-run]`
 //! `berry-importer codex --root <dir> --mysql <url> [--dry-run]`
@@ -18,9 +19,9 @@ use berry_importer::cursor_transcript::default_cursor_root;
 use berry_importer::opencode_transcript::default_opencode_root;
 use berry_importer::pi_transcript::default_pi_root;
 use berry_importer::{
-    ImportError, ImportReport, import_claude_transcripts, import_codex_transcripts,
-    import_cursor_sessions, import_legacy_sqlite, import_opencode_transcripts,
-    import_pi_transcripts, register_legacy_machines,
+    CatalogImportReport, ImportError, ImportReport, import_catalog, import_claude_transcripts,
+    import_codex_transcripts, import_cursor_sessions, import_legacy_sqlite,
+    import_opencode_transcripts, import_pi_transcripts, register_legacy_machines,
 };
 
 #[derive(Debug, Parser)]
@@ -61,6 +62,25 @@ enum Command {
         /// Read/count the legacy database only; do not touch MySQL.
         #[arg(long)]
         dry_run: bool,
+    },
+    /// Import the old hub's model catalog: gateways, models and what each
+    /// machine uses (the `modelCatalog` of its settings.json) (E-08). The old
+    /// settings hold no keys; the hub collects them from the machines.
+    Catalog {
+        /// Path to the old hub's settings.json.
+        #[arg(long, env = "BERRY_IMPORTER_SETTINGS")]
+        settings: PathBuf,
+        /// MySQL connection URL, e.g. mysql://user:pass@host:3306/db.
+        #[arg(long, env = "BERRY_IMPORTER_MYSQL")]
+        mysql: String,
+        /// Read the old settings only; do not touch MySQL.
+        #[arg(long)]
+        dry_run: bool,
+        /// Write the old records over what the Rust hub already has (rows it
+        /// has are otherwise left as they are). A gateway's sealed key is
+        /// never touched.
+        #[arg(long)]
+        replace: bool,
     },
     /// Import Claude Code local transcripts (~/.claude/projects/**/*.jsonl) (K-03).
     Claude {
@@ -164,6 +184,21 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Command::Catalog {
+            settings,
+            mysql,
+            dry_run,
+            replace,
+        } => {
+            let dry_run = dry_run || env_truthy("BERRY_IMPORTER_DRY_RUN");
+            match run_catalog(&settings, &mysql, dry_run, replace) {
+                Ok(_) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    ExitCode::from(1)
+                }
+            }
+        }
         Command::Claude {
             root,
             mysql,
@@ -259,6 +294,20 @@ fn run_legacy_machines(
 fn run_claude(root: &Path, mysql: &str, dry_run: bool) -> Result<ImportReport, ImportError> {
     let report = import_claude_transcripts(root, mysql, dry_run)?;
     emit_report(&report)?;
+    Ok(report)
+}
+
+fn run_catalog(
+    settings: &Path,
+    mysql: &str,
+    dry_run: bool,
+    replace: bool,
+) -> Result<CatalogImportReport, ImportError> {
+    let report = import_catalog(settings, mysql, dry_run, replace)?;
+    for warning in &report.warnings {
+        eprintln!("warning: {warning}");
+    }
+    println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(report)
 }
 

@@ -264,6 +264,9 @@ async fn run_once_inner(
                     "agents": registry.offered(),
                     "streaming": true,
                     "terminal": true,
+                    // This runner can have its agent setups and keys read
+                    // (`hub.collect`), so the hub may file its gateways (E-07).
+                    "modelSetup": true,
                     "platform": match std::env::consts::OS {
                         "macos" => "darwin",
                         "windows" => "win32",
@@ -646,6 +649,47 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
                 }
                 Err(err) => tracing::warn!(error = %err, "invalid hub.command.prompt params"),
             }
+        }
+        methods::HUB_COLLECT => {
+            // The hub reads this machine's setups and keys; the answer goes
+            // up to it, which seals the keys (E-07). Nothing is logged of it
+            // but that it was answered.
+            let request: berry_protocol::CollectModelSetupRequest =
+                serde_json::from_value(frame.params.clone().unwrap_or(Value::Null))
+                    .unwrap_or_default();
+            let answer = crate::collect::collect(&request);
+            tracing::info!(
+                claude = answer.claude.is_some(),
+                keys = answer.key_refs.len(),
+                "hub.collect answered"
+            );
+            let reply = json!({
+                "id": frame.id.clone().unwrap_or_default(),
+                "result": serde_json::to_value(&answer).unwrap_or(Value::Null)
+            });
+            if let Ok(text) = serde_json::to_string(&reply) {
+                let _ = shared.outbox.send_raw(text).await;
+            }
+        }
+        methods::HUB_PROBE => {
+            // The hub asks this machine to try gateways with its own keys;
+            // the tries take as long as gateways take to answer, so they run
+            // on their own and the answer follows when they are done.
+            let request: berry_protocol::ProbeModelSourcesRequest =
+                serde_json::from_value(frame.params.clone().unwrap_or(Value::Null))
+                    .unwrap_or_default();
+            let id = frame.id.clone().unwrap_or_default();
+            let outbox = shared.outbox.clone();
+            tokio::spawn(async move {
+                let answer = crate::probe::probe(&request).await;
+                let reply = json!({
+                    "id": id,
+                    "result": serde_json::to_value(&answer).unwrap_or(Value::Null)
+                });
+                if let Ok(text) = serde_json::to_string(&reply) {
+                    let _ = outbox.send_raw(text).await;
+                }
+            });
         }
         methods::HUB_COMMAND_CANCEL => {
             let params = frame.params.unwrap_or(Value::Null);
@@ -1308,6 +1352,10 @@ fn apply_prompt_session(runner: &TurnRunner, session_id: &str, session: &PromptS
     if session.model.is_some() || session.reasoning_effort.is_some() {
         runner.apply_model_config(session.model.clone(), session.reasoning_effort.clone());
     }
+    // How the agent reaches the model this turn (E-08): stated afresh with
+    // every prompt, so a session that changed its model — or a hub that
+    // gained a gateway's key — runs the next turn on what is true now.
+    runner.apply_model_launch(session.model_launch.clone(), session.relay.clone());
 }
 
 fn spawn_prompt(shared: Arc<Shared>, params: PromptCommandParams) {

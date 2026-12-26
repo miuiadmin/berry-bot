@@ -234,6 +234,18 @@ impl TurnRunner {
         lock_or_recover(&self.runtime).reasoning_effort.clone()
     }
 
+    /// Record how the hub said the agent reaches the session's model (with
+    /// the last prompt), replacing what an earlier prompt said.
+    pub fn apply_model_launch(
+        &self,
+        launch: Option<berry_protocol::ModelLaunchPlan>,
+        relay: Option<berry_protocol::RelayGrant>,
+    ) {
+        let mut runtime = lock_or_recover(&self.runtime);
+        runtime.model_launch = launch;
+        runtime.relay = relay;
+    }
+
     /// Record runner-local model / reasoning effort overrides (H-12).
     pub fn apply_model_config(&self, model: Option<String>, reasoning_effort: Option<String>) {
         lock_or_recover(&self.runtime).apply_model_config(model, reasoning_effort);
@@ -563,58 +575,6 @@ impl TurnRunner {
     /// - turn stall (`with_turn_stall`): when the adapter emits no event for
     ///   the configured interval, emits at most `stall_max_notices` `notice`
     ///   events (`severity: "warning"`); it never cancels the turn.
-    /// Report a turn that cannot be started — no agent on this machine runs
-    /// the session — the way any other failure is: `turn.started`,
-    /// `error.occurred`, `turn.ended` (failed). Returns the failed outcome.
-    pub async fn fail_prompt<F, Fut>(
-        &self,
-        turn_id: &str,
-        message: String,
-        mut emit: F,
-    ) -> AdapterOutcome
-    where
-        F: FnMut(BerryEvent) -> Fut,
-        Fut: std::future::Future<Output = ()>,
-    {
-        let started = self.build_event(
-            turn_id,
-            AdapterEvent::new(BerryEventPayload::TurnStarted {
-                trigger: Some("user_prompt".into()),
-                started_modes: None,
-                model: self.effective_model(),
-                attempt: None,
-            }),
-        );
-        emit(started).await;
-        let error_event = self.build_event(
-            turn_id,
-            AdapterEvent::new(BerryEventPayload::ErrorOccurred {
-                error: ErrorRecord {
-                    id: format!("err-{turn_id}"),
-                    kind: "agent_unavailable".into(),
-                    code: Some("agent_unsupported".into()),
-                    retryable: Some(false),
-                    message: message.clone(),
-                    ..Default::default()
-                },
-            }),
-        );
-        emit(error_event).await;
-        let outcome = AdapterOutcome::failed(message);
-        let ended = self.build_event(
-            turn_id,
-            AdapterEvent::new(BerryEventPayload::TurnEnded {
-                outcome: outcome.outcome.clone(),
-                stop_reason: outcome.stop_reason.clone(),
-                num_turns: outcome.num_turns,
-                duration_ms: Some(0),
-                error: outcome.error.clone(),
-            }),
-        );
-        emit(ended).await;
-        outcome
-    }
-
     pub async fn run_prompt_with_emitter<F, Fut>(
         &self,
         turn_id: String,
@@ -681,9 +641,14 @@ impl TurnRunner {
             }
         }
 
-        let (session_config, goal) = {
+        let (session_config, goal, model_launch, relay) = {
             let runtime = lock_or_recover(&self.runtime);
-            (runtime.config.clone(), runtime.goal.clone())
+            (
+                runtime.config.clone(),
+                runtime.goal.clone(),
+                runtime.model_launch.clone(),
+                runtime.relay.clone(),
+            )
         };
         let adapter_cancel = cancel.child_token();
         let ctx = TurnContext {
@@ -698,6 +663,8 @@ impl TurnRunner {
             native_session_id: self.native_session_id(),
             model,
             reasoning_effort: self.effective_reasoning_effort(),
+            model_launch,
+            relay,
             processes: self.processes.clone(),
         };
         let (tx, mut rx) = mpsc::unbounded_channel::<AdapterEvent>();
@@ -835,6 +802,58 @@ impl TurnRunner {
         );
         emit(ended).await;
         self.persist_state(cwd.as_deref());
+        outcome
+    }
+
+    /// Report a turn that cannot be started — no agent on this machine runs
+    /// the session — the way any other failure is: `turn.started`,
+    /// `error.occurred`, `turn.ended` (failed). Returns the failed outcome.
+    pub async fn fail_prompt<F, Fut>(
+        &self,
+        turn_id: &str,
+        message: String,
+        mut emit: F,
+    ) -> AdapterOutcome
+    where
+        F: FnMut(BerryEvent) -> Fut,
+        Fut: std::future::Future<Output = ()>,
+    {
+        let started = self.build_event(
+            turn_id,
+            AdapterEvent::new(BerryEventPayload::TurnStarted {
+                trigger: Some("user_prompt".into()),
+                started_modes: None,
+                model: self.effective_model(),
+                attempt: None,
+            }),
+        );
+        emit(started).await;
+        let error_event = self.build_event(
+            turn_id,
+            AdapterEvent::new(BerryEventPayload::ErrorOccurred {
+                error: ErrorRecord {
+                    id: format!("err-{turn_id}"),
+                    kind: "agent_unavailable".into(),
+                    code: Some("agent_unsupported".into()),
+                    retryable: Some(false),
+                    message: message.clone(),
+                    ..Default::default()
+                },
+            }),
+        );
+        emit(error_event).await;
+        let outcome = AdapterOutcome::failed(message);
+        let ended = self.build_event(
+            turn_id,
+            AdapterEvent::new(BerryEventPayload::TurnEnded {
+                outcome: outcome.outcome.clone(),
+                stop_reason: outcome.stop_reason.clone(),
+                num_turns: outcome.num_turns,
+                duration_ms: Some(0),
+                error: outcome.error.clone(),
+            }),
+        );
+        emit(ended).await;
         outcome
     }
 }

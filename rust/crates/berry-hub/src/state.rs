@@ -8,18 +8,24 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use berry_protocol::{BerryEvent, HubEventNotification, HubSnapshotRequired, ModelInfo, methods};
+use berry_protocol::{
+    BerryEvent, HubEventNotification, HubSnapshotRequired, ModelInfo, RpcError, methods,
+};
 use berry_store::Store;
 use rand::RngCore;
+use serde_json::Value;
 use serde_json::json;
-use tokio::sync::{Mutex, Notify, RwLock, mpsc};
+use tokio::sync::{Mutex, Notify, RwLock, mpsc, oneshot};
 
 use crate::auth::AuthRateLimiter;
 use crate::blobs::BlobStore;
 use crate::catalog::{CatalogError, load_model_catalog};
 use crate::config::Config;
 use crate::http_guard::HttpRateLimiter;
+use crate::model_catalog::{CatalogError as ModelCatalogError, ModelCatalog};
+use crate::model_keys::KeyCipher;
 use crate::notify::Notifier;
+use crate::relay::RelayLimits;
 use crate::terminal::TerminalHandle;
 use crate::ws_util::notification;
 
@@ -87,6 +93,11 @@ pub struct ActiveTurn {
     pub command_id: Option<String>,
 }
 
+/// A request the hub made of a runner over its socket, waiting for the
+/// frame that carries its id.
+type PendingRunnerRequests =
+    Arc<std::sync::Mutex<HashMap<String, oneshot::Sender<Result<Value, RpcError>>>>>;
+
 /// Cloneable application state shared by all handlers.
 #[derive(Clone)]
 pub struct AppState {
@@ -125,6 +136,19 @@ pub struct AppState {
     pub auth_rate_limit: Arc<AuthRateLimiter>,
     /// Global per-caller HTTP rate limiter (M-08).
     pub http_rate_limit: Arc<HttpRateLimiter>,
+    /// The model catalog — gateways with their sealed keys, models, and what
+    /// each machine uses — with the session relay tokens minted from it
+    /// (E-07, E-08, H-12). Empty until [`AppState::load_model_catalog`].
+    pub model_catalog: Arc<ModelCatalog>,
+    /// The relay's own rate limiters (the router's guard leaves its path to them).
+    pub relay_limits: Arc<RelayLimits>,
+    /// Client the relay calls gateways with: no client-level timeout (each
+    /// phase is timed by the relay), no redirects, no decompression — the
+    /// gateway's bytes go to the caller as they came.
+    pub relay_http: reqwest::Client,
+    /// Requests the hub sent a runner (e.g. `hub.collect`), awaiting their
+    /// answers, by request id.
+    pub runner_rpc: PendingRunnerRequests,
     next_sub_id: Arc<AtomicU64>,
     next_conn_id: Arc<AtomicU64>,
     id_counter: Arc<AtomicU64>,
@@ -149,6 +173,18 @@ impl AppState {
             config.http_rate_limit_burst,
         ));
         let blobs = Arc::new(BlobStore::new(config.blob_dir.clone()));
+        let model_catalog = Arc::new(
+            ModelCatalog::new(
+                store.clone(),
+                Arc::new(KeyCipher::from_secret(config.secret_key.as_deref())),
+                config.public_url.clone(),
+            )
+            .map_err(|err| CatalogError(err.to_string()))?,
+        );
+        let relay_http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|err| CatalogError(format!("relay http client: {err}")))?;
         Ok(Self {
             store,
             config: Arc::new(config),
@@ -166,10 +202,20 @@ impl AppState {
             blobs,
             auth_rate_limit,
             http_rate_limit,
+            model_catalog,
+            relay_limits: Arc::new(RelayLimits::new()),
+            relay_http,
+            runner_rpc: Arc::new(std::sync::Mutex::new(HashMap::new())),
             next_sub_id: Arc::new(AtomicU64::new(1)),
             next_conn_id: Arc::new(AtomicU64::new(1)),
             id_counter: Arc::new(AtomicU64::new(0)),
         })
+    }
+
+    /// Read the model catalog from the store (and fail on a key this hub's
+    /// secret cannot open). Call once before serving.
+    pub async fn load_model_catalog(&self) -> Result<(), ModelCatalogError> {
+        self.model_catalog.load_from_store().await
     }
 
     pub fn next_sub_id(&self) -> u64 {
@@ -201,6 +247,53 @@ impl AppState {
     }
 }
 
+/// Send a request to a runner and await its answer, or give up after
+/// `timeout`. A runner of a build that does not know `method` answers an
+/// error (`method_not_found`), which is returned as such.
+pub async fn runner_request(
+    state: &AppState,
+    handle: &RunnerHandle,
+    method: &str,
+    params: Value,
+    timeout: Duration,
+) -> Result<Value, RpcError> {
+    let id = state.gen_id("rq");
+    let (tx, rx) = oneshot::channel();
+    state
+        .runner_rpc
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(id.clone(), tx);
+    let frame = json!({"id": id, "method": method, "params": params});
+    if let Err(err) = crate::http::send_command_frame(&handle.tx, &frame).await {
+        state
+            .runner_rpc
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&id);
+        return Err(RpcError::new("runner-unreachable", err.message));
+    }
+    let answer = tokio::time::timeout(timeout, rx).await;
+    match answer {
+        Ok(Ok(result)) => result,
+        Ok(Err(_)) => Err(RpcError::new(
+            "runner-disconnected",
+            "the runner went away before it answered",
+        )),
+        Err(_) => {
+            state
+                .runner_rpc
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(&id);
+            Err(RpcError::new(
+                "timeout",
+                "the runner did not answer in time",
+            ))
+        }
+    }
+}
+
 /// Spawn the hub's periodic background tasks: the terminal idle sweeper
 /// (M-05, when `terminal_idle_timeout_ms > 0`) and the data-retention sweeper
 /// (M-10, when `retention_days > 0`). Must be called from inside a tokio
@@ -214,6 +307,42 @@ pub fn spawn_background_tasks(state: &AppState) {
     if state.config.retention_days > 0 {
         spawn_retention_sweeper(state.clone());
     }
+    // The relay's records keep their own retention, whatever the data
+    // retention is set to: calls for a week, tokens past their idle life.
+    spawn_relay_pruner(state.clone());
+    spawn_catalog_reloader(state.clone());
+    crate::model_catalog_http::spawn_catalog_probes(state.clone());
+}
+
+/// The importer writes the catalog's tables beside the hub (the old hub's
+/// catalog is brought over while both run): every half minute the hub takes
+/// what was stored since its own last write.
+fn spawn_catalog_reloader(state: AppState) {
+    tokio::spawn(async move {
+        loop {
+            match state.model_catalog.reload_if_stored_newer().await {
+                Ok(true) => {}
+                Ok(false) => {}
+                Err(err) => tracing::warn!(error = %err, "model catalog reload check failed"),
+            }
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        }
+    });
+}
+
+fn spawn_relay_pruner(state: AppState) {
+    tokio::spawn(async move {
+        loop {
+            match state.model_catalog.prune(now_ms()).await {
+                Ok((calls, tokens)) if calls > 0 || tokens > 0 => {
+                    tracing::info!(calls, tokens, "relay retention sweep")
+                }
+                Ok(_) => {}
+                Err(err) => tracing::warn!(error = %err, "relay retention sweep failed"),
+            }
+            tokio::time::sleep(Duration::from_secs(3600)).await;
+        }
+    });
 }
 
 fn spawn_retention_sweeper(state: AppState) {

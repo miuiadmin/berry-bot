@@ -22,6 +22,7 @@ name = "berry-test-mock-pi"
 path = "src/bin/berry-test-mock-pi.rs"
 
 [dependencies]
+berry-probe = { path = "../berry-probe" }
 berry-protocol = { path = "../berry-protocol" }
 serde.workspace = true
 serde_json.workspace = true
@@ -40,3 +41,7 @@ portable-pty = "0.9"
 sha2.workspace = true
 hex.workspace = true
 libc = "0.2"
+serde_yaml = "0.9"
+
+[dev-dependencies]
+axum.workspace = true

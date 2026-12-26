@@ -8,6 +8,7 @@
 
 mod auth;
 mod bind;
+mod catalog;
 mod devices;
 mod error;
 mod events;
@@ -21,6 +22,7 @@ mod observations;
 mod projection;
 mod queue;
 mod read_state;
+mod relay;
 mod retention;
 mod search;
 mod session_state;
@@ -32,6 +34,9 @@ mod usage;
 
 pub use auth::FirstUserOutcome;
 pub use bind::{BindCodeRow, BindRedeemOutcome};
+pub use catalog::{
+    CatalogData, CatalogMachineRow, CatalogModelRow, CatalogSourceRow, CatalogState,
+};
 pub use devices::token_hash;
 pub use error::{Result, StoreError};
 pub use maintenance::{ExpiredUploadsPrune, MaintenanceStatus};
@@ -44,6 +49,7 @@ pub use projection::{
     MAX_PROJECTED_USAGE_ROUND_SUMMARIES, NoticeEntry, PromptEntry, SessionModeState,
     SessionStateProjection, TurnEntry, WaitEntry,
 };
+pub use relay::{NewRelayToken, RelayTokenRow};
 pub use retention::PruneReport;
 pub use settings::{HubAuditRow, HubSettingRow};
 pub use store::Store;

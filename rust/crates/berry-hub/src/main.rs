@@ -52,6 +52,11 @@ async fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if let Err(err) = state.load_model_catalog().await {
+        eprintln!("berry-hub: model catalog error: {err}");
+        tracing::error!(error = %err, "failed to load the model catalog");
+        return ExitCode::from(2);
+    }
     berry_hub::state::spawn_background_tasks(&state);
 
     let listener = match TcpListener::bind(&config.bind).await {

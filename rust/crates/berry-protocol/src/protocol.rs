@@ -34,6 +34,10 @@ pub mod methods {
     pub const HUB_COMMAND_GOAL: &str = "hub.command.goal";
     /// Plan approval decision (D-06): `PlanResponseCommandParams`.
     pub const HUB_COMMAND_PLAN_RESPONSE: &str = "hub.command.plan_response";
+    /// hub -> runner request: read the machine's agent setup and keys
+    /// (`CollectModelSetupRequest` → `CollectModelSetupResponse`).
+    pub const HUB_COLLECT: &str = "hub.collect";
+    pub const HUB_PROBE: &str = "hub.probe";
     pub const HUB_PING: &str = "hub.ping";
 
     // client -> hub
@@ -610,6 +614,14 @@ pub struct PromptSession {
     pub interaction_mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<String>,
+    /// How the agent reaches the session's model for this turn, built by the
+    /// hub from the model catalog (H-12, E-08). It carries no key: a gateway
+    /// the machine cannot reach itself is reached through the hub's relay
+    /// with `relay`. Absent when the catalog says nothing for the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_launch: Option<crate::model_launch::ModelLaunchPlan>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<crate::model_launch::RelayGrant>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -1128,6 +1140,22 @@ pub struct ModelInfo {
     pub tags: Vec<String>,
     #[serde(default)]
     pub deprecated: Option<bool>,
+    /// The catalog gateway a model is on (`src_…`), when it is one of the
+    /// model catalog's (E-07); `id` is then the picker's value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_name: Option<String>,
+    /// Whether the machine the list was asked for can use the model just now
+    /// (`false` carries `unavailable_reason`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub available: Option<bool>,
+    /// Why not: `no-key`, `machine-offline`, `machine-local`, `not-mounted`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable_reason: Option<String>,
+    /// Whether the session the list was asked for runs on this model now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_current: Option<bool>,
 }
 
 /// `GET /api/v1/models` response. `source` is `"builtin"` for the built-in
@@ -1141,6 +1169,10 @@ pub struct ModelCatalogResponse {
     pub source: String,
     #[serde(default)]
     pub updated_at: Option<i64>,
+    /// The effort the session the list was asked for runs with now, when it
+    /// says one (the picker opens on it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_effort_id: Option<String>,
 }
 
 /// Per-model slice of a usage summary (`GET /api/v1/usage`). `model` is the
@@ -1647,6 +1679,11 @@ mod tests {
             agents: Some(vec!["claude".into()]),
             tags: vec!["builtin".into()],
             deprecated: Some(false),
+            source_id: None,
+            source_name: None,
+            available: None,
+            unavailable_reason: None,
+            is_current: None,
         };
         let v = serde_json::to_value(&full).unwrap();
         assert_eq!(v["id"], "opus");
@@ -1677,6 +1714,7 @@ mod tests {
             models: vec![minimal],
             source: "builtin".into(),
             updated_at: None,
+            current_effort_id: None,
         };
         let v = serde_json::to_value(&resp).unwrap();
         assert_eq!(v["source"], "builtin");
@@ -2292,6 +2330,8 @@ mod tests {
                 permission_mode: Some("default".into()),
                 interaction_mode: None,
                 reasoning_effort: Some("max".into()),
+                model_launch: None,
+                relay: None,
             }),
             ..params
         };

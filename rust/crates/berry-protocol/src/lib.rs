@@ -4,11 +4,13 @@
 
 pub mod event;
 pub mod event_id;
+pub mod model_launch;
 pub mod protocol;
 pub mod records;
 pub mod schema;
 
 pub use event::*;
 pub use event_id::*;
+pub use model_launch::*;
 pub use protocol::*;
 pub use records::*;

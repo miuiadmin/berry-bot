@@ -550,6 +550,10 @@ pub struct SessionRuntimeState {
     pub model: Option<String>,
     /// H-12 runner-local reasoning effort override.
     pub reasoning_effort: Option<String>,
+    /// How the agent reaches the session's model this turn, as the hub
+    /// stated it with the last prompt (E-08), and the session's relay token.
+    pub model_launch: Option<berry_protocol::ModelLaunchPlan>,
+    pub relay: Option<berry_protocol::RelayGrant>,
     pub goal: Option<TrackedGoal>,
     pub last_plan: Option<TrackedPlan>,
     pub last_plan_response: Option<RecordedPlanResponse>,

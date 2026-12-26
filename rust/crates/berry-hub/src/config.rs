@@ -180,6 +180,12 @@ pub struct Config {
     /// `BERRY_MAX_SCRATCHLIST_ATTACHMENTS` (default 20; `0` = unlimited):
     /// maximum attachment refs on one scratchlist entry (F-03).
     pub max_scratchlist_attachments: u64,
+    /// `BERRY_SECRET_KEY` (optional): the secret the gateways' keys are sealed
+    /// with in the store — 32 bytes in base64, or any other text. Unset, the
+    /// hub seals no key (sessions then reach a gateway only with a key the
+    /// machine itself holds); a hub started without it on a catalog that holds
+    /// keys refuses to start.
+    pub secret_key: Option<String>,
     /// `BERRY_PUBLIC_URL` (optional): public base URL of this hub, used to
     /// build `bindUri` values (`berry://bind?hub=<url>&code=<code>`). Unset
     /// omits the `hub` parameter.
@@ -377,6 +383,7 @@ impl Config {
             env_non_empty("BERRY_MAX_SCRATCHLIST_ATTACHMENTS"),
             DEFAULT_MAX_SCRATCHLIST_ATTACHMENTS,
         );
+        let secret_key = env_non_empty("BERRY_SECRET_KEY");
         let public_url = env_non_empty("BERRY_PUBLIC_URL")
             .map(|value| value.trim_end_matches('/').to_string())
             .filter(|value| !value.is_empty());
@@ -431,6 +438,7 @@ impl Config {
             max_attachment_bytes_per_prompt,
             max_scratchlist_attachments,
             public_url,
+            secret_key,
             directory_roots,
             directory_max_entries,
             bind_code_ttl_ms,
@@ -624,6 +632,7 @@ mod tests {
             max_attachment_bytes_per_prompt: DEFAULT_MAX_ATTACHMENT_BYTES_PER_PROMPT,
             max_scratchlist_attachments: DEFAULT_MAX_SCRATCHLIST_ATTACHMENTS,
             public_url: None,
+            secret_key: None,
             directory_roots: Vec::new(),
             directory_max_entries: DEFAULT_DIRECTORY_MAX_ENTRIES,
             bind_code_ttl_ms: DEFAULT_BIND_CODE_TTL_MS,

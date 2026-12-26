@@ -23,7 +23,7 @@ clap = { version = "4", features = ["derive"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tower = { version = "0.5", features = ["util"] }
-reqwest = { version = "0.13", default-features = false, features = ["json", "default-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "default-tls", "stream"] }
 async-trait = "0.1"
 tokio-util = { version = "0.7", features = ["rt"] }
 bytes = "1"

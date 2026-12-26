@@ -88,7 +88,7 @@ impl AgentRegistry {
             if explicit.iter().any(|(name, _)| name == agent) {
                 continue;
             }
-            if agent_of_spec(spec).as_deref() != Some(agent.as_str()) {
+            if agent_of_spec(spec) != Some(agent.as_str()) {
                 return Err(format!(
                     "{SPEC_ENV_PREFIX}{} must name a `{agent}` spec, not `{spec}`",
                     agent.to_uppercase()

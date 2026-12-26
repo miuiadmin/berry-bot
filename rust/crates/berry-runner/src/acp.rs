@@ -1871,6 +1871,34 @@ impl AgentAdapter for AcpAdapter {
         if let Some(key) = self.flavor {
             crate::flavors::apply_flavor_env(key, &mut cmd);
         }
+        // dsh: the session's model routes as an overlay the process is
+        // patched with, and the keys its routes read (E-08). The overlay is
+        // removed when the turn is over.
+        let _overlay = if self.flavor == Some("dsh") {
+            match ctx.model_launch.as_ref() {
+                Some(launch) => match crate::model_launch::write_dsh_overlay(
+                    launch,
+                    ctx.relay.as_ref(),
+                    &crate::model_launch::dsh_overlay_dir(),
+                ) {
+                    Ok(Some(overlay)) => {
+                        cmd.arg("--patch").arg(&overlay.path);
+                        cmd.envs(&overlay.env);
+                        Some(overlay)
+                    }
+                    Ok(None) => None,
+                    Err(err) => {
+                        let message =
+                            format!("the session's model routes could not be written: {err}");
+                        emit_error(&events, &ctx.turn_id, &message);
+                        return AdapterOutcome::failed(message);
+                    }
+                },
+                None => None,
+            }
+        } else {
+            None
+        };
         if let Some(cwd) = &ctx.cwd {
             cmd.current_dir(cwd);
         }

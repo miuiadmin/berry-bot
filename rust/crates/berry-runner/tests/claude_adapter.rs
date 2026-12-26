@@ -328,3 +328,155 @@ JSON
 
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
+
+fn after<'a>(arg: &str, args: &'a [String]) -> Option<&'a str> {
+    args.iter()
+        .position(|a| a == arg)
+        .and_then(|pos| args.get(pos + 1))
+        .map(String::as_str)
+}
+
+#[tokio::test]
+async fn claude_adapter_starts_the_cli_on_the_stated_launch() {
+    // E-08: with a launch plan the CLI is started on the plan's model and
+    // effort, and reaches the session's gateway through the hub's relay with
+    // the session's token — the machine's own key is never used for it.
+    let script = r#"#!/bin/sh
+printf '%s\n' "$@" > "$(dirname "$0")/args.txt"
+env | grep -E '^(ANTHROPIC_|CLAUDE_)' | sort > "$(dirname "$0")/env.txt"
+cat <<'JSON'
+{"type":"result","subtype":"success","is_error":false,"num_turns":1,"duration_ms":1}
+JSON
+"#;
+    let path = write_fake_claude(script);
+    let dir = path.parent().unwrap();
+    let read = |name: &str| {
+        std::fs::read_to_string(dir.join(name))
+            .expect("written by the fake claude")
+            .lines()
+            .map(String::from)
+            .collect::<Vec<String>>()
+    };
+    let run = |runner: berry_runner::TurnRunner| async move {
+        let events = Arc::new(Mutex::new(Vec::<BerryEvent>::new()));
+        let sink = events.clone();
+        let outcome = runner
+            .run_prompt(
+                "turn_1".to_string(),
+                "hi".to_string(),
+                None,
+                CancellationToken::new(),
+                move |ev| sink.lock().unwrap().push(ev),
+            )
+            .await;
+        assert_eq!(outcome.outcome, "completed");
+    };
+    let adapter: Arc<dyn berry_runner::AgentAdapter> = Arc::new(ClaudeAdapter::from_spec(
+        &format!("claude:{}", path.display()),
+    ));
+    let launch = |model: &str| berry_protocol::ModelLaunchPlan {
+        catalog_revision: 3,
+        model: Some("glm-5.4".into()),
+        claude: Some(berry_protocol::ClaudeLaunch {
+            source_id: "src_aaaaaaaa".into(),
+            base_url: "https://gw.example.com".into(),
+            model: model.into(),
+            env: std::collections::BTreeMap::from([
+                ("ANTHROPIC_API_KEY".to_string(), String::new()),
+                ("ANTHROPIC_MODEL".to_string(), "glm-5.4".into()),
+                (
+                    "ANTHROPIC_DEFAULT_SONNET_MODEL".to_string(),
+                    "glm-5.4[1m]".into(),
+                ),
+            ]),
+            key_here: false,
+        }),
+        dsh: None,
+    };
+    let relay = || berry_protocol::RelayGrant {
+        url_base: "https://hub.test/api/v1/relay".into(),
+        token: "session-token".into(),
+        sources: vec!["claude:src_aaaaaaaa".into()],
+        expires_at: 0,
+    };
+
+    // Through the relay.
+    let runner = TurnRunner::new("sess-launch", adapter.clone());
+    runner.apply_model_config(None, Some("high".into()));
+    runner.apply_model_launch(Some(launch("glm-5.4")), Some(relay()));
+    run(runner).await;
+    let args = read("args.txt");
+    assert_eq!(after("--model", &args), Some("glm-5.4"));
+    assert_eq!(after("--effort", &args), Some("high"));
+    let env = read("env.txt");
+    for line in [
+        "ANTHROPIC_API_KEY=",
+        "ANTHROPIC_AUTH_TOKEN=session-token",
+        "ANTHROPIC_BASE_URL=https://hub.test/api/v1/relay/claude/src_aaaaaaaa",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL=glm-5.4[1m]",
+        "ANTHROPIC_MODEL=glm-5.4",
+    ] {
+        assert!(env.iter().any(|l| l == line), "{line} among {env:?}");
+    }
+
+    // The session's stored model names the gateway: the plan's (default)
+    // wins, and the seats decide — no `--model`.
+    let runner = TurnRunner::new("sess-launch", adapter.clone());
+    runner.apply_model_config(Some("src_aaaaaaaa:glm-5.4".into()), Some("auto".into()));
+    runner.apply_model_launch(Some(launch("")), Some(relay()));
+    run(runner).await;
+    let args = read("args.txt");
+    assert!(!args.iter().any(|arg| arg == "--model"), "{args:?}");
+    assert!(
+        !args.iter().any(|arg| arg == "--effort"),
+        "auto is none: {args:?}"
+    );
+
+    // No token: the gateway is not reached from this machine, and the CLI
+    // runs on what the machine has — nothing of the plan's is set.
+    let runner = TurnRunner::new("sess-launch", adapter.clone());
+    runner.apply_model_launch(Some(launch("glm-5.4")), None);
+    run(runner).await;
+    let env = read("env.txt");
+    assert!(
+        !env.iter()
+            .any(|line| line.starts_with("ANTHROPIC_BASE_URL=https://hub.test")),
+        "{env:?}"
+    );
+    assert!(
+        !env.iter()
+            .any(|line| line == "ANTHROPIC_AUTH_TOKEN=session-token"),
+        "{env:?}"
+    );
+
+    // Operator extra args win over the plan's model and effort.
+    let override_adapter: Arc<dyn berry_runner::AgentAdapter> = Arc::new(ClaudeAdapter::from_spec(
+        &format!("claude:{} --model op-model --effort low", path.display()),
+    ));
+    let runner = TurnRunner::new("sess-launch", override_adapter);
+    runner.apply_model_config(None, Some("high".into()));
+    runner.apply_model_launch(Some(launch("glm-5.4")), Some(relay()));
+    run(runner).await;
+    let args = read("args.txt");
+    assert_eq!(
+        args.iter().filter(|arg| *arg == "--model").count(),
+        1,
+        "{args:?}"
+    );
+    assert_eq!(after("--model", &args), Some("op-model"));
+    assert_eq!(
+        args.iter().filter(|arg| *arg == "--effort").count(),
+        1,
+        "{args:?}"
+    );
+    assert_eq!(after("--effort", &args), Some("low"));
+    // The gateway is still the session's.
+    let env = read("env.txt");
+    assert!(
+        env.iter()
+            .any(|line| line == "ANTHROPIC_AUTH_TOKEN=session-token"),
+        "{env:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}

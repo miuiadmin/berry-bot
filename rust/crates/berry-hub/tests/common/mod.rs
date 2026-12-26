@@ -178,6 +178,7 @@ pub fn test_config(model_catalog_file: Option<PathBuf>) -> Config {
         max_attachment_bytes_per_prompt: DEFAULT_MAX_ATTACHMENT_BYTES_PER_PROMPT,
         max_scratchlist_attachments: DEFAULT_MAX_SCRATCHLIST_ATTACHMENTS,
         public_url: None,
+        secret_key: None,
         directory_roots: Vec::new(),
         directory_max_entries: DEFAULT_DIRECTORY_MAX_ENTRIES,
         bind_code_ttl_ms: DEFAULT_BIND_CODE_TTL_MS,
@@ -210,6 +211,10 @@ impl Hub {
 
     pub async fn start_with_config(store: Store, config: Config) -> Result<Self, String> {
         let state = AppState::new(store, config).map_err(|err| err.to_string())?;
+        state
+            .load_model_catalog()
+            .await
+            .map_err(|err| err.to_string())?;
         berry_hub::state::spawn_background_tasks(&state);
         let app = router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")

@@ -15036,6 +15036,13 @@
                 "null"
               ]
             },
+            "available": {
+              "description": "Whether the machine the list was asked for can use the model just now\n(`false` carries `unavailable_reason`).",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "contextWindow": {
               "default": null,
               "format": "int64",
@@ -15075,6 +15082,13 @@
             "id": {
               "type": "string"
             },
+            "isCurrent": {
+              "description": "Whether the session the list was asked for runs on this model now.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "maxOutputTokens": {
               "default": null,
               "format": "int64",
@@ -15104,6 +15118,19 @@
               },
               "type": "array"
             },
+            "sourceId": {
+              "description": "The catalog gateway a model is on (`src_…`), when it is one of the\nmodel catalog's (E-07); `id` is then the picker's value.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sourceName": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "supportsVision": {
               "default": null,
               "type": [
@@ -15117,6 +15144,13 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            "unavailableReason": {
+              "description": "Why not: `no-key`, `machine-offline`, `machine-local`, `not-mounted`.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -15128,6 +15162,13 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "`GET /api/v1/models` response. `source` is `\"builtin\"` for the built-in\ncatalog or `\"file:<path>\"` when loaded from `BERRY_MODEL_CATALOG_FILE`.\n`updatedAt` is the catalog file's mtime in epoch milliseconds (`null` for\nthe built-in list).",
       "properties": {
+        "currentEffortId": {
+          "description": "The effort the session the list was asked for runs with now, when it\nsays one (the picker opens on it).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "models": {
           "items": {
             "$ref": "#/$defs/ModelInfo"
@@ -15164,6 +15205,13 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "available": {
+          "description": "Whether the machine the list was asked for can use the model just now\n(`false` carries `unavailable_reason`).",
+          "type": [
+            "boolean",
             "null"
           ]
         },
@@ -15206,6 +15254,13 @@
         "id": {
           "type": "string"
         },
+        "isCurrent": {
+          "description": "Whether the session the list was asked for runs on this model now.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "maxOutputTokens": {
           "default": null,
           "format": "int64",
@@ -15235,6 +15290,19 @@
           },
           "type": "array"
         },
+        "sourceId": {
+          "description": "The catalog gateway a model is on (`src_…`), when it is one of the\nmodel catalog's (E-07); `id` is then the picker's value.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sourceName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "supportsVision": {
           "default": null,
           "type": [
@@ -15248,6 +15316,13 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "unavailableReason": {
+          "description": "Why not: `no-key`, `machine-offline`, `machine-local`, `not-mounted`.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -15907,6 +15982,306 @@
           ],
           "type": "object"
         },
+        "ClaudeLaunch": {
+          "description": "Claude Code: the gateway to point the CLI at, and the model seats.",
+          "properties": {
+            "baseUrl": {
+              "description": "The gateway's address as the catalog has it.",
+              "type": "string"
+            },
+            "env": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Seat environment variables (no key values); empty strings blank a\nvariable the machine's own settings would otherwise set.",
+              "type": "object"
+            },
+            "keyHere": {
+              "description": "The machine reaches the gateway itself: it is on its own loopback\naddress, or the machine holds the key and the hub does not. The runner\npoints the CLI at `base_url` with the machine's own key.",
+              "type": "boolean"
+            },
+            "model": {
+              "description": "The model string Claude Code is started with; empty means default.",
+              "type": "string"
+            },
+            "sourceId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sourceId",
+            "baseUrl",
+            "model",
+            "env",
+            "keyHere"
+          ],
+          "type": "object"
+        },
+        "DshFixedModel": {
+          "description": "One model under the pointed fixed route.",
+          "properties": {
+            "model": {
+              "$ref": "#/$defs/DshModelEntry"
+            },
+            "sourceId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sourceId",
+            "model"
+          ],
+          "type": "object"
+        },
+        "DshFixedRoute": {
+          "description": "The fixed route of a machine whose own dsh routes another tool wrote,\npointed at the relay with the models of the gateways reached through it.",
+          "properties": {
+            "apiKeyEnv": {
+              "description": "`BERRY_DSH_KEY_FIXED`, or the machine's own key variable when the\nroute keeps the machine's own gateway and the hub does not hold it.",
+              "type": "string"
+            },
+            "baseUrl": {
+              "description": "The address the route is pointed at.",
+              "type": "string"
+            },
+            "models": {
+              "items": {
+                "$ref": "#/$defs/DshFixedModel"
+              },
+              "type": "array"
+            },
+            "original": {
+              "description": "The route's own configuration minus what this plan replaces."
+            }
+          },
+          "required": [
+            "original",
+            "baseUrl",
+            "apiKeyEnv",
+            "models"
+          ],
+          "type": "object"
+        },
+        "DshLaunch": {
+          "description": "dsh: the routes of the catalog and the machine's own, as the session's\noverlay defines them.",
+          "properties": {
+            "fixed": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/DshFixedRoute"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "own": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/DshOwnRoute"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "ownRoutes": {
+              "items": {
+                "$ref": "#/$defs/DshOwnRouteRow"
+              },
+              "type": "array"
+            },
+            "routes": {
+              "default": [],
+              "items": {
+                "$ref": "#/$defs/DshRoute"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "DshModelEntry": {
+          "description": "A model as a launch plan may carry it.",
+          "properties": {
+            "contextWindow": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "maxTokens": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": "object"
+        },
+        "DshOwnRoute": {
+          "description": "The machine's own fixed route, with the catalog's models of its gateway.",
+          "properties": {
+            "config": true,
+            "models": {
+              "items": {
+                "$ref": "#/$defs/DshModelEntry"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "config",
+            "models"
+          ],
+          "type": "object"
+        },
+        "DshOwnRouteModel": {
+          "description": "A model the machine's own route lists, as the plan writes it back.",
+          "properties": {
+            "model": {
+              "$ref": "#/$defs/DshModelEntry"
+            },
+            "raw": true
+          },
+          "required": [
+            "model"
+          ],
+          "type": "object"
+        },
+        "DshOwnRouteRow": {
+          "description": "One of the machine's own dsh routes, written back beside the catalog's.",
+          "properties": {
+            "config": {
+              "description": "The route as the machine has it, its address as its protocol asks."
+            },
+            "models": {
+              "items": {
+                "$ref": "#/$defs/DshOwnRouteModel"
+              },
+              "type": "array"
+            },
+            "route": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "route",
+            "config",
+            "models"
+          ],
+          "type": "object"
+        },
+        "DshRoute": {
+          "description": "A gateway mounted as a route of the session's dsh.",
+          "properties": {
+            "api": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "apiKeyEnv": {
+              "description": "`BERRY_DSH_KEY_<id>`: the variable the session's token (or, when\n`key_here`, the machine's own key) is handed to dsh in.",
+              "type": "string"
+            },
+            "baseUrl": {
+              "type": "string"
+            },
+            "displayName": {
+              "type": "string"
+            },
+            "keyHere": {
+              "type": "boolean"
+            },
+            "models": {
+              "items": {
+                "$ref": "#/$defs/DshModelEntry"
+              },
+              "type": "array"
+            },
+            "provider": true,
+            "rawModels": {
+              "additionalProperties": true,
+              "description": "The gateway's own definitions of the models, kept as they were.",
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "route": {
+              "description": "`berry-<id>`, or a name a session gives its gateway.",
+              "type": "string"
+            },
+            "sourceId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "route",
+            "displayName",
+            "sourceId",
+            "baseUrl",
+            "apiKeyEnv",
+            "models",
+            "keyHere"
+          ],
+          "type": "object"
+        },
+        "ModelLaunchPlan": {
+          "description": "How the session's agent reaches its model for a turn.",
+          "properties": {
+            "catalogRevision": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "claude": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ClaudeLaunch"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "dsh": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/DshLaunch"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "model": {
+              "description": "The model string native to the agent the session is started with;\n`None` keeps what the session has.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "catalogRevision"
+          ],
+          "type": "object"
+        },
         "PromptSession": {
           "description": "What the hub states about a session with a prompt.",
           "properties": {
@@ -15929,6 +16304,17 @@
                 "null"
               ]
             },
+            "modelLaunch": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ModelLaunchPlan"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "How the agent reaches the session's model for this turn, built by the\nhub from the model catalog (H-12, E-08). It carries no key: a gateway\nthe machine cannot reach itself is reached through the hub's relay\nwith `relay`. Absent when the catalog says nothing for the session."
+            },
             "permissionMode": {
               "type": [
                 "string",
@@ -15940,8 +16326,48 @@
                 "string",
                 "null"
               ]
+            },
+            "relay": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RelayGrant"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
+          "type": "object"
+        },
+        "RelayGrant": {
+          "description": "The session's grant to call gateways through the hub's relay: a token for\nexactly the gateways the plan reaches through the hub, idle-expiring.",
+          "properties": {
+            "expiresAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "sources": {
+              "description": "`claude:src_…` / `dsh:src_…`.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "token": {
+              "type": "string"
+            },
+            "urlBase": {
+              "description": "`<hub public url>/api/v1/relay`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "urlBase",
+            "token",
+            "sources",
+            "expiresAt"
+          ],
           "type": "object"
         }
       },

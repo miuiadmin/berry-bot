@@ -272,6 +272,21 @@ async fn handle_frame(
         }
     };
     let Some(method) = frame.method.clone() else {
+        // The answer to a request the hub sent this runner (`hub.collect`).
+        if let Some(id) = frame.id {
+            let pending = state
+                .runner_rpc
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(&id);
+            if let Some(tx) = pending {
+                let answer = match frame.error {
+                    Some(err) => Err(err),
+                    None => Ok(frame.result.unwrap_or(Value::Null)),
+                };
+                let _ = tx.send(answer);
+            }
+        }
         return true;
     };
     let id = frame.id.clone();
@@ -473,6 +488,9 @@ async fn handle_hello(
     // stale active tracking and try to dispatch the head of each session's
     // queue (runner reconnect auto-dispatch).
     crate::queue::dispatch_queue_for_machine(state, &machine_id).await;
+    // A runner that can have its setup read hands its gateways' keys up
+    // when its record is missing or stale (E-07).
+    crate::model_catalog_http::collect_if_stale(state, &machine_id, hello.capabilities.as_ref());
     true
 }
 

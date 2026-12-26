@@ -949,11 +949,15 @@ impl ClaudeAdapter {
             .extra_args
             .iter()
             .any(|arg| arg == "--model" || arg.starts_with("--model="));
-        let model_flag = match ctx
-            .model
-            .as_deref()
-            .map(str::trim)
-            .filter(|m| !m.is_empty())
+        // With a launch plan the model is the plan's (the session's stored
+        // value may name the gateway rather than the model); else what the
+        // session stores.
+        let model_flag = match crate::model_launch::claude_model(
+            ctx.model_launch.as_ref(),
+            ctx.model.as_deref(),
+        )
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
         {
             Some(model) => {
                 if operator_has_model_flag {
@@ -968,6 +972,22 @@ impl ClaudeAdapter {
                 }
             }
             None => None,
+        };
+        let operator_has_effort_flag = self
+            .extra_args
+            .iter()
+            .any(|arg| arg == "--effort" || arg.starts_with("--effort="));
+        let effort_flag = match crate::model_launch::claude_effort(ctx.reasoning_effort.as_deref())
+        {
+            Some(effort) if operator_has_effort_flag => {
+                tracing::info!(
+                    session_id = %ctx.session_id,
+                    effort = %effort,
+                    "effort already supplied in extra args; operator value kept"
+                );
+                None
+            }
+            effort => effort,
         };
         let operator_has_resume_flag = self.extra_args.iter().any(|arg| {
             matches!(
@@ -1002,6 +1022,28 @@ impl ClaudeAdapter {
         }
         if let Some(model) = &model_flag {
             cmd.args(["--model", model]);
+        }
+        if let Some(effort) = &effort_flag {
+            cmd.args(["--effort", effort]);
+        }
+        // How the CLI reaches the session's model (E-08): through the hub's
+        // relay with the session's token, or — for a gateway this machine
+        // reaches itself — the machine's own settings' key. A gateway the
+        // machine is to reach itself but holds no key for leaves the CLI on
+        // what the machine has.
+        if let Some(launch) = ctx.model_launch.as_ref() {
+            match crate::model_launch::claude_env(launch, ctx.relay.as_ref()) {
+                Some(env) => {
+                    cmd.envs(&env);
+                }
+                None if launch.claude.is_some() => {
+                    tracing::warn!(
+                        session_id = %ctx.session_id,
+                        "the session's gateway cannot be reached from this machine; claude runs on what it has"
+                    );
+                }
+                None => {}
+            }
         }
         if let Some(resume) = &resume_flag {
             cmd.args(["--resume", resume]);

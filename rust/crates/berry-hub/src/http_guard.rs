@@ -182,7 +182,9 @@ pub async fn guard_middleware(
         }
     }
 
-    if !state.http_rate_limit.disabled() {
+    // The model relay brings its own limits (per session, per address and
+    // for callers without a token); an agent's calls are not page requests.
+    if !state.http_rate_limit.disabled() && !request.uri().path().starts_with("/api/v1/relay/") {
         let key = caller_key(request.headers(), request.uri());
         if let Err(retry_after) = state.http_rate_limit.check(&key) {
             return ApiError::new(

@@ -2067,6 +2067,8 @@ async fn a_prompt_carries_the_session_settings_to_a_fresh_runner() {
             permission_mode: Some("default".into()),
             interaction_mode: None,
             reasoning_effort: Some("high".into()),
+            model_launch: None,
+            relay: None,
         }),
     }];
     let hub = tokio::spawn(multi_prompt_hub(listener, prompts));
@@ -2121,4 +2123,222 @@ fn receipt_state(result: &HubResult, command_id: &str) -> String {
         .unwrap_or_else(|| panic!("receipt for {command_id}"))
         .state
         .clone()
+}
+
+/// A hub that asks `hub.collect` right after the hello, then sends one prompt.
+async fn collecting_hub(listener: TcpListener, prompt: PromptCommandParams) -> (Value, HubResult) {
+    let (tcp, _) = listener.accept().await.expect("accept runner");
+    let ws = tokio_tungstenite::accept_async(tcp)
+        .await
+        .expect("ws handshake");
+    let (mut sink, mut stream) = ws.split();
+    let mut result = HubResult::default();
+
+    let mut collect_answer = None;
+    let setup = async {
+        loop {
+            let msg = stream.next().await.expect("ws frame").expect("ws frame ok");
+            let text = match msg {
+                Message::Text(t) => t.to_string(),
+                _ => continue,
+            };
+            let Ok(frame) = serde_json::from_str::<AnyFrame>(&text) else {
+                continue;
+            };
+            match frame.method.as_deref() {
+                Some(m) if m == methods::RUNNER_HELLO => {
+                    let id = frame.id.clone().expect("hello id");
+                    let hello: RunnerHello =
+                        serde_json::from_value(frame.params.clone().unwrap_or(Value::Null))
+                            .expect("RunnerHello params");
+                    result.hello = Some(hello);
+                    let resp = RpcResponse {
+                        id,
+                        result: Some(json!({
+                            "hubVersion": "test",
+                            "protocolVersion": 1,
+                            "apiVersion": 1
+                        })),
+                        error: None,
+                    };
+                    sink.send(Message::Text(serde_json::to_string(&resp).unwrap().into()))
+                        .await
+                        .unwrap();
+                    // The machine's record is missing: the hub asks what it has.
+                    let collect = json!({
+                        "id": "collect-1",
+                        "method": methods::HUB_COLLECT,
+                        "params": {"claude": true, "keyEnvNames": ["BERRY_TEST_KEY_NOBODY_SETS"]}
+                    });
+                    sink.send(Message::Text(
+                        serde_json::to_string(&collect).unwrap().into(),
+                    ))
+                    .await
+                    .unwrap();
+                }
+                Some(m) if m == methods::RUNNER_HEARTBEAT && collect_answer.is_some() => break,
+                _ => {}
+            }
+            if let Some(id) = frame.id.as_deref()
+                && id == "collect-1"
+            {
+                collect_answer = Some(frame.result.clone().unwrap_or(Value::Null));
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), setup)
+        .await
+        .expect("hello + collect answer + first heartbeat within 5s");
+
+    let notification = RpcNotification {
+        method: methods::HUB_COMMAND_PROMPT.into(),
+        params: Some(serde_json::to_value(prompt).unwrap()),
+    };
+    sink.send(Message::Text(
+        serde_json::to_string(&notification).unwrap().into(),
+    ))
+    .await
+    .unwrap();
+
+    let collect = async {
+        loop {
+            let msg = stream
+                .next()
+                .await
+                .expect("runner frame")
+                .expect("ws frame ok");
+            let text = match msg {
+                Message::Text(t) => t.to_string(),
+                _ => continue,
+            };
+            let Ok(frame) = serde_json::from_str::<AnyFrame>(&text) else {
+                continue;
+            };
+            let method = frame.method.clone().unwrap_or_default();
+            let params = frame.params.clone().unwrap_or(Value::Null);
+            match method.as_str() {
+                m if m == methods::RUNNER_HEARTBEAT => result.heartbeats.push(params),
+                m if m == methods::RUNNER_EVENT => {
+                    let batch: RunnerEventBatch =
+                        serde_json::from_value(params).expect("RunnerEventBatch");
+                    result.events.extend(batch.events);
+                }
+                m if m == methods::RUNNER_COMMAND_RECEIPT => {
+                    let receipt: RunnerCommandReceipt =
+                        serde_json::from_value(params).expect("RunnerCommandReceipt");
+                    let done = receipt.command_id == "cmd-1";
+                    result.receipts.push(receipt);
+                    if done {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), collect)
+        .await
+        .expect("the prompt answered within 30s");
+    (collect_answer.expect("the collect was answered"), result)
+}
+
+#[tokio::test]
+async fn the_runner_answers_a_collect_and_takes_the_launch_with_the_prompt() {
+    use berry_protocol::{ClaudeLaunch, ModelLaunchPlan, RelayGrant};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let launch = ModelLaunchPlan {
+        catalog_revision: 7,
+        model: Some("glm-5.4".into()),
+        claude: Some(ClaudeLaunch {
+            source_id: "src_aaaaaaaa".into(),
+            base_url: "https://gw.example.com".into(),
+            model: "glm-5.4".into(),
+            env: std::collections::BTreeMap::from([(
+                "ANTHROPIC_MODEL".to_string(),
+                "glm-5.4".to_string(),
+            )]),
+            key_here: false,
+        }),
+        dsh: None,
+    };
+    let relay = RelayGrant {
+        url_base: "https://hub.test/api/v1/relay".into(),
+        token: "session-token".into(),
+        sources: vec!["claude:src_aaaaaaaa".into()],
+        expires_at: 0,
+    };
+    let prompt = PromptCommandParams {
+        command_id: "cmd-1".into(),
+        session_id: "sess-1".into(),
+        prompt: "hi".into(),
+        client_message_id: None,
+        cwd: None,
+        attachments: None,
+        session: Some(PromptSession {
+            agent: Some("mock".into()),
+            model_launch: Some(launch),
+            relay: Some(relay),
+            ..Default::default()
+        }),
+    };
+    let hub = tokio::spawn(collecting_hub(listener, prompt));
+
+    let shutdown = CancellationToken::new();
+    let config = RunnerConfig {
+        hub_url: format!("ws://{addr}/ws/v1/runner"),
+        token: "test-token".into(),
+        machine_id: "machine-test".into(),
+        agent_spec: format!("mock:{}", mock_agent_path()),
+        heartbeat_ms: 25,
+        permissions: PermissionMode::Defer,
+        ..Default::default()
+    };
+    let runner_shutdown = shutdown.clone();
+    let runner =
+        tokio::spawn(async move { berry_runner::run_forever(config, runner_shutdown).await });
+
+    let (answer, result) = tokio::time::timeout(Duration::from_secs(60), hub)
+        .await
+        .expect("hub finished in time")
+        .expect("hub task ok");
+    shutdown.cancel();
+    let _ = tokio::time::timeout(Duration::from_secs(5), runner).await;
+
+    // The machine says it can hand its setup up, and the answer is shaped as
+    // the hub reads it: a status, and only the keys it was asked for (a
+    // variable nobody sets is left out, not sent blank).
+    assert_eq!(
+        result
+            .hello
+            .as_ref()
+            .unwrap()
+            .capabilities
+            .as_ref()
+            .unwrap()["modelSetup"],
+        true
+    );
+    assert!(answer["claude"]["status"].is_string(), "{answer}");
+    assert!(
+        ["managed", "legacy", "unconfigured"]
+            .contains(&answer["claude"]["status"].as_str().unwrap()),
+        "{answer}"
+    );
+    assert!(answer["keyRefs"].is_object(), "{answer}");
+    assert!(
+        answer["keyRefs"]
+            .get("BERRY_TEST_KEY_NOBODY_SETS")
+            .is_none(),
+        "{answer}"
+    );
+
+    // The turn carries the plan without harm.
+    let receipt = receipt_state(&result, "cmd-1");
+    assert_eq!(receipt, "applied");
+    assert!(
+        result
+            .events
+            .iter()
+            .any(|ev| ev.payload.type_name() == "turn.ended")
+    );
 }

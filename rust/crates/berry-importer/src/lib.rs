@@ -43,6 +43,7 @@
 //!
 //! Legacy decoding is allowed to live ONLY here (ADR 0001).
 
+pub mod catalog;
 pub mod claude_transcript;
 pub mod codex_transcript;
 pub mod cursor_transcript;
@@ -119,6 +120,7 @@ pub struct ImportReport {
     pub duration_ms: u64,
 }
 
+pub use catalog::{CatalogImportReport, import_catalog, import_catalog_async};
 pub use claude_transcript::{
     import_claude_transcripts, import_claude_transcripts_async, scan_claude_transcripts,
 };

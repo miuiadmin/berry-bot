@@ -49,6 +49,12 @@ pub struct TurnContext {
     pub model: Option<String>,
     /// H-12: effective reasoning effort override (runner-local extension).
     pub reasoning_effort: Option<String>,
+    /// E-08: how the hub said the agent reaches the session's model this
+    /// turn, and the session's relay token for the gateways it reaches
+    /// through the hub. Adapters that take a model gateway use it
+    /// (`crate::model_launch`); the others ignore it.
+    pub model_launch: Option<berry_protocol::ModelLaunchPlan>,
+    pub relay: Option<berry_protocol::RelayGrant>,
     /// H-16: child-process tracker used by adapters to record spawned agent
     /// pids for orphan cleanup.
     pub processes: Option<Arc<crate::process::ProcessTracker>>,

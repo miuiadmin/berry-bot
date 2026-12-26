@@ -19,11 +19,11 @@ use berry_protocol::{
     ForkSessionRequest, ForkSessionResponse, GoalCommandParams, GoalCommandRequest,
     GoalCommandResponse, GoalRecord, GoalStatus, HealthResponse, HubSnapshotRequired, LoginRequest,
     LoginResponse, MarkSessionReadRequest, MeResponse, MessageDeleteResponse, ModelCatalogResponse,
-    Origin, PROTOCOL_VERSION, PatchSessionRequest, PlanResponseCommandParams, PlanResponseRequest,
-    PlanResponseResponse, PromptCommandParams, PromptSession, QueuedPromptActionResponse,
-    RegisterDeviceRequest, RegisterRequest, RegisterResponse, RespondPermissionParams,
-    RespondQuestionParams, RewindSessionRequest, RewindSessionResponse, SearchResponse,
-    SessionConfigCommandParams, SessionDto, SessionListResponse, SessionModeDto,
+    ModelInfo, Origin, PROTOCOL_VERSION, PatchSessionRequest, PlanResponseCommandParams,
+    PlanResponseRequest, PlanResponseResponse, PromptCommandParams, PromptSession,
+    QueuedPromptActionResponse, RegisterDeviceRequest, RegisterRequest, RegisterResponse,
+    RespondPermissionParams, RespondQuestionParams, RewindSessionRequest, RewindSessionResponse,
+    SearchResponse, SessionConfigCommandParams, SessionDto, SessionListResponse, SessionModeDto,
     SessionQueueResponse, SessionReadStateResponse, SetSessionModeRequest, SetSessionModeResponse,
     SourceKind, TruncateMessagesRequest, UsageSummaryResponse, derive_event_id, methods,
 };
@@ -156,6 +156,12 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/v1/telemetry/summary", get(crate::telemetry::summary))
         .merge(files_router())
+        // --- model catalog, pickers and relay (E-07, E-08, H-12) -----------
+        .merge(crate::model_catalog_http::router())
+        .route(
+            "/api/v1/relay/{agent}/{gateway}/{*tail}",
+            axum::routing::any(crate::relay::relay),
+        )
         .route("/ws/v1/runner", get(crate::ws_runner::runner_ws_handler))
         .route("/ws/v1/client", get(crate::ws_client::client_ws_handler))
         .route("/ws/v1/terminal", get(crate::terminal::terminal_ws_handler))
@@ -826,7 +832,7 @@ fn apply_read_fields(dto: &mut SessionDto, last_seq: i64, last_read: Option<i64>
     dto.unread_count = Some((last_seq - read).max(0));
 }
 
-async fn decorate_session_dto_for_caller(
+pub(crate) async fn decorate_session_dto_for_caller(
     state: &AppState,
     caller: &Caller,
     row: &SessionRow,
@@ -1041,6 +1047,11 @@ async fn patch_session(
             .execute(state.store.pool())
             .await
             .map_err(ApiError::from_db)?;
+        if status == "archived" {
+            // An archived session takes no more prompts: its relay tokens end
+            // with it (E-08).
+            state.model_catalog.revoke_session(&id).await;
+        }
     }
     // L-04: `epoch` is server-owned (advanced only by rewind); the legacy
     // `epoch` body field is intentionally ignored and never written back.
@@ -1094,6 +1105,7 @@ async fn delete_session(
             "session has queued prompts or an active turn",
         ));
     }
+    state.model_catalog.revoke_session(&id).await;
     state
         .store
         .delete_session_cascade(&id)
@@ -2431,7 +2443,11 @@ pub(crate) fn session_cwd(session: &SessionRow) -> Option<String> {
 /// sent with every prompt: the agent, the model, the reasoning effort and the
 /// modes as stored. A runner that connected after these were set would
 /// otherwise learn none of them until a client changed one.
-pub(crate) fn prompt_session_info(session: &SessionRow) -> Option<PromptSession> {
+pub(crate) async fn prompt_session_info(
+    state: &AppState,
+    session: &SessionRow,
+    command_id: &str,
+) -> Result<PromptSession, ApiError> {
     let non_blank = |value: Option<&str>| {
         value
             .map(str::trim)
@@ -2445,13 +2461,39 @@ pub(crate) fn prompt_session_info(session: &SessionRow) -> Option<PromptSession>
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string);
-    Some(PromptSession {
+    let mut stated = PromptSession {
         agent: non_blank(session.agent.as_deref()),
         model: non_blank(session.model.as_deref()),
         permission_mode: non_blank(session.permission_mode.as_deref()),
         interaction_mode: non_blank(session.interaction_mode.as_deref()),
         reasoning_effort,
-    })
+        model_launch: None,
+        relay: None,
+    };
+    // How the agent reaches the session's model this turn (the catalog's
+    // plan), and the session's grant for the gateways the plan reaches
+    // through the hub. A plan that needs the relay and cannot have a token
+    // refuses the prompt here, with the reason, rather than starting a turn
+    // whose first model call would fail.
+    match state
+        .model_catalog
+        .session_launch(session, Some(command_id))
+        .await
+    {
+        Ok(Some((launch, relay))) => {
+            stated.model_launch = Some(launch);
+            stated.relay = relay;
+        }
+        Ok(None) => {}
+        Err(err) => {
+            tracing::warn!(session_id = %session.id, error = %err, "the session's model cannot be reached");
+            return Err(ApiError::conflict(
+                "model_relay_unavailable",
+                err.to_string(),
+            ));
+        }
+    }
+    Ok(stated)
 }
 
 /// Resolve the online runner connection that owns `session` (M-03).
@@ -2649,7 +2691,7 @@ pub async fn dispatch_prompt(
             client_message_id: client_message_id.map(str::to_string),
             cwd,
             attachments: (!resolved_attachments.is_empty()).then(|| resolved_attachments.clone()),
-            session: prompt_session_info(&session),
+            session: Some(prompt_session_info(state, &session, &command_id).await?),
         };
         let params_value = serde_json::to_value(&params)
             .map_err(|_| ApiError::internal("failed to serialize command params"))?;
@@ -3247,16 +3289,118 @@ async fn list_models(
     headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<Json<ModelCatalogResponse>, ApiError> {
-    require_client(&state, &headers).await?;
+    let caller = require_client(&state, &headers).await?;
     let agent = query
         .get("agent")
         .map(|s| s.trim())
         .filter(|s| !s.is_empty());
-    let models = filter_models_for_agent(&state.model_catalog_models, agent);
+    let snap = state.model_catalog.snapshot().await;
+    // The catalog answers for the agents it serves (with `machine`, each
+    // model says whether that machine can use it; with `session`, the
+    // session's machine is taken). Any other agent — and a catalog that is
+    // off or has no gateway for the agent — lists the static catalog.
+    let serves = !snap.disabled
+        && agent.is_some_and(|agent| berry_protocol::RELAY_AGENTS.contains(&agent))
+        && snap
+            .sources
+            .iter()
+            .any(|entry| agent.is_some_and(|agent| entry.source.serves(agent)));
+    if !serves {
+        let models = filter_models_for_agent(&state.model_catalog_models, agent);
+        return Ok(Json(ModelCatalogResponse {
+            models,
+            source: state.model_catalog_source.clone(),
+            updated_at: state.model_catalog_updated_at,
+            current_effort_id: None,
+        }));
+    }
+    let agent = agent.unwrap_or_default();
+    let scope = query
+        .get("session")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let mut machine = query
+        .get("machine")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let mut current: Option<(String, Option<String>)> = None;
+    let mut session_effort: Option<String> = None;
+    if let Some(id) = scope {
+        let session = fetch_session_for_caller(&state, &caller, &id).await?;
+        session_effort = session
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata.get("modelReasoningEffort"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        machine = session
+            .machine_id
+            .clone()
+            .filter(|m| !m.trim().is_empty())
+            .or(machine);
+        current = session.model.clone().map(|model| {
+            (
+                model,
+                session
+                    .metadata
+                    .as_ref()
+                    .and_then(|metadata| metadata.get("modelSourceId"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            )
+        });
+    }
+    let rows = match (&machine, agent) {
+        (Some(machine_id), "claude") => crate::model_catalog::plan::claude_picker_rows(
+            &snap,
+            machine_id,
+            current
+                .as_ref()
+                .map(|(model, source)| (source.clone().unwrap_or_default(), model.clone()))
+                .as_ref()
+                .map(|(source, model)| (source.as_str(), model.as_str())),
+        ),
+        (Some(machine_id), _) => crate::model_catalog::plan::dsh_picker_rows(
+            &snap,
+            machine_id,
+            current
+                .as_ref()
+                .map(|(model, source)| (model.as_str(), source.as_deref())),
+        ),
+        // No machine asked: every ticked model of every gateway, with no
+        // availability to state.
+        (None, _) => crate::model_catalog::plan::picker_rows_without_machine(&snap, agent),
+    };
+    let models = rows
+        .into_iter()
+        .map(|row| ModelInfo {
+            id: row.value,
+            name: Some(row.name),
+            provider: row.source_id.clone(),
+            group: Some(agent.to_string()),
+            description: None,
+            context_window: None,
+            max_output_tokens: None,
+            reasoning_effort_options: row.efforts,
+            default_reasoning_effort: None,
+            supports_vision: None,
+            agents: Some(vec![agent.to_string()]),
+            tags: Vec::new(),
+            deprecated: None,
+            source_id: row.source_id,
+            source_name: row.source_name,
+            available: machine.is_some().then_some(row.available),
+            unavailable_reason: row.unavailable_reason.map(str::to_string),
+            is_current: current.is_some().then_some(row.is_current),
+        })
+        .collect();
     Ok(Json(ModelCatalogResponse {
         models,
-        source: state.model_catalog_source.clone(),
-        updated_at: state.model_catalog_updated_at,
+        source: "catalog".to_string(),
+        updated_at: Some(snap.updated_at),
+        current_effort_id: session_effort,
     }))
 }
 

@@ -369,7 +369,14 @@ pub async fn steer_queued_prompt(
         // persisted in the queue row).
         cwd: session_cwd(session),
         attachments: (!item.attachments.is_empty()).then(|| item.attachments.clone()),
-        session: prompt_session_info(session),
+        session: match prompt_session_info(state, session, &item.command_id).await {
+            Ok(stated) => Some(stated),
+            Err(err) => {
+                restore_active(state, session_id, active_before, old_turn_id.as_deref()).await;
+                restore_queue_row(state, &item, session_id).await;
+                return Err(err);
+            }
+        },
     };
     let frame = match serde_json::to_value(&params) {
         Ok(value) => notification(methods::HUB_COMMAND_PROMPT, value),
@@ -490,7 +497,15 @@ async fn dispatch_next_queued_locked(state: &AppState, session_id: &str) {
             // one persisted in the queue row).
             cwd: session_cwd(&session),
             attachments: (!item.attachments.is_empty()).then(|| item.attachments.clone()),
-            session: prompt_session_info(&session),
+            session: match prompt_session_info(state, &session, &item.command_id).await {
+                Ok(stated) => Some(stated),
+                Err(err) => {
+                    // Nothing was removed yet: the prompt stays queued until
+                    // the session's model can be reached again.
+                    tracing::error!(session_id, error = %err, "queued prompt not dispatched: the session's model cannot be reached");
+                    return;
+                }
+            },
         };
         let frame = match serde_json::to_value(&params) {
             Ok(value) => notification(methods::HUB_COMMAND_PROMPT, value),

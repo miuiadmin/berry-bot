@@ -1,0 +1,810 @@
+//! REST of the model catalog (E-07, H-12): the settings page's routes under
+//! `/api/v1/model-catalog`, the pickers' `/api/v1/models`, the per-session
+//! model pick, and reading a machine's setup through its runner
+//! (`hub.collect`). The relay itself is [`crate::relay`].
+//!
+//! The catalog is one owner's: its routes answer the static admin token only
+//! (a logged-in user's token gets 403), as the legacy hub answered only the
+//! `default` namespace.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
+use axum::response::{IntoResponse, Response};
+use axum::{Json, Router};
+use berry_protocol::{
+    AddModelCatalogModelRequest, CollectModelSetupRequest, CollectModelSetupResponse, RELAY_AGENTS,
+    SetSessionModelRequest, SetSessionModelResponse, UpdateModelCatalogModelRequest,
+    UpdateModelCatalogSourceRequest, methods,
+};
+use berry_store::MachineRow;
+use serde_json::{Value, json};
+
+use crate::auth::Caller;
+use crate::error::ApiError;
+use crate::http::{fetch_session_for_caller, require_client};
+use crate::model_catalog::{CatalogError, runner_reads_its_setup};
+use crate::state::{AppState, RunnerHandle};
+
+/// How long a runner has to answer `hub.collect`.
+const COLLECT_TIMEOUT: Duration = Duration::from_secs(20);
+/// A machine whose setup was read less than this ago is not read again on
+/// every reconnect.
+const RECOLLECT_EVERY_MS: i64 = 10 * 60 * 1000;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/api/v1/model-catalog",
+            axum::routing::get(status).delete(disable),
+        )
+        .route("/api/v1/model-catalog/calls", axum::routing::get(calls))
+        .route(
+            "/api/v1/model-catalog/sources/{id}",
+            axum::routing::patch(update_source).delete(delete_source),
+        )
+        .route(
+            "/api/v1/model-catalog/sources/{id}/discover",
+            axum::routing::post(discover_source),
+        )
+        .route(
+            "/api/v1/model-catalog/models",
+            axum::routing::post(add_model),
+        )
+        .route(
+            "/api/v1/model-catalog/models/shown",
+            axum::routing::post(set_models_shown),
+        )
+        .route(
+            "/api/v1/model-catalog/models/{id}",
+            axum::routing::patch(update_model).delete(delete_model),
+        )
+        .route(
+            "/api/v1/model-catalog/collect",
+            axum::routing::post(collect_all),
+        )
+        .route(
+            "/api/v1/model-catalog/machines/{id}/collect",
+            axum::routing::post(collect_machine),
+        )
+        .route(
+            "/api/v1/model-catalog/machines/{id}/probe",
+            axum::routing::post(probe_machine),
+        )
+        .route(
+            "/api/v1/model-catalog/machines/{id}",
+            axum::routing::delete(delete_machine),
+        )
+        .route(
+            "/api/v1/model-catalog/unreadable/acknowledge",
+            axum::routing::post(acknowledge),
+        )
+        .route(
+            "/api/v1/sessions/{id}/model",
+            axum::routing::post(set_session_model),
+        )
+}
+
+fn catalog_error(err: CatalogError) -> ApiError {
+    match err {
+        CatalogError::Unavailable(message) => ApiError::new(
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            "catalog-unavailable",
+            message,
+        ),
+        // The code the page reads is the catalog's own (`gateway-in-use`),
+        // with what it shows beside.
+        CatalogError::Conflict {
+            code,
+            message,
+            details,
+        } => ApiError::conflict(code, message).with_details(details),
+        CatalogError::NotFound(message) => ApiError::not_found("not_found", message),
+        CatalogError::BadRequest(message) => ApiError::bad_request("invalid_request", message),
+        CatalogError::Db(err) => ApiError::from_store(err),
+    }
+}
+
+/// The catalog's routes answer the owner's token only.
+async fn require_owner(state: &AppState, headers: &HeaderMap) -> Result<(), ApiError> {
+    match require_client(state, headers).await? {
+        Caller::Admin => Ok(()),
+        Caller::User { .. } => Err(ApiError::forbidden(
+            "owner_only",
+            "the model catalog is the owner's to change",
+        )),
+    }
+}
+
+async fn machines(state: &AppState) -> Result<Vec<MachineRow>, ApiError> {
+    state
+        .store
+        .list_machines(None)
+        .await
+        .map_err(ApiError::from_store)
+}
+
+async fn status(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(err) = require_owner(&state, &headers).await {
+        return err.into_response();
+    }
+    status_response(&state).await
+}
+
+async fn calls(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    if let Err(err) = require_owner(&state, &headers).await {
+        return err.into_response();
+    }
+    match state
+        .model_catalog
+        .calls(query.get("machineId").map(String::as_str))
+        .await
+    {
+        Ok(calls) => Json(calls).into_response(),
+        Err(err) => catalog_error(err).into_response(),
+    }
+}
+
+async fn update_source(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Result<Json<UpdateModelCatalogSourceRequest>, JsonRejection>,
+) -> Response {
+    if let Err(err) = require_owner(&state, &headers).await {
+        return err.into_response();
+    }
+    let request = match crate::http::parse_json(body) {
+        Ok(request) => request,
+        Err(err) => return err.into_response(),
+    };
+    if let Err(err) = state.model_catalog.update_source(&id, request).await {
+        return catalog_error(err).into_response();
+    }
+    status_response(&state).await
+}
+
+async fn delete_source(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(err) = require_owner(&state, &headers).await {
+        return err.into_response();
+    }
+    if let Err(err) = state.model_catalog.delete_source(&id).await {
+        return catalog_error(err).into_response();
+    }
+    Json(
+        state
+            .model_catalog
+            .status(&machines(&state).await.unwrap_or_default())
+            .await,
+    )
+    .into_response()
+}
+
+/// `POST /model-catalog/sources/{id}/discover`: ask the gateway for its
+/// models with the hub's own key.
+async fn discover_source(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(err) = require_owner(&state, &headers).await {
+        return err.into_response();
+    }
+    let (added, unreachable) = match state.model_catalog.discover(&[id]).await {
+        Ok(found) => found,
+        Err(err) => return catalog_error(err).into_response(),
+    };
+    let mut value = serde_json::to_value(
+        state
+            .model_catalog
+            .status(&machines(&state).await.unwrap_or_default())
+            .await,
+    )
+    .unwrap_or(Value::Null);
+    value["discovered"] = json!({"added": added, "unreachable": unreachable});
+    Json(value).into_response()
+}
+
+async fn add_model(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Result<Json<AddModelCatalogModelRequest>, JsonRejection>,
+) -> Response {
+    if let Err(err) = require_owner(&state, &headers).await {
+        return err.into_response();
+    }
+    let request = match crate::http::parse_json(body) {
+        Ok(request) => request,
+        Err(err) => return err.into_response(),
+    };
+    if let Err(err) = state
+        .model_catalog
+        .add_model(
+            &request.source_id,
+            &request.model,
+            request.name.as_deref(),
+            request.claude_model.as_deref(),
+        )
+        .await
+    {
+        return catalog_error(err).into_response();
+    }
+    status_response(&state).await
+}
+
+async fn update_model(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Result<Json<UpdateModelCatalogModelRequest>, JsonRejection>,
+) -> Response {
+    if let Err(err) = require_owner(&state, &headers).await {
+        return err.into_response();
+    }
+    let request = match crate::http::parse_json(body) {
+        Ok(request) => request,
+        Err(err) => return err.into_response(),
+    };
+    if let Err(err) = state.model_catalog.update_model(&id, request).await {
+        return catalog_error(err).into_response();
+    }
+    status_response(&state).await
+}
+
+async fn set_models_shown(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Result<Json<berry_protocol::SetModelsShownRequest>, JsonRejection>,
+) -> Response {
+    if let Err(err) = require_owner(&state, &headers).await {
+        return err.into_response();
+    }
+    let request = match crate::http::parse_json(body) {
+        Ok(request) => request,
+        Err(err) => return err.into_response(),
+    };
+    if request.ids.is_empty() || request.ids.len() > 4000 {
+        return ApiError::bad_request("invalid_request", "ids must name 1-4000 models")
+            .into_response();
+    }
+    if let Err(err) = state
+        .model_catalog
+        .set_models_shown(&request.ids, request.shown)
+        .await
+    {
+        return catalog_error(err).into_response();
+    }
+    status_response(&state).await
+}
+
+async fn delete_model(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(err) = require_owner(&state, &headers).await {
+        return err.into_response();
+    }
+    if let Err(err) = state.model_catalog.delete_model(&id).await {
+        return catalog_error(err).into_response();
+    }
+    status_response(&state).await
+}
+
+async fn status_response(state: &AppState) -> Response {
+    let machines = match machines(state).await {
+        Ok(machines) => machines,
+        Err(err) => return err.into_response(),
+    };
+    Json(state.model_catalog.status(&machines).await).into_response()
+}
+
+async fn delete_machine(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(err) = require_owner(&state, &headers).await {
+        return err.into_response();
+    }
+    if let Err(err) = state.model_catalog.delete_machine(&id).await {
+        return catalog_error(err).into_response();
+    }
+    status_response(&state).await
+}
+
+/// The catalog was set aside as unreadable: nothing of the kind happens here
+/// (the catalog lives in the store), so the acknowledgement is a no-op.
+async fn acknowledge(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(err) = require_owner(&state, &headers).await {
+        return err.into_response();
+    }
+    status_response(&state).await
+}
+
+async fn disable(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(err) = require_owner(&state, &headers).await {
+        return err.into_response();
+    }
+    if let Err(err) = state.model_catalog.disable().await {
+        return catalog_error(err).into_response();
+    }
+    status_response(&state).await
+}
+
+/// `POST /model-catalog/collect`: read every online machine.
+async fn collect_all(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(err) = require_owner(&state, &headers).await {
+        return err.into_response();
+    }
+    let online: Vec<(String, RunnerHandle)> = {
+        let guard = state.runners.read().await;
+        guard
+            .iter()
+            .map(|(id, handle)| (id.clone(), handle.clone()))
+            .collect()
+    };
+    let mut read: Vec<String> = Vec::new();
+    let mut failed: Vec<Value> = Vec::new();
+    for (machine_id, handle) in &online {
+        match collect_from_runner(&state, machine_id, handle).await {
+            Ok(_) => read.push(machine_id.clone()),
+            Err(code) => {
+                let _ = state
+                    .model_catalog
+                    .record_read_error(machine_id, &code)
+                    .await;
+                failed.push(json!({"machineId": machine_id, "code": code}));
+            }
+        }
+    }
+    let mut value = serde_json::to_value(
+        state
+            .model_catalog
+            .status(&machines(&state).await.unwrap_or_default())
+            .await,
+    )
+    .unwrap_or(Value::Null);
+    value["collected"] = json!(read);
+    value["failed"] = json!(failed);
+    Json(value).into_response()
+}
+
+async fn collect_machine(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(err) = require_owner(&state, &headers).await {
+        return err.into_response();
+    }
+    let handle = {
+        let guard = state.runners.read().await;
+        guard.get(&id).cloned()
+    };
+    let Some(handle) = handle else {
+        return ApiError::new(
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            "runner-not-connected",
+            format!("the runner of machine {id} is not connected"),
+        )
+        .into_response();
+    };
+    if let Err(code) = collect_from_runner(&state, &id, &handle).await {
+        let _ = state.model_catalog.record_read_error(&id, &code).await;
+    }
+    status_response(&state).await
+}
+
+/// `POST /model-catalog/machines/{id}/probe`: read the machine, then ask
+/// every gateway what it comes to with the key that reaches it from there.
+async fn probe_machine(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(err) = require_owner(&state, &headers).await {
+        return err.into_response();
+    }
+    let handle = {
+        let guard = state.runners.read().await;
+        guard.get(&id).cloned()
+    };
+    let Some(handle) = handle else {
+        return ApiError::new(
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            "runner-not-connected",
+            format!("the runner of machine {id} is not connected"),
+        )
+        .into_response();
+    };
+    if let Err(code) = collect_from_runner(&state, &id, &handle).await {
+        let _ = state.model_catalog.record_read_error(&id, &code).await;
+    }
+    let capable = capable(&state, &id).await;
+    if let Err(err) = probe_state(&state, &id, capable).await {
+        return catalog_error(err).into_response();
+    }
+    status_response(&state).await
+}
+
+/// Whether the machine's runner can be asked to try gateways itself.
+async fn capable(state: &AppState, machine_id: &str) -> bool {
+    state
+        .store
+        .get_machine(machine_id)
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|row| runner_reads_its_setup(row.capabilities.as_ref()))
+}
+
+/// How long a machine's runner has for its own probes.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(45);
+/// How long a machine's probes may take in all.
+const PROBE_ALL_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a machine's probes are trusted.
+const PROBE_EVERY_MS: i64 = 10 * 60_000;
+
+/// Probe a machine when its probes are missing or stale (called on a
+/// runner's hello, every ten minutes while it is up, and by the page).
+pub fn probe_if_stale(state: &AppState, machine_id: &str, capable: bool) {
+    let state = state.clone();
+    let machine_id = machine_id.to_string();
+    tokio::spawn(async move {
+        match tokio::time::timeout(PROBE_ALL_TIMEOUT, probe_state(&state, &machine_id, capable))
+            .await
+        {
+            Ok(Ok((added, _))) if added > 0 => tracing::info!(
+                machine_id = %machine_id,
+                added,
+                "models a machine's probe found joined the catalog"
+            ),
+            Ok(_) => {}
+            Err(_) => {
+                tracing::warn!(machine_id = %machine_id, "a machine's probe did not finish in time")
+            }
+        }
+    });
+}
+
+/// One machine's probes, with its runner when it is connected and can be
+/// asked. A runner of an earlier build answers "unknown method" to
+/// `hub.probe`; its gateways are then only those the hub holds a key for.
+async fn probe_state(
+    state: &AppState,
+    machine_id: &str,
+    capable: bool,
+) -> Result<(usize, usize), CatalogError> {
+    if let Some(at) = state.model_catalog.last_probe_at(machine_id).await
+        && crate::state::now_ms() - at < PROBE_EVERY_MS
+    {
+        return Ok((0, 0));
+    }
+    let handle = {
+        let guard = state.runners.read().await;
+        guard.get(machine_id).cloned()
+    };
+    let asked = capable && handle.is_some();
+    let state_for_probe = state.clone();
+    state
+        .model_catalog
+        .probe_machine(machine_id, asked, |request| async move {
+            let handle = handle.expect("asked only with a runner");
+            let answer = crate::state::runner_request(
+                &state_for_probe,
+                &handle,
+                methods::HUB_PROBE,
+                serde_json::to_value(request).unwrap_or(Value::Null),
+                PROBE_TIMEOUT,
+            )
+            .await
+            .map_err(|err| err.message)?;
+            serde_json::from_value(answer).map_err(|err| format!("bad-answer: {err}"))
+        })
+        .await
+}
+
+/// Read a machine's setup through its runner and fold the answer in. The
+/// gateways that gained a key are asked for their models right after, in the
+/// background (the page does not wait for it).
+pub async fn collect_from_runner(
+    state: &AppState,
+    machine_id: &str,
+    handle: &RunnerHandle,
+) -> Result<Vec<String>, String> {
+    let names = state.model_catalog.key_env_names_for(machine_id).await;
+    let answer: Result<Value, berry_protocol::RpcError> = crate::state::runner_request(
+        state,
+        handle,
+        methods::HUB_COLLECT,
+        serde_json::to_value(CollectModelSetupRequest {
+            claude: true,
+            key_env_names: names,
+        })
+        .unwrap_or(Value::Null),
+        COLLECT_TIMEOUT,
+    )
+    .await;
+    let answer = answer.map_err(|err| format!("runner-error: {}", err.message))?;
+    let answer: CollectModelSetupResponse =
+        serde_json::from_value(answer).map_err(|err| format!("bad-answer: {err}"))?;
+    let name = state
+        .store
+        .get_machine(machine_id)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|machine| machine.name)
+        .filter(|name| !name.trim().is_empty())
+        .or_else(|| Some(machine_id.to_string()));
+    let (gained, _) = state
+        .model_catalog
+        .merge_collected(machine_id, name.as_deref(), &answer)
+        .await
+        .map_err(|err| format!("store-error: {err}"))?;
+    if !gained.is_empty() {
+        let catalog = state.model_catalog.clone();
+        let gained = gained.clone();
+        tokio::spawn(async move {
+            match catalog.discover(&gained).await {
+                Ok((added, unreachable)) if added > 0 || unreachable > 0 => {
+                    tracing::info!(
+                        added,
+                        unreachable,
+                        "gateway model lists read after a machine was collected"
+                    )
+                }
+                Ok(_) => {}
+                Err(err) => tracing::warn!(error = %err, "gateway model lists could not be read"),
+            }
+        });
+    }
+    Ok(gained)
+}
+
+/// On a runner's hello: read its setup when its runner can be asked and its
+/// record is missing or stale. A runner of an earlier build answers "unknown
+/// method" and is left alone.
+pub fn collect_if_stale(state: &AppState, machine_id: &str, capabilities: Option<&Value>) {
+    if !runner_reads_its_setup(capabilities) {
+        return;
+    }
+    let state = state.clone();
+    let machine_id = machine_id.to_string();
+    tokio::spawn(async move {
+        let snap = state.model_catalog.snapshot().await;
+        let stale = snap
+            .machine(&machine_id)
+            .is_none_or(|record| crate::state::now_ms() - record.collected_at > RECOLLECT_EVERY_MS);
+        if !stale {
+            return;
+        }
+        let handle = {
+            let guard = state.runners.read().await;
+            guard.get(&machine_id).cloned()
+        };
+        let Some(handle) = handle else { return };
+        match collect_from_runner(&state, &machine_id, &handle).await {
+            Ok(gained) => {
+                tracing::info!(machine_id = %machine_id, gained = gained.len(), "machine setup read")
+            }
+            Err(code) => {
+                tracing::warn!(machine_id = %machine_id, code = %code, "machine setup could not be read");
+                let _ = state
+                    .model_catalog
+                    .record_read_error(&machine_id, &code)
+                    .await;
+            }
+        }
+        // With what was read: the machine tries the gateways.
+        probe_if_stale(&state, &machine_id, true);
+    });
+}
+
+/// Every ten minutes, a machine that is up is probed anew; one away for as
+/// long has its probes forgotten, so that they are fresh when it is back.
+pub fn spawn_catalog_probes(state: AppState) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            let machines: Vec<MachineRow> =
+                state.store.list_machines(None).await.unwrap_or_default();
+            let away: Vec<String> = machines
+                .iter()
+                .filter(|row| row.online_state != "online")
+                .map(|row| row.id.clone())
+                .collect();
+            state
+                .model_catalog
+                .note_away(&away, crate::state::now_ms())
+                .await;
+            for row in machines {
+                if row.online_state != "online" {
+                    continue;
+                }
+                let capable = runner_reads_its_setup(row.capabilities.as_ref());
+                probe_if_stale(&state, &row.id, capable);
+            }
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Sessions
+// ---------------------------------------------------------------------------
+
+/// `POST /api/v1/sessions/{id}/model`: the model as the pickers give it (a
+/// Claude Code catalog value, dsh's JSON pair, or a plain model id) or
+/// `null` for "default", with an effort to apply together with it. A model
+/// this machine cannot use is refused (409 `model_unavailable` with the
+/// reason) — never replaced by another.
+async fn set_session_model(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Result<Json<SetSessionModelRequest>, JsonRejection>,
+) -> Result<Json<Value>, ApiError> {
+    let caller = require_client(&state, &headers).await?;
+    let request = crate::http::parse_json(body)?;
+    let session = fetch_session_for_caller(&state, &caller, &id).await?;
+    if request.model.is_none() && request.effort.is_none() {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "give a model or an effort",
+        ));
+    }
+    // The pick as the session stores it, and what it had (a dsh process
+    // names the provider of the model a switch leaves when it resumes).
+    let (picked, had): (Option<Option<String>>, Option<String>) = match &request.model {
+        None => (None, None),
+        Some(Value::Null) => (Some(None), session.model.clone()),
+        Some(Value::String(text)) => {
+            let text = text.trim();
+            if text.is_empty() {
+                return Err(ApiError::bad_request("invalid_request", "model is empty"));
+            }
+            (Some(Some(text.to_string())), session.model.clone())
+        }
+        Some(Value::Object(pick)) => {
+            let provider = pick
+                .get("provider")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|p| !p.is_empty());
+            let model_id = pick
+                .get("modelId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|m| !m.is_empty());
+            match (provider, model_id) {
+                (Some(provider), Some(model_id)) => (
+                    Some(Some(berry_protocol::dsh_model_value(provider, model_id))),
+                    session.model.clone(),
+                ),
+                _ => {
+                    return Err(ApiError::bad_request(
+                        "invalid_request",
+                        "model needs provider and modelId",
+                    ));
+                }
+            }
+        }
+        Some(_) => {
+            return Err(ApiError::bad_request(
+                "invalid_request",
+                "model must be a string, a pair or null",
+            ));
+        }
+    };
+    if let Some(Some(effort)) = &request.effort
+        && (effort.trim().is_empty() || effort.chars().count() > 64)
+    {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "effort must be 1-64 characters",
+        ));
+    }
+
+    // The catalog answers for the agents it serves; anything else keeps what
+    // the machine has.
+    let mut source_id: Option<String> = None;
+    let mut fallback = None;
+    if let Some(picked) = &picked
+        && let Some(agent) = session.agent.as_deref()
+        && RELAY_AGENTS.contains(&agent)
+    {
+        let (_, plan) = state
+            .model_catalog
+            .plan_for(
+                &session,
+                crate::model_catalog::plan::Purpose::Switch,
+                picked.as_deref(),
+                had.as_deref(),
+            )
+            .await;
+        if let Some((model, reason)) = plan.unavailable {
+            let mut err = ApiError::conflict(
+                "model_unavailable",
+                format!("this machine cannot use the model {model} ({reason})"),
+            );
+            err.details = Some(json!({"reasonCode": reason, "model": model}));
+            return Err(err);
+        }
+        source_id = plan.source_id;
+        fallback = plan.fallback;
+    }
+
+    let now = crate::state::now_ms();
+    if let Some(picked) = &picked {
+        sqlx::query("UPDATE sessions SET model = ?, updated_at = ? WHERE id = ?")
+            .bind(picked.as_deref())
+            .bind(now)
+            .bind(&id)
+            .execute(state.store.pool())
+            .await
+            .map_err(ApiError::from_db)?;
+    }
+    let mut metadata = session.metadata.clone().unwrap_or_else(|| json!({}));
+    if let Some(object) = metadata.as_object_mut() {
+        if picked.is_some() {
+            match &source_id {
+                Some(source) => {
+                    object.insert("modelSourceId".into(), json!(source));
+                }
+                None => {
+                    object.remove("modelSourceId");
+                }
+            }
+        }
+        match &request.effort {
+            Some(Some(effort)) => {
+                object.insert("modelReasoningEffort".into(), json!(effort.trim()));
+            }
+            Some(None) => {
+                object.remove("modelReasoningEffort");
+            }
+            None => {}
+        }
+    }
+    sqlx::query("UPDATE sessions SET metadata = ?, updated_at = ? WHERE id = ?")
+        .bind(metadata.to_string())
+        .bind(now)
+        .bind(&id)
+        .execute(state.store.pool())
+        .await
+        .map_err(ApiError::from_db)?;
+    let row = fetch_session_for_caller(&state, &caller, &id).await?;
+    let dto = crate::http::decorate_session_dto_for_caller(&state, &caller, &row).await?;
+    let response = SetSessionModelResponse {
+        ok: true,
+        model: row.model.clone(),
+        source_id: row
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata.get("modelSourceId"))
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        fallback: fallback.map(|(from, to, reason)| berry_protocol::FallbackView {
+            from,
+            to,
+            reason_code: reason.unwrap_or("unavailable").to_string(),
+        }),
+    };
+    let mut value =
+        serde_json::to_value(&response).map_err(|_| ApiError::internal("serialization"))?;
+    value["session"] =
+        serde_json::to_value(&dto).map_err(|_| ApiError::internal("serialization"))?;
+    Ok(Json(value))
+}
