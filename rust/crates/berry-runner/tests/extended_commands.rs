@@ -257,6 +257,7 @@ impl TestHub {
             client_message_id: None,
             cwd: None,
             attachments: None,
+            session: None,
         };
         self.send_and_wait(methods::HUB_COMMAND_PROMPT, &params, command_id)
             .await
@@ -382,6 +383,7 @@ async fn session_config_records_modes_applies_on_next_turn_and_rejects_invalid()
         client_message_id: None,
         cwd: None,
         attachments: None,
+        session: None,
     };
     hub.send_command(methods::HUB_COMMAND_PROMPT, &prompt_p2)
         .await;

@@ -26,7 +26,9 @@ use berry_store::{NewMessage, QueuedPromptRow, SessionRow};
 use sqlx::Row;
 
 use crate::error::ApiError;
-use crate::http::{record_command, runner_sender_for_session, send_command_frame, session_cwd};
+use crate::http::{
+    prompt_session_info, record_command, runner_sender_for_session, send_command_frame, session_cwd,
+};
 use crate::state::{ActiveTurn, AppState, broadcast_event, now_ms};
 use crate::ws_util::notification;
 
@@ -367,6 +369,7 @@ pub async fn steer_queued_prompt(
         // persisted in the queue row).
         cwd: session_cwd(session),
         attachments: (!item.attachments.is_empty()).then(|| item.attachments.clone()),
+        session: prompt_session_info(session),
     };
     let frame = match serde_json::to_value(&params) {
         Ok(value) => notification(methods::HUB_COMMAND_PROMPT, value),
@@ -487,6 +490,7 @@ async fn dispatch_next_queued_locked(state: &AppState, session_id: &str) {
             // one persisted in the queue row).
             cwd: session_cwd(&session),
             attachments: (!item.attachments.is_empty()).then(|| item.attachments.clone()),
+            session: prompt_session_info(&session),
         };
         let frame = match serde_json::to_value(&params) {
             Ok(value) => notification(methods::HUB_COMMAND_PROMPT, value),

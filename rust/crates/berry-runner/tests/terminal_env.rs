@@ -189,6 +189,7 @@ impl FakeHub {
             client_message_id: None,
             cwd,
             attachments: None,
+            session: None,
         };
         self.send_command(
             methods::HUB_COMMAND_PROMPT,

@@ -587,6 +587,29 @@ pub struct PromptCommandParams {
     /// authoritative metadata from the hub's `files` record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachments: Option<Vec<AttachmentRef>>,
+    /// The session as the hub has it stored, so a runner that connected after
+    /// the session was configured still runs it with the right agent, model,
+    /// reasoning effort and modes. Absent fields leave what the runner already
+    /// has for the session; an older hub sends none of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<PromptSession>,
+}
+
+/// What the hub states about a session with a prompt.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptSession {
+    /// The agent the session runs on (`claude`, `codex`, `pi`, a flavor key).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interaction_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -2253,26 +2276,42 @@ mod tests {
             client_message_id: None,
             cwd: None,
             attachments: None,
+            session: None,
         };
         let v = serde_json::to_value(&params).unwrap();
         assert!(
             v.get("attachments").is_none(),
             "attachments must be omitted when absent"
         );
+        assert!(v.get("session").is_none(), "session omitted when absent");
         let with = PromptCommandParams {
             attachments: Some(vec![att.clone()]),
+            session: Some(PromptSession {
+                agent: Some("dsh".into()),
+                model: None,
+                permission_mode: Some("default".into()),
+                interaction_mode: None,
+                reasoning_effort: Some("max".into()),
+            }),
             ..params
         };
         let v = serde_json::to_value(&with).unwrap();
         assert_eq!(v["attachments"][0]["fileId"], "file_abc");
+        assert_eq!(
+            v["session"],
+            serde_json::json!({"agent": "dsh", "permissionMode": "default", "reasoningEffort": "max"}),
+            "only what is stated is on the wire"
+        );
         let round: PromptCommandParams = serde_json::from_value(v).unwrap();
         assert_eq!(round.attachments.unwrap().len(), 1);
-        // Older frames without attachments still decode.
+        assert_eq!(round.session, with.session);
+        // Older frames without attachments or session details still decode.
         let legacy: PromptCommandParams = serde_json::from_str(
             r#"{"commandId":"c","sessionId":"s","prompt":"hi","clientMessageId":null,"cwd":null}"#,
         )
         .unwrap();
         assert!(legacy.attachments.is_none());
+        assert_eq!(legacy.session, None);
 
         let file = FileDto {
             file_id: "file_abc".into(),

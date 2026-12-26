@@ -4,8 +4,8 @@ use std::time::Duration;
 use berry_protocol::protocol::methods;
 use berry_protocol::{
     AnyFrame, BerryEvent, BerryEventPayload, CancelCommandParams, Channel, Origin,
-    PromptCommandParams, RespondPermissionParams, RespondQuestionParams, RpcNotification,
-    RpcResponse, RunnerCommandReceipt, RunnerEventBatch, RunnerHello,
+    PromptCommandParams, PromptSession, RespondPermissionParams, RespondQuestionParams,
+    RpcNotification, RpcResponse, RunnerCommandReceipt, RunnerEventBatch, RunnerHello,
 };
 use berry_runner::RunnerConfig;
 use berry_runner::config::PermissionMode;
@@ -170,6 +170,7 @@ async fn fake_hub(listener: TcpListener, behavior: HubBehavior) -> HubResult {
         client_message_id: None,
         cwd: None,
         attachments: None,
+        session: None,
     };
     let prompt = RpcNotification {
         method: methods::HUB_COMMAND_PROMPT.into(),
@@ -1234,13 +1235,26 @@ async fn runner_pi_roundtrip_with_fake_hub() {
 
     let hello = hub.hello.expect("hello received");
     let caps = hello.capabilities.expect("capabilities present");
-    // The one agent this process runs, and no other: the hub would otherwise
-    // take a `claude` or `dsh` session to be runnable here.
-    assert_eq!(
-        caps["agents"],
-        json!(["pi"]),
-        "a runner offers exactly the agent its spec serves"
+    // What this machine serves: the spec's agent and the built-in CLIs found
+    // on it — never a flavor on the strength of its default command, which
+    // the hub would otherwise take as a runnable `dsh`.
+    let agents = caps["agents"].as_array().expect("agents array").clone();
+    let names: Vec<&str> = agents.iter().filter_map(|a| a.as_str()).collect();
+    assert!(
+        names.contains(&"pi"),
+        "the spec's agent is offered: {names:?}"
     );
+    assert!(
+        !names.contains(&"dsh"),
+        "a flavor is offered only when a spec names it: {names:?}"
+    );
+    for cli in ["claude", "codex"] {
+        assert_eq!(
+            names.contains(&cli),
+            berry_runner::doctor::find_executable(cli).is_some(),
+            "{cli} is offered exactly when installed: {names:?}"
+        );
+    }
 
     assert_event_invariants(&hub.events);
     let types: Vec<&str> = hub.events.iter().map(|e| e.payload.type_name()).collect();
@@ -1417,6 +1431,7 @@ async fn fake_hub_session_mismatch(listener: TcpListener, kind: MismatchKind) ->
         client_message_id: None,
         cwd: None,
         attachments: None,
+        session: None,
     };
     let prompt = RpcNotification {
         method: methods::HUB_COMMAND_PROMPT.into(),
@@ -1825,4 +1840,285 @@ fn runner_bin_path() -> String {
         candidate.display()
     );
     candidate.to_string_lossy().to_string()
+}
+
+// ---------------------------------------------------------------------------
+// One runner, several agents: each session runs on the agent it names
+// ---------------------------------------------------------------------------
+
+/// A fake hub that sends several prompts at once — for different sessions —
+/// and collects until every one has its receipt.
+async fn multi_prompt_hub(listener: TcpListener, prompts: Vec<PromptCommandParams>) -> HubResult {
+    let (tcp, _) = listener.accept().await.expect("accept runner");
+    let ws = tokio_tungstenite::accept_async(tcp)
+        .await
+        .expect("ws handshake");
+    let (mut sink, mut stream) = ws.split();
+    let mut result = HubResult::default();
+
+    // Handshake, then the first heartbeat.
+    let setup = async {
+        loop {
+            let msg = stream.next().await.expect("ws frame").expect("ws frame ok");
+            let Message::Text(text) = msg else { continue };
+            let Ok(frame) = serde_json::from_str::<AnyFrame>(text.as_str()) else {
+                continue;
+            };
+            match frame.method.as_deref() {
+                Some(m) if m == methods::RUNNER_HELLO => {
+                    let id = frame.id.clone().expect("hello id");
+                    result.hello = Some(
+                        serde_json::from_value(frame.params.clone().unwrap_or(Value::Null))
+                            .expect("RunnerHello params"),
+                    );
+                    let resp = RpcResponse {
+                        id,
+                        result: Some(
+                            json!({"hubVersion": "test", "protocolVersion": 1, "apiVersion": 1}),
+                        ),
+                        error: None,
+                    };
+                    sink.send(Message::Text(serde_json::to_string(&resp).unwrap().into()))
+                        .await
+                        .unwrap();
+                }
+                Some(m) if m == methods::RUNNER_HEARTBEAT => break,
+                _ => {}
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), setup)
+        .await
+        .expect("hello + first heartbeat within 5s");
+
+    for params in &prompts {
+        let frame = RpcNotification {
+            method: methods::HUB_COMMAND_PROMPT.into(),
+            params: Some(serde_json::to_value(params).unwrap()),
+        };
+        sink.send(Message::Text(serde_json::to_string(&frame).unwrap().into()))
+            .await
+            .unwrap();
+    }
+
+    let collect = async {
+        while result.receipts.len() < prompts.len() {
+            let msg = stream
+                .next()
+                .await
+                .expect("runner frame")
+                .expect("ws frame ok");
+            let Message::Text(text) = msg else { continue };
+            let Ok(frame) = serde_json::from_str::<AnyFrame>(text.as_str()) else {
+                continue;
+            };
+            let params = frame.params.clone().unwrap_or(Value::Null);
+            match frame.method.as_deref() {
+                Some(m) if m == methods::RUNNER_EVENT => {
+                    let batch: RunnerEventBatch =
+                        serde_json::from_value(params).expect("RunnerEventBatch");
+                    result.events.extend(batch.events);
+                }
+                Some(m) if m == methods::RUNNER_COMMAND_RECEIPT => {
+                    result
+                        .receipts
+                        .push(serde_json::from_value(params).expect("RunnerCommandReceipt"));
+                }
+                _ => {}
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), collect)
+        .await
+        .expect("every prompt answered within 30s");
+    result
+}
+
+#[tokio::test]
+async fn one_runner_runs_each_session_on_its_own_agent() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let prompt = |command_id: &str, session_id: &str, agent: Option<&str>| PromptCommandParams {
+        command_id: command_id.into(),
+        session_id: session_id.into(),
+        prompt: "hi".into(),
+        client_message_id: None,
+        cwd: None,
+        attachments: None,
+        session: agent.map(|agent| PromptSession {
+            agent: Some(agent.into()),
+            ..Default::default()
+        }),
+    };
+    let prompts = vec![
+        prompt("cmd-mock", "sess-mock", Some("mock")),
+        prompt("cmd-codex", "sess-codex", Some("codex")),
+        // No agent stated: the runner's own spec decides.
+        prompt("cmd-none", "sess-default", None),
+        // A flavor nobody configured a launch for.
+        prompt("cmd-dsh", "sess-dsh", Some("dsh")),
+    ];
+    let hub = tokio::spawn(multi_prompt_hub(listener, prompts));
+
+    let shutdown = CancellationToken::new();
+    let config = RunnerConfig {
+        hub_url: format!("ws://{addr}/ws/v1/runner"),
+        token: "test-token".into(),
+        machine_id: "machine-test".into(),
+        agent_spec: format!("mock:{}", mock_agent_path()),
+        agent_specs: vec![("codex".into(), format!("codex:{}", mock_codex_path()))],
+        heartbeat_ms: 25,
+        permissions: PermissionMode::Defer,
+        ..Default::default()
+    };
+    let runner_shutdown = shutdown.clone();
+    let runner =
+        tokio::spawn(async move { berry_runner::run_forever(config, runner_shutdown).await });
+
+    let result = tokio::time::timeout(Duration::from_secs(60), hub)
+        .await
+        .expect("hub finished in time")
+        .expect("hub task ok");
+    shutdown.cancel();
+    let _ = tokio::time::timeout(Duration::from_secs(5), runner).await;
+
+    // Offered: both configured launches, and no flavor on its own.
+    let offered: Vec<String> = result.hello.unwrap().capabilities.unwrap()["agents"]
+        .as_array()
+        .expect("agents array")
+        .iter()
+        .filter_map(|agent| agent.as_str().map(str::to_string))
+        .collect();
+    assert!(offered.contains(&"mock".to_string()), "{offered:?}");
+    assert!(offered.contains(&"codex".to_string()), "{offered:?}");
+    assert!(!offered.contains(&"dsh".to_string()), "{offered:?}");
+
+    let agents_of = |session_id: &str| -> Vec<String> {
+        result
+            .events
+            .iter()
+            .filter(|ev| ev.session_id == session_id)
+            .filter_map(|ev| ev.source.agent.clone())
+            .collect()
+    };
+    assert!(
+        agents_of("sess-mock").iter().all(|agent| agent == "acp"),
+        "the `mock` session ran on the ACP adapter: {:?}",
+        agents_of("sess-mock")
+    );
+    assert!(
+        agents_of("sess-codex").iter().all(|agent| agent == "codex"),
+        "the `codex` session ran on the codex adapter: {:?}",
+        agents_of("sess-codex")
+    );
+    assert!(
+        agents_of("sess-default").iter().all(|agent| agent == "acp"),
+        "a session naming no agent ran on the runner spec's agent: {:?}",
+        agents_of("sess-default")
+    );
+
+    let receipt = |command_id: &str| {
+        result
+            .receipts
+            .iter()
+            .find(|receipt| receipt.command_id == command_id)
+            .unwrap_or_else(|| panic!("receipt for {command_id}: {:?}", result.receipts))
+    };
+    for command_id in ["cmd-mock", "cmd-codex", "cmd-none"] {
+        assert_eq!(receipt(command_id).state, "applied", "{command_id}");
+        assert!(receipt(command_id).error.is_none(), "{command_id}");
+    }
+
+    // The flavor nobody can launch here: the turn is answered, not dropped.
+    let refused = receipt("cmd-dsh");
+    assert_eq!(refused.state, "failed");
+    assert_eq!(
+        refused.error.as_ref().map(|error| error.code.as_str()),
+        Some("agent_unsupported")
+    );
+    let dsh_types: Vec<&str> = result
+        .events
+        .iter()
+        .filter(|ev| ev.session_id == "sess-dsh")
+        .map(|ev| ev.payload.type_name())
+        .collect();
+    assert_eq!(
+        dsh_types,
+        vec!["turn.started", "error.occurred", "turn.ended"]
+    );
+}
+
+#[tokio::test]
+async fn a_prompt_carries_the_session_settings_to_a_fresh_runner() {
+    // The session was configured before this runner connected: its mode and
+    // model arrive with the prompt, so the turn runs as configured.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let prompts = vec![PromptCommandParams {
+        command_id: "cmd-1".into(),
+        session_id: "sess-1".into(),
+        prompt: "hi".into(),
+        client_message_id: None,
+        cwd: None,
+        attachments: None,
+        session: Some(PromptSession {
+            agent: Some("mock".into()),
+            model: Some("stated-model".into()),
+            permission_mode: Some("default".into()),
+            interaction_mode: None,
+            reasoning_effort: Some("high".into()),
+        }),
+    }];
+    let hub = tokio::spawn(multi_prompt_hub(listener, prompts));
+
+    let shutdown = CancellationToken::new();
+    let config = RunnerConfig {
+        hub_url: format!("ws://{addr}/ws/v1/runner"),
+        token: "test-token".into(),
+        machine_id: "machine-test".into(),
+        agent_spec: format!("mock:{}", mock_agent_path()),
+        heartbeat_ms: 25,
+        permissions: PermissionMode::Defer,
+        // The runner's own default model loses to the session's.
+        model: Some("runner-default-model".into()),
+        ..Default::default()
+    };
+    let runner_shutdown = shutdown.clone();
+    let runner =
+        tokio::spawn(async move { berry_runner::run_forever(config, runner_shutdown).await });
+
+    let result = tokio::time::timeout(Duration::from_secs(60), hub)
+        .await
+        .expect("hub finished in time")
+        .expect("hub task ok");
+    shutdown.cancel();
+    let _ = tokio::time::timeout(Duration::from_secs(5), runner).await;
+
+    let started = result
+        .events
+        .iter()
+        .find(|ev| ev.payload.type_name() == "turn.started")
+        .expect("turn.started");
+    match &started.payload {
+        BerryEventPayload::TurnStarted {
+            model,
+            started_modes,
+            ..
+        } => {
+            assert_eq!(model.as_deref(), Some("stated-model"));
+            let _ = started_modes;
+        }
+        other => panic!("unexpected payload: {other:?}"),
+    }
+    assert_eq!(receipt_state(&result, "cmd-1").as_str(), "applied");
+}
+
+fn receipt_state(result: &HubResult, command_id: &str) -> String {
+    result
+        .receipts
+        .iter()
+        .find(|receipt| receipt.command_id == command_id)
+        .unwrap_or_else(|| panic!("receipt for {command_id}"))
+        .state
+        .clone()
 }

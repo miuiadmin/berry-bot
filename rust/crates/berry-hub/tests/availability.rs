@@ -249,3 +249,65 @@ async fn a_runner_that_offered_no_agents_is_taken_to_run_any() {
     hub.abort();
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn a_prompt_carries_the_session_as_it_is_stored() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let store = db.store.clone();
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+
+    // Configured before any runner connected, as a long-lived session is.
+    let session = create_session(
+        &client,
+        &hub,
+        json!({
+            "machineId": HOME,
+            "agent": "dsh",
+            "cwd": "/tmp",
+            "model": "deepseek-chat",
+            "metadata": {"modelReasoningEffort": "max"}
+        }),
+    )
+    .await;
+    let session_id = session["id"].as_str().unwrap().to_string();
+    let resp = client
+        .post(hub.url(&format!("/api/v1/sessions/{session_id}/mode")))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"permissionMode": "read-only"}))
+        .send()
+        .await
+        .expect("POST /mode");
+    assert!(resp.status().is_success(), "set mode: {}", resp.status());
+
+    let mut runner = connect_runner_offering(&hub, HOME, &["claude", "dsh"]).await;
+    let (status, body) = post_prompt(&client, &hub, &session_id).await;
+    assert_eq!(status, 202, "prompt: {body}");
+
+    // What the runner is handed: the session as stored, with the prompt.
+    let frame = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("hub.command.prompt reached the runner");
+    assert_eq!(frame["params"]["sessionId"], session_id);
+    assert_eq!(
+        frame["params"]["session"],
+        json!({
+            "agent": "dsh",
+            "model": "deepseek-chat",
+            "permissionMode": "read-only",
+            "reasoningEffort": "max"
+        }),
+        "agent, model, mode and effort as stored; nothing stated is absent"
+    );
+    assert_eq!(frame["params"]["cwd"], "/tmp");
+
+    // Stored state is the hub's to keep: the runner needs none of its own.
+    let stored = store.get_session(&session_id).await.unwrap().unwrap();
+    assert_eq!(stored.permission_mode.as_deref(), Some("read-only"));
+
+    hub.abort();
+    db.cleanup().await;
+}

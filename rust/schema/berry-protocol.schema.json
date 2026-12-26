@@ -15906,6 +15906,43 @@
             "fileId"
           ],
           "type": "object"
+        },
+        "PromptSession": {
+          "description": "What the hub states about a session with a prompt.",
+          "properties": {
+            "agent": {
+              "description": "The agent the session runs on (`claude`, `codex`, `pi`, a flavor key).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "interactionMode": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "permissionMode": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reasoningEffort": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -15939,6 +15976,17 @@
         },
         "prompt": {
           "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PromptSession"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session as the hub has it stored, so a runner that connected after\nthe session was configured still runs it with the right agent, model,\nreasoning effort and modes. Absent fields leave what the runner already\nhas for the session; an older hub sends none of it."
         },
         "sessionId": {
           "type": "string"

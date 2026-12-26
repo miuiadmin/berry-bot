@@ -22,6 +22,7 @@ pub mod permission;
 pub mod pi;
 pub mod process;
 pub mod question;
+pub mod registry;
 pub mod spool;
 pub mod state;
 pub mod subagent;

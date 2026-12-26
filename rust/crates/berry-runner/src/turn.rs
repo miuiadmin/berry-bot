@@ -47,6 +47,9 @@ type RevisionKey = (String, String, Option<String>);
 pub struct TurnRunner {
     session_id: String,
     adapter: Arc<dyn AgentAdapter>,
+    /// The agent the session runs on, as the hub names it. Usually the
+    /// adapter's own name; a `mock:` spec is an ACP adapter serving `mock`.
+    agent: String,
     permissions: Option<Arc<PermissionBroker>>,
     questions: Option<Arc<QuestionBroker>>,
     /// `source_seq`: session-level, starts at 1, increments per event.
@@ -78,9 +81,11 @@ pub struct TurnRunner {
 
 impl TurnRunner {
     pub fn new(session_id: impl Into<String>, adapter: Arc<dyn AgentAdapter>) -> Self {
+        let agent = adapter.name().to_string();
         Self {
             session_id: session_id.into(),
             adapter,
+            agent,
             permissions: None,
             questions: None,
             source_seq: AtomicI64::new(0),
@@ -99,17 +104,32 @@ impl TurnRunner {
     }
 
     /// Attach the persistent state store and restore any saved session state
-    /// (native session id, modes, model, goal, source seq).
+    /// (native session id, modes, model, goal, source seq). A native session
+    /// id belongs to the agent that made it, so one saved under another agent
+    /// — the session was moved to a different agent — is not restored.
     pub fn with_state(mut self, store: Arc<StateStore>) -> Self {
         if let Some(saved) = store.load(&self.session_id) {
             let saved_native_for_log = saved.native_session_id.clone();
             let saved_model_for_log = saved.model.clone();
+            let same_agent = saved
+                .agent
+                .as_deref()
+                .is_none_or(|agent| agent == self.agent);
             if let Some(native) = saved
                 .native_session_id
                 .clone()
                 .filter(|s| !s.trim().is_empty())
             {
-                *lock_or_recover(&self.native_session_id) = Some(native);
+                if same_agent {
+                    *lock_or_recover(&self.native_session_id) = Some(native);
+                } else {
+                    tracing::info!(
+                        session_id = %self.session_id,
+                        saved_agent = ?saved.agent,
+                        agent = self.adapter.name(),
+                        "saved native session id belongs to another agent; starting a native session afresh"
+                    );
+                }
             }
             {
                 let mut runtime = lock_or_recover(&self.runtime);
@@ -184,6 +204,24 @@ impl TurnRunner {
         lock_or_recover(&self.native_session_id).clone()
     }
 
+    /// The agent this session runs on (the adapter's name).
+    pub fn agent(&self) -> &str {
+        &self.agent
+    }
+
+    /// The adapter's own name: the kind of agent that runs the turn, which
+    /// is what mode vocabularies are keyed by.
+    pub fn adapter_name(&self) -> &'static str {
+        self.adapter.name()
+    }
+
+    /// Name the agent differently from the adapter's own name: the
+    /// session's agent as the hub knows it.
+    pub fn with_agent(mut self, agent: &str) -> Self {
+        self.agent = agent.to_string();
+        self
+    }
+
     /// Effective model for the next turn: session override else runner default.
     pub fn effective_model(&self) -> Option<String> {
         let runtime = lock_or_recover(&self.runtime);
@@ -211,7 +249,7 @@ impl TurnRunner {
         let state = SessionState {
             session_id: self.session_id.clone(),
             native_session_id: self.native_session_id(),
-            agent: Some(self.adapter.name().to_string()),
+            agent: Some(self.agent.clone()),
             cwd: cwd
                 .map(|p| p.to_string_lossy().to_string())
                 .or_else(|| existing.as_ref().and_then(|e| e.cwd.clone())),
@@ -525,6 +563,58 @@ impl TurnRunner {
     /// - turn stall (`with_turn_stall`): when the adapter emits no event for
     ///   the configured interval, emits at most `stall_max_notices` `notice`
     ///   events (`severity: "warning"`); it never cancels the turn.
+    /// Report a turn that cannot be started — no agent on this machine runs
+    /// the session — the way any other failure is: `turn.started`,
+    /// `error.occurred`, `turn.ended` (failed). Returns the failed outcome.
+    pub async fn fail_prompt<F, Fut>(
+        &self,
+        turn_id: &str,
+        message: String,
+        mut emit: F,
+    ) -> AdapterOutcome
+    where
+        F: FnMut(BerryEvent) -> Fut,
+        Fut: std::future::Future<Output = ()>,
+    {
+        let started = self.build_event(
+            turn_id,
+            AdapterEvent::new(BerryEventPayload::TurnStarted {
+                trigger: Some("user_prompt".into()),
+                started_modes: None,
+                model: self.effective_model(),
+                attempt: None,
+            }),
+        );
+        emit(started).await;
+        let error_event = self.build_event(
+            turn_id,
+            AdapterEvent::new(BerryEventPayload::ErrorOccurred {
+                error: ErrorRecord {
+                    id: format!("err-{turn_id}"),
+                    kind: "agent_unavailable".into(),
+                    code: Some("agent_unsupported".into()),
+                    retryable: Some(false),
+                    message: message.clone(),
+                    ..Default::default()
+                },
+            }),
+        );
+        emit(error_event).await;
+        let outcome = AdapterOutcome::failed(message);
+        let ended = self.build_event(
+            turn_id,
+            AdapterEvent::new(BerryEventPayload::TurnEnded {
+                outcome: outcome.outcome.clone(),
+                stop_reason: outcome.stop_reason.clone(),
+                num_turns: outcome.num_turns,
+                duration_ms: Some(0),
+                error: outcome.error.clone(),
+            }),
+        );
+        emit(ended).await;
+        outcome
+    }
+
     pub async fn run_prompt_with_emitter<F, Fut>(
         &self,
         turn_id: String,

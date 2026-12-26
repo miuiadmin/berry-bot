@@ -229,7 +229,12 @@ pub struct RunnerConfig {
     pub hub_url: String,
     pub token: String,
     pub machine_id: String,
+    /// The spec of the agent this runner is started for (`--agent` /
+    /// `BERRY_AGENT_SPEC`).
     pub agent_spec: String,
+    /// Further per-agent specs (`BERRY_AGENT_SPEC_<AGENT>`), so one process can
+    /// be told how to launch several agents.
+    pub agent_specs: Vec<(String, String)>,
     pub cwd: Option<PathBuf>,
     pub heartbeat_ms: u64,
     pub permissions: PermissionMode,
@@ -260,6 +265,7 @@ impl Default for RunnerConfig {
             token: String::new(),
             machine_id: String::new(),
             agent_spec: "claude".to_string(),
+            agent_specs: Vec::new(),
             cwd: None,
             heartbeat_ms: DEFAULT_HEARTBEAT_MS,
             permissions: PermissionMode::default(),
@@ -344,6 +350,7 @@ impl RunnerConfig {
             .agent
             .or_else(|| env_nonempty("BERRY_AGENT_SPEC"))
             .unwrap_or_else(|| "claude".to_string());
+        let agent_specs = crate::registry::env_specs();
         let cwd = args
             .cwd
             .or_else(|| env_nonempty("BERRY_AGENT_CWD").map(PathBuf::from));
@@ -416,6 +423,7 @@ impl RunnerConfig {
             token,
             machine_id,
             agent_spec,
+            agent_specs,
             cwd,
             heartbeat_ms,
             permissions,

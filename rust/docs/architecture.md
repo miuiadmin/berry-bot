@@ -143,7 +143,8 @@ CLI 参数（`--hub` / `--token` / `--machine-id` / `--agent` / `--cwd` / `--hea
 | `BERRY_HUB_URL` | （必填，或 `--hub`） | Berry Core WS URL，如 `ws://127.0.0.1:8787/ws/v1/runner`。 |
 | `BERRY_RUNNER_TOKEN` | （必填，或 `--token`） | runner Bearer token。 |
 | `BERRY_MACHINE_ID` | 旧安装的机器 ID，否则主机名 | `runner.hello` 中的稳定 machine id（或 `--machine-id`）。未配置时依次取本机旧安装的 `~/.berry-bot/settings.json` → `machineId`、`runner.state.json` → `startedWithMachineId`（兼容 `~/.hapi`），都没有才用主机名；这样迁移过来的会话仍属于本机。旧 Runner 还在同一机器 ID 下运行时拒绝启动（`BERRY_RUNNER_ALLOW_LEGACY_RUNNER=1` 可越过）。 |
-| `BERRY_AGENT_SPEC` | `claude` | agent spec：`claude`、`codex[:cmd]`、`pi[:cmd]`、`acp:<cmd> [args…]`、`mock:<path>` 或声明式 flavor（`dsh`/`cursor`/`opencode`/`kimi`/`hermes`/`grok`/`zcode`/`copilot`/`agy`）。 |
+| `BERRY_AGENT_SPEC` | `claude` | agent spec：`claude`、`codex[:cmd]`、`pi[:cmd]`、`acp:<cmd> [args…]`、`mock:<path>` 或声明式 flavor（`dsh`/`cursor`/`opencode`/`kimi`/`hermes`/`grok`/`zcode`/`copilot`/`agy`）。一个 Runner 进程按**会话自己的 `agent`** 选适配器，向中枢上报并提供的是：这个 spec 命名的那种、各 `BERRY_AGENT_SPEC_<AGENT>`（如 `BERRY_AGENT_SPEC_DSH=dsh`）命名的、本机装了的内置 CLI（`claude`/`codex`/`pi`）；声明式 flavor 只有被 spec 点名才提供（默认命令装了不等于能跑）。没有说明 agent 的会话用这个 spec 的 agent。中枢下发的 prompt 带 `session`（agent、model、permissionMode、interactionMode、reasoningEffort），Runner 据此在回合前对齐会话配置。 |
+| `BERRY_AGENT_SPEC_<AGENT>` | — | 追加某一种 agent 的启动 spec（agent 名大写，如 `BERRY_AGENT_SPEC_CODEX=codex:/opt/codex`），让一个进程同时会跑多种 agent；与 `BERRY_AGENT_SPEC` 同名时以 `BERRY_AGENT_SPEC` 为准。 |
 | `BERRY_AGENT_CWD` | 进程 cwd | turn 默认工作目录。 |
 | `BERRY_RUNNER_HEARTBEAT_MS` | `15000` | 心跳间隔。 |
 | `BERRY_RUNNER_PERMISSIONS` | `defer` | ACP 权限模式：`auto`（自动选中 allow）/ `defer`（等客户端决定）。 |

@@ -27,10 +27,10 @@ use std::time::Duration;
 use berry_protocol::protocol::methods;
 use berry_protocol::{
     AnyFrame, BerryEvent, BerryEventPayload, CancelCommandParams, GoalCommandParams,
-    PlanResponseCommandParams, PromptCommandParams, RespondPermissionParams, RespondQuestionParams,
-    RpcError, RpcNotification, RpcRequest, RunnerCommandReceipt, RunnerEventBatch, RunnerHello,
-    RunnerTerminalOpenParams, SessionConfigCommandParams, TerminalCloseParams, TerminalInputParams,
-    TerminalResizeParams,
+    PlanResponseCommandParams, PromptCommandParams, PromptSession, RespondPermissionParams,
+    RespondQuestionParams, RpcError, RpcNotification, RpcRequest, RunnerCommandReceipt,
+    RunnerEventBatch, RunnerHello, RunnerTerminalOpenParams, SessionConfigCommandParams,
+    TerminalCloseParams, TerminalInputParams, TerminalResizeParams,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
@@ -41,7 +41,6 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_util::sync::CancellationToken;
 
-use crate::adapter::{AgentAdapter, adapters_from_spec_with_permissions};
 use crate::commands::{
     MAX_COMMAND_ID_CHARS, SessionConfigState, session_config_warnings, validate_command_id,
     validate_goal_command, validate_plan_response, validate_session_config, validate_session_id,
@@ -50,6 +49,7 @@ use crate::config::RunnerConfig;
 use crate::permission::PermissionBroker;
 use crate::process::{ProcessTracker, reap_orphans};
 use crate::question::QuestionBroker;
+use crate::registry::AgentRegistry;
 use crate::spool::{Outbox, SPOOL_MAX_BATCH, Spool};
 use crate::state::StateStore;
 use crate::terminal::TerminalManager;
@@ -62,7 +62,9 @@ const HELLO_ID: &str = "hello-1";
 
 struct Shared {
     config: RunnerConfig,
-    adapter: Arc<dyn AgentAdapter>,
+    /// What this machine serves and the adapter for each agent; a session's
+    /// own `agent` picks the one that runs it.
+    registry: Arc<AgentRegistry>,
     /// Spool-aware outbound sink (H-09): events are appended to the offline
     /// spool before live delivery and replayed after reconnect.
     outbox: Arc<Outbox>,
@@ -231,10 +233,16 @@ async fn run_once_inner(
         .map_err(|e| format!("connect to {} failed: {e}", config.hub_url))?;
     tracing::info!(hub = %config.hub_url, machine_id = %config.machine_id, "connected to hub");
 
-    let adapter: Arc<dyn AgentAdapter> = Arc::from(adapters_from_spec_with_permissions(
+    let registry = Arc::new(AgentRegistry::build(
         &config.agent_spec,
+        &config.agent_specs,
         config.permissions,
     )?);
+    tracing::info!(
+        agents = ?registry.offered(),
+        default_agent = %registry.default_agent(),
+        "agents served by this runner"
+    );
 
     let (mut sink, mut stream) = ws.split();
     let outbound_capacity =
@@ -250,10 +258,10 @@ async fn run_once_inner(
                 machine_id: config.machine_id.clone(),
                 runner_version: Some(env!("CARGO_PKG_VERSION").to_string()),
                 capabilities: Some(json!({
-                    // What this process serves: one adapter, so one agent. The
-                    // hub refuses a session whose agent is another one instead
-                    // of handing it here to be run by the wrong adapter.
-                    "agents": crate::adapter::agent_of_spec(&config.agent_spec).map(|agent| vec![agent]),
+                    // What this process can run. The hub refuses a session on
+                    // an agent missing here (`agent_unsupported`) instead of
+                    // handing it over to be run by the wrong adapter.
+                    "agents": registry.offered(),
                     "streaming": true,
                     "terminal": true,
                     "platform": match std::env::consts::OS {
@@ -347,7 +355,7 @@ async fn run_once_inner(
     let terminals = Arc::new(TerminalManager::new(out_tx.clone(), config.cwd.clone()));
     let shared = Arc::new(Shared {
         config: config.clone(),
-        adapter,
+        registry,
         outbox: outbox.clone(),
         sessions: Mutex::new(HashMap::new()),
         active: Mutex::new(HashMap::new()),
@@ -925,10 +933,31 @@ async fn handle_session_config(shared: &Arc<Shared>, raw_params: Value) {
             return;
         }
     };
-    let flavor = shared.adapter.name();
+    let agent = known_agent(shared, &params.session_id);
+    let runner = match session_runner(shared, &params.session_id, &agent) {
+        Ok(runner) => runner,
+        Err(err) => {
+            tracing::warn!(
+                command_id = %params.command_id,
+                session_id = %params.session_id,
+                error = %err,
+                "session_config cannot be applied: no adapter for the session's agent"
+            );
+            send_receipt(
+                &shared.outbox,
+                &params.command_id,
+                "failed",
+                Some(RpcError::new("agent_unsupported", err)),
+            )
+            .await;
+            return;
+        }
+    };
+    // Mode vocabularies are keyed by the kind of agent that runs the turn.
+    let flavor = runner.adapter_name().to_string();
     let has_modes = params.permission_mode.is_some() || params.interaction_mode.is_some();
     let config = if has_modes {
-        match validate_session_config(&params, flavor) {
+        match validate_session_config(&params, &flavor) {
             Ok(config) => config,
             Err(err) => {
                 tracing::warn!(
@@ -962,7 +991,6 @@ async fn handle_session_config(shared: &Arc<Shared>, raw_params: Value) {
         }
         SessionConfigState::default()
     };
-    let runner = session_runner(shared, &params.session_id);
     let active_turn = lock_or_recover(&shared.active).contains_key(&params.session_id);
     if has_modes {
         runner.apply_session_config(config.clone());
@@ -970,7 +998,7 @@ async fn handle_session_config(shared: &Arc<Shared>, raw_params: Value) {
     if model_ext.is_some() || effort_ext.is_some() {
         runner.apply_model_config(model_ext.clone(), effort_ext.clone());
     }
-    let warnings = session_config_warnings(flavor, &config);
+    let warnings = session_config_warnings(&flavor, &config);
     if warnings.is_empty() {
         tracing::info!(
             command_id = %params.command_id,
@@ -1039,14 +1067,28 @@ async fn handle_goal_command(shared: &Arc<Shared>, raw_params: Value) {
             return;
         }
     };
-    let runner = session_runner(shared, &params.session_id);
+    let agent = known_agent(shared, &params.session_id);
+    let runner = match session_runner(shared, &params.session_id, &agent) {
+        Ok(runner) => runner,
+        Err(err) => {
+            tracing::warn!(command_id = %params.command_id, session_id = %params.session_id, error = %err, "goal cannot be applied: no adapter for the session's agent");
+            send_receipt(
+                &shared.outbox,
+                &params.command_id,
+                "failed",
+                Some(RpcError::new("agent_unsupported", err)),
+            )
+            .await;
+            return;
+        }
+    };
     match runner.apply_goal_command(&command) {
         Ok(()) => {
             tracing::info!(
                 command_id = %params.command_id,
                 session_id = %params.session_id,
                 action = command.action.as_str(),
-                adapter = shared.adapter.name(),
+                adapter = runner.agent(),
                 "hub.command.goal applied to runner state (canonical goal.* events belong to the hub)"
             );
             send_receipt(&shared.outbox, &params.command_id, "applied", None).await;
@@ -1106,7 +1148,21 @@ async fn handle_plan_response(shared: &Arc<Shared>, raw_params: Value) {
             return;
         }
     };
-    let runner = session_runner(shared, &params.session_id);
+    let agent = known_agent(shared, &params.session_id);
+    let runner = match session_runner(shared, &params.session_id, &agent) {
+        Ok(runner) => runner,
+        Err(err) => {
+            tracing::warn!(command_id = %params.command_id, session_id = %params.session_id, error = %err, "plan_response cannot be applied: no adapter for the session's agent");
+            send_receipt(
+                &shared.outbox,
+                &params.command_id,
+                "failed",
+                Some(RpcError::new("agent_unsupported", err)),
+            )
+            .await;
+            return;
+        }
+    };
     match runner.apply_plan_response(&response) {
         Ok(outcome) => {
             if outcome.has_mode_change() {
@@ -1125,11 +1181,11 @@ async fn handle_plan_response(shared: &Arc<Shared>, raw_params: Value) {
                 command_id = %params.command_id,
                 session_id = %params.session_id,
                 plan_id = %response.plan_id,
-                decision = response.decision.as_str(),
+                decision = %response.decision.as_str(),
                 has_feedback = response.feedback.is_some(),
                 permission_mode = ?outcome.permission_mode,
                 interaction_mode = ?outcome.interaction_mode,
-                adapter = shared.adapter.name(),
+                adapter = runner.agent(),
                 "hub.command.plan_response applied (canonical plan.updated belongs to the hub)"
             );
             send_receipt(&shared.outbox, &params.command_id, "applied", None).await;
@@ -1156,58 +1212,176 @@ fn raw_terminal_id(params: &Value) -> &str {
         .unwrap_or("")
 }
 
-/// Get or create the per-session [`TurnRunner`] (holds the adapter handle,
-/// event seq counters and the runtime command state).
-fn session_runner(shared: &Arc<Shared>, session_id: &str) -> Arc<TurnRunner> {
+/// The agent a session runs on, as far as this connection knows: the one its
+/// runner was built for, else the runner's default. For a command that
+/// carries no session details (`session_config`, `goal`, `plan_response`) and
+/// a session the runner has not been told about yet.
+fn known_agent(shared: &Shared, session_id: &str) -> String {
+    lock_or_recover(&shared.sessions)
+        .get(session_id)
+        .map(|runner| runner.agent().to_string())
+        .unwrap_or_else(|| shared.registry.default_agent().to_string())
+}
+
+/// Get or create the per-session [`TurnRunner`] for `agent` (holds the
+/// agent's adapter, event seq counters and the runtime command state). A
+/// runner kept for another agent is replaced, and does not carry the native
+/// session id over: one belongs to the agent that made it.
+fn session_runner(
+    shared: &Arc<Shared>,
+    session_id: &str,
+    agent: &str,
+) -> Result<Arc<TurnRunner>, String> {
+    let adapter = shared.registry.adapter(agent)?;
     let mut sessions = lock_or_recover(&shared.sessions);
-    sessions
-        .entry(session_id.to_string())
-        .or_insert_with(|| {
-            let mut runner = TurnRunner::new(session_id.to_string(), shared.adapter.clone())
-                .with_permissions(shared.permissions.clone())
-                .with_questions(shared.questions.clone())
-                .with_default_model(shared.config.model.clone());
-            if let Some(state) = &shared.state {
-                runner = runner.with_state(state.clone());
+    if let Some(runner) = sessions.get(session_id)
+        && runner.agent() == agent
+    {
+        return Ok(runner.clone());
+    }
+    let mut runner = TurnRunner::new(session_id.to_string(), adapter)
+        .with_agent(agent)
+        .with_permissions(shared.permissions.clone())
+        .with_questions(shared.questions.clone())
+        .with_default_model(shared.config.model.clone());
+    if let Some(state) = &shared.state {
+        runner = runner.with_state(state.clone());
+    }
+    if let Some(processes) = &shared.processes {
+        runner = runner.with_processes(processes.clone());
+    }
+    if shared.config.turn_timeout_ms > 0 {
+        runner =
+            runner.with_turn_timeout(Some(Duration::from_millis(shared.config.turn_timeout_ms)));
+    }
+    if shared.config.turn_stall_ms > 0 {
+        runner = runner.with_turn_stall(
+            Some(Duration::from_millis(shared.config.turn_stall_ms)),
+            DEFAULT_STALL_MAX_NOTICES,
+        );
+    }
+    let hook_outbox = shared.outbox.clone();
+    runner = runner.with_native_session_hook(Arc::new(move |session_id, native| {
+        let outbox = hook_outbox.clone();
+        let session_id = session_id.to_string();
+        let native = native.map(String::from);
+        let notif = RpcNotification {
+            method: methods::RUNNER_SESSION_STATE.to_string(),
+            params: Some(json!({
+                "sessionId": session_id,
+                "nativeSessionId": native,
+            })),
+        };
+        tokio::spawn(async move {
+            if let Ok(text) = serde_json::to_string(&notif) {
+                outbox.send_raw(text).await;
             }
-            if let Some(processes) = &shared.processes {
-                runner = runner.with_processes(processes.clone());
-            }
-            if shared.config.turn_timeout_ms > 0 {
-                runner = runner
-                    .with_turn_timeout(Some(Duration::from_millis(shared.config.turn_timeout_ms)));
-            }
-            if shared.config.turn_stall_ms > 0 {
-                runner = runner.with_turn_stall(
-                    Some(Duration::from_millis(shared.config.turn_stall_ms)),
-                    DEFAULT_STALL_MAX_NOTICES,
-                );
-            }
-            let hook_outbox = shared.outbox.clone();
-            runner = runner.with_native_session_hook(Arc::new(move |session_id, native| {
-                let outbox = hook_outbox.clone();
-                let session_id = session_id.to_string();
-                let native = native.map(String::from);
-                let notif = RpcNotification {
-                    method: methods::RUNNER_SESSION_STATE.to_string(),
-                    params: Some(json!({
-                        "sessionId": session_id,
-                        "nativeSessionId": native,
-                    })),
-                };
-                tokio::spawn(async move {
-                    if let Ok(text) = serde_json::to_string(&notif) {
-                        outbox.send_raw(text).await;
-                    }
-                });
-            }));
-            Arc::new(runner)
-        })
-        .clone()
+        });
+    }));
+    let runner = Arc::new(runner);
+    sessions.insert(session_id.to_string(), runner.clone());
+    Ok(runner)
+}
+
+/// Apply what the hub states about a session with a prompt — its modes, model
+/// and reasoning effort — so the turn runs as the session is configured even
+/// on a connection that never saw the commands that set them. Only what is
+/// stated is applied; a mode this agent does not have is left out with a note.
+fn apply_prompt_session(runner: &TurnRunner, session_id: &str, session: &PromptSession) {
+    if session.permission_mode.is_some() || session.interaction_mode.is_some() {
+        let params = SessionConfigCommandParams {
+            command_id: String::new(),
+            session_id: session_id.to_string(),
+            permission_mode: session.permission_mode.clone(),
+            interaction_mode: session.interaction_mode.clone(),
+        };
+        match validate_session_config(&params, runner.adapter_name()) {
+            Ok(config) => runner.apply_session_config(config),
+            Err(err) => tracing::warn!(
+                session_id,
+                agent = runner.agent(),
+                message = %err.message,
+                "session modes from the hub do not apply to this agent; left as they were"
+            ),
+        }
+    }
+    if session.model.is_some() || session.reasoning_effort.is_some() {
+        runner.apply_model_config(session.model.clone(), session.reasoning_effort.clone());
+    }
 }
 
 fn spawn_prompt(shared: Arc<Shared>, params: PromptCommandParams) {
-    let runner = session_runner(&shared, &params.session_id);
+    let stated = params.session.clone().unwrap_or_default();
+    let turn_runner = session_runner(
+        &shared,
+        &params.session_id,
+        &match shared.registry.agent_for(stated.agent.as_deref()) {
+            Ok(agent) => agent,
+            // The hub does not send a session on an agent this runner did not
+            // offer; this is a stale offer or an older hub. The turn is
+            // answered, not dropped, so the client sees why nothing ran.
+            Err(err) => {
+                tracing::warn!(session_id = %params.session_id, error = %err, "prompt for an agent this runner does not serve");
+                return fail_prompt(shared, params, err);
+            }
+        },
+    );
+    let runner = match turn_runner {
+        Ok(runner) => runner,
+        Err(err) => {
+            tracing::warn!(session_id = %params.session_id, error = %err, "prompt for an agent whose adapter cannot be built");
+            return fail_prompt(shared, params, err);
+        }
+    };
+    if let Some(session) = &params.session {
+        apply_prompt_session(&runner, &params.session_id, session);
+    }
+    run_prompt(shared, params, runner);
+}
+
+/// Answer a prompt that cannot run with a failed turn that says why.
+fn fail_prompt(shared: Arc<Shared>, params: PromptCommandParams, reason: String) {
+    // The session's runner shapes the events if it has one; otherwise the
+    // default agent's, which is there whenever the runner is up at all.
+    let existing = lock_or_recover(&shared.sessions)
+        .get(&params.session_id)
+        .cloned();
+    let runner = match existing {
+        Some(runner) => runner,
+        None => {
+            match session_runner(&shared, &params.session_id, shared.registry.default_agent()) {
+                Ok(runner) => runner,
+                Err(err) => {
+                    tracing::error!(command_id = %params.command_id, error = %err, "no adapter to report a failed turn with");
+                    return;
+                }
+            }
+        }
+    };
+    let outbox = shared.outbox.clone();
+    let command_id = params.command_id.clone();
+    let turn_id = runner.next_turn_id();
+    tokio::spawn(async move {
+        runner
+            .fail_prompt(&turn_id, reason, |event| {
+                let outbox = outbox.clone();
+                async move { emit_runner_event(&outbox, event).await }
+            })
+            .await;
+        send_receipt(
+            &outbox,
+            &command_id,
+            "failed",
+            Some(RpcError::new(
+                "agent_unsupported",
+                "the session's agent is not served by this runner",
+            )),
+        )
+        .await;
+    });
+}
+
+fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<TurnRunner>) {
     let cancel = CancellationToken::new();
     let previous = {
         let mut active = lock_or_recover(&shared.active);

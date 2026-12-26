@@ -20,12 +20,12 @@ use berry_protocol::{
     GoalCommandResponse, GoalRecord, GoalStatus, HealthResponse, HubSnapshotRequired, LoginRequest,
     LoginResponse, MarkSessionReadRequest, MeResponse, MessageDeleteResponse, ModelCatalogResponse,
     Origin, PROTOCOL_VERSION, PatchSessionRequest, PlanResponseCommandParams, PlanResponseRequest,
-    PlanResponseResponse, PromptCommandParams, QueuedPromptActionResponse, RegisterDeviceRequest,
-    RegisterRequest, RegisterResponse, RespondPermissionParams, RespondQuestionParams,
-    RewindSessionRequest, RewindSessionResponse, SearchResponse, SessionConfigCommandParams,
-    SessionDto, SessionListResponse, SessionModeDto, SessionQueueResponse,
-    SessionReadStateResponse, SetSessionModeRequest, SetSessionModeResponse, SourceKind,
-    TruncateMessagesRequest, UsageSummaryResponse, derive_event_id, methods,
+    PlanResponseResponse, PromptCommandParams, PromptSession, QueuedPromptActionResponse,
+    RegisterDeviceRequest, RegisterRequest, RegisterResponse, RespondPermissionParams,
+    RespondQuestionParams, RewindSessionRequest, RewindSessionResponse, SearchResponse,
+    SessionConfigCommandParams, SessionDto, SessionListResponse, SessionModeDto,
+    SessionQueueResponse, SessionReadStateResponse, SetSessionModeRequest, SetSessionModeResponse,
+    SourceKind, TruncateMessagesRequest, UsageSummaryResponse, derive_event_id, methods,
 };
 use berry_store::{
     DeviceRow, FirstUserOutcome, MachineRow, MessageRow, MessageSearchHit, NewMessage, NewSession,
@@ -2427,6 +2427,33 @@ pub(crate) fn session_cwd(session: &SessionRow) -> Option<String> {
     session.cwd.clone().filter(|cwd| !cwd.trim().is_empty())
 }
 
+/// What a runner needs to know about a session to run it as it is configured,
+/// sent with every prompt: the agent, the model, the reasoning effort and the
+/// modes as stored. A runner that connected after these were set would
+/// otherwise learn none of them until a client changed one.
+pub(crate) fn prompt_session_info(session: &SessionRow) -> Option<PromptSession> {
+    let non_blank = |value: Option<&str>| {
+        value
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+    let metadata = session.metadata.as_ref();
+    let reasoning_effort = ["modelReasoningEffort", "effort"]
+        .iter()
+        .find_map(|key| metadata.and_then(|m| m.get(*key)).and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    Some(PromptSession {
+        agent: non_blank(session.agent.as_deref()),
+        model: non_blank(session.model.as_deref()),
+        permission_mode: non_blank(session.permission_mode.as_deref()),
+        interaction_mode: non_blank(session.interaction_mode.as_deref()),
+        reasoning_effort,
+    })
+}
+
 /// Resolve the online runner connection that owns `session` (M-03).
 ///
 /// Requires `session.machine_id` to be present, a live runner connection for
@@ -2622,6 +2649,7 @@ pub async fn dispatch_prompt(
             client_message_id: client_message_id.map(str::to_string),
             cwd,
             attachments: (!resolved_attachments.is_empty()).then(|| resolved_attachments.clone()),
+            session: prompt_session_info(&session),
         };
         let params_value = serde_json::to_value(&params)
             .map_err(|_| ApiError::internal("failed to serialize command params"))?;
