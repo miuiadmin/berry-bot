@@ -358,6 +358,9 @@ describe('ApiClient + real CoreFacade — W1.6 legacy methods', () => {
             if (req.path === '/api/v1/models') {
                 return { body: { models: [{ id: 'sonnet', name: 'Sonnet', reasoningEffortOptions: ['low', 'high'] }], source: 'builtin', updatedAt: 9 } }
             }
+            if (req.path === '/api/v1/model-catalog' && req.method === 'GET') {
+                return { body: { disabled: false, broken: null, unreadable: false, catalog: { revision: 4, updatedAt: 9, sources: [], models: [] }, machines: [] } }
+            }
             if (req.path === '/api/v1/sessions/s1/scratchlist' && req.method === 'GET') {
                 return { body: { scratchlist: null } }
             }
@@ -423,7 +426,7 @@ describe('ApiClient + real CoreFacade — W1.6 legacy methods', () => {
         expect(await api.getUsageQuotas()).toEqual({ machines: [], updatedAt: 2_222 })
         expect(await api.getMachineRecovery('m1')).toEqual({ items: [] })
         expect(await api.getAgentModelConfig()).toEqual({ config: null, machines: [] })
-        expect(await api.getModelCatalog()).toMatchObject({ catalog: null, machines: [] })
+        expect(await api.getModelCatalog()).toMatchObject({ disabled: false, catalog: { revision: 4 }, machines: [] })
 
         expect(recorder.requests.every((r) => r.url.startsWith(HUB))).toBe(true)
     })

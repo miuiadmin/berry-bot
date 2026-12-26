@@ -14,9 +14,16 @@
  *   - `GET /api/(machines|sessions)/:id/:flavor-(models|reasoning-effort-options|model-variants)`
  *     → hub `GET /api/v1/models?agent=<flavor>` adapted to the legacy per-flavor
  *     picker shapes (empty success for flavors the catalog does not cover).
+ *     For the model catalog's agents (Claude Code, dsh) the machine or the
+ *     session is passed along, so each row says whether it can be used there
+ *     (`available`, `unavailableReason`), which gateway it is on, and whether
+ *     the session runs on it now.
  *   - Session model / effort / permission-mode / collaboration-mode / plan
  *     approve setters: mapped where the hub supports them, safe no-ops where
- *     it has no field (never 501 on a session-open path).
+ *     it has no field (never 501 on a session-open path). The model pick
+ *     goes to the hub's `POST /sessions/:id/model` with the effort beside it;
+ *     a model this machine cannot use is refused by the hub, and the refusal
+ *     (`model_unavailable`, `reasonCode`) reaches the page as it came.
  */
 
 import { CREATABLE_AGENT_FLAVORS } from '@berry/protocol'
@@ -183,6 +190,25 @@ function modelName(model: Record<string, unknown>, id: string): string {
     return typeof model.name === 'string' && model.name.length > 0 ? model.name : id
 }
 
+/** The agents the hub's model catalog answers for. */
+const CATALOG_AGENTS = new Set(['claude', 'dsh'])
+
+/**
+ * What a row of the hub's model catalog says about a model for the machine or
+ * session the list was asked for: whether it can be used there (and why not),
+ * its gateway, and whether the session runs on it now.
+ */
+function catalogAccess(model: Record<string, unknown>): Record<string, unknown> {
+    const available = typeof model.available === 'boolean' ? model.available : true
+    return {
+        available,
+        ...(typeof model.sourceId === 'string' && model.sourceId ? { sourceId: model.sourceId } : {}),
+        ...(typeof model.sourceName === 'string' && model.sourceName ? { sourceName: model.sourceName } : {}),
+        ...(available ? {} : { unavailableReason: typeof model.unavailableReason === 'string' ? model.unavailableReason : 'unavailable' }),
+        ...(model.isCurrent === true ? { isCurrent: true } : {})
+    }
+}
+
 function projectClaudeModels(models: Array<Record<string, unknown>>, updatedAt?: number): Record<string, unknown> {
     const availableModels = []
     for (const model of models) {
@@ -193,7 +219,7 @@ function projectClaudeModels(models: Array<Record<string, unknown>>, updatedAt?:
         availableModels.push({
             value: id,
             displayName: modelName(model, id),
-            available: true,
+            ...catalogAccess(model),
             ...(efforts.length > 0 ? { effortLevels: efforts } : {})
         })
     }
@@ -223,7 +249,12 @@ function projectCodexModels(models: Array<Record<string, unknown>>): Record<stri
     return { success: true, models: rows }
 }
 
-function projectModelList(flavor: string, models: Array<Record<string, unknown>>, updatedAt?: number): Record<string, unknown> {
+function projectModelList(
+    flavor: string,
+    models: Array<Record<string, unknown>>,
+    updatedAt?: number,
+    extras: Record<string, unknown> = {}
+): Record<string, unknown> {
     const valid = models.filter((model) => typeof model.id === 'string' && model.id.length > 0 && model.deprecated !== true)
     switch (flavor) {
         case 'claude':
@@ -231,23 +262,25 @@ function projectModelList(flavor: string, models: Array<Record<string, unknown>>
         case 'codex':
             return projectCodexModels(valid)
         case 'dsh': {
-            const availableModels = valid.map((model) => {
+            const availableModels: Array<Record<string, unknown>> = valid.map((model) => {
                 const id = model.id as string
                 const efforts = modelEfforts(model)
                 return {
                     modelId: id,
                     name: modelName(model, id),
-                    available: true,
+                    ...catalogAccess(model),
                     ...(efforts.length > 0 ? { reasoningEfforts: efforts.map((value) => ({ value })) } : {})
                 }
             })
+            // The session's model opens the picker on itself, with its efforts.
+            const current = availableModels.find((model) => model.isCurrent === true)
             return {
                 success: true,
                 ...(updatedAt !== undefined ? { catalogRevision: updatedAt } : {}),
                 availableModels,
-                currentModelId: null,
-                effortOptions: [],
-                currentEffortId: null
+                currentModelId: current ? current.modelId : null,
+                effortOptions: current && Array.isArray(current.reasoningEfforts) ? current.reasoningEfforts : [],
+                currentEffortId: typeof extras.currentEffortId === 'string' && extras.currentEffortId ? extras.currentEffortId : null
             }
         }
         case 'opencode':
@@ -313,41 +346,72 @@ function projectModelList(flavor: string, models: Array<Record<string, unknown>>
 }
 
 async function handleFlavorDirectory(ctx: RouteContext): Promise<HandlerResult> {
-    const flavor = ctx.params[1]!
-    const section = ctx.params[2]!
+    const kind = ctx.params[0]!
+    const id = ctx.params[1]!
+    const flavor = ctx.params[2]!
+    const section = ctx.params[3]!
     if (section === 'model-variants') {
         return { body: { success: true, variants: {} } }
     }
     if (section === 'reasoning-effort-options') {
         return { body: { success: true, options: [], currentValue: null, currentModelId: null, targetModelId: null } }
     }
-    const raw = await coreRequest(ctx, 'GET', '/api/v1/models', { query: { agent: flavor } })
+    // The catalog's agents are asked about a machine or a session; the rest
+    // get the static list.
+    const scope = CATALOG_AGENTS.has(flavor) ? (kind === 'sessions' ? { session: id } : { machine: id }) : {}
+    const raw = await coreRequest(ctx, 'GET', '/api/v1/models', { query: { agent: flavor, ...scope } })
     const models = isRecord(raw) && Array.isArray(raw.models) ? raw.models.filter(isRecord) : []
     const updatedAt = isRecord(raw) && typeof raw.updatedAt === 'number' ? raw.updatedAt : undefined
-    return { body: projectModelList(flavor, models, updatedAt) }
+    const extras = isRecord(raw) ? { currentEffortId: raw.currentEffortId } : {}
+    return { body: projectModelList(flavor, models, updatedAt, extras) }
+}
+
+/** How long a model switch may take (the page waits as long). */
+const MODEL_SWITCH_TIMEOUT_MS = 40_000
+
+/** The model as the page sent it: a string, a `{provider, modelId}` pair, or null (back to the default). `undefined` keeps what the session has. */
+function modelPick(raw: unknown): unknown {
+    if (raw === undefined) return undefined
+    if (raw === null) return null
+    if (typeof raw === 'string') {
+        const trimmed = raw.trim()
+        // `auto` is the agent's own choice: the session keeps what it has.
+        return trimmed && trimmed !== 'auto' ? trimmed : undefined
+    }
+    return raw
+}
+
+/**
+ * `POST /api/v1/sessions/:id/model` with what the page sent: a model, an
+ * effort, or both. The hub states the session as it is now (and refuses a
+ * model this machine cannot use with its reason).
+ */
+async function setSessionModel(ctx: RouteContext, sessionId: string, request: Record<string, unknown>): Promise<HandlerResult> {
+    const raw = await coreRequest(ctx, 'POST', `/api/v1/sessions/${encodeURIComponent(sessionId)}/model`, {
+        body: request,
+        timeoutMs: MODEL_SWITCH_TIMEOUT_MS
+    })
+    if (isRecord(raw) && isRecord(raw.session)) ctx.facade.ensureBridge(ctx.token).rememberSessionDto(raw.session)
+    return { body: { ok: true } }
 }
 
 async function handleSetModel(ctx: RouteContext): Promise<HandlerResult> {
     const sessionId = ctx.params[0]!
     const body = parseBodyObject(ctx.req)
-    const model = modelIdFrom(body.model)
-    if (model) {
-        // The Rust hub persists `model` on the session row; it does not push a
-        // live switch to a running runner yet (G-? / P1-5). No error either way.
-        try {
-            const raw = await coreRequest(ctx, 'PATCH', `/api/v1/sessions/${encodeURIComponent(sessionId)}`, {
-                body: { model }
-            })
-            if (isRecord(raw) && isRecord(raw.session)) ctx.facade.ensureBridge(ctx.token).rememberSessionDto(raw.session)
-        } catch (error) {
-            if (isCoreBridgeError(error) && error.status === 400) {
-                // Model not accepted by hub validation: keep the old UI settled.
-                return { body: { ok: true } }
-            }
-            throw error
-        }
-    }
-    return { body: { ok: true } }
+    const request: Record<string, unknown> = {}
+    const model = modelPick(body.model)
+    if (model !== undefined) request.model = model
+    if (body.effort !== undefined) request.effort = typeof body.effort === 'string' && body.effort.trim() ? body.effort.trim() : null
+    if (Object.keys(request).length === 0) return { body: { ok: true } }
+    return setSessionModel(ctx, sessionId, request)
+}
+
+/** The effort alone (the page's effort menus): the session keeps its model. */
+export async function setSessionEffort(ctx: RouteContext, sessionId: string): Promise<HandlerResult> {
+    const body = parseBodyObject(ctx.req)
+    const raw = body.modelReasoningEffort ?? body.effort
+    const effort = typeof raw === 'string' && raw.trim() ? raw.trim() : null
+    return setSessionModel(ctx, sessionId, { effort })
 }
 
 async function handleSetPermissionMode(ctx: RouteContext): Promise<HandlerResult> {
@@ -418,7 +482,7 @@ export const sessionRoutes: RouteDef[] = [
     },
     {
         method: 'GET',
-        pattern: new RegExp(`^/api/(?:machines|sessions)/${ID}/(${FLAVOR_PATTERN})-(models|reasoning-effort-options|model-variants)$`),
+        pattern: new RegExp(`^/api/(machines|sessions)/${ID}/(${FLAVOR_PATTERN})-(models|reasoning-effort-options|model-variants)$`),
         name: 'getFlavorModels',
         handler: handleFlavorDirectory
     },
@@ -432,7 +496,7 @@ export const sessionRoutes: RouteDef[] = [
         method: 'POST',
         pattern: new RegExp(`^/api/sessions/${ID}/model-reasoning-effort$`),
         name: 'setSessionModelReasoningEffort',
-        handler: async () => ({ body: { ok: true } })
+        handler: async (ctx) => setSessionEffort(ctx, ctx.params[0] ?? '')
     },
     {
         method: 'POST',

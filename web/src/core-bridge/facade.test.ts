@@ -215,6 +215,9 @@ function sessionHandler(overrides: { session?: Record<string, unknown>; messages
         if (req.path === '/api/v1/sessions/s1/prompt' && req.method === 'POST') {
             return { status: 202, body: { commandId: 'cmd-prompt', state: 'dispatched', error: null } }
         }
+        if (req.path === '/api/v1/sessions/s1/model' && req.method === 'POST') {
+            return { body: { ok: true, model: null, sourceId: null, session: { ...dtoOf('s1') } } }
+        }
         if (req.path === '/api/v1/machines') return { body: { machines: [] } }
         return { status: 404, body: { error: { code: 'not_found', message: 'not found' } } }
     }
@@ -482,11 +485,15 @@ describe('legacy route table — writes and permissions', () => {
         subscription.dispose()
     })
 
-    it('effort and voice/backend answer safe no-ops instead of 501 (session-open UX)', async () => {
+    it('the effort menu reaches the hub beside the session; voice/backend answers a safe no-op', async () => {
         const h = createHarness(sessionHandler())
         const effort = await call(h.facade, 'POST', '/api/sessions/s1/effort', { body: { effort: 'high' } })
         expect(effort.status).toBe(200)
         expect(effort.json).toEqual({ ok: true })
+        // The session keeps its model; the effort is what changes.
+        const sent = h.requests.find((r) => r.path === '/api/v1/sessions/s1/model')!
+        expect(sent.method).toBe('POST')
+        expect(sent.body).toEqual({ effort: 'high' })
         const voice = await call(h.facade, 'GET', '/api/voice/backend')
         expect(voice.status).toBe(200)
         expect(voice.json).toEqual({ backend: null, backends: [] })

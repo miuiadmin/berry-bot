@@ -252,10 +252,38 @@ export function parseErrorPayload(bodyText: string): ParsedErrorPayload {
     return out
 }
 
-/** Rewrite a bridge error into the old client's top-level error body shape. */
-export function toLegacyErrorBody(error: CoreBridgeError): { code: string; error: string; message: string } {
+/** The old client's top-level error body, with what the hub said beside its code. */
+export type LegacyErrorBody = { code: string; error: string; message: string } & Record<string, unknown>
+
+/**
+ * Rewrite a bridge error into the old client's top-level error body shape.
+ * What the hub said beside its code travels on under its own names (a
+ * refused model switch's `reasonCode`, the machines a deletion is refused
+ * for): the old page reads those off the body.
+ */
+export function toLegacyErrorBody(error: CoreBridgeError): LegacyErrorBody {
     const text = error.hubMessage ?? error.message
-    return { code: error.code, error: text, message: text }
+    const body: LegacyErrorBody = { code: error.code, error: text, message: text }
+    const carry = (fields: unknown): void => {
+        if (!isRecord(fields)) return
+        for (const [key, value] of Object.entries(fields)) {
+            if (key !== 'code' && key !== 'error' && key !== 'message' && !(key in body)) body[key] = value
+        }
+    }
+    // The hub puts what it says beside `error` in its body, and inside it.
+    if (error.body) {
+        try {
+            const parsed: unknown = JSON.parse(error.body)
+            if (isRecord(parsed)) {
+                carry(parsed)
+                carry(parsed.error)
+            }
+        } catch {
+            // Not JSON: nothing more to carry.
+        }
+    }
+    carry(error.details)
+    return body
 }
 
 function buildHttpError(response: Response, bodyText: string): CoreBridgeError {

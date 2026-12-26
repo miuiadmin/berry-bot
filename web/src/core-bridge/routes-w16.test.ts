@@ -314,7 +314,8 @@ describe('W1.6 model discovery / session setters', () => {
             catalogRevision: 123,
             availableModels: [{ value: 'sonnet', displayName: 'Sonnet', available: true, effortLevels: ['low', 'high'] }]
         })
-        expect(h.requests.find((r) => r.path === '/api/v1/models')!.query).toEqual({ agent: 'claude' })
+        // The catalog's agents are asked about the machine the list is for.
+        expect(h.requests.find((r) => r.path === '/api/v1/models')!.query).toEqual({ agent: 'claude', machine: 'm1' })
 
         const codex = await call(h, 'GET', '/api/sessions/s1/codex-models')
         expect(codex.status).toBe(200)
@@ -347,16 +348,24 @@ describe('W1.6 model discovery / session setters', () => {
         const patches: unknown[] = []
         const modePosts: Array<Record<string, unknown>> = []
         const planPosts: Array<Record<string, unknown>> = []
-        const h = createHarness(modelHubForSetters(patches, modePosts, planPosts))
+        const modelPosts: unknown[] = []
+        const h = createHarness(modelHubForSetters(patches, modePosts, planPosts, modelPosts))
         const model = await call(h, 'POST', '/api/sessions/s1/model', { body: { model: 'opus', effort: 'high' } })
         expect(model.json).toEqual({ ok: true })
-        expect(patches[0]).toEqual({ model: 'opus' })
+        // The pick and the effort beside it reach the hub together; the old
+        // `PATCH /sessions/:id` is no longer how a model is set.
+        expect(patches).toHaveLength(0)
+        expect(modelPosts[0]).toEqual({ model: 'opus', effort: 'high' })
 
         const nullModel = await call(h, 'POST', '/api/sessions/s1/model', { body: { model: null, effort: null } })
         expect(nullModel.json).toEqual({ ok: true })
-        expect(patches).toHaveLength(1)
+        expect(modelPosts[1]).toEqual({ model: null, effort: null })
 
         expect((await call(h, 'POST', '/api/sessions/s1/model-reasoning-effort', { body: { modelReasoningEffort: 'high' } })).json).toEqual({ ok: true })
+        expect(modelPosts[2]).toEqual({ effort: 'high' })
+        // `auto` is the agent's own choice: nothing is asked of the hub.
+        expect((await call(h, 'POST', '/api/sessions/s1/model', { body: { model: 'auto' } })).json).toEqual({ ok: true })
+        expect(modelPosts).toHaveLength(3)
         expect((await call(h, 'POST', '/api/sessions/s1/service-tier', { body: { serviceTier: 'fast' } })).json).toEqual({ ok: true })
         expect((await call(h, 'POST', '/api/sessions/s1/copilot-agent-mode', { body: { mode: 'agent' } })).json).toEqual({ ok: true })
 
@@ -376,12 +385,17 @@ describe('W1.6 model discovery / session setters', () => {
 function modelHubForSetters(
     patches: unknown[],
     modePosts: Array<Record<string, unknown>>,
-    planPosts: Array<Record<string, unknown>>
+    planPosts: Array<Record<string, unknown>>,
+    modelPosts: unknown[] = []
 ): FakeHttpHandler {
     return basicHub((req) => {
         if (req.path === '/api/v1/sessions/s1' && req.method === 'PATCH') {
             patches.push(req.body)
             return { body: { session: dtoOf('s1', { model: (req.body as { model?: string }).model ?? 'sonnet' }) } }
+        }
+        if (req.path === '/api/v1/sessions/s1/model' && req.method === 'POST') {
+            modelPosts.push(req.body)
+            return { body: { ok: true, model: 'opus', sourceId: null, session: dtoOf('s1', { model: 'opus' }) } }
         }
         if (req.path === '/api/v1/sessions/s1/mode' && req.method === 'POST') {
             modePosts.push(req.body as Record<string, unknown>)
@@ -666,10 +680,6 @@ describe('W1.6 settings / usage / model catalog / maintenance safe routes', () =
         expect((await call(h, 'GET', '/api/storage/sqlite')).json).toMatchObject({ databaseBytes: 0, walBytes: 0, shmBytes: 0, totalBytes: 0 })
         expect((await call(h, 'GET', '/api/agent-model-config')).json).toEqual({ config: null, machines: [] })
         expect((await call(h, 'PUT', '/api/agent-model-config', { body: {} })).json).toEqual({ config: null, machines: [] })
-        expect((await call(h, 'GET', '/api/model-catalog')).json).toEqual({
-            disabled: null, broken: null, unreadable: false, catalog: null, machines: []
-        })
-        expect((await call(h, 'GET', '/api/model-catalog/calls?machineId=m1')).json).toEqual({ retainedDays: 0, calls: [] })
         expect((await call(h, 'GET', '/api/machines/attended-upgrade')).json).toEqual({ targetVersion: 'v-core-test', machines: [] })
         expect((await call(h, 'GET', '/api/machines/m1/recovery')).json).toEqual({ items: [] })
 
@@ -936,5 +946,177 @@ describe('W1.6 token changes rebuild the bridge', () => {
         expect(h.facade.getBridge()).not.toBeNull()
         await h.facade.authenticate({ accessToken: 'tok-new:work' })
         expect(h.facade.getBridge()).toBeNull()
+    })
+})
+
+describe('W2.3 model catalog: the settings page and the pickers over the Rust hub', () => {
+    const STATUS = {
+        disabled: false,
+        broken: null,
+        unreadable: false,
+        catalog: { revision: 16887, updatedAt: 1_700, sources: [{ id: 'src_aaaaaaaa', name: 'home', baseUrl: 'https://gw.example.com' }], models: [] },
+        machines: [{ machineId: 'm1', name: 'Box', online: true, capable: true, collectedAt: 5, claude: { status: 'managed' }, dsh: { status: 'not-collected' }, reachability: {}, holds: { claude: 'src_aaaaaaaa', dsh: [] } }]
+    }
+
+    /** A hub that notes every catalog write it is asked for and answers the status. */
+    function catalogHub(writes: Array<{ method: string; path: string; body: unknown }> = [], answer: Record<string, unknown> = STATUS): FakeHttpHandler {
+        return basicHub((req) => {
+            if (req.path === '/api/v1/model-catalog' && req.method === 'GET') return { body: answer }
+            if (req.path === '/api/v1/model-catalog/calls') {
+                return { body: { retainedDays: 7, calls: [], machine: req.query.machine ?? null } }
+            }
+            if (req.path.startsWith('/api/v1/model-catalog')) {
+                writes.push({ method: req.method, path: req.path, body: req.body })
+                return { body: { ...answer, answeredFor: req.path } }
+            }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        })
+    }
+
+    it('the page reads the hub\'s status, calls and every write is the hub\'s route', async () => {
+        const writes: Array<{ method: string; path: string; body: unknown }> = []
+        const h = createHarness(catalogHub(writes))
+        const status = await call(h, 'GET', '/api/model-catalog')
+        expect(status.status).toBe(200)
+        expect(status.json).toEqual(STATUS)
+
+        // The calls of one machine: asked of the hub by that machine.
+        const calls = await call(h, 'GET', '/api/model-catalog/calls?machineId=m1')
+        expect(calls.json).toMatchObject({ retainedDays: 7, machine: 'm1' })
+        expect(h.requests.find((r) => r.path === '/api/v1/model-catalog/calls')!.query).toEqual({ machine: 'm1' })
+
+        const cases: Array<[string, string, unknown, string]> = [
+            ['PATCH', '/api/model-catalog/sources/src_aaaaaaaa', { name: 'home, renamed' }, '/api/v1/model-catalog/sources/src_aaaaaaaa'],
+            ['DELETE', '/api/model-catalog/sources/src_aaaaaaaa', undefined, '/api/v1/model-catalog/sources/src_aaaaaaaa'],
+            ['POST', '/api/model-catalog/sources/src_aaaaaaaa/discover', {}, '/api/v1/model-catalog/sources/src_aaaaaaaa/discover'],
+            ['POST', '/api/model-catalog/models', { sourceId: 'src_aaaaaaaa', model: 'glm-5.4' }, '/api/v1/model-catalog/models'],
+            ['POST', '/api/model-catalog/models/shown', { ids: ['m_1'], shown: true }, '/api/v1/model-catalog/models/shown'],
+            ['PATCH', '/api/model-catalog/models/m_1', { shownInPicker: false }, '/api/v1/model-catalog/models/m_1'],
+            ['DELETE', '/api/model-catalog/models/m_1', undefined, '/api/v1/model-catalog/models/m_1'],
+            ['POST', '/api/model-catalog/collect', {}, '/api/v1/model-catalog/collect'],
+            ['POST', '/api/model-catalog/machines/m1/collect', {}, '/api/v1/model-catalog/machines/m1/collect'],
+            ['POST', '/api/model-catalog/machines/m1/probe', {}, '/api/v1/model-catalog/machines/m1/probe'],
+            ['DELETE', '/api/model-catalog/machines/m1', undefined, '/api/v1/model-catalog/machines/m1'],
+            ['POST', '/api/model-catalog/unreadable/acknowledge', {}, '/api/v1/model-catalog/unreadable/acknowledge'],
+            ['DELETE', '/api/model-catalog', undefined, '/api/v1/model-catalog']
+        ]
+        for (const [method, path, body, hubPath] of cases) {
+            const before = writes.length
+            const res = await call(h, method, path, body === undefined ? {} : { body })
+            expect(res.status, `${method} ${path}`).toBe(200)
+            expect(res.json).toMatchObject({ answeredFor: hubPath })
+            expect(writes.length, `${method} ${path}`).toBe(before + 1)
+            expect(writes[before]).toMatchObject({ method, path: hubPath })
+        }
+        // A write's answer is the hub's whole status: what the page swaps in.
+        expect(writes[0]!.body).toEqual({ name: 'home, renamed' })
+        expect(writes[3]!.body).toEqual({ sourceId: 'src_aaaaaaaa', model: 'glm-5.4' })
+        expect(writes[1]!.body).toBeUndefined()
+    })
+
+    it('a catalog the hub cannot read is the page\'s "broken", with the hub\'s reason beside it', async () => {
+        const h = createHarness(catalogHub([], { ...STATUS, catalog: null, broken: 'the key of gateway src_aaaaaaaa cannot be opened: set BERRY_SECRET_KEY to the secret that sealed the catalog' }))
+        const status = await call(h, 'GET', '/api/model-catalog')
+        expect(status.status).toBe(200)
+        expect(status.json.broken).toBe('migration-failed')
+        expect(status.json.brokenReason).toContain('BERRY_SECRET_KEY')
+        expect(status.json.catalog).toBeNull()
+    })
+
+    it('a refusal is the hub\'s own: its code for the page, and what it says beside it', async () => {
+        const h = createHarness(basicHub((req) => {
+            if (req.path === '/api/v1/model-catalog/sources/src_aaaaaaaa' && req.method === 'DELETE') {
+                return {
+                    status: 409,
+                    body: { error: { code: 'gateway-in-use', message: 'This gateway\'s key is held by m1', machines: ['m1'] }, machines: ['m1'] }
+                }
+            }
+            if (req.path === '/api/v1/model-catalog/machines/m1/probe') {
+                return { status: 503, body: { error: { code: 'runner-not-connected', message: 'the runner of machine m1 is not connected' } } }
+            }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        }))
+        const refused = await call(h, 'DELETE', '/api/model-catalog/sources/src_aaaaaaaa')
+        expect(refused.status).toBe(409)
+        expect(refused.json).toEqual({
+            code: 'gateway-in-use',
+            error: 'This gateway\'s key is held by m1',
+            message: 'This gateway\'s key is held by m1',
+            machines: ['m1']
+        })
+        const away = await call(h, 'POST', '/api/model-catalog/machines/m1/probe')
+        expect(away.status).toBe(503)
+        expect(away.json.code).toBe('runner-not-connected')
+    })
+
+    it('a model this machine cannot use is refused as the hub refuses it, reason and all', async () => {
+        const h = createHarness(basicHub((req) => {
+            if (req.path === '/api/v1/sessions/s1/model' && req.method === 'POST') {
+                return {
+                    status: 409,
+                    body: { error: { code: 'model_unavailable', message: 'this machine cannot use the model glm-5.4 (no-key)', reasonCode: 'no-key', model: 'glm-5.4' }, reasonCode: 'no-key', model: 'glm-5.4' }
+                }
+            }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        }))
+        const refused = await call(h, 'POST', '/api/sessions/s1/model', { body: { model: 'src_bbbbbbbb:glm-5.4', effort: 'high' } })
+        expect(refused.status).toBe(409)
+        expect(refused.json.code).toBe('model_unavailable')
+        // What the page reads to say why.
+        expect(refused.json.reasonCode).toBe('no-key')
+        expect(JSON.parse(refused.body).reasonCode).toBe('no-key')
+    })
+
+    it('the catalog\'s pickers say, per row, whether the machine or session can use it, and which one is current', async () => {
+        const h = createHarness(basicHub((req) => {
+            if (req.path === '/api/v1/models' && req.query.agent === 'claude') {
+                return {
+                    body: {
+                        source: 'catalog',
+                        updatedAt: 1_700,
+                        models: [
+                            { id: 'sonnet', name: 'Sonnet', sourceId: 'src_aaaaaaaa', sourceName: 'home', available: true, isCurrent: false, reasoningEffortOptions: ['low', 'high'] },
+                            { id: 'glm-5.4', name: 'GLM 5.4', sourceId: 'src_bbbbbbbb', sourceName: 'office', available: false, unavailableReason: 'machine-local' }
+                        ]
+                    }
+                }
+            }
+            if (req.path === '/api/v1/models' && req.query.agent === 'dsh') {
+                return {
+                    body: {
+                        source: 'catalog',
+                        updatedAt: 1_700,
+                        currentEffortId: 'max',
+                        models: [
+                            { id: 'glm-5.4', name: 'GLM 5.4', sourceId: 'src_aaaaaaaa', available: true, isCurrent: true, reasoningEffortOptions: ['low', 'high', 'max'] },
+                            { id: 'gpt-x', name: 'GPT X', sourceId: 'src_bbbbbbbb', available: false, unavailableReason: 'no-key' }
+                        ]
+                    }
+                }
+            }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        }))
+        const claude = await call(h, 'GET', '/api/machines/m1/claude-models')
+        expect(claude.json).toEqual({
+            success: true,
+            catalogRevision: 1_700,
+            availableModels: [
+                { value: 'sonnet', displayName: 'Sonnet', available: true, sourceId: 'src_aaaaaaaa', sourceName: 'home', effortLevels: ['low', 'high'] },
+                { value: 'glm-5.4', displayName: 'GLM 5.4', available: false, sourceId: 'src_bbbbbbbb', sourceName: 'office', unavailableReason: 'machine-local' }
+            ]
+        })
+        const dsh = await call(h, 'GET', '/api/sessions/s1/dsh-models')
+        expect(h.requests.filter((r) => r.path === '/api/v1/models').pop()!.query).toEqual({ agent: 'dsh', session: 's1' })
+        expect(dsh.json).toEqual({
+            success: true,
+            catalogRevision: 1_700,
+            availableModels: [
+                { modelId: 'glm-5.4', name: 'GLM 5.4', available: true, sourceId: 'src_aaaaaaaa', isCurrent: true, reasoningEfforts: [{ value: 'low' }, { value: 'high' }, { value: 'max' }] },
+                { modelId: 'gpt-x', name: 'GPT X', available: false, sourceId: 'src_bbbbbbbb', unavailableReason: 'no-key' }
+            ],
+            currentModelId: 'glm-5.4',
+            effortOptions: [{ value: 'low' }, { value: 'high' }, { value: 'max' }],
+            currentEffortId: 'max'
+        })
     })
 })

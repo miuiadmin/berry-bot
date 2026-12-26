@@ -29,8 +29,9 @@ import type { CoreConfig, CoreConfigInput } from './config'
 import { publishBridgeEvent } from './events'
 import { degradeRoutes } from './routes-degrade'
 import { looksLikeHubFileId } from './routes-helpers'
+import { catalogRoutes } from './routes-catalog'
 import { searchRoutes } from './routes-search'
-import { sessionRoutes } from './routes-sessions'
+import { sessionRoutes, setSessionEffort } from './routes-sessions'
 import { settingsRoutes } from './routes-settings'
 import {
     BerryCoreBridge,
@@ -1226,14 +1227,7 @@ const routes: RouteDef[] = [
         method: 'POST',
         pattern: new RegExp(`^/api/sessions/${SESSION_ID}/effort$`),
         name: 'setSessionEffort',
-        handler: async () => ({
-            // The Rust hub has no per-session effort field / command (G-?); the
-            // old Web auto-defaults the highest effort when a session opens, so
-            // unbridged this 501 surfaced as a "change not confirmed" toast on
-            // every opened session. Accept it as a no-op (not persisted, not
-            // forwarded to the runner) so the UI opens cleanly; tracked for W2.
-            body: { ok: true }
-        })
+        handler: async (ctx) => setSessionEffort(ctx, ctx.params[0] ?? '')
     },
     {
         method: 'GET',
@@ -1255,7 +1249,9 @@ const routes: RouteDef[] = [
     },
     // W1.6 session creation / model discovery / session setters.
     ...sessionRoutes,
-    // W1.6 settings / usage / model catalog / maintenance safe routes.
+    // W2.3 the model catalog: the Rust hub's own routes under their old names.
+    ...catalogRoutes,
+    // W1.6 settings / usage / maintenance safe routes.
     ...settingsRoutes
 ]
 
