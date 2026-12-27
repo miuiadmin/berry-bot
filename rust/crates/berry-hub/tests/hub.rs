@@ -2713,6 +2713,32 @@ async fn command_receipt_validates_state_and_ignores_unknown_commands() {
             .unwrap();
     assert_eq!(unknown_count, 0, "unknown receipts must not insert rows");
 
+    // A command sent before the hub last started (a turn that went on running
+    // across the restart reports its receipt afterwards): nothing in memory
+    // remembers it, but its ledger row is there and gets its end state.
+    sqlx::query(
+        "INSERT INTO commands (command_id, session_id, kind, state, error, created_at, updated_at) \
+         VALUES (?, ?, 'prompt', 'dispatched', NULL, 1, 1)",
+    )
+    .bind("cmd-before-restart")
+    .bind(&sid)
+    .execute(db.store.pool())
+    .await
+    .unwrap();
+    let resp = receipt(
+        &mut runner,
+        "r-before-restart",
+        json!({"commandId": "cmd-before-restart", "state": "applied"}),
+    )
+    .await;
+    assert_eq!(resp["result"]["ok"], true);
+    let state: String =
+        sqlx::query_scalar("SELECT state FROM commands WHERE command_id = 'cmd-before-restart'")
+            .fetch_one(db.store.pool())
+            .await
+            .unwrap();
+    assert_eq!(state, "applied", "the ledger row gets its end state");
+
     hub.abort();
     db.cleanup().await;
 }

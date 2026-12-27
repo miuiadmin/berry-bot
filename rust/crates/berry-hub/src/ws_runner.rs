@@ -1062,19 +1062,18 @@ async fn handle_command_receipt(
         let guard = state.commands.read().await;
         guard.get(&receipt.command_id).cloned()
     };
-    // L-10: a receipt for an unknown command is logged and ignored — no
-    // `commands` row is created for it.
-    let Some(meta) = meta else {
-        tracing::warn!(
+    // A command this process does not remember was sent before the hub last
+    // started, by a turn that went on running across the restart (its runner
+    // reports the receipt when the turn ends): the ledger row is there all
+    // the same and gets its end state. L-10 still holds — an UPDATE creates
+    // no row, so a command nobody ever sent leaves nothing behind.
+    if meta.is_none() {
+        tracing::info!(
             command_id = %receipt.command_id,
             state = %receipt.state,
-            "receipt for unknown command ignored"
+            "receipt for a command sent before this hub started"
         );
-        return match id {
-            Some(id) => send_value(out_tx, &rpc_result(&id, json!({"ok": true}))).await,
-            None => true,
-        };
-    };
+    }
     let error_json = receipt
         .error
         .as_ref()
@@ -1091,12 +1090,16 @@ async fn handle_command_receipt(
     .await;
     match res {
         Ok(result) if result.rows_affected() == 0 => {
-            tracing::warn!(
-                command_id = %receipt.command_id,
-                session_id = ?meta.session_id,
-                kind = %meta.kind,
-                "command receipt did not match a commands row"
-            );
+            // A remembered command whose row is gone is worth a word; one sent
+            // before this hub started (no row, or already in that state) is not.
+            if let Some(meta) = meta {
+                tracing::warn!(
+                    command_id = %receipt.command_id,
+                    session_id = ?meta.session_id,
+                    kind = %meta.kind,
+                    "command receipt did not match a commands row"
+                );
+            }
         }
         Ok(_) => {}
         Err(err) => tracing::warn!(error = %err, "failed to persist command receipt"),
