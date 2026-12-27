@@ -3064,6 +3064,9 @@ impl AgentAdapter for CodexAdapter {
         events: mpsc::UnboundedSender<AdapterEvent>,
     ) -> AdapterOutcome {
         let events = crate::adapter::EventSink::new(events);
+        // What was typed, before the conversation before it and the
+        // attachments' paths are put in front: a command is looked for here.
+        let bare = prompt.trim().to_string();
         // The prompt's attachments are named to the agent by path, before the text.
         let prompt =
             crate::attachments::prompt_with_references(&crate::history::with_history(&prompt, &ctx.history), &ctx.attachments, false);
@@ -3408,7 +3411,15 @@ impl AgentAdapter for CodexAdapter {
                 "session_config: codex interactionMode not applied"
             ),
         }
-        let mut turn_fut = Box::pin(conn.request("turn/start", turn_params));
+        // `/compact` alone is Codex's own compaction of the thread, not a
+        // prompt (as the old Web's Codex ran it): `thread/compact/start`, over
+        // when it answers — `thread/compacted` has said what it came to.
+        let compacting = bare == "/compact" && ctx.attachments.is_empty();
+        let mut turn_fut = Box::pin(if compacting {
+            conn.request("thread/compact/start", json!({ "threadId": thread_id }))
+        } else {
+            conn.request("turn/start", turn_params)
+        });
         let mut turn_start_answered = false;
         let mut cancelled = false;
         let mut exit_error: Option<String> = None;
@@ -3428,12 +3439,19 @@ impl AgentAdapter for CodexAdapter {
                                     st.native_turn_id = Some(turn_id);
                                 }
                             }
+                            if compacting {
+                                lock_or_recover(&state).terminal = true;
+                            }
                             if lock_or_recover(&state).terminal {
                                 break;
                             }
                         }
                         Err(err) => {
-                            let message = format!("turn/start failed: {err}");
+                            let message = if compacting {
+                                format!("thread/compact/start failed: {err}")
+                            } else {
+                                format!("turn/start failed: {err}")
+                            };
                             emit_error(&events, &ctx.turn_id, &message);
                             shutdown_questions(&question_cancel, &question_tasks).await;
                             ctx.unregister_child(child_pid);

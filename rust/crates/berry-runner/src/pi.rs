@@ -908,6 +908,12 @@ fn handle_tool_end(event: &Value, state: &mut PiTurnState) -> Vec<AdapterEvent> 
 // Compaction / plan / title
 // ---------------------------------------------------------------------------
 
+/// The thinking levels Pi takes (`set_thinking_level`), as the old Web names them.
+const PI_THINKING_LEVELS: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+/// How long Pi's own compaction may take: minutes without an event (the old
+/// Web's Pi allowed two).
+const COMPACT_TIMEOUT: Duration = Duration::from_secs(120);
+
 fn handle_compaction_start(event: &Value, state: &mut PiTurnState) -> Vec<AdapterEvent> {
     // Only a real `compaction_start` opens the lifecycle; duplicates are
     // ignored (legacy timeline parity).
@@ -1486,6 +1492,9 @@ impl AgentAdapter for PiAdapter {
         events: mpsc::UnboundedSender<AdapterEvent>,
     ) -> AdapterOutcome {
         let events = crate::adapter::EventSink::new(events);
+        // What was typed, before the conversation before it and the
+        // attachments' paths are put in front: a command is looked for here.
+        let bare = prompt.trim().to_string();
         // The prompt's attachments are named to the agent by path, before the text.
         let prompt =
             crate::attachments::prompt_with_references(&crate::history::with_history(&prompt, &ctx.history), &ctx.attachments, false);
@@ -1641,6 +1650,69 @@ impl AgentAdapter for PiAdapter {
             .or_else(|| ctx.native_session_id.clone());
         if let Some(native) = native_pi_id {
             events.set_native_session_id(native);
+        }
+
+        // The thinking level the session asks for (H-12), now that Pi's state
+        // is known: a level Pi does not take, or does not answer, is not
+        // insisted on — Pi keeps its own, and the turn goes on.
+        if let Some(level) = ctx
+            .reasoning_effort
+            .as_deref()
+            .map(str::trim)
+            .map(str::to_ascii_lowercase)
+            .filter(|level| PI_THINKING_LEVELS.contains(&level.as_str()))
+        {
+            let asked = tokio::time::timeout(
+                self.request_timeout,
+                conn.request("set_thinking_level", json!({ "level": level })),
+            )
+            .await;
+            match asked {
+                Ok(Ok(_)) => tracing::debug!(level = %level, "pi: thinking level set"),
+                Ok(Err(err)) => tracing::debug!(error = %err, level = %level, "pi: thinking level refused; Pi's own is kept"),
+                Err(_) => tracing::debug!(level = %level, "pi: thinking level not answered; Pi's own is kept"),
+            }
+        }
+
+        // `/compact`, alone or with instructions for the summary, is Pi's own
+        // compaction of the session — not a prompt, as the old Web's Pi ran
+        // it. Its `compaction_start` / `compaction_end` are read as any other
+        // event of the session; the turn is over when Pi answers.
+        if let Some(rest) = bare.strip_prefix("/compact")
+            && (rest.is_empty() || rest.starts_with(char::is_whitespace))
+            && ctx.attachments.is_empty()
+        {
+            let instructions = rest.trim();
+            let request = if instructions.is_empty() {
+                json!({})
+            } else {
+                json!({ "customInstructions": instructions })
+            };
+            let compacted = tokio::time::timeout(COMPACT_TIMEOUT, conn.request("compact", request)).await;
+            let outcome = match compacted {
+                Ok(Ok(_)) => {
+                    let _ = events.send(AdapterEvent::new(BerryEventPayload::Notice {
+                        severity: Some("info".to_string()),
+                        title: None,
+                        description: None,
+                        message: Some("Pi compacted the conversation context.".to_string()),
+                    }));
+                    AdapterOutcome::completed(Some("compact".to_string()))
+                }
+                Ok(Err(err)) => {
+                    let message = format!("Compaction failed: {err}");
+                    emit_error(&events, &ctx.turn_id, &message);
+                    AdapterOutcome::failed(message)
+                }
+                Err(_) => {
+                    let message = "Compaction did not finish in time".to_string();
+                    emit_error(&events, &ctx.turn_id, &message);
+                    AdapterOutcome::failed(message)
+                }
+            };
+            ctx.unregister_child(child_pid);
+            finish_child(&mut child, reader_handle).await;
+            return outcome;
         }
 
         // 2. prompt + stream until terminal (cancellable).
