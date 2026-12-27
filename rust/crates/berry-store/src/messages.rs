@@ -175,7 +175,9 @@ impl Store {
         let delivery_state = delivery_state.map(str::trim).filter(|s| !s.is_empty());
         let mut tx = self.pool.begin().await?;
         // A new row starts as `queued` (the column's own default); on a row
-        // that exists `None` leaves the fact as it is.
+        // that exists `None` leaves the fact as it is. And a source that has
+        // nothing of when the agent took a row this hub already knows was
+        // taken does not put its plainer word for it over this hub's.
         let inserted_state = delivery_state.unwrap_or("queued");
         sqlx::query(
             "INSERT INTO messages (id, session_id, seq, local_id, role, content, created_at, \
@@ -183,8 +185,9 @@ impl Store {
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) \
              ON DUPLICATE KEY UPDATE content = VALUES(content), seq = VALUES(seq), \
                local_id = VALUES(local_id), role = VALUES(role), created_at = VALUES(created_at), \
-               invoked_at = COALESCE(?, invoked_at), \
-               delivery_state = COALESCE(?, delivery_state)",
+               delivery_state = IF(? IS NULL AND invoked_at IS NOT NULL, delivery_state, \
+                                   COALESCE(?, delivery_state)), \
+               invoked_at = COALESCE(?, invoked_at)",
         )
         .bind(&new.id)
         .bind(&new.session_id)
@@ -197,6 +200,7 @@ impl Store {
         .bind(inserted_state)
         .bind(invoked_at)
         .bind(delivery_state)
+        .bind(invoked_at)
         .execute(&mut *tx)
         .await?;
         write_search_row(&mut tx, &new.session_id, &new.id, new.seq, &search_text).await?;
@@ -526,14 +530,15 @@ impl Store {
     }
 
     /// The prompts of a session that still read `queued` with no row in the
-    /// durable queue to dispatch them from, as `(id, created_at)` — what the
-    /// sweep says `lost` of, and what an import looks at to tell a prompt the
-    /// old hub pruned (after the agent took it) from one it still holds.
+    /// durable queue to dispatch them from, as `(id, local_id, created_at)` —
+    /// what the sweep says `lost` of, and what an import looks at to tell a
+    /// prompt the old hub pruned (after the agent took it) from one it still
+    /// holds.
     pub async fn list_untaken_queued_prompts(
         &self,
         session_id: &str,
-    ) -> Result<Vec<(String, i64)>> {
-        let sql = "SELECT m.id, m.created_at FROM messages m \
+    ) -> Result<Vec<(String, Option<String>, i64)>> {
+        let sql = "SELECT m.id, m.local_id, m.created_at FROM messages m \
                    WHERE m.session_id = ? AND m.role = 'user' \
                      AND m.invoked_at IS NULL AND m.delivery_state = 'queued' \
                      AND NOT EXISTS (SELECT 1 FROM session_prompt_queue q \
@@ -544,7 +549,13 @@ impl Store {
             .fetch_all(&self.pool)
             .await?;
         rows.into_iter()
-            .map(|row| Ok((row.try_get("id")?, row.try_get("created_at")?)))
+            .map(|row| {
+                Ok((
+                    row.try_get("id")?,
+                    row.try_get("local_id")?,
+                    row.try_get("created_at")?,
+                ))
+            })
             .collect()
     }
 

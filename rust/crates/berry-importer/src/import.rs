@@ -553,12 +553,15 @@ pub async fn import_legacy_sqlite_with_async(
         // has, older than everything it does keep, that still reads `queued`
         // here with nothing to dispatch it, was taken and then pruned: say
         // so, at when it was made (the time it was taken went with the row).
-        // A row newer than the old hub's last is this hub's own, and a row
-        // still in the old database keeps what that says of it.
+        // Nor does it hold a row with no local id for anyone: those are made
+        // taken at once, and a few old ones it never stamped are not prompts
+        // to wait for here either. A row newer than the old hub's last is
+        // this hub's own, and a prompt the old hub still has keeps what that
+        // says of it.
         if let Some(pruned_before) = old_newest_created {
             let leftovers = store.list_untaken_queued_prompts(&session_id).await?;
-            for (id, created_at) in leftovers {
-                if old_ids.contains(&id) || created_at > pruned_before {
+            for (id, local_id, created_at) in leftovers {
+                if created_at > pruned_before || (local_id.is_some() && old_ids.contains(&id)) {
                     continue;
                 }
                 store

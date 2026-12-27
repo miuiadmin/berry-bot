@@ -1346,19 +1346,45 @@ async fn what_became_of_a_prompt_comes_across_with_it() {
     assert_eq!(taken.delivery_state, "invoked");
     assert_eq!(taken.local_id.as_deref(), Some("local-a1"));
 
-    // A row the old hub still held reads `queued` with nothing taken.
+    // A prompt the old hub still held reads `queued` with nothing taken.
+    let conn = Connection::open(legacy.path()).unwrap();
+    insert_message(
+        &conn,
+        "msg-q",
+        SESSION_A,
+        11,
+        1_720_000_000_300,
+        Some("local-q"),
+        None,
+        "queued",
+        &content_user_alpha(),
+    );
+    drop(conn);
+    import_legacy_sqlite_with_async(legacy.path(), &db.url, false, &LegacyOptions::default())
+        .await
+        .expect("re-import");
     let waiting = store
-        .get_message(SESSION_A, "msg-a3")
+        .get_message(SESSION_A, "msg-q")
         .await
         .unwrap()
         .unwrap();
     assert_eq!(waiting.invoked_at, None);
     assert_eq!(waiting.delivery_state, "queued");
 
-    // A later import that finds the old hub took it says so here too.
+    // A user row with no local id is nothing the old hub holds for anyone: it
+    // is not a prompt to wait for here either.
+    let unnamed = store
+        .get_message(SESSION_A, "msg-a3")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(unnamed.invoked_at, Some(1_720_000_002_000));
+    assert_eq!(unnamed.delivery_state, "invoked");
+
+    // A later import that finds the old hub took the held prompt says so too.
     let conn = Connection::open(legacy.path()).unwrap();
     conn.execute(
-        "UPDATE messages SET invoked_at = 1720000009000, delivery_state = 'invoked' WHERE id = 'msg-a3'",
+        "UPDATE messages SET invoked_at = 1720000009000, delivery_state = 'invoked' WHERE id = 'msg-q'",
         [],
     )
     .unwrap();
@@ -1367,12 +1393,21 @@ async fn what_became_of_a_prompt_comes_across_with_it() {
         .await
         .expect("re-import");
     let taken = store
-        .get_message(SESSION_A, "msg-a3")
+        .get_message(SESSION_A, "msg-q")
         .await
         .unwrap()
         .unwrap();
     assert_eq!(taken.invoked_at, Some(1_720_000_009_000));
     assert_eq!(taken.delivery_state, "invoked");
+    // And what this hub knows was taken is not put back to `queued` by a
+    // source that still says otherwise of it.
+    let unnamed = store
+        .get_message(SESSION_A, "msg-a3")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(unnamed.invoked_at, Some(1_720_000_002_000));
+    assert_eq!(unnamed.delivery_state, "invoked");
     db.cleanup().await;
 }
 
@@ -1465,7 +1500,8 @@ async fn a_prompt_the_old_hub_pruned_is_noted_as_taken() {
         .unwrap();
     assert_eq!(
         (held.invoked_at, held.delivery_state.as_str()),
-        (None, "queued")
+        (Some(1_720_000_002_000), "invoked"),
+        "a user row with no local id is nobody's prompt to hold"
     );
     // Nothing else to say it of on a second pass.
     let again =
