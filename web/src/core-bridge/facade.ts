@@ -35,6 +35,8 @@ import { searchRoutes } from './routes-search'
 import { sessionRoutes, setSessionEffort } from './routes-sessions'
 import { settingsRoutes } from './routes-settings'
 import { machineRoutes } from './routes-machine'
+import { draftRoutes } from './routes-drafts'
+import { maintenanceRoutes } from './routes-maintenance'
 import { sessionOpsRoutes } from './routes-session-ops'
 import { taskRoutes } from './routes-tasks'
 import {
@@ -880,6 +882,8 @@ const routes: RouteDef[] = [
     // Session operations and what a session's machine does for the page
     // (fork, rewind, restart, clear, receipts, skills, files, Git): before
     // the generic `/api/sessions/:id` reads and before any degradation.
+    ...draftRoutes,
+    ...maintenanceRoutes,
     ...sessionOpsRoutes,
     ...machineRoutes,
     ...searchRoutes,

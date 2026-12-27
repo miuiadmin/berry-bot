@@ -1,15 +1,16 @@
 /**
  * W1.6 legacy routes answered with safe empty/default shapes (degradations).
  *
- * The old Web has no `/api/features` switches for bots, voice, scratchlist,
- * tasks, skills, or workspace files — its shell always asks for them. In core
- * mode every such call must come back with the legacy shape it expects
- * (`200`, empty arrays / safe defaults) instead of `501`, so pages render
- * instead of turning red. Routes that actually map onto a Rust hub endpoint
- * (scratchlist single-entry, simple upload, file delete) do so; the rest are
- * documented as gaps in the W1.6 report. Skills, slash commands, workspace
- * files, Git and delivery verification left this table once the hub served
- * them (`routes-machine.ts`, `routes-session-ops.ts`).
+ * The old Web has no `/api/features` switches for bots, voice, tasks or
+ * workspace files — its shell always asks for them. In core mode every such
+ * call must come back with the legacy shape it expects (`200`, empty arrays /
+ * safe defaults) instead of `501`, so pages render instead of turning red.
+ * Routes that actually map onto a Rust hub endpoint (simple upload, file
+ * delete) do so; the rest are documented as gaps in the W1.6 report.
+ *
+ * Skills, slash commands, workspace files, Git, delivery verification and the
+ * drafts left this table once the hub served them (`routes-machine.ts`,
+ * `routes-session-ops.ts`, `routes-drafts.ts`).
  */
 
 import { isCoreBridgeError, isRecord } from './index'
@@ -18,7 +19,6 @@ import {
     coreRequest,
     decodeBase64Content,
     looksLikeHubFileId,
-    notFound,
     parseBodyObject,
     uploadToCoreHub
 } from './routes-helpers'
@@ -26,7 +26,6 @@ import type { CoreUploadResult, CoreUploadFailure } from './routes-helpers'
 import type { HandlerResult, RouteContext, RouteDef } from './routes-helpers'
 
 const ID = '([^/]+)'
-const MAX_SCRATCHLIST_ENTRY_ID = 128
 
 // ---------------------------------------------------------------------------
 // Bots / voice / skills / slash commands / tasks / jobs
@@ -54,184 +53,6 @@ function emptyVoiceCredentials(): Record<string, unknown> {
             qwenRealtime: masked()
         }
     }
-}
-
-// ---------------------------------------------------------------------------
-// Scratchlist (legacy multi-entry ↔ Rust hub single draft)
-// ---------------------------------------------------------------------------
-
-function projectHubScratchlistAttachments(raw: unknown): Array<Record<string, unknown>> {
-    if (!Array.isArray(raw)) return []
-    const out: Array<Record<string, unknown>> = []
-    for (const item of raw) {
-        if (!isRecord(item)) continue
-        const fileId = typeof item.fileId === 'string' && item.fileId.length > 0 ? item.fileId : null
-        if (!fileId) continue
-        out.push({
-            id: fileId,
-            filename: typeof item.filename === 'string' ? item.filename : '',
-            mimeType: typeof item.mime === 'string'
-                ? item.mime
-                : (typeof item.mimeType === 'string' ? item.mimeType : 'application/octet-stream'),
-            size: typeof item.size === 'number' && Number.isFinite(item.size) ? item.size : 0,
-            path: fileId
-        })
-    }
-    return out
-}
-
-function oldScratchlistAttachmentsToHub(raw: unknown): Array<Record<string, unknown>> {
-    if (!Array.isArray(raw)) return []
-    const out: Array<Record<string, unknown>> = []
-    for (const item of raw) {
-        if (!isRecord(item)) continue
-        const fileId = looksLikeHubFileId(item.path)
-            ? item.path
-            : (looksLikeHubFileId(item.fileId) ? item.fileId : (looksLikeHubFileId(item.id) ? item.id : null))
-        if (!fileId) continue
-        out.push({
-            fileId,
-            filename: typeof item.filename === 'string' ? item.filename : '',
-            mime: typeof item.mimeType === 'string'
-                ? item.mimeType
-                : (typeof item.mime === 'string' ? item.mime : 'application/octet-stream'),
-            size: typeof item.size === 'number' && Number.isFinite(item.size) ? item.size : 0
-        })
-    }
-    return out
-}
-
-function scratchlistRecord(raw: unknown): Record<string, unknown> | null {
-    if (!isRecord(raw)) return null
-    const inner = isRecord(raw.scratchlist) ? raw.scratchlist : null
-    return inner
-}
-
-function projectScratchlistEntry(
-    hubRecord: Record<string, unknown> | null,
-    entryId: string,
-    fallback: { text?: string; updatedAt?: number } = {}
-): Record<string, unknown> {
-    const updatedAt = hubRecord && typeof hubRecord.updatedAt === 'number' ? hubRecord.updatedAt : (fallback.updatedAt ?? 0)
-    const text = hubRecord && typeof hubRecord.content === 'string' ? hubRecord.content : (fallback.text ?? '')
-    return {
-        entryId,
-        text,
-        createdAt: updatedAt,
-        updatedAt,
-        attachments: hubRecord ? projectHubScratchlistAttachments(hubRecord.attachments) : []
-    }
-}
-
-async function fetchHubScratchlist(ctx: RouteContext, sessionId: string): Promise<Record<string, unknown> | null> {
-    const raw = await coreRequest(ctx, 'GET', `/api/v1/sessions/${encodeURIComponent(sessionId)}/scratchlist`)
-    return scratchlistRecord(raw)
-}
-
-async function putHubScratchlist(
-    ctx: RouteContext,
-    sessionId: string,
-    body: { content: string; attachments?: unknown[] }
-): Promise<Record<string, unknown> | null> {
-    const payload: Record<string, unknown> = { content: body.content }
-    if (body.attachments && body.attachments.length > 0) payload.attachments = body.attachments
-    const raw = await coreRequest(ctx, 'PUT', `/api/v1/sessions/${encodeURIComponent(sessionId)}/scratchlist`, { body: payload })
-    return scratchlistRecord(raw)
-}
-
-async function handleGetScratchlist(ctx: RouteContext): Promise<HandlerResult> {
-    const sessionId = ctx.params[0]!
-    const record = await fetchHubScratchlist(ctx, sessionId)
-    if (!record) return { body: { entries: [] } }
-    const text = typeof record.content === 'string' ? record.content : ''
-    const attachments = projectHubScratchlistAttachments(record.attachments)
-    if (!text && attachments.length === 0) return { body: { entries: [] } }
-    return { body: { entries: [projectScratchlistEntry(record, 'core')] } }
-}
-
-async function handleCreateScratchlistEntry(ctx: RouteContext): Promise<HandlerResult> {
-    const sessionId = ctx.params[0]!
-    const body = parseBodyObject(ctx.req)
-    const text = typeof body.text === 'string' ? body.text : ''
-    const attachments = oldScratchlistAttachmentsToHub(body.attachments)
-    const record = await putHubScratchlist(ctx, sessionId, { content: text, attachments })
-    const entryId = typeof body.entryId === 'string' && body.entryId.trim()
-        ? body.entryId.trim().slice(0, MAX_SCRATCHLIST_ENTRY_ID)
-        : 'core'
-    const fallbackAt = typeof body.createdAt === 'number' && Number.isFinite(body.createdAt) ? Math.trunc(body.createdAt) : 0
-    return { body: { entry: projectScratchlistEntry(record, entryId, { text, updatedAt: fallbackAt }) } }
-}
-
-async function handleUpdateScratchlistEntry(ctx: RouteContext): Promise<HandlerResult> {
-    const sessionId = ctx.params[0]!
-    const entryId = ctx.params[1]!
-    const body = parseBodyObject(ctx.req)
-    const text = typeof body.text === 'string' ? body.text : ''
-    // Preserve hub-attached files while replacing the single draft's text.
-    // A failed read aborts the edit instead of risking a wipe with `[]`.
-    const current = await fetchHubScratchlist(ctx, sessionId)
-    const attachments: unknown[] = current && Array.isArray(current.attachments) ? current.attachments : []
-    const record = await putHubScratchlist(ctx, sessionId, { content: text, attachments })
-    return { body: { entry: projectScratchlistEntry(record, entryId.slice(0, MAX_SCRATCHLIST_ENTRY_ID), { text }) } }
-}
-
-async function handleDeleteScratchlistEntry(ctx: RouteContext): Promise<HandlerResult> {
-    const sessionId = ctx.params[0]!
-    // Single-draft model: "delete the entry" clears the draft (and its files).
-    await putHubScratchlist(ctx, sessionId, { content: '', attachments: [] })
-    return { body: { ok: true } }
-}
-
-async function handleUploadScratchlistAttachment(ctx: RouteContext): Promise<HandlerResult> {
-    const sessionId = ctx.params[0]!
-    const body = parseBodyObject(ctx.req)
-    const filename = typeof body.filename === 'string' ? body.filename.trim() : ''
-    const bytes = decodeBase64Content(body.content)
-    const mimeType = typeof body.mimeType === 'string' ? body.mimeType : 'application/octet-stream'
-    if (!filename || !bytes) {
-        return { body: { success: false, error: 'filename and base64 content are required', code: 'invalid_request' } }
-    }
-    const result = await uploadToCoreHub(ctx, { sessionId, filename, bytes, mimeType })
-    if (!result.ok) {
-        return { body: { success: false, error: result.message, code: result.code } }
-    }
-    return {
-        body: {
-            success: true,
-            attachment: {
-                id: result.fileId,
-                filename: result.filename,
-                mimeType: result.mimeType,
-                size: result.size,
-                path: result.fileId
-            }
-        }
-    }
-}
-
-async function handleDeleteScratchlistAttachment(ctx: RouteContext): Promise<HandlerResult> {
-    const sessionId = ctx.params[0]!
-    const attachmentId = ctx.params[1]!
-    try {
-        const current = await fetchHubScratchlist(ctx, sessionId)
-        if (current) {
-            const kept = Array.isArray(current.attachments)
-                ? current.attachments.filter((item) => !(isRecord(item) && item.fileId === attachmentId))
-                : []
-            const content = typeof current.content === 'string' ? current.content : ''
-            await putHubScratchlist(ctx, sessionId, { content, attachments: kept })
-        }
-    } catch (error) {
-        if (isCoreBridgeError(error) && error.status === 401) throw error
-    }
-    if (looksLikeHubFileId(attachmentId)) {
-        try {
-            await coreRequest(ctx, 'DELETE', `/api/v1/files/${encodeURIComponent(attachmentId)}`)
-        } catch {
-            // Best-effort blob cleanup; the draft already dropped the reference.
-        }
-    }
-    return { body: { ok: true } }
 }
 
 // ---------------------------------------------------------------------------
@@ -268,18 +89,6 @@ async function handleUploadDelete(ctx: RouteContext): Promise<HandlerResult> {
         }
     }
     return { body: { success: true } }
-}
-
-function handleChunkedUnsupported(): never {
-    // attachmentAdapter treats a 404 from init-chunk as "chunked unsupported" and
-    // falls back to the simple upload path (for files up to 50 MiB).
-    throw notFound('chunked_upload_unsupported', 'Chunked upload is not supported in core mode; use the single upload path')
-}
-
-function handleChunkedStep(ctx: RouteContext): HandlerResult {
-    const step = ctx.params[2]!
-    if (step === 'abort') return { body: { success: true } }
-    return { body: { success: false, error: 'Chunked upload is not supported in core mode', code: 'chunked_upload_unsupported' } }
 }
 
 // ---------------------------------------------------------------------------
@@ -333,50 +142,6 @@ export const degradeRoutes: RouteDef[] = [
         handler: async () => ({ body: { allowed: false, error: 'Voice is not available in core mode' } })
     },
 
-    // Scratchlist: hub single draft mapped to the legacy entries array.
-    {
-        method: 'GET',
-        pattern: /^\/api\/sessions\/scratchlist-status$/,
-        name: 'getScratchlistSessionIds',
-        handler: async () => ({ body: { sessionIds: [] } })
-    },
-    {
-        method: 'GET',
-        pattern: new RegExp(`^/api/sessions/${ID}/scratchlist$`),
-        name: 'getScratchlist',
-        handler: handleGetScratchlist
-    },
-    {
-        method: 'POST',
-        pattern: new RegExp(`^/api/sessions/${ID}/scratchlist$`),
-        name: 'createScratchlistEntry',
-        handler: handleCreateScratchlistEntry
-    },
-    {
-        method: 'POST',
-        pattern: new RegExp(`^/api/sessions/${ID}/scratchlist/upload$`),
-        name: 'uploadScratchlistAttachment',
-        handler: handleUploadScratchlistAttachment
-    },
-    {
-        method: 'DELETE',
-        pattern: new RegExp(`^/api/sessions/${ID}/scratchlist/attachments/${ID}$`),
-        name: 'deleteScratchlistAttachment',
-        handler: handleDeleteScratchlistAttachment
-    },
-    {
-        method: 'PUT',
-        pattern: new RegExp(`^/api/sessions/${ID}/scratchlist/${ID}$`),
-        name: 'updateScratchlistEntry',
-        handler: handleUpdateScratchlistEntry
-    },
-    {
-        method: 'DELETE',
-        pattern: new RegExp(`^/api/sessions/${ID}/scratchlist/${ID}$`),
-        name: 'deleteScratchlistEntry',
-        handler: handleDeleteScratchlistEntry
-    },
-
     // Session tasks live on the Rust hub (`routes-tasks.ts`).
 
     // Attached session jobs: empty primary; the Rust hub tracks background work in event state.
@@ -387,24 +152,12 @@ export const degradeRoutes: RouteDef[] = [
         handler: async () => ({ body: { jobs: [], primary: null, primaryState: 'none' } })
     },
 
-    // Uploads: single upload maps to hub files; chunked init 404s to trigger the legacy fallback.
+    // Uploads: the single upload maps to hub files; the chunked one is in `routes-maintenance.ts`.
     {
         method: 'POST',
         pattern: new RegExp(`^/api/sessions/${ID}/upload$`),
         name: 'uploadFile',
         handler: handleUploadFile
-    },
-    {
-        method: 'POST',
-        pattern: new RegExp(`^/api/sessions/${ID}/uploads$`),
-        name: 'initChunkedUpload',
-        handler: handleChunkedUnsupported
-    },
-    {
-        method: 'POST',
-        pattern: new RegExp(`^/api/sessions/${ID}/uploads/${ID}/(chunk|finalize|abort)$`),
-        name: 'chunkedUploadStep',
-        handler: handleChunkedStep
     },
     {
         method: 'POST',
