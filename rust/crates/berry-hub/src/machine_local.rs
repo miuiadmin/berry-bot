@@ -441,19 +441,22 @@ fn session_agent(raw: &str) -> Result<String, ApiError> {
     }
 }
 
-/// The sessions of a machine that are not archived, by the agent's own
-/// session id each runs on.
+/// The sessions of a machine that are not archived, each by the agent's own
+/// session id it runs on: the agent's id -> the session's.
 async fn taken_sessions(
     state: &AppState,
     machine_id: &str,
     agent: &str,
 ) -> Result<HashMap<String, String>, ApiError> {
-    Ok(state
+    let rows = state
         .store
         .sessions_by_native_id(machine_id, agent, &native_session_metadata_key(agent))
         .await
-        .map_err(ApiError::from_store)?
+        .map_err(ApiError::from_store)?;
+    // The store hands up (session id, agent's id) pairs; the agent's id is the one to look a listed session up by.
+    Ok(rows
         .into_iter()
+        .map(|(session_id, native)| (native, session_id))
         .collect())
 }
 
