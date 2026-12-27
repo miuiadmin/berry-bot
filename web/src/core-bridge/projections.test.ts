@@ -482,6 +482,20 @@ describe('projectMetadata / projectSession', () => {
         expect(session.permissionMode).toBeUndefined()
     })
 
+    it("reads the session's reasoning level under the name each flavor's picker reads", () => {
+        // The hub stores a chosen level as `modelReasoningEffort`; Claude's picker reads `effort`.
+        const storedByHub = projectSession({ ...dto, agent: 'claude', metadata: { modelReasoningEffort: 'high' } }, view, ctx)
+        expect(storedByHub.modelReasoningEffort).toBe('high')
+        expect(storedByHub.effort).toBe('high')
+        // A session made with the other name reads the same way round.
+        const madeWithEffort = projectSession({ ...dto, agent: 'claude', metadata: { effort: 'max' } }, view, ctx)
+        expect(madeWithEffort.modelReasoningEffort).toBe('max')
+        expect(madeWithEffort.effort).toBe('max')
+        const neither = projectSession({ ...dto, agent: 'claude', metadata: { flavor: 'claude' } }, view, ctx)
+        expect(neither.modelReasoningEffort).toBeNull()
+        expect(neither.effort).toBeNull()
+    })
+
     it('sets codexPlanProposalId only for an active proposed_plan', () => {
         const withPlan = projectAgentState({}, { ...view, plan: { planId: 'plan-9', kind: 'proposed_plan', status: 'proposed' } })
         expect(withPlan.codexPlanProposalId).toBe('plan-9')

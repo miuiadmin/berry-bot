@@ -1362,6 +1362,13 @@ export class CoreEventHub {
             const value = source[key]
             if (value === null || typeof value === 'string') patch[key] = value
         }
+        // One stored level under both of its names (see `sessionEfforts`): a
+        // flavor's picker reads the name it always read.
+        if (!('effort' in source) && 'modelReasoningEffort' in patch) {
+            patch.effort = patch.modelReasoningEffort
+        } else if (!('modelReasoningEffort' in source) && 'effort' in patch) {
+            patch.modelReasoningEffort = patch.effort
+        }
         if (source.collaborationMode === 'default' || source.collaborationMode === 'plan') {
             patch.collaborationMode = source.collaborationMode
         }

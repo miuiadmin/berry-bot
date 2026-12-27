@@ -1411,6 +1411,9 @@ function hashString(input: string): string {
     return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0')
 }
 
+/** The largest page the old window paints a session's open from (`INITIAL_PAGE_SIZE` in its store). */
+const FIRST_PAINT_PAGE_LIMIT = 20
+
 function positionOfMessage(message: Record<string, unknown>): { at: number; seq: number } | null {
     const at = typeof message.createdAt === 'number' && Number.isFinite(message.createdAt) ? message.createdAt : null
     const seq = typeof message.seq === 'number' && Number.isFinite(message.seq) ? message.seq : null
@@ -1499,7 +1502,18 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
         hubQuery = { order: 'position', limit: fetchLimit }
     }
 
+    // The page an open is painted from (the old window's first page: twenty rows,
+    // a cold open's or a cached re-entry's) waits for the session's view. The
+    // view publishes its rows — the recent tool cards, the current usage — as
+    // its snapshot applies; answered ahead of it, the page painted a tail that
+    // then changed under the reader, which on a slow device read as the chat
+    // flashing between older and newer rows. The wait is bounded and never
+    // applies to the larger pages a reset or a recovery reads.
+    const viewSettled = direction === 'latest' && limit <= FIRST_PAINT_PAGE_LIMIT
+        ? bridge.whenSnapshotApplied(sessionId).catch(() => false)
+        : Promise.resolve(true)
     const raw = await coreRequest(ctx, 'GET', `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`, { query: hubQuery })
+    await viewSettled
     const rows = isRecord(raw) && Array.isArray(raw.messages) ? raw.messages.filter(isRecord) : []
     const hasMore = rows.length > limit
     const kept = direction === 'after'

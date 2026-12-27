@@ -338,6 +338,8 @@ export class BerryCoreBridge {
      *  the event stream's open, a resync) asking together share the same answer
      *  instead of downloading and replaying the snapshot two or three times. */
     private readonly snapshotLoads = new Map<string, Promise<CoreSnapshotLoadResult>>()
+    /** Sessions whose view this bridge has loaded from a snapshot at least once. */
+    private readonly snapshottedSessions = new Set<string>()
     private resyncCount = 0
 
     // Projection logs (pending seen-at, request metadata, resolved log)
@@ -432,6 +434,7 @@ export class BerryCoreBridge {
         }
         this.resyncPromises.clear()
         this.resyncInFlight.clear()
+        this.snapshottedSessions.clear()
         this.bufferingSessions.clear()
         this.frameBuffers.clear()
         const loaded = this.loadedCore
@@ -534,6 +537,36 @@ export class BerryCoreBridge {
     async loadSnapshot(sessionId: string, options: CoreSnapshotLoadOptions = {}): Promise<CoreSnapshotLoadResult> {
         this.assertUsable()
         return await this.loadSnapshotInternal(sessionId, options)
+    }
+
+    /**
+     * Resolves to whether the session's view has been loaded from a snapshot.
+     *
+     * The view's own rows — the tool cards of its recent events, the current
+     * usage, the open error — are published to the old message window as the
+     * snapshot applies. A caller about to publish the session's first page
+     * waits here, so that its rows and those land as one publication: a page
+     * answered first is painted first, and the tail then changes under the
+     * reader a moment later. Joins the load in flight, asks for one when none
+     * was ever applied, and stops waiting after `timeoutMs` — the caller then
+     * goes on without it, exactly as it did before.
+     */
+    async whenSnapshotApplied(sessionId: string, timeoutMs = 4000): Promise<boolean> {
+        if (this.snapshottedSessions.has(sessionId)) return true
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const bounded = new Promise<false>((resolve) => {
+            timer = setTimeout(() => resolve(false), timeoutMs)
+        })
+        try {
+            const inFlight = this.snapshotLoads.get(sessionId)
+            const applied = inFlight
+                ? inFlight.then(() => true, () => false)
+                : (this.disposed ? Promise.resolve(false) : this.resyncSession(sessionId, 'first_page').then(() => true, () => false))
+            await Promise.race([applied, bounded])
+        } finally {
+            if (timer !== undefined) clearTimeout(timer)
+        }
+        return this.snapshottedSessions.has(sessionId)
     }
 
     async openSession(sessionId: string, options: CoreOpenSessionOptions = {}): Promise<CoreSessionViewModel | null> {
@@ -1042,6 +1075,7 @@ export class BerryCoreBridge {
             }
             this.sessionDtos.set(sessionId, this.withTranscriptSeq(normalizedDto))
             this.cursors.set(sessionId, cursor)
+            this.snapshottedSessions.add(sessionId)
             loaded = true
             this.emitStateChanges(settledChanges)
             return {

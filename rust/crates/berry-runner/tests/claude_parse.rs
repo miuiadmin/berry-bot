@@ -21,9 +21,9 @@ fn stream_json_full_turn_streams_text_and_thinking() {
         r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"lo"}}}"#,
         r#"{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","thinking":"hmm"}}}"#,
         // Aggregate line must not duplicate text that was already streamed.
-        r#"{"type":"assistant","message":{"id":"msg_1","content":[{"type":"text","text":"Hello"},{"type":"tool_use","id":"toolu_1","name":"Read","input":{"file_path":"/tmp/a"}}]}}"#,
+        r#"{"type":"assistant","message":{"id":"msg_1","usage":{"input_tokens":100,"cache_read_input_tokens":900,"cache_creation_input_tokens":0},"content":[{"type":"text","text":"Hello"},{"type":"tool_use","id":"toolu_1","name":"Read","input":{"file_path":"/tmp/a"}}]}}"#,
         r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"file body","is_error":false}]}}"#,
-        r#"{"type":"result","subtype":"success","is_error":false,"num_turns":2,"duration_ms":1234,"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":3,"cache_creation_input_tokens":2},"result":"done"}"#,
+        r#"{"type":"result","subtype":"success","is_error":false,"num_turns":2,"duration_ms":1234,"stop_reason":"end_turn","model":"claude-sonnet-4-5","usage":{"input_tokens":110,"output_tokens":5,"cache_read_input_tokens":903,"cache_creation_input_tokens":2},"modelUsage":{"claude-sonnet-4-5":{"contextWindow":200000,"inputTokens":10,"outputTokens":5}},"result":"done"}"#,
     ];
     let events = parse_lines(&lines, &mut state);
 
@@ -109,11 +109,16 @@ fn stream_json_full_turn_streams_text_and_thinking() {
         _ => None,
     });
     let usage = usage.expect("usage.updated emitted from result usage");
-    assert_eq!(usage.input_tokens, 10);
+    // The result's figures are the turn's cost over its calls…
+    assert_eq!(usage.input_tokens, 110);
     assert_eq!(usage.output_tokens, 5);
-    assert_eq!(usage.cache_read_tokens, Some(3));
+    assert_eq!(usage.cache_read_tokens, Some(903));
     assert_eq!(usage.cache_creation_tokens, Some(2));
-    assert_eq!(usage.total_tokens, Some(15));
+    assert_eq!(usage.total_tokens, Some(115));
+    // …and the context is the last call's: its uncached input with the cache it read and wrote.
+    assert_eq!(usage.context_tokens, Some(1_000));
+    assert_eq!(usage.context_window, Some(200_000));
+    assert_eq!(usage.model.as_deref(), Some("claude-sonnet-4-5"));
 
     assert_eq!(state.text, "Hello");
     assert_eq!(state.thinking, "hmm");

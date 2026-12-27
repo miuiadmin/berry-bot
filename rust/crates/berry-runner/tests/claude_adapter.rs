@@ -130,6 +130,7 @@ EOF
             assert_eq!(usage.input_tokens, 7);
             assert_eq!(usage.output_tokens, 3);
             assert_eq!(usage.total_tokens, Some(10));
+            assert_eq!(usage.context_tokens, Some(7));
         }
         other => panic!("expected usage.updated, got {other:?}"),
     }

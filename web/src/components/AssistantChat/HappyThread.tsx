@@ -212,6 +212,13 @@ const WHEEL_GESTURE_GAP_MS = 250
 // the ordinary gesture gap, splitting a single trackpad swipe in two.
 const WHEEL_SKELETON_CONTINUATION_GAP_MS = 600
 const POINTER_CANCEL_INTENT_WINDOW_MS = 750
+// How long after the reader's last scroll input a fling of theirs can still be
+// running: a released finger keeps the viewport moving for about this long.
+const SCROLL_INPUT_RECENCY_MS = 2000
+// A viewport that leaves the tail with no scroll input at all, this close to a
+// new window being applied, moved because its content did. It follows the tail
+// again rather than staying parked on the rows that change brought in.
+const WINDOW_CHURN_MS = 1500
 const UPWARD_SCROLL_KEYS = new Set(['ArrowUp', 'PageUp', 'Home'])
 
 export function getPullToLoadState(distancePx: number): PullToLoadState {
@@ -1080,6 +1087,10 @@ export const HappyThread = memo(function HappyThread(props: {
     const onViewModeChangeRef = useRef(props.onViewModeChange)
     const forceScrollTokenRef = useRef(props.forceScrollToken)
     const lastScrollTopRef = useRef(0)
+    /** When the reader last gave scroll input in this viewport (wheel, finger, pointer, scroll key); 0 before any. */
+    const scrollInputAtRef = useRef(0)
+    /** When the thread last put the viewport at the tail itself, or applied a new window. */
+    const tailPinnedAtRef = useRef(0)
     const sessionIdRef = useRef(props.sessionId)
     const userCancelledInitialTailRef = useRef(false)
     const initialTargetMessageIdRef = useRef(Boolean(props.initialTargetMessageId?.trim()))
@@ -1498,6 +1509,13 @@ export const HappyThread = memo(function HappyThread(props: {
             onViewModeChangeRef.current(atBottom ? 'tail' : 'history')
         }
 
+        // Every scroll input the reader can give this viewport is remembered by
+        // time only: a later scroll position is the reader's doing when one of
+        // these happened a moment ago, and the content's when none did.
+        const noteScrollInput = () => {
+            scrollInputAtRef.current = Date.now()
+        }
+
         let pointerResumeActive = false
         let pointerResumeUntil = 0
         let pointerResumeLatched = false
@@ -1674,6 +1692,28 @@ export const HappyThread = memo(function HappyThread(props: {
                 return
             }
 
+            // No wheel, finger, pointer or scroll key brought the viewport here,
+            // and the thread itself sat it at the tail a moment ago: the content
+            // moved under the reader (a browser that re-seats a scroller as rows
+            // mount above the tail) — it is not the reader leaving the tail.
+            // Follow the tail again instead of parking the chat on older rows.
+            if (
+                intent.isScrollingUp
+                && intent.distanceFromBottom > MANUAL_SCROLL_EPSILON_PX
+                && autoScrollEnabledRef.current
+                && atBottomRef.current
+                && !searchTargetHistoryLockRef.current
+                && !tailScrollInProgressRef.current
+                && !pendingScrollRef.current
+                && !hasBlockingScrollRestore()
+                && Date.now() - scrollInputAtRef.current > SCROLL_INPUT_RECENCY_MS
+                && Date.now() - tailPinnedAtRef.current < WINDOW_CHURN_MS
+            ) {
+                viewport.scrollTo({ top: viewport.scrollHeight, behavior: 'instant' })
+                lastScrollTopRef.current = viewport.scrollTop
+                return
+            }
+
             // Scroll position is the source of truth. The loader controller
             // decides whether this demand may start a request; programmatic
             // scroll events cannot bypass backoff or a paused coverage run.
@@ -1776,6 +1816,7 @@ export const HappyThread = memo(function HappyThread(props: {
             // Native keyboard scrolling can outlive a fixed intent timeout.
             // Keep this gesture armed until consumed, completed, or cancelled.
             keyboardResumeActive = true
+            noteScrollInput()
             if (needsViewportCoverageRef.current({ includePreloadMargin: true })) {
                 keyboardResumeActive = false
                 void requestOlderRef.current('user')
@@ -1783,6 +1824,7 @@ export const HappyThread = memo(function HappyThread(props: {
         }
 
         const armPointerIntent = () => {
+            noteScrollInput()
             keyboardResumeActive = false
             pointerResumeActive = true
             pointerResumeUntil = 0
@@ -1851,6 +1893,7 @@ export const HappyThread = memo(function HappyThread(props: {
         const handleWheel = (event: WheelEvent) => {
             if (isNestedScrollEvent(event)) return
             cancelSearchRecentering()
+            noteScrollInput()
             keyboardResumeActive = false
             if (event.deltaY >= 0) {
                 wheelIntentUntil = 0
@@ -1897,6 +1940,7 @@ export const HappyThread = memo(function HappyThread(props: {
         const handleTouchStart = (event: TouchEvent) => {
             if (isNestedScrollEvent(event)) return
             cancelSearchRecentering()
+            noteScrollInput()
             keyboardResumeActive = false
             updatePullToLoadState('idle')
             // A finger that comes down on the skeleton owns the pan until it
@@ -2027,12 +2071,21 @@ export const HappyThread = memo(function HappyThread(props: {
         if (viewport) {
             viewport.scrollTo({ top: viewport.scrollHeight, behavior: 'instant' })
             lastScrollTopRef.current = viewport.scrollTop
+            tailPinnedAtRef.current = Date.now()
             // A programmatic relocation ends the gesture that caused it: the
             // native fling momentum otherwise keeps scrolling from the NEW
             // position (cached re-entry swap -> jump to bottom -> residual
             // upward fling carries the viewport deep into history, the same
-            // failure the older-page kill covers).
-            cancelResidualScrollMomentum(viewport)
+            // failure the older-page kill covers). There is no gesture to end
+            // when the reader gave no scroll input lately, and taking the
+            // viewport out of the scroll chain for a frame only to put it back
+            // costs a relayout each time: opening a long chat follows the tail
+            // a dozen times in a row, and each of those frames is a chance for
+            // the browser to seat the viewport at the top of the history —
+            // the chat flashing between old and new rows.
+            if (Date.now() - scrollInputAtRef.current < SCROLL_INPUT_RECENCY_MS) {
+                cancelResidualScrollMomentum(viewport)
+            }
             checkVisibleReceipt()
         }
     }, [checkVisibleReceipt])
@@ -3142,6 +3195,9 @@ export const HappyThread = memo(function HappyThread(props: {
         if (!viewport) {
             return
         }
+        // A new window is in the DOM: whatever moves the viewport from here,
+        // without the reader's input, moves it as the content's doing.
+        tailPinnedAtRef.current = Date.now()
         if (pending) {
             if (
                 pending.targetHistoryVersion === null

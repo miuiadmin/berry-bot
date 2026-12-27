@@ -110,6 +110,10 @@ pub struct ClaudeTurnState {
     pub duration_ms: Option<i64>,
     pub error: Option<String>,
     pub usage: Option<UsageRecord>,
+    /// What the last API call of the turn had in its context (the `assistant`
+    /// line's usage); the `result` line's usage is the turn's cost over all its
+    /// calls, not a context.
+    pub last_call_context_tokens: Option<i64>,
     /// Runner session id until a Claude `system/init` frame names the native
     /// session id (used for goal ids / fallbacks).
     pub session_id: Option<String>,
@@ -122,6 +126,19 @@ pub struct ClaudeTurnState {
     pub workflow: crate::workflow::WorkflowState,
     pub compaction: crate::compaction::CompactionState,
     pub diag: crate::diag::DiagState,
+}
+
+/// What one Claude call had in its context, from the usage of its message:
+/// Claude reports the input it did not find in the cache and the cache it read
+/// or wrote as three figures, and only their sum is what the model was given —
+/// a fully cached call reports an uncached input of about a hundred tokens,
+/// which on its own reads as an almost empty context.
+fn call_context_tokens(usage: Option<&Value>) -> Option<i64> {
+    let usage = usage.filter(|v| v.is_object())?;
+    let figure = |key: &str| usage.get(key).and_then(|v| v.as_i64()).unwrap_or(0);
+    let input = figure("input_tokens");
+    let cached = figure("cache_read_input_tokens") + figure("cache_creation_input_tokens");
+    (input > 0 || cached > 0).then_some(input + cached)
 }
 
 impl ClaudeTurnState {
@@ -497,6 +514,11 @@ pub fn parse_claude_line_at(
             let _ = sidechain;
         }
         "assistant" => {
+            if let Some(message) = value.get("message") {
+                if let Some(context) = call_context_tokens(message.get("usage")) {
+                    state.last_call_context_tokens = Some(context);
+                }
+            }
             let sidechain = sidechain_parent_id(&value);
             let content = match value
                 .get("message")
@@ -671,6 +693,21 @@ pub fn parse_claude_line_at(
                 let cache_creation_tokens = usage
                     .get("cache_creation_input_tokens")
                     .and_then(|v| v.as_i64());
+                let model = str_at(&value, "model");
+                // The result names each model it used with the context window
+                // the CLI resolved for it; that is the figure for the status
+                // bar's "of N", not an estimate from the model's name.
+                let context_window = value
+                    .get("modelUsage")
+                    .and_then(|v| v.as_object())
+                    .and_then(|by_model| {
+                        by_model
+                            .get(model.unwrap_or_default())
+                            .or_else(|| by_model.values().next())
+                            .and_then(|entry| entry.get("contextWindow"))
+                            .and_then(|v| v.as_i64())
+                            .filter(|window| *window > 0)
+                    });
                 let record = UsageRecord {
                     input_tokens,
                     output_tokens,
@@ -678,9 +715,19 @@ pub fn parse_claude_line_at(
                     thought_tokens: None,
                     cache_read_tokens,
                     cache_creation_tokens,
-                    context_tokens: None,
-                    context_window: None,
-                    model: None,
+                    // The context of the turn's last call, not the turn's cost:
+                    // the figures above are summed over every call of the turn,
+                    // and a forty-tool turn re-read its cache forty times. A
+                    // turn whose calls reported no usage of their own falls
+                    // back to these figures read as one call (Claude reports
+                    // the uncached input beside the cache it read and wrote).
+                    context_tokens: Some(state.last_call_context_tokens.unwrap_or_else(|| {
+                        input_tokens
+                            + cache_read_tokens.unwrap_or(0)
+                            + cache_creation_tokens.unwrap_or(0)
+                    })),
+                    context_window,
+                    model: model.map(str::to_string),
                 };
                 state.usage = Some(record.clone());
                 out.push(AdapterEvent::new(BerryEventPayload::UsageUpdated {

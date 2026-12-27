@@ -1584,9 +1584,23 @@ function projectSessionSummaryNormalized(dto: NormalizedSessionDto, view: Normal
         attachedJob: null,
         attachedJobUpdatedAt: 0,
         model: resolvedModel(dto, view),
-        modelReasoningEffort: typeof metadataRecord.modelReasoningEffort === 'string' ? metadataRecord.modelReasoningEffort : null,
-        effort: typeof metadataRecord.effort === 'string' ? metadataRecord.effort : (typeof metadataRecord.modelReasoningEffort === 'string' ? metadataRecord.modelReasoningEffort : null)
+        ...sessionEfforts(metadataRecord)
     }
+}
+
+/**
+ * The level a session runs its model at, under the two names the old Web knows
+ * it by. The hub keeps one value (`modelReasoningEffort`; `effort` on a session
+ * made with that name), and each flavor's picker reads the name it always read
+ * — Claude's `effort`, Codex's and dsh's `modelReasoningEffort`. Read from one
+ * name only, a level chosen on a Claude session was stored and never shown:
+ * the picker stood on "default" whatever was picked.
+ */
+export function sessionEfforts(metadata: Record<string, unknown>): { modelReasoningEffort: string | null; effort: string | null } {
+    const named = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : null)
+    const reasoning = named(metadata.modelReasoningEffort) ?? named(metadata.effort)
+    const effort = named(metadata.effort) ?? named(metadata.modelReasoningEffort)
+    return { modelReasoningEffort: reasoning, effort }
 }
 
 export function projectSession(rawDto: unknown, rawView?: unknown, ctx?: ProjectionContext): LegacySession {
@@ -1638,8 +1652,7 @@ function projectSessionNormalized(dto: NormalizedSessionDto, view: NormalizedSes
         derivedToolWork: derivedToolWork(view),
         promptWait: computePromptWait(dto, view),
         model: resolvedModel(dto, view),
-        modelReasoningEffort: typeof metadataRecord.modelReasoningEffort === 'string' ? metadataRecord.modelReasoningEffort : null,
-        effort: typeof metadataRecord.effort === 'string' ? metadataRecord.effort : (typeof metadataRecord.modelReasoningEffort === 'string' ? metadataRecord.modelReasoningEffort : null),
+        ...sessionEfforts(metadataRecord),
         serviceTier: typeof metadataRecord.serviceTier === 'string' ? metadataRecord.serviceTier : null,
         todosUpdatedAt: 0
     }

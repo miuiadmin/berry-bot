@@ -1932,10 +1932,13 @@ export function HappyComposer(props: {
     // the button caption; clicking opens the settings sheet. Hidden on narrow
     // viewports where only the settings button remains.
     const isNarrowViewport = useNarrowViewport()
-    // Pi turns run for minutes with thread.isDisabled set the whole time, so
-    // Pi keeps its model/effort controls live mid-turn (#1442) — the generic
-    // disable rule (controlsDisabled) would lock them for the entire turn.
-    const modelEffortControlsDisabled = agentFlavor === 'pi' ? configurationControlsDisabled : controlsDisabled
+    // Model and effort stay live mid-turn for every flavor, as they did for Pi
+    // (#1442): a turn can run for half an hour with thread.isDisabled set the
+    // whole time, and the level a reader picks meanwhile is what the next turn
+    // runs with — the hub states it with every prompt. Locked by the generic
+    // disable rule, the controls answered nothing for exactly as long as the
+    // sessions people watch are busy.
+    const modelEffortControlsDisabled = configurationControlsDisabled
 
     useEffect(() => {
         const handleGlobalKeyDown = (event: KeyboardEvent) => {
