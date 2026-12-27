@@ -1507,8 +1507,8 @@ async fn session_transcript(
     Ok(Json(page))
 }
 
-/// A whole-number query parameter; absent, blank or `0` is none. A value
-/// that is not a whole number is a bad request.
+/// A whole-number query parameter; absent or blank is none. A value that
+/// is not a whole number of milliseconds from the epoch is a bad request.
 fn query_number(query: &HashMap<String, String>, name: &str) -> Result<Option<i64>, ApiError> {
     query
         .get(name)
@@ -1517,7 +1517,7 @@ fn query_number(query: &HashMap<String, String>, name: &str) -> Result<Option<i6
         .map(|raw| {
             raw.parse::<i64>()
                 .ok()
-                .filter(|value| *value > 0)
+                .filter(|value| *value >= 0)
                 .ok_or_else(|| {
                     ApiError::bad_request(
                         "invalid_request",
