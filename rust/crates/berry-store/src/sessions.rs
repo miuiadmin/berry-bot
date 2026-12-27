@@ -75,6 +75,39 @@ impl Store {
             .ok_or_else(|| StoreError::SessionNotFound(id))
     }
 
+    /// The sessions of a machine that are not archived, by the agent's own
+    /// session id each runs on — the value under `key` of its metadata: what
+    /// a listing of that agent's sessions on the machine marks as taken.
+    /// Sessions whose metadata does not say are left out.
+    pub async fn sessions_by_native_id(
+        &self,
+        machine_id: &str,
+        agent: &str,
+        key: &str,
+    ) -> Result<Vec<(String, String)>> {
+        let path = format!("$.{:?}", key.trim());
+        let rows = sqlx::query(
+            "SELECT id, JSON_UNQUOTE(JSON_EXTRACT(metadata, ?)) AS native_id FROM sessions \
+             WHERE machine_id = ? AND agent = ? AND status <> 'archived' \
+               AND JSON_EXTRACT(metadata, ?) IS NOT NULL",
+        )
+        .bind(&path)
+        .bind(machine_id)
+        .bind(agent)
+        .bind(&path)
+        .fetch_all(self.pool())
+        .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            let id: String = row.try_get("id")?;
+            let native: Option<String> = row.try_get("native_id")?;
+            if let Some(native) = native.filter(|native| !native.is_empty()) {
+                out.push((id, native));
+            }
+        }
+        Ok(out)
+    }
+
     pub async fn get_session(&self, id: &str) -> Result<Option<SessionRow>> {
         let sql = format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE id = ?");
         let row = sqlx::query(sqlx::AssertSqlSafe(sql))

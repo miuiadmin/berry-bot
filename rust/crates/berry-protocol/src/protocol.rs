@@ -749,7 +749,8 @@ pub struct RunnerSessionStateParams {
 pub struct LocalRequest {
     /// One of `session.drop`, `skills`, `slashCommands`, `listDirectory`,
     /// `pathExists`, `readFile`, `searchFiles`, `gitStatus`,
-    /// `gitDiffNumstat`, `gitDiffFile`.
+    /// `gitDiffNumstat`, `gitDiffFile`, `agentSessions`,
+    /// `agentSessionTranscript`, `runner.restart`.
     pub op: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
@@ -775,6 +776,10 @@ pub struct LocalRequest {
     /// tree alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub staged: Option<bool>,
+    /// `agentSessionTranscript`: the agent's own session to read, as
+    /// `agentSessions` named it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_session_id: Option<String>,
 }
 
 /// One entry of a directory listed by `hub.local` (`listDirectory`).
@@ -891,6 +896,41 @@ pub struct LocalGit {
     pub output: Option<String>,
 }
 
+/// One session an agent keeps on the machine (`hub.local` `agentSessions`):
+/// what the agent itself recorded, for a client that offers to take it into
+/// a session of its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalAgentSession {
+    /// As the agent names it — what resumes it.
+    pub native_session_id: String,
+    /// The agent's own title for it, else the start of what was first said.
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_user_message: Option<String>,
+    /// The directory the session worked in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// The agent's own file, absolute.
+    pub file: String,
+    pub modified_at: i64,
+    /// When the whole file was read to count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_count: Option<i64>,
+}
+
+/// One message of a session an agent keeps on the machine (`hub.local`
+/// `agentSessionTranscript`): what was said, by which side, and when.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalAgentMessage {
+    /// `user` or `assistant`.
+    pub role: String,
+    pub text: String,
+    /// When it was said; 0 when the agent did not record it.
+    pub at: i64,
+}
+
 /// The answer to a `hub.local` request: the field of the op that was asked,
 /// the rest absent. A failure is the RPC error of the frame instead.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -919,6 +959,12 @@ pub struct LocalResponse {
     /// (it ends its process; whatever runs it — launchd does — starts it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restarted: Option<bool>,
+    /// `agentSessions`: the newest first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_sessions: Option<Vec<LocalAgentSession>>,
+    /// `agentSessionTranscript`: in the order it was said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_messages: Option<Vec<LocalAgentMessage>>,
 }
 
 /// The hub's answer to [`RunnerSessionStateParams`].

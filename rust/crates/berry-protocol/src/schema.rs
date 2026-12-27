@@ -97,6 +97,8 @@ use crate::{
     HubWelcome,
     InitFileUploadRequest,
     InitFileUploadResponse,
+    LocalAgentMessage,
+    LocalAgentSession,
     LocalDirectoryEntry,
     LocalFile,
     LocalGit,
@@ -344,6 +346,8 @@ pub fn export_schema_document() -> Value {
         // --- what a session's machine reads for the page (`hub.local`) -----
         LocalRequest,
         LocalResponse,
+        LocalAgentSession,
+        LocalAgentMessage,
         LocalDirectoryEntry,
         LocalSkill,
         LocalSlashCommand,

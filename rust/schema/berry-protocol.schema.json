@@ -15167,6 +15167,82 @@
       "title": "InitFileUploadResponse",
       "type": "object"
     },
+    "LocalAgentMessage": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One message of a session an agent keeps on the machine (`hub.local`\n`agentSessionTranscript`): what was said, by which side, and when.",
+      "properties": {
+        "at": {
+          "description": "When it was said; 0 when the agent did not record it.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "role": {
+          "description": "`user` or `assistant`.",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "text",
+        "at"
+      ],
+      "title": "LocalAgentMessage",
+      "type": "object"
+    },
+    "LocalAgentSession": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One session an agent keeps on the machine (`hub.local` `agentSessions`):\nwhat the agent itself recorded, for a client that offers to take it into\na session of its own.",
+      "properties": {
+        "cwd": {
+          "description": "The directory the session worked in.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "file": {
+          "description": "The agent's own file, absolute.",
+          "type": "string"
+        },
+        "lastUserMessage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "messageCount": {
+          "description": "When the whole file was read to count.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "modifiedAt": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "nativeSessionId": {
+          "description": "As the agent names it — what resumes it.",
+          "type": "string"
+        },
+        "title": {
+          "description": "The agent's own title for it, else the start of what was first said.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "nativeSessionId",
+        "title",
+        "file",
+        "modifiedAt"
+      ],
+      "title": "LocalAgentSession",
+      "type": "object"
+    },
     "LocalDirectoryEntry": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "One entry of a directory listed by `hub.local` (`listDirectory`).",
@@ -15386,8 +15462,15 @@
             "null"
           ]
         },
+        "nativeSessionId": {
+          "description": "`agentSessionTranscript`: the agent's own session to read, as\n`agentSessions` named it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "op": {
-          "description": "One of `session.drop`, `skills`, `slashCommands`, `listDirectory`,\n`pathExists`, `readFile`, `searchFiles`, `gitStatus`,\n`gitDiffNumstat`, `gitDiffFile`.",
+          "description": "One of `session.drop`, `skills`, `slashCommands`, `listDirectory`,\n`pathExists`, `readFile`, `searchFiles`, `gitStatus`,\n`gitDiffNumstat`, `gitDiffFile`, `agentSessions`,\n`agentSessionTranscript`, `runner.restart`.",
           "type": "string"
         },
         "path": {
@@ -15426,6 +15509,78 @@
     },
     "LocalResponse": {
       "$defs": {
+        "LocalAgentMessage": {
+          "description": "One message of a session an agent keeps on the machine (`hub.local`\n`agentSessionTranscript`): what was said, by which side, and when.",
+          "properties": {
+            "at": {
+              "description": "When it was said; 0 when the agent did not record it.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "role": {
+              "description": "`user` or `assistant`.",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "role",
+            "text",
+            "at"
+          ],
+          "type": "object"
+        },
+        "LocalAgentSession": {
+          "description": "One session an agent keeps on the machine (`hub.local` `agentSessions`):\nwhat the agent itself recorded, for a client that offers to take it into\na session of its own.",
+          "properties": {
+            "cwd": {
+              "description": "The directory the session worked in.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "file": {
+              "description": "The agent's own file, absolute.",
+              "type": "string"
+            },
+            "lastUserMessage": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "messageCount": {
+              "description": "When the whole file was read to count.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "modifiedAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "nativeSessionId": {
+              "description": "As the agent names it — what resumes it.",
+              "type": "string"
+            },
+            "title": {
+              "description": "The agent's own title for it, else the start of what was first said.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "nativeSessionId",
+            "title",
+            "file",
+            "modifiedAt"
+          ],
+          "type": "object"
+        },
         "LocalDirectoryEntry": {
           "description": "One entry of a directory listed by `hub.local` (`listDirectory`).",
           "properties": {
@@ -15659,6 +15814,26 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "The answer to a `hub.local` request: the field of the op that was asked,\nthe rest absent. A failure is the RPC error of the frame instead.",
       "properties": {
+        "agentMessages": {
+          "description": "`agentSessionTranscript`: in the order it was said.",
+          "items": {
+            "$ref": "#/$defs/LocalAgentMessage"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "agentSessions": {
+          "description": "`agentSessions`: the newest first.",
+          "items": {
+            "$ref": "#/$defs/LocalAgentSession"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "commands": {
           "items": {
             "$ref": "#/$defs/LocalSlashCommand"

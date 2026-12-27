@@ -132,6 +132,8 @@ pub fn handle(
         paths: None,
         git: None,
         restarted: None,
+        agent_sessions: None,
+        agent_messages: None,
     };
     let agent = request
         .agent
@@ -197,6 +199,24 @@ pub fn handle(
                 },
             )?);
         }
+        // The sessions the agent keeps on this machine, for a page that
+        // offers to take one into a session of its own (`agent_sessions.rs`).
+        "agentSessions" => {
+            response.agent_sessions = Some(crate::agent_sessions::list(
+                agent,
+                request.cwd.as_deref(),
+                agent_config_dir(agent).as_deref(),
+            )?);
+        }
+        "agentSessionTranscript" => {
+            let (session, messages) = crate::agent_sessions::read_session(
+                agent,
+                required_field(&request.native_session_id, "nativeSessionId")?,
+                agent_config_dir(agent).as_deref(),
+            )?;
+            response.agent_sessions = session.map(|one| vec![one]);
+            response.agent_messages = Some(messages);
+        }
         other => {
             return Err(RpcError::new(
                 "method_not_found",
@@ -226,6 +246,7 @@ fn agent_config_dir(agent: &str) -> Option<PathBuf> {
         "grok" => from_env("GROK_HOME", home.join(".grok")),
         "dsh" => from_env("DSH_HOME", home.join(".dsh")),
         "hermes" => from_env("HERMES_HOME", home.join(".hermes")),
+        "pi" => from_env("PI_CODING_AGENT_DIR", home.join(".pi").join("agent")),
         "berry" => from_env("BERRY_AGENT_DATA_DIR", home.join(".berry-agent")),
         "copilot" => home.join(".copilot"),
         "agy" => home.join(".gemini").join("config"),

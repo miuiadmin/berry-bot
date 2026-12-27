@@ -20,6 +20,7 @@ pub mod doctor;
 pub mod dsh_bridges;
 pub mod flavors;
 pub mod goal;
+pub mod agent_sessions;
 pub mod attachments;
 pub mod local;
 pub mod machine_id;

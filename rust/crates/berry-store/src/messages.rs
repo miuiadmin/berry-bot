@@ -293,6 +293,46 @@ impl Store {
     ///
     /// Concurrent writers for one session are serialized by the session row
     /// lock, so they never collide on `seq`. Different sessions are independent.
+    /// Put messages into a session at once, in the order given, after the
+    /// ones it has — as the turns of a session an agent kept on a machine are
+    /// taken into a session of the hub's own. `seq` is assigned here (the
+    /// `seq` of each `NewMessage` is ignored); a row and its search row are
+    /// written for each, or nothing when any of it fails. Answers how many.
+    pub async fn insert_messages_in_order(
+        &self,
+        session_id: &str,
+        messages: Vec<NewMessage>,
+    ) -> Result<i64> {
+        if messages.is_empty() {
+            return Ok(0);
+        }
+        let count = messages.len() as i64;
+        let mut tx = self.pool.begin().await?;
+        lock_session_for_messages(&mut tx, session_id).await?;
+        let mut seq = next_message_seq_in_tx(&mut tx, session_id).await?;
+        for message in messages {
+            let content_json = serde_json::to_string(&message.content)?;
+            let search_text = extract_searchable_text(&message.content);
+            sqlx::query(
+                "INSERT INTO messages (id, session_id, seq, local_id, role, content, created_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(&message.id)
+            .bind(session_id)
+            .bind(seq)
+            .bind(&message.local_id)
+            .bind(&message.role)
+            .bind(&content_json)
+            .bind(message.created_at)
+            .execute(&mut *tx)
+            .await?;
+            write_search_row(&mut tx, session_id, &message.id, seq, &search_text).await?;
+            seq += 1;
+        }
+        tx.commit().await?;
+        Ok(count)
+    }
+
     pub async fn insert_message_next_seq(&self, new: NewMessage) -> Result<i64> {
         let content_json = serde_json::to_string(&new.content)?;
         let search_text = extract_searchable_text(&new.content);
