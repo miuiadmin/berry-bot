@@ -273,14 +273,28 @@ async fn record_prompt_cancelled(
     session_id: &str,
     client_message_id: &str,
 ) -> Result<(), ApiError> {
+    record_prompt_cancelled_as(state, session_id, client_message_id, None, "user").await
+}
+
+/// [`record_prompt_cancelled`], with the page's own `local_id` for the prompt
+/// when it has one and saying in `reason` why it is not going to run (`user`
+/// when a person took it back).
+async fn record_prompt_cancelled_as(
+    state: &AppState,
+    session_id: &str,
+    client_message_id: &str,
+    local_id: Option<&str>,
+    reason: &str,
+) -> Result<(), ApiError> {
+    let local_id = local_id.unwrap_or(client_message_id);
     let event = build_hub_event(
         session_id,
         "prompt.cancelled",
         client_message_id,
         BerryEventPayload::PromptCancelled {
             client_message_id: Some(client_message_id.to_string()),
-            local_id: Some(client_message_id.to_string()),
-            reason: Some("user".to_string()),
+            local_id: Some(local_id.to_string()),
+            reason: Some(reason.to_string()),
         },
     );
     append_hub_event(state, session_id, event).await?;
@@ -786,6 +800,103 @@ pub async fn mark_runner_background_lost(
                     reason = %reason,
                     "failed to append background.lost for the runner"
                 );
+            }
+        }
+    }
+}
+
+/// How long after a runner's hello the hub waits before ending the turns it
+/// did not report: the spool of what happened while they were apart is
+/// replayed in the first moments after hello, and a turn that ended in
+/// between ends by its own word.
+pub const RUNNER_TURNS_SETTLE_DELAY_SECS: u64 = 10;
+
+/// End the turns a runner that came back no longer runs, and take back the
+/// prompts they were handed.
+///
+/// A restarted runner's turns went with its process, and it says so itself by
+/// reporting none of them. Nothing is left that would write their
+/// `turn.ended`, so without this the session would sit mid-turn for ever: the
+/// page would show it thinking, and a task that sent the prompt would wait to
+/// be taken until its deadline, then give the run up. The hub writes the end
+/// here, as the failure it was, and takes back every prompt of the session
+/// handed out before the runner connected (`connected_at`) that no agent ever
+/// took. One on its way to this very connection is newer than that, and is
+/// left alone.
+///
+/// `running` names the sessions whose turns the runner says it is still
+/// running; they are not touched.
+pub async fn end_turns_the_runner_no_longer_runs(
+    state: &AppState,
+    machine_id: &str,
+    running: &[String],
+    connected_at: i64,
+) {
+    let reason = "runner_restarted";
+    for session_id in machine_session_ids(state, machine_id).await {
+        if running.iter().any(|id| id == &session_id) {
+            continue;
+        }
+        let turn = match state.store.get_session_state(&session_id).await {
+            Ok(Some(projection)) => projection.active_turn,
+            Ok(None) => None,
+            Err(err) => {
+                tracing::warn!(error = %err, session_id = %session_id, "failed to read session_state for the runner's turns");
+                continue;
+            }
+        };
+        let Some(turn) = turn else {
+            continue;
+        };
+        let now = now_ms();
+        let turn_id = turn.turn_id.clone();
+        let mut event = build_hub_event(
+            &session_id,
+            "turn.ended",
+            &format!("turn-ended:{reason}:{machine_id}:{turn_id}:{now}"),
+            BerryEventPayload::TurnEnded {
+                outcome: "failed".to_string(),
+                stop_reason: Some(reason.to_string()),
+                num_turns: None,
+                duration_ms: turn.started_at.map(|started| now.saturating_sub(started)),
+                error: Some(reason.to_string()),
+            },
+        );
+        if !turn_id.is_empty() {
+            event.turn_id = Some(turn_id.clone());
+        }
+        if let Err(err) = append_hub_event(state, &session_id, event).await {
+            tracing::warn!(error = %err, session_id = %session_id, turn_id = %turn_id, "failed to end the turn a restarted runner left");
+            continue;
+        }
+        tracing::info!(
+            session_id = %session_id,
+            turn_id = %turn_id,
+            machine_id = %machine_id,
+            "a turn the runner that came back no longer runs is ended"
+        );
+        let untaken = match state
+            .store
+            .list_untaken_dispatched_prompts(&session_id, connected_at)
+            .await
+        {
+            Ok(rows) => rows,
+            Err(err) => {
+                tracing::warn!(error = %err, session_id = %session_id, "failed to list the prompts the runner never took");
+                continue;
+            }
+        };
+        for (message_id, local_id) in untaken {
+            if let Err(err) = record_prompt_cancelled_as(
+                state,
+                &session_id,
+                &message_id,
+                local_id.as_deref(),
+                reason,
+            )
+            .await
+            {
+                tracing::warn!(error = %err, session_id = %session_id, "failed to take back a prompt the runner never took");
             }
         }
     }

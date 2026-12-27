@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use berry_protocol::{
@@ -40,6 +40,21 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// This runner process's own life, told apart from every earlier one.
+///
+/// A restarted runner numbers a session's turns again from `turn_1`, and an
+/// event's id is derived from what the event is about — its turn's id among
+/// it. Without a part that changes with the process, the `turn.started` and
+/// `turn.ended` of the new life's first turns would carry the ids of turns
+/// long over, and the hub, which keeps each id once, would drop them: the
+/// session would look mid-turn for ever, and no prompt of it be taken.
+/// Within one life the ids stay deterministic, so a resent event is still
+/// recognised as the same event.
+pub(crate) fn incarnation() -> &'static str {
+    static INCARNATION: OnceLock<String> = OnceLock::new();
+    INCARNATION.get_or_init(|| format!("{}-{}", std::process::id(), now_ms()))
+}
+
 /// Key into [`TurnRunner::revisions`]: `(turn_id, event_type, native_item_id)`.
 type RevisionKey = (String, String, Option<String>);
 
@@ -55,6 +70,8 @@ pub struct TurnRunner {
     /// `source_seq`: session-level, starts at 1, increments per event.
     source_seq: AtomicI64,
     turn_counter: AtomicU64,
+    /// This process's life ([`incarnation`]), told apart in every event id.
+    incarnation: String,
     /// Per `(turn_id, event_type, native_item_id)` occurrence counter mapped
     /// into `EventIdInput.revision`, so repeated deltas of the same item get
     /// distinct derived ids while first occurrences stay deterministic.
@@ -210,6 +227,7 @@ impl TurnRunner {
             questions: None,
             source_seq: AtomicI64::new(0),
             turn_counter: AtomicU64::new(0),
+            incarnation: incarnation().to_string(),
             revisions: Mutex::new(HashMap::new()),
             runtime: Mutex::new(SessionRuntimeState::default()),
             native_session_id: Mutex::new(None),
@@ -525,6 +543,13 @@ impl TurnRunner {
         &self.adapter
     }
 
+    /// Which life of the runner this is, for a test that needs two of them.
+    #[cfg(test)]
+    pub(crate) fn with_incarnation(mut self, incarnation: impl Into<String>) -> Self {
+        self.incarnation = incarnation.into();
+        self
+    }
+
     /// Allocate the next turn id for this session.
     pub fn next_turn_id(&self) -> String {
         let n = self.turn_counter.fetch_add(1, Ordering::SeqCst) + 1;
@@ -625,7 +650,8 @@ impl TurnRunner {
             session_id: &self.session_id,
             agent: Some(agent),
             native_session_id: native_session_id.as_deref(),
-            native_turn_id: None,
+            // No turn to tell this life by, so the life itself stands in.
+            native_turn_id: Some(self.incarnation.as_str()),
             native_item_id,
             event_type: payload.type_name(),
             revision: None,
@@ -684,11 +710,13 @@ impl TurnRunner {
             *count += 1;
             rev
         };
+        // Only the id is told by the life: the event still names its turn as it is.
+        let id_turn = format!("{native_turn_id}@{}", self.incarnation);
         let event_id = derive_event_id(&EventIdInput {
             session_id: &self.session_id,
             agent: Some(agent),
             native_session_id: native_session_id.as_deref(),
-            native_turn_id: Some(native_turn_id.as_str()),
+            native_turn_id: Some(id_turn.as_str()),
             native_item_id: ev.native_item_id.as_deref(),
             event_type: ev.payload.type_name(),
             revision,
@@ -1337,5 +1365,73 @@ mod native_hand_up_tests {
             second.await.unwrap(),
             Err("store_error: disk full".to_string())
         );
+    }
+}
+
+#[cfg(test)]
+mod event_id_tests {
+    use super::*;
+    use crate::adapter::{AdapterEvent, AdapterOutcome};
+
+    /// An adapter that is never asked to run: only the runner's own events
+    /// are looked at.
+    struct Idle;
+
+    #[async_trait::async_trait]
+    impl AgentAdapter for Idle {
+        fn name(&self) -> &'static str {
+            "idle"
+        }
+
+        async fn run_turn(
+            &self,
+            _ctx: TurnContext,
+            _prompt: String,
+            _events: mpsc::UnboundedSender<AdapterEvent>,
+        ) -> AdapterOutcome {
+            unreachable!("the adapter is not asked to run")
+        }
+    }
+
+    fn started(runner: &TurnRunner, turn_id: &str) -> String {
+        runner
+            .build_event(
+                turn_id,
+                AdapterEvent::new(BerryEventPayload::TurnStarted {
+                    trigger: Some("user_prompt".into()),
+                    started_modes: None,
+                    model: None,
+                    attempt: None,
+                }),
+            )
+            .event_id
+    }
+
+    #[test]
+    fn the_same_turn_number_in_another_life_of_the_runner_is_another_event() {
+        // A restarted runner numbers its turns again; the hub keeps each id
+        // once, so the new life's `turn.started` must not be the old one's.
+        let first = TurnRunner::new("sess-1", Arc::new(Idle)).with_incarnation("life-1");
+        let again = TurnRunner::new("sess-1", Arc::new(Idle)).with_incarnation("life-2");
+        assert_eq!(first.next_turn_id(), again.next_turn_id());
+        let (a, b) = (started(&first, "turn_1"), started(&again, "turn_1"));
+        assert_ne!(a, b, "two lives told the same event");
+        for id in [&a, &b] {
+            assert!(id.starts_with("evt_") && id.len() == 36, "shape: {id}");
+        }
+        // Within one life the turn's number still tells its events apart.
+        assert_ne!(started(&again, "turn_2"), b);
+        // The event itself still names its turn as it is.
+        let event = again.build_event(
+            "turn_1",
+            AdapterEvent::new(BerryEventPayload::TurnStarted {
+                trigger: None,
+                started_modes: None,
+                model: None,
+                attempt: None,
+            }),
+        );
+        assert_eq!(event.turn_id.as_deref(), Some("turn_1"));
+        assert_eq!(event.source.native_turn_id.as_deref(), Some("turn_1"));
     }
 }

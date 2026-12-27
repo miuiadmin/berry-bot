@@ -647,6 +647,30 @@ impl Store {
             .collect()
     }
 
+    /// The prompts of a session that were handed to a runner and never taken
+    /// — `dispatched`, with no `invoked_at` — made before `before_created_at`,
+    /// oldest first, as `(id, local_id)`. What a runner that came back
+    /// without them looks at to take them back.
+    pub async fn list_untaken_dispatched_prompts(
+        &self,
+        session_id: &str,
+        before_created_at: i64,
+    ) -> Result<Vec<(String, Option<String>)>> {
+        let rows = sqlx::query(
+            "SELECT m.id, m.local_id FROM messages m \
+             WHERE m.session_id = ? AND m.role = 'user' AND m.invoked_at IS NULL \
+               AND m.delivery_state = 'dispatched' AND m.created_at < ? \
+             ORDER BY m.created_at ASC, m.id ASC",
+        )
+        .bind(session_id)
+        .bind(before_created_at)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|row| Ok((row.try_get("id")?, row.try_get("local_id")?)))
+            .collect()
+    }
+
     /// [`Self::list_untaken_queued_prompts`] over every session not named in
     /// `session_ids`, as `(session_id, id, local_id, created_at)`. For the
     /// sessions a source no longer has at all, which it cannot speak for.

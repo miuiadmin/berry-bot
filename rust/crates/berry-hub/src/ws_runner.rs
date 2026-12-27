@@ -461,6 +461,9 @@ async fn handle_hello(
     *machine_id = Some(hello.machine_id.clone());
     *namespace = Some(hello_namespace.clone());
     let machine_id = hello.machine_id.clone();
+    // When this connection arrived: what was handed out before it went to one
+    // that is gone.
+    let connected_at = now_ms();
 
     if let Ok(Some(existing)) = state.store.get_machine(&hello.machine_id).await
         && existing.namespace != hello_namespace
@@ -560,6 +563,40 @@ async fn handle_hello(
         .collect();
     crate::queue::mark_runner_background_lost(state, &machine_id, &alive, "runner_reconnected")
         .await;
+    // The turns it does not report are over, whatever the session still says:
+    // the runner that ran them is gone, and only it would have written their
+    // end. A runner that says nothing of its turns cannot be asked. It is
+    // not done at once: what happened while the two were apart is still on
+    // its way (the spool the runner replays after hello), and a turn that
+    // ended in between ends by its own word.
+    if hello.active_turns.is_some() {
+        let state = state.clone();
+        let machine_id = machine_id.clone();
+        let alive = alive.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(
+                crate::queue::RUNNER_TURNS_SETTLE_DELAY_SECS,
+            ))
+            .await;
+            // Another connection may have replaced this one meanwhile; it speaks for the machine now.
+            let current = state
+                .runners
+                .read()
+                .await
+                .get(&machine_id)
+                .map(|handle| handle.conn_id);
+            if current != Some(conn_id) {
+                return;
+            }
+            crate::queue::end_turns_the_runner_no_longer_runs(
+                &state,
+                &machine_id,
+                &alive,
+                connected_at,
+            )
+            .await;
+        });
+    }
     // A runner that can have its setup read hands its gateways' keys up
     // when its record is missing or stale (E-07).
     crate::model_catalog_http::collect_if_stale(state, &machine_id, hello.capabilities.as_ref());

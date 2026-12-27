@@ -711,3 +711,118 @@ async fn a_turn_the_hub_hears_of_only_now_still_says_when_its_prompt_was_taken()
     );
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn a_turn_a_restarted_runner_left_is_ended_and_its_prompt_taken_back() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        "/api/v1/sessions",
+        json!({"machineId": "m1"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "create session: {body}");
+    let session_id = body["session"]["id"].as_str().unwrap().to_string();
+    let mut client_ws = connect_subscribed_client(&hub, &session_id).await;
+
+    // A turn starts on prompt A, then the runner is gone without a word: its
+    // turn never ends as far as the hub knows.
+    let mut runner = connect_runner(&hub, "m1").await;
+    let (status, body) = send_prompt(&client, &hub, &session_id, "cm-a").await;
+    assert_eq!((status, body["state"].clone()), (202, json!("dispatched")));
+    assert!(
+        recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+            .await
+            .is_some()
+    );
+    runner_send_event(
+        &mut runner,
+        "e-start-1",
+        vec![turn_started("evt-start-1", &session_id, "turn_1", T1)],
+    )
+    .await;
+    wait_invoked(&client, &hub, &session_id, "cm-a").await;
+    drop(runner);
+
+    // Another life of the runner comes back and reports no turn. Prompt B was
+    // handed out long before and never taken; prompt C is on its way to this
+    // very connection, made after it arrived.
+    let (_runner, active) = connect_runner_running(&hub, "m1", &session_id, json!([])).await;
+    assert!(active.is_null(), "a turn is still tracked: {active}");
+    db.store
+        .insert_message_with_delivery(
+            left_behind(&session_id, "cm-b", 2),
+            None,
+            Some("dispatched"),
+        )
+        .await
+        .expect("prompt B");
+    let mut on_its_way = left_behind(&session_id, "cm-c", 3);
+    on_its_way.created_at = (std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_millis() as i64)
+        + 60_000;
+    db.store
+        .insert_message_with_delivery(on_its_way, None, Some("dispatched"))
+        .await
+        .expect("prompt C");
+
+    // The hub waits for what happened while the two were apart, then ends
+    // the turn itself and takes B back. A stays what the agent made of it.
+    let deadline = tokio::time::Instant::now()
+        + Duration::from_secs(berry_hub::queue::RUNNER_TURNS_SETTLE_DELAY_SECS)
+        + WAIT;
+    loop {
+        let row = row_of(&client, &hub, &session_id, "cm-b").await;
+        if row["deliveryState"] == "cancelled" {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "prompt B was not taken back: {row}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let ended = recv_event(&mut client_ws, "turn.ended").await;
+    assert_eq!(ended["turnId"], "turn_1");
+    assert_eq!(ended["payload"]["outcome"], "failed");
+    assert_eq!(ended["payload"]["error"], "runner_restarted");
+    assert_eq!(ended["source"]["kind"], "hub");
+    let cancelled = recv_event(&mut client_ws, "prompt.cancelled").await;
+    assert_eq!(cancelled["payload"]["clientMessageId"], "cm-b");
+    assert_eq!(cancelled["payload"]["reason"], "runner_restarted");
+    // (The hub notes the taking as `invokedAt`; the row's state stays `dispatched`.)
+    let taken = row_of(&client, &hub, &session_id, "cm-a").await;
+    assert!(taken["invokedAt"].as_i64().is_some(), "prompt A: {taken}");
+    assert_ne!(taken["deliveryState"], "cancelled", "prompt A: {taken}");
+    assert_eq!(
+        row_of(&client, &hub, &session_id, "cm-c").await["deliveryState"],
+        "dispatched",
+        "a prompt on its way to the new connection is not touched"
+    );
+    let resp = client
+        .get(hub.url(&format!("/api/v1/sessions/{session_id}/snapshot")))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .expect("GET snapshot");
+    let snapshot: Value = resp.json().await.expect("snapshot JSON");
+    assert!(
+        snapshot["state"]["activeTurn"].is_null(),
+        "the session still looks mid-turn: {}",
+        snapshot["state"]["activeTurn"]
+    );
+    assert!(
+        berry_hub::queue::active_turn(&hub.state, &session_id)
+            .await
+            .is_none()
+    );
+}
