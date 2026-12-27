@@ -792,7 +792,8 @@ describe("session tasks on the hub's own routes (C-06, H-14)", () => {
         const h = createHarness(hubWithTasks())
         const list = await call(h, 'GET', '/api/sessions/s1/tasks')
         expect(list.status).toBe(200)
-        expect(list.json).toEqual({ tasks: [task] })
+        // The old web's shape: prompts as `{ text }`, and what ends the task.
+        expect(list.json).toEqual({ tasks: [{ ...task, items: [{ text: 'loop' }], totalRuns: null }] })
 
         const runs = await call(h, 'GET', '/api/sessions/s1/tasks/history?limit=20')
         expect(runs.status).toBe(200)
@@ -805,6 +806,15 @@ describe("session tasks on the hub's own routes (C-06, H-14)", () => {
         expect((created.json.task as Record<string, unknown>).id).toBe('task_2')
         expect(h.requests.find((r) => r.method === 'POST' && r.path === '/api/v1/sessions/s1/tasks')!.body)
             .toEqual({ text: 'loop', intervalMs: 600_000, maxRuns: 3 })
+
+        // A queue's prompts go to the hub as strings.
+        const queued = await call(h, 'POST', '/api/sessions/s1/tasks', {
+            body: { kind: 'queue', items: [{ text: 'a' }, { text: 'b' }], intervalMs: 600_000 }
+        })
+        expect(
+            h.requests.filter((r) => r.method === 'POST' && r.path === '/api/v1/sessions/s1/tasks')[1]!.body
+        ).toEqual({ kind: 'queue', items: ['a', 'b'], intervalMs: 600_000 })
+        expect((queued.json.task as Record<string, unknown>).items).toEqual([{ text: 'loop' }])
 
         const paused = await call(h, 'PATCH', '/api/sessions/s1/tasks/task_1', { body: { paused: true } })
         expect(paused.status).toBe(200)
