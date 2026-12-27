@@ -1,19 +1,22 @@
 //! What a client asks of a session's machine through the hub: the skills and
 //! slash commands its working directory offers, the directory tree, its files
 //! and their Git state — the web's composer pickers, file browser and
-//! directory choosers. The hub decides who may ask (the session, its
-//! namespace, its machine's runner); the machine does the work (`hub.local`)
-//! and the hub answers with what it said.
+//! directory choosers — and the sessions the agents keep on it, to list them
+//! and take one into a session of the hub's own. The hub decides who may ask
+//! (the session, its namespace, its machine's runner); the machine does the
+//! work (`hub.local`) and the hub answers with what it said.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use berry_protocol::{RpcError, methods};
-use berry_store::SessionRow;
+use berry_protocol::{RpcError, methods, native_session_metadata_key};
+use berry_store::{NewMessage, NewSession, SessionRow};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::error::ApiError;
@@ -23,6 +26,19 @@ use crate::state::{AppState, runner_request};
 /// How long the hub waits for a machine to answer: a walk of a large tree or
 /// a slow `git status` is not cut short, a machine that went away is.
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// How long the hub waits for a machine to read a whole session log: a long
+/// one takes seconds to undo and read, not minutes.
+const TRANSCRIPT_TIMEOUT: Duration = Duration::from_secs(30);
+/// The agents whose sessions a machine's runner reads.
+const SESSION_AGENTS: &[&str] = &["claude", "dsh", "codex", "pi", "opencode", "cursor"];
+/// One import takes in at most this many sessions, gives a session at most
+/// this many messages, and keeps this much of one message.
+const IMPORT_MAX_SESSIONS: usize = 50;
+const IMPORT_MAX_MESSAGES: usize = 2_000;
+const IMPORT_MAX_TEXT_CHARS: usize = 64_000;
+/// The most of a taken session's title that is kept.
+const IMPORT_TITLE_CHARS: usize = 200;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -45,6 +61,14 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v1/machines/{id}/restart-runner",
             post(restart_runner),
+        )
+        .route(
+            "/api/v1/machines/{id}/agent-sessions",
+            get(machine_agent_sessions),
+        )
+        .route(
+            "/api/v1/machines/{id}/agent-sessions/import",
+            post(import_agent_sessions),
         )
 }
 
@@ -381,4 +405,374 @@ async fn machine_path_exists(
     .await
     .map_err(local_error)?;
     Ok(Json(json!({ "exists": answer.get("exists").cloned().unwrap_or(Value::Null) })))
+}
+
+// ---------------------------------------------------------------------------
+// The sessions an agent keeps on a machine
+// ---------------------------------------------------------------------------
+
+/// The machine the caller may see, when it is there.
+async fn visible_machine(
+    state: &AppState,
+    caller: &crate::auth::Caller,
+    id: &str,
+) -> Result<berry_store::MachineRow, ApiError> {
+    state
+        .store
+        .get_machine(id)
+        .await
+        .map_err(ApiError::from_store)?
+        .filter(|machine| caller.can_access_machine(machine))
+        .ok_or_else(|| {
+            ApiError::not_found("machine_not_found", format!("machine {id} not found"))
+        })
+}
+
+/// An agent name a client may ask about: one the page lists sessions for.
+fn session_agent(raw: &str) -> Result<String, ApiError> {
+    let agent = raw.trim();
+    if SESSION_AGENTS.contains(&agent) {
+        Ok(agent.to_string())
+    } else {
+        Err(ApiError::bad_request(
+            "invalid_request",
+            format!("agent must be one of {}", SESSION_AGENTS.join(", ")),
+        ))
+    }
+}
+
+/// The sessions of a machine that are not archived, by the agent's own
+/// session id each runs on.
+async fn taken_sessions(
+    state: &AppState,
+    machine_id: &str,
+    agent: &str,
+) -> Result<HashMap<String, String>, ApiError> {
+    Ok(state
+        .store
+        .sessions_by_native_id(machine_id, agent, &native_session_metadata_key(agent))
+        .await
+        .map_err(ApiError::from_store)?
+        .into_iter()
+        .collect())
+}
+
+/// `GET /api/v1/machines/{id}/agent-sessions?agent=&cwd=` ->
+/// `{agent, machineId, sessions}`: the sessions the agent keeps on the
+/// machine, the newest first, each `{nativeSessionId, title, lastUserMessage?,
+/// cwd?, file, modifiedAt, messageCount?}` — and `berrySessionId` for one a
+/// session of the hub's already runs on, so the page will not offer it twice.
+/// With `cwd`, only the ones that worked in that directory. An agent whose
+/// store the machine does not read: 409 `local_unsupported`.
+async fn machine_agent_sessions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Result<Json<Value>, ApiError> {
+    let caller = require_client(&state, &headers).await?;
+    let handle = machine_runner(&state, &caller, &id).await?;
+    let agent = session_agent(&required_query(&query, "agent")?)?;
+    let mut params = json!({ "op": "agentSessions", "agent": agent });
+    if let Some(cwd) = query_field(&query, "cwd") {
+        params["cwd"] = json!(cwd);
+    }
+    let answer = runner_request(&state, &handle, methods::HUB_LOCAL, params, LOCAL_TIMEOUT)
+        .await
+        .map_err(local_error)?;
+    let taken = taken_sessions(&state, &id, &agent).await?;
+    let sessions = answer
+        .get("agentSessions")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let sessions: Vec<Value> = sessions
+        .into_iter()
+        .map(|mut session| {
+            if let Some(berry) = session
+                .get("nativeSessionId")
+                .and_then(Value::as_str)
+                .and_then(|native| taken.get(native))
+            {
+                session["berrySessionId"] = json!(berry);
+            }
+            session
+        })
+        .collect();
+    Ok(Json(json!({
+        "agent": agent,
+        "machineId": id,
+        "sessions": sessions,
+    })))
+}
+
+/// `POST /api/v1/machines/{id}/agent-sessions/import` body
+/// `{agent, sessionIds, model?, reasoningEffort?, permissionMode?}`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportAgentSessionsBody {
+    pub agent: String,
+    #[serde(default)]
+    pub session_ids: Vec<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+    #[serde(default)]
+    pub permission_mode: Option<String>,
+}
+
+/// One session's import result.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportedAgentSession {
+    native_session_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    berry_session_id: Option<String>,
+    /// `created`; the field is absent when it could not be.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    action: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appended: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<Value>,
+}
+
+impl ImportedAgentSession {
+    fn failed(native: String, code: &str, message: impl Into<String>) -> Self {
+        Self {
+            native_session_id: native,
+            berry_session_id: None,
+            action: None,
+            appended: None,
+            error: Some(json!({ "code": code, "message": message.into() })),
+        }
+    }
+}
+
+/// A blank is no value.
+fn non_blank(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+/// `POST /api/v1/machines/{id}/agent-sessions/import` -> 201 `{agent,
+/// machineId, results}`: for each of the agent's sessions asked for, the
+/// machine reads it and the hub makes it a session of its own — on that
+/// machine, in the directory it worked in, under its own title, running on
+/// the agent's session (the next prompt resumes it) — with what was said in
+/// it as its messages. One a session already runs on is `unchanged`; one the
+/// machine could not read carries its error, and the others are still taken.
+async fn import_agent_sessions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Result<Json<ImportAgentSessionsBody>, JsonRejection>,
+) -> Result<Json<Value>, ApiError> {
+    let caller = require_client(&state, &headers).await?;
+    let body = crate::http::parse_json(body)?;
+    let machine = visible_machine(&state, &caller, &id).await?;
+    let agent = session_agent(&body.agent)?;
+    let handle = machine_runner(&state, &caller, &id).await?;
+    let mut wanted: Vec<String> = Vec::new();
+    for native in &body.session_ids {
+        let native = native.trim();
+        if !native.is_empty() && !wanted.iter().any(|kept| kept == native) {
+            wanted.push(native.to_string());
+        }
+    }
+    if wanted.is_empty() {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "sessionIds must name at least one of the agent's sessions",
+        ));
+    }
+    if wanted.len() > IMPORT_MAX_SESSIONS {
+        return Err(ApiError::bad_request(
+            "too_many_sessions",
+            format!("at most {IMPORT_MAX_SESSIONS} sessions are taken in at once"),
+        ));
+    }
+    let permission_mode = non_blank(body.permission_mode.as_deref());
+    if let Some(mode) = permission_mode.as_deref()
+        && !crate::modes::is_known_permission_mode(mode)
+    {
+        return Err(ApiError::bad_request(
+            "invalid_permission_mode",
+            format!("unknown permissionMode `{mode}`"),
+        ));
+    }
+    // "auto" is the page's word for the hub's own choice, which is no model.
+    let model = non_blank(body.model.as_deref()).filter(|model| model != "auto");
+    let reasoning_effort = non_blank(body.reasoning_effort.as_deref());
+    let native_key = native_session_metadata_key(&agent);
+    let mut taken = taken_sessions(&state, &id, &agent).await?;
+    let mut results = Vec::with_capacity(wanted.len());
+    for native in wanted {
+        if let Some(berry) = taken.get(&native) {
+            results.push(ImportedAgentSession {
+                native_session_id: native,
+                berry_session_id: Some(berry.clone()),
+                action: Some("unchanged"),
+                appended: None,
+                error: None,
+            });
+            continue;
+        }
+        let answer = match runner_request(
+            &state,
+            &handle,
+            methods::HUB_LOCAL,
+            json!({
+                "op": "agentSessionTranscript",
+                "agent": agent,
+                "nativeSessionId": native,
+            }),
+            TRANSCRIPT_TIMEOUT,
+        )
+        .await
+        {
+            Ok(answer) => answer,
+            Err(err) => {
+                results.push(ImportedAgentSession::failed(
+                    native,
+                    &err.code,
+                    err.message,
+                ));
+                continue;
+            }
+        };
+        let Some(described) = answer
+            .get("agentSessions")
+            .and_then(Value::as_array)
+            .and_then(|one| one.first())
+        else {
+            results.push(ImportedAgentSession::failed(
+                native,
+                "local_not_found",
+                "the machine no longer has that session",
+            ));
+            continue;
+        };
+        let title: String = described
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("(untitled)")
+            .chars()
+            .take(IMPORT_TITLE_CHARS)
+            .collect();
+        let cwd = described
+            .get("cwd")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|cwd| !cwd.is_empty())
+            .map(str::to_string);
+        let mut metadata = json!({
+            "flavor": agent,
+            "machineId": id,
+            &native_key: native,
+            "importedFrom": described.get("file").cloned().unwrap_or(Value::Null),
+            "importedAt": crate::state::now_ms(),
+        });
+        if let Some(effort) = &reasoning_effort {
+            metadata["modelReasoningEffort"] = json!(effort);
+        }
+        let row = match state
+            .store
+            .create_session(NewSession {
+                id: None,
+                namespace: Some(machine.namespace.clone()),
+                machine_id: Some(id.clone()),
+                tag: None,
+                agent: Some(agent.clone()),
+                model: model.clone(),
+                cwd,
+                metadata: Some(metadata),
+            })
+            .await
+        {
+            Ok(row) => row,
+            Err(err) => {
+                results.push(ImportedAgentSession::failed(
+                    native,
+                    "store_error",
+                    err.to_string(),
+                ));
+                continue;
+            }
+        };
+        // The session's own title, kept: the hub does not name it again.
+        let _ = state
+            .store
+            .set_session_title_manual(&row.id, &title)
+            .await;
+        if let Some(mode) = permission_mode.as_deref() {
+            let _ = state.store.set_session_modes(&row.id, Some(mode), None).await;
+        }
+        let messages: Vec<NewMessage> = answer
+            .get("agentMessages")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|message| {
+                matches!(
+                    message.get("role").and_then(Value::as_str),
+                    Some("user") | Some("assistant")
+                )
+            })
+            .take(IMPORT_MAX_MESSAGES)
+            .enumerate()
+            .map(|(index, message)| NewMessage {
+                id: state.gen_id("msg"),
+                session_id: row.id.clone(),
+                seq: 0,
+                local_id: Some(format!("import:{agent}:{native}:{index}")),
+                role: message.get("role").and_then(Value::as_str).map(str::to_string),
+                content: json!({
+                    "type": "text",
+                    "text": message
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .chars()
+                        .take(IMPORT_MAX_TEXT_CHARS)
+                        .collect::<String>(),
+                }),
+                created_at: message
+                    .get("at")
+                    .and_then(Value::as_i64)
+                    .filter(|at| *at > 0)
+                    .unwrap_or(row.created_at),
+            })
+            .collect();
+        let appended = state
+            .store
+            .insert_messages_in_order(&row.id, messages)
+            .await
+            .unwrap_or(0);
+        crate::activity::record_observation(
+            &state,
+            &row.namespace,
+            Some(&row.id),
+            row.machine_id.as_deref(),
+            "session.imported",
+            Some(title.as_str()),
+            Some(json!({ "machineId": row.machine_id, "agent": row.agent, "from": native })),
+        )
+        .await;
+        results.push(ImportedAgentSession {
+            native_session_id: native.clone(),
+            berry_session_id: Some(row.id.clone()),
+            action: Some("created"),
+            appended: Some(appended),
+            error: None,
+        });
+        taken.insert(native, row.id);
+    }
+    Ok(Json(json!({
+        "agent": agent,
+        "machineId": id,
+        "results": results,
+    })))
 }

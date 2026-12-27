@@ -533,7 +533,7 @@
 
 ### 16.1 `hub.local`（hub → runner）
 
-- **请求** `{op, sessionId?, cwd?, agent?, path?, query?, limit?, staged?}`；**答复** `LocalResponse{dropped?, entries?, skills?, commands?, exists?, file?, paths?, git?}`，按 op 只带其中一项。失败是普通 RPC error，码：`local_not_found`、`local_not_a_file`、`local_outside_root`、`local_not_a_repository`、`invalid_params`、`local_timeout`、`local_failed`。
+- **请求** `{op, sessionId?, cwd?, agent?, path?, query?, limit?, staged?, nativeSessionId?}`；**答复** `LocalResponse{dropped?, entries?, skills?, commands?, exists?, file?, paths?, git?, agentSessions?, agentMessages?}`，按 op 只带其中一项。失败是普通 RPC error，码：`local_not_found`、`local_not_a_file`、`local_outside_root`、`local_not_a_repository`、`invalid_params`、`local_timeout`、`local_failed`、`local_unsupported`。
 - **ops**：
 
   | op | 做什么 | 边界 |
@@ -549,6 +549,8 @@
   | `gitDiffNumstat` | `git diff --numstat`（`staged` 时 `--cached`） | 原文 `output` |
   | `gitDiffFile` | 一个文件的 unified diff（对 HEAD / `--cached` / 工作区；未跟踪文件对 `/dev/null`） | 原文 `diff` |
   | `runner.restart` | runner 答复后结束自己的进程，由启动它的东西（launchd）再拉起；它正在跑的回合随之结束 | 答复带 `restarted: true` |
+  | `agentSessions` | 某 agent 在这台机器上自己记的会话，新的在前：`agentSessions:[{nativeSessionId, title, lastUserMessage?, cwd?, file, modifiedAt, messageCount?}]` | 见 §16.6；读 agent 自己的存储，只读 |
+  | `agentSessionTranscript` | 读其中一个：`agentSessions:[这一条]` + `agentMessages:[{role, text, at}]`（按说的顺序） | 中枢等 30 s；大日志只读到上限 |
 
 - **Git 传原文**：旧页面自己读 Git 的文本（`web/src/lib/gitParsers.ts`），所以中枢与壳都不替它解析，`output` / `diff` 原样到页面。
 - **发现规则（外部事实，照旧）**：用户级 `~/.agents/skills` 与 `<configDir>/skills`（claude `~/.claude`、codex `~/.codex` 或 `$CODEX_HOME`、grok、dsh `$DSH_HOME`、hermes、berry、copilot、agy `~/.gemini/config`）；项目级沿 `cwd` 向上到 `.git` 根，取 `.agents/skills` 与 `.<flavor>/skills`；Claude 插件取 `installed_plugins.json` 里最近安装的；codex 另有 `/etc/codex/skills`。`SKILL.md` 只认 frontmatter 的 `name` / `description`，同名先到先得（项目 → 用户 → 插件 → 管理）。Slash 命令读 `<config>/commands`（claude）、`prompts`（codex）、opencode 的 `command`、grok 的 `~/.agents/commands`，以及项目里的 `.claude/commands` 等；递归收 `*.md`，目录层级以 `:` 连接，插件的带 `plugin:` 前缀；优先级 项目 > 插件 > 用户。
@@ -599,3 +601,22 @@
   - `GET` → `{current: run|null}`（调用者 namespace 里最新的一个）；`GET …/{runId}` → `{run}`（404 `run_not_found`）；`POST …/{runId}/cancel` → `{cancelling:true}`：在手上的做完，不再开始新的。
   - `run{runId, state: running|done|cancelled, total, done, startedAt, finishedAt?, results:[{sessionId, machineId, flavor, status, reason?, code?, ms}]}`。run 只在内存里：中枢重启即忘；结束一小时后不可再读。
 - **旧页面里没有对应能力、桥接照实作答的**：按消息条数清理数据库（Rust 中枢按保留期清理：`POST /api/v1/maintenance/prune`）、中枢在线升级、runner 在线升级（要等 Rust 栈的发布流水线）。
+
+### 16.6 agent 自己记的会话：发现与导入（2026-12-27 晚）
+
+旧页面「新建会话」里每个 agent 都有「导入本地会话」：先列出该 agent 在这台机器上自己记的会话，勾选后导入 Berry。移植为「机器读、中枢收」：
+
+- **机器读**（`hub.local`，见 §16.1）：`agentSessions {agent, cwd?}` 与 `agentSessionTranscript {agent, nativeSessionId}`。读的是 agent 自己的存储，照各自的约定、只读：
+  - Claude：`~/.claude/projects/<工作目录 slug>/<会话 id>.jsonl`。标题取 `custom-title` / `ai-title` / `summary`，没有就取第一句用户的话；`cwd` 取消息行上的 `cwd`；用户的话取顶层（非 sidechain、非 meta）`user` 行的文本，跳过 tool_result 和 Claude 自己写进去的 `<command-…>`、`<local-command-…>`、`<task-notification>`；助手的话取 `assistant` 行的 text 块。
+  - dsh：`$DSH_HOME/sessions/<工作目录 slug>/<会话 id>/session.v4.jsonl.zstd`（zstd 流式解压）。标题取 `session/title`；用户的话取 `user/message` 里 `source.kind` 为 `user` 的 text 块（`runtime-context` 的不算）；助手的话取 `assistant/message` 的 text 块（reasoning 不算）。会话的 `cwd` 必须用日志头里的那个——dsh 的 `session/resume` 按它比对。
+  - Codex：`$CODEX_HOME/sessions/<年>/<月>/<日>/rollout-<时间>-<会话 id>.jsonl`，会话 id 与 `cwd` 读第一行 `session_meta`；用户/助手的话取 `event_msg` 的 `user_message` / `agent_message`。
+  - Pi：`$PI_CODING_AGENT_DIR`（缺省 `~/.pi/agent`）`/sessions/<工作目录 slug>/<时间>_<会话 id>.jsonl`，读 `session` 头与 `message` 行的 text 块。
+  - OpenCode、Cursor 的存储还没有读：`local_unsupported`，页面照实说该 agent 不支持。
+  - 边界：每个日志只读头部 128 KiB 和尾部 256 KiB（压缩的从头读），不超过 8 MiB（压缩后）的日志整读并给出 `messageCount`；最多列 400 个、最新的在前；`cwd` 给了就只留在那个目录里的（agent 没说目录的保留）。整读一份日志（导入用）最多读 192 MiB、取 2000 条。`nativeSessionId` 只允许字母数字和 `-_.`，不能以 `.` 开头。
+- **中枢收**（客户端鉴权；机器须有声明 `localReads` 的 runner，否则 501）：
+  - `GET /api/v1/machines/{id}/agent-sessions?agent=&cwd=` → `{agent, machineId, sessions}`，形状同机器的答复；已在 Berry 里的那条带 `berrySessionId`（这台机器上、同一 agent、未归档、`metadata.<agent>SessionId` 等于它的 Berry 会话），页面不再提供第二次。`agent` 不在 claude / dsh / codex / pi / opencode / cursor 里 → 400。
+  - `POST /api/v1/machines/{id}/agent-sessions/import` `{agent, sessionIds, model?, reasoningEffort?, permissionMode?}`（camelCase，不认识的字段 400；一次最多 50 个）→ 201 `{agent, machineId, results:[{nativeSessionId, berrySessionId?, action?, appended?, error?}]}`。对每一个：机器读整份日志（`agentSessionTranscript`），中枢建一个会话——在这台机器上、`cwd` 用日志里的工作目录、标题用 agent 自己的并锁住（`set_session_title_manual`）、`metadata` 记 `{flavor, machineId, <agent>SessionId, importedFrom, importedAt}`（下一个 prompt 按 `nativeSessionId` 续 agent 自己的会话）、`model` / `modelReasoningEffort` / `permissionMode` 照请求——再把 `agentMessages` 按顺序写成它的消息（`messages` 表，`local_id` 为 `import:<agent>:<id>:<序号>`，一个事务，连带全文检索行）。`action` 为 `created`（`appended` = 写入条数，最多 2000，每条最多 64,000 字符）；已在 Berry 里的为 `unchanged`、不再建第二个；机器读不了的带 `error{code, message}`，其余照收。`model` 为 `"auto"` 当作不指定。
+  - 导入的会话没有事件（`session_events` 为空、`lastSeq` 为 0）：页面读的是消息投影；之后的回合照常写事件。
+- **桥接**（`web/src/core-bridge/routes-agent-sessions.ts`）：`GET /api/<agent>/sessions?cwd&machineId`（claude / dsh / codex / pi / opencode / cursor）→ `{success, sessions:[{id, title, lastUserMessage, cwd, file, modifiedAt, messageCount?, berrySessionId?}], machineId}`；`POST /api/<agent>/import-sessions` → `{success, results:[{<agent>SessionId, berrySessionId?, action?, appended?, error?}], machineId}`。Codex 的桌面应用那组路由走同一个导入：`POST /api/codex/sync-session`（`yolo` → `permissionMode: "yolo"`）→ `{success, syncedCount, sessionIds, berrySessionIds}`，`duplicate-sessions` / `merge-duplicate-sessions` 答空（中枢不会建重复的），`GET /api/codex/status` 答桌面应用不在 Rust 栈里，`restart-desktop` / `archive-session` 答不支持。机器：页面给了就用它给的（须在线），没给就取第一台在线的。
+
+- **还没做的**：OpenCode、Cursor 的存储；导入后再导入时把 agent 那边新增的回合补进来（旧中枢的 `updated` / 内容前缀匹配那一套，这里不做过期判断——导入一次之后在 Berry 里继续）；`berry`、`grok`、`copilot`、`agy` 等其余 agent 的本地会话。
