@@ -54,17 +54,20 @@ async fn a_session_is_created_in_the_mode_its_metadata_names() {
     };
     let store = &db.store;
 
-    // The mode the creator named (the old Web's spawn).
+    // The mode the creator named (the old Web's spawn): one the flavor has.
     let named = create(
         store,
         "dsh",
-        json!({"permissionMode": "plan", "cwdHint": "/tmp"}),
+        json!({"permissionMode": "safe-yolo", "cwdHint": "/tmp"}),
     )
     .await;
-    assert!(named.created_at > 0 && named.updated_at > 0, "the row's times are set");
-    assert_eq!(named.returned.as_deref(), Some("plan"));
-    assert_eq!(named.stored.as_deref(), Some("plan"));
-    assert_eq!(named.read.as_deref(), Some("plan"));
+    assert!(
+        named.created_at > 0 && named.updated_at > 0,
+        "the row's times are set"
+    );
+    assert_eq!(named.returned.as_deref(), Some("safe-yolo"));
+    assert_eq!(named.stored.as_deref(), Some("safe-yolo"));
+    assert_eq!(named.read.as_deref(), Some("safe-yolo"));
 
     // Created with the Yolo toggle on: the flavor's own name for it.
     let yolo = create(store, "claude", json!({"yolo": true})).await;
@@ -75,6 +78,8 @@ async fn a_session_is_created_in_the_mode_its_metadata_names() {
     // A mode the flavor does not have is not taken.
     let refused = create(store, "claude", json!({"permissionMode": "yolo"})).await;
     assert_eq!(refused.stored, None);
+    let no_plan = create(store, "dsh", json!({"permissionMode": "plan"})).await;
+    assert_eq!(no_plan.stored, None);
 
     // Nothing said: nothing stored.
     let quiet = create(store, "claude", json!({"startedBy": "test"})).await;
