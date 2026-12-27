@@ -507,6 +507,7 @@ pub struct ArchivedSessionPurge {
     pub message_search: u64,
     pub session_state: u64,
     pub scratchlists: u64,
+    pub drafts: u64,
     pub queue_items: u64,
     pub read_states: u64,
     pub deleted_messages: u64,

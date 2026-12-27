@@ -10,6 +10,7 @@ mod auth;
 mod bind;
 mod catalog;
 mod devices;
+mod drafts;
 mod error;
 mod events;
 mod files;
@@ -39,6 +40,7 @@ pub use catalog::{
     CatalogData, CatalogMachineRow, CatalogModelRow, CatalogSourceRow, CatalogState,
 };
 pub use devices::token_hash;
+pub use drafts::{DraftRow, NewDraft};
 pub use error::{Result, StoreError};
 pub use fork::{MessageCut, PromptCut};
 pub use maintenance::{ExpiredUploadsPrune, MaintenanceStatus};
