@@ -16,12 +16,17 @@ pub(crate) fn row_to_session(row: &MySqlRow) -> Result<SessionRow> {
     };
     let pinned_raw: i8 = row.try_get("pinned")?;
     let title_locked_raw: i8 = row.try_get("title_locked")?;
+    let agent: Option<String> = row.try_get("agent")?;
+    // The column, else — for a session brought from the old hub, whose
+    // column was never filled — what its metadata says the owner chose.
+    let permission_mode =
+        permission_mode_of_row(row, agent.as_deref(), metadata.as_ref())?;
     Ok(SessionRow {
         id: row.try_get("id")?,
         namespace: row.try_get("namespace")?,
         machine_id: row.try_get("machine_id")?,
         tag: row.try_get("tag")?,
-        agent: row.try_get("agent")?,
+        agent,
         model: row.try_get("model")?,
         cwd: row.try_get("cwd")?,
         status: row.try_get("status")?,
@@ -29,7 +34,7 @@ pub(crate) fn row_to_session(row: &MySqlRow) -> Result<SessionRow> {
         title_locked: title_locked_raw != 0,
         pinned: pinned_raw != 0,
         pinned_at: row.try_get("pinned_at")?,
-        permission_mode: row.try_get("permission_mode")?,
+        permission_mode,
         interaction_mode: row.try_get("interaction_mode")?,
         metadata,
         epoch: row.try_get("epoch")?,
@@ -38,6 +43,64 @@ pub(crate) fn row_to_session(row: &MySqlRow) -> Result<SessionRow> {
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })
+}
+
+/// A session's flavor, as the hub names it: `metadata.flavor` when it says,
+/// else its agent, else `"claude"`.
+fn flavor_of(agent: Option<&str>, metadata: Option<&Value>) -> String {
+    metadata
+        .and_then(|meta| meta.get("flavor"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|flavor| !flavor.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            agent
+                .map(str::trim)
+                .filter(|flavor| !flavor.is_empty())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "claude".to_string())
+}
+
+/// What a session's metadata says of the permission mode its owner chose
+/// for it — for a session being created, or one whose column is still empty:
+/// the mode its creator named (`permissionMode`, as the old Web's spawn
+/// does), else the old hub's own record of the choice
+/// (`preferredPermissionMode`), else — created with the Yolo toggle on
+/// (`yolo`) — the flavor's own name for working without asking. Only a mode
+/// the flavor may be launched in is taken. `None` says nothing was said.
+pub fn permission_mode_said_by(agent: Option<&str>, metadata: Option<&Value>) -> Option<String> {
+    let object = metadata?.as_object()?;
+    let flavor = flavor_of(agent, metadata);
+    let allowed = |mode: &str| {
+        berry_protocol::permission_modes_for_flavor(&flavor).contains(&mode)
+    };
+    let named = ["permissionMode", "preferredPermissionMode"]
+        .iter()
+        .filter_map(|key| object.get(*key))
+        .find_map(Value::as_str)
+        .map(str::trim)
+        .filter(|mode| !mode.is_empty());
+    if let Some(mode) = named.filter(|mode| allowed(mode)) {
+        return Some(mode.to_string());
+    }
+    if object.get("yolo").and_then(Value::as_bool) == Some(true) {
+        return berry_protocol::unrestricted_permission_mode(&flavor)
+            .filter(|mode| allowed(mode))
+            .map(str::to_string);
+    }
+    None
+}
+
+fn permission_mode_of_row(
+    row: &sqlx::mysql::MySqlRow,
+    agent: Option<&str>,
+    metadata: Option<&Value>,
+) -> Result<Option<String>> {
+    let column: Option<String> = row.try_get("permission_mode")?;
+    Ok(column.filter(|mode| !mode.is_empty())
+        .or_else(|| permission_mode_said_by(agent, metadata)))
 }
 
 pub(crate) const SESSION_COLUMNS: &str = "id, namespace, machine_id, tag, agent, model, cwd, status, title, title_locked, pinned, pinned_at, permission_mode, interaction_mode, metadata, epoch, last_seq, last_event_at, created_at, updated_at";
@@ -49,13 +112,17 @@ impl Store {
         let id = new.id.unwrap_or_else(|| gen_id("sess"));
         let namespace = new.namespace.unwrap_or_else(|| "default".to_string());
         let now = now_ms();
+        // The mode the session is created in is the column the whole stack
+        // reads (the metadata alone says nothing to a launch plan).
+        let permission_mode =
+            permission_mode_said_by(new.agent.as_deref(), new.metadata.as_ref());
         let metadata_json = match new.metadata {
             Some(v) => Some(serde_json::to_string(&v)?),
             None => None,
         };
         sqlx::query(
-            "INSERT INTO sessions (id, namespace, machine_id, tag, agent, model, cwd, status, metadata, epoch, last_seq, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, 0, 0, ?, ?) \
+            "INSERT INTO sessions (id, namespace, machine_id, tag, agent, model, cwd, status, metadata, epoch, last_seq, created_at, updated_at, permission_mode) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, 0, 0, ?, ?, ?) \
              ON DUPLICATE KEY UPDATE id = id",
         )
         .bind(&id)
@@ -66,6 +133,7 @@ impl Store {
         .bind(&new.model)
         .bind(&new.cwd)
         .bind(&metadata_json)
+        .bind(&permission_mode)
         .bind(now)
         .bind(now)
         .execute(&self.pool)

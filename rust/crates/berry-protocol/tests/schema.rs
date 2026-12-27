@@ -674,6 +674,7 @@ fn protocol_dto_schemas_expose_camel_case_fields() {
         ("ForkSessionRequest", &["uptoSeq", "tag", "newId"]),
         ("ForkSessionResponse", &["session"]),
         ("RewindSessionRequest", &["toSeq"]),
+        ("PeerSpawnDefaults", &["agent", "permissionMode"]),
         ("RewindSessionResponse", &["session"]),
         ("SessionListResponse", &["sessions", "nextCursor"]),
         (
@@ -1023,7 +1024,10 @@ fn protocol_dto_schemas_expose_camel_case_fields() {
         ("RpcError", &["code", "message"]),
         ("CreateSessionResponse", &["session"]),
         ("ForkSessionResponse", &["session"]),
-        ("RewindSessionRequest", &["toSeq"]),
+        // A rewind says where to go back by `toSeq` or by `beforeMessageId`:
+        // neither alone is required (one of the two is, at the route).
+        ("RewindSessionRequest", &[]),
+        ("PeerSpawnDefaults", &["agent", "permissionMode"]),
         ("RewindSessionResponse", &["session"]),
         ("SessionListResponse", &["sessions"]),
         ("SessionReadStateResponse", &["lastReadSeq", "unreadCount"]),

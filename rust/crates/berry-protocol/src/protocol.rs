@@ -46,6 +46,15 @@ pub mod methods {
     /// hub -> runner notification: the caller is gone or the hub will read no
     /// further; the call is dropped on the machine (`RunnerRelayAbortParams`).
     pub const HUB_RELAY_ABORT: &str = "hub.relay_abort";
+    /// hub -> runner notification: the hub holds enough of this call's answer
+    /// for its caller (`RunnerRelayAbortParams`); the machine stops reading
+    /// the gateway until `hub.relay_resume`, and the gateway waits in turn.
+    /// A runner of a build that does not know it reads on — the hub then
+    /// holds the answer up to its own limit.
+    pub const HUB_RELAY_PAUSE: &str = "hub.relay_pause";
+    /// hub -> runner notification: read the gateway again
+    /// (`RunnerRelayAbortParams`).
+    pub const HUB_RELAY_RESUME: &str = "hub.relay_resume";
     /// hub -> runner request: something done on the machine for a session and
     /// answered there and then (`LocalRequest` → `LocalResponse`) — the
     /// skills and slash commands its directory offers, a directory listed, a
@@ -1836,6 +1845,19 @@ pub struct BootstrapResponse {
     pub settings: PublicHubSettingsDto,
 }
 
+/// What a session starts with when its creator says nothing else — the
+/// old hub's "peer spawn defaults": the agent, the permission mode, and the
+/// model per agent. One hub setting (`peerSpawnDefaults`), read by the old
+/// Web's New Session form and its Settings page.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerSpawnDefaults {
+    pub agent: String,
+    pub permission_mode: String,
+    #[serde(default)]
+    pub models: BTreeMap<String, String>,
+}
+
 /// Whitelisted hub settings (stored in `hub_settings` as JSON; never holds
 /// credentials).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, Default)]
@@ -1849,6 +1871,9 @@ pub struct HubSettingsDto {
     pub telemetry_enabled: bool,
     #[serde(default)]
     pub feature_flags: BTreeMap<String, bool>,
+    /// Kept by administrators only (absent in the restricted view).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_spawn_defaults: Option<PeerSpawnDefaults>,
 }
 
 /// `GET/PUT /api/v1/hub/settings` 200 response. `restricted: true` marks the
@@ -2604,6 +2629,8 @@ mod tests {
             (methods::RUNNER_TERMINAL_ERROR, "runner.terminal_error"),
             (methods::HUB_RELAY_OPEN, "hub.relay_open"),
             (methods::HUB_RELAY_ABORT, "hub.relay_abort"),
+            (methods::HUB_RELAY_PAUSE, "hub.relay_pause"),
+            (methods::HUB_RELAY_RESUME, "hub.relay_resume"),
             (methods::RUNNER_RELAY_CHUNK, "runner.relay_chunk"),
             (methods::RUNNER_RELAY_END, "runner.relay_end"),
             (methods::RUNNER_RELAY_FAILED, "runner.relay_failed"),
@@ -3046,6 +3073,7 @@ mod tests {
         let mut flags = BTreeMap::new();
         flags.insert("betaUi".to_string(), true);
         let settings = HubSettingsDto {
+            peer_spawn_defaults: None,
             site_name: Some("Berry Hub".into()),
             registration_enabled: false,
             default_model: Some("glm-5.4".into()),

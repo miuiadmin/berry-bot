@@ -20,7 +20,7 @@
 //! The relay has its own limits (per session, per address, and for callers
 //! without a token), so the router's generic guard leaves its path alone.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -40,7 +40,7 @@ use berry_store::RelayTokenRow;
 use bytes::Bytes;
 use futures_util::Stream;
 use serde_json::json;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 
 use crate::model_catalog::{Snapshot, SourceEntry};
 use crate::state::{AppState, RunnerHandle};
@@ -59,9 +59,17 @@ pub const FIXED_ROUTE: &str = "fixed";
 /// and a runner socket takes 8 MiB of a message. A larger body is only ever
 /// sent by the hub itself.
 pub const MAX_VIA_BODY_BYTES: usize = 6 * 1024 * 1024;
-/// Pieces of one answer the hub keeps for its caller before it stops
-/// reading and drops the call: a caller too slow to read is not owed memory.
-pub const VIA_BUFFER: usize = 16;
+/// What the hub holds of one machine-made answer for its caller before it
+/// asks the machine to stop reading the gateway — the gateway then waits in
+/// turn. A machine sits next to its gateway and reads faster than a caller
+/// far away takes, and a burst must not cost the caller its call.
+pub const VIA_PAUSE_BYTES: usize = 8 * 1024 * 1024;
+/// What the hub holds of it when the machine is asked to read again.
+pub const VIA_RESUME_BYTES: usize = 2 * 1024 * 1024;
+/// The most the hub ever holds of one answer: past it the caller reads
+/// nothing, and the call is dropped — the only way a machine of a build
+/// that cannot be asked to hold off is stopped.
+pub const VIA_MAX_BYTES: usize = 32 * 1024 * 1024;
 /// How long the hub holds what it knows of a gateway's reach (a call that
 /// could not connect, or its own last try): longer than it takes to try
 /// again, so what it holds never lapses between tries.
@@ -466,10 +474,116 @@ pub struct RelayCallSlot {
     /// The runner connection the call was handed to: pieces of it come from
     /// that connection or from none.
     pub conn_id: u64,
-    pub tx: mpsc::Sender<Bytes>,
-    /// Where the machine is told to drop the call.
-    pub abort_to: mpsc::Sender<String>,
+    /// The answer as it arrived and is not read yet, and whether the machine
+    /// has been asked to hold off reading the gateway.
+    pub answer: Arc<AnswerBuffer>,
     pub closed: Arc<Mutex<Option<CallClosed>>>,
+}
+
+/// What the hub holds of one machine-made answer for its caller: the pieces
+/// not read yet, and whether the machine has been asked to stop reading the
+/// gateway. The machine is told of its call — hold, read again, drop — on
+/// one queue a task of the call writes to the connection in order: a notice
+/// never waits for room on the reader's thread, and never overtakes another.
+pub struct AnswerBuffer {
+    call_id: String,
+    held: Mutex<Held>,
+    /// Woken when a piece is added or the call is closed.
+    changed: Notify,
+    /// Notices for the machine about this call, in the order sent.
+    notices: mpsc::UnboundedSender<String>,
+}
+
+/// [`AnswerBuffer`]'s state at one moment.
+#[derive(Default)]
+struct Held {
+    pieces: VecDeque<Bytes>,
+    bytes: usize,
+    /// The machine was told to hold off, and not yet to read again.
+    machine_held: bool,
+}
+
+impl AnswerBuffer {
+    /// A buffer for the call `call_id`, whose notices for the machine go
+    /// out on the runner connection's queue `conn`, written by a task of its
+    /// own. The task ends when the last holder of the buffer is gone, or
+    /// the connection is.
+    fn new(call_id: &str, conn: mpsc::Sender<String>) -> Arc<Self> {
+        let (notices, mut to_write) = mpsc::unbounded_channel::<String>();
+        tokio::spawn(async move {
+            while let Some(text) = to_write.recv().await {
+                if conn.send(text).await.is_err() {
+                    break;
+                }
+            }
+        });
+        Arc::new(Self {
+            call_id: call_id.to_string(),
+            held: Mutex::new(Held::default()),
+            changed: Notify::new(),
+            notices,
+        })
+    }
+
+    /// The machine sent a piece of the answer: hold it for the caller, and
+    /// ask the machine to hold off once enough is held. `Err` says how much
+    /// is held when more is held than ever should be: the piece is not kept,
+    /// and the call is dropped.
+    fn push(&self, bytes: Bytes) -> Result<(), usize> {
+        let mut held = self.held.lock().unwrap_or_else(|p| p.into_inner());
+        held.bytes += bytes.len();
+        if held.bytes > VIA_MAX_BYTES {
+            return Err(held.bytes);
+        }
+        held.pieces.push_back(bytes);
+        if !held.machine_held && held.bytes >= VIA_PAUSE_BYTES {
+            held.machine_held = true;
+            self.notice(methods::HUB_RELAY_PAUSE);
+        }
+        drop(held);
+        self.changed.notify_one();
+        Ok(())
+    }
+
+    /// The next piece for the caller, if one is held; the machine is asked
+    /// to read again once little enough is.
+    fn pop(&self) -> Option<Bytes> {
+        let mut held = self.held.lock().unwrap_or_else(|p| p.into_inner());
+        let piece = held.pieces.pop_front()?;
+        held.bytes -= piece.len();
+        if held.machine_held && held.bytes <= VIA_RESUME_BYTES {
+            held.machine_held = false;
+            self.notice(methods::HUB_RELAY_RESUME);
+        }
+        Some(piece)
+    }
+
+    /// Whether the machine has been asked to hold off.
+    #[cfg(test)]
+    fn machine_held(&self) -> bool {
+        self.held
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .machine_held
+    }
+
+    /// The hub will read no further: the call is dropped on the machine.
+    fn abort(&self) {
+        self.notice(methods::HUB_RELAY_ABORT);
+    }
+
+    /// Tell the machine something of its call.
+    fn notice(&self, method: &str) {
+        let frame = json!({
+            "method": method,
+            "params": RunnerRelayAbortParams {
+                call_id: self.call_id.clone(),
+            }
+        });
+        if let Ok(text) = serde_json::to_string(&frame) {
+            let _ = self.notices.send(text);
+        }
+    }
 }
 
 /// Calls machines are making for the hub right now, by call id.
@@ -846,8 +960,12 @@ pub async fn relay(
             }
             (status, response_headers, direct_pieces(upstream))
         }
-        Opened::Machine(answer) => {
-            let MachineAnswer { head, rx, guard } = *answer;
+        Opened::Machine(machine) => {
+            let MachineAnswer {
+                head,
+                answer,
+                guard,
+            } = *machine;
             let status = StatusCode::from_u16(head.status).unwrap_or(StatusCode::BAD_GATEWAY);
             let mut response_headers = HeaderMap::new();
             for (name, value) in &head.headers {
@@ -857,7 +975,7 @@ pub async fn relay(
                     response_headers.insert(name, value);
                 }
             }
-            (status, response_headers, machine_pieces(rx, guard))
+            (status, response_headers, machine_pieces(answer, guard))
         }
     };
     record.row.status = Some(status.as_u16() as i64);
@@ -940,7 +1058,7 @@ enum Opened {
 /// A call a machine is making: the gateway's head, and how its bytes are read.
 struct MachineAnswer {
     head: RunnerRelayHead,
-    rx: mpsc::Receiver<Bytes>,
+    answer: Arc<AnswerBuffer>,
     guard: MachineCall,
 }
 
@@ -1016,13 +1134,12 @@ async fn open_via_machine(
         headers.insert(name.as_str().to_string(), value.to_string());
     }
     let call_id = state.gen_id("rc");
-    let (tx, rx) = mpsc::channel(VIA_BUFFER);
+    let buffer = AnswerBuffer::new(&call_id, handle.tx.clone());
     let closed = Arc::new(Mutex::new(None));
     let slot = RelayCallSlot {
         call_id: call_id.clone(),
         conn_id: handle.conn_id,
-        tx,
-        abort_to: handle.tx.clone(),
+        answer: buffer.clone(),
         closed: closed.clone(),
     };
     // Reads as long as the hub does: dropped when they stop before the
@@ -1030,7 +1147,6 @@ async fn open_via_machine(
     let guard = MachineCall {
         state: state.clone(),
         call_id: call_id.clone(),
-        abort_to: handle.tx.clone(),
         closed: closed.clone(),
     };
     let params = RunnerRelayOpenParams {
@@ -1104,7 +1220,11 @@ async fn open_via_machine(
         }
     };
     record.row.provider = Some(machine_id.to_string());
-    Ok(Opened::Machine(Box::new(MachineAnswer { head, rx, guard })))
+    Ok(Opened::Machine(Box::new(MachineAnswer {
+        head,
+        answer: buffer,
+        guard,
+    })))
 }
 
 /// A call the hub handed to a machine, as long as the hub reads it: when
@@ -1113,26 +1233,17 @@ async fn open_via_machine(
 struct MachineCall {
     state: AppState,
     call_id: String,
-    abort_to: mpsc::Sender<String>,
     /// How the call ended, for the reader when the pieces run out.
     closed: Arc<Mutex<Option<CallClosed>>>,
 }
 
 impl Drop for MachineCall {
     fn drop(&mut self) {
-        let Some(_) = take_slot(&self.state, &self.call_id) else {
+        let Some(slot) = take_slot(&self.state, &self.call_id) else {
             // The machine ended the answer itself, or went away.
             return;
         };
-        let frame = json!({
-            "method": methods::HUB_RELAY_ABORT,
-            "params": RunnerRelayAbortParams {
-                call_id: self.call_id.clone()
-            }
-        });
-        if let Ok(text) = serde_json::to_string(&frame) {
-            let _ = self.abort_to.try_send(text);
-        }
+        slot.answer.abort();
     }
 }
 
@@ -1150,16 +1261,15 @@ fn drop_call(state: &AppState, call_id: &str, reason: String, code: &'static str
     let Some(slot) = take_slot(state, call_id) else {
         return;
     };
-    *slot.closed.lock().unwrap_or_else(|p| p.into_inner()) = Some(CallClosed::Broke(reason, code));
-    let frame = json!({
-        "method": methods::HUB_RELAY_ABORT,
-        "params": RunnerRelayAbortParams {
-            call_id: call_id.to_string()
-        }
-    });
-    if let Ok(text) = serde_json::to_string(&frame) {
-        let _ = slot.abort_to.try_send(text);
-    }
+    close(&slot, CallClosed::Broke(reason, code));
+    slot.answer.abort();
+}
+
+/// Note how a call ended for its reader, and wake the reader if it is
+/// waiting for a piece: the pieces held are read first, then this.
+fn close(slot: &RelayCallSlot, how: CallClosed) {
+    *slot.closed.lock().unwrap_or_else(|p| p.into_inner()) = Some(how);
+    slot.answer.changed.notify_one();
 }
 
 /// A frame of a call's answer from a runner. Pieces from a connection other
@@ -1170,33 +1280,32 @@ pub fn runner_relay_frame(state: &AppState, conn_id: u64, method: &str, params: 
             let Ok(chunk) = serde_json::from_value::<RunnerRelayChunk>(params) else {
                 return;
             };
-            let sent = state
+            let slot = state
                 .relay_calls
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .get(&chunk.call_id)
                 .filter(|slot| slot.conn_id == conn_id)
-                .cloned()
-                .map(|slot| {
-                    base64::engine::general_purpose::STANDARD
-                        .decode(&chunk.data)
-                        .map(|bytes| slot.tx.try_send(Bytes::from(bytes)))
-                });
-            match sent {
-                Some(Ok(Ok(()))) => {}
-                Some(Err(_)) => drop_call(
+                .cloned();
+            let Some(slot) = slot else {
+                return;
+            };
+            let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(&chunk.data) else {
+                drop_call(
                     state,
                     &chunk.call_id,
                     "the machine's bytes did not decode".to_string(),
                     "machine-call-failed",
-                ),
-                Some(Ok(Err(_))) => drop_call(
+                );
+                return;
+            };
+            if let Err(held) = slot.answer.push(Bytes::from(bytes)) {
+                drop_call(
                     state,
                     &chunk.call_id,
-                    "the hub's caller reads this answer too slowly".to_string(),
+                    format!("the caller reads none of this answer: {held} bytes are held for it"),
                     "machine-buffer-full",
-                ),
-                None => {}
+                );
             }
         }
         methods::RUNNER_RELAY_END => {
@@ -1206,7 +1315,7 @@ pub fn runner_relay_frame(state: &AppState, conn_id: u64, method: &str, params: 
             if let Some(slot) =
                 take_slot(state, &end.call_id).filter(|slot| slot.conn_id == conn_id)
             {
-                *slot.closed.lock().unwrap_or_else(|p| p.into_inner()) = Some(CallClosed::Ended);
+                close(&slot, CallClosed::Ended);
             }
         }
         methods::RUNNER_RELAY_FAILED => {
@@ -1221,8 +1330,7 @@ pub fn runner_relay_frame(state: &AppState, conn_id: u64, method: &str, params: 
                 } else {
                     "gateway-stream-failed"
                 };
-                *slot.closed.lock().unwrap_or_else(|p| p.into_inner()) =
-                    Some(CallClosed::Broke(failed.message, code));
+                close(&slot, CallClosed::Broke(failed.message, code));
             }
         }
         _ => {}
@@ -1240,10 +1348,13 @@ pub fn runner_went_away(state: &AppState, conn_id: u64) {
         if slot.conn_id != conn_id {
             return true;
         }
-        *slot.closed.lock().unwrap_or_else(|p| p.into_inner()) = Some(CallClosed::Broke(
-            "the machine that made this call went away".to_string(),
-            "machine-went-away",
-        ));
+        close(
+            slot,
+            CallClosed::Broke(
+                "the machine that made this call went away".to_string(),
+                "machine-went-away",
+            ),
+        );
         false
     });
 }
@@ -1376,43 +1487,50 @@ fn direct_pieces(upstream: reqwest::Response) -> Pin<Box<dyn Stream<Item = Piece
     ))
 }
 
-/// The gateway's bytes as a machine carries them back. The call lives as
-/// long as the reading does: when the reading stops before the answer is
-/// over, the machine is told to drop the call.
+/// The gateway's bytes as a machine carries them back: the pieces the hub
+/// holds, then — when none is left — how the call ended, if it has. The call
+/// lives as long as the reading does: when the reading stops before the
+/// answer is over, the machine is told to drop the call. A wait for the
+/// machine's next piece is timed as the gateway's own silence: the machine
+/// is asked to hold off only while the caller still has pieces to read.
 fn machine_pieces(
-    rx: mpsc::Receiver<Bytes>,
+    answer: Arc<AnswerBuffer>,
     guard: MachineCall,
 ) -> Pin<Box<dyn Stream<Item = Piece> + Send>> {
     Box::pin(futures_util::stream::unfold(
-        Some((rx, guard)),
+        Some((answer, guard)),
         |state| async move {
-            let (mut rx, guard) = state?;
-            match tokio::time::timeout(STREAM_IDLE_TIMEOUT, rx.recv()).await {
-                Ok(Some(bytes)) => Some((Piece::Data(bytes), Some((rx, guard)))),
-                Ok(None) => {
-                    // The machine is done sending — or was told to be.
-                    let how = guard
-                        .closed
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .take();
-                    let piece = match how {
-                        Some(CallClosed::Ended) => Piece::Ended,
-                        Some(CallClosed::Broke(reason, code)) => Piece::Broke { reason, code },
-                        None => Piece::Broke {
-                            reason: "the machine that made this call went away".to_string(),
-                            code: "machine-went-away",
-                        },
-                    };
-                    Some((piece, None))
+            let (answer, guard) = state?;
+            loop {
+                if let Some(bytes) = answer.pop() {
+                    return Some((Piece::Data(bytes), Some((answer, guard))));
                 }
-                Err(_) => Some((
-                    Piece::Broke {
-                        reason: "the gateway's stream went silent".to_string(),
-                        code: "gateway-stream-idle-timeout",
-                    },
-                    None,
-                )),
+                // Nothing is held: the call may have ended meanwhile.
+                let how = guard
+                    .closed
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .take();
+                if let Some(how) = how {
+                    // The machine is done sending — or was told to be.
+                    let piece = match how {
+                        CallClosed::Ended => Piece::Ended,
+                        CallClosed::Broke(reason, code) => Piece::Broke { reason, code },
+                    };
+                    return Some((piece, None));
+                }
+                tokio::select! {
+                    _ = answer.changed.notified() => {}
+                    _ = tokio::time::sleep(STREAM_IDLE_TIMEOUT) => {
+                        return Some((
+                            Piece::Broke {
+                                reason: "the gateway's stream went silent".to_string(),
+                                code: "gateway-stream-idle-timeout",
+                            },
+                            None,
+                        ));
+                    }
+                }
             }
         },
     ))
@@ -1490,6 +1608,62 @@ mod tests {
         assert!(buckets.check_at("k", 2_000).is_err());
         // Other keys are apart.
         assert!(buckets.check_at("other", 2_000).is_ok());
+    }
+
+    /// The next notice written for the machine, as its method.
+    async fn notice(written: &mut mpsc::Receiver<String>) -> Option<&'static str> {
+        let Ok(Some(text)) = tokio::time::timeout(Duration::from_secs(2), written.recv()).await
+        else {
+            return None;
+        };
+        let frame: serde_json::Value = serde_json::from_str(&text).expect("a frame");
+        let method = frame["method"].as_str()?;
+        [
+            methods::HUB_RELAY_PAUSE,
+            methods::HUB_RELAY_RESUME,
+            methods::HUB_RELAY_ABORT,
+        ]
+        .into_iter()
+        .find(|known| *known == method)
+    }
+
+    #[tokio::test]
+    async fn an_answer_is_held_for_a_slow_caller_and_the_machine_is_asked_to_wait() {
+        let (conn, mut written) = mpsc::channel(8);
+        let buffer = AnswerBuffer::new("rc_1", conn);
+        let mib = Bytes::from(vec![b'x'; 1024 * 1024]);
+        // A burst far past what the caller has read is held, not dropped,
+        // and the machine is asked to wait once enough is held — once.
+        for _ in 0..20 {
+            buffer.push(mib.clone()).expect("held");
+        }
+        assert_eq!(notice(&mut written).await, Some(methods::HUB_RELAY_PAUSE));
+        assert_eq!(notice(&mut written).await, None);
+        // The caller reads: the machine is asked to read again once little is left …
+        for _ in 0..18 {
+            assert_eq!(buffer.pop().expect("held").len(), mib.len());
+        }
+        assert_eq!(notice(&mut written).await, Some(methods::HUB_RELAY_RESUME));
+        assert!(!buffer.machine_held());
+        assert!(buffer.pop().is_some() && buffer.pop().is_some() && buffer.pop().is_none());
+        // … and a burst after that asks again.
+        for _ in 0..8 {
+            buffer.push(mib.clone()).expect("held");
+        }
+        assert_eq!(notice(&mut written).await, Some(methods::HUB_RELAY_PAUSE));
+        buffer.abort();
+        assert_eq!(notice(&mut written).await, Some(methods::HUB_RELAY_ABORT));
+    }
+
+    #[tokio::test]
+    async fn a_caller_that_reads_nothing_loses_the_call() {
+        let (conn, _written) = mpsc::channel(8);
+        let buffer = AnswerBuffer::new("rc_1", conn);
+        let mib = Bytes::from(vec![b'x'; 1024 * 1024]);
+        for _ in 0..VIA_MAX_BYTES / mib.len() {
+            buffer.push(mib.clone()).expect("held");
+        }
+        assert_eq!(buffer.push(mib.clone()), Err(VIA_MAX_BYTES + mib.len()));
     }
 
     #[test]

@@ -11,35 +11,17 @@ use berry_protocol::SessionModeDto;
 use berry_store::SessionRow;
 use serde_json::Value;
 
-/// Canonical permission mode vocabulary (legacy `shared/src/modes.ts`).
-pub const PERMISSION_MODES: &[&str] = &[
-    "default",
-    "acceptEdits",
-    "auto",
-    "bypassPermissions",
-    "plan",
-    "ask",
-    "debug",
-    "autoReview",
-    "read-only",
-    "safe-yolo",
-    "yolo",
-    "request-review",
-    "always-proceed",
-];
+/// The permission mode vocabulary and the table of which each flavor has
+/// are kept in the protocol crate, where the store reads them too as it
+/// gives a session its mode.
+pub use berry_protocol::modes::{
+    DEFAULT_PERMISSION_MODES, PERMISSION_MODES, is_permission_mode_allowed_for_flavor,
+    permission_modes_for_flavor, unrestricted_permission_mode,
+};
 
 /// Interaction modes use the same canonical vocabulary (e.g. `default`,
 /// `plan`, `ask`, ...). No per-flavor allowlist is applied to this axis.
 pub const INTERACTION_MODES: &[&str] = PERMISSION_MODES;
-
-/// Fallback allowlist for unknown/missing flavors (legacy behavior: Claude).
-pub const DEFAULT_PERMISSION_MODES: &[&str] = &[
-    "default",
-    "acceptEdits",
-    "auto",
-    "bypassPermissions",
-    "plan",
-];
 
 pub fn is_known_permission_mode(mode: &str) -> bool {
     PERMISSION_MODES.contains(&mode)
@@ -47,32 +29,6 @@ pub fn is_known_permission_mode(mode: &str) -> bool {
 
 pub fn is_known_interaction_mode(mode: &str) -> bool {
     INTERACTION_MODES.contains(&mode)
-}
-
-/// Allowed permission modes for an agent/flavor key (ported from
-/// `shared/src/flavors.ts`; unknown flavors fall back to Claude's list).
-pub fn permission_modes_for_flavor(flavor: &str) -> &'static [&'static str] {
-    match flavor {
-        "agy" => &["request-review", "acceptEdits", "plan", "always-proceed"],
-        "claude" => DEFAULT_PERMISSION_MODES,
-        "codex" => &["default", "read-only", "autoReview", "yolo"],
-        "dsh" => &["default", "read-only", "safe-yolo", "yolo"],
-        "copilot" => &["default", "read-only", "safe-yolo", "yolo"],
-        "cursor" => &["default", "plan", "ask", "debug", "autoReview", "yolo"],
-        "gemini" => &["default", "read-only", "safe-yolo", "yolo"],
-        "grok" => &["default", "auto", "plan", "bypassPermissions"],
-        "kimi" => &["default", "read-only", "safe-yolo", "yolo"],
-        "opencode" => &["default", "plan", "yolo"],
-        "pi" => &[],
-        "hermes" => &["default", "safe-yolo", "yolo"],
-        "berry" => &["default", "read-only", "safe-yolo", "yolo"],
-        "zcode" => &["default", "read-only", "safe-yolo", "yolo"],
-        _ => DEFAULT_PERMISSION_MODES,
-    }
-}
-
-pub fn is_permission_mode_allowed_for_flavor(mode: &str, flavor: &str) -> bool {
-    permission_modes_for_flavor(flavor).contains(&mode)
 }
 
 /// The session's agent/flavor key: `metadata.flavor` when present and

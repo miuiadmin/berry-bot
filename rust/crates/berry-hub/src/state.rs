@@ -109,6 +109,13 @@ pub struct ActiveTurn {
     pub prompt_message_id: Option<String>,
 }
 
+/// A turn whose runner's connection went away while it ran, and when.
+#[derive(Debug, Clone)]
+pub struct SuspendedTurn {
+    pub turn: ActiveTurn,
+    pub since_ms: i64,
+}
+
 /// A request the hub made of a runner over its socket, waiting for the
 /// frame that carries its id.
 type PendingRunnerRequests =
@@ -132,6 +139,12 @@ pub struct AppState {
     /// Old turn ids that were superseded by a steer/cancel race: their
     /// `turn.ended` must not clear the newer active turn or trigger dispatch.
     pub stale_turns: Arc<RwLock<HashMap<String, Vec<String>>>>,
+    /// Turns a runner was running when its connection went away, by session.
+    /// A runner that keeps its turns names them in its next `runner.hello`
+    /// and they are put back; one it does not name is ended from the hub's
+    /// side (`queue::dispatch_queue_for_machine`), as is any left here for
+    /// longer than the hub waits (`queue::SUSPENDED_TURN_MAX_MS`).
+    pub suspended_turns: Arc<RwLock<HashMap<String, SuspendedTurn>>>,
     /// The runs of "restart every session" this hub started (in memory).
     pub session_restarts: Arc<crate::session_restarts::RestartRuns>,
     /// Grants with which runners fetch the attachments of the prompts they
@@ -234,6 +247,7 @@ impl AppState {
             commands: Arc::new(RwLock::new(HashMap::new())),
             active_turns: Arc::new(RwLock::new(HashMap::new())),
             stale_turns: Arc::new(RwLock::new(HashMap::new())),
+            suspended_turns: Arc::new(RwLock::new(HashMap::new())),
             session_restarts: Arc::new(crate::session_restarts::RestartRuns::default()),
             file_grants: Arc::new(std::sync::Mutex::new(HashMap::new())),
             build_grants: Arc::new(std::sync::Mutex::new(HashMap::new())),
@@ -359,6 +373,7 @@ pub fn spawn_background_tasks(state: &AppState) {
     spawn_catalog_reloader(state.clone());
     crate::model_catalog_http::spawn_catalog_probes(state.clone());
     spawn_leftover_prompt_sweeper(state.clone());
+    crate::queue::spawn_suspended_turn_sweeper(state.clone());
     if state.config.session_tasks_tick_ms > 0 {
         crate::session_tasks::spawn(state.clone());
     }

@@ -14,7 +14,8 @@ use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use berry_protocol::{
     API_VERSION, BootstrapResponse, FeatureFlagDto, FeaturesResponse, HubAuditDto,
-    HubAuditResponse, HubSettingsDto, HubSettingsResponse, PROTOCOL_VERSION, PublicHubSettingsDto,
+    HubAuditResponse, HubSettingsDto, HubSettingsResponse, PROTOCOL_VERSION, PeerSpawnDefaults,
+    PublicHubSettingsDto,
 };
 use serde_json::{Value, json};
 
@@ -34,7 +35,14 @@ pub const SETTING_KEYS: &[&str] = &[
     "defaultModel",
     "telemetryEnabled",
     "featureFlags",
+    "peerSpawnDefaults",
 ];
+/// Max characters of `peerSpawnDefaults.agent` / `.permissionMode`.
+pub const MAX_PEER_SPAWN_NAME_CHARS: usize = 64;
+/// Max entries inside `peerSpawnDefaults.models` (one per agent flavor).
+pub const MAX_PEER_SPAWN_MODELS: usize = 32;
+/// Max characters of a model named in `peerSpawnDefaults.models`.
+pub const MAX_PEER_SPAWN_MODEL_CHARS: usize = 191;
 /// Max length of `siteName` (characters).
 pub const MAX_SITE_NAME_CHARS: usize = 64;
 /// Max length of `defaultModel` (characters).
@@ -59,6 +67,7 @@ pub async fn load_hub_settings(state: &AppState) -> Result<HubSettingsDto, ApiEr
         default_model: None,
         telemetry_enabled: DEFAULT_TELEMETRY_ENABLED,
         feature_flags: BTreeMap::new(),
+        peer_spawn_defaults: None,
     };
     for row in rows {
         match row.key.as_str() {
@@ -82,6 +91,9 @@ pub async fn load_hub_settings(state: &AppState) -> Result<HubSettingsDto, ApiEr
                         }
                     }
                 }
+            }
+            "peerSpawnDefaults" => {
+                dto.peer_spawn_defaults = read_peer_spawn_defaults(&row.value);
             }
             _ => {}
         }
@@ -119,6 +131,7 @@ fn restricted_view(settings: &HubSettingsDto) -> HubSettingsDto {
         default_model: settings.default_model.clone(),
         telemetry_enabled: settings.telemetry_enabled,
         feature_flags: BTreeMap::new(),
+        peer_spawn_defaults: None,
     }
 }
 
@@ -254,6 +267,64 @@ fn validate_bool(key: &str, value: &Value) -> Result<Value, ApiError> {
     }
 }
 
+/// The default spawn settings as stored, when they are shaped as expected.
+fn read_peer_spawn_defaults(value: &Value) -> Option<PeerSpawnDefaults> {
+    serde_json::from_value::<PeerSpawnDefaults>(value.clone()).ok()
+}
+
+/// `peerSpawnDefaults` as put: an agent, a permission mode and a model per
+/// agent, each named shortly, the map not larger than there are flavors.
+fn validate_peer_spawn_defaults(value: &Value) -> Result<Value, ApiError> {
+    let invalid = |what: &str| invalid_setting(&format!("peerSpawnDefaults: {what}"));
+    let Some(obj) = value.as_object() else {
+        return Err(invalid("must be an object {agent, permissionMode, models}"));
+    };
+    let name = |key: &str| -> Result<String, ApiError> {
+        obj.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| invalid(&format!("{key} must be a non-empty string")))
+            .and_then(|name| {
+                if name.chars().count() > MAX_PEER_SPAWN_NAME_CHARS {
+                    Err(invalid(&format!("{key} is too long")))
+                } else {
+                    Ok(name)
+                }
+            })
+    };
+    let agent = name("agent")?;
+    let permission_mode = name("permissionMode")?;
+    let mut models = BTreeMap::new();
+    if let Some(raw) = obj.get("models") {
+        let Some(raw) = raw.as_object() else {
+            return Err(invalid("models must be an object of agent → model"));
+        };
+        if raw.len() > MAX_PEER_SPAWN_MODELS {
+            return Err(invalid("names too many models"));
+        }
+        for (flavor, model) in raw {
+            let Some(model) = model.as_str().map(str::trim).filter(|m| !m.is_empty()) else {
+                // An agent whose default is cleared is left out.
+                continue;
+            };
+            if flavor.chars().count() > MAX_PEER_SPAWN_NAME_CHARS
+                || model.chars().count() > MAX_PEER_SPAWN_MODEL_CHARS
+            {
+                return Err(invalid("names a model or an agent too long"));
+            }
+            models.insert(flavor.clone(), model.to_string());
+        }
+    }
+    serde_json::to_value(PeerSpawnDefaults {
+        agent,
+        permission_mode,
+        models,
+    })
+    .map_err(|err| ApiError::internal(&format!("peerSpawnDefaults could not be written: {err}")))
+}
+
 fn validate_feature_flags(value: &Value) -> Result<Value, ApiError> {
     let Some(obj) = value.as_object() else {
         return Err(invalid_setting(
@@ -329,6 +400,7 @@ pub async fn put_hub_settings(
             "defaultModel" => validate_default_model(value)?,
             "registrationEnabled" | "telemetryEnabled" => validate_bool(key, value)?,
             "featureFlags" => validate_feature_flags(value)?,
+            "peerSpawnDefaults" => validate_peer_spawn_defaults(value)?,
             _ => unreachable!("SETTING_KEYS match arms"),
         };
         entries.push((key.clone(), normalized));

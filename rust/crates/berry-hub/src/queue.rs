@@ -30,7 +30,7 @@ use crate::error::ApiError;
 use crate::http::{
     prompt_session_info, record_command, runner_sender_for_session, send_command_frame, session_cwd,
 };
-use crate::state::{ActiveTurn, AppState, broadcast_event, now_ms};
+use crate::state::{ActiveTurn, AppState, SuspendedTurn, broadcast_event, now_ms};
 use crate::ws_util::notification;
 
 /// Read the session's active turn snapshot.
@@ -724,21 +724,128 @@ pub async fn clear_machine_active_turns_if_current(
     state: &AppState,
     machine_id: &str,
     conn_id: u64,
+    keeps_turns: bool,
 ) {
-    let _gate = state.queue_gate.lock().await;
-    let still_current = state
-        .runners
-        .read()
-        .await
-        .get(machine_id)
-        .map(|h| h.conn_id == conn_id)
-        .unwrap_or(false);
-    if !still_current {
-        return;
+    let left = {
+        let _gate = state.queue_gate.lock().await;
+        let still_current = state
+            .runners
+            .read()
+            .await
+            .get(machine_id)
+            .map(|h| h.conn_id == conn_id)
+            .unwrap_or(false);
+        if !still_current {
+            return;
+        }
+        let mut left = Vec::new();
+        for session_id in machine_session_ids(state, machine_id).await {
+            let mut active = state.active_turns.write().await;
+            if let Some(turn) = active.remove(&session_id) {
+                left.push((session_id.clone(), turn));
+            }
+            drop(active);
+            state.stale_turns.write().await.remove(&session_id);
+        }
+        left
+    };
+    if keeps_turns {
+        // The runner keeps its turns across a connection: its next hello
+        // says which, and they are put back then; one it does not name is
+        // ended — with the runner that ran it.
+        let now = now_ms();
+        state.suspended_turns.write().await.extend(
+            left.into_iter()
+                .map(|(session_id, turn)| (session_id, SuspendedTurn { turn, since_ms: now })),
+        );
+    } else {
+        // A runner that speaks nothing of its turns gets the old treatment:
+        // nothing of them is waited for, so each is ended here.
+        end_turns(
+            state,
+            left,
+            "runner_offline",
+            "the machine's runner went away mid-turn; the turn was cut — send again to continue",
+        )
+        .await;
     }
-    for session_id in machine_session_ids(state, machine_id).await {
-        clear_session_active_turns_locked(state, &session_id).await;
+}
+
+/// How long a turn whose runner's connection went away waits for that runner
+/// to come back and say it still runs it.
+pub const SUSPENDED_TURN_MAX_MS: i64 = 10 * 60 * 1000;
+
+/// End turns from the hub's side: no runner will report them again. The
+/// agent's process went with its runner, so no `turn.ended` of the turn's
+/// own is coming — and without one every reader keeps the turn's open
+/// stream open for good. The event says what happened (`outcome: "error"`,
+/// `stopReason` = `reason`); the prompts queued behind a turn stay where
+/// they are, for the machine's next runner. Takes no queue lock: callers
+/// run the queue's own next steps.
+async fn end_turns(state: &AppState, turns: Vec<(String, ActiveTurn)>, reason: &str, said: &str) {
+    for (session_id, turn) in turns {
+        let now = now_ms();
+        let mut event = build_hub_event(
+            &session_id,
+            "turn.ended",
+            &format!(
+                "turn-ended:{reason}:{now}:{}",
+                turn.turn_id.clone().unwrap_or_default()
+            ),
+            BerryEventPayload::TurnEnded {
+                outcome: "error".to_string(),
+                stop_reason: Some(reason.to_string()),
+                num_turns: None,
+                duration_ms: Some((now - turn.started_at_ms).max(0)),
+                error: Some(said.to_string()),
+            },
+        );
+        event.turn_id = turn.turn_id.clone();
+        if let Err(err) = append_hub_event(state, &session_id, event).await {
+            tracing::warn!(
+                error = %err,
+                session_id = %session_id,
+                reason,
+                "failed to end a turn its runner left"
+            );
+        }
     }
+}
+
+/// Every minute, end the turns whose runner has not come back for
+/// [`SUSPENDED_TURN_MAX_MS`]: whatever became of them, nobody is left to say.
+pub fn spawn_suspended_turn_sweeper(state: AppState) {
+    tokio::spawn(async move {
+        loop {
+            let expired = {
+                let _gate = state.queue_gate.lock().await;
+                let now = now_ms();
+                let mut suspended = state.suspended_turns.write().await;
+                let ids: Vec<String> = suspended
+                    .iter()
+                    .filter(|(_, held)| now - held.since_ms >= SUSPENDED_TURN_MAX_MS)
+                    .map(|(session_id, _)| session_id.clone())
+                    .collect();
+                ids.into_iter()
+                    .filter_map(|session_id| {
+                        suspended
+                            .remove(&session_id)
+                            .map(|held| (session_id, held.turn))
+                    })
+                    .collect::<Vec<_>>()
+            };
+            if !expired.is_empty() {
+                end_turns(
+                    &state,
+                    expired,
+                    "runner_away",
+                    "the machine's runner has been away for too long; the turn was cut — send again to continue",
+                )
+                .await;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        }
+    });
 }
 
 /// Mark every non-terminal background task of `machine_id`'s sessions as lost
@@ -916,6 +1023,20 @@ pub async fn dispatch_queue_for_machine(
 ) {
     let _gate = state.queue_gate.lock().await;
     let session_ids = machine_session_ids(state, machine_id).await;
+    // What the hub held of this machine's turns across the connection
+    // (`clear_machine_active_turns_if_current`): a turn named below is alive
+    // again; one not named ended with the runner that ran it, and is said to.
+    let mut unnamed = Vec::new();
+    {
+        let mut suspended = state.suspended_turns.write().await;
+        for session_id in &session_ids {
+            if let Some(held) = suspended.remove(session_id)
+                && !running.iter().any(|turn| &turn.session_id == session_id)
+            {
+                unnamed.push((session_id.clone(), held.turn));
+            }
+        }
+    }
     for session_id in &session_ids {
         clear_session_active_turns_locked(state, session_id).await;
     }
@@ -941,6 +1062,15 @@ pub async fn dispatch_queue_for_machine(
                 prompt_message_id: turn.prompt_message_id.clone(),
             },
         );
+    }
+    if !unnamed.is_empty() {
+        end_turns(
+            state,
+            unnamed,
+            "runner_restarted",
+            "the machine's runner restarted mid-turn; the turn was cut — send again to continue",
+        )
+        .await;
     }
     for session_id in &session_ids {
         dispatch_next_queued_locked(state, session_id).await;

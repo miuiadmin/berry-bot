@@ -248,7 +248,16 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
             // reported the turns it still runs). Queued prompts stay in the
             // durable `session_prompt_queue` table and are retried when the
             // runner reconnects (`runner.hello`).
-            crate::queue::clear_machine_active_turns_if_current(&state, &mid, conn_id).await;
+            // A runner that keeps its turns may well come back still running
+            // them: they wait for its word (`keeps_turns`); any other's are
+            // ended here, as no `turn.ended` of their own will come.
+            crate::queue::clear_machine_active_turns_if_current(
+                &state,
+                &mid,
+                conn_id,
+                keeps_turns,
+            )
+            .await;
             // Running background tasks cannot survive the runner process
             // going away: tombstone them with `background.lost` (D-08). A
             // runner that keeps its turns across a reconnect may well still be
@@ -928,11 +937,14 @@ async fn project_event(state: &AppState, session_id: &str, event: &BerryEvent) {
     if let BerryEventPayload::MessageSettled {
         final_text,
         item_id,
+        stream,
         ..
     } = &event.payload
     {
-        let event_seq = event.seq.unwrap_or(0);
-        let id = item_id.clone().unwrap_or_else(|| format!("m_{event_seq}"));
+        // The row's id is the one the client core gives the live message: the
+        // item's id, else the stream's — never an id of the hub's own, which
+        // the live row could not match (the two would show as two messages).
+        let id = item_id.clone().unwrap_or_else(|| stream.stream_id.clone());
         let msg = StoreNewMessage {
             id,
             session_id: session_id.to_string(),

@@ -14936,6 +14936,31 @@
       "type": "object"
     },
     "HubSettingsDto": {
+      "$defs": {
+        "PeerSpawnDefaults": {
+          "description": "What a session starts with when its creator says nothing else — the\nold hub's \"peer spawn defaults\": the agent, the permission mode, and the\nmodel per agent. One hub setting (`peerSpawnDefaults`), read by the old\nWeb's New Session form and its Settings page.",
+          "properties": {
+            "agent": {
+              "type": "string"
+            },
+            "models": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {},
+              "type": "object"
+            },
+            "permissionMode": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "agent",
+            "permissionMode"
+          ],
+          "type": "object"
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "Whitelisted hub settings (stored in `hub_settings` as JSON; never holds\ncredentials).",
       "properties": {
@@ -14952,6 +14977,17 @@
           },
           "default": {},
           "type": "object"
+        },
+        "peerSpawnDefaults": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PeerSpawnDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Kept by administrators only (absent in the restricted view)."
         },
         "registrationEnabled": {
           "type": "boolean"
@@ -14993,6 +15029,17 @@
               "default": {},
               "type": "object"
             },
+            "peerSpawnDefaults": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PeerSpawnDefaults"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Kept by administrators only (absent in the restricted view)."
+            },
             "registrationEnabled": {
               "type": "boolean"
             },
@@ -15010,6 +15057,29 @@
           "required": [
             "registrationEnabled",
             "telemetryEnabled"
+          ],
+          "type": "object"
+        },
+        "PeerSpawnDefaults": {
+          "description": "What a session starts with when its creator says nothing else — the\nold hub's \"peer spawn defaults\": the agent, the permission mode, and the\nmodel per agent. One hub setting (`peerSpawnDefaults`), read by the old\nWeb's New Session form and its Settings page.",
+          "properties": {
+            "agent": {
+              "type": "string"
+            },
+            "models": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {},
+              "type": "object"
+            },
+            "permissionMode": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "agent",
+            "permissionMode"
           ],
           "type": "object"
         }
@@ -17073,6 +17143,31 @@
         }
       },
       "title": "PatchSessionRequest",
+      "type": "object"
+    },
+    "PeerSpawnDefaults": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What a session starts with when its creator says nothing else — the\nold hub's \"peer spawn defaults\": the agent, the permission mode, and the\nmodel per agent. One hub setting (`peerSpawnDefaults`), read by the old\nWeb's New Session form and its Settings page.",
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "models": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "permissionMode": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "permissionMode"
+      ],
+      "title": "PeerSpawnDefaults",
       "type": "object"
     },
     "PermissionOption": {
