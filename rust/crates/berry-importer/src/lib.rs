@@ -109,6 +109,9 @@ pub struct ImportReport {
     /// import ran in (the hub keeps a tombstone for each).
     #[serde(default)]
     pub sessions_tombstoned: u64,
+    /// Sessions the old hub had archived, archived here by this import.
+    #[serde(default)]
+    pub sessions_archived: u64,
     /// With `existing_only`: old messages deleted on this hub, left deleted.
     #[serde(default)]
     pub messages_tombstoned: u64,

@@ -156,6 +156,30 @@ impl Store {
         Ok(())
     }
 
+    /// Archive a session the old hub archived at `archived_at_ms`, unless it
+    /// was used on this hub after that moment (a live event newer than it):
+    /// what a person went on using here is theirs. `updated_at` is left alone
+    /// — the archiving happened on the old hub, long ago. Returns whether this
+    /// call archived it.
+    pub async fn archive_session_unless_used_since(
+        &self,
+        id: &str,
+        archived_at_ms: i64,
+    ) -> Result<bool> {
+        let res = sqlx::query(
+            "UPDATE sessions SET status = 'archived' \
+             WHERE id = ? AND status <> 'archived' \
+               AND NOT EXISTS (SELECT 1 FROM session_events e \
+                               WHERE e.session_id = sessions.id \
+                                 AND e.timestamp > ? AND e.origin <> 'replay')",
+        )
+        .bind(id)
+        .bind(archived_at_ms)
+        .execute(&self.pool)
+        .await?;
+        Ok(res.rows_affected() > 0)
+    }
+
     /// Manual rename (B-07): set a non-empty title and lock it against
     /// automatic title suggestions.
     pub async fn set_session_title_manual(&self, id: &str, title: &str) -> Result<()> {

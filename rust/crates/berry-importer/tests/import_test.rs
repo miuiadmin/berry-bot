@@ -1878,3 +1878,86 @@ async fn cli_binary_imports_prints_json_report_and_honors_env() {
 
     db.cleanup().await;
 }
+
+/// A session the old hub had archived comes over archived, and an import
+/// never un-archives one; a session used on this hub after the old hub
+/// archived it is left as it is.
+#[tokio::test]
+async fn a_session_the_old_hub_archived_is_archived_here_unless_used_here() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let legacy = LegacyFixture::new();
+    let archived_at = 1_720_000_100_000_i64;
+    {
+        let conn = Connection::open(legacy.path()).unwrap();
+        let raw: String = conn
+            .query_row(
+                "SELECT metadata FROM sessions WHERE id = ?",
+                [SESSION_B],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let mut metadata: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
+        metadata["lifecycleState"] = json!("archived");
+        metadata["lifecycleStateSince"] = json!(archived_at);
+        conn.execute(
+            "UPDATE sessions SET metadata = ?1 WHERE id = ?2",
+            params![metadata.to_string(), SESSION_B],
+        )
+        .unwrap();
+    }
+    let store = &db.store;
+
+    let report =
+        import_legacy_sqlite_with_async(legacy.path(), &db.url, false, &LegacyOptions::default())
+            .await
+            .expect("import");
+    assert_eq!(report.sessions_archived, 1, "{report:?}");
+    assert_eq!(
+        store.get_session(SESSION_B).await.unwrap().unwrap().status,
+        "archived"
+    );
+    assert_eq!(
+        store.get_session(SESSION_A).await.unwrap().unwrap().status,
+        "active",
+        "one the old hub did not archive stays as it is"
+    );
+    // Again: nothing left to archive, and the archived one stays archived.
+    let report =
+        import_legacy_sqlite_with_async(legacy.path(), &db.url, false, &LegacyOptions::default())
+            .await
+            .expect("import");
+    assert_eq!(report.sessions_archived, 0);
+
+    // Opened again here and used after the old hub archived it: the next
+    // import leaves it open.
+    sqlx::query("UPDATE sessions SET status = 'active' WHERE id = ?")
+        .bind(SESSION_B)
+        .execute(store.pool())
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO session_events (session_id, epoch, seq, event_id, event_type, channel, origin, \
+         timestamp, ingested_at, payload) VALUES (?, 0, 900001, 'used-here', 'notice', 'state', \
+         'live', ?, ?, '{}')",
+    )
+    .bind(SESSION_B)
+    .bind(archived_at + 60_000)
+    .bind(archived_at + 60_000)
+    .execute(store.pool())
+    .await
+    .unwrap();
+    let report =
+        import_legacy_sqlite_with_async(legacy.path(), &db.url, false, &LegacyOptions::default())
+            .await
+            .expect("import");
+    assert_eq!(report.sessions_archived, 0);
+    assert_eq!(
+        store.get_session(SESSION_B).await.unwrap().unwrap().status,
+        "active"
+    );
+
+    db.cleanup().await;
+}

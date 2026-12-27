@@ -120,6 +120,24 @@ impl LegacyOptions {
     }
 }
 
+/// When the old hub archived a session — its `metadata.lifecycleState` is
+/// `archived` — in epoch ms. An archived session without the moment is taken
+/// to have been archived at the dawn of time, which archives it here only if
+/// nothing live ever happened to it on this hub.
+fn legacy_archived_at(legacy: &crate::legacy_sqlite::LegacySession) -> Option<i64> {
+    let metadata = legacy.metadata.as_ref()?;
+    if metadata.get("lifecycleState")?.as_str()? != "archived" {
+        return None;
+    }
+    Some(
+        metadata
+            .get("lifecycleStateSince")
+            .and_then(Value::as_i64)
+            .filter(|since| *since > 0)
+            .unwrap_or(0),
+    )
+}
+
 /// Get-or-create an imported session, restore its imported timestamps and
 /// repair/write its title. Returns `true` when this run created the session.
 ///
@@ -374,6 +392,7 @@ pub async fn import_legacy_sqlite_with_async(
     let mut sessions_without_machine_row: u64 = 0;
     let mut sessions_absent: u64 = 0;
     let mut sessions_tombstoned: u64 = 0;
+    let mut sessions_archived: u64 = 0;
     let mut messages_tombstoned: u64 = 0;
     let mut messages_pruned_taken: u64 = 0;
 
@@ -486,6 +505,16 @@ pub async fn import_legacy_sqlite_with_async(
         let created_this_run = ensure_imported_session(&store, &fields).await?;
         if options.bring_deleted {
             store.forget_deleted_session(&session_id).await?;
+        }
+        // Archived on the old hub, archived here — unless it was used here
+        // after that. An import never un-archives: a session a person opened
+        // again here and used is theirs to keep.
+        if let Some(archived_at) = legacy_archived_at(legacy)
+            && store
+                .archive_session_unless_used_since(&session_id, archived_at)
+                .await?
+        {
+            sessions_archived += 1;
         }
         if created_this_run {
             report.sessions_created += 1;
@@ -662,6 +691,12 @@ pub async fn import_legacy_sqlite_with_async(
     }
     report.sessions_absent = sessions_absent;
     report.sessions_tombstoned = sessions_tombstoned;
+    report.sessions_archived = sessions_archived;
+    if sessions_archived > 0 {
+        report.warnings.push(format!(
+            "{sessions_archived} session(s) the old hub had archived were archived here too"
+        ));
+    }
     report.messages_tombstoned = messages_tombstoned;
     report.messages_pruned_taken = messages_pruned_taken;
     if sessions_absent > 0 || messages_tombstoned > 0 {
