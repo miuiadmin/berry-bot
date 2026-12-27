@@ -899,6 +899,28 @@ pub struct RunnerHello {
     pub capabilities: Option<Value>,
     #[serde(default)]
     pub namespace: Option<String>,
+    /// The turns this runner is running right now, for a hub that lost track
+    /// of them (it restarted) or that cleared them when the connection
+    /// dropped: a turn outlives the connection it was dispatched on, and the
+    /// hub must keep queuing prompts behind it. Absent on a runner that
+    /// cancels its turns when the connection drops, and ignored by a hub
+    /// that knows nothing of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_turns: Option<Vec<RunnerActiveTurn>>,
+}
+
+/// One turn a runner reports in [`RunnerHello::active_turns`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerActiveTurn {
+    pub session_id: String,
+    pub turn_id: String,
+    /// Wall-clock ms when the turn started on the runner.
+    pub started_at_ms: i64,
+    /// The hub's message the turn runs, when it runs a prompt: so that a hub
+    /// which hears of the turn only now still notes when the agent took it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_message_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

@@ -324,6 +324,8 @@ bash rust/deploy/scripts/backup.sh \
 cron 示例：`17 4 * * * /opt/berry/scripts/backup.sh --mysql ... --backup-dir /var/backups/berry --keep 14 >> /var/log/berry-backup.log 2>&1`
 （把 `rust/deploy/scripts/backup.sh` 拷到 `/opt/berry/scripts/`）。
 
+裁剪只删备份目录下 `berry-<时间>/` 这样的子目录，按份数留新的（`--keep 0` 一份不留，只在本来就要清空时用）。12-27 之前的脚本在根目录名本身带 `berry-` 时（如 `/root/berry-backups`）会把根目录也当成最旧的一份，第七次备份把当天全部备份连根删掉；已修（`8162d8ab`），老脚本拷贝务必换新。**升级前那次备份之后看一眼备份目录还在、新的一份也在，再换二进制。**
+
 恢复：停 `berry-hub` → `gunzip -c mysql-berry.sql.gz | docker exec -i ... mysql -uroot -proot berry`（或 `mysql berry < ...`）→ blob `tar -xzf blobs.tar.gz -C /var/lib/berry` → 启动 `berry-hub`。
 
 ### 3.5 升级与回滚

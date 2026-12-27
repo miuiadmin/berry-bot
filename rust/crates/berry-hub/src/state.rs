@@ -48,6 +48,11 @@ pub struct RunnerHandle {
     /// The agents this runner offered in `capabilities.agents`. `None` when it
     /// offered no list, in which case every agent is taken as supported.
     pub agents: Option<Vec<String>>,
+    /// Whether the runner said in its hello which turns it is still running
+    /// (`activeTurns` present): such a runner keeps its turns across a
+    /// reconnect, so what it runs is not assumed lost when the connection
+    /// drops — it is settled against its next hello.
+    pub keeps_turns: bool,
 }
 
 impl RunnerHandle {

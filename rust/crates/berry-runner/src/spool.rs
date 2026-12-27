@@ -425,6 +425,10 @@ struct OutboxState {
 pub struct Outbox {
     spool: Option<std::sync::Arc<Spool>>,
     state: Mutex<OutboxState>,
+    /// Woken whenever a connection is attached again.
+    live_again: tokio::sync::Notify,
+    /// Woken whenever the attached connection goes away.
+    gone: tokio::sync::Notify,
 }
 
 impl Outbox {
@@ -435,6 +439,8 @@ impl Outbox {
                 tx: None,
                 replaying: false,
             }),
+            live_again: tokio::sync::Notify::new(),
+            gone: tokio::sync::Notify::new(),
         })
     }
 
@@ -447,6 +453,40 @@ impl Outbox {
         let mut state = lock_or_recover(&self.state);
         state.tx = Some(tx);
         state.replaying = false;
+        drop(state);
+        self.live_again.notify_waiters();
+    }
+
+    /// Wait until a live connection is attached again (after a drop). Returns
+    /// at once when one is. A caller with a deadline wraps this in a timeout.
+    pub async fn wait_live(&self) {
+        let notified = self.live_again.notified();
+        if self.is_live() || self.has_connection() {
+            return;
+        }
+        notified.await;
+    }
+
+    /// Wait until the attached connection goes away. Returns at once when
+    /// there is none.
+    pub async fn wait_gone(&self) {
+        let notified = self.gone.notified();
+        if !self.has_connection() {
+            return;
+        }
+        notified.await;
+    }
+
+    /// Wake everything waiting on the connection either way — for a runner
+    /// that stops, whose waiters have to look at why they wait.
+    pub fn wake_all(&self) {
+        self.live_again.notify_waiters();
+        self.gone.notify_waiters();
+    }
+
+    /// Whether a connection is attached (even while its spool replay runs).
+    pub fn has_connection(&self) -> bool {
+        lock_or_recover(&self.state).tx.is_some()
     }
 
     /// Detach the live queue (connection closed). Subsequent events stay in
@@ -455,6 +495,8 @@ impl Outbox {
         let mut state = lock_or_recover(&self.state);
         state.tx = None;
         state.replaying = false;
+        drop(state);
+        self.gone.notify_waiters();
     }
 
     /// Fail all in-flight sends while the spool is being replayed: live

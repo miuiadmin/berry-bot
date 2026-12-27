@@ -204,9 +204,27 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
     // removing the registry entry so "runner_unavailable" implies the machine
     // row is already offline.
     if let Some(mid) = machine_id {
-        let is_current = {
+        // Whether this connection is still its machine's registration, and
+        // (from its own hello, never a newer connection's) whether it keeps
+        // its turns across a reconnect.
+        let current = {
             let guard = state.runners.read().await;
             guard
+                .get(&mid)
+                .filter(|h| h.conn_id == conn_id)
+                .map(|h| h.keeps_turns)
+        };
+        let is_current = current.is_some();
+        let keeps_turns = current.unwrap_or(false);
+        // A newer connection for the same machine may register while this
+        // cleanup is in flight (a runner that reconnected, and said in its
+        // hello which turns it still runs): each step looks again, and a
+        // machine that was taken over is left to the newcomer.
+        let still_current = || async {
+            state
+                .runners
+                .read()
+                .await
                 .get(&mid)
                 .map(|h| h.conn_id == conn_id)
                 .unwrap_or(false)
@@ -226,14 +244,20 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
             )
             .await;
             // No runner is online for this machine anymore: clear its sessions'
-            // active-turn tracking. Queued prompts stay in the durable
-            // `session_prompt_queue` table and are retried when the runner
-            // reconnects (`runner.hello`).
-            crate::queue::clear_machine_active_turns(&state, &mid).await;
-            // Running background tasks of this machine's sessions cannot
-            // survive the runner process going away: tombstone them with
-            // `background.lost{reason:"runner_offline"}` (D-08).
-            crate::queue::mark_runner_offline_background_lost(&state, &mid).await;
+            // active-turn tracking (unless a newer connection took over and
+            // reported the turns it still runs). Queued prompts stay in the
+            // durable `session_prompt_queue` table and are retried when the
+            // runner reconnects (`runner.hello`).
+            crate::queue::clear_machine_active_turns_if_current(&state, &mid, conn_id).await;
+            // Running background tasks cannot survive the runner process
+            // going away: tombstone them with `background.lost` (D-08). A
+            // runner that keeps its turns across a reconnect may well still be
+            // running them, so for it this waits for its next hello, which
+            // says which turns — and so which tasks — are still alive.
+            if still_current().await && !keeps_turns {
+                crate::queue::mark_runner_background_lost(&state, &mid, &[], "runner_offline")
+                    .await;
+            }
             let mut guard = state.runners.write().await;
             if guard
                 .get(&mid)
@@ -241,6 +265,21 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
                 .unwrap_or(false)
             {
                 guard.remove(&mid);
+            } else {
+                // Taken over while this ran: the machine is online, whatever
+                // was marked of it a moment ago.
+                drop(guard);
+                if let Err(err) = state
+                    .store
+                    .upsert_machine(NewMachine {
+                        id: mid.clone(),
+                        online: true,
+                        ..Default::default()
+                    })
+                    .await
+                {
+                    tracing::warn!(error = %err, machine_id = %mid, "failed to mark machine online again");
+                }
             }
         }
     }
@@ -471,6 +510,7 @@ async fn handle_hello(
         shutdown: shutdown.clone(),
         namespace: hello_namespace.clone(),
         agents: crate::availability::advertised_agents(hello.capabilities.as_ref()),
+        keeps_turns: hello.active_turns.is_some(),
     };
     let old = {
         let mut guard = state.runners.write().await;
@@ -490,9 +530,27 @@ async fn handle_hello(
         old.shutdown.notify_one();
     }
     // A fresh hello replaces any previous connection for this machine: clear
-    // stale active tracking and try to dispatch the head of each session's
-    // queue (runner reconnect auto-dispatch).
-    crate::queue::dispatch_queue_for_machine(state, &machine_id).await;
+    // stale active tracking, put back the turns this runner says it is still
+    // running, and try to dispatch the head of each session's queue (runner
+    // reconnect auto-dispatch).
+    crate::queue::dispatch_queue_for_machine(
+        state,
+        &machine_id,
+        hello.active_turns.as_deref().unwrap_or(&[]),
+    )
+    .await;
+    // The background tasks still listed for its sessions are only as alive as
+    // the turns it says it is running; the rest went with whatever the runner
+    // went through before this hello (a restart, a lost process). A runner
+    // that reports no turns keeps none.
+    let alive: Vec<String> = hello
+        .active_turns
+        .iter()
+        .flatten()
+        .map(|turn| turn.session_id.clone())
+        .collect();
+    crate::queue::mark_runner_background_lost(state, &machine_id, &alive, "runner_reconnected")
+        .await;
     // A runner that can have its setup read hands its gateways' keys up
     // when its record is missing or stale (E-07).
     crate::model_catalog_http::collect_if_stale(state, &machine_id, hello.capabilities.as_ref());

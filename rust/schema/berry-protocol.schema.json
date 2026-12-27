@@ -17458,6 +17458,37 @@
       "title": "RpcResponse",
       "type": "object"
     },
+    "RunnerActiveTurn": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One turn a runner reports in [`RunnerHello::active_turns`].",
+      "properties": {
+        "promptMessageId": {
+          "description": "The hub's message the turn runs, when it runs a prompt: so that a hub\nwhich hears of the turn only now still notes when the agent took it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "startedAtMs": {
+          "description": "Wall-clock ms when the turn started on the runner.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "turnId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "turnId",
+        "startedAtMs"
+      ],
+      "title": "RunnerActiveTurn",
+      "type": "object"
+    },
     "RunnerCommandReceipt": {
       "$defs": {
         "RpcError": {
@@ -20574,8 +20605,49 @@
       "type": "object"
     },
     "RunnerHello": {
+      "$defs": {
+        "RunnerActiveTurn": {
+          "description": "One turn a runner reports in [`RunnerHello::active_turns`].",
+          "properties": {
+            "promptMessageId": {
+              "description": "The hub's message the turn runs, when it runs a prompt: so that a hub\nwhich hears of the turn only now still notes when the agent took it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sessionId": {
+              "type": "string"
+            },
+            "startedAtMs": {
+              "description": "Wall-clock ms when the turn started on the runner.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "turnId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sessionId",
+            "turnId",
+            "startedAtMs"
+          ],
+          "type": "object"
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "activeTurns": {
+          "description": "The turns this runner is running right now, for a hub that lost track\nof them (it restarted) or that cleared them when the connection\ndropped: a turn outlives the connection it was dispatched on, and the\nhub must keep queuing prompts behind it. Absent on a runner that\ncancels its turns when the connection drops, and ignored by a hub\nthat knows nothing of it.",
+          "items": {
+            "$ref": "#/$defs/RunnerActiveTurn"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "capabilities": {
           "default": null
         },

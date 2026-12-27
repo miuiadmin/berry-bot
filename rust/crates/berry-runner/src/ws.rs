@@ -22,16 +22,16 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use berry_protocol::protocol::methods;
 use berry_protocol::{
     AnyFrame, BerryEvent, BerryEventPayload, CancelCommandParams, GoalCommandParams,
     PlanResponseCommandParams, PromptCommandParams, PromptSession, RespondPermissionParams,
-    RespondQuestionParams, RpcError, RpcNotification, RpcRequest, RunnerCommandReceipt,
-    RunnerEventBatch, RunnerHello, RunnerTerminalOpenParams, SessionConfigCommandParams,
-    TerminalCloseParams, TerminalInputParams, TerminalResizeParams,
+    RespondQuestionParams, RpcError, RpcNotification, RpcRequest, RunnerActiveTurn,
+    RunnerCommandReceipt, RunnerEventBatch, RunnerHello, RunnerTerminalOpenParams,
+    SessionConfigCommandParams, TerminalCloseParams, TerminalInputParams, TerminalResizeParams,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
@@ -62,6 +62,9 @@ const INITIAL_BACKOFF: Duration = Duration::from_millis(500);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 const HELLO_ID: &str = "hello-1";
 
+/// What the runner is between connections: everything a turn needs to keep
+/// running while the hub connection comes and goes. Built once for the life
+/// of the process ([`run_forever`]); a connection borrows it.
 struct Shared {
     config: RunnerConfig,
     /// What this machine serves and the adapter for each agent; a session's
@@ -74,9 +77,12 @@ struct Shared {
     active: Mutex<HashMap<String, CancellationToken>>,
     /// Per-session turn serialization (H-16).
     session_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    /// Spawned prompt task handles (joined on disconnect before the next
-    /// reconnect so late events reach the spool first).
+    /// Spawned prompt task handles (joined when the runner stops, so late
+    /// events reach the spool first).
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    /// The turns running right now, by session: what the hub is told of in
+    /// `runner.hello` so it keeps queuing prompts behind them.
+    running: Mutex<HashMap<String, RunningTurn>>,
     /// Global concurrent-turn limit (H-16); `None` = unlimited.
     semaphore: Option<Arc<Semaphore>>,
     /// H-08 persisted session state store (`None` = disabled).
@@ -85,18 +91,169 @@ struct Shared {
     processes: Option<Arc<ProcessTracker>>,
     permissions: Arc<PermissionBroker>,
     questions: Arc<QuestionBroker>,
-    terminals: Arc<TerminalManager>,
+    /// PTYs belong to the connection their output goes out on: a new
+    /// connection gets a new manager, the old one's PTYs are closed.
+    terminals: RwLock<Arc<TerminalManager>>,
     /// What this runner asked of the hub (H-08: a native session id handed
-    /// up), waiting for its answer by request id.
+    /// up), waiting for its answer by request id and, while the connection
+    /// is down, for a connection to carry the question.
     asks: Mutex<HashMap<String, oneshot::Sender<AnyFrame>>>,
     next_ask_id: AtomicU64,
+}
+
+/// One turn a prompt task is running, for [`RunnerHello::active_turns`].
+struct RunningTurn {
+    turn_id: String,
+    started_at_ms: i64,
+    prompt_message_id: Option<String>,
+}
+
+impl Shared {
+    fn build(config: &RunnerConfig, outbox: Arc<Outbox>) -> Result<Arc<Self>, String> {
+        let registry = Arc::new(AgentRegistry::build(
+            &config.agent_spec,
+            &config.agent_specs,
+            config.permissions,
+        )?);
+        tracing::info!(
+            agents = ?registry.offered(),
+            default_agent = %registry.default_agent(),
+            "agents served by this runner"
+        );
+        let state = config
+            .state_dir
+            .as_ref()
+            .map(|dir| StateStore::open_shared(dir, config.state_ttl_ms));
+        let processes = config
+            .state_dir
+            .as_ref()
+            .map(|dir| Arc::new(ProcessTracker::new(dir)));
+        let semaphore = if config.max_concurrent_turns == 0 {
+            None
+        } else {
+            Some(Arc::new(Semaphore::new(config.max_concurrent_turns)))
+        };
+        Ok(Arc::new(Self {
+            config: config.clone(),
+            registry,
+            outbox,
+            sessions: Mutex::new(HashMap::new()),
+            active: Mutex::new(HashMap::new()),
+            session_locks: Mutex::new(HashMap::new()),
+            tasks: Mutex::new(Vec::new()),
+            running: Mutex::new(HashMap::new()),
+            semaphore,
+            state,
+            processes,
+            permissions: Arc::new(PermissionBroker::new()),
+            questions: Arc::new(QuestionBroker::new()),
+            terminals: RwLock::new(Arc::new(TerminalManager::new(
+                mpsc::channel(1).0,
+                config.cwd.clone(),
+            ))),
+            asks: Mutex::new(HashMap::new()),
+            next_ask_id: AtomicU64::new(0),
+        }))
+    }
+
+    fn terminals(&self) -> Arc<TerminalManager> {
+        self.terminals
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// The turns running right now, for the hub.
+    async fn running_turns(&self) -> Vec<RunnerActiveTurn> {
+        lock_or_recover(&self.running)
+            .iter()
+            .map(|(session_id, turn)| RunnerActiveTurn {
+                session_id: session_id.clone(),
+                turn_id: turn.turn_id.clone(),
+                started_at_ms: turn.started_at_ms,
+                prompt_message_id: turn.prompt_message_id.clone(),
+            })
+            .collect()
+    }
+
+    /// Note that a turn started on `session_id` (and forget the last one).
+    /// `prompt_message_id` is the hub's message it runs, when it runs one.
+    fn note_running(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+        started_at_ms: i64,
+        prompt_message_id: Option<String>,
+    ) {
+        lock_or_recover(&self.running).insert(
+            session_id.to_string(),
+            RunningTurn {
+                turn_id: turn_id.to_string(),
+                started_at_ms,
+                prompt_message_id,
+            },
+        );
+    }
+
+    fn forget_running(&self, session_id: &str, turn_id: &str) {
+        let mut running = lock_or_recover(&self.running);
+        if running
+            .get(session_id)
+            .is_some_and(|turn| turn.turn_id == turn_id)
+        {
+            running.remove(session_id);
+        }
+    }
+
+    /// Stop everything: the turns, the questions, the asks. For a runner that
+    /// is going away — a dropped connection is not that.
+    async fn settle(&self) {
+        fail_asks(self);
+        self.terminals().close_all();
+        let tokens: Vec<CancellationToken> =
+            lock_or_recover(&self.active).values().cloned().collect();
+        for token in tokens {
+            token.cancel();
+        }
+        self.questions.cancel_all().await;
+        // Wait briefly for prompt tasks to finish emitting their cancelled
+        // turn.ended / receipt (before the spool is flushed for the last time).
+        let handles = std::mem::take(&mut *lock_or_recover(&self.tasks));
+        if !handles.is_empty() {
+            let join_all = futures_util::future::join_all(handles);
+            if tokio::time::timeout(Duration::from_secs(2), join_all)
+                .await
+                .is_err()
+            {
+                tracing::warn!("prompt tasks still running after stop grace period");
+            }
+        }
+    }
 }
 
 /// How long the hub has to say it keeps a native session id.
 const NATIVE_BIND_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Ask the hub something and wait for its answer. `Err` says why there is
-/// none: the connection is down, ended before the answer, or `timeout`
+/// Takes an ask out of the shared list once nobody waits for its answer.
+struct AskGuard<'a> {
+    shared: &'a Shared,
+    id: String,
+}
+
+impl Drop for AskGuard<'_> {
+    fn drop(&mut self) {
+        lock_or_recover(&self.shared.asks).remove(&self.id);
+    }
+}
+
+/// Ask the hub something and wait for its answer. The connection may be down
+/// when the ask is made or drop before the answer: the question then waits
+/// for a connection — as long as the runner lives, since a hub that is
+/// restarting is no reason to fail a turn that is still running — and goes
+/// out on the next one, once per connection. `timeout` is what the hub has
+/// to answer on a connection that carries the question; a connection that
+/// goes away first takes its unanswered questions to the next one.
+/// `Err` says why there is no answer: the runner stopped, or `timeout`
 /// passed — in which case a late answer is dropped.
 async fn ask_hub(
     shared: &Arc<Shared>,
@@ -109,26 +266,47 @@ async fn ask_hub(
         shared.next_ask_id.fetch_add(1, Ordering::SeqCst) + 1
     );
     let (tx, rx) = oneshot::channel();
-    lock_or_recover(&shared.asks).insert(id.clone(), tx);
     let request = json!({"id": id, "method": method, "params": params});
     let text = serde_json::to_string(&request).map_err(|err| err.to_string())?;
-    if !shared.outbox.send_raw(text).await {
-        lock_or_recover(&shared.asks).remove(&id);
-        return Err("the hub connection is down".to_string());
-    }
-    match tokio::time::timeout(timeout, rx).await {
-        Ok(Ok(frame)) => Ok(frame),
-        Ok(Err(_)) => Err("the hub connection ended before it answered".to_string()),
-        Err(_) => {
-            lock_or_recover(&shared.asks).remove(&id);
-            Err("the hub did not answer in time".to_string())
+    lock_or_recover(&shared.asks).insert(id.clone(), tx);
+    let _guard = AskGuard {
+        shared,
+        id: id.clone(),
+    };
+    tokio::pin!(rx);
+    loop {
+        if !lock_or_recover(&shared.asks).contains_key(&id) {
+            return Err("the runner stopped before the hub answered".to_string());
+        }
+        if !shared.outbox.has_connection() {
+            shared.outbox.wait_live().await;
+            continue;
+        }
+        if !shared.outbox.send_raw(text.clone()).await {
+            // Gone as it was handed over: the answer would go with it too.
+            shared.outbox.wait_gone().await;
+            continue;
+        }
+        tokio::select! {
+            answer = &mut rx => {
+                return match answer {
+                    Ok(frame) => Ok(frame),
+                    Err(_) => Err("the runner stopped before the hub answered".to_string()),
+                };
+            }
+            _ = shared.outbox.wait_gone() => continue,
+            _ = tokio::time::sleep(timeout) => {
+                return Err("the hub did not answer in time".to_string());
+            }
         }
     }
 }
 
-/// Answer every ask still waiting with "the connection ended" (it did).
-fn fail_asks(shared: &Arc<Shared>) {
+/// End every ask still waiting: there will be no answer (the runner is
+/// stopping).
+fn fail_asks(shared: &Shared) {
     lock_or_recover(&shared.asks).clear();
+    shared.outbox.wake_all();
 }
 
 /// Serialize and enqueue one outbound non-event frame on the live connection.
@@ -213,52 +391,68 @@ fn startup_cleanup(config: &RunnerConfig) {
 }
 
 /// Run forever, reconnecting with exponential backoff (500ms → 30s) until
-/// `shutdown` is cancelled. The offline event spool and outbox are shared
-/// across reconnects so events produced while disconnected are replayed after
-/// the next `runner.hello`.
+/// `shutdown` is cancelled. The offline event spool, the sessions and their
+/// running turns live across reconnects: a turn is not the connection's, so a
+/// dropped connection only detaches the outbound queue — events produced
+/// meanwhile are spooled and replayed after the next `runner.hello`, which
+/// also tells the hub which turns are still running.
 pub async fn run_forever(config: RunnerConfig, shutdown: CancellationToken) -> Result<(), String> {
     crate::machine_id::check_no_legacy_runner(&config.machine_id)?;
     startup_cleanup(&config);
     let outbox = Outbox::new(open_spool(&config));
+    let shared = Shared::build(&config, outbox.clone())?;
     let mut backoff = INITIAL_BACKOFF;
     loop {
         if shutdown.is_cancelled() {
-            return Ok(());
+            break;
         }
-        let result = run_once_inner(&config, Some(&shutdown), &outbox).await;
-        if shutdown.is_cancelled() {
-            return Ok(());
-        }
-        match &result {
-            Ok(()) => {
-                tracing::warn!(hub = %config.hub_url, "hub connection closed; reconnecting");
-                backoff = INITIAL_BACKOFF;
+        let result = run_once_inner(&config, Some(&shutdown), &shared).await;
+        if !shutdown.is_cancelled() {
+            match &result {
+                Ok(()) => {
+                    tracing::warn!(hub = %config.hub_url, "hub connection closed; reconnecting");
+                    backoff = INITIAL_BACKOFF;
+                }
+                Err(err) => {
+                    tracing::warn!(hub = %config.hub_url, error = %err, "hub connection failed; reconnecting");
+                }
             }
-            Err(err) => {
-                tracing::warn!(hub = %config.hub_url, error = %err, "hub connection failed; reconnecting");
+            let wait = backoff;
+            backoff = (backoff * 2).min(MAX_BACKOFF);
+            tokio::select! {
+                _ = shutdown.cancelled() => break,
+                _ = tokio::time::sleep(wait) => {}
             }
-        }
-        let wait = backoff;
-        backoff = (backoff * 2).min(MAX_BACKOFF);
-        tokio::select! {
-            _ = shutdown.cancelled() => return Ok(()),
-            _ = tokio::time::sleep(wait) => {}
         }
     }
+    shared.settle().await;
+    if let Some(spool) = outbox.spool() {
+        spool.flush();
+    }
+    Ok(())
 }
 
-/// Connect once and serve until the connection ends.
+/// Serve exactly one connection and return when it ends (the runner is done).
 pub async fn run_once(config: &RunnerConfig) -> Result<(), String> {
     crate::machine_id::check_no_legacy_runner(&config.machine_id)?;
     startup_cleanup(config);
     let outbox = Outbox::new(open_spool(config));
-    run_once_inner(config, None, &outbox).await
+    let shared = Shared::build(config, outbox.clone())?;
+    let result = run_once_inner(config, None, &shared).await;
+    shared.settle().await;
+    if let Some(spool) = outbox.spool() {
+        spool.flush();
+    }
+    result
 }
 
+/// Connect once and serve until the connection ends. What a turn needs stays
+/// in `shared`; only the outbound queue, the PTYs and the answers this
+/// connection owed belong to it.
 async fn run_once_inner(
     config: &RunnerConfig,
     shutdown: Option<&CancellationToken>,
-    outbox: &Arc<Outbox>,
+    shared: &Arc<Shared>,
 ) -> Result<(), String> {
     let url = build_url(config);
     let mut request = url
@@ -278,21 +472,14 @@ async fn run_once_inner(
         .map_err(|e| format!("connect to {} failed: {e}", config.hub_url))?;
     tracing::info!(hub = %config.hub_url, machine_id = %config.machine_id, "connected to hub");
 
-    let registry = Arc::new(AgentRegistry::build(
-        &config.agent_spec,
-        &config.agent_specs,
-        config.permissions,
-    )?);
-    tracing::info!(
-        agents = ?registry.offered(),
-        default_agent = %registry.default_agent(),
-        "agents served by this runner"
-    );
-
     let (mut sink, mut stream) = ws.split();
     let outbound_capacity =
         resolve_outbound_queue_capacity(std::env::var(OUTBOUND_QUEUE_ENV).ok().as_deref());
     let (out_tx, mut out_rx) = mpsc::channel::<String>(outbound_capacity);
+
+    // The turns still running from before this connection: the hub keeps
+    // queuing prompts behind them instead of taking the session for idle.
+    let running = shared.running_turns().await;
 
     // Handshake: send runner.hello and wait for the matching response.
     let hello = RpcRequest {
@@ -306,7 +493,7 @@ async fn run_once_inner(
                     // What this process can run. The hub refuses a session on
                     // an agent missing here (`agent_unsupported`) instead of
                     // handing it over to be run by the wrong adapter.
-                    "agents": registry.offered(),
+                    "agents": shared.registry.offered(),
                     "streaming": true,
                     "terminal": true,
                     // This runner can have its agent setups and keys read
@@ -319,6 +506,7 @@ async fn run_once_inner(
                     }
                 })),
                 namespace: config.namespace.clone(),
+                active_turns: (!running.is_empty()).then_some(running),
             })
             .map_err(|e| format!("serialize hello: {e}"))?,
         ),
@@ -379,48 +567,22 @@ async fn run_once_inner(
 
     // Attach the live outbound queue, then replay any spooled offline events
     // in protocol batches (≤256 events) as `runner.event` requests.
-    outbox.attach(out_tx.clone());
+    shared.outbox.attach(out_tx.clone());
+    // PTYs go out on this connection.
+    {
+        let mut terminals = shared.terminals.write().unwrap_or_else(|e| e.into_inner());
+        *terminals = Arc::new(TerminalManager::new(out_tx.clone(), config.cwd.clone()));
+    }
     let mut replay_buffered: Vec<String> = Vec::new();
-    if let Err(err) = replay_spool(outbox, &mut sink, &mut stream, &mut replay_buffered).await {
-        outbox.detach();
+    if let Err(err) =
+        replay_spool(&shared.outbox, &mut sink, &mut stream, &mut replay_buffered).await
+    {
+        shared.outbox.detach();
         return Err(err);
     }
 
-    let state = config
-        .state_dir
-        .as_ref()
-        .map(|dir| StateStore::open_shared(dir, config.state_ttl_ms));
-    let processes = config
-        .state_dir
-        .as_ref()
-        .map(|dir| Arc::new(ProcessTracker::new(dir)));
-    let semaphore = if config.max_concurrent_turns == 0 {
-        None
-    } else {
-        Some(Arc::new(Semaphore::new(config.max_concurrent_turns)))
-    };
-
-    let terminals = Arc::new(TerminalManager::new(out_tx.clone(), config.cwd.clone()));
-    let shared = Arc::new(Shared {
-        config: config.clone(),
-        registry,
-        outbox: outbox.clone(),
-        sessions: Mutex::new(HashMap::new()),
-        active: Mutex::new(HashMap::new()),
-        session_locks: Mutex::new(HashMap::new()),
-        tasks: Mutex::new(Vec::new()),
-        semaphore,
-        state,
-        processes,
-        permissions: Arc::new(PermissionBroker::new()),
-        questions: Arc::new(QuestionBroker::new()),
-        terminals,
-        asks: Mutex::new(HashMap::new()),
-        next_ask_id: AtomicU64::new(0),
-    });
-
     let result = event_loop(
-        &shared,
+        shared,
         &mut sink,
         &mut stream,
         &mut out_rx,
@@ -429,34 +591,13 @@ async fn run_once_inner(
     )
     .await;
 
-    // Detach first so late events from cancelled turns are spooled instead of
+    // Detach first so events of the turns still running are spooled instead of
     // being dropped into a dead outbound queue.
-    outbox.detach();
-    fail_asks(&shared);
+    shared.outbox.detach();
     // Kill any PTYs spawned for this hub connection: they belong to the
     // connection lifetime and are not reattached on reconnect.
-    shared.terminals.close_all();
-    // Cancel any in-flight turns from this connection.
-    let tokens: Vec<CancellationToken> =
-        lock_or_recover(&shared.active).values().cloned().collect();
-    for token in tokens {
-        token.cancel();
-    }
-    // Drop any question waiters left open on this connection.
-    shared.questions.cancel_all().await;
-    // Wait briefly for prompt tasks to finish emitting their cancelled
-    // turn.ended / receipt before returning (and before any reconnect).
-    let handles = std::mem::take(&mut *lock_or_recover(&shared.tasks));
-    if !handles.is_empty() {
-        let join_all = futures_util::future::join_all(handles);
-        if tokio::time::timeout(Duration::from_secs(2), join_all)
-            .await
-            .is_err()
-        {
-            tracing::warn!("prompt tasks still running after disconnect grace period");
-        }
-    }
-    if let Some(spool) = outbox.spool() {
+    shared.terminals().close_all();
+    if let Some(spool) = shared.outbox.spool() {
         spool.flush();
     }
     result
@@ -839,11 +980,11 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
             match serde_json::from_value::<RunnerTerminalOpenParams>(params.clone()) {
                 Ok(params) => {
                     tracing::debug!(terminal_id = %params.terminal_id, "hub.command.terminal_open received");
-                    shared.terminals.open(params);
+                    shared.terminals().open(params);
                 }
                 Err(err) => {
                     tracing::warn!(error = %err, "invalid hub.command.terminal_open params");
-                    shared.terminals.emit_error(
+                    shared.terminals().emit_error(
                         raw_terminal_id(&params),
                         format!("invalid terminal_open params: {err}"),
                     );
@@ -853,10 +994,10 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
         methods::HUB_COMMAND_TERMINAL_INPUT => {
             let params = frame.params.unwrap_or(Value::Null);
             match serde_json::from_value::<TerminalInputParams>(params.clone()) {
-                Ok(params) => shared.terminals.input(params),
+                Ok(params) => shared.terminals().input(params),
                 Err(err) => {
                     tracing::warn!(error = %err, "invalid hub.command.terminal_input params");
-                    shared.terminals.emit_error(
+                    shared.terminals().emit_error(
                         raw_terminal_id(&params),
                         format!("invalid terminal_input params: {err}"),
                     );
@@ -866,10 +1007,10 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
         methods::HUB_COMMAND_TERMINAL_RESIZE => {
             let params = frame.params.unwrap_or(Value::Null);
             match serde_json::from_value::<TerminalResizeParams>(params.clone()) {
-                Ok(params) => shared.terminals.resize(params),
+                Ok(params) => shared.terminals().resize(params),
                 Err(err) => {
                     tracing::warn!(error = %err, "invalid hub.command.terminal_resize params");
-                    shared.terminals.emit_error(
+                    shared.terminals().emit_error(
                         raw_terminal_id(&params),
                         format!("invalid terminal_resize params: {err}"),
                     );
@@ -879,10 +1020,10 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
         methods::HUB_COMMAND_TERMINAL_CLOSE => {
             let params = frame.params.unwrap_or(Value::Null);
             match serde_json::from_value::<TerminalCloseParams>(params.clone()) {
-                Ok(params) => shared.terminals.close(params),
+                Ok(params) => shared.terminals().close(params),
                 Err(err) => {
                     tracing::warn!(error = %err, "invalid hub.command.terminal_close params");
-                    shared.terminals.emit_error(
+                    shared.terminals().emit_error(
                         raw_terminal_id(&params),
                         format!("invalid terminal_close params: {err}"),
                     );
@@ -1538,6 +1679,7 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
         .or_else(|| shared.config.cwd.clone());
     let command_id = params.command_id.clone();
     let session_id = params.session_id.clone();
+    let prompt_message_id = params.client_message_id.clone();
     let prompt = params.prompt;
     let session_lock = {
         let mut locks = lock_or_recover(&shared.session_locks);
@@ -1573,9 +1715,19 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
             let outbox = emit_outbox.clone();
             async move { emit_runner_event(&outbox, event).await }
         };
+        // Running from here until the adapter is done, whatever happens to
+        // the hub connection in between: the next `runner.hello` tells the hub
+        // so it keeps this session busy.
+        task_shared.note_running(
+            &session_id,
+            &turn_id,
+            crate::turn::now_ms(),
+            prompt_message_id,
+        );
         let outcome = runner
-            .run_prompt_with_emitter(turn_id, prompt, cwd, cancel.clone(), emit)
+            .run_prompt_with_emitter(turn_id.clone(), prompt, cwd, cancel.clone(), emit)
             .await;
+        task_shared.forget_running(&session_id, &turn_id);
 
         {
             let mut active = lock_or_recover(&task_shared.active);

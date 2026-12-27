@@ -20,7 +20,8 @@ use std::collections::HashSet;
 use berry_protocol::{
     AttachmentRef, BERRY_EVENT_SCHEMA_VERSION, BerryEvent, BerryEventPayload, CancelCommandParams,
     Channel, CommandResponse, EventIdInput, EventSource, Origin, PromptCommandParams,
-    QueuedPromptActionResponse, QueuedPromptDto, SourceKind, derive_event_id, methods,
+    QueuedPromptActionResponse, QueuedPromptDto, RunnerActiveTurn, SourceKind, derive_event_id,
+    methods,
 };
 use berry_store::{NewMessage, QueuedPromptRow, SessionRow};
 use sqlx::Row;
@@ -700,24 +701,54 @@ async fn dispatch_next_queued_locked(state: &AppState, session_id: &str) {
     }
 }
 
-/// Clear active/stale turn tracking for every session owned by `machine_id`
-/// (runner disconnect or fresh hello).
-pub async fn clear_machine_active_turns(state: &AppState, machine_id: &str) {
+/// Clear active/stale turn tracking for every session owned by
+/// `machine_id` when the connection `conn_id` goes — unless that connection
+/// is no longer the machine's: a newer one may have registered meanwhile and
+/// reported, in its hello, the turns it still runs.
+pub async fn clear_machine_active_turns_if_current(
+    state: &AppState,
+    machine_id: &str,
+    conn_id: u64,
+) {
     let _gate = state.queue_gate.lock().await;
+    let still_current = state
+        .runners
+        .read()
+        .await
+        .get(machine_id)
+        .map(|h| h.conn_id == conn_id)
+        .unwrap_or(false);
+    if !still_current {
+        return;
+    }
     for session_id in machine_session_ids(state, machine_id).await {
         clear_session_active_turns_locked(state, &session_id).await;
     }
 }
 
 /// Mark every non-terminal background task of `machine_id`'s sessions as lost
-/// after the runner disconnected (the legacy session cache cleared
-/// `backgroundTasks` on process death/session end). Each task gets a hub
-/// `background.lost{reason:"runner_offline"}` event appended+broadcast, so the
-/// event log, `session_state` projection and live clients stay in agreement.
-/// `turn.ended` deliberately does **not** mark background tasks lost: they are
-/// session-scoped and outlive a turn.
-pub async fn mark_runner_offline_background_lost(state: &AppState, machine_id: &str) {
+/// (the legacy session cache cleared `backgroundTasks` on process death /
+/// session end). Each task gets a hub `background.lost{reason}` event
+/// appended+broadcast, so the event log, `session_state` projection and live
+/// clients stay in agreement. `turn.ended` deliberately does **not** mark
+/// background tasks lost: how each one ended is the runner's to report (it
+/// flushes the open ones itself when its turn or process ends).
+///
+/// `alive` names the sessions whose turns the runner says it is still
+/// running: their tasks are left to the turn that owns them. The tasks of
+/// every other session go — a runner's background tasks are its processes'
+/// work, and the runner that comes back without a turn has no work of that
+/// turn left.
+pub async fn mark_runner_background_lost(
+    state: &AppState,
+    machine_id: &str,
+    alive: &[String],
+    reason: &str,
+) {
     for session_id in machine_session_ids(state, machine_id).await {
+        if alive.iter().any(|id| id == &session_id) {
+            continue;
+        }
         let projection = match state.store.get_session_state(&session_id).await {
             Ok(Some(projection)) => projection,
             Ok(None) => continue,
@@ -736,10 +767,14 @@ pub async fn mark_runner_offline_background_lost(state: &AppState, machine_id: &
             let event = build_hub_event(
                 &session_id,
                 "background.lost",
-                &format!("bg-lost:{machine_id}:{}:{}", task.task_id, now_ms()),
+                &format!(
+                    "bg-lost:{reason}:{machine_id}:{}:{}",
+                    task.task_id,
+                    now_ms()
+                ),
                 BerryEventPayload::BackgroundLost {
                     task_id: task.task_id.clone(),
-                    reason: Some("runner_offline".to_string()),
+                    reason: Some(reason.to_string()),
                 },
             );
             if let Err(err) = append_hub_event(state, &session_id, event).await {
@@ -747,7 +782,8 @@ pub async fn mark_runner_offline_background_lost(state: &AppState, machine_id: &
                     error = %err,
                     session_id = %session_id,
                     task_id = %task.task_id,
-                    "failed to append background.lost on runner disconnect"
+                    reason = %reason,
+                    "failed to append background.lost for the runner"
                 );
             }
         }
@@ -755,12 +791,47 @@ pub async fn mark_runner_offline_background_lost(state: &AppState, machine_id: &
 }
 
 /// After a runner (re)connects, clear any stale active tracking for its
-/// sessions and try to dispatch the head of each session's durable queue.
-pub async fn dispatch_queue_for_machine(state: &AppState, machine_id: &str) {
+/// sessions, put back the turns the runner says it is still running, and try
+/// to dispatch the head of each session's durable queue (left alone while a
+/// turn is active). A turn outlives the connection it was dispatched on: a
+/// hub that restarted, or that lost the connection, hears of it here and
+/// keeps queuing prompts behind it instead of taking the session for idle.
+/// A runner that reports nothing gets the old treatment: everything cleared.
+pub async fn dispatch_queue_for_machine(
+    state: &AppState,
+    machine_id: &str,
+    running: &[RunnerActiveTurn],
+) {
     let _gate = state.queue_gate.lock().await;
-    for session_id in machine_session_ids(state, machine_id).await {
-        clear_session_active_turns_locked(state, &session_id).await;
-        dispatch_next_queued_locked(state, &session_id).await;
+    let session_ids = machine_session_ids(state, machine_id).await;
+    for session_id in &session_ids {
+        clear_session_active_turns_locked(state, session_id).await;
+    }
+    let now = now_ms();
+    for turn in running {
+        // A runner speaks for its own sessions only.
+        if !session_ids.iter().any(|id| id == &turn.session_id) {
+            continue;
+        }
+        state.active_turns.write().await.insert(
+            turn.session_id.clone(),
+            ActiveTurn {
+                turn_id: Some(turn.turn_id.clone()),
+                // The runner's clock, taken at its word unless it is ahead.
+                started_at_ms: if turn.started_at_ms > 0 && turn.started_at_ms <= now {
+                    turn.started_at_ms
+                } else {
+                    now
+                },
+                command_id: None,
+                // The message it runs, so a `turn.started` the hub hears
+                // only now still notes when the agent took it.
+                prompt_message_id: turn.prompt_message_id.clone(),
+            },
+        );
+    }
+    for session_id in &session_ids {
+        dispatch_next_queued_locked(state, session_id).await;
     }
 }
 

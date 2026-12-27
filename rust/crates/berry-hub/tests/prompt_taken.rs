@@ -479,3 +479,235 @@ async fn the_first_pass_at_start_says_which_prompts_will_never_run() {
     );
     db.cleanup().await;
 }
+
+/// Connect a runner that says which turns it is still running.
+async fn connect_runner_running(
+    hub: &Hub,
+    machine_id: &str,
+    session_id: &str,
+    running: Value,
+) -> (Ws, Value) {
+    let mut ws = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
+        .await
+        .expect("connect runner ws");
+    send_json(
+        &mut ws,
+        &json!({
+            "id": "h1",
+            "method": "runner.hello",
+            "params": {
+                "machineId": machine_id,
+                "runnerVersion": "test-runner-0.1.0",
+                "capabilities": {"test": true},
+                "namespace": "default",
+                "activeTurns": running,
+            }
+        }),
+    )
+    .await;
+    let resp = recv_response(&mut ws, "h1", WAIT)
+        .await
+        .expect("runner.hello response");
+    assert!(resp.get("error").is_none(), "runner.hello failed: {resp}");
+    // The hub answers the hello first and restores the reported turns after
+    // it (the runner's next frame is the turn's events, which is when they
+    // matter), so the restore is read once it lands rather than at once.
+    let mut active = None;
+    for _ in 0..100 {
+        active = berry_hub::queue::active_turn(&hub.state, session_id).await;
+        if active.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    (ws, json!(active.map(|t| t.turn_id)))
+}
+
+#[tokio::test]
+async fn a_runner_that_reports_its_running_turn_keeps_the_queue_waiting() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        "/api/v1/sessions",
+        json!({"machineId": "m1"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "create session: {body}");
+    let session_id = body["session"]["id"].as_str().unwrap().to_string();
+
+    // Prompt A is dispatched and its turn starts; prompt B queues behind it.
+    let mut runner = connect_runner(&hub, "m1").await;
+    let mut client_ws = connect_subscribed_client(&hub, &session_id).await;
+    let (status, body) = send_prompt(&client, &hub, &session_id, "cm-a").await;
+    assert_eq!((status, body["state"].clone()), (202, json!("dispatched")));
+    assert!(
+        recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+            .await
+            .is_some()
+    );
+    runner_send_event(
+        &mut runner,
+        "e-start-1",
+        vec![turn_started("evt-start-1", &session_id, "turn_1", T1)],
+    )
+    .await;
+    recv_event(&mut client_ws, "turn.started").await;
+    let (status, body) = send_prompt(&client, &hub, &session_id, "cm-b").await;
+    assert_eq!((status, body["state"].clone()), (202, json!("queued")));
+    let _ = recv_event(&mut client_ws, "prompt.queued").await;
+
+    // The connection drops with the turn still running on the runner (a
+    // runner that keeps its turns across a reconnect). The hub has meanwhile
+    // forgotten nothing; the new connection reports the turn, and the queue
+    // keeps waiting behind it.
+    drop(runner);
+    let (mut runner, seen) = connect_runner_running(
+        &hub,
+        "m1",
+        &session_id,
+        json!([{"sessionId": session_id, "turnId": "turn_1", "startedAtMs": T1}]),
+    )
+    .await;
+    assert_eq!(seen, json!("turn_1"), "the reported turn is the active one");
+    assert!(
+        recv_until_method(
+            &mut runner,
+            "hub.command.prompt",
+            Duration::from_millis(400)
+        )
+        .await
+        .is_none(),
+        "prompt B must wait behind the turn the runner still runs"
+    );
+    // A prompt posted now queues too, the session being busy.
+    let (status, body) = send_prompt(&client, &hub, &session_id, "cm-c").await;
+    assert_eq!((status, body["state"].clone()), (202, json!("queued")));
+    let _ = recv_event(&mut client_ws, "prompt.queued").await;
+
+    // The turn ends: the queue goes on as if nothing happened.
+    runner_send_event(
+        &mut runner,
+        "e-end-1",
+        vec![turn_ended("evt-end-1", &session_id, "turn_1")],
+    )
+    .await;
+    let cmd = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("prompt B dispatched after the reported turn ended");
+    assert_eq!(cmd["params"]["commandId"], "cmd-cm-b");
+    let _ = recv_event(&mut client_ws, "prompt.consumed").await;
+
+    // A runner that reports nothing gets the old treatment: what the hub
+    // tracked for its sessions is cleared, and the queue head goes out.
+    drop(runner);
+    let (mut runner, seen) = connect_runner_running(&hub, "m1", &session_id, json!(null)).await;
+    assert_eq!(
+        seen,
+        json!(null),
+        "a hello that reports no turn clears what was tracked"
+    );
+    let cmd = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("prompt C dispatched on a hello that reports no turn");
+    assert_eq!(cmd["params"]["commandId"], "cmd-cm-c");
+
+    // A runner speaks for its own sessions only.
+    drop(runner);
+    let (_other, seen) = connect_runner_running(
+        &hub,
+        "m1",
+        &session_id,
+        json!([{"sessionId": "sess-not-mine", "turnId": "turn_x", "startedAtMs": T1}]),
+    )
+    .await;
+    assert_eq!(seen, json!(null), "{seen}");
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_turn_the_hub_hears_of_only_now_still_says_when_its_prompt_was_taken() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        "/api/v1/sessions",
+        json!({"machineId": "m1"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "create session: {body}");
+    let session_id = body["session"]["id"].as_str().unwrap().to_string();
+
+    // The prompt goes out, and the hub hears nothing more of it: it went
+    // away before the turn's start reached it, and forgot what it tracked.
+    let mut runner = connect_runner(&hub, "m1").await;
+    let (status, body) = send_prompt(&client, &hub, &session_id, "cm-a").await;
+    assert_eq!((status, body["state"].clone()), (202, json!("dispatched")));
+    assert!(
+        recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+            .await
+            .is_some()
+    );
+    drop(runner);
+    for _ in 0..100 {
+        if berry_hub::queue::active_turn(&hub.state, &session_id)
+            .await
+            .is_none()
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        berry_hub::queue::active_turn(&hub.state, &session_id)
+            .await
+            .is_none(),
+        "the hub forgot the turn it tracked"
+    );
+
+    // Back, the runner says which turn it runs and which message that turn
+    // is; the turn's start, heard only now, notes when the agent took it.
+    let (mut runner, seen) = connect_runner_running(
+        &hub,
+        "m1",
+        &session_id,
+        json!([{
+            "sessionId": session_id,
+            "turnId": "turn_1",
+            "startedAtMs": T1,
+            "promptMessageId": "cm-a"
+        }]),
+    )
+    .await;
+    assert_eq!(seen, json!("turn_1"));
+    runner_send_event(
+        &mut runner,
+        "e-start-2",
+        vec![turn_started("evt-start-2", &session_id, "turn_1", T1)],
+    )
+    .await;
+    let invoked_at = wait_invoked(&client, &hub, &session_id, "cm-a").await;
+    assert_eq!(
+        invoked_at, T1,
+        "taken when the turn started, as the runner says"
+    );
+    // Taken, so not a prompt to cancel any more.
+    let (status, body) = cancel(&client, &hub, &session_id, "cm-a").await;
+    assert_eq!(
+        (status, body["error"]["code"].clone()),
+        (409, json!("not_queued"))
+    );
+    db.cleanup().await;
+}

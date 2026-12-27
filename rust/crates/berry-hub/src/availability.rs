@@ -95,6 +95,7 @@ mod tests {
                     .map(|agent| (*agent).to_string())
                     .collect::<Vec<_>>()
             }),
+            keeps_turns: false,
         }
     }
 

@@ -135,6 +135,7 @@ use crate::{
     RpcNotification,
     RpcRequest,
     RpcResponse,
+    RunnerActiveTurn,
     RunnerCommandReceipt,
     RunnerEventBatch,
     RunnerHello,
@@ -293,6 +294,7 @@ pub fn export_schema_document() -> Value {
         RespondPermissionParams,
         RespondQuestionParams,
         RunnerHello,
+        RunnerActiveTurn,
         RunnerEventBatch,
         RunnerCommandReceipt,
         // runner → hub request: keep the agent's own session id / the effort

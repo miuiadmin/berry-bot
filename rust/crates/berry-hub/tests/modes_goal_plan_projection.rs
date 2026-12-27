@@ -1475,3 +1475,154 @@ async fn runner_disconnect_marks_running_background_tasks_lost() {
     hub.abort();
     db.cleanup().await;
 }
+
+/// A runner hello that says which turns it is still running.
+async fn connect_runner_running(hub: &Hub, machine_id: &str, running: Value) -> Ws {
+    let mut ws = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
+        .await
+        .expect("connect runner ws");
+    send_json(
+        &mut ws,
+        &json!({
+            "id": "h1",
+            "method": "runner.hello",
+            "params": {
+                "machineId": machine_id,
+                "runnerVersion": "test-runner-0.1.0",
+                "capabilities": {},
+                "activeTurns": running
+            }
+        }),
+    )
+    .await;
+    let resp = recv_response(&mut ws, "h1", WAIT)
+        .await
+        .expect("runner.hello response");
+    assert!(resp.get("error").is_none(), "runner.hello failed: {resp}");
+    ws
+}
+
+async fn start_background_task(
+    runner: &mut Ws,
+    frame: &str,
+    event: &str,
+    sid: &str,
+    task_id: &str,
+) {
+    send_runner_events(
+        runner,
+        frame,
+        vec![BerryEvent::new(
+            event,
+            sid,
+            Channel::State,
+            BerryEventPayload::BackgroundStarted {
+                task: BackgroundTaskRecord {
+                    task_id: task_id.into(),
+                    kind: "command".into(),
+                    status: String::new(),
+                    ..Default::default()
+                },
+            },
+        )],
+    )
+    .await;
+}
+
+/// The `background.lost` event for `task_id` among `evs`, if the hub appended it.
+fn find_lost(evs: Vec<Value>, task_id: &str) -> Option<Value> {
+    evs.into_iter()
+        .find(|e| e["payload"]["type"] == "background.lost" && e["payload"]["taskId"] == task_id)
+}
+
+/// The `background.lost` event for `task_id`, once the hub has appended it.
+async fn background_lost_of(client: &Client, hub: &Hub, sid: &str, task_id: &str) -> Option<Value> {
+    for _ in 0..60 {
+        let found = find_lost(events(client, hub, sid).await, task_id);
+        if found.is_some() {
+            return found;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    None
+}
+
+async fn running_background_ids(client: &Client, hub: &Hub, sid: &str) -> Vec<String> {
+    let snap = snapshot(client, hub, sid).await;
+    let mut ids: Vec<String> = snap["state"]["background"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .filter(|t| t["status"] != "completed" && t["status"] != "lost")
+        .filter_map(|t| t["taskId"].as_str().map(str::to_string))
+        .collect();
+    ids.sort();
+    ids
+}
+
+#[tokio::test]
+async fn a_runner_that_keeps_its_turns_keeps_their_background_tasks_till_its_hello() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skipping: BERRY_TEST_MYSQL_URL is not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let session = create_session(&client, &hub, json!({"machineId": "m1"})).await;
+    let sid = session["id"].as_str().unwrap().to_string();
+    let turn =
+        json!([{"sessionId": sid, "turnId": "turn_1", "startedAtMs": 1_700_000_000_000_i64}]);
+
+    // A task of a turn the runner keeps across its connection.
+    let mut runner = connect_runner_running(&hub, "m1", json!([])).await;
+    start_background_task(&mut runner, "e-bg-1", "evt-bg-1", &sid, "bt-1").await;
+    assert_eq!(running_background_ids(&client, &hub, &sid).await, ["bt-1"]);
+
+    // The connection drops while the turn keeps running on the runner: the
+    // hub judges nothing yet — a runner that keeps its turns may well still
+    // be running the task.
+    drop(runner);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(
+        find_lost(events(&client, &hub, &sid).await, "bt-1").is_none(),
+        "a task of a turn the runner may still run is not judged on disconnect"
+    );
+    assert_eq!(running_background_ids(&client, &hub, &sid).await, ["bt-1"]);
+
+    // Back, and still running the turn: the task stays with it.
+    let runner = connect_runner_running(&hub, "m1", turn.clone()).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(find_lost(events(&client, &hub, &sid).await, "bt-1").is_none());
+    assert_eq!(running_background_ids(&client, &hub, &sid).await, ["bt-1"]);
+    drop(runner);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+
+    // Back without the turn (it ended while the runner was away, or the
+    // runner restarted): the task went with it.
+    let runner = connect_runner_running(&hub, "m1", json!([])).await;
+    let lost = background_lost_of(&client, &hub, &sid, "bt-1")
+        .await
+        .expect("a task of a turn the runner no longer runs is lost at its hello");
+    assert_eq!(lost["payload"]["reason"], "runner_reconnected");
+    assert_eq!(lost["source"]["kind"], "hub");
+    assert!(running_background_ids(&client, &hub, &sid).await.is_empty());
+    drop(runner);
+
+    // A runner that does not say which turns it runs (an older one) keeps
+    // none, and it need not lose its connection first: a hello that replaces
+    // its connection settles its tasks right there, where no disconnect of
+    // its own would ever come.
+    let mut old = connect_runner(&hub, "m1").await;
+    start_background_task(&mut old, "e-bg-2", "evt-bg-2", &sid, "bt-2").await;
+    assert_eq!(running_background_ids(&client, &hub, &sid).await, ["bt-2"]);
+    let _newer = connect_runner(&hub, "m1").await;
+    let lost = background_lost_of(&client, &hub, &sid, "bt-2")
+        .await
+        .expect("a replaced runner's tasks are lost at the replacing hello");
+    assert_eq!(lost["payload"]["reason"], "runner_reconnected");
+    assert!(running_background_ids(&client, &hub, &sid).await.is_empty());
+
+    hub.abort();
+    db.cleanup().await;
+}

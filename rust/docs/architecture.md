@@ -154,6 +154,15 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 - 取消（`POST …/queue/{clientMessageId}/cancel`）由中枢按行本身回答：在队列里就出队；不在队列里、agent 也没接走、此刻也没在交给 agent 的（遗留的、`lost` 的、交出去没下文的）就地标成 `cancelled` 并发 `prompt.cancelled`——"取消这条消息"总有结论；agent 已接走或已经取消的回 409 `not_queued`，没这行回 404 `queued_prompt_not_found`。
 - `POST /api/v1/sessions/{id}/messages/states {"localIds":[…]}` 按客户端消息 id 回答每条 prompt 的 `createdAt` / `invokedAt` / `deliveryState`（旧中枢的 `getLocalMessageStates`）；旧 Web 桥接用它回答 `queued-state`（"核验状态"、断线后的对账），不再靠页面自己看到的去猜。
 
+### 3.5 连接断了之后：回合跨重连（12-27 补）
+
+- 回合属于 runner 进程，不属于它和中枢的那条连接。runner 的 `Shared`（适配器、在跑的回合、提问与权限的等待、终端）随进程活到头，一条连接只借用它：连接断了只是拆掉出站队列、关掉这条连接开的 PTY、把落盘队列刷一遍——在跑的回合照跑，产生的事件进 spool，重连后按批回放（H-09）。只有 runner 自己要退出时才取消回合（`settle`）。没有配 spool 目录时，断线期间的事件仍会丢。
+- runner 问中枢的话（`runner.session.state`：原生会话 id 上交、推理档位）在断线期间等连接，不计时；连上之后每条连接只问一次，中枢在那条连接上 `timeout` 内没答才算没答。连接又断了，问题跟着去下一条。等待方自己先走了，问题就从名单里拿掉。
+- 重连的 `runner.hello` 带 `activeTurns`：每个在跑回合的 `sessionId` / `turnId` / `startedAtMs` / `promptMessageId`。中枢收到后，先清这台机器会话上的旧记录，再把这些回合放回去（只认它自己会话的；时间戳超前就取现在），然后才试着下发各会话的队首——排在后面的 prompt 继续等，会话不会被当成空闲。回放里迟到的 `turn.started` 照旧记 `invoked_at`（`promptMessageId` 就是为此带的：中枢若在"下发"和"听到 turn.started"之间重启过，仍然知道 agent 什么时候接走了这条）。没带 `activeTurns` 的是旧 runner，它的回合随连接一起没了，照旧全清。
+- 中枢这头，连接断开时先看这条连接是不是还是该机器的登记：不是（被更新的连接顶替了）就什么都不动。是，就标机器离线、清它在跑的回合记录（队列里的 prompt 留在 `session_prompt_queue`，重连的 hello 再发）。
+- 后台任务（`background.*`）在 runner 里跟着回合走，回合结束 runner 自己 flush 成 `lost`。所以中枢对账的时点是 hello：这台机器会话上还没结束的后台任务，属于 `activeTurns` 里那些会话的留下（回合自己会报它们的结局），其余的发 `background.lost{reason:"runner_reconnected"}`。断线那一刻只对旧 runner 立即判 `background.lost{reason:"runner_offline"}`（它的进程随连接一起没了）；会保留回合的 runner 断线时不动，等它的下一次 hello。被顶替的旧连接没有属于自己的断线，它的后台任务在顶替它的那次 hello 里结清。
+- 新旧互相兼容：旧中枢不认识 `activeTurns` / `promptMessageId`，忽略之；新中枢对不带这些字段的旧 runner 按旧办法处理。
+
 ## 4. 环境变量总表
 
 配置只保留必要项（连接 / 凭据 / 路径 / 端口等），旧 244 个 `BERRY_*` **不保留**（见 [`adr/0001-drop-legacy.md`](adr/0001-drop-legacy.md)）。
