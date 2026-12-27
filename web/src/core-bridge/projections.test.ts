@@ -1309,3 +1309,22 @@ describe('W1.6 goal mapping + REST page ordering', () => {
         expect(projectMessages(unkeyed).map((m) => m.id)).toEqual(['z', 'a'])
     })
 })
+
+describe('a prompt the hub gave up on', () => {
+    it('is no row of the conversation once cancelled: the old hub deleted it, so a page never brings it back', () => {
+        const rows = [
+            { id: 'kept-1', seq: 1, role: 'user', content: { type: 'text', text: 'a' }, createdAt: 100, invokedAt: 101, deliveryState: 'invoked' },
+            { id: 'gone', seq: 2, role: 'user', content: { type: 'text', text: 'b' }, createdAt: 200, invokedAt: null, deliveryState: 'cancelled' },
+            { id: 'kept-2', seq: 3, role: 'user', content: { type: 'text', text: 'c' }, createdAt: 300, invokedAt: null, deliveryState: 'queued' }
+        ]
+        const list = projectMessages(rows)
+        expect(list.map((m) => m.id)).toEqual(['kept-1', 'kept-2'])
+    })
+
+    it('is settled when the agent took it, whatever state it was left in', () => {
+        const item = projectMessageRow({ id: 'm', seq: 5, role: 'user', content: { type: 'text', text: 'ran' }, createdAt: 10, invokedAt: 11, deliveryState: 'lost' })
+        expect(item.status).toBe('sent')
+        expect(item.deliveryState).toBeUndefined()
+        expect(item.deliveryVerdict).toBeUndefined()
+    })
+})

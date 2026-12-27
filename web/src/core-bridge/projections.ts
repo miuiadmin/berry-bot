@@ -2076,8 +2076,9 @@ export function projectMessageRow(raw: unknown, ctx?: ProjectionContext): Legacy
     // The hub could not settle the prompt (`lost`: it will never run here; a
     // row the old hub could not verify comes across as it was). The old Web
     // keeps such a row unresolved, with the verdict to offer a resend or a
-    // discard — never as waiting or as sent.
-    if (UNRESOLVED_DELIVERY.has(deliveryState ?? '')) {
+    // discard — never as waiting or as sent. A row the agent took is settled
+    // whatever state it was left in: the turn's start is the fact.
+    if (!taken && UNRESOLVED_DELIVERY.has(deliveryState ?? '')) {
         item.deliveryState = 'indeterminate'
         const verdict = UNRESOLVED_DELIVERY.get(deliveryState ?? '')
         if (verdict) item.deliveryVerdict = verdict
@@ -2095,7 +2096,12 @@ export const UNRESOLVED_DELIVERY: ReadonlyMap<string, 'unknown' | 'absent' | 'lo
 
 export function projectMessages(rawRows: unknown, ctx?: ProjectionContext): LegacyMessageItem[] {
     if (!Array.isArray(rawRows)) return []
-    const rows = rawRows.filter(isRecord)
+    // A prompt the hub gave up on is no row of the conversation: the old hub
+    // deleted a cancelled one, and the page takes it out on `message-cancelled`.
+    // Served again it would come back for good as a failed send under every
+    // reload — the thing a person already skipped, asking to be skipped again.
+    // The hub keeps the row as its record; the conversation does not show it.
+    const rows = rawRows.filter(row => isRecord(row) && asString(row.deliveryState) !== 'cancelled')
     // W1.6: keep authored server page order when the hub already returns it,
     // but stable-sort by the legacy timeline position (createdAt, then seq,
     // then id) so a page whose seq space and createdAt disagree still lands in
