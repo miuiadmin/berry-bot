@@ -1451,6 +1451,9 @@ interface TranscriptPage {
 
 type PageRow = Record<string, unknown> & { id: string; createdAt: number }
 
+/** How long a page waits for its transcript read before it is answered with its messages alone. */
+const TRANSCRIPT_READ_TIMEOUT_MS = 5_000
+
 function rowCreatedAt(row: Record<string, unknown>): number | null {
     return typeof row.createdAt === 'number' && Number.isFinite(row.createdAt) ? row.createdAt : null
 }
@@ -1497,6 +1500,9 @@ async function fetchTranscript(
 ): Promise<TranscriptPage | null> {
     try {
         const raw = await coreRequest(ctx, 'GET', `/api/v1/sessions/${encodeURIComponent(sessionId)}/transcript`, {
+            // An open does not wait on this read for long: one that is slow
+            // is dropped, and the page's next reconcile brings its rows.
+            timeoutMs: TRANSCRIPT_READ_TIMEOUT_MS,
             query: {
                 since: window.since,
                 ...(window.until !== null ? { until: window.until } : {}),

@@ -459,8 +459,12 @@ impl Store {
         .fetch_one(&self.pool)
         .await?;
         let turn_start_seq: i64 = turn_row.try_get("n")?;
+        // By the log's own order: a stretch of a turn is a range of `seq`.
+        // Without the hint the planner may walk every `thinking.delta` of
+        // the session through the type index instead — tens of thousands of
+        // rows per lookup on a session that thinks at length.
         let row = sqlx::query(
-            "SELECT `timestamp` FROM session_events \
+            "SELECT `timestamp` FROM session_events FORCE INDEX (PRIMARY) \
              WHERE session_id = ? AND epoch = ? AND event_type = 'thinking.delta' \
                AND seq > ? AND seq < ? \
                AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.stream.streamId')) = ? \
