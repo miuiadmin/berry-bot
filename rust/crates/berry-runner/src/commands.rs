@@ -324,6 +324,13 @@ pub fn acp_mode_selection(
     let Some((mode, source)) = effective_mode(config) else {
         return Ok(None);
     };
+    // dsh has no `session/set_mode` — it answers -32601 on every dsh turn.
+    // Its permission mode is given to it when it is started
+    // (`model_launch::dsh_permission_env`), and it is started for every turn,
+    // so nothing is asked of it here.
+    if flavor == Some("dsh") {
+        return Ok(None);
+    }
     let mode_id = acp_mode_id_for_flavor(flavor, mode);
     if let Some(available) = acp_available_modes(session_new_result)
         && !available.iter().any(|entry| entry == &mode_id)
@@ -1370,6 +1377,21 @@ mod tests {
             ..goal
         };
         assert!(codex_goal_set_params("t", &empty).is_none());
+    }
+
+    #[test]
+    fn dsh_is_not_asked_for_a_mode_over_the_connection() {
+        // dsh answers `session/set_mode` with -32601 (seen on every dsh turn,
+        // 2026-12-28). Its permission mode is given to it when it is started,
+        // and it is started for every turn.
+        let config = SessionConfigState {
+            permission_mode: Some("yolo".into()),
+            interaction_mode: None,
+        };
+        assert_eq!(
+            acp_mode_selection(Some("dsh"), &config, &json!({})),
+            Ok(None)
+        );
     }
 
     #[test]
