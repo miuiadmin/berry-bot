@@ -293,6 +293,25 @@ impl Store {
         key: &str,
         value: Option<&str>,
     ) -> Result<Option<Value>> {
+        self.set_session_metadata_value(
+            id,
+            key,
+            value
+                .filter(|value| !value.trim().is_empty())
+                .map(|value| Value::String(value.to_string())),
+        )
+        .await
+    }
+
+    /// Keep any JSON `value` under `key` of a session's metadata, as
+    /// [`Self::set_session_metadata_key`] does a string; `None` removes the
+    /// key.
+    pub async fn set_session_metadata_value(
+        &self,
+        id: &str,
+        key: &str,
+        value: Option<Value>,
+    ) -> Result<Option<Value>> {
         let Some(session) = self.get_session(id).await? else {
             return Ok(None);
         };
@@ -300,9 +319,9 @@ impl Store {
             Some(Value::Object(map)) => map,
             _ => serde_json::Map::new(),
         };
-        match value.filter(|value| !value.trim().is_empty()) {
+        match value {
             Some(value) => {
-                metadata.insert(key.to_string(), Value::String(value.to_string()));
+                metadata.insert(key.to_string(), value);
             }
             None => {
                 metadata.remove(key);

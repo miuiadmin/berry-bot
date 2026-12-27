@@ -22,6 +22,7 @@ pub mod flavors;
 pub mod goal;
 pub mod agent_sessions;
 pub mod attachments;
+pub mod history;
 pub mod local;
 pub mod machine_id;
 pub mod model_launch;

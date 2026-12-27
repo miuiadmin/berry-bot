@@ -41,6 +41,10 @@ pub struct TurnContext {
     /// (`attachments.rs`): the agent is told of them by path, and an ACP
     /// agent that takes images is given them as content blocks.
     pub attachments: Vec<crate::attachments::PromptAttachment>,
+    /// The conversation the hub states before the prompt (`history.rs`): the
+    /// turns a session kept before the agent begins a native session of its
+    /// own. Empty when the agent resumes its own session.
+    pub history: Vec<berry_protocol::PromptHistory>,
     /// Snapshot of the runner-tracked goal at turn start (from
     /// `hub.command.goal` or provider goal events). Codex replays it through
     /// `thread/goal/set` on the new thread; other adapters ignore it.

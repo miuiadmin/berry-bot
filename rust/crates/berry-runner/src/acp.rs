@@ -666,11 +666,13 @@ fn emit_error(events: &crate::adapter::EventSink, turn_id: &str, message: &str) 
 /// image after it as a content block, which is then not named a second time.
 fn prompt_content(
     prompt: &str,
+    history: &[berry_protocol::PromptHistory],
     attachments: &[crate::attachments::PromptAttachment],
     images_ok: bool,
     events: &crate::adapter::EventSink,
 ) -> Vec<Value> {
-    let text = crate::attachments::prompt_with_references(prompt, attachments, images_ok);
+    let told = crate::history::with_history(prompt, history);
+    let text = crate::attachments::prompt_with_references(&told, attachments, images_ok);
     let mut content = vec![json!({"type": "text", "text": text})];
     if !images_ok {
         return content;
@@ -2970,7 +2972,7 @@ impl AgentAdapter for AcpAdapter {
             .unwrap_or(false);
         let prompt_params = json!({
             "sessionId": session_id,
-            "prompt": prompt_content(&prompt, &ctx.attachments, images_ok, &events)
+            "prompt": prompt_content(&prompt, &ctx.history, &ctx.attachments, images_ok, &events)
         });
         let mut cancelled = false;
         let prompt_result: Result<Value, String> = {

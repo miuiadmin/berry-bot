@@ -1199,7 +1199,9 @@ impl AgentAdapter for ClaudeAdapter {
         events: mpsc::UnboundedSender<AdapterEvent>,
     ) -> AdapterOutcome {
         let events = crate::adapter::EventSink::new(events);
-        // The prompt's attachments are named to the agent by path, before the text.
+        // The conversation kept for the agent comes first, then its
+        // attachments named by path, then the text.
+        let prompt = crate::history::with_history(&prompt, &ctx.history);
         let prompt =
             crate::attachments::prompt_with_references(&prompt, &ctx.attachments, false);
         let resume_id = ctx

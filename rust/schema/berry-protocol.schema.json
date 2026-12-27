@@ -17906,6 +17906,22 @@
           ],
           "type": "object"
         },
+        "PromptHistory": {
+          "description": "One message of the conversation a prompt carries for the agent's context\n([`PromptSession::history`]): `user` or `assistant`, and what was said.",
+          "properties": {
+            "role": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "role",
+            "text"
+          ],
+          "type": "object"
+        },
         "PromptSession": {
           "description": "What the hub states about a session with a prompt.",
           "properties": {
@@ -17913,6 +17929,16 @@
               "description": "The agent the session runs on (`claude`, `codex`, `pi`, a flavor key).",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "history": {
+              "description": "The conversation so far, oldest first, when the agent is to begin a\nnative session of its own in the middle of one — after a fork or a\nrewind back to a message: the turns the session kept before this\nprompt, bounded by the hub. The runner puts it before the prompt, as\ncontext and not as a request. Absent when the agent resumes its own\nsession (then it knows the conversation itself).",
+              "items": {
+                "$ref": "#/$defs/PromptHistory"
+              },
+              "type": [
+                "array",
                 "null"
               ]
             },
@@ -18055,6 +18081,24 @@
         "prompt"
       ],
       "title": "PromptCommandParams",
+      "type": "object"
+    },
+    "PromptHistory": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One message of the conversation a prompt carries for the agent's context\n([`PromptSession::history`]): `user` or `assistant`, and what was said.",
+      "properties": {
+        "role": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "text"
+      ],
+      "title": "PromptHistory",
       "type": "object"
     },
     "PublicHubSettingsDto": {

@@ -1779,6 +1779,11 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
     let prompt_message_id = params.client_message_id.clone();
     let prompt = params.prompt;
     let requested_attachments = params.attachments.clone().unwrap_or_default();
+    let history = params
+        .session
+        .as_ref()
+        .and_then(|session| session.history.clone())
+        .unwrap_or_default();
     let session_lock = {
         let mut locks = lock_or_recover(&shared.session_locks);
         locks
@@ -1854,6 +1859,7 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
                 turn_id.clone(),
                 prompt,
                 attachments,
+                history,
                 cwd,
                 cancel.clone(),
                 emit,

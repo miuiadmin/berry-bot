@@ -1488,7 +1488,7 @@ impl AgentAdapter for PiAdapter {
         let events = crate::adapter::EventSink::new(events);
         // The prompt's attachments are named to the agent by path, before the text.
         let prompt =
-            crate::attachments::prompt_with_references(&prompt, &ctx.attachments, false);
+            crate::attachments::prompt_with_references(&crate::history::with_history(&prompt, &ctx.history), &ctx.attachments, false);
         if self.command.is_empty() {
             let message = "pi agent command is empty".to_string();
             emit_error(&events, &ctx.turn_id, &message);

@@ -741,7 +741,7 @@ impl TurnRunner {
     where
         F: FnMut(BerryEvent),
     {
-        self.run_prompt_with_emitter(turn_id, prompt, Vec::new(), cwd, cancel, move |event| {
+        self.run_prompt_with_emitter(turn_id, prompt, Vec::new(), Vec::new(), cwd, cancel, move |event| {
             emit(event);
             std::future::ready(())
         })
@@ -764,6 +764,7 @@ impl TurnRunner {
         turn_id: String,
         prompt: String,
         attachments: Vec<crate::attachments::PromptAttachment>,
+        history: Vec<berry_protocol::PromptHistory>,
         cwd: Option<PathBuf>,
         cancel: CancellationToken,
         mut emit: F,
@@ -847,6 +848,7 @@ impl TurnRunner {
             questions: self.questions.clone(),
             session_config,
             attachments,
+            history,
             goal,
             native_session_id: self.native_session_id(),
             model,

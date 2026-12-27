@@ -2136,6 +2136,7 @@ async fn a_prompt_carries_the_session_settings_to_a_fresh_runner() {
             model_launch: None,
             relay: None,
             native_session_id: None,
+            history: None,
         }),
     }];
     let hub = tokio::spawn(multi_prompt_hub(listener, prompts));
@@ -2466,6 +2467,7 @@ fn stated_prompt(command_id: &str, native: Option<&str>) -> PromptCommandParams 
         session: Some(PromptSession {
             agent: Some("mock".into()),
             native_session_id: native.map(String::from),
+            history: None,
             ..Default::default()
         }),
     }

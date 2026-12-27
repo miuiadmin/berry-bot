@@ -700,6 +700,23 @@ pub struct PromptSession {
     /// that the runner need not bind it again. Absent when the hub keeps none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_session_id: Option<String>,
+    /// The conversation so far, oldest first, when the agent is to begin a
+    /// native session of its own in the middle of one — after a fork or a
+    /// rewind back to a message: the turns the session kept before this
+    /// prompt, bounded by the hub. The runner puts it before the prompt, as
+    /// context and not as a request. Absent when the agent resumes its own
+    /// session (then it knows the conversation itself).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<Vec<PromptHistory>>,
+}
+
+/// One message of the conversation a prompt carries for the agent's context
+/// ([`PromptSession::history`]): `user` or `assistant`, and what was said.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptHistory {
+    pub role: String,
+    pub text: String,
 }
 
 /// The key a session's native session id is kept under in its metadata: the
@@ -2921,6 +2938,7 @@ mod tests {
                 model_launch: None,
                 relay: None,
                 native_session_id: None,
+                history: None,
             }),
             ..params
         };
