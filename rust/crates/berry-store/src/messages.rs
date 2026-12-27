@@ -525,6 +525,29 @@ impl Store {
         Ok(res.rows_affected())
     }
 
+    /// The prompts of a session that still read `queued` with no row in the
+    /// durable queue to dispatch them from, as `(id, created_at)` — what the
+    /// sweep says `lost` of, and what an import looks at to tell a prompt the
+    /// old hub pruned (after the agent took it) from one it still holds.
+    pub async fn list_untaken_queued_prompts(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<(String, i64)>> {
+        let sql = "SELECT m.id, m.created_at FROM messages m \
+                   WHERE m.session_id = ? AND m.role = 'user' \
+                     AND m.invoked_at IS NULL AND m.delivery_state = 'queued' \
+                     AND NOT EXISTS (SELECT 1 FROM session_prompt_queue q \
+                                     WHERE q.session_id = m.session_id AND q.client_message_id = m.id) \
+                   ORDER BY m.created_at ASC, m.id ASC";
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.to_string()))
+            .bind(session_id)
+            .fetch_all(&self.pool)
+            .await?;
+        rows.into_iter()
+            .map(|row| Ok((row.try_get("id")?, row.try_get("created_at")?)))
+            .collect()
+    }
+
     /// List projected messages for a session in ascending `seq` order.
     ///
     /// - `before_seq`: exclusive upper bound; returns the newest `limit` rows

@@ -1377,6 +1377,106 @@ async fn what_became_of_a_prompt_comes_across_with_it() {
 }
 
 #[tokio::test]
+async fn a_prompt_the_old_hub_pruned_is_noted_as_taken() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let legacy = LegacyFixture::new();
+    import_legacy_sqlite_with_async(legacy.path(), &db.url, false, &LegacyOptions::default())
+        .await
+        .expect("import");
+    let store = &db.store;
+    // The old hub keeps rows of the session from 1_720_000_000_100 on and
+    // prunes only what the agent took. What it pruned still reads `queued`
+    // here from the first import; this hub's own later prompt is newer than
+    // everything the old hub keeps; one more is really in the queue.
+    let mut rows = vec![("cm-pruned", 1_719_999_000_000i64)];
+    rows.push(("cm-own", 1_720_009_000_000));
+    for (id, created_at) in rows {
+        store
+            .insert_message(NewMessage {
+                id: id.to_string(),
+                session_id: SESSION_A.to_string(),
+                seq: 900,
+                local_id: Some(id.to_string()),
+                role: Some("user".to_string()),
+                content: content_user_beta(),
+                created_at,
+            })
+            .await
+            .unwrap();
+    }
+    store
+        .enqueue_prompt(SESSION_A, "cm-inqueue", "cmd-q", "prompt", None, 1)
+        .await
+        .unwrap();
+    store
+        .insert_message(NewMessage {
+            id: "cm-inqueue".to_string(),
+            session_id: SESSION_A.to_string(),
+            seq: 901,
+            local_id: Some("cm-inqueue".to_string()),
+            role: Some("user".to_string()),
+            content: content_user_beta(),
+            created_at: 1_719_999_000_000,
+        })
+        .await
+        .unwrap();
+
+    let report =
+        import_legacy_sqlite_with_async(legacy.path(), &db.url, false, &LegacyOptions::default())
+            .await
+            .expect("re-import");
+    assert_eq!(report.messages_pruned_taken, 1);
+    assert!(report.warnings.iter().any(|w| w.contains("pruned")));
+
+    let pruned = store
+        .get_message(SESSION_A, "cm-pruned")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(pruned.invoked_at, Some(1_719_999_000_000));
+    assert_eq!(pruned.delivery_state, "invoked");
+    // This hub's own prompt, a prompt really in the queue, and one the old
+    // hub still holds (the fixture's `msg-a3`) say what they did.
+    let own = store
+        .get_message(SESSION_A, "cm-own")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (own.invoked_at, own.delivery_state.as_str()),
+        (None, "queued")
+    );
+    let inqueue = store
+        .get_message(SESSION_A, "cm-inqueue")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (inqueue.invoked_at, inqueue.delivery_state.as_str()),
+        (None, "queued")
+    );
+    let held = store
+        .get_message(SESSION_A, "msg-a3")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (held.invoked_at, held.delivery_state.as_str()),
+        (None, "queued")
+    );
+    // Nothing else to say it of on a second pass.
+    let again =
+        import_legacy_sqlite_with_async(legacy.path(), &db.url, false, &LegacyOptions::default())
+            .await
+            .expect("re-import");
+    assert_eq!(again.messages_pruned_taken, 0);
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn an_existing_only_import_brings_back_nothing_deleted_here() {
     let Some(db) = TempDb::new().await else {
         eprintln!("{SKIP}");

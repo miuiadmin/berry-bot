@@ -108,6 +108,10 @@ pub struct ImportReport {
     /// With `existing_only`: old messages deleted on this hub, left deleted.
     #[serde(default)]
     pub messages_tombstoned: u64,
+    /// Prompts that read `queued` here though the old hub no longer has them
+    /// — it prunes only what the agent took — noted as taken.
+    #[serde(default)]
+    pub messages_pruned_taken: u64,
     /// Rows in the legacy `machines` table. Imported as offline machines so
     /// imported sessions keep pointing at a machine the hub knows (legacy
     /// SQLite importer only; `0` elsewhere).

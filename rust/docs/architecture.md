@@ -149,6 +149,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 ### 3.4 一条 prompt 的下落（C-04，12-27 补）
 
 - 用户消息行记着两件事实：`invoked_at`——agent 什么时候接走了它（runner 报 `turn.started` 时写，只写一次；旧中枢是 CLI 回 `messages-consumed` 时写，语义相同）；`delivery_state`——走到哪一步：`queued`（在 `session_prompt_queue` 里排队）、`dispatched`（交给了 runner）、`cancelled`、`lost`。旧 Web 把 `invokedAt` 非空的用户行当作已在时间线里，否则当作"等 agent 接收"；导入时这两列原样带过来，历史消息才不会被显示成一堆待确认。
+- 旧中枢在线时只裁剪**已被接走**的旧消息行。导入器据此认人：旧库里已经没有、比旧库留下的最新一行还早、这里却仍读作 `queued` 且没有队列行的 prompt，就是接走之后被裁了——记为已接走（时间取它发出的时候；真正的接走时间随行一起没了），报告里是 `messages_pruned_taken`。本中枢自己后来的 prompt 比旧库的一切都新，不受影响。
 - `queued` 却在队列里没有行的 prompt 在这里永远不会发出（导入带来的，或下发被打断的）：中枢启动时和之后每分钟把它们标成 `lost`，旧 Web 显示成"未能确认送达"，由人重发或丢弃。
 - 取消（`POST …/queue/{clientMessageId}/cancel`）由中枢按行本身回答：在队列里就出队；不在队列里、agent 也没接走、此刻也没在交给 agent 的（遗留的、`lost` 的、交出去没下文的）就地标成 `cancelled` 并发 `prompt.cancelled`——"取消这条消息"总有结论；agent 已接走或已经取消的回 409 `not_queued`，没这行回 404 `queued_prompt_not_found`。
 - `POST /api/v1/sessions/{id}/messages/states {"localIds":[…]}` 按客户端消息 id 回答每条 prompt 的 `createdAt` / `invokedAt` / `deliveryState`（旧中枢的 `getLocalMessageStates`）；旧 Web 桥接用它回答 `queued-state`（"核验状态"、断线后的对账），不再靠页面自己看到的去猜。

@@ -368,6 +368,7 @@ pub async fn import_legacy_sqlite_with_async(
     let mut sessions_without_machine_row: u64 = 0;
     let mut sessions_absent: u64 = 0;
     let mut messages_tombstoned: u64 = 0;
+    let mut messages_pruned_taken: u64 = 0;
 
     for legacy in &sessions {
         if legacy.id.is_empty() || legacy.id.chars().count() > MAX_ID {
@@ -482,8 +483,14 @@ pub async fn import_legacy_sqlite_with_async(
 
         let mut seen_local_ids: HashSet<String> = HashSet::new();
         let messages = reader.messages_for_session(&session_id)?;
+        // What the old hub keeps of this session, and how far it goes.
+        let mut old_ids: HashSet<String> = HashSet::with_capacity(messages.len());
+        let mut old_newest_created: Option<i64> = None;
         for msg in &messages {
             counted_messages += 1;
+            old_ids.insert(msg.id.clone());
+            old_newest_created =
+                Some(old_newest_created.map_or(msg.created_at, |at: i64| at.max(msg.created_at)));
             if tombstones.contains(&msg.id) {
                 messages_tombstoned += 1;
                 continue;
@@ -541,6 +548,29 @@ pub async fn import_legacy_sqlite_with_async(
             }
         }
 
+        // The old hub prunes a session's projected rows while it runs, and
+        // only rows the agent took. A prompt of this session it no longer
+        // has, older than everything it does keep, that still reads `queued`
+        // here with nothing to dispatch it, was taken and then pruned: say
+        // so, at when it was made (the time it was taken went with the row).
+        // A row newer than the old hub's last is this hub's own, and a row
+        // still in the old database keeps what that says of it.
+        if let Some(pruned_before) = old_newest_created {
+            let leftovers = store.list_untaken_queued_prompts(&session_id).await?;
+            for (id, created_at) in leftovers {
+                if old_ids.contains(&id) || created_at > pruned_before {
+                    continue;
+                }
+                store
+                    .mark_message_invoked(&session_id, &id, created_at)
+                    .await?;
+                store
+                    .set_message_delivery_state(&session_id, &id, "invoked")
+                    .await?;
+                messages_pruned_taken += 1;
+            }
+        }
+
         if epochs.get(&session_id).is_some_and(|epoch| *epoch != 0) {
             session_epoch_nonzero += 1;
         }
@@ -591,9 +621,15 @@ pub async fn import_legacy_sqlite_with_async(
     }
     report.sessions_absent = sessions_absent;
     report.messages_tombstoned = messages_tombstoned;
+    report.messages_pruned_taken = messages_pruned_taken;
     if sessions_absent > 0 || messages_tombstoned > 0 {
         report.warnings.push(format!(
             "existing only: {sessions_absent} session(s) not on this hub and {messages_tombstoned} message(s) deleted here were left alone"
+        ));
+    }
+    if messages_pruned_taken > 0 {
+        report.warnings.push(format!(
+            "{messages_pruned_taken} prompt(s) the old hub pruned after the agent took them were noted as taken"
         ));
     }
 
