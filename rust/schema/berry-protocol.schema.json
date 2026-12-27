@@ -2173,6 +2173,41 @@
               "type": "object"
             },
             {
+              "description": "A session's tasks changed: a run was sent, taken or skipped, a task\nwas paused, resumed, edited or deleted. Clients refetch the session's\ntasks (C-06, H-14).",
+              "properties": {
+                "reason": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "sessionId": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "taskId": {
+                  "default": null,
+                  "description": "What became of the task concerned, for a toast; absent on a plain\nrefetch.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "type": {
+                  "const": "session.tasks.changed",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            {
               "properties": {
                 "reason": {
                   "default": null,
@@ -6191,6 +6226,41 @@
           "type": "object"
         },
         {
+          "description": "A session's tasks changed: a run was sent, taken or skipped, a task\nwas paused, resumed, edited or deleted. Clients refetch the session's\ntasks (C-06, H-14).",
+          "properties": {
+            "reason": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sessionId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "taskId": {
+              "default": null,
+              "description": "What became of the task concerned, for a toast; absent on a plain\nrefetch.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "session.tasks.changed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
           "properties": {
             "reason": {
               "default": null,
@@ -6732,6 +6802,14 @@
         "SessionDto": {
           "description": "A stored session summary (REST).",
           "properties": {
+            "activeTaskCount": {
+              "description": "The session's active tasks (its loop and queue prompts) and when the\nearliest is next due. Filled on session list and detail reads (C-06).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "agent": {
               "default": null,
               "type": [
@@ -6821,6 +6899,13 @@
               "default": "",
               "type": "string"
             },
+            "nextTaskRunAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "permissionMode": {
               "default": null,
               "description": "Session-level permission mode (DB-03). Canonical values mirror the legacy\n`shared/src/modes.ts` vocabulary (`default`, `acceptEdits`, `auto`,\n`bypassPermissions`, `plan`, `ask`, `debug`, `autoReview`, `read-only`,\n`safe-yolo`, `yolo`, `request-review`, `always-proceed`).",
@@ -6900,6 +6985,63 @@
         "session"
       ],
       "title": "CreateSessionResponse",
+      "type": "object"
+    },
+    "CreateSessionTaskBody": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`POST /api/v1/sessions/{id}/tasks`.",
+      "properties": {
+        "intervalMs": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "items": {
+          "default": null,
+          "description": "The `queue` task's prompts, in send order.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "kind": {
+          "default": "repeat",
+          "description": "`repeat` or `queue`.",
+          "type": "string"
+        },
+        "maxRuns": {
+          "default": null,
+          "description": "A `repeat` task's run limit.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "startAt": {
+          "default": null,
+          "description": "When the task is first meant to run (default now).",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "text": {
+          "default": null,
+          "description": "The `repeat` task's prompt.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "intervalMs"
+      ],
+      "title": "CreateSessionTaskBody",
       "type": "object"
     },
     "DeviceDto": {
@@ -8992,6 +9134,41 @@
               "type": "object"
             },
             {
+              "description": "A session's tasks changed: a run was sent, taken or skipped, a task\nwas paused, resumed, edited or deleted. Clients refetch the session's\ntasks (C-06, H-14).",
+              "properties": {
+                "reason": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "sessionId": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "taskId": {
+                  "default": null,
+                  "description": "What became of the task concerned, for a toast; absent on a plain\nrefetch.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "type": {
+                  "const": "session.tasks.changed",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            {
               "properties": {
                 "reason": {
                   "default": null,
@@ -10603,6 +10780,14 @@
         "SessionDto": {
           "description": "A stored session summary (REST).",
           "properties": {
+            "activeTaskCount": {
+              "description": "The session's active tasks (its loop and queue prompts) and when the\nearliest is next due. Filled on session list and detail reads (C-06).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "agent": {
               "default": null,
               "type": [
@@ -10691,6 +10876,13 @@
             "namespace": {
               "default": "",
               "type": "string"
+            },
+            "nextTaskRunAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "permissionMode": {
               "default": null,
@@ -13143,6 +13335,41 @@
                     "string",
                     "null"
                   ]
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A session's tasks changed: a run was sent, taken or skipped, a task\nwas paused, resumed, edited or deleted. Clients refetch the session's\ntasks (C-06, H-14).",
+              "properties": {
+                "reason": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "sessionId": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "taskId": {
+                  "default": null,
+                  "description": "What became of the task concerned, for a toast; absent on a plain\nrefetch.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "type": {
+                  "const": "session.tasks.changed",
+                  "type": "string"
                 }
               },
               "required": [
@@ -16842,6 +17069,14 @@
         "SessionDto": {
           "description": "A stored session summary (REST).",
           "properties": {
+            "activeTaskCount": {
+              "description": "The session's active tasks (its loop and queue prompts) and when the\nearliest is next due. Filled on session list and detail reads (C-06).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "agent": {
               "default": null,
               "type": [
@@ -16930,6 +17165,13 @@
             "namespace": {
               "default": "",
               "type": "string"
+            },
+            "nextTaskRunAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "permissionMode": {
               "default": null,
@@ -19046,6 +19288,41 @@
               "type": "object"
             },
             {
+              "description": "A session's tasks changed: a run was sent, taken or skipped, a task\nwas paused, resumed, edited or deleted. Clients refetch the session's\ntasks (C-06, H-14).",
+              "properties": {
+                "reason": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "sessionId": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "taskId": {
+                  "default": null,
+                  "description": "What became of the task concerned, for a toast; absent on a plain\nrefetch.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "type": {
+                  "const": "session.tasks.changed",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            {
               "properties": {
                 "reason": {
                   "default": null,
@@ -20621,6 +20898,14 @@
         "SessionDto": {
           "description": "A stored session summary (REST).",
           "properties": {
+            "activeTaskCount": {
+              "description": "The session's active tasks (its loop and queue prompts) and when the\nearliest is next due. Filled on session list and detail reads (C-06).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "agent": {
               "default": null,
               "type": [
@@ -20709,6 +20994,13 @@
             "namespace": {
               "default": "",
               "type": "string"
+            },
+            "nextTaskRunAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "permissionMode": {
               "default": null,
@@ -20860,6 +21152,14 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "A stored session summary (REST).",
       "properties": {
+        "activeTaskCount": {
+          "description": "The session's active tasks (its loop and queue prompts) and when the\nearliest is next due. Filled on session list and detail reads (C-06).",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "agent": {
           "default": null,
           "type": [
@@ -20948,6 +21248,13 @@
         "namespace": {
           "default": "",
           "type": "string"
+        },
+        "nextTaskRunAt": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "permissionMode": {
           "default": null,
@@ -21043,6 +21350,14 @@
         "SessionDto": {
           "description": "A stored session summary (REST).",
           "properties": {
+            "activeTaskCount": {
+              "description": "The session's active tasks (its loop and queue prompts) and when the\nearliest is next due. Filled on session list and detail reads (C-06).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "agent": {
               "default": null,
               "type": [
@@ -21131,6 +21446,13 @@
             "namespace": {
               "default": "",
               "type": "string"
+            },
+            "nextTaskRunAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "permissionMode": {
               "default": null,
@@ -21331,6 +21653,234 @@
       "title": "SessionReadStateResponse",
       "type": "object"
     },
+    "SessionTaskDeleteResponse": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`DELETE /api/v1/sessions/{id}/tasks/{taskId}`.",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "prompt": {
+          "description": "What became of the task's unsettled prompt: `none`, `cancelled`\n(taken back before the agent ran it), `taken` (the agent got there\nfirst), `unconfirmed`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "prompt"
+      ],
+      "title": "SessionTaskDeleteResponse",
+      "type": "object"
+    },
+    "SessionTaskDto": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A session's task, as the old hub's clients knew it (C-06, H-14): a prompt\nthe session sends itself, repeating every `intervalMs`, or a queue of\nprompts sent one after another.",
+      "properties": {
+        "createdAt": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "deadlineAt": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "intervalMs": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "items": {
+          "description": "The prompts, in the order a `queue` task sends them; a `repeat` task\nhas one.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "description": "`repeat` or `queue`.",
+          "type": "string"
+        },
+        "lastConsumedAt": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "lastError": {
+          "description": "The last thing that went wrong, as a code a client can word\n(`machine_offline`, `prompt_not_taken`, `session_archived`, …);\n`None` after a run that went well.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lastRunAt": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxRuns": {
+          "description": "A `repeat` task stops after this many sends; `None` for no limit.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "nextRunAt": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "pendingLocalId": {
+          "description": "The prompt the task sent that the session has not settled yet.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pendingSince": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "runCount": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "sessionTitle": {
+          "description": "The session's title, for a list of tasks across sessions.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "startAt": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "state": {
+          "description": "`active` or `paused`.",
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "waitingReason": {
+          "description": "Why an active task is not running, when only a person can clear it\n(`prompt_not_taken`, `cancel_unconfirmed`, `delivery_unresolved`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "sessionId",
+        "kind",
+        "state",
+        "items",
+        "runCount",
+        "createdAt",
+        "updatedAt"
+      ],
+      "title": "SessionTaskDto",
+      "type": "object"
+    },
+    "SessionTaskRunDto": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One run of a task: a prompt's dispatch and how it ended.",
+      "properties": {
+        "detail": {
+          "description": "For `skipped` and `failed`: the reason (`previous_prompt_waiting`, an\nerror code).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "localId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outcome": {
+          "description": "`sent`, `taken`, `cancelled`, `skipped` or `failed`.",
+          "type": "string"
+        },
+        "preview": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recordedAt": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "runNumber": {
+          "description": "1-based when a prompt was sent for this run; `None` when nothing was.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "scheduledFor": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "takenAt": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "taskId": {
+          "type": "string"
+        },
+        "taskKind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "taskId",
+        "taskKind",
+        "outcome",
+        "recordedAt"
+      ],
+      "title": "SessionTaskRunDto",
+      "type": "object"
+    },
     "SetSessionModeRequest": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "`POST /api/v1/sessions/{id}/mode` body (D-03). At least one of\n`permissionMode` / `interactionMode` must be present. Both use the legacy\n`shared/src/modes.ts` canonical vocabulary; `permissionMode` is additionally\nconstrained to the session agent/flavor's allowed modes (and any explicit\nmachine capability list).",
@@ -21386,6 +21936,14 @@
         "SessionDto": {
           "description": "A stored session summary (REST).",
           "properties": {
+            "activeTaskCount": {
+              "description": "The session's active tasks (its loop and queue prompts) and when the\nearliest is next due. Filled on session list and detail reads (C-06).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "agent": {
               "default": null,
               "type": [
@@ -21474,6 +22032,13 @@
             "namespace": {
               "default": "",
               "type": "string"
+            },
+            "nextTaskRunAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "permissionMode": {
               "default": null,
@@ -22613,6 +23178,64 @@
         }
       },
       "title": "UpdateHubSettingsRequest",
+      "type": "object"
+    },
+    "UpdateSessionTaskBody": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`PATCH /api/v1/sessions/{id}/tasks/{taskId}`: any of these.",
+      "properties": {
+        "intervalMs": {
+          "default": null,
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "items": {
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "maxRuns": {
+          "default": null,
+          "description": "`Some(None)` (`\"maxRuns\": null`) lifts the limit.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "paused": {
+          "default": null,
+          "description": "The old web's way of saying it: `true` pauses, `false` resumes.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "state": {
+          "default": null,
+          "description": "`active` or `paused`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "UpdateSessionTaskBody",
       "type": "object"
     },
     "UploadChunkResponse": {

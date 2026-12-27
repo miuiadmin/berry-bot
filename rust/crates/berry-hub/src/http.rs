@@ -10,7 +10,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::middleware;
 use axum::response::IntoResponse;
 use axum::response::sse::{Event, KeepAlive, Sse};
-use axum::routing::{delete, get, post, put};
+use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use berry_protocol::{
     API_VERSION, AttachmentRef, BERRY_EVENT_SCHEMA_VERSION, BerryEvent, BerryEventPayload,
@@ -105,6 +105,33 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/v1/sessions/{id}/queue/{client_message_id}/steer",
             post(steer_queued_session_prompt),
+        )
+        // Session tasks (C-06, H-14): the old web's routes, and the same by
+        // task id for `berry-runner task`.
+        .route(
+            "/api/v1/sessions/{id}/tasks",
+            get(crate::session_tasks_http::list).post(crate::session_tasks_http::create),
+        )
+        .route(
+            "/api/v1/sessions/{id}/tasks/history",
+            get(crate::session_tasks_http::history),
+        )
+        .route(
+            "/api/v1/sessions/{id}/tasks/{task_id}",
+            patch(crate::session_tasks_http::update).delete(crate::session_tasks_http::delete),
+        )
+        .route(
+            "/api/v1/sessions/{id}/tasks/{task_id}/run",
+            post(crate::session_tasks_http::run_now),
+        )
+        .route(
+            "/api/v1/session-tasks",
+            get(crate::session_tasks_http::list_all),
+        )
+        .route(
+            "/api/v1/session-tasks/{task_id}",
+            patch(crate::session_tasks_http::update_any)
+                .delete(crate::session_tasks_http::delete_any),
         )
         .route(
             "/api/v1/sessions/{id}/permissions/{request_id}",
@@ -236,7 +263,7 @@ async fn require_client_or_query(
 
 /// List filters: users are pinned to their own namespace; admins use the
 /// requested namespace (or none = all).
-fn effective_namespace(caller: &Caller, requested: Option<&str>) -> Option<String> {
+pub(crate) fn effective_namespace(caller: &Caller, requested: Option<&str>) -> Option<String> {
     match caller {
         Caller::Admin => requested.map(str::to_string),
         Caller::User { namespace, .. } => Some(namespace.clone()),
@@ -767,11 +794,20 @@ async fn list_sessions(
         .map_err(ApiError::from_store)?;
     // One look at the connected runners serves the whole list.
     let runners = crate::availability::MachineDirectory::snapshot(&state).await;
+    let task_summaries = state
+        .store
+        .session_task_summaries()
+        .await
+        .unwrap_or_default();
     let mut sessions = Vec::with_capacity(rows.len());
     for row in &rows {
         let mut dto = row.to_dto();
         apply_read_fields(&mut dto, row.last_seq, read_seqs.get(&row.id).copied());
         runners.decorate(&mut dto, row);
+        if let Some(summary) = task_summaries.iter().find(|s| s.session_id == row.id) {
+            dto.active_task_count = Some(summary.active_count);
+            dto.next_task_run_at = summary.next_run_at;
+        }
         sessions.push(dto);
     }
     Ok(Json(SessionListResponse {
@@ -849,7 +885,21 @@ pub(crate) async fn decorate_session_dto_for_caller(
     crate::availability::MachineDirectory::snapshot(state)
         .await
         .decorate(&mut dto, row);
+    decorate_tasks(state, &mut dto, &row.id).await;
     Ok(dto)
+}
+
+/// Put a session's active-task count and next due time on its DTO (C-06).
+async fn decorate_tasks(state: &AppState, dto: &mut SessionDto, session_id: &str) {
+    match state.store.session_task_summaries().await {
+        Ok(summaries) => {
+            if let Some(summary) = summaries.iter().find(|s| s.session_id == session_id) {
+                dto.active_task_count = Some(summary.active_count);
+                dto.next_task_run_at = summary.next_run_at;
+            }
+        }
+        Err(err) => tracing::debug!(error = %err, "session task summaries unavailable"),
+    }
 }
 
 /// Fetch a session the caller may see. A session in another namespace is

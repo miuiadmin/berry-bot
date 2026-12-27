@@ -52,6 +52,8 @@ impl SessionRow {
             last_read_seq: None,
             permission_mode: self.permission_mode.clone(),
             interaction_mode: self.interaction_mode.clone(),
+            active_task_count: None,
+            next_task_run_at: None,
             epoch: self.epoch,
             last_seq: self.last_seq,
             created_at: self.created_at,

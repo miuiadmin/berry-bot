@@ -884,6 +884,8 @@ impl SessionStateProjection {
                 None,
                 verdict.as_deref(),
             ),
+            // A task's change is no part of the session's state projection.
+            SessionTasksChanged { .. } => {}
             PromptWaitChanged {
                 session_id,
                 waiting,

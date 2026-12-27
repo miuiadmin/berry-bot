@@ -436,6 +436,9 @@ pub async fn handle_turn_end_transitions(state: &AppState, turn_events: &[(Strin
     let _gate = state.queue_gate.lock().await;
     let mut cleared: HashSet<String> = HashSet::new();
     for (session_id, event) in turn_events {
+        if matches!(event.payload, BerryEventPayload::TurnStarted { .. }) {
+            crate::session_tasks::note_turn_started(state, session_id);
+        }
         if observe_turn_event(state, session_id, event).await {
             cleared.insert(session_id.clone());
         }
@@ -786,7 +789,8 @@ async fn observe_turn_event(state: &AppState, session_id: &str, event: &BerryEve
     }
 }
 
-fn build_hub_event(
+/// A hub-made event for a session's log (source `hub`, state channel).
+pub(crate) fn build_hub_event(
     session_id: &str,
     event_type: &'static str,
     native_item_id: &str,
@@ -823,7 +827,8 @@ fn build_hub_event(
     }
 }
 
-async fn append_hub_event(
+/// Store a hub event in the session's log and tell its subscribers.
+pub(crate) async fn append_hub_event(
     state: &AppState,
     session_id: &str,
     event: BerryEvent,

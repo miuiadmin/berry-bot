@@ -604,6 +604,141 @@ pub struct SessionDto {
     /// not, why. Filled on session list and detail reads; absent elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub availability: Option<SessionAvailability>,
+    /// The session's active tasks (its loop and queue prompts) and when the
+    /// earliest is next due. Filled on session list and detail reads (C-06).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_task_count: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_task_run_at: Option<i64>,
+}
+
+/// A session's task, as the old hub's clients knew it (C-06, H-14): a prompt
+/// the session sends itself, repeating every `intervalMs`, or a queue of
+/// prompts sent one after another.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTaskDto {
+    pub id: String,
+    pub session_id: String,
+    /// `repeat` or `queue`.
+    pub kind: String,
+    /// `active` or `paused`.
+    pub state: String,
+    /// The prompts, in the order a `queue` task sends them; a `repeat` task
+    /// has one.
+    pub items: Vec<String>,
+    pub interval_ms: Option<i64>,
+    /// A `repeat` task stops after this many sends; `None` for no limit.
+    pub max_runs: Option<i64>,
+    pub run_count: i64,
+    pub next_run_at: Option<i64>,
+    pub start_at: Option<i64>,
+    /// The prompt the task sent that the session has not settled yet.
+    pub pending_local_id: Option<String>,
+    pub pending_since: Option<i64>,
+    pub last_run_at: Option<i64>,
+    pub last_consumed_at: Option<i64>,
+    /// The last thing that went wrong, as a code a client can word
+    /// (`machine_offline`, `prompt_not_taken`, `session_archived`, …);
+    /// `None` after a run that went well.
+    pub last_error: Option<String>,
+    /// Why an active task is not running, when only a person can clear it
+    /// (`prompt_not_taken`, `cancel_unconfirmed`, `delivery_unresolved`).
+    pub waiting_reason: Option<String>,
+    pub deadline_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    /// The session's title, for a list of tasks across sessions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_title: Option<String>,
+}
+
+/// One run of a task: a prompt's dispatch and how it ended.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTaskRunDto {
+    pub id: String,
+    pub task_id: String,
+    pub task_kind: String,
+    /// 1-based when a prompt was sent for this run; `None` when nothing was.
+    pub run_number: Option<i64>,
+    pub local_id: Option<String>,
+    /// `sent`, `taken`, `cancelled`, `skipped` or `failed`.
+    pub outcome: String,
+    pub scheduled_for: Option<i64>,
+    pub recorded_at: i64,
+    pub taken_at: Option<i64>,
+    /// For `skipped` and `failed`: the reason (`previous_prompt_waiting`, an
+    /// error code).
+    pub detail: Option<String>,
+    pub preview: Option<String>,
+}
+
+/// `POST /api/v1/sessions/{id}/tasks`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateSessionTaskBody {
+    /// `repeat` or `queue`.
+    #[serde(default = "default_task_kind")]
+    pub kind: String,
+    /// The `repeat` task's prompt.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// The `queue` task's prompts, in send order.
+    #[serde(default)]
+    pub items: Option<Vec<String>>,
+    pub interval_ms: i64,
+    /// When the task is first meant to run (default now).
+    #[serde(default)]
+    pub start_at: Option<i64>,
+    /// A `repeat` task's run limit.
+    #[serde(default)]
+    pub max_runs: Option<i64>,
+}
+
+fn default_task_kind() -> String {
+    "repeat".to_string()
+}
+
+/// `PATCH /api/v1/sessions/{id}/tasks/{taskId}`: any of these.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateSessionTaskBody {
+    /// `active` or `paused`.
+    #[serde(default)]
+    pub state: Option<String>,
+    /// The old web's way of saying it: `true` pauses, `false` resumes.
+    #[serde(default)]
+    pub paused: Option<bool>,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub items: Option<Vec<String>>,
+    #[serde(default)]
+    pub interval_ms: Option<i64>,
+    /// `Some(None)` (`"maxRuns": null`) lifts the limit.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub max_runs: Option<Option<i64>>,
+}
+
+/// Deserialize `null` as `Some(None)` and absence as `None`.
+fn deserialize_present<'de, D>(deserializer: D) -> Result<Option<Option<i64>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<i64>::deserialize(deserializer)?;
+    Ok(Some(value))
+}
+
+/// `DELETE /api/v1/sessions/{id}/tasks/{taskId}`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTaskDeleteResponse {
+    pub ok: bool,
+    /// What became of the task's unsettled prompt: `none`, `cancelled`
+    /// (taken back before the agent ran it), `taken` (the agent got there
+    /// first), `unconfirmed`.
+    pub prompt: String,
 }
 
 /// What stands between a session and its next prompt.

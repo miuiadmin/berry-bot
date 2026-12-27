@@ -21,6 +21,8 @@ pub mod modes;
 pub mod notify;
 pub mod queue;
 pub mod relay;
+pub mod session_tasks;
+pub mod session_tasks_http;
 pub mod state;
 pub mod telemetry;
 pub mod terminal;

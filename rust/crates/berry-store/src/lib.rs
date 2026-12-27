@@ -26,6 +26,7 @@ mod relay;
 mod retention;
 mod search;
 mod session_state;
+mod session_tasks;
 mod sessions;
 mod settings;
 mod store;
@@ -51,6 +52,12 @@ pub use projection::{
 };
 pub use relay::{NewRelayToken, RelayTokenRow};
 pub use retention::PruneReport;
+pub use session_tasks::{
+    KIND_QUEUE, KIND_REPEAT, MAX_ACTIVE_PER_SESSION, MAX_INTERVAL_MS, MAX_ITEM_CHARS,
+    MAX_QUEUE_ITEMS, MIN_INTERVAL_MS, NewSessionTask, NewSessionTaskRun, RUN_PREVIEW_CHARS,
+    RUN_RETENTION_MS, RUN_RETENTION_ROWS, STATE_ACTIVE, STATE_PAUSED, SessionTaskRow,
+    SessionTaskRunRow, SessionTaskSummary, run_preview,
+};
 pub use settings::{HubAuditRow, HubSettingRow};
 pub use store::Store;
 pub use telemetry::{

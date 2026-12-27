@@ -149,6 +149,9 @@ pub struct AppState {
     /// Requests the hub sent a runner (e.g. `hub.collect`), awaiting their
     /// answers, by request id.
     pub runner_rpc: PendingRunnerRequests,
+    /// What the session-task scheduler remembers between ticks (C-06, H-14).
+    /// A short synchronous `std::sync::Mutex`: never held across an `.await`.
+    pub task_runtime: std::sync::Arc<std::sync::Mutex<crate::session_tasks::TaskRuntime>>,
     next_sub_id: Arc<AtomicU64>,
     next_conn_id: Arc<AtomicU64>,
     id_counter: Arc<AtomicU64>,
@@ -206,6 +209,9 @@ impl AppState {
             relay_limits: Arc::new(RelayLimits::new()),
             relay_http,
             runner_rpc: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            task_runtime: std::sync::Arc::new(std::sync::Mutex::new(
+                crate::session_tasks::TaskRuntime::default(),
+            )),
             next_sub_id: Arc::new(AtomicU64::new(1)),
             next_conn_id: Arc::new(AtomicU64::new(1)),
             id_counter: Arc::new(AtomicU64::new(0)),
@@ -312,6 +318,9 @@ pub fn spawn_background_tasks(state: &AppState) {
     spawn_relay_pruner(state.clone());
     spawn_catalog_reloader(state.clone());
     crate::model_catalog_http::spawn_catalog_probes(state.clone());
+    if state.config.session_tasks_tick_ms > 0 {
+        crate::session_tasks::spawn(state.clone());
+    }
 }
 
 /// The importer writes the catalog's tables beside the hub (the old hub's

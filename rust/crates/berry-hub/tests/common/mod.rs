@@ -120,10 +120,13 @@ impl TempDb {
     }
 }
 
-/// In-process hub bound to an ephemeral 127.0.0.1 port.
+/// In-process hub bound to an ephemeral 127.0.0.1 port. `state` is the hub's
+/// own, for the pieces a test drives by hand (the session-task scheduler
+/// with a clock of its own).
 pub struct Hub {
     pub http_base: String,
     pub ws_base: String,
+    pub state: AppState,
     handle: JoinHandle<()>,
 }
 
@@ -163,6 +166,9 @@ pub fn test_config(model_catalog_file: Option<PathBuf>) -> Config {
         fork_max_events: DEFAULT_FORK_MAX_EVENTS,
         retention_days: DEFAULT_RETENTION_DAYS,
         retention_sweep_ms: DEFAULT_RETENTION_SWEEP_MS,
+        // The session-task scheduler is driven by hand in the tests that need
+        // it (`berry_hub::session_tasks::tick_at`), never by the clock.
+        session_tasks_tick_ms: 0,
         allowed_origins: Vec::new(),
         auth_max_tokens_per_user: DEFAULT_AUTH_MAX_TOKENS_PER_USER,
         model_catalog_file,
@@ -216,7 +222,7 @@ impl Hub {
             .await
             .map_err(|err| err.to_string())?;
         berry_hub::state::spawn_background_tasks(&state);
-        let app = router(state);
+        let app = router(state.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind ephemeral port");
@@ -227,6 +233,7 @@ impl Hub {
         Ok(Self {
             http_base: format!("http://{addr}"),
             ws_base: format!("ws://{addr}"),
+            state,
             handle,
         })
     }

@@ -1596,6 +1596,7 @@ impl SessionState {
                 verdict.as_deref(),
                 changes,
             ),
+            SessionTasksChanged { .. } => {}
             PromptWaitChanged {
                 session_id,
                 waiting,

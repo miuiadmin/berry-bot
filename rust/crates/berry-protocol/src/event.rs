@@ -538,6 +538,20 @@ pub enum BerryEventPayload {
         #[serde(default)]
         verdict: Option<String>,
     },
+    /// A session's tasks changed: a run was sent, taken or skipped, a task
+    /// was paused, resumed, edited or deleted. Clients refetch the session's
+    /// tasks (C-06, H-14).
+    #[serde(rename = "session.tasks.changed")]
+    SessionTasksChanged {
+        #[serde(default)]
+        session_id: Option<String>,
+        /// What became of the task concerned, for a toast; absent on a plain
+        /// refetch.
+        #[serde(default)]
+        task_id: Option<String>,
+        #[serde(default)]
+        reason: Option<String>,
+    },
     #[serde(rename = "prompt.wait_changed")]
     PromptWaitChanged {
         #[serde(default)]
@@ -629,6 +643,7 @@ impl BerryEventPayload {
             PromptRequeued { .. } => "prompt.requeued",
             PromptIndeterminate { .. } => "prompt.indeterminate",
             PromptDeliveryVerified { .. } => "prompt.delivery_verified",
+            SessionTasksChanged { .. } => "session.tasks.changed",
             PromptWaitChanged { .. } => "prompt.wait_changed",
             Unknown => "unknown",
         }
