@@ -547,7 +547,7 @@ async fn run_once_inner(
                     // of the executable it is, and what its build was called.
                     "buildPlatform": crate::upgrade::platform(),
                     "buildSha256": build_sha,
-                    "buildLabel": option_env!("BERRY_BUILD_LABEL"),
+                    "buildLabel": crate::upgrade::build_label(),
                     "platform": match std::env::consts::OS {
                         "macos" => "darwin",
                         "windows" => "win32",

@@ -64,6 +64,13 @@ pub fn platform() -> String {
     format!("{os}-{arch}")
 }
 
+/// What this build was called — the commit it was built from, written by
+/// `build.rs`; `None` when it was not named.
+pub fn build_label() -> Option<&'static str> {
+    let label = include_str!(concat!(env!("OUT_DIR"), "/build_label.txt")).trim();
+    (!label.is_empty()).then_some(label)
+}
+
 /// A file's SHA-256, hex.
 fn sha256_file(path: &Path) -> std::io::Result<String> {
     use std::io::Read;
