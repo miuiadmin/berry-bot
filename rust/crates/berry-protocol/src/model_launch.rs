@@ -1107,6 +1107,28 @@ pub struct UpdateModelCatalogSourceRequest {
     pub context_1m: Option<bool>,
 }
 
+/// `PUT /api/v1/model-catalog/sources/{id}/key`: a gateway's key, for the
+/// hub to keep sealed — for a gateway no machine on this hub holds a key for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SetModelCatalogSourceKeyRequest {
+    /// The gateway's key, as the machine that holds it sends it.
+    pub key: String,
+}
+
+/// Answer of `PUT` and `DELETE /api/v1/model-catalog/sources/{id}/key`. The
+/// key itself is never in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelCatalogSourceKeyResponse {
+    pub ok: bool,
+    pub source_id: String,
+    /// Whether the hub held a key for the gateway before.
+    pub had_key: bool,
+    /// Whether it holds one now.
+    pub has_key: bool,
+}
+
 /// `POST /api/v1/model-catalog/models`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -1188,33 +1210,34 @@ pub struct FallbackView {
 }
 
 #[cfg(test)]
-#[test]
-fn a_model_pair_is_stored_as_dsh_writes_it() {
-    let canonical = dsh_model_value("hapi-cf3c0a55", "glm-5.4");
-    assert_eq!(canonical, r#"["hapi-cf3c0a55","glm-5.4"]"#);
-    assert_eq!(
-        canonical_model_value(r#"["hapi-cf3c0a55", "glm-5.4"]"#),
-        canonical
-    );
-    assert_eq!(
-        canonical_model_value(r#" [ "hapi-cf3c0a55" , "glm-5.4" ] "#),
-        canonical
-    );
-    // Not a pair: a plain id, Claude Code's long-context value, a pair
-    // of other things, a longer list — each stays as it came, trimmed.
-    assert_eq!(canonical_model_value(" glm-5.4 "), "glm-5.4");
-    assert_eq!(
-        canonical_model_value("[1m]claude-opus-5-5"),
-        "[1m]claude-opus-5-5"
-    );
-    assert_eq!(canonical_model_value(r#"["a",1]"#), r#"["a",1]"#);
-    assert_eq!(
-        canonical_model_value(r#"["a","b","c"]"#),
-        r#"["a","b","c"]"#
-    );
-}
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_pair_is_stored_as_dsh_writes_it() {
+        let canonical = dsh_model_value("hapi-cf3c0a55", "glm-5.4");
+        assert_eq!(canonical, r#"["hapi-cf3c0a55","glm-5.4"]"#);
+        assert_eq!(
+            canonical_model_value(r#"["hapi-cf3c0a55", "glm-5.4"]"#),
+            canonical
+        );
+        assert_eq!(
+            canonical_model_value(r#" [ "hapi-cf3c0a55" , "glm-5.4" ] "#),
+            canonical
+        );
+        // Not a pair: a plain id, Claude Code's long-context value, a pair
+        // of other things, a longer list — each stays as it came, trimmed.
+        assert_eq!(canonical_model_value(" glm-5.4 "), "glm-5.4");
+        assert_eq!(
+            canonical_model_value("[1m]claude-opus-5-5"),
+            "[1m]claude-opus-5-5"
+        );
+        assert_eq!(canonical_model_value(r#"["a",1]"#), r#"["a",1]"#);
+        assert_eq!(
+            canonical_model_value(r#"["a","b","c"]"#),
+            r#"["a","b","c"]"#
+        );
+    }
 
     #[test]
     fn model_values_round_trip() {
