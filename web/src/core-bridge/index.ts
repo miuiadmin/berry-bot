@@ -155,6 +155,12 @@ export interface CoreSnapshotLoadResult {
 export interface ToolEventTiming {
     firstSeen: number
     lastSeen: number
+    /**
+     * Whether the call's own `tool.started` is among the events seen. When it
+     * is not, the call began before `firstSeen`: a snapshot's window of recent
+     * events can begin in the middle of a call that runs long.
+     */
+    startedSeen?: boolean
 }
 
 export interface CoreCommandResponse {
@@ -1706,11 +1712,16 @@ export class BerryCoreBridge {
                 if (!callId) return
                 const times = this.toolTimingMap(sessionId)
                 const at = timestamp ?? this.now()
+                const started = type === 'tool.started'
                 const previous = times.get(callId)
                 if (previous) {
-                    times.set(callId, { firstSeen: previous.firstSeen, lastSeen: at })
+                    times.set(callId, {
+                        firstSeen: previous.firstSeen,
+                        lastSeen: at,
+                        startedSeen: previous.startedSeen === true || started
+                    })
                 } else {
-                    times.set(callId, { firstSeen: at, lastSeen: at })
+                    times.set(callId, { firstSeen: at, lastSeen: at, startedSeen: started })
                 }
                 return
             }

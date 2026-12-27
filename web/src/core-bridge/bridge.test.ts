@@ -1110,7 +1110,7 @@ describe('W1.6 snapshot atomic export + tool timing log', () => {
         })
         const h = setup({ handler: () => ({ body: snap }), core: { views: {} } })
         await h.bridge.loadSnapshot('s1')
-        expect(h.bridge.toolTimings('s1').get('c1')).toEqual({ firstSeen: 500, lastSeen: 900 })
+        expect(h.bridge.toolTimings('s1').get('c1')).toEqual({ firstSeen: 500, lastSeen: 900, startedSeen: true })
 
         await h.bridge.openSession('s1')
         const socket = h.ws.sockets[0]!
@@ -1126,7 +1126,8 @@ describe('W1.6 snapshot atomic export + tool timing log', () => {
             }
         })
         await flushMicrotasks()
-        expect(h.bridge.toolTimings('s1').get('c2')).toEqual({ firstSeen: 1_500, lastSeen: 1_500 })
+        // A call first heard of after it began: when it began is not known here.
+        expect(h.bridge.toolTimings('s1').get('c2')).toEqual({ firstSeen: 1_500, lastSeen: 1_500, startedSeen: false })
         // Returned map is a copy: mutating it cannot affect the bridge log.
         const copy = h.bridge.toolTimings('s1')
         copy.get('c1')!.lastSeen = 1

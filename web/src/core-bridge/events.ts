@@ -1407,8 +1407,14 @@ export class CoreEventHub {
             if (!timing) return
             const callAt = timing.firstSeen
             const resultAt = Math.max(callAt, timing.lastSeen)
-            const call = projectToolCallMessage(tool, callAt)
-            if (call) entries.push({ at: callAt, id: call.id, content: call.content as Record<string, unknown>, text: call.text })
+            // A call the window did not see begin began before `firstSeen`. Its
+            // call row is already where the page put it — the moment it began,
+            // read from the log — and seating it here at a later moment would
+            // move it under the reader; so it is the page's to place.
+            if (timing.startedSeen !== false) {
+                const call = projectToolCallMessage(tool, callAt)
+                if (call) entries.push({ at: callAt, id: call.id, content: call.content as Record<string, unknown>, text: call.text })
+            }
             const result = projectToolResultMessage(tool, resultAt)
             if (result) entries.push({ at: resultAt, id: result.id, content: result.content as Record<string, unknown>, text: result.text })
         })
@@ -1538,9 +1544,9 @@ export class CoreEventHub {
         }
     }
 
-    private bridgeToolTimings(sessionId: string): Map<string, { firstSeen: number; lastSeen: number }> | null {
+    private bridgeToolTimings(sessionId: string): Map<string, { firstSeen: number; lastSeen: number; startedSeen?: boolean }> | null {
         const bridge = this.bridge as unknown as {
-            toolTimings?: (id: string) => Map<string, { firstSeen: number; lastSeen: number }>
+            toolTimings?: (id: string) => Map<string, { firstSeen: number; lastSeen: number; startedSeen?: boolean }>
         }
         return typeof bridge.toolTimings === 'function' ? bridge.toolTimings(sessionId) : null
     }
