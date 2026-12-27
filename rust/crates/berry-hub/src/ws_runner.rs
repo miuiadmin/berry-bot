@@ -249,8 +249,9 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
             // durable `session_prompt_queue` table and are retried when the
             // runner reconnects (`runner.hello`).
             // A runner that keeps its turns may well come back still running
-            // them: they wait for its word (`keeps_turns`); any other's are
-            // ended here, as no `turn.ended` of their own will come.
+            // them: they wait for its word (`keeps_turns`), and no longer
+            // than the hub waits for a runner that never comes back
+            // (`queue::SUSPENDED_TURN_MAX_MS`).
             crate::queue::clear_machine_active_turns_if_current(
                 &state,
                 &mid,

@@ -133,9 +133,9 @@ impl Store {
         .bind(&new.model)
         .bind(&new.cwd)
         .bind(&metadata_json)
+        .bind(now)
+        .bind(now)
         .bind(&permission_mode)
-        .bind(now)
-        .bind(now)
         .execute(&self.pool)
         .await?;
         self.get_session(&id)

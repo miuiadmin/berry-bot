@@ -758,17 +758,10 @@ pub async fn clear_machine_active_turns_if_current(
             left.into_iter()
                 .map(|(session_id, turn)| (session_id, SuspendedTurn { turn, since_ms: now })),
         );
-    } else {
-        // A runner that speaks nothing of its turns gets the old treatment:
-        // nothing of them is waited for, so each is ended here.
-        end_turns(
-            state,
-            left,
-            "runner_offline",
-            "the machine's runner went away mid-turn; the turn was cut — send again to continue",
-        )
-        .await;
     }
+    // A runner that speaks nothing of its turns gets the old treatment: nothing
+    // of them is waited for, and none is ended here — what its next life does
+    // not run, `end_turns_the_runner_no_longer_runs` ends once it is back.
 }
 
 /// How long a turn whose runner's connection went away waits for that runner
