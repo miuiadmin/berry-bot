@@ -83,6 +83,10 @@ export interface NormalizedSessionDto {
     /** The session's active tasks and when the earliest is due (`null` when the hub stated nothing). */
     activeTaskCount: number | null
     nextTaskRunAt: number | null
+    /** Set by the bridge, not the hub: the journal seq of the latest transcript change it has seen in the
+     *  session's current epoch (`null` when it has seen none). Events that only change a session's status — a
+     *  turn ending, a prompt settling — leave it alone, so they are not new reading. */
+    transcriptSeq?: number | null
 }
 
 export interface SessionListItem {
@@ -543,6 +547,9 @@ export interface LegacyMessageItem {
     /** Convenience summary derived from the role-wrapped envelope. */
     role: 'user' | 'assistant' | 'system'
     text: string | null
+    /** On a row the bridge hands over as it arrives: the journal seq of the event that produced it. The old
+     *  Web takes a rendered row's revision as reading, so a chat followed at its tail stays read. */
+    contentRevision?: number
 }
 
 /** Alias used by W0/W1 docs ("MessageItem"). */
@@ -807,7 +814,8 @@ export function normalizeSessionDto(raw: unknown, fallbackView?: NormalizedSessi
         lastEventAt: asNumber(source.lastEventAt),
         metadata: metadata ? { ...metadata } : null,
         activeTaskCount: asNumber(source.activeTaskCount),
-        nextTaskRunAt: asNumber(source.nextTaskRunAt)
+        nextTaskRunAt: asNumber(source.nextTaskRunAt),
+        transcriptSeq: asNumber(source.transcriptSeq)
     }
 }
 
@@ -1395,7 +1403,13 @@ function contentRevisionOf(dto: NormalizedSessionDto, view: NormalizedSessionVie
     // does not seat lastSeq, and a fresh list DTO may know a newer seq than a
     // cached view (or vice versa after live events), so keep the larger one.
     const viewSeq = view?.lastSeq ?? 0
-    return viewSeq > dto.lastSeq ? viewSeq : dto.lastSeq
+    const head = viewSeq > dto.lastSeq ? viewSeq : dto.lastSeq
+    // Reading is owed for transcript changes only: once the bridge has seen
+    // one, the session's revision is that row's seq, and the status events
+    // that follow it (a turn ending, a prompt settling) leave a session read
+    // to its last row read.
+    const seen = dto.transcriptSeq
+    return typeof seen === 'number' && Number.isFinite(seen) && seen >= 0 ? Math.min(head, seen) : head
 }
 
 function resolvedModel(dto: NormalizedSessionDto, view: NormalizedSessionView | null): string | null {

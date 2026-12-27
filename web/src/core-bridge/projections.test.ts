@@ -287,6 +287,16 @@ describe('projectSessionSummary', () => {
         expect(summary.contentRevision).toBe(10)
     })
 
+    it('takes the content revision from the last transcript row seen, so a turn ending is not new reading', () => {
+        // The hub's head moves on status events too; the bridge notes where the
+        // transcript last changed. A row past the head (the DTO not yet caught
+        // up) never lifts the revision above what the hub states.
+        expect(projectSessionSummary({ ...dto, transcriptSeq: 10 }, null).contentRevision).toBe(10)
+        expect(projectSessionSummary({ ...dto, transcriptSeq: 4 }, null).contentRevision).toBe(4)
+        expect(projectSessionSummary({ ...dto, transcriptSeq: 99 }, null).contentRevision).toBe(10)
+        expect(projectSessionSummary({ ...dto, transcriptSeq: null }, null).contentRevision).toBe(10)
+    })
+
     it('uses view.mode permission/interaction fallbacks and marks archived sessions inactive', () => {
         const archived = projectSessionSummary({ ...dto, status: 'archived', permissionMode: null }, { ...view, activeTurn: { turnId: 't', startedAt: 5, status: 'running' } })
         expect(archived.active).toBe(false)

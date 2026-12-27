@@ -53,6 +53,7 @@ import type {
     NormalizedSessionView,
     PlanEntryLike
 } from './projections'
+import { noteTranscriptEvent, transcriptSeqOf } from './transcript'
 import type { BerryCoreBridge, ConnectionChangeListener, StateChange, StateChangeListener } from './index'
 
 const PERMISSION_MODES = new Set([
@@ -62,6 +63,9 @@ const PERMISSION_MODES = new Set([
 
 const OPEN_TOOL_STATUSES = new Set(['pending', 'in_progress', 'awaiting_approval'])
 const ACTIVE_BACKGROUND_STATUSES = new Set(['running', 'monitoring', 'waiting', 'blocked'])
+/** Events that put or change something in a session's transcript. The others only change its status (a turn
+ *  starting or ending, a prompt on its way, usage, settings): they do not count as new reading. */
+const TRANSCRIPT_EVENT = /^(?:message|thinking|tool|notice|artifact|error|context\.compaction|plan|goal|background|subagent|workflow|permission|question)\./
 
 export interface CoreEventHubDiagnostics {
     unmappedEventTypes: Map<string, number>
@@ -259,6 +263,17 @@ export class CoreEventHub {
         }
     }
 
+    /** A row handed over as it arrives carries the journal position of the event that produced it: the old
+     *  Web takes a rendered row's revision as reading, so a chat followed at its tail stays read. */
+    private emitReceived(sessionId: string, projected: ReturnType<typeof projectCoreMessage>, event: Record<string, unknown>): void {
+        const seq = this.eventSeq(event)
+        this.emit({
+            type: 'message-received',
+            sessionId,
+            message: seq > 0 ? { ...projected, contentRevision: seq } : projected
+        } as unknown as SyncEvent)
+    }
+
     private emitGap(sessionId: string): void {
         for (const listener of [...this.gapListeners]) {
             try {
@@ -372,6 +387,9 @@ export class CoreEventHub {
             seatedAt = createdAt
             createdMap.set(id, seatedAt)
         }
+        // Rendered like any other row: it carries the transcript position it
+        // was produced at, so reading it counts.
+        const contentRevision = transcriptSeqOf(this.bridge, sessionId)
         this.emit({
             type: 'message-received',
             sessionId,
@@ -383,7 +401,8 @@ export class CoreEventHub {
                 createdAt: seatedAt,
                 invokedAt: null,
                 role: 'assistant',
-                text: options.text ?? null
+                text: options.text ?? null,
+                ...(contentRevision !== null ? { contentRevision } : {})
             }
         } as unknown as SyncEvent)
         return true
@@ -456,6 +475,9 @@ export class CoreEventHub {
             const key = `${Math.trunc(epoch)}:${Math.trunc(seq)}:${type}`
             if (seen.has(key)) return
             seen.add(key)
+        }
+        if (TRANSCRIPT_EVENT.test(type) && epoch !== null && seq !== null) {
+            noteTranscriptEvent(this.bridge, sessionId, epoch, seq)
         }
         try {
             switch (type) {
@@ -739,16 +761,11 @@ export class CoreEventHub {
             const found = (itemId ? messages.find((m) => m.id === itemId) : undefined)
                 ?? [...messages].reverse().find((m) => m.streamId === streamId)
             if (found) {
-                const projected = projectCoreMessage(found, { now: this.now() })
-                this.emit({
-                    type: 'message-received',
-                    sessionId,
-                    message: projected
-                } as unknown as SyncEvent)
+                this.emitReceived(sessionId, projectCoreMessage(found, { now: this.now() }), event)
             } else if (finalText.length > 0 || itemId) {
                 // The core timeline row may not have landed yet (or the event
                 // is synthetic): still surface the settled text.
-                const projected = projectCoreMessage({
+                this.emitReceived(sessionId, projectCoreMessage({
                     id: itemId ?? streamId,
                     role: 'assistant',
                     kind: 'message',
@@ -756,12 +773,7 @@ export class CoreEventHub {
                     streamId,
                     seq: this.eventSeq(event),
                     timestamp
-                }, { now: this.now() })
-                this.emit({
-                    type: 'message-received',
-                    sessionId,
-                    message: projected
-                } as unknown as SyncEvent)
+                }, { now: this.now() }), event)
             }
         }
 
@@ -864,24 +876,16 @@ export class CoreEventHub {
                     ? [...vm.raw.messages].reverse().find((message) => message.streamId === streamId)
                     : undefined
                 if (found) {
-                    this.emit({
-                        type: 'message-received',
-                        sessionId,
-                        message: projectCoreMessage(found, { now: this.now() })
-                    } as unknown as SyncEvent)
+                    this.emitReceived(sessionId, projectCoreMessage(found, { now: this.now() }), event)
                 } else if (entry.text.length > 0) {
-                    this.emit({
-                        type: 'message-received',
-                        sessionId,
-                        message: projectCoreMessage({
-                            id: streamId,
-                            role: 'assistant',
-                            kind: 'message',
-                            text: entry.text,
-                            streamId,
-                            timestamp
-                        }, { now: this.now() })
-                    } as unknown as SyncEvent)
+                    this.emitReceived(sessionId, projectCoreMessage({
+                        id: streamId,
+                        role: 'assistant',
+                        kind: 'message',
+                        text: entry.text,
+                        streamId,
+                        timestamp
+                    }, { now: this.now() }), event)
                 }
             }
             tracker.delete(streamId)
@@ -1765,7 +1769,7 @@ function dtoFingerprint(dto: NormalizedSessionDto): string {
         dto.updatedAt, dto.lastSeq, dto.title, dto.titleLocked, dto.pinned,
         dto.status, dto.unreadCount, dto.lastReadSeq, dto.permissionMode,
         dto.interactionMode, dto.lastEventAt, dto.model, dto.agent,
-        dto.availability?.state, dto.availability?.reason
+        dto.availability?.state, dto.availability?.reason, dto.transcriptSeq ?? null
     ])
 }
 

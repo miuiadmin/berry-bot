@@ -56,6 +56,7 @@ import type {
     SessionListItem,
     SnapshotStateLike
 } from './projections'
+import { transcriptSeqIn } from './transcript'
 import { loadBerryCore } from './wasm'
 import type { CoreHandle, LoadedCore } from './wasm'
 
@@ -520,7 +521,7 @@ export class BerryCoreBridge {
             if (!isRecord(item)) continue
             sessions.push(projectSessionListItem(item))
             const dto = normalizeSessionDto(item)
-            if (dto.id) this.sessionDtos.set(dto.id, dto)
+            if (dto.id) this.sessionDtos.set(dto.id, this.withTranscriptSeq(dto))
         }
         const nextCursor = typeof raw.nextCursor === 'string' && raw.nextCursor.length > 0 ? raw.nextCursor : null
         return { sessions, nextCursor }
@@ -600,6 +601,12 @@ export class BerryCoreBridge {
         return out
     }
 
+    /** Stamp a cached DTO with the transcript position the bridge has seen in the DTO's epoch. */
+    private withTranscriptSeq(dto: NormalizedSessionDto): NormalizedSessionDto {
+        dto.transcriptSeq = transcriptSeqIn(this, dto.id, dto.epoch)
+        return dto
+    }
+
     /**
      * Refresh the cached SessionDto from a REST read (list/detail/snapshot).
      * Caller-scoped read fields absent on the new DTO (`null`) keep the values
@@ -618,7 +625,7 @@ export class BerryCoreBridge {
             if (raw.pinned === undefined && previous.pinned) dto.pinned = true
             if (raw.status === undefined && dto.status === null && previous.status !== null) dto.status = previous.status
         }
-        this.sessionDtos.set(dto.id, dto)
+        this.sessionDtos.set(dto.id, this.withTranscriptSeq(dto))
         return { ...dto }
     }
 
@@ -634,7 +641,7 @@ export class BerryCoreBridge {
         if (patch.lastSeq === undefined) merged.lastSeq = previous.lastSeq
         if (patch.epoch === undefined) merged.epoch = previous.epoch
         if (patch.createdAt === undefined) merged.createdAt = previous.createdAt
-        this.sessionDtos.set(sessionId, merged)
+        this.sessionDtos.set(sessionId, this.withTranscriptSeq(merged))
         return { ...merged }
     }
 

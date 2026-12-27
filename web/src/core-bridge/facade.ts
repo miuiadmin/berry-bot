@@ -1463,7 +1463,11 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
         snapshotHeadAt: headAt,
         hasMore
     }
-    if (direction === 'latest' && dto.lastReadSeq !== null) page.readThroughRevision = dto.lastReadSeq
+    // A page served at the tail is read through the head it was cut at — the
+    // old hub's rule, and the only thing that moves the read watermark on. The
+    // watermark itself is never the receipt: handed back, a session could be
+    // opened for ever and its new activity would never count as read.
+    if (direction === 'latest') page.readThroughRevision = Math.max(0, Math.trunc(dto.lastSeq))
     return { body: { messages, page } }
 }
 

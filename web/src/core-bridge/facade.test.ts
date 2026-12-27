@@ -362,6 +362,16 @@ describe('legacy route table — messages pagination', () => {
         expect((messages[0]!.content as Record<string, unknown>).role).toBe('agent')
     })
 
+    it('a page at the tail is read through the session head, never through the watermark already read', async () => {
+        // s1: head 50, watermark 10. Handing the watermark back would leave the
+        // session unread for ever, however often it were opened.
+        const h = createHarness(sessionHandler({ messages: pageRows(3, 48) }))
+        const latest = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20')
+        expect((latest.json.page as Record<string, unknown>).readThroughRevision).toBe(50)
+        const before = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20&beforeSeq=48&beforeAt=1_480')
+        expect((before.json.page as Record<string, unknown>).readThroughRevision).toBeUndefined()
+    })
+
     it('before page forwards before=seq and drops the oldest extra row; hasMore false when short', async () => {
         const h = createHarness(sessionHandler({ messages: pageRows(201, 600) }))
         const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=200&beforeSeq=801&beforeAt=5000')
