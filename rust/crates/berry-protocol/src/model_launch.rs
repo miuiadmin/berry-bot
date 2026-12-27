@@ -1061,7 +1061,8 @@ pub struct ModelCallAuditRow {
     /// The machine whose session asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caller: Option<String>,
-    /// The machine that held the key and made the call (the hub itself).
+    /// The machine that made the call: `hub`, or a machine that made it on
+    /// the hub's behalf (a gateway the hub cannot reach).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
     pub gateway: String,

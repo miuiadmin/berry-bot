@@ -52,6 +52,7 @@ use crate::permission::PermissionBroker;
 use crate::process::{ProcessTracker, reap_orphans};
 use crate::question::QuestionBroker;
 use crate::registry::AgentRegistry;
+use crate::relay_calls::RelayCallManager;
 use crate::spool::{Outbox, SPOOL_MAX_BATCH, Spool};
 use crate::state::StateStore;
 use crate::terminal::TerminalManager;
@@ -99,6 +100,8 @@ struct Shared {
     /// is down, for a connection to carry the question.
     asks: Mutex<HashMap<String, oneshot::Sender<AnyFrame>>>,
     next_ask_id: AtomicU64,
+    /// Model calls made for the hub (`hub.relay_open`), by call id.
+    relay_calls: Arc<RelayCallManager>,
 }
 
 /// One turn a prompt task is running, for [`RunnerHello::active_turns`].
@@ -136,6 +139,7 @@ impl Shared {
         Ok(Arc::new(Self {
             config: config.clone(),
             registry,
+            relay_calls: Arc::new(RelayCallManager::new(outbox.clone())),
             outbox,
             sessions: Mutex::new(HashMap::new()),
             active: Mutex::new(HashMap::new()),
@@ -210,6 +214,7 @@ impl Shared {
     async fn settle(&self) {
         fail_asks(self);
         self.terminals().close_all();
+        self.relay_calls.abort_all();
         let tokens: Vec<CancellationToken> =
             lock_or_recover(&self.active).values().cloned().collect();
         for token in tokens {
@@ -518,6 +523,9 @@ async fn run_once_inner(
                 })),
                 namespace: config.namespace.clone(),
                 active_turns: (!running.is_empty()).then_some(running),
+                // This machine carries model calls to gateways the hub itself
+                // cannot reach (`hub.relay_open`).
+                relays_model_calls: Some(true),
             })
             .map_err(|e| format!("serialize hello: {e}"))?,
         ),
@@ -608,6 +616,9 @@ async fn run_once_inner(
     // Kill any PTYs spawned for this hub connection: they belong to the
     // connection lifetime and are not reattached on reconnect.
     shared.terminals().close_all();
+    // A model call made for the hub has its answer read by the hub over this
+    // connection: with the connection gone there is nowhere for it to go.
+    shared.relay_calls.abort_all();
     if let Some(spool) = shared.outbox.spool() {
         spool.flush();
     }
@@ -895,6 +906,34 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
                     let _ = outbox.send_raw(text).await;
                 }
             });
+        }
+        methods::HUB_RELAY_OPEN => {
+            // A model call to a gateway the hub itself cannot reach, made
+            // here on its behalf (relay_calls.rs).
+            match serde_json::from_value::<berry_protocol::RunnerRelayOpenParams>(
+                frame.params.clone().unwrap_or(Value::Null),
+            ) {
+                Ok(params) => shared.relay_calls.open(frame.id, params),
+                Err(err) => {
+                    tracing::warn!(error = %err, "invalid hub.relay_open params");
+                    if let Some(id) = frame.id {
+                        let outbox = shared.outbox.clone();
+                        tokio::spawn(async move {
+                            let reply = json!({
+                                "id": id,
+                                "error": {"code": "invalid_params", "message": err.to_string()}
+                            });
+                            let _ = outbox.send_raw(reply.to_string()).await;
+                        });
+                    }
+                }
+            }
+        }
+        methods::HUB_RELAY_ABORT => {
+            match crate::relay_calls::abort_params(frame.params.clone().unwrap_or(Value::Null)) {
+                Ok(params) => shared.relay_calls.abort(&params.call_id),
+                Err(err) => tracing::warn!(error = %err, "invalid hub.relay_abort params"),
+            }
         }
         methods::HUB_COMMAND_CANCEL => {
             let params = frame.params.unwrap_or(Value::Null);

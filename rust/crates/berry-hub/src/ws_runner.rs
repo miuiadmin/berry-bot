@@ -288,6 +288,9 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
     // synthesize `terminal.exit` for their clients (also covers a connection
     // replaced by a newer hello for the same machine).
     crate::terminal::cleanup_runner_terminals(&state, conn_id);
+    // Nor can a model call it was making for the hub go on: its answer has
+    // no way back.
+    crate::relay::runner_went_away(&state, conn_id);
     drop(out_tx);
     writer.abort();
 }
@@ -392,6 +395,10 @@ async fn handle_frame(
                 params,
             )
             .await
+        }
+        methods::RUNNER_RELAY_CHUNK | methods::RUNNER_RELAY_END | methods::RUNNER_RELAY_FAILED => {
+            crate::relay::runner_relay_frame(state, conn_id, method.as_str(), params);
+            true
         }
         other => {
             tracing::debug!(method = %other, "unknown runner method");
@@ -511,6 +518,7 @@ async fn handle_hello(
         namespace: hello_namespace.clone(),
         agents: crate::availability::advertised_agents(hello.capabilities.as_ref()),
         keeps_turns: hello.active_turns.is_some(),
+        relays: hello.relays_model_calls.unwrap_or(false),
     };
     let old = {
         let mut guard = state.runners.write().await;

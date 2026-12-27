@@ -20661,6 +20661,13 @@
             "null"
           ]
         },
+        "relaysModelCalls": {
+          "description": "This runner makes model calls for the hub (`hub.relay_open`): the ones\nto a gateway the hub itself cannot reach. Absent on a runner that\ncannot, and ignored by a hub that knows nothing of it.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "runnerVersion": {
           "default": null,
           "type": [
@@ -20673,6 +20680,135 @@
         "machineId"
       ],
       "title": "RunnerHello",
+      "type": "object"
+    },
+    "RunnerRelayAbortParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`hub.relay_abort` params (hub -> runner).",
+      "properties": {
+        "callId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "callId"
+      ],
+      "title": "RunnerRelayAbortParams",
+      "type": "object"
+    },
+    "RunnerRelayChunk": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`runner.relay_chunk` notification params (runner -> hub): base64 bytes of\nthe gateway's answer, in order.",
+      "properties": {
+        "callId": {
+          "type": "string"
+        },
+        "data": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "callId",
+        "data"
+      ],
+      "title": "RunnerRelayChunk",
+      "type": "object"
+    },
+    "RunnerRelayEnd": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`runner.relay_end` notification params (runner -> hub): the gateway's\nanswer is over, whole.",
+      "properties": {
+        "callId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "callId"
+      ],
+      "title": "RunnerRelayEnd",
+      "type": "object"
+    },
+    "RunnerRelayFailed": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`runner.relay_failed` notification params (runner -> hub): the answer\nbroke before it was over.",
+      "properties": {
+        "callId": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "callId",
+        "message"
+      ],
+      "title": "RunnerRelayFailed",
+      "type": "object"
+    },
+    "RunnerRelayHead": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The answer to `hub.relay_open` (runner -> hub): the head of what the\ngateway answered. The headers are those the hub may pass back (the runner\nleaves out what belongs to its own hop).",
+      "properties": {
+        "headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "status": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "title": "RunnerRelayHead",
+      "type": "object"
+    },
+    "RunnerRelayOpenParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`hub.relay_open` params (hub -> runner): a model call to make on the\nhub's behalf, to a gateway the hub itself cannot reach — sent exactly as\nthe hub would have sent it, the gateway's key already where the gateway\nreads it. The runner answers `RunnerRelayHead`, then the gateway's bytes\nin `runner.relay_chunk` frames and `runner.relay_end`; a call that\ncannot be made is answered with an error. The body is text (`body`) when\nit is valid UTF-8, else base64 (`bodyB64`); neither for a bodyless call.",
+      "properties": {
+        "body": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bodyB64": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "callId": {
+          "type": "string"
+        },
+        "headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "method": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "callId",
+        "method",
+        "url"
+      ],
+      "title": "RunnerRelayOpenParams",
       "type": "object"
     },
     "RunnerSessionStateParams": {

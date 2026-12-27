@@ -28,6 +28,7 @@ pub mod probe;
 pub mod process;
 pub mod question;
 pub mod registry;
+pub mod relay_calls;
 pub mod spool;
 pub mod state;
 pub mod subagent;

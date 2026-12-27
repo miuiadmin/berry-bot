@@ -38,6 +38,14 @@ pub mod methods {
     /// (`CollectModelSetupRequest` → `CollectModelSetupResponse`).
     pub const HUB_COLLECT: &str = "hub.collect";
     pub const HUB_PROBE: &str = "hub.probe";
+    /// hub -> runner request: make a model call to a gateway on the hub's
+    /// behalf, from this machine — for a gateway the hub itself cannot reach
+    /// (`RunnerRelayOpenParams` → `RunnerRelayHead`). The answer follows in
+    /// `runner.relay_chunk` frames, up to `runner.relay_end`.
+    pub const HUB_RELAY_OPEN: &str = "hub.relay_open";
+    /// hub -> runner notification: the caller is gone or the hub will read no
+    /// further; the call is dropped on the machine (`RunnerRelayAbortParams`).
+    pub const HUB_RELAY_ABORT: &str = "hub.relay_abort";
     pub const HUB_PING: &str = "hub.ping";
 
     // client -> hub
@@ -77,6 +85,11 @@ pub mod methods {
     pub const RUNNER_TERMINAL_OUTPUT: &str = "runner.terminal_output";
     pub const RUNNER_TERMINAL_EXIT: &str = "runner.terminal_exit";
     pub const RUNNER_TERMINAL_ERROR: &str = "runner.terminal_error";
+
+    // runner -> hub (the answer to a `hub.relay_open` call)
+    pub const RUNNER_RELAY_CHUNK: &str = "runner.relay_chunk";
+    pub const RUNNER_RELAY_END: &str = "runner.relay_end";
+    pub const RUNNER_RELAY_FAILED: &str = "runner.relay_failed";
 }
 
 // ---------------------------------------------------------------------------
@@ -907,6 +920,11 @@ pub struct RunnerHello {
     /// that knows nothing of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_turns: Option<Vec<RunnerActiveTurn>>,
+    /// This runner makes model calls for the hub (`hub.relay_open`): the ones
+    /// to a gateway the hub itself cannot reach. Absent on a runner that
+    /// cannot, and ignored by a hub that knows nothing of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relays_model_calls: Option<bool>,
 }
 
 /// One turn a runner reports in [`RunnerHello::active_turns`].
@@ -1102,6 +1120,71 @@ pub struct RunnerTerminalExit {
 #[serde(rename_all = "camelCase")]
 pub struct RunnerTerminalError {
     pub terminal_id: String,
+    pub message: String,
+}
+
+/// `hub.relay_open` params (hub -> runner): a model call to make on the
+/// hub's behalf, to a gateway the hub itself cannot reach — sent exactly as
+/// the hub would have sent it, the gateway's key already where the gateway
+/// reads it. The runner answers `RunnerRelayHead`, then the gateway's bytes
+/// in `runner.relay_chunk` frames and `runner.relay_end`; a call that
+/// cannot be made is answered with an error. The body is text (`body`) when
+/// it is valid UTF-8, else base64 (`bodyB64`); neither for a bodyless call.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerRelayOpenParams {
+    pub call_id: String,
+    pub method: String,
+    pub url: String,
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_b64: Option<String>,
+}
+
+/// The answer to `hub.relay_open` (runner -> hub): the head of what the
+/// gateway answered. The headers are those the hub may pass back (the runner
+/// leaves out what belongs to its own hop).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerRelayHead {
+    pub status: u16,
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+}
+
+/// `hub.relay_abort` params (hub -> runner).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerRelayAbortParams {
+    pub call_id: String,
+}
+
+/// `runner.relay_chunk` notification params (runner -> hub): base64 bytes of
+/// the gateway's answer, in order.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerRelayChunk {
+    pub call_id: String,
+    pub data: String,
+}
+
+/// `runner.relay_end` notification params (runner -> hub): the gateway's
+/// answer is over, whole.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerRelayEnd {
+    pub call_id: String,
+}
+
+/// `runner.relay_failed` notification params (runner -> hub): the answer
+/// broke before it was over.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerRelayFailed {
+    pub call_id: String,
     pub message: String,
 }
 
@@ -1693,6 +1776,7 @@ pub struct TelemetryEventsResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn usage_summary_dtos_roundtrip_and_use_camel_case() {
@@ -2139,9 +2223,79 @@ mod tests {
             (methods::RUNNER_TERMINAL_OUTPUT, "runner.terminal_output"),
             (methods::RUNNER_TERMINAL_EXIT, "runner.terminal_exit"),
             (methods::RUNNER_TERMINAL_ERROR, "runner.terminal_error"),
+            (methods::HUB_RELAY_OPEN, "hub.relay_open"),
+            (methods::HUB_RELAY_ABORT, "hub.relay_abort"),
+            (methods::RUNNER_RELAY_CHUNK, "runner.relay_chunk"),
+            (methods::RUNNER_RELAY_END, "runner.relay_end"),
+            (methods::RUNNER_RELAY_FAILED, "runner.relay_failed"),
         ] {
             assert_eq!(name, method);
         }
+    }
+
+    #[test]
+    fn relay_frames_roundtrip() {
+        let open = RunnerRelayOpenParams {
+            call_id: "rc_1".into(),
+            method: "POST".into(),
+            url: "https://gateway.test/v1/messages?beta=true".into(),
+            headers: BTreeMap::from([
+                ("authorization".to_string(), "Bearer k".to_string()),
+                ("anthropic-version".to_string(), "2023-06-01".to_string()),
+            ]),
+            body: None,
+            body_b64: Some("aGk=".into()),
+        };
+        let v = serde_json::to_value(&open).unwrap();
+        assert_eq!(v["callId"], "rc_1");
+        assert_eq!(v["url"], "https://gateway.test/v1/messages?beta=true");
+        assert_eq!(v["headers"]["authorization"], "Bearer k");
+        assert_eq!(v["bodyB64"], "aGk=");
+        assert!(
+            v.get("body").is_none(),
+            "a body that is not text is not sent as text"
+        );
+        let back: RunnerRelayOpenParams = serde_json::from_value(v).unwrap();
+        assert_eq!(back, open);
+
+        // A runner built before this call says nothing of it: the hub reads
+        // that as "cannot".
+        let old: RunnerHello = serde_json::from_value(json!({"machineId": "m"})).unwrap();
+        assert_eq!(old.relays_model_calls, None);
+        let new: RunnerHello =
+            serde_json::from_value(json!({"machineId": "m", "relaysModelCalls": true})).unwrap();
+        assert_eq!(new.relays_model_calls, Some(true));
+
+        let head = RunnerRelayHead {
+            status: 200,
+            headers: BTreeMap::from([(
+                "content-type".to_string(),
+                "text/event-stream".to_string(),
+            )]),
+        };
+        assert_eq!(
+            serde_json::to_value(&head).unwrap(),
+            json!({"status": 200, "headers": {"content-type": "text/event-stream"}})
+        );
+        let chunk = RunnerRelayChunk {
+            call_id: "rc_1".into(),
+            data: "aGk=".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&chunk).unwrap(),
+            json!({"callId": "rc_1", "data": "aGk="})
+        );
+        let failed = RunnerRelayFailed {
+            call_id: "rc_1".into(),
+            message: "the gateway's stream broke".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&failed).unwrap(),
+            json!({"callId": "rc_1", "message": "the gateway's stream broke"})
+        );
+        let abort: RunnerRelayAbortParams =
+            serde_json::from_value(json!({"callId": "rc_1"})).unwrap();
+        assert_eq!(abort.call_id, "rc_1");
     }
 
     #[test]

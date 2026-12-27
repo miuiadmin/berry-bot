@@ -96,6 +96,7 @@ mod tests {
                     .collect::<Vec<_>>()
             }),
             keeps_turns: false,
+            relays: false,
         }
     }
 

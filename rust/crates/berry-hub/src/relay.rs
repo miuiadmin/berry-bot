@@ -9,24 +9,41 @@
 //! back as it came, status and headers included. Every call (and refusal)
 //! is recorded, never with a key, a token or anything that was said.
 //!
+//! Some gateways the hub itself cannot reach — one on a machine's own
+//! network, or a proxy on a machine's loopback. When the hub cannot connect
+//! to a gateway (and for a while after), the call is handed instead to a
+//! machine that can: the one the call comes from, else one that holds the
+//! gateway's key. That machine's runner makes exactly the call the hub would
+//! have made, with the key where the token was, and carries the gateway's
+//! answer back piece by piece; the record of the call names the machine.
+//!
 //! The relay has its own limits (per session, per address, and for callers
 //! without a token), so the router's generic guard leaves its path alone.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderName, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use berry_protocol::{ModelCallAuditRow, dsh_route_address};
+use base64::Engine;
+use berry_protocol::{
+    ModelCallAuditRow, RunnerRelayAbortParams, RunnerRelayChunk, RunnerRelayEnd, RunnerRelayFailed,
+    RunnerRelayHead, RunnerRelayOpenParams, dsh_route_address, methods,
+};
 use berry_store::RelayTokenRow;
+use bytes::Bytes;
+use futures_util::Stream;
 use serde_json::json;
+use tokio::sync::mpsc;
 
-use crate::model_catalog::SourceEntry;
-use crate::state::AppState;
+use crate::model_catalog::{Snapshot, SourceEntry};
+use crate::state::{AppState, RunnerHandle};
 
 /// Largest request body forwarded (32 MiB).
 pub const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
@@ -38,6 +55,21 @@ pub const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 pub const MAX_CALL: Duration = Duration::from_secs(1800);
 /// The gateway id of dsh's pointed fixed route: the request's model decides.
 pub const FIXED_ROUTE: &str = "fixed";
+/// The largest body a machine is asked to carry: it travels in one frame,
+/// and a runner socket takes 8 MiB of a message. A larger body is only ever
+/// sent by the hub itself.
+pub const MAX_VIA_BODY_BYTES: usize = 6 * 1024 * 1024;
+/// Pieces of one answer the hub keeps for its caller before it stops
+/// reading and drops the call: a caller too slow to read is not owed memory.
+pub const VIA_BUFFER: usize = 16;
+/// How long the hub holds what it knows of a gateway's reach (a call that
+/// could not connect, or its own last try): longer than it takes to try
+/// again, so what it holds never lapses between tries.
+pub const UNREACHABLE_FOR_MS: i64 = 10 * 60 * 1000;
+/// How often the hub tries each of its gateways itself.
+const HUB_REACH_EVERY: Duration = Duration::from_secs(5 * 60);
+/// Each try gets this long.
+const REACH_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 
 const HOP_BY_HOP: &[&str] = &[
     "host",
@@ -368,6 +400,78 @@ fn header_value(headers: &HeaderMap, name: &str) -> Option<String> {
 }
 
 // ---------------------------------------------------------------------------
+// Which gateways the hub cannot reach, and the calls machines make for it
+// ---------------------------------------------------------------------------
+
+/// What the hub knows of its own reach of each gateway, and until when it
+/// holds it. A gateway it cannot connect to is called through a machine
+/// until a call or the hub's next try gets through.
+#[derive(Default)]
+pub struct RelayRoutes {
+    unreachable: Mutex<HashMap<String, i64>>,
+    /// When the hub last tried its gateways itself.
+    tried: Mutex<Option<Instant>>,
+}
+
+impl RelayRoutes {
+    /// Note that the hub could not connect to `source`. Whether that is news.
+    pub fn mark_unreachable(&self, source: &str, now_ms: i64) -> bool {
+        self.note_reach(source, false, now_ms)
+    }
+
+    /// Note what the hub's own try of `source` came to, and whether the hub
+    /// held the opposite before.
+    pub fn note_reach(&self, source: &str, reachable: bool, now_ms: i64) -> bool {
+        let mut unreachable = self
+            .unreachable
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if reachable {
+            unreachable.remove(source).is_some()
+        } else {
+            unreachable
+                .insert(source.to_string(), now_ms + UNREACHABLE_FOR_MS)
+                .is_none()
+        }
+    }
+
+    /// Whether the hub holds that it cannot reach `source`.
+    pub fn is_unreachable(&self, source: &str, now_ms: i64) -> bool {
+        self.unreachable
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(source)
+            .is_some_and(|until| *until > now_ms)
+    }
+}
+
+/// How a call the hub handed to a machine ended, for its reader when the
+/// pieces run out.
+#[derive(Debug, Clone)]
+pub enum CallClosed {
+    /// The gateway's answer is over, whole.
+    Ended,
+    /// It broke, and why (the code says which way).
+    Broke(String, &'static str),
+}
+
+/// A call a machine is making for the hub, while the hub reads it.
+#[derive(Clone)]
+pub struct RelayCallSlot {
+    pub call_id: String,
+    /// The runner connection the call was handed to: pieces of it come from
+    /// that connection or from none.
+    pub conn_id: u64,
+    pub tx: mpsc::Sender<Bytes>,
+    /// Where the machine is told to drop the call.
+    pub abort_to: mpsc::Sender<String>,
+    pub closed: Arc<Mutex<Option<CallClosed>>>,
+}
+
+/// Calls machines are making for the hub right now, by call id.
+pub type RelayCallSlots = Arc<std::sync::Mutex<HashMap<String, RelayCallSlot>>>;
+
+// ---------------------------------------------------------------------------
 // Handler
 // ---------------------------------------------------------------------------
 
@@ -632,96 +736,690 @@ pub async fn relay(
 
     // The request as it came, minus what the hop itself owns, with the key
     // exactly where the token was.
-    let mut request = state.relay_http.request(method, &url);
+    let mut forward = HeaderMap::new();
     for (name, value) in headers.iter() {
-        let name = name.as_str();
-        if HOP_BY_HOP.contains(&name)
-            || TOKEN_PLACES.contains(&name)
-            || name.starts_with(PRIVATE_PREFIX)
+        if HOP_BY_HOP.contains(&name.as_str())
+            || TOKEN_PLACES.contains(&name.as_str())
+            || name.as_str().starts_with(PRIVATE_PREFIX)
         {
             continue;
         }
+        forward.insert(name.clone(), value.clone());
+    }
+    let key_value = if token_place == "authorization" {
+        format!("Bearer {key}")
+    } else {
+        key.clone()
+    };
+    let Ok(key_value) = key_value.parse() else {
+        record.finish(
+            "error",
+            Some("the gateway's key cannot be sent as it is".to_string()),
+            Some("gateway-key".to_string()),
+        );
+        return error_response(
+            StatusCode::BAD_GATEWAY,
+            "api_error",
+            "the gateway's key cannot be sent as it is",
+            "gateway-key",
+        );
+    };
+    forward.insert(token_place, key_value);
+
+    // A gateway the hub has found it cannot reach is called through a machine
+    // that can (the machine the call comes from, else one that holds the
+    // gateway's key). For every other gateway the hub's own call comes first,
+    // and a machine takes over only when that call cannot even connect.
+    let source_id = entry.source.id.clone();
+    let holder = relay_holder(&state, &snap, &source_id, &token_row.machine_id).await;
+    let machine_possible = body_bytes.len() <= MAX_VIA_BODY_BYTES;
+    let machine_first =
+        machine_possible && holder.is_some() && state.relay_routes.is_unreachable(&source_id, now);
+    let mut direct = None;
+    if !machine_first {
+        let attempt = send_direct(&state, &method, &url, &forward, body_bytes.clone()).await;
+        if let Err((_, _, true)) = &attempt
+            && state.relay_routes.mark_unreachable(&source_id, now)
+        {
+            tracing::info!(
+                source = %source_id,
+                "the hub cannot reach this gateway: its calls go through a machine until it can"
+            );
+        }
+        direct = Some(attempt);
+    }
+    let opened = if let Some(Ok(response)) = direct {
+        Opened::Direct(response)
+    } else if let Some((machine_id, handle)) = holder.filter(|_| machine_possible) {
+        match open_via_machine(
+            &state,
+            &machine_id,
+            &handle,
+            &method,
+            &url,
+            &forward,
+            &body_bytes,
+            &mut record,
+        )
+        .await
+        {
+            Ok(opened) => opened,
+            Err(response) => return response,
+        }
+    } else {
+        match direct {
+            Some(Err((reason, code, _))) => {
+                record.finish("error", Some(reason), Some(code.to_string()));
+                return unreachable_response(code);
+            }
+            // Held unreachable with no machine to call through: the hub's
+            // own try, however it goes.
+            _ => match send_direct(&state, &method, &url, &forward, body_bytes).await {
+                Ok(response) => Opened::Direct(response),
+                Err((reason, code, _)) => {
+                    record.finish("error", Some(reason), Some(code.to_string()));
+                    return unreachable_response(code);
+                }
+            },
+        }
+    };
+
+    let (status, mut response_headers, pieces) = match opened {
+        Opened::Direct(upstream) => {
+            let status =
+                StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+            let mut response_headers = HeaderMap::new();
+            for name in upstream.headers().keys() {
+                let Some(value) = upstream.headers().get(name) else {
+                    continue;
+                };
+                if NOT_FORWARDED_BACK.contains(&name.as_str())
+                    || name.as_str().starts_with(PRIVATE_PREFIX)
+                {
+                    continue;
+                }
+                response_headers.insert(name, value.clone());
+            }
+            (status, response_headers, direct_pieces(upstream))
+        }
+        Opened::Machine(answer) => {
+            let MachineAnswer { head, rx, guard } = *answer;
+            let status = StatusCode::from_u16(head.status).unwrap_or(StatusCode::BAD_GATEWAY);
+            let mut response_headers = HeaderMap::new();
+            for (name, value) in &head.headers {
+                if let (Ok(name), Ok(value)) =
+                    (HeaderName::from_bytes(name.as_bytes()), value.parse())
+                {
+                    response_headers.insert(name, value);
+                }
+            }
+            (status, response_headers, machine_pieces(rx, guard))
+        }
+    };
+    record.row.status = Some(status.as_u16() as i64);
+    response_headers.insert("cache-control", "no-cache".parse().unwrap());
+    response_headers.insert("x-accel-buffering", "no".parse().unwrap());
+
+    let mut response = Response::builder()
+        .status(status)
+        .body(answer_body(pieces, record))
+        .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response());
+    *response.headers_mut() = response_headers;
+    response
+}
+
+/// The hub's own call to the gateway. `Err` carries what to say of it, the
+/// code to record, and whether the gateway could not even be connected to
+/// (the one failure a machine may do better at).
+async fn send_direct(
+    state: &AppState,
+    method: &Method,
+    url: &str,
+    forward: &HeaderMap,
+    body: Vec<u8>,
+) -> Result<reqwest::Response, (String, &'static str, bool)> {
+    let mut request = state.relay_http.request(method.clone(), url);
+    for (name, value) in forward.iter() {
         request = request.header(name, value);
     }
-    request = match token_place {
-        "authorization" => request.header("authorization", format!("Bearer {key}")),
-        place => request.header(place, key.as_str()),
-    };
-    let upstream = tokio::time::timeout(FIRST_BYTE_TIMEOUT, request.body(body_bytes).send()).await;
-    let upstream = match upstream {
-        Ok(Ok(response)) => response,
+    match tokio::time::timeout(FIRST_BYTE_TIMEOUT, request.body(body).send()).await {
+        Ok(Ok(response)) => Ok(response),
         Ok(Err(err)) => {
+            let reason = if err.is_timeout() {
+                "the gateway did not answer in time".to_string()
+            } else {
+                format!("the gateway could not be reached: {err}")
+            };
             let code = if err.is_timeout() {
                 "gateway-first-byte-timeout"
             } else {
                 "gateway-unreachable"
             };
-            record.finish(
-                "error",
-                Some(format!("the gateway could not be reached: {err}")),
-                Some(code.to_string()),
-            );
-            return error_response(
-                StatusCode::BAD_GATEWAY,
-                "api_error",
-                "the gateway could not be reached",
-                code,
-            );
+            Err((reason, code, err.is_connect()))
         }
-        Err(_) => {
+        Err(_) => Err((
+            "the gateway did not answer in time".to_string(),
+            "gateway-first-byte-timeout",
+            false,
+        )),
+    }
+}
+
+/// What the caller is answered when the gateway could not be reached, on
+/// the hub's own try or on a machine's.
+fn unreachable_response(code: &str) -> Response {
+    let (status, message) = match code {
+        "gateway-first-byte-timeout" => (
+            StatusCode::GATEWAY_TIMEOUT,
+            "the gateway did not answer in time",
+        ),
+        "machine-went-away" => (
+            StatusCode::BAD_GATEWAY,
+            "the machine that was to make this call went away",
+        ),
+        _ => (StatusCode::BAD_GATEWAY, "the gateway could not be reached"),
+    };
+    error_response(status, "api_error", message, code)
+}
+
+// ---------------------------------------------------------------------------
+// A call made by a machine
+// ---------------------------------------------------------------------------
+
+/// A call as the hub got it through: from the gateway itself, or as a
+/// machine carries it back.
+enum Opened {
+    Direct(reqwest::Response),
+    Machine(Box<MachineAnswer>),
+}
+
+/// A call a machine is making: the gateway's head, and how its bytes are read.
+struct MachineAnswer {
+    head: RunnerRelayHead,
+    rx: mpsc::Receiver<Bytes>,
+    guard: MachineCall,
+}
+
+/// The machine to make a call to `source` on the hub's behalf, when the hub
+/// cannot: one that holds the gateway's key — it is a machine that reaches
+/// the gateway — the one the call comes from first among them; and when no
+/// machine holds it (a key put in by hand), the machine the call comes from.
+/// Only a runner that said it makes such calls is asked.
+async fn relay_holder(
+    state: &AppState,
+    snap: &Snapshot,
+    source: &str,
+    caller: &str,
+) -> Option<(String, RunnerHandle)> {
+    let runners = state.runners.read().await;
+    let source = source.to_string();
+    let holders: Vec<&berry_store::CatalogMachineRow> = snap
+        .machines
+        .iter()
+        .filter(|machine| {
+            machine.record.held_here("claude").contains(&source)
+                || machine.record.held_here("dsh").contains(&source)
+        })
+        .collect();
+    let asked = |machine_id: &str| {
+        runners
+            .get(machine_id)
+            .filter(|handle| handle.relays)
+            .cloned()
+            .map(|handle| (machine_id.to_string(), handle))
+    };
+    let from_caller = holders
+        .iter()
+        .any(|machine| machine.machine_id == caller)
+        .then(|| asked(caller))
+        .flatten();
+    from_caller
+        .or_else(|| {
+            holders
+                .iter()
+                .find_map(|machine| asked(&machine.machine_id))
+        })
+        .or_else(|| asked(caller))
+}
+
+/// Hand the call to `handle` and wait for the gateway's head.
+#[allow(clippy::too_many_arguments)]
+async fn open_via_machine(
+    state: &AppState,
+    machine_id: &str,
+    handle: &RunnerHandle,
+    method: &Method,
+    url: &str,
+    forward: &HeaderMap,
+    body: &[u8],
+    record: &mut CallRecord,
+) -> Result<Opened, Response> {
+    let mut headers = BTreeMap::new();
+    for (name, value) in forward.iter() {
+        let Ok(value) = value.to_str() else {
             record.finish(
-                "error",
-                Some("the gateway did not answer in time".to_string()),
-                Some("gateway-first-byte-timeout".to_string()),
+                "refused",
+                Some("a header of this call cannot be carried".to_string()),
+                Some("bad-request".to_string()),
             );
-            return error_response(
-                StatusCode::GATEWAY_TIMEOUT,
-                "api_error",
-                "the gateway did not answer in time",
+            return Err(error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request_error",
+                "a header of this call cannot be carried",
+                "bad-request",
+            ));
+        };
+        headers.insert(name.as_str().to_string(), value.to_string());
+    }
+    let call_id = state.gen_id("rc");
+    let (tx, rx) = mpsc::channel(VIA_BUFFER);
+    let closed = Arc::new(Mutex::new(None));
+    let slot = RelayCallSlot {
+        call_id: call_id.clone(),
+        conn_id: handle.conn_id,
+        tx,
+        abort_to: handle.tx.clone(),
+        closed: closed.clone(),
+    };
+    // Reads as long as the hub does: dropped when they stop before the
+    // answer is over, and then the machine is told to drop the call.
+    let guard = MachineCall {
+        state: state.clone(),
+        call_id: call_id.clone(),
+        abort_to: handle.tx.clone(),
+        closed: closed.clone(),
+    };
+    let params = RunnerRelayOpenParams {
+        call_id,
+        method: method.as_str().to_string(),
+        url: url.to_string(),
+        headers,
+        body: std::str::from_utf8(body).ok().map(str::to_string),
+        body_b64: std::str::from_utf8(body)
+            .err()
+            .map(|_| base64::engine::general_purpose::STANDARD.encode(body)),
+    };
+    let Ok(params) = serde_json::to_value(&params) else {
+        record.finish(
+            "error",
+            Some("the call could not be written".to_string()),
+            Some("internal".to_string()),
+        );
+        return Err(error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "api_error",
+            "the call could not be written",
+            "internal",
+        ));
+    };
+    state
+        .relay_calls
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(slot.call_id.clone(), slot);
+    let answer = crate::state::runner_request(
+        state,
+        handle,
+        methods::HUB_RELAY_OPEN,
+        params,
+        FIRST_BYTE_TIMEOUT,
+    )
+    .await;
+    // A machine still waiting on the gateway is told to stop.
+    let head = match answer {
+        Ok(value) => serde_json::from_value::<RunnerRelayHead>(value).map_err(|err| {
+            (
+                "machine-call-failed",
+                format!("the machine's answer could not be read: {err}"),
+            )
+        }),
+        Err(rpc) => Err(match rpc.code.as_str() {
+            "gateway-unreachable" => (
+                "gateway-unreachable",
+                format!("the gateway could not be reached ({})", rpc.message),
+            ),
+            "gateway-first-byte-timeout" | "timeout" => (
                 "gateway-first-byte-timeout",
-            );
+                format!("the gateway did not answer in time ({})", rpc.message),
+            ),
+            _ => (
+                "machine-went-away",
+                format!(
+                    "the machine that was to make this call went away ({})",
+                    rpc.message
+                ),
+            ),
+        }),
+    };
+    let head = match head {
+        Ok(head) => head,
+        Err((code, reason)) => {
+            drop(guard);
+            record.finish("error", Some(reason), Some(code.to_string()));
+            return Err(unreachable_response(code));
         }
     };
+    record.row.provider = Some(machine_id.to_string());
+    Ok(Opened::Machine(Box::new(MachineAnswer { head, rx, guard })))
+}
 
-    let status =
-        StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-    record.row.status = Some(status.as_u16() as i64);
-    let mut response_headers = HeaderMap::new();
-    let upstream_headers = upstream.headers().clone();
-    for (name, value) in upstream_headers {
-        let name = name.expect("a header that came by name");
-        if NOT_FORWARDED_BACK.contains(&name.as_str()) || name.as_str().starts_with(PRIVATE_PREFIX)
-        {
-            continue;
+/// A call the hub handed to a machine, as long as the hub reads it: when
+/// the reading stops before the answer is over, the machine is told to drop
+/// the call.
+struct MachineCall {
+    state: AppState,
+    call_id: String,
+    abort_to: mpsc::Sender<String>,
+    /// How the call ended, for the reader when the pieces run out.
+    closed: Arc<Mutex<Option<CallClosed>>>,
+}
+
+impl Drop for MachineCall {
+    fn drop(&mut self) {
+        let Some(_) = take_slot(&self.state, &self.call_id) else {
+            // The machine ended the answer itself, or went away.
+            return;
+        };
+        let frame = json!({
+            "method": methods::HUB_RELAY_ABORT,
+            "params": RunnerRelayAbortParams {
+                call_id: self.call_id.clone()
+            }
+        });
+        if let Ok(text) = serde_json::to_string(&frame) {
+            let _ = self.abort_to.try_send(text);
         }
-        response_headers.insert(name, value);
     }
-    response_headers.insert("cache-control", "no-cache".parse().unwrap());
-    response_headers.insert("x-accel-buffering", "no".parse().unwrap());
+}
 
+fn take_slot(state: &AppState, call_id: &str) -> Option<RelayCallSlot> {
+    state
+        .relay_calls
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(call_id)
+}
+
+/// End a call from the hub's side: its reader hears why, and the machine is
+/// told to stop making it.
+fn drop_call(state: &AppState, call_id: &str, reason: String, code: &'static str) {
+    let Some(slot) = take_slot(state, call_id) else {
+        return;
+    };
+    *slot.closed.lock().unwrap_or_else(|p| p.into_inner()) = Some(CallClosed::Broke(reason, code));
+    let frame = json!({
+        "method": methods::HUB_RELAY_ABORT,
+        "params": RunnerRelayAbortParams {
+            call_id: call_id.to_string()
+        }
+    });
+    if let Ok(text) = serde_json::to_string(&frame) {
+        let _ = slot.abort_to.try_send(text);
+    }
+}
+
+/// A frame of a call's answer from a runner. Pieces from a connection other
+/// than the one the call was handed to are not its own, and are ignored.
+pub fn runner_relay_frame(state: &AppState, conn_id: u64, method: &str, params: serde_json::Value) {
+    match method {
+        methods::RUNNER_RELAY_CHUNK => {
+            let Ok(chunk) = serde_json::from_value::<RunnerRelayChunk>(params) else {
+                return;
+            };
+            let sent = state
+                .relay_calls
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get(&chunk.call_id)
+                .filter(|slot| slot.conn_id == conn_id)
+                .cloned()
+                .map(|slot| {
+                    base64::engine::general_purpose::STANDARD
+                        .decode(&chunk.data)
+                        .map(|bytes| slot.tx.try_send(Bytes::from(bytes)))
+                });
+            match sent {
+                Some(Ok(Ok(()))) => {}
+                Some(Err(_)) => drop_call(
+                    state,
+                    &chunk.call_id,
+                    "the machine's bytes did not decode".to_string(),
+                    "machine-call-failed",
+                ),
+                Some(Ok(Err(_))) => drop_call(
+                    state,
+                    &chunk.call_id,
+                    "the hub's caller reads this answer too slowly".to_string(),
+                    "machine-buffer-full",
+                ),
+                None => {}
+            }
+        }
+        methods::RUNNER_RELAY_END => {
+            let Ok(end) = serde_json::from_value::<RunnerRelayEnd>(params) else {
+                return;
+            };
+            if let Some(slot) =
+                take_slot(state, &end.call_id).filter(|slot| slot.conn_id == conn_id)
+            {
+                *slot.closed.lock().unwrap_or_else(|p| p.into_inner()) = Some(CallClosed::Ended);
+            }
+        }
+        methods::RUNNER_RELAY_FAILED => {
+            let Ok(failed) = serde_json::from_value::<RunnerRelayFailed>(params) else {
+                return;
+            };
+            if let Some(slot) =
+                take_slot(state, &failed.call_id).filter(|slot| slot.conn_id == conn_id)
+            {
+                let code = if failed.message.ends_with("went silent") {
+                    "gateway-stream-idle-timeout"
+                } else {
+                    "gateway-stream-failed"
+                };
+                *slot.closed.lock().unwrap_or_else(|p| p.into_inner()) =
+                    Some(CallClosed::Broke(failed.message, code));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// No more pieces come from `conn_id`: the calls it was making are over,
+/// and their readers hear why.
+pub fn runner_went_away(state: &AppState, conn_id: u64) {
+    let mut calls = state
+        .relay_calls
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    calls.retain(|_, slot| {
+        if slot.conn_id != conn_id {
+            return true;
+        }
+        *slot.closed.lock().unwrap_or_else(|p| p.into_inner()) = Some(CallClosed::Broke(
+            "the machine that made this call went away".to_string(),
+            "machine-went-away",
+        ));
+        false
+    });
+}
+
+/// Try every gateway the hub holds a key for, from the hub itself, and hold
+/// what came of each: which calls the hub makes itself and which it hands to
+/// a machine. On the catalog's probe rhythm, no more often than
+/// [`HUB_REACH_EVERY`].
+pub async fn probe_hub_reach(state: &AppState) {
+    if state
+        .relay_routes
+        .tried
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .is_some_and(|at| at.elapsed() < HUB_REACH_EVERY)
+    {
+        return;
+    }
+    let Ok(prober) = berry_probe::Prober::new(REACH_PROBE_TIMEOUT) else {
+        return;
+    };
+    let snap = state.model_catalog.snapshot().await;
+    let keys: Vec<(String, String, String)> = snap
+        .sources
+        .iter()
+        .filter(|entry| entry.source.serves("claude") || entry.source.serves("dsh"))
+        .filter_map(|entry| {
+            let key = state.model_catalog.open_key(&snap, &entry.source.id)?;
+            Some((
+                entry.source.id.clone(),
+                entry.source.base_url.clone(),
+                String::from_utf8_lossy(&key).to_string(),
+            ))
+        })
+        .collect();
+    if keys.is_empty() {
+        // Nothing to try yet: the first key to arrive is tried on the next tick.
+        return;
+    }
+    *state
+        .relay_routes
+        .tried
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Instant::now());
+    let now = crate::state::now_ms();
+    let prober = &prober;
+    let tries = futures_util::future::join_all(keys.iter().map(|(id, base, key)| async move {
+        let probed = prober
+            .probe(
+                base,
+                Some(key.as_str()),
+                None,
+                berry_protocol::DSH_DEFAULT_PROTOCOL,
+            )
+            .await;
+        (id, probed.state != "unreachable", probed.reason_code)
+    }))
+    .await;
+    for (id, reachable, why) in tries {
+        if state.relay_routes.note_reach(id, reachable, now) {
+            tracing::info!(
+                source = %id,
+                reachable,
+                why = %why,
+                "what the hub itself can reach changed"
+            );
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The answer, as it comes back
+// ---------------------------------------------------------------------------
+
+/// One step of an answer.
+enum Piece {
+    Data(Bytes),
+    /// The gateway's answer is over, whole.
+    Ended,
+    /// It broke before that.
+    Broke {
+        reason: String,
+        code: &'static str,
+    },
+}
+
+/// The gateway's bytes as they come from the gateway: nothing after its
+/// last piece, whether it ended or broke.
+fn direct_pieces(upstream: reqwest::Response) -> Pin<Box<dyn Stream<Item = Piece> + Send>> {
+    Box::pin(futures_util::stream::unfold(
+        Some(upstream),
+        |state| async move {
+            let mut upstream = state?;
+            match tokio::time::timeout(STREAM_IDLE_TIMEOUT, upstream.chunk()).await {
+                Ok(Ok(Some(bytes))) => Some((Piece::Data(bytes), Some(upstream))),
+                Ok(Ok(None)) => Some((Piece::Ended, None)),
+                Ok(Err(err)) => Some((
+                    Piece::Broke {
+                        reason: format!("the gateway's stream broke: {err}"),
+                        code: "gateway-stream-failed",
+                    },
+                    None,
+                )),
+                Err(_) => Some((
+                    Piece::Broke {
+                        reason: "the gateway's stream went silent".to_string(),
+                        code: "gateway-stream-idle-timeout",
+                    },
+                    None,
+                )),
+            }
+        },
+    ))
+}
+
+/// The gateway's bytes as a machine carries them back. The call lives as
+/// long as the reading does: when the reading stops before the answer is
+/// over, the machine is told to drop the call.
+fn machine_pieces(
+    rx: mpsc::Receiver<Bytes>,
+    guard: MachineCall,
+) -> Pin<Box<dyn Stream<Item = Piece> + Send>> {
+    Box::pin(futures_util::stream::unfold(
+        Some((rx, guard)),
+        |state| async move {
+            let (mut rx, guard) = state?;
+            match tokio::time::timeout(STREAM_IDLE_TIMEOUT, rx.recv()).await {
+                Ok(Some(bytes)) => Some((Piece::Data(bytes), Some((rx, guard)))),
+                Ok(None) => {
+                    // The machine is done sending — or was told to be.
+                    let how = guard
+                        .closed
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .take();
+                    let piece = match how {
+                        Some(CallClosed::Ended) => Piece::Ended,
+                        Some(CallClosed::Broke(reason, code)) => Piece::Broke { reason, code },
+                        None => Piece::Broke {
+                            reason: "the machine that made this call went away".to_string(),
+                            code: "machine-went-away",
+                        },
+                    };
+                    Some((piece, None))
+                }
+                Err(_) => Some((
+                    Piece::Broke {
+                        reason: "the gateway's stream went silent".to_string(),
+                        code: "gateway-stream-idle-timeout",
+                    },
+                    None,
+                )),
+            }
+        },
+    ))
+}
+
+/// The caller's body: the pieces as they come, each timed as the relay's
+/// limits say, and the call written down when it is over — however it ends.
+fn answer_body(mut pieces: Pin<Box<dyn Stream<Item = Piece> + Send>>, record: CallRecord) -> Body {
     let stream =
-        futures_util::stream::unfold((upstream, record), |(mut upstream, record)| async move {
+        futures_util::stream::poll_fn(move |cx| -> Poll<Option<Result<Bytes, std::io::Error>>> {
             if record.started.elapsed() > MAX_CALL {
                 record.finish(
                     "error",
                     Some("the call ran past the hub's time limit".to_string()),
                     Some("hub-time-limit".to_string()),
                 );
-                return Some((
-                    Err(std::io::Error::other(
-                        "the call ran past the hub's time limit",
-                    )),
-                    (upstream, record),
-                ));
+                return Poll::Ready(Some(Err(std::io::Error::other(
+                    "the call ran past the hub's time limit",
+                ))));
             }
-            match tokio::time::timeout(STREAM_IDLE_TIMEOUT, upstream.chunk()).await {
-                Ok(Ok(Some(bytes))) => {
+            match pieces.as_mut().poll_next(cx) {
+                Poll::Ready(Some(Piece::Data(bytes))) => {
                     record
                         .bytes_out
                         .fetch_add(bytes.len() as i64, Ordering::Relaxed);
-                    Some((Ok(bytes), (upstream, record)))
+                    Poll::Ready(Some(Ok(bytes)))
                 }
-                Ok(Ok(None)) => {
+                Poll::Ready(Some(Piece::Ended)) => {
                     let status = record.row.status.unwrap_or(0);
                     if (400..600).contains(&status) {
                         record.finish(
@@ -732,41 +1430,17 @@ pub async fn relay(
                     } else {
                         record.finish("ok", None, Some("ok".to_string()));
                     }
-                    None
+                    Poll::Ready(None)
                 }
-                Ok(Err(err)) => {
-                    record.finish(
-                        "error",
-                        Some(format!("the gateway's stream broke: {err}")),
-                        Some("gateway-stream-failed".to_string()),
-                    );
-                    Some((
-                        Err(std::io::Error::other("the gateway's stream broke")),
-                        (upstream, record),
-                    ))
+                Poll::Ready(Some(Piece::Broke { reason, code })) => {
+                    record.finish("error", Some(reason.clone()), Some(code.to_string()));
+                    Poll::Ready(Some(Err(std::io::Error::other(reason))))
                 }
-                Err(_) => {
-                    record.finish(
-                        "error",
-                        Some("the gateway's stream went silent".to_string()),
-                        Some("gateway-stream-idle-timeout".to_string()),
-                    );
-                    Some((
-                        Err(std::io::Error::new(
-                            std::io::ErrorKind::TimedOut,
-                            "the gateway's stream went silent",
-                        )),
-                        (upstream, record),
-                    ))
-                }
+                Poll::Ready(None) => Poll::Ready(None),
+                Poll::Pending => Poll::Pending,
             }
         });
-    let mut response = Response::builder()
-        .status(status)
-        .body(Body::from_stream(stream))
-        .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response());
-    *response.headers_mut() = response_headers;
-    response
+    Body::from_stream(stream)
 }
 
 fn protocol_of<'a>(agent: &str, entry: &'a SourceEntry) -> &'a str {
@@ -836,6 +1510,22 @@ mod tests {
             Some("gemini-4".to_string())
         );
         assert_eq!(model_of_path("anthropic-messages", "v1/messages"), None);
+    }
+
+    #[test]
+    fn the_hub_holds_what_it_knows_of_a_gateway_until_it_tries_again() {
+        let routes = RelayRoutes::default();
+        assert!(!routes.is_unreachable("src_a", 1_000));
+        assert!(routes.note_reach("src_a", false, 1_000), "news");
+        assert!(routes.is_unreachable("src_a", 1_000 + UNREACHABLE_FOR_MS - 1));
+        assert!(!routes.is_unreachable("src_a", 1_000 + UNREACHABLE_FOR_MS));
+        assert!(!routes.note_reach("src_a", false, 2_000), "already held");
+        assert!(routes.note_reach("src_a", true, 3_000), "a change");
+        assert!(!routes.is_unreachable("src_a", 3_000));
+        assert!(
+            !routes.note_reach("src_b", true, 3_000),
+            "nothing was held of it"
+        );
     }
 
     #[test]

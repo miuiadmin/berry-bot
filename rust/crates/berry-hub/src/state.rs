@@ -25,7 +25,7 @@ use crate::http_guard::HttpRateLimiter;
 use crate::model_catalog::{CatalogError as ModelCatalogError, ModelCatalog};
 use crate::model_keys::KeyCipher;
 use crate::notify::Notifier;
-use crate::relay::RelayLimits;
+use crate::relay::{RelayCallSlots, RelayLimits, RelayRoutes};
 use crate::terminal::TerminalHandle;
 use crate::ws_util::notification;
 
@@ -53,6 +53,10 @@ pub struct RunnerHandle {
     /// reconnect, so what it runs is not assumed lost when the connection
     /// drops — it is settled against its next hello.
     pub keeps_turns: bool,
+    /// Whether the runner said in its hello that it makes model calls for
+    /// the hub (`relaysModelCalls`): a gateway the hub itself cannot reach is
+    /// then called through it.
+    pub relays: bool,
 }
 
 impl RunnerHandle {
@@ -157,6 +161,13 @@ pub struct AppState {
     /// Requests the hub sent a runner (e.g. `hub.collect`), awaiting their
     /// answers, by request id.
     pub runner_rpc: PendingRunnerRequests,
+    /// Model calls machines are making for the hub (`hub.relay_open`), by
+    /// call id. A short synchronous `std::sync::Mutex`: guards are never
+    /// held across an `.await`, and pieces go in with `try_send`.
+    pub relay_calls: RelayCallSlots,
+    /// The gateways the hub found it cannot reach itself, and until when it
+    /// holds that; such a gateway is called through a machine.
+    pub relay_routes: Arc<RelayRoutes>,
     /// What the session-task scheduler remembers between ticks (C-06, H-14).
     /// A short synchronous `std::sync::Mutex`: never held across an `.await`.
     pub task_runtime: std::sync::Arc<std::sync::Mutex<crate::session_tasks::TaskRuntime>>,
@@ -194,6 +205,10 @@ impl AppState {
         );
         let relay_http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
+            // Connecting is its own, short wait: a gateway the hub has no
+            // way to must not hold a call for the whole first-byte time
+            // before a machine takes it over.
+            .connect_timeout(Duration::from_secs(10))
             .build()
             .map_err(|err| CatalogError(format!("relay http client: {err}")))?;
         Ok(Self {
@@ -217,6 +232,8 @@ impl AppState {
             relay_limits: Arc::new(RelayLimits::new()),
             relay_http,
             runner_rpc: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            relay_calls: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            relay_routes: Arc::new(RelayRoutes::default()),
             task_runtime: std::sync::Arc::new(std::sync::Mutex::new(
                 crate::session_tasks::TaskRuntime::default(),
             )),

@@ -725,9 +725,12 @@ pub fn collect_if_stale(state: &AppState, machine_id: &str, capabilities: Option
 
 /// Every ten minutes, a machine that is up is probed anew; one away for as
 /// long has its probes forgotten, so that they are fresh when it is back.
+/// The hub tries the gateways themselves on the same rhythm, to know which
+/// calls it makes itself and which it hands to a machine.
 pub fn spawn_catalog_probes(state: AppState) {
     tokio::spawn(async move {
         loop {
+            crate::relay::probe_hub_reach(&state).await;
             tokio::time::sleep(Duration::from_secs(60)).await;
             let machines: Vec<MachineRow> =
                 state.store.list_machines(None).await.unwrap_or_default();
