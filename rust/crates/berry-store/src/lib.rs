@@ -40,6 +40,7 @@ pub use catalog::{
 };
 pub use devices::token_hash;
 pub use error::{Result, StoreError};
+pub use fork::{MessageCut, PromptCut};
 pub use maintenance::{ExpiredUploadsPrune, MaintenanceStatus};
 pub use models::*;
 pub use observations::{NewObservation, ObservationFilter, ObservationRow};

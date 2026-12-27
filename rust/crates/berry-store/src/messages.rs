@@ -146,6 +146,54 @@ async fn next_message_seq_in_tx(tx: &mut Transaction<'_, MySql>, session_id: &st
     Ok(max.unwrap_or(0) + 1)
 }
 
+/// Delete message rows a caller selected under lock: each with its search
+/// row and its queued prompt, leaving a tombstone. Answers the ids deleted.
+async fn delete_message_rows(
+    tx: &mut sqlx::Transaction<'_, sqlx::MySql>,
+    session_id: &str,
+    rows: &[sqlx::mysql::MySqlRow],
+) -> Result<Vec<String>> {
+    let now = crate::store::now_ms();
+    let mut deleted_ids = Vec::with_capacity(rows.len());
+    for row in rows {
+        let id: String = row.try_get("id")?;
+        let seq: i64 = row.try_get("seq")?;
+        let local_id: Option<String> = row.try_get("local_id")?;
+        sqlx::query("DELETE FROM message_search WHERE session_id = ? AND message_id = ?")
+            .bind(session_id)
+            .bind(&id)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("DELETE FROM messages WHERE session_id = ? AND id = ?")
+            .bind(session_id)
+            .bind(&id)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO deleted_messages (session_id, message_id, seq, deleted_at) \
+             VALUES (?, ?, ?, ?) \
+             ON DUPLICATE KEY UPDATE seq = VALUES(seq), deleted_at = VALUES(deleted_at)",
+        )
+        .bind(session_id)
+        .bind(&id)
+        .bind(seq)
+        .bind(now)
+        .execute(&mut **tx)
+        .await?;
+        if let Some(local_id) = local_id.as_deref().filter(|s| !s.trim().is_empty()) {
+            sqlx::query(
+                "DELETE FROM session_prompt_queue WHERE session_id = ? AND client_message_id = ?",
+            )
+            .bind(session_id)
+            .bind(local_id)
+            .execute(&mut **tx)
+            .await?;
+        }
+        deleted_ids.push(id);
+    }
+    Ok(deleted_ids)
+}
+
 impl Store {
     /// Upsert a projected message by id with an explicit `seq`. The full-text
     /// search index (`message_search`) is updated in the same transaction so
@@ -833,44 +881,7 @@ impl Store {
         .bind(from_seq)
         .fetch_all(&mut *tx)
         .await?;
-        let now = crate::store::now_ms();
-        let mut deleted_ids = Vec::with_capacity(rows.len());
-        for row in &rows {
-            let id: String = row.try_get("id")?;
-            let seq: i64 = row.try_get("seq")?;
-            let local_id: Option<String> = row.try_get("local_id")?;
-            sqlx::query("DELETE FROM message_search WHERE session_id = ? AND message_id = ?")
-                .bind(session_id)
-                .bind(&id)
-                .execute(&mut *tx)
-                .await?;
-            sqlx::query("DELETE FROM messages WHERE session_id = ? AND id = ?")
-                .bind(session_id)
-                .bind(&id)
-                .execute(&mut *tx)
-                .await?;
-            sqlx::query(
-                "INSERT INTO deleted_messages (session_id, message_id, seq, deleted_at) \
-                 VALUES (?, ?, ?, ?) \
-                 ON DUPLICATE KEY UPDATE seq = VALUES(seq), deleted_at = VALUES(deleted_at)",
-            )
-            .bind(session_id)
-            .bind(&id)
-            .bind(seq)
-            .bind(now)
-            .execute(&mut *tx)
-            .await?;
-            if let Some(local_id) = local_id.as_deref().filter(|s| !s.trim().is_empty()) {
-                sqlx::query(
-                    "DELETE FROM session_prompt_queue WHERE session_id = ? AND client_message_id = ?",
-                )
-                .bind(session_id)
-                .bind(local_id)
-                .execute(&mut *tx)
-                .await?;
-            }
-            deleted_ids.push(id);
-        }
+        let deleted_ids = delete_message_rows(&mut tx, session_id, &rows).await?;
         tx.commit().await?;
         let deleted_count = deleted_ids.len() as u64;
         Ok(MessageDeleteOutcome {

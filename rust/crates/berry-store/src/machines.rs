@@ -40,7 +40,11 @@ impl Store {
     /// The connection's version, capabilities and online state replace what
     /// was stored; a name the connection does not carry (`None`) keeps the one
     /// the row already has, so a machine named by an import or by its owner is
-    /// not renamed to nothing every time its runner says hello.
+    /// not renamed to nothing every time its runner says hello. A name the
+    /// owner set ([`Store::set_machine_name`]) is kept over whatever hostname
+    /// the connection brings — the hostname is kept beside it
+    /// (`metadata.hostname`), so that clearing the owner's name can put it
+    /// back.
     pub async fn upsert_machine(&self, new: NewMachine) -> Result<MachineRow> {
         let namespace = new.namespace.unwrap_or_else(|| "default".to_string());
         let now = now_ms();
@@ -55,7 +59,11 @@ impl Store {
              ON DUPLICATE KEY UPDATE \
                runner_version = COALESCE(VALUES(runner_version), runner_version), \
                capabilities = COALESCE(VALUES(capabilities), capabilities), \
-               name = COALESCE(VALUES(name), name), \
+               name = IF(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.nameLocked')), '') = 'true', \
+                         name, COALESCE(VALUES(name), name)), \
+               metadata = CASE WHEN VALUES(name) IS NULL THEN metadata \
+                               ELSE JSON_SET(IF(JSON_TYPE(metadata) = 'OBJECT', metadata, JSON_OBJECT()), \
+                                             '$.hostname', VALUES(name)) END, \
                online_state = VALUES(online_state), \
                last_seen_at = VALUES(last_seen_at), \
                updated_at = VALUES(updated_at)",
@@ -74,6 +82,40 @@ impl Store {
         self.get_machine(&new.id)
             .await?
             .ok_or_else(|| StoreError::MachineNotFound(new.id.clone()))
+    }
+
+    /// Set the name the owner gave a machine, or clear it with `None`.
+    ///
+    /// A set name is kept over the hostname a runner brings when it connects
+    /// again (`metadata.nameLocked`). A cleared name takes the lock with it
+    /// and puts the hostname back — the one the runner last said, when the
+    /// row knows it, else the name stays until the next connection. Returns
+    /// the machine as it is now; `None` when there is no such machine.
+    pub async fn set_machine_name(
+        &self,
+        id: &str,
+        name: Option<&str>,
+    ) -> Result<Option<MachineRow>> {
+        let now = now_ms();
+        sqlx::query(
+            "UPDATE machines \
+             SET name = CASE WHEN ? IS NULL \
+                     THEN COALESCE(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.hostname')), name) \
+                     ELSE ? END, \
+                 metadata = CASE WHEN ? IS NULL \
+                     THEN JSON_REMOVE(IF(JSON_TYPE(metadata) = 'OBJECT', metadata, '{}'), '$.nameLocked') \
+                     ELSE JSON_SET(IF(JSON_TYPE(metadata) = 'OBJECT', metadata, '{}'), '$.nameLocked', true) END, \
+                 updated_at = ? \
+             WHERE id = ?",
+        )
+        .bind(name)
+        .bind(name)
+        .bind(name)
+        .bind(now)
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        Ok(self.get_machine(id).await?)
     }
 
     /// Register a machine that has no live runner (the machines of an old
