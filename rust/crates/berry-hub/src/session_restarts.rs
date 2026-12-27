@@ -119,7 +119,11 @@ impl RestartRuns {
     }
 }
 
+/// Read strictly: the body is camelCase like the rest of the protocol, and a
+/// field this hub does not know is refused (400) rather than dropped — a
+/// request that asks for a plan must never come to a run.
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RestartSessionsBody {
     /// Only sessions on these machines.
     #[serde(default)]
