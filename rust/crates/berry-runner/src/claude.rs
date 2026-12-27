@@ -514,12 +514,15 @@ pub fn parse_claude_line_at(
             let _ = sidechain;
         }
         "assistant" => {
-            if let Some(message) = value.get("message") {
-                if let Some(context) = call_context_tokens(message.get("usage")) {
-                    state.last_call_context_tokens = Some(context);
-                }
-            }
             let sidechain = sidechain_parent_id(&value);
+            // The main conversation's calls alone say what its context is; a
+            // subagent's line carries the subagent's smaller one.
+            if sidechain.is_none()
+                && let Some(message) = value.get("message")
+                && let Some(context) = call_context_tokens(message.get("usage"))
+            {
+                state.last_call_context_tokens = Some(context);
+            }
             let content = match value
                 .get("message")
                 .and_then(|m| m.get("content"))
