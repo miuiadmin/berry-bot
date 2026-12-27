@@ -75,6 +75,8 @@ pub enum ImportError {
     Json(#[from] serde_json::Error),
     #[error("invalid legacy sqlite schema: {0}")]
     InvalidSchema(String),
+    #[error("invalid import options: {0}")]
+    InvalidOptions(String),
     #[error("runtime error: {0}")]
     Runtime(String),
 }
@@ -149,8 +151,9 @@ pub use cursor_transcript::{
     scan_cursor_sessions,
 };
 pub use import::{
-    import_legacy_sqlite, import_legacy_sqlite_async, register_legacy_machines,
-    register_legacy_machines_async,
+    LegacyOptions, import_legacy_sqlite, import_legacy_sqlite_async, import_legacy_sqlite_with,
+    import_legacy_sqlite_with_async, register_legacy_machines, register_legacy_machines_async,
+    register_legacy_machines_with, register_legacy_machines_with_async,
 };
 pub use opencode_transcript::{
     import_opencode_transcripts, import_opencode_transcripts_async, parse_opencode_transcripts,

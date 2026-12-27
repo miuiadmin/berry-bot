@@ -19,9 +19,10 @@ use berry_importer::cursor_transcript::default_cursor_root;
 use berry_importer::opencode_transcript::default_opencode_root;
 use berry_importer::pi_transcript::default_pi_root;
 use berry_importer::{
-    CatalogImportReport, ImportError, ImportReport, import_catalog, import_claude_transcripts,
-    import_codex_transcripts, import_cursor_sessions, import_legacy_sqlite, import_legacy_tasks,
-    import_opencode_transcripts, import_pi_transcripts, register_legacy_machines,
+    CatalogImportReport, ImportError, ImportReport, LegacyOptions, import_catalog,
+    import_claude_transcripts, import_codex_transcripts, import_cursor_sessions,
+    import_legacy_sqlite_with, import_legacy_tasks, import_opencode_transcripts,
+    import_pi_transcripts, register_legacy_machines_with,
 };
 
 #[derive(Debug, Parser)]
@@ -45,6 +46,16 @@ enum Command {
         /// MySQL connection URL, e.g. mysql://user:pass@host:3306/db.
         #[arg(long, env = "BERRY_IMPORTER_MYSQL")]
         mysql: String,
+        /// A machine of the old hub that goes by another id now, as
+        /// `old=new`: its sessions name the newer id and no row is
+        /// registered under the old one. Repeatable, or comma-separated
+        /// in the environment.
+        #[arg(
+            long = "machine-alias",
+            env = "BERRY_IMPORTER_MACHINE_ALIASES",
+            value_delimiter = ','
+        )]
+        machine_alias: Vec<String>,
         /// Read/count the legacy database only; do not touch MySQL.
         #[arg(long)]
         dry_run: bool,
@@ -59,6 +70,16 @@ enum Command {
         /// MySQL connection URL, e.g. mysql://user:pass@host:3306/db.
         #[arg(long, env = "BERRY_IMPORTER_MYSQL")]
         mysql: String,
+        /// A machine of the old hub that goes by another id now, as
+        /// `old=new`: its sessions name the newer id and no row is
+        /// registered under the old one. Repeatable, or comma-separated
+        /// in the environment.
+        #[arg(
+            long = "machine-alias",
+            env = "BERRY_IMPORTER_MACHINE_ALIASES",
+            value_delimiter = ','
+        )]
+        machine_alias: Vec<String>,
         /// Read/count the legacy database only; do not touch MySQL.
         #[arg(long)]
         dry_run: bool,
@@ -177,10 +198,14 @@ fn main() -> ExitCode {
         Command::Legacy {
             sqlite,
             mysql,
+            machine_alias,
             dry_run,
         } => {
             let dry_run = dry_run || env_truthy("BERRY_IMPORTER_DRY_RUN");
-            match run(&sqlite, &mysql, dry_run) {
+            let options = LegacyOptions {
+                machine_aliases: machine_alias,
+            };
+            match run(&sqlite, &mysql, dry_run, &options) {
                 Ok(_) => ExitCode::SUCCESS,
                 Err(err) => {
                     eprintln!("error: {err}");
@@ -191,10 +216,14 @@ fn main() -> ExitCode {
         Command::LegacyMachines {
             sqlite,
             mysql,
+            machine_alias,
             dry_run,
         } => {
             let dry_run = dry_run || env_truthy("BERRY_IMPORTER_DRY_RUN");
-            match run_legacy_machines(&sqlite, &mysql, dry_run) {
+            let options = LegacyOptions {
+                machine_aliases: machine_alias,
+            };
+            match run_legacy_machines(&sqlite, &mysql, dry_run, &options) {
                 Ok(_) => ExitCode::SUCCESS,
                 Err(err) => {
                     eprintln!("error: {err}");
@@ -308,8 +337,13 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(sqlite: &Path, mysql: &str, dry_run: bool) -> Result<ImportReport, ImportError> {
-    let report = import_legacy_sqlite(sqlite, mysql, dry_run)?;
+fn run(
+    sqlite: &Path,
+    mysql: &str,
+    dry_run: bool,
+    options: &LegacyOptions,
+) -> Result<ImportReport, ImportError> {
+    let report = import_legacy_sqlite_with(sqlite, mysql, dry_run, options)?;
     emit_report(&report)?;
     Ok(report)
 }
@@ -318,8 +352,9 @@ fn run_legacy_machines(
     sqlite: &Path,
     mysql: &str,
     dry_run: bool,
+    options: &LegacyOptions,
 ) -> Result<ImportReport, ImportError> {
-    let report = register_legacy_machines(sqlite, mysql, dry_run)?;
+    let report = register_legacy_machines_with(sqlite, mysql, dry_run, options)?;
     emit_report(&report)?;
     Ok(report)
 }

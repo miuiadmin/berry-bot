@@ -204,6 +204,7 @@ CLI 参数（`--hub` / `--token` / `--machine-id` / `--agent` / `--cwd` / `--hea
 |---|---|
 | `BERRY_IMPORTER_SQLITE` | `legacy` / `legacy-machines` / `legacy-tasks` 子命令：旧 Berry SQLite 路径。`legacy-tasks` 把旧的循环/队列任务连同运行记录迁入：活动任务默认迁成**暂停**（旧中枢还在跑它们，两边不能同时跑一个任务），旧 Runner 停掉后用 `--resume-active` 迁成活动的、立即到期。 |
 | `BERRY_IMPORTER_MYSQL` | 各子命令：目标 MySQL DSN。 |
+| `BERRY_IMPORTER_MACHINE_ALIASES` | `legacy` / `legacy-machines`：`旧id=新id`，逗号分隔（命令行 `--machine-alias`，可重复）。同一台机器更早一次安装用过的 id：它的会话写成新的 id，旧 id 不再登记成一台永远离线的机器（本机就是 `3d1c0075…=9713add0…`）。 |
 | `BERRY_IMPORTER_DRY_RUN` | 真值（`1`/`true` 等）等价 `--dry-run`。 |
 | `BERRY_IMPORTER_CLAUDE_ROOT` | `claude`：扫描根（如 `~/.claude/projects`）。 |
 | `BERRY_IMPORTER_CODEX_ROOT` | `codex`：扫描根（如 `~/.codex/sessions`）。 |

@@ -25,6 +25,7 @@ use std::time::Instant;
 
 use berry_store::{AppendOutcome, MachineRegistration, NewMessage, NewSession, Store};
 use serde_json::Value;
+use std::collections::HashMap;
 
 use crate::decode::decode_message;
 use crate::legacy_sqlite::{LegacyMachine, LegacyReader};
@@ -58,6 +59,53 @@ pub(crate) struct ImportedSessionFields {
     pub title: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+/// What an import of the old installation is told beyond its files.
+///
+/// `machine_aliases` are `old=new` pairs: a machine that went by another id
+/// before — the same Mac, installed a second time — is taken for the newer
+/// one. Its sessions then name the newer id, the machine a runner answers
+/// for, and no row is registered under the old one, which would only ever
+/// show as offline.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LegacyOptions {
+    pub machine_aliases: Vec<String>,
+}
+
+impl LegacyOptions {
+    /// The aliases as a map, or why they cannot be read: both sides of every
+    /// pair, no id taken for two machines, no id standing for itself.
+    pub fn machine_alias_map(&self) -> Result<HashMap<String, String>, ImportError> {
+        let mut map = HashMap::new();
+        for pair in &self.machine_aliases {
+            let Some((old, new)) = pair.split_once('=') else {
+                return Err(ImportError::InvalidOptions(format!(
+                    "machine alias `{pair}` is not `old=new`"
+                )));
+            };
+            let (old, new) = (old.trim(), new.trim());
+            if old.is_empty() || new.is_empty() {
+                return Err(ImportError::InvalidOptions(format!(
+                    "machine alias `{pair}` is not `old=new`"
+                )));
+            }
+            if let Some(other) = map.get(old) {
+                return Err(ImportError::InvalidOptions(format!(
+                    "machine {old} is taken for both {other} and {new}"
+                )));
+            }
+            map.insert(old.to_string(), new.to_string());
+        }
+        for (old, new) in &map {
+            if old == new {
+                return Err(ImportError::InvalidOptions(format!(
+                    "machine {old} is taken for itself"
+                )));
+            }
+        }
+        Ok(map)
+    }
 }
 
 /// Get-or-create an imported session, restore its imported timestamps and
@@ -151,8 +199,19 @@ pub fn import_legacy_sqlite(
     mysql_url: &str,
     dry_run: bool,
 ) -> Result<ImportReport, ImportError> {
-    private_runtime("import_legacy_sqlite", "import_legacy_sqlite_async")?
-        .block_on(import_legacy_sqlite_async(sqlite_path, mysql_url, dry_run))
+    import_legacy_sqlite_with(sqlite_path, mysql_url, dry_run, &LegacyOptions::default())
+}
+
+/// [`import_legacy_sqlite`] with the options in [`LegacyOptions`] read.
+pub fn import_legacy_sqlite_with(
+    sqlite_path: &Path,
+    mysql_url: &str,
+    dry_run: bool,
+    options: &LegacyOptions,
+) -> Result<ImportReport, ImportError> {
+    private_runtime("import_legacy_sqlite", "import_legacy_sqlite_async")?.block_on(
+        import_legacy_sqlite_with_async(sqlite_path, mysql_url, dry_run, options),
+    )
 }
 
 /// Register the machines of an old installation, and nothing else.
@@ -166,6 +225,19 @@ pub async fn register_legacy_machines_async(
     mysql_url: &str,
     dry_run: bool,
 ) -> Result<ImportReport, ImportError> {
+    register_legacy_machines_with_async(sqlite_path, mysql_url, dry_run, &LegacyOptions::default())
+        .await
+}
+
+/// [`register_legacy_machines_async`] with the options in
+/// [`LegacyOptions`] read.
+pub async fn register_legacy_machines_with_async(
+    sqlite_path: &Path,
+    mysql_url: &str,
+    dry_run: bool,
+    options: &LegacyOptions,
+) -> Result<ImportReport, ImportError> {
+    let aliases = options.machine_alias_map()?;
     let start = Instant::now();
     let reader = LegacyReader::open(sqlite_path)?;
     let machines = reader.read_machines()?;
@@ -177,7 +249,7 @@ pub async fn register_legacy_machines_async(
     };
     if !dry_run {
         let store = Store::connect_and_migrate(mysql_url).await?;
-        register_machines(&store, &machines, &mut report).await?;
+        register_machines(&store, &machines, &aliases, &mut report).await?;
     }
     report.duration_ms = start.elapsed().as_millis() as u64;
     Ok(report)
@@ -189,8 +261,18 @@ pub fn register_legacy_machines(
     mysql_url: &str,
     dry_run: bool,
 ) -> Result<ImportReport, ImportError> {
+    register_legacy_machines_with(sqlite_path, mysql_url, dry_run, &LegacyOptions::default())
+}
+
+/// [`register_legacy_machines`] with the options in [`LegacyOptions`] read.
+pub fn register_legacy_machines_with(
+    sqlite_path: &Path,
+    mysql_url: &str,
+    dry_run: bool,
+    options: &LegacyOptions,
+) -> Result<ImportReport, ImportError> {
     private_runtime("register_legacy_machines", "register_legacy_machines_async")?.block_on(
-        register_legacy_machines_async(sqlite_path, mysql_url, dry_run),
+        register_legacy_machines_with_async(sqlite_path, mysql_url, dry_run, options),
     )
 }
 
@@ -217,6 +299,19 @@ pub async fn import_legacy_sqlite_async(
     mysql_url: &str,
     dry_run: bool,
 ) -> Result<ImportReport, ImportError> {
+    import_legacy_sqlite_with_async(sqlite_path, mysql_url, dry_run, &LegacyOptions::default())
+        .await
+}
+
+/// [`import_legacy_sqlite_async`] with the options in [`LegacyOptions`] read
+/// (a malformed option is refused before anything is read or written).
+pub async fn import_legacy_sqlite_with_async(
+    sqlite_path: &Path,
+    mysql_url: &str,
+    dry_run: bool,
+    options: &LegacyOptions,
+) -> Result<ImportReport, ImportError> {
+    let aliases = options.machine_alias_map()?;
     let start = Instant::now();
     let reader = LegacyReader::open(sqlite_path)?;
     let sessions = reader.read_sessions()?;
@@ -249,8 +344,14 @@ pub async fn import_legacy_sqlite_async(
     };
 
     // Machines go in first, so a session never points at a machine the hub
-    // does not know.
-    let known_machines = register_machines(&store, &machines, &mut report).await?;
+    // does not know — the newer id a machine is taken for included, when a
+    // runner registered it.
+    let mut known_machines = register_machines(&store, &machines, &aliases, &mut report).await?;
+    for newer in aliases.values() {
+        if store.get_machine(newer).await?.is_some() {
+            known_machines.insert(newer.clone());
+        }
+    }
 
     let mut counted_messages: u64 = 0;
     let mut fallback_counts: BTreeMap<&'static str, u64> = BTreeMap::new();
@@ -286,7 +387,10 @@ pub async fn import_legacy_sqlite_async(
             &mut report.warnings,
         );
         let machine_id = fit_optional(
-            legacy.machine_id.clone(),
+            legacy
+                .machine_id
+                .as_deref()
+                .map(|id| aliases.get(id).cloned().unwrap_or_else(|| id.to_string())),
             MAX_MACHINE_ID,
             "machine_id",
             &session_id,
@@ -463,14 +567,23 @@ pub async fn import_legacy_sqlite_async(
 ///
 /// A machine the hub already knows (a runner may be connected for it) keeps
 /// its online state and only gains a name or runner version where it had
-/// none, so a re-run never makes a connected machine look offline.
+/// none, so a re-run never makes a connected machine look offline. A machine
+/// taken for a newer one ([`LegacyOptions::machine_aliases`]) gets no row.
 async fn register_machines(
     store: &Store,
     machines: &[LegacyMachine],
+    aliases: &HashMap<String, String>,
     report: &mut ImportReport,
 ) -> Result<HashSet<String>, ImportError> {
     let mut known = HashSet::with_capacity(machines.len());
     for machine in machines {
+        if let Some(newer) = aliases.get(machine.id.trim()) {
+            report.warnings.push(format!(
+                "machine {} is taken for {newer} (--machine-alias): its row is not registered",
+                machine.id.trim()
+            ));
+            continue;
+        }
         if machine.id.trim().is_empty() || machine.id.chars().count() > MAX_MACHINE_ID {
             report.warnings.push(format!(
                 "skipped machine row with an empty or >{MAX_MACHINE_ID}-char id ({} chars)",

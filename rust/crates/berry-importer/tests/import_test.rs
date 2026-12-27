@@ -12,7 +12,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use berry_importer::ImportReport;
-use berry_importer::{import_legacy_sqlite_async, register_legacy_machines_async};
+use berry_importer::LegacyOptions;
+use berry_importer::{
+    import_legacy_sqlite_async, import_legacy_sqlite_with_async, register_legacy_machines_async,
+    register_legacy_machines_with_async,
+};
 use berry_protocol::{
     BerryEventPayload, Channel, EventBatchKind, EventIdInput, Origin, SourceKind, StreamKind,
     ToolKind, ToolStatus, derive_event_id,
@@ -1203,6 +1207,115 @@ async fn machine_rows_that_cannot_be_used_are_skipped_and_said() {
         Some("77777777-7777-4777-8777-777777777777")
     );
 
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_machine_that_went_by_another_id_is_taken_for_the_newer_one() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    const OLDER: &str = "99999999-9999-4999-8999-999999999999";
+    const ON_OLDER: &str = "88888888-8888-4888-8888-888888888888";
+    let legacy = LegacyFixture::with_extra(&format!(
+        r#"
+        INSERT INTO machines (id, namespace, created_at, updated_at, metadata)
+        VALUES ('{OLDER}', 'default', 1_600_000_000_000, 1_600_000_000_000, '{{"host":"older-mac"}}');
+        INSERT INTO sessions (id, tag, namespace, machine_id, created_at, updated_at, metadata, model, seq)
+        VALUES ('{ON_OLDER}', 'older', 'default', '{OLDER}', 1_720_000_000_000, 1_720_000_000_000,
+                '{{"name":"On the older id","flavor":"claude"}}', NULL, 0);
+        "#
+    ));
+    // The newer id is the one a runner answers for.
+    db.store
+        .upsert_machine(NewMachine {
+            id: MACHINE_ALPHA.to_string(),
+            runner_version: Some("0.1.0".to_string()),
+            online: true,
+            ..Default::default()
+        })
+        .await
+        .expect("runner connects");
+    let options = LegacyOptions {
+        machine_aliases: vec![format!("{OLDER}={MACHINE_ALPHA}")],
+    };
+
+    let report = import_legacy_sqlite_with_async(legacy.path(), &db.url, false, &options)
+        .await
+        .expect("import");
+    // The two standard machines; the older id gets no row.
+    assert_eq!(report.machines_registered, 2);
+    assert!(db.store.get_machine(OLDER).await.unwrap().is_none());
+    assert_eq!(
+        count_rows(&db, "machines").await,
+        2,
+        "an online machine is not registered twice"
+    );
+    let session = db.store.get_session(ON_OLDER).await.unwrap().unwrap();
+    assert_eq!(session.machine_id.as_deref(), Some(MACHINE_ALPHA));
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.contains(&format!("machine {OLDER} is taken for {MACHINE_ALPHA}")))
+    );
+    // The machine its session now names has a row: nothing is said of a
+    // session naming an unknown machine.
+    assert!(
+        !report
+            .warnings
+            .iter()
+            .any(|w| w.contains("name a machine with no row"))
+    );
+    // The online machine is as the runner left it.
+    let newer = db.store.get_machine(MACHINE_ALPHA).await.unwrap().unwrap();
+    assert_eq!(newer.online_state, "online");
+    assert_eq!(newer.runner_version.as_deref(), Some("0.1.0"));
+
+    // Registering machines alone honours it too, and a re-import moves
+    // nothing that was moved before.
+    let again = register_legacy_machines_with_async(legacy.path(), &db.url, false, &options)
+        .await
+        .expect("register machines");
+    assert_eq!(again.machines_registered, 2);
+    let reimport = import_legacy_sqlite_with_async(legacy.path(), &db.url, false, &options)
+        .await
+        .expect("re-import");
+    assert_eq!(reimport.machines_registered, 2);
+    assert!(db.store.get_machine(OLDER).await.unwrap().is_none());
+
+    // An alias that cannot be read is refused before anything is touched,
+    // in a dry run as well.
+    // (The command line splits a comma-separated list; the library is
+    // handed the pairs.)
+    let refused = [
+        vec!["only-one-side"],
+        vec!["=new"],
+        vec!["old="],
+        vec!["a=b", "a=c"],
+        vec!["a=a"],
+    ];
+    for bad in refused {
+        let options = LegacyOptions {
+            machine_aliases: bad.iter().map(|pair| pair.to_string()).collect(),
+        };
+        let err = import_legacy_sqlite_with_async(legacy.path(), &db.url, true, &options)
+            .await
+            .expect_err(&bad.join(","));
+        assert!(
+            err.to_string().contains("invalid import options"),
+            "{bad:?}: {err}"
+        );
+        let err = register_legacy_machines_with_async(legacy.path(), &db.url, false, &options)
+            .await
+            .expect_err(&bad.join(","));
+        assert!(
+            err.to_string().contains("invalid import options"),
+            "{bad:?}: {err}"
+        );
+    }
+    assert_eq!(count_rows(&db, "machines").await, 2);
     db.cleanup().await;
 }
 
