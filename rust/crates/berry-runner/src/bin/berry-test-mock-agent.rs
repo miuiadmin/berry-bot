@@ -177,6 +177,11 @@ struct MockAgentOptions {
     /// While a prompt runs, talk to dsh's assistant-stream bridge as its
     /// plugin does (`BERRY_DSH_STREAM_URL`).
     stream_bridge: bool,
+    /// With `--stream-bridge`: in the order recorded from dsh itself — the
+    /// committed chunks on the ACP wire first, the bridge's final snapshot
+    /// and the attempt's end after them — where plain `--stream-bridge` has
+    /// the end come first.
+    stream_bridge_wire_first: bool,
     /// While a prompt runs, ask dsh's question bridge as its plugin does
     /// (`BERRY_DSH_QUESTIONS_URL`), then say the answer chosen.
     ask_bridge: bool,
@@ -278,6 +283,7 @@ fn parse_args() -> MockAgentOptions {
         rpc_marker: None,
         launch_marker: None,
         stream_bridge: false,
+        stream_bridge_wire_first: false,
         ask_bridge: false,
         stop_reason: None,
     };
@@ -306,6 +312,10 @@ fn parse_args() -> MockAgentOptions {
             "--rpc-marker" => options.rpc_marker = args.next(),
             "--launch-marker" => options.launch_marker = args.next(),
             "--stream-bridge" => options.stream_bridge = true,
+            "--stream-bridge-wire-first" => {
+                options.stream_bridge = true;
+                options.stream_bridge_wire_first = true;
+            }
             "--ask-bridge" => options.ask_bridge = true,
             "--stop-reason" => options.stop_reason = args.next(),
             other => {
@@ -441,6 +451,7 @@ async fn main() {
     let mock_session_id = options.session_id.clone();
     let rpc_marker = options.rpc_marker.clone();
     let stream_bridge = options.stream_bridge;
+    let stream_bridge_wire_first = options.stream_bridge_wire_first;
     let ask_bridge = options.ask_bridge;
     let stop_reason = options.stop_reason.clone();
     let writer: Writer = Arc::new(AsyncMutex::new(tokio::io::BufWriter::new(
@@ -630,7 +641,50 @@ async fn main() {
                 tokio::spawn(async move {
                     // dsh's sidecar bridges, used as the plugins written for
                     // it use them.
-                    if stream_bridge
+                    if stream_bridge_wire_first
+                        && let (Ok(url), Ok(token)) = (
+                            std::env::var("BERRY_DSH_STREAM_URL"),
+                            std::env::var("BERRY_DSH_STREAM_TOKEN"),
+                        )
+                    {
+                        // Recorded from dsh 0.3.0-rc.5: an attempt the model
+                        // retried, then one that answers — its live snapshots,
+                        // its committed chunks on the wire, and only then the
+                        // bridge's final snapshot and its end.
+                        for frame in [
+                            json!({"type": "snapshot", "sessionId": session_id, "attemptId": "a1", "reasoning": "Think"}),
+                            json!({"type": "snapshot", "sessionId": session_id, "attemptId": "a1", "reasoning": "Thinking...", "text": "Hel"}),
+                            json!({"type": "end", "sessionId": session_id, "attemptId": "a1", "outcome": "abandoned"}),
+                            json!({"type": "snapshot", "sessionId": session_id, "attemptId": "a2", "text": "Hello "}),
+                            json!({"type": "snapshot", "sessionId": session_id, "attemptId": "a2", "reasoning": "Plan ", "text": "Hello wor"}),
+                        ] {
+                            post_bridge(&url, &token, &frame).await;
+                        }
+                        notify(
+                            &writer,
+                            &session_id,
+                            json!({
+                                "sessionUpdate": "agent_thought_chunk",
+                                "content": {"type": "text", "text": "Plan done."}
+                            }),
+                        )
+                        .await;
+                        notify(
+                            &writer,
+                            &session_id,
+                            json!({
+                                "sessionUpdate": "agent_message_chunk",
+                                "content": {"type": "text", "text": "Hello world"}
+                            }),
+                        )
+                        .await;
+                        for frame in [
+                            json!({"type": "snapshot", "sessionId": session_id, "attemptId": "a2", "reasoning": "Plan done.", "text": "Hello world"}),
+                            json!({"type": "end", "sessionId": session_id, "attemptId": "a2", "outcome": "committed"}),
+                        ] {
+                            post_bridge(&url, &token, &frame).await;
+                        }
+                    } else if stream_bridge
                         && let (Ok(url), Ok(token)) = (
                             std::env::var("BERRY_DSH_STREAM_URL"),
                             std::env::var("BERRY_DSH_STREAM_TOKEN"),

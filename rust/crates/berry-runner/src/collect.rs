@@ -145,15 +145,20 @@ pub fn read_claude_settings(path: &std::path::Path) -> BTreeMap<String, String> 
 
 /// `$DSH_HOME/.credentials.yaml`, else `~/.dsh/.credentials.yaml`.
 pub fn dsh_credentials_path() -> Option<PathBuf> {
-    let home = std::env::var_os("DSH_HOME")
-        .filter(|value| !value.is_empty())
-        .or_else(|| {
-            std::env::var_os("HOME").map(|mut home| {
-                home.push(".dsh");
-                home
-            })
-        })?;
-    Some(PathBuf::from(home).join(".credentials.yaml"))
+    dsh_credentials_path_in(std::env::var_os("DSH_HOME"), std::env::var_os("HOME"))
+}
+
+/// [`dsh_credentials_path`] over given variables: dsh's own home when it
+/// names one, else `.dsh` under the user's.
+fn dsh_credentials_path_in(
+    dsh_home: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    let dir = dsh_home
+        .filter(|value| !value.to_string_lossy().trim().is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home.map(|home| PathBuf::from(home).join(".dsh")))?;
+    Some(dir.join(".credentials.yaml"))
 }
 
 /// The `refs` of dsh's credentials file: environment variable name → value.
@@ -276,6 +281,32 @@ mod tests {
         );
         assert!(!refs.contains_key("EMPTY"));
         assert!(!refs.contains_key("NAME"), "only under refs");
+    }
+
+    #[test]
+    fn dshs_credentials_are_sought_under_its_home_or_the_users() {
+        use std::ffi::OsString;
+        // `.dsh` is a directory under the home, not a suffix of its name
+        // (2026-12-27: the path came out as `/Users/x.dsh/…` and no key of
+        // dsh's was ever read).
+        assert_eq!(
+            dsh_credentials_path_in(None, Some(OsString::from("/Users/x"))),
+            Some(Path::new("/Users/x/.dsh/.credentials.yaml").to_path_buf())
+        );
+        assert_eq!(
+            dsh_credentials_path_in(
+                Some(OsString::from("/opt/dsh")),
+                Some(OsString::from("/Users/x"))
+            ),
+            Some(Path::new("/opt/dsh/.credentials.yaml").to_path_buf()),
+            "dsh's own home wins"
+        );
+        assert_eq!(
+            dsh_credentials_path_in(Some(OsString::from("  ")), Some(OsString::from("/Users/x"))),
+            Some(Path::new("/Users/x/.dsh/.credentials.yaml").to_path_buf()),
+            "blank is not set"
+        );
+        assert_eq!(dsh_credentials_path_in(None, None), None);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! H-08 session persistence / resume + H-12 model configuration tests.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -851,8 +852,64 @@ fn dsh_adapter_with_bridges(flags: &str) -> Arc<dyn AgentAdapter> {
     )
 }
 
+/// What a turn streamed, in order: every delta on a stream, and where each
+/// stream settled — `(stream id, is the settle, text)`.
+fn stream_words(events: &[BerryEvent], reasoning: bool) -> Vec<(String, bool, String)> {
+    events
+        .iter()
+        .filter_map(|event| match &event.payload {
+            BerryEventPayload::MessageDelta { stream, delta, .. } if !reasoning => {
+                Some((stream.stream_id.clone(), false, delta.clone()))
+            }
+            BerryEventPayload::MessageSettled {
+                stream, final_text, ..
+            } if !reasoning => Some((stream.stream_id.clone(), true, final_text.clone())),
+            BerryEventPayload::ThinkingDelta { stream, delta, .. } if reasoning => {
+                Some((stream.stream_id.clone(), false, delta.clone()))
+            }
+            BerryEventPayload::ThinkingSettled {
+                stream, final_text, ..
+            } if reasoning => Some((stream.stream_id.clone(), true, final_text.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn deltas(words: &[(String, bool, String)]) -> Vec<String> {
+    words
+        .iter()
+        .filter(|(_, settled, _)| !settled)
+        .map(|(_, _, text)| text.clone())
+        .collect()
+}
+
+fn settled(words: &[(String, bool, String)]) -> Vec<(String, String)> {
+    words
+        .iter()
+        .filter(|(_, settled, _)| *settled)
+        .map(|(stream, _, text)| (stream.clone(), text.clone()))
+        .collect()
+}
+
+/// Each stream settles once, with all that was streamed to it, and is never
+/// written to again — a delta after its settle is what the hub would drop,
+/// and what a live page would show twice.
+fn streams_are_coherent(words: &[(String, bool, String)], what: &str) {
+    let mut open: HashMap<String, String> = HashMap::new();
+    for (stream, is_settled, text) in words {
+        if !is_settled {
+            open.entry(stream.clone()).or_default().push_str(text);
+            continue;
+        }
+        let streamed = open.remove(stream).unwrap_or_default();
+        assert_eq!(&streamed, text, "{what}: stream {stream}");
+    }
+    assert!(open.is_empty(), "{what}: left open: {open:?}");
+}
+
 #[tokio::test]
 async fn dshs_live_stream_shows_what_the_model_writes_as_it_writes_it_and_never_twice() {
+    // The bridge's end first, the committed chunks after it.
     let runner = TurnRunner::new(
         "sess-dsh",
         dsh_adapter_with_bridges("--resume --stream-bridge"),
@@ -860,35 +917,13 @@ async fn dshs_live_stream_shows_what_the_model_writes_as_it_writes_it_and_never_
     let (outcome, events) = run_turn(&runner, "turn_1", "hi", None).await;
     assert_eq!(outcome.outcome, "completed");
 
-    let deltas = |reasoning: bool| -> Vec<String> {
-        events
-            .iter()
-            .filter_map(|event| match &event.payload {
-                BerryEventPayload::MessageDelta { delta, .. } if !reasoning => Some(delta.clone()),
-                BerryEventPayload::ThinkingDelta { delta, .. } if reasoning => Some(delta.clone()),
-                _ => None,
-            })
-            .collect()
-    };
-    let settled = |reasoning: bool| -> Vec<(String, String)> {
-        events
-            .iter()
-            .filter_map(|event| match &event.payload {
-                BerryEventPayload::MessageSettled {
-                    stream, final_text, ..
-                } if !reasoning => Some((stream.stream_id.clone(), final_text.clone())),
-                BerryEventPayload::ThinkingSettled {
-                    stream, final_text, ..
-                } if reasoning => Some((stream.stream_id.clone(), final_text.clone())),
-                _ => None,
-            })
-            .collect()
-    };
     // The abandoned attempt's half-sentence is settled as it was shown, and
     // what the next attempt wrote is another stream.
     // (The mock's own message chunks follow the bridged ones.)
-    assert_eq!(&deltas(false)[..5], ["Hel", "Hello ", "world", "Nex", "t"]);
-    let settled_text = settled(false);
+    let text = stream_words(&events, false);
+    let thinking = stream_words(&events, true);
+    assert_eq!(&deltas(&text)[..5], ["Hel", "Hello ", "world", "Nex", "t"]);
+    let settled_text = settled(&text);
     assert_eq!(
         settled_text[0],
         ("msg-turn_1".to_string(), "Hel".to_string())
@@ -899,11 +934,13 @@ async fn dshs_live_stream_shows_what_the_model_writes_as_it_writes_it_and_never_
         "{}",
         settled_text[1].1
     );
-    assert_eq!(&deltas(true)[..2], ["Think", "ing..."]);
+    assert_eq!(&deltas(&thinking)[..2], ["Think", "ing..."]);
     assert_eq!(
-        settled(true)[0],
+        settled(&thinking)[0],
         ("think-turn_1".to_string(), "Thinking...".to_string())
     );
+    streams_are_coherent(&text, "text");
+    streams_are_coherent(&thinking, "reasoning");
 
     let notices: Vec<String> = events
         .iter()
@@ -930,6 +967,50 @@ async fn dshs_live_stream_shows_what_the_model_writes_as_it_writes_it_and_never_
         "bridges_dir: {}",
         berry_runner::dsh_bridges::bridges_dir().display()
     );
+}
+
+#[tokio::test]
+async fn dshs_committed_chunks_are_not_said_twice_when_they_come_before_the_streams_end() {
+    // The order recorded from dsh itself: the committed chunks on the ACP
+    // wire first, the bridge's final snapshot and the attempt's end after.
+    let runner = TurnRunner::new(
+        "sess-dsh",
+        dsh_adapter_with_bridges("--resume --stream-bridge-wire-first"),
+    );
+    let (outcome, events) = run_turn(&runner, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "completed");
+
+    let text = stream_words(&events, false);
+    let thinking = stream_words(&events, true);
+    // The retried attempt's "Hel", then the answer once — not once per
+    // channel — and then the mock's own chunks.
+    assert_eq!(
+        deltas(&text),
+        ["Hel", "Hello ", "wor", "ld", "Hello ", "world"]
+    );
+    assert_eq!(
+        deltas(&thinking),
+        ["Think", "ing...", "Plan ", "done.", "thinking..."]
+    );
+    let settled_text = settled(&text);
+    assert_eq!(
+        settled_text[0],
+        ("msg-turn_1".to_string(), "Hel".to_string())
+    );
+    assert_eq!(settled_text[1].0, "msg-turn_1-1");
+    assert_eq!(
+        settled(&thinking)[0],
+        ("think-turn_1".to_string(), "Thinking...".to_string())
+    );
+    assert_eq!(
+        settled(&thinking)[1],
+        (
+            "think-turn_1-1".to_string(),
+            "Plan done.thinking...".to_string()
+        )
+    );
+    streams_are_coherent(&text, "text");
+    streams_are_coherent(&thinking, "reasoning");
 }
 
 #[tokio::test]
