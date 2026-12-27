@@ -523,3 +523,55 @@
 - `DELETE /api/v1/sessions/{id}/messages/{messageId}`：对 `messages` 投影执行闭包删除——目标行 + 同 `seq` 的投影重复行 + 同非空 `local_id` 行（`local_id` 唯一键下通常仅目标），并删除对应 `message_search` 行；若被删行携带 `local_id`，同时删除 `session_prompt_queue` 中匹配的排队项；每行写入 `deleted_messages(session_id, message_id, seq, deleted_at)` 墓碑。返回 `MessageDeleteResponse{deletedMessageIds, deletedCount, expandedReason?}`（扩展时 `expandedReason="projection_group"`；否则 `null`）。未知消息 404 `message_not_found`；跨 namespace 会话 404 `session_not_found`。
 - `POST /api/v1/sessions/{id}/messages/truncate` body `{fromSeq}`：删除该会话投影中 `seq >= fromSeq` 的全部消息（含搜索索引、匹配排队项、墓碑），`fromSeq<0` → 400 `invalid_request`。
 - **口径与限制**：事件日志（`session_events`）只追加、不重写；供聚合/公开 API 的只读事件类型固定，当前无 `message.deleted` 事件类型，因此删除仅作用于 `messages`/`message_search` 投影与墓碑（`deleted_messages` 供后续扩展使用）。fork 复制 `messages` 投影时自然不会复制已删行；已经通过事件回放重建到客户端内存的 assistant 时间线不会因删除被撤回（web-next 的删除入口延后，见 remaining）。
+
+
+## 16. 旧 Web 壳补齐：会话操作与机器本地读取（2026-12-27 晚）
+
+> 口径：先把旧 `web/` 壳在 Rust 栈上做到功能齐全（见根目录 `AGENTS.md`「Rust 架构重构」）。本节全部是只增的新面：新的 hub→runner 方法、新的 REST 端点、既有端点上的新字段。`hub.local` 由中枢发起，老 runner 答不出时中枢答 501 `method_not_found`，其余功能不受影响，所以中枢与 runner 可以分先后升级。
+
+### 16.1 `hub.local`（hub → runner）
+
+- **请求** `{op, sessionId?, cwd?, agent?, path?, query?, limit?, staged?}`；**答复** `LocalResponse{dropped?, entries?, skills?, commands?, exists?, file?, paths?, git?}`，按 op 只带其中一项。失败是普通 RPC error，码：`local_not_found`、`local_not_a_file`、`local_outside_root`、`local_not_a_repository`、`invalid_params`、`local_timeout`、`local_failed`。
+- **ops**：
+
+  | op | 做什么 | 边界 |
+  | --- | --- | --- |
+  | `session.drop` | 丢弃 runner 为该会话缓存的原生进程/句柄，下一个 prompt 重新起会话 | 只认 `sessionId` |
+  | `skills` | 会话 agent 在 `cwd` 下能用的 skills | 见下「发现规则」 |
+  | `slashCommands` | 同一 agent 的 slash 命令（不含 agent 内置） | 同上 |
+  | `listDirectory` | 一台机器的一个目录（缺省为会话 `cwd`） | 条目 `{name, path, isDir, size, modifiedAt, isSymlink, isGitRepo}` |
+  | `pathExists` | 一个路径在不在 | |
+  | `readFile` | 读一个文本文件 | **只在会话 `cwd` 之内**，例外是各 skills 根下的 `SKILL.md`；上限 1 MiB（`truncated`）；非 UTF-8 以 `encoding:"base64"` |
+  | `searchFiles` | 按名字找 `cwd` 下的文件，贴近者优先 | 跳过隐藏目录与依赖/构建目录；8 s 预算、最多 40 万条 |
+  | `gitStatus` | `git status --porcelain=v2 --branch` | 结构化 `files[{path,status,additions,deletions}]` + 原文 `output` |
+  | `gitDiffNumstat` | `git diff --numstat`（`staged` 时 `--cached`） | 原文 `output` |
+  | `gitDiffFile` | 一个文件的 unified diff（对 HEAD / `--cached` / 工作区；未跟踪文件对 `/dev/null`） | 原文 `diff` |
+
+- **Git 传原文**：旧页面自己读 Git 的文本（`web/src/lib/gitParsers.ts`），所以中枢与壳都不替它解析，`output` / `diff` 原样到页面。
+- **发现规则（外部事实，照旧）**：用户级 `~/.agents/skills` 与 `<configDir>/skills`（claude `~/.claude`、codex `~/.codex` 或 `$CODEX_HOME`、grok、dsh `$DSH_HOME`、hermes、berry、copilot、agy `~/.gemini/config`）；项目级沿 `cwd` 向上到 `.git` 根，取 `.agents/skills` 与 `.<flavor>/skills`；Claude 插件取 `installed_plugins.json` 里最近安装的；codex 另有 `/etc/codex/skills`。`SKILL.md` 只认 frontmatter 的 `name` / `description`，同名先到先得（项目 → 用户 → 插件 → 管理）。Slash 命令读 `<config>/commands`（claude）、`prompts`（codex）、opencode 的 `command`、grok 的 `~/.agents/commands`，以及项目里的 `.claude/commands` 等；递归收 `*.md`，目录层级以 `:` 连接，插件的带 `plugin:` 前缀；优先级 项目 > 插件 > 用户。
+
+### 16.2 REST
+
+- **会话的机器替页面做事**（鉴权同会话读；中枢等机器最多 20 s）：
+  - `GET /api/v1/sessions/{id}/skills` → `{skills:[{name, description, path, source, content}]}`
+  - `GET /api/v1/sessions/{id}/slash-commands` → `{commands:[{name, description, path, source, pluginName, content}]}`
+  - `GET /api/v1/sessions/{id}/directory[?path]` → `{path, entries}`（缺省为会话 `cwd`）
+  - `GET /api/v1/sessions/{id}/files?query=&limit=` → `{paths}`
+  - `GET /api/v1/sessions/{id}/file?path=` → `{file}`；目录外的文件 403 `local_outside_root`
+  - `GET /api/v1/sessions/{id}/git` → `{git}`；`…/git/numstat[?staged=true|false]` → `{git:{output}}`；`…/git/diff?path=[&staged=]` → `{git:{diff}}`；不在仓库里 409 `local_not_a_repository`
+  - 机器的拒绝映射：不在 → 404，不许读 → 403，请求说不通 → 400，机器不认得这个 op → 501，其余 → 409 并带机器自己的码（如 `runner_unavailable`）。
+- **机器**：`GET /api/v1/machines/{id}/directory[?path]`（缺省 `~`，给新会话挑工作目录）、`GET /api/v1/machines/{id}/paths/exists?path=` → `{exists}`。
+- **机器改名**：`PATCH /api/v1/machines/{id}` `{name}`（仅 owner/admin）→ `{machine}`。名字是所有者给机器起的，留在 `metadata.nameLocked` 下，runner 再连上时带来的主机名不覆盖它；空白清除名字并解锁。超过 191 字符 400 `invalid_name`；别的 namespace 的机器 404 `machine_not_found`。
+- **命令回执**：`GET /api/v1/commands/{commandId}` → `{command:{commandId, sessionId, kind, state, error, createdAt, updatedAt}}`；`state` 是 `dispatched` 直到 runner 的 `runner.command.receipt` 到达，之后 `accepted` / `applied` / `rejected` / `failed`，`error` 是 runner 给的原因。没人发过的命令或看不见的会话的命令 404 `command_not_found`。
+- **重启**：`POST /api/v1/sessions/{id}/restart` → `{session}`。有活跃回合先取消，再让机器的 runner `session.drop`，下一个 prompt 重新起 agent；对话与原生会话 id 都保留（agent 在自己的会话上续）。机器没有 runner 时中枢这头照常算重启。
+- **清空**：`POST /api/v1/sessions/{id}/clear` → `{session, deletedMessageIds, deletedCount, expandedReason}`。有活跃回合或排队 prompt 时 409 `turn_active` / `session_busy`；否则删除全部 `messages` 投影、进入一个新的空 epoch（旧 epoch 的事件留作审计）、忘掉原生会话 id（下一个 prompt 开新的原生会话）、runner 丢弃缓存，并广播 `hub.snapshot-required`（`epoch_changed`）。
+- **标题锁**：`PATCH /api/v1/sessions/{id}` 新增 `titleLocked: bool`，在 `title` 之后应用——只改锁不改名时单独发它。
+
+### 16.3 在一条消息处切：fork 与 rewind
+
+- **边界是这条消息本身**，与旧中枢一致：它和它之后的内容不留，之前的是保留的部分。
+  - `POST /api/v1/sessions/{id}/fork {beforeMessageId}`：fork 带走这条消息**之前**的内容——消息行按 `seq` 之前的复制，尚未执行的 prompt（`invokedAt` 为空的 user 行）不复制；事件日志保留到这条消息所属回合**之前**。会话里没有这条消息 404 `message_not_found`。给了它就不再读 `uptoSeq`。
+  - `POST /api/v1/sessions/{id}/rewind {beforeMessageId}`：从这条消息起的行删除（同 `messages/truncate`，含搜索索引、匹配的排队项、墓碑），日志保留其回合之前的事件；原生会话 id 忘掉、runner 丢弃缓存，下一个 prompt 开新的原生会话。
+- **回合起点怎么找**（`Store::cut_before_message` + `Store::prompt_turn_first_seq`）：消息是 prompt 时取它自己，是回答时取它之前最近的一条 prompt；日志里该回合的第一个事件，先按「agent 接手的那一刻」精确找——行的 `invokedAt` 就是 runner 那条 `turn.started` 自己的时间戳；找不到（迁移来的历史、别的时钟）再按时间找：早于 `min(createdAt, invokedAt)` 的事件，因为行记的是中枢的钟、runner 的事件记的是 runner 的钟；按时间落在边界之前的 `turn.started` 属于这条 prompt（runner 的钟慢了），这条 prompt 的 `prompt.consumed` 标记也是它的，一并算进被切掉的部分。
+- **rewind 保留历史**：新 epoch 以「历史」的形式重放所保留的事件——`seq`、时间戳、payload 原样，`origin = replay`，事件 id 改为原 id 加 `:r<epoch>`（超过 128 字符则截到能放下的长度再加整段 id 的摘要，保证唯一）；`lastSeq` 变为 `toSeq`，实时日志从它接着走。原 `POST …/rewind {toSeq}` 的语义随之更新为同一规则（`toSeq: 0` 即清空日志）。什么都不删：旧 epoch 的行留作审计，`list_events` 只读当前 epoch；持有旧游标的客户端收到 `snapshot-required(epoch_changed)`。
+- **已知限制**：fork、rewind、clear 之后，agent 的原生上下文不随之回退——下一个 prompt 开的是新的原生会话，之前保留的对话只在页面上在，不在 agent 的上下文里。把保留的对话按 agent 带过去（transcript 携带 / 各适配器的原生 fork）是后续项。

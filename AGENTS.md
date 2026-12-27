@@ -7,6 +7,18 @@ CLI wraps agents → Hub (Socket.IO) → Web / Berry Bot Android / iOS clients (
 
 ---
 
+## Rust 架构重构（当前主线 · 分支 `rust-rewrite`）
+
+Berry Bot 正在从 TypeScript 栈（`hub/`、`cli/`）迁到 Rust 栈（`rust/crates/`：`berry-hub` 中枢、`berry-runner`、`berry-store`、`berry-protocol`、`berry-client-core`）。**架构不变：旧 `web/` 壳保留为产品前端，只换数据层**——经 `web/src/core-bridge/` 接 Rust 中枢（新协议 `/api/v1`、`/ws/v1`）。生产入口 `berry.ucyy.cn` 已在这条线上（2026-12-27 02:32 共存切流）。以下口径由用户在 2026-12-27 晚拍板，任何会话接手都照此执行：
+
+1. **先做 Web，做到 100%。** 当前唯一目标是让旧 Web 壳在 Rust 底层上功能齐全：把 `core-bridge` 里还没接的（返回 501）和被降级的（返回空、功能消失）旧接口逐个补齐，按用户受影响的程度排序。**Android / iOS 暂停：不做、不规划、不量工作量，除非用户明确要求。** 暂停期间不要求 Android 与 Web 同步功能；恢复时再补。
+2. **移植的是功能，不是代码。** 不照搬、不翻译旧 TypeScript 实现。缺的能力按架构归位重新实现：业务规则进 Rust（中枢的新协议 REST/事件、Runner 的 hub→runner 命令、`berry-client-core`），壳的数据层只做薄传输和纯函数投影。**不在 Rust 中枢上重建旧的 `/api/*`、SSE、Socket.IO 兼容层**，也不以任何形式保留旧线协议。属于外部事实的行为（某个 agent 把 skills 放在哪、第三方工具的格式）照旧，旧代码的结构、命名、捷径不带过来。
+3. **本阶段少做测试，快速上线。** 以快速修补、快速部署为主：不跑全量门禁，靠编译（`cargo build`、`tsc`、`vite build`）加部署后线上只读核对；每批留好回滚件。只有在投递/队列路径、或涉及丢数据、重复执行时才补测试。下文「Verification and Completion」的全量要求在重构期结束后恢复。
+4. **计划和进度写进文档**：Parity 清单与 W0–W4 计划在 `~/code/test/文档/技术调研/Berry-Rust改造Parity清单-2026-12-26.md`、`…全面复盘与旧Web改造计划-2026-12-26.md`，切流与部署记录在 `~/code/test/文档/运维状态/Berry-Rust切流记录-2026-12-27.md`，Rust 栈的设计在 `rust/docs/architecture.md`、`rust/docs/protocol-v1.md`。每落地一批就更新，文档仓库只改不提交。
+5. **部署**：Rust 栈还没有发布流水线，按切流记录里的步骤手动部署（本机构建 → 上传 → 备份 → 换二进制 → 重启 → 公网核对），中枢、本机 Runner、Web 三件按需更换，旧中枢（3006）与 nginx 不动。
+
+---
+
 ## 架构宪法（开发与评审必读）
 
 遵循 [《Berry Bot 架构宪法》](docs/ARCHITECTURE_CONSTITUTION.md)。**正确性优先于速度；超时不等于失败，重连不等于同步完成，Hub 接收不等于代理已执行。**
@@ -40,6 +52,7 @@ CLI wraps agents → Hub (Socket.IO) → Web / Berry Bot Android / iOS clients (
    - 凡是**产品功能、交互能力、状态语义、数据同步机制与 HTTP/SSE/RPC 协议**（例如：底层上下文级消息删除、可验证时间线同步、机器人创建/分组/归档/账本、会话任务与定时发送、模型目录、统一版本号与 `API Version` 展示等），**必须在 Web 与 Android 两端同步落地**。
    - 新增或变更任何跨端协议字段时，必须同步更新 TypeScript 契约 `shared/`（`@berry/protocol`）与 Kotlin 契约 `android/core/protocol/`，并在两端补齐对应功能与回归测试。
    - 底层共享色值/图标生成脚本（`bun run gen:tokens` / `bun run gen:icons`）仅作为基础主题变量与基础图标资产桥接，**不代表 Android 必须照搬 Web 的页面设计或布局样式**。
+   - **Rust 重构期（见上文「Rust 架构重构」）**：Web 优先做到 100%，Android / iOS 暂停，期间不要求两端同步；恢复 Android 时按本条补齐。新协议字段写进 `rust/crates/berry-protocol`（契约见 `rust/docs/protocol-v1.md`），`shared/` 的旧契约只服务旧栈。
 
 ---
 
