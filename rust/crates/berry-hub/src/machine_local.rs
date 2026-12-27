@@ -44,6 +44,16 @@ pub fn router() -> Router<AppState> {
         )
 }
 
+/// A runner that does not answer `hub.local` (it predates it) is not asked:
+/// the answer is the one it would give, at once, instead of a wait for it.
+fn runner_predates_local() -> ApiError {
+    ApiError::new(
+        StatusCode::NOT_IMPLEMENTED,
+        "method_not_found",
+        "the machine's runner does not read files for the hub yet",
+    )
+}
+
 /// A machine's refusal as the client's answer: what is not there is 404, what
 /// the caller may not read is 403, a request the machine could not make sense
 /// of is 400, and anything else it could not do is 409 with its own word for
@@ -67,6 +77,9 @@ async fn ask_session_runner(
     fields: &[(&str, Value)],
 ) -> Result<Value, ApiError> {
     let (_, handle) = runner_for_session(state, session).await?;
+    if !handle.local {
+        return Err(runner_predates_local());
+    }
     let mut params = json!({
         "op": op,
         "sessionId": session.id,
@@ -270,7 +283,7 @@ async fn machine_runner(
         .ok_or_else(|| {
             ApiError::not_found("machine_not_found", format!("machine {id} not found"))
         })?;
-    state
+    let handle = state
         .runners
         .read()
         .await
@@ -281,7 +294,11 @@ async fn machine_runner(
                 "runner_unavailable",
                 "the machine's runner is not connected".to_string(),
             )
-        })
+        })?;
+    if !handle.local {
+        return Err(runner_predates_local());
+    }
+    Ok(handle)
 }
 
 /// `GET /api/v1/machines/{id}/directory[?path=]` -> `{path, entries}`: a

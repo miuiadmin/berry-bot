@@ -515,6 +515,9 @@ async fn run_once_inner(
                     // This runner can have its agent setups and keys read
                     // (`hub.collect`), so the hub may file its gateways (E-07).
                     "modelSetup": true,
+                    // This runner answers `hub.local`: what its working
+                    // directories hold (skills, files, Git) for the page.
+                    "localReads": true,
                     "platform": match std::env::consts::OS {
                         "macos" => "darwin",
                         "windows" => "win32",

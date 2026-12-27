@@ -36,6 +36,15 @@ pub fn advertised_agents(capabilities: Option<&Value>) -> Option<Vec<String>> {
     )
 }
 
+/// Whether a runner offered in its capabilities to answer `hub.local`
+/// (`localReads`). `false` when it offered none.
+pub fn advertised_local(capabilities: Option<&Value>) -> bool {
+    capabilities
+        .and_then(|capabilities| capabilities.get("localReads"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
 /// The runners connected at the moment of the snapshot, by machine id.
 #[derive(Clone, Default)]
 pub struct MachineDirectory {
@@ -97,6 +106,7 @@ mod tests {
             }),
             keeps_turns: false,
             relays: false,
+            local: false,
         }
     }
 

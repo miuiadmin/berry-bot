@@ -57,6 +57,10 @@ pub struct RunnerHandle {
     /// the hub (`relaysModelCalls`): a gateway the hub itself cannot reach is
     /// then called through it.
     pub relays: bool,
+    /// Whether the runner said in its hello that it answers `hub.local`
+    /// (`capabilities.localReads`): what a working directory holds is asked
+    /// of it. One that did not is not asked, and not waited for.
+    pub local: bool,
 }
 
 impl RunnerHandle {

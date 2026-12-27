@@ -78,7 +78,8 @@ pub(crate) async fn get_command(
 
 #[derive(Debug, Deserialize)]
 pub struct PatchMachineBody {
-    /// The name to show for the machine; absent, null or blank clears it.
+    /// The name to show for the machine. Absent leaves it as it is; blank
+    /// clears it.
     #[serde(default)]
     name: Option<String>,
 }
@@ -87,8 +88,8 @@ pub struct PatchMachineBody {
 ///
 /// Admin only. The name is the owner's word for the machine and it stays: a
 /// runner that connects again does not put its hostname in its place (the
-/// store keeps it under `metadata.nameLocked`). Blank clears the name, and
-/// the lock with it. A machine in another namespace is 404
+/// store keeps it under `metadata.nameLocked`). Absent, the name is left as
+/// it is; blank clears the name, and the lock with it. A machine in another namespace is 404
 /// `machine_not_found`.
 pub(crate) async fn patch_machine(
     State(state): State<AppState>,
@@ -116,8 +117,22 @@ pub(crate) async fn patch_machine(
         .ok_or_else(|| {
             ApiError::not_found("machine_not_found", format!("machine {id} not found"))
         })?;
-    let name = match body.name.as_deref().map(str::trim) {
-        Some(name) if !name.is_empty() => {
+    let Some(raw) = body.name else {
+        // Nothing to change: the machine as it is.
+        return Ok(Json(MachineResponse {
+            machine: state
+                .store
+                .get_machine(&id)
+                .await
+                .map_err(ApiError::from_store)?
+                .ok_or_else(|| {
+                    ApiError::not_found("machine_not_found", format!("machine {id} not found"))
+                })?
+                .into(),
+        }));
+    };
+    let name = match raw.trim() {
+        name if !name.is_empty() => {
             if name.chars().count() > MAX_MACHINE_NAME_CHARS {
                 return Err(ApiError::bad_request(
                     "invalid_name",
@@ -150,6 +165,9 @@ pub(crate) async fn drop_runner_session(state: &AppState, session: &SessionRow) 
     let Ok((_, handle)) = runner_for_session(state, session).await else {
         return;
     };
+    if !handle.local {
+        return;
+    }
     let params = json!({ "op": "session.drop", "sessionId": session.id });
     if let Err(err) = runner_request(
         state,

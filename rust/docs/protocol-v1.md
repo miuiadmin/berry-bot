@@ -527,7 +527,7 @@
 
 ## 16. 旧 Web 壳补齐：会话操作与机器本地读取（2026-12-27 晚）
 
-> 口径：先把旧 `web/` 壳在 Rust 栈上做到功能齐全（见根目录 `AGENTS.md`「Rust 架构重构」）。本节全部是只增的新面：新的 hub→runner 方法、新的 REST 端点、既有端点上的新字段。`hub.local` 由中枢发起，老 runner 答不出时中枢答 501 `method_not_found`，其余功能不受影响，所以中枢与 runner 可以分先后升级。
+> 口径：先把旧 `web/` 壳在 Rust 栈上做到功能齐全（见根目录 `AGENTS.md`「Rust 架构重构」）。本节全部是只增的新面：新的 hub→runner 方法、新的 REST 端点、既有端点上的新字段。`hub.local` 由中枢发起：runner 在 `runner.hello` 的 `capabilities.localReads` 里说自己会答，没说的 runner 中枢不问、也不等，直接答 501 `method_not_found`，其余功能不受影响，所以中枢与 runner 可以分先后升级。
 
 ### 16.1 `hub.local`（hub → runner）
 
@@ -561,7 +561,7 @@
   - `GET /api/v1/sessions/{id}/git` → `{git}`；`…/git/numstat[?staged=true|false]` → `{git:{output}}`；`…/git/diff?path=[&staged=]` → `{git:{diff}}`；不在仓库里 409 `local_not_a_repository`
   - 机器的拒绝映射：不在 → 404，不许读 → 403，请求说不通 → 400，机器不认得这个 op → 501，其余 → 409 并带机器自己的码（如 `runner_unavailable`）。
 - **机器**：`GET /api/v1/machines/{id}/directory[?path]`（缺省 `~`，给新会话挑工作目录）、`GET /api/v1/machines/{id}/paths/exists?path=` → `{exists}`。
-- **机器改名**：`PATCH /api/v1/machines/{id}` `{name}`（仅 owner/admin）→ `{machine}`。名字是所有者给机器起的，留在 `metadata.nameLocked` 下，runner 再连上时带来的主机名不覆盖它；空白清除名字并解锁。超过 191 字符 400 `invalid_name`；别的 namespace 的机器 404 `machine_not_found`。
+- **机器改名**：`PATCH /api/v1/machines/{id}` `{name}`（仅 owner/admin）→ `{machine}`。名字是所有者给机器起的，留在 `metadata.nameLocked` 下，runner 再连上时带来的主机名不覆盖它（主机名另记在 `metadata.hostname`）；不带 `name` 则什么都不改，空白清除名字、解锁并把主机名放回去。超过 191 字符 400 `invalid_name`；别的 namespace 的机器 404 `machine_not_found`。
 - **命令回执**：`GET /api/v1/commands/{commandId}` → `{command:{commandId, sessionId, kind, state, error, createdAt, updatedAt}}`；`state` 是 `dispatched` 直到 runner 的 `runner.command.receipt` 到达，之后 `accepted` / `applied` / `rejected` / `failed`，`error` 是 runner 给的原因。没人发过的命令或看不见的会话的命令 404 `command_not_found`。
 - **重启**：`POST /api/v1/sessions/{id}/restart` → `{session}`。有活跃回合先取消，再让机器的 runner `session.drop`，下一个 prompt 重新起 agent；对话与原生会话 id 都保留（agent 在自己的会话上续）。机器没有 runner 时中枢这头照常算重启。
 - **清空**：`POST /api/v1/sessions/{id}/clear` → `{session, deletedMessageIds, deletedCount, expandedReason}`。有活跃回合或排队 prompt 时 409 `turn_active` / `session_busy`；否则删除全部 `messages` 投影、进入一个新的空 epoch（旧 epoch 的事件留作审计）、忘掉原生会话 id（下一个 prompt 开新的原生会话）、runner 丢弃缓存，并广播 `hub.snapshot-required`（`epoch_changed`）。

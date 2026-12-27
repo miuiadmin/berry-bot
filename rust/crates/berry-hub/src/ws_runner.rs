@@ -519,6 +519,7 @@ async fn handle_hello(
         agents: crate::availability::advertised_agents(hello.capabilities.as_ref()),
         keeps_turns: hello.active_turns.is_some(),
         relays: hello.relays_model_calls.unwrap_or(false),
+        local: crate::availability::advertised_local(hello.capabilities.as_ref()),
     };
     let old = {
         let mut guard = state.runners.write().await;
