@@ -498,6 +498,31 @@ describe('legacy route table — messages pagination', () => {
         expect(res.json.page).toMatchObject({ hasMore: true, nextBeforeSeq: 3, nextBeforeAt: 1_030 })
     })
 
+    it('a transcript read that fails fails the page; a hub without the read gives the messages alone', async () => {
+        const failing: FakeHttpHandler = (req) => {
+            if (req.path === '/api/v1/sessions/s1/transcript') {
+                return { status: 503, body: { error: { code: 'unavailable', message: 'later' } } }
+            }
+            return sessionHandler({ messages: pageRows(3, 1) })(req)
+        }
+        const h = createHarness(failing)
+        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20')
+        // Not a page of three messages with the calls missing: the window
+        // would take it as the truth and drop the rows it shows.
+        expect(res.status).toBe(503)
+
+        const older: FakeHttpHandler = (req) => {
+            if (req.path === '/api/v1/sessions/s1/transcript') {
+                return { status: 404, body: { error: { code: 'not_found', message: 'no route' } } }
+            }
+            return sessionHandler({ messages: pageRows(3, 1) })(req)
+        }
+        const plain = createHarness(older)
+        const kept = await call(plain.facade, 'GET', '/api/sessions/s1/messages?limit=20')
+        expect(kept.status).toBe(200)
+        expect((kept.json.messages as unknown[]).map((m) => (m as { id: string }).id)).toEqual(['m1', 'm2', 'm3'])
+    })
+
     it('a page read before a cursor asks for the stretch up to it, and a hub without the transcript gives the messages alone', async () => {
         const base = sessionHandler({ messages: pageRows(3, 6) })
         const h = createHarness(base)

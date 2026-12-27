@@ -1489,9 +1489,12 @@ function transcriptReasoningBudget(direction: 'latest' | 'before' | 'after', lim
 
 /**
  * The transcript of a stretch of the session: from `since` on, and before
- * `until` when the page stops there. `null` when the hub has none to give —
- * an older hub, or a read that failed: the page is then its messages alone,
- * as it was.
+ * `until` when the page stops there. `null` when the hub has no such read
+ * (one from before it existed): the page is then its messages alone, as it
+ * was. A read that fails or is too slow is not answered as a page without
+ * its calls and thinking — a reconcile would replace rows the window shows
+ * with that page and they would be gone — it is the error it is, and the
+ * window keeps what it has and asks again.
  */
 async function fetchTranscript(
     ctx: RouteContext,
@@ -1543,8 +1546,9 @@ async function fetchTranscript(
             toolsTruncated: raw.toolsTruncated === true,
             oldestToolAt: asFiniteNumber(raw.oldestToolAt)
         }
-    } catch {
-        return null
+    } catch (error) {
+        if (error instanceof CoreBridgeError && error.status === 404) return null
+        throw error
     }
 }
 
