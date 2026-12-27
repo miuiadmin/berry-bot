@@ -48,6 +48,17 @@ function refused(error: unknown, extra: Record<string, unknown> = {}): HandlerRe
     return { body: { success: false, error: message(error), code: code(error), ...extra } }
 }
 
+/** Whether the fault is the machine's absence — its runner is away, or predates `hub.local` — rather than what was asked of it. */
+function cannotAsk(error: unknown): boolean {
+    const why = code(error)
+    return why === 'method_not_found' || why === 'runner_unavailable'
+}
+
+/** A machine that cannot be asked answers as the bridge did before it had a machine to ask: nothing found, nothing wrong. */
+function nothingFound(error: unknown, empty: Record<string, unknown>): HandlerResult {
+    return cannotAsk(error) ? { body: { success: true, ...empty } } : refused(error)
+}
+
 const sessionPath = (ctx: RouteContext, tail: string): string =>
     `/api/v1/sessions/${enc(ctx.params[0]!)}/${tail}`
 
@@ -91,6 +102,7 @@ async function gitOutput(ctx: RouteContext, tail: string, query: Record<string, 
         return { body: { success: true, stdout: text(git.output), stderr: '', exitCode: 0 } }
     } catch (error) {
         rethrowLogin(error)
+        if (cannotAsk(error)) return { body: { success: true, stdout: '', stderr: '', exitCode: 0 } }
         // Git's own exit code for "not a repository" is 128; the page shows the text.
         return {
             body: {
@@ -118,7 +130,7 @@ export const machineRoutes: RouteDef[] = [
                 return { body: { success: true, skills: named } }
             } catch (error) {
                 rethrowLogin(error)
-                return refused(error)
+                return nothingFound(error, { skills: [] })
             }
         }
     },
@@ -144,7 +156,7 @@ export const machineRoutes: RouteDef[] = [
                 return { body: { success: true, commands: shaped } }
             } catch (error) {
                 rethrowLogin(error)
-                return refused(error)
+                return nothingFound(error, { commands: [] })
             }
         }
     },
@@ -161,7 +173,7 @@ export const machineRoutes: RouteDef[] = [
                 return { body: { success: true, entries: directoryEntries(isRecord(raw) ? raw.entries : [], true) } }
             } catch (error) {
                 rethrowLogin(error)
-                return refused(error)
+                return nothingFound(error, { entries: [] })
             }
         }
     },
@@ -188,7 +200,7 @@ export const machineRoutes: RouteDef[] = [
                 }
             } catch (error) {
                 rethrowLogin(error)
-                return refused(error)
+                return nothingFound(error, { files: [], pathSearch: true })
             }
         }
     },
@@ -249,7 +261,7 @@ export const machineRoutes: RouteDef[] = [
                 return { body: { success: true, stdout: text(git.diff), stderr: '', exitCode: 0 } }
             } catch (error) {
                 rethrowLogin(error)
-                return { body: { success: false, stdout: '', stderr: message(error), exitCode: 1 } }
+                return nothingFound(error, { stdout: '', stderr: '', exitCode: 0 })
             }
         }
     },
@@ -268,7 +280,7 @@ export const machineRoutes: RouteDef[] = [
                 return { body: { success: true, entries: directoryEntries(isRecord(raw) ? raw.entries : [], includeHidden) } }
             } catch (error) {
                 rethrowLogin(error)
-                return refused(error)
+                return nothingFound(error, { entries: [] })
             }
         }
     },
