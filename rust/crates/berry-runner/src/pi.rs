@@ -1465,6 +1465,16 @@ async fn finish_child(
     reader_handle.abort();
 }
 
+/// The thinking level Pi's state names (`thinkingLevel`, a level's name).
+fn thinking_level_from_get_state(data: &Value) -> Option<String> {
+    data.get("thinkingLevel")
+        .or_else(|| data.get("thinking_level"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|level| !level.is_empty())
+        .map(String::from)
+}
+
 fn model_from_get_state(data: &Value) -> Option<String> {
     data.get("model")
         .and_then(|model| get_str(model, &["id", "modelId", "model_id"]))
@@ -1668,7 +1678,32 @@ impl AgentAdapter for PiAdapter {
             )
             .await;
             match asked {
-                Ok(Ok(_)) => tracing::debug!(level = %level, "pi: thinking level set"),
+                Ok(Ok(_)) => {
+                    tracing::debug!(level = %level, "pi: thinking level set");
+                    // What took may be less than what was asked — a model
+                    // whose highest is `high`, asked `max` — and Pi says so
+                    // only in its state: it answers every level with success.
+                    // The hub is told which one took, so that the picker
+                    // shows it, as dsh's does (H-12).
+                    let state = tokio::time::timeout(
+                        self.request_timeout,
+                        conn.request("get_state", json!({})),
+                    )
+                    .await;
+                    if let Ok(Ok(state)) = state
+                        && let Some(effective) = thinking_level_from_get_state(&state)
+                        && effective != level
+                        && let Some(report) = &ctx.report_effort
+                        && let Err(reason) = report.report(effective.clone()).await
+                    {
+                        tracing::warn!(
+                            session_id = %ctx.session_id,
+                            effort = %effective,
+                            reason = %reason,
+                            "the effort that took could not be told to the hub"
+                        );
+                    }
+                }
                 Ok(Err(err)) => tracing::debug!(error = %err, level = %level, "pi: thinking level refused; Pi's own is kept"),
                 Err(_) => tracing::debug!(level = %level, "pi: thinking level not answered; Pi's own is kept"),
             }
@@ -1843,5 +1878,35 @@ impl AgentAdapter for PiAdapter {
         ctx.unregister_child(child_pid);
         finish_child(&mut child, reader_handle).await;
         outcome
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::thinking_level_from_get_state;
+    use serde_json::json;
+
+    #[test]
+    fn the_thinking_level_is_read_as_pi_states_it() {
+        // The shape of Pi 1.11's answer to `get_state`, as read on 2026-12-28.
+        let state = json!({
+            "type": "response", "command": "get_state", "success": true,
+            "data": {"thinkingLevel": "high", "isStreaming": false, "model": {"id": "glm-5.4"}}
+        });
+        assert_eq!(
+            thinking_level_from_get_state(&state["data"]).as_deref(),
+            Some("high")
+        );
+        assert_eq!(
+            thinking_level_from_get_state(&json!({"thinkingLevel": "  "})),
+            None,
+            "a blank level is none"
+        );
+        assert_eq!(thinking_level_from_get_state(&json!({})), None);
+        assert_eq!(
+            thinking_level_from_get_state(&json!({"thinkingLevel": 3})),
+            None,
+            "a level is a name, not a number"
+        );
     }
 }
