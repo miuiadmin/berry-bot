@@ -262,6 +262,9 @@ CREATE TABLE machines (
 const MACHINE_ALPHA: &str = "22222222-2222-4222-8222-222222222222";
 const MACHINE_IDLE: &str = "44444444-4444-4444-8444-444444444444";
 const MACHINE_CREATED_AT: i64 = 1_600_000_000_000;
+/// Rows of the old hub, whose message ids are uuids.
+const UNNAMED: &str = "c1a2b3c4-5d6e-4f70-8192-aabbccddeeff";
+const PRUNED: &str = "3f2a9c1e-7b4d-4e8a-9c01-aaaaaaaaaaaa";
 
 #[allow(clippy::too_many_arguments)]
 fn insert_message(
@@ -1359,6 +1362,18 @@ async fn what_became_of_a_prompt_comes_across_with_it() {
         "queued",
         &content_user_alpha(),
     );
+    // A user row of the old hub with no local id, which it never stamped.
+    insert_message(
+        &conn,
+        UNNAMED,
+        SESSION_A,
+        12,
+        1_720_000_000_400,
+        None,
+        None,
+        "queued",
+        &content_user_alpha(),
+    );
     drop(conn);
     import_legacy_sqlite_with_async(legacy.path(), &db.url, false, &LegacyOptions::default())
         .await
@@ -1374,11 +1389,11 @@ async fn what_became_of_a_prompt_comes_across_with_it() {
     // A user row with no local id is nothing the old hub holds for anyone: it
     // is not a prompt to wait for here either.
     let unnamed = store
-        .get_message(SESSION_A, "msg-a3")
+        .get_message(SESSION_A, UNNAMED)
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(unnamed.invoked_at, Some(1_720_000_002_000));
+    assert_eq!(unnamed.invoked_at, Some(1_720_000_000_400));
     assert_eq!(unnamed.delivery_state, "invoked");
 
     // A later import that finds the old hub took the held prompt says so too.
@@ -1402,11 +1417,11 @@ async fn what_became_of_a_prompt_comes_across_with_it() {
     // And what this hub knows was taken is not put back to `queued` by a
     // source that still says otherwise of it.
     let unnamed = store
-        .get_message(SESSION_A, "msg-a3")
+        .get_message(SESSION_A, UNNAMED)
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(unnamed.invoked_at, Some(1_720_000_002_000));
+    assert_eq!(unnamed.invoked_at, Some(1_720_000_000_400));
     assert_eq!(unnamed.delivery_state, "invoked");
     db.cleanup().await;
 }
@@ -1426,7 +1441,7 @@ async fn a_prompt_the_old_hub_pruned_is_noted_as_taken() {
     // prunes only what the agent took. What it pruned still reads `queued`
     // here from the first import; this hub's own later prompt is newer than
     // everything the old hub keeps; one more is really in the queue.
-    let mut rows = vec![("cm-pruned", 1_719_999_000_000i64)];
+    let mut rows = vec![(PRUNED, 1_719_999_000_000i64)];
     rows.push(("cm-own", 1_720_009_000_000));
     for (id, created_at) in rows {
         store
@@ -1466,11 +1481,7 @@ async fn a_prompt_the_old_hub_pruned_is_noted_as_taken() {
     assert_eq!(report.messages_pruned_taken, 1);
     assert!(report.warnings.iter().any(|w| w.contains("pruned")));
 
-    let pruned = store
-        .get_message(SESSION_A, "cm-pruned")
-        .await
-        .unwrap()
-        .unwrap();
+    let pruned = store.get_message(SESSION_A, PRUNED).await.unwrap().unwrap();
     assert_eq!(pruned.invoked_at, Some(1_719_999_000_000));
     assert_eq!(pruned.delivery_state, "invoked");
     // This hub's own prompt, a prompt really in the queue, and one the old
@@ -1500,8 +1511,8 @@ async fn a_prompt_the_old_hub_pruned_is_noted_as_taken() {
         .unwrap();
     assert_eq!(
         (held.invoked_at, held.delivery_state.as_str()),
-        (Some(1_720_000_002_000), "invoked"),
-        "a user row with no local id is nobody's prompt to hold"
+        (None, "queued"),
+        "the old hub still has it, and says it was not taken"
     );
     // Nothing else to say it of on a second pass.
     let again =

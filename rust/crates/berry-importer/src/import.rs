@@ -483,14 +483,11 @@ pub async fn import_legacy_sqlite_with_async(
 
         let mut seen_local_ids: HashSet<String> = HashSet::new();
         let messages = reader.messages_for_session(&session_id)?;
-        // What the old hub keeps of this session, and how far it goes.
+        // What the old hub keeps of this session.
         let mut old_ids: HashSet<String> = HashSet::with_capacity(messages.len());
-        let mut old_newest_created: Option<i64> = None;
         for msg in &messages {
             counted_messages += 1;
             old_ids.insert(msg.id.clone());
-            old_newest_created =
-                Some(old_newest_created.map_or(msg.created_at, |at: i64| at.max(msg.created_at)));
             if tombstones.contains(&msg.id) {
                 messages_tombstoned += 1;
                 continue;
@@ -549,29 +546,25 @@ pub async fn import_legacy_sqlite_with_async(
         }
 
         // The old hub prunes a session's projected rows while it runs, and
-        // only rows the agent took. A prompt of this session it no longer
-        // has, older than everything it does keep, that still reads `queued`
-        // here with nothing to dispatch it, was taken and then pruned: say
-        // so, at when it was made (the time it was taken went with the row).
-        // Nor does it hold a row with no local id for anyone: those are made
-        // taken at once, and a few old ones it never stamped are not prompts
-        // to wait for here either. A row newer than the old hub's last is
-        // this hub's own, and a prompt the old hub still has keeps what that
-        // says of it.
-        if let Some(pruned_before) = old_newest_created {
-            let leftovers = store.list_untaken_queued_prompts(&session_id).await?;
-            for (id, local_id, created_at) in leftovers {
-                if created_at > pruned_before || (local_id.is_some() && old_ids.contains(&id)) {
-                    continue;
-                }
-                store
-                    .mark_message_invoked(&session_id, &id, created_at)
-                    .await?;
-                store
-                    .set_message_delivery_state(&session_id, &id, "invoked")
-                    .await?;
-                messages_pruned_taken += 1;
+        // only rows the agent took. A row of this session it no longer has
+        // (its ids are uuids; this hub's own prompts carry the client's id)
+        // that still reads `queued` here with nothing to dispatch it was
+        // taken and then pruned: say so, at when it was made (the time it
+        // was taken went with the row). Nor does the old hub hold a row with
+        // no local id for anyone, so a few old ones it never stamped are not
+        // prompts to wait for here either. A prompt the old hub still has
+        // keeps what that says of it.
+        for (id, local_id, created_at) in store.list_untaken_queued_prompts(&session_id).await? {
+            if !is_uuid(&id) || (local_id.is_some() && old_ids.contains(&id)) {
+                continue;
             }
+            store
+                .mark_message_invoked(&session_id, &id, created_at)
+                .await?;
+            store
+                .set_message_delivery_state(&session_id, &id, "invoked")
+                .await?;
+            messages_pruned_taken += 1;
         }
 
         if epochs.get(&session_id).is_some_and(|epoch| *epoch != 0) {
@@ -707,6 +700,14 @@ async fn register_machines(
         report.machines_registered += 1;
     }
     Ok(known)
+}
+
+/// Whether `id` is shaped like the old hub's message ids (`randomUUID()`).
+fn is_uuid(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    bytes.len() == 36
+        && [8, 13, 18, 23].iter().all(|&at| bytes[at] == b'-')
+        && bytes.iter().all(|b| b.is_ascii_hexdigit() || *b == b'-')
 }
 
 /// [`fit_optional`] for a machine row, named after the machine.
