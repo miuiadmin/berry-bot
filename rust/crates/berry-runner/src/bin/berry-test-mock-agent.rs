@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{Mutex as AsyncMutex, oneshot};
 use tokio_util::sync::CancellationToken;
 
@@ -174,6 +174,37 @@ struct MockAgentOptions {
     /// the variables a launch sets, and the overlay files it was patched
     /// with.
     launch_marker: Option<String>,
+    /// While a prompt runs, talk to dsh's assistant-stream bridge as its
+    /// plugin does (`BERRY_DSH_STREAM_URL`).
+    stream_bridge: bool,
+    /// While a prompt runs, ask dsh's question bridge as its plugin does
+    /// (`BERRY_DSH_QUESTIONS_URL`), then say the answer chosen.
+    ask_bridge: bool,
+    /// Answer the prompt with this stop reason (default `end_turn`).
+    stop_reason: Option<String>,
+}
+
+/// One call to a bridge: `POST <url>` with the run's token, as the plugins
+/// written for dsh do. The reply's JSON body, when the call was answered.
+async fn post_bridge(url: &str, token: &str, body: &Value) -> Option<Value> {
+    let (_scheme, rest) = url.split_once("://")?;
+    let (authority, path) = rest.split_once('/')?;
+    let mut stream = tokio::net::TcpStream::connect(authority).await.ok()?;
+    let data = body.to_string();
+    let head = format!(
+        "POST /{path} HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        data.len()
+    );
+    stream.write_all(head.as_bytes()).await.ok()?;
+    stream.write_all(data.as_bytes()).await.ok()?;
+    let mut response = Vec::new();
+    tokio::time::timeout(Duration::from_secs(10), stream.read_to_end(&mut response))
+        .await
+        .ok()?
+        .ok()?;
+    let text = String::from_utf8_lossy(&response);
+    let (_, body) = text.split_once("\r\n\r\n")?;
+    serde_json::from_str(body).ok()
 }
 
 /// Write down how this agent was started (tests of a dsh launch): the
@@ -246,6 +277,9 @@ fn parse_args() -> MockAgentOptions {
         reject_effort: None,
         rpc_marker: None,
         launch_marker: None,
+        stream_bridge: false,
+        ask_bridge: false,
+        stop_reason: None,
     };
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -271,6 +305,9 @@ fn parse_args() -> MockAgentOptions {
             "--reject-effort" => options.reject_effort = args.next(),
             "--rpc-marker" => options.rpc_marker = args.next(),
             "--launch-marker" => options.launch_marker = args.next(),
+            "--stream-bridge" => options.stream_bridge = true,
+            "--ask-bridge" => options.ask_bridge = true,
+            "--stop-reason" => options.stop_reason = args.next(),
             other => {
                 if let Some(v) = other.strip_prefix("--delay-ms=") {
                     options.delay_ms = v.parse().unwrap_or(0);
@@ -280,6 +317,8 @@ fn parse_args() -> MockAgentOptions {
                     options.rpc_marker = Some(v.to_string());
                 } else if let Some(v) = other.strip_prefix("--launch-marker=") {
                     options.launch_marker = Some(v.to_string());
+                } else if let Some(v) = other.strip_prefix("--stop-reason=") {
+                    options.stop_reason = Some(v.to_string());
                 } else {
                     let scenario = scenario_updates(other);
                     options.extras.extend(scenario);
@@ -401,6 +440,9 @@ async fn main() {
     let extras = options.extras;
     let mock_session_id = options.session_id.clone();
     let rpc_marker = options.rpc_marker.clone();
+    let stream_bridge = options.stream_bridge;
+    let ask_bridge = options.ask_bridge;
+    let stop_reason = options.stop_reason.clone();
     let writer: Writer = Arc::new(AsyncMutex::new(tokio::io::BufWriter::new(
         tokio::io::stdout(),
     )));
@@ -584,7 +626,90 @@ async fn main() {
                 let active = active.clone();
                 let pending_responses = pending_responses.clone();
                 let prompt_id = id.clone();
+                let stop_reason = stop_reason.clone();
                 tokio::spawn(async move {
+                    // dsh's sidecar bridges, used as the plugins written for
+                    // it use them.
+                    if stream_bridge
+                        && let (Ok(url), Ok(token)) = (
+                            std::env::var("BERRY_DSH_STREAM_URL"),
+                            std::env::var("BERRY_DSH_STREAM_TOKEN"),
+                        )
+                    {
+                        for frame in [
+                            json!({"type": "snapshot", "sessionId": session_id, "attemptId": "a1", "reasoning": "Think"}),
+                            json!({"type": "snapshot", "sessionId": session_id, "attemptId": "a1", "reasoning": "Thinking...", "text": "Hel"}),
+                            json!({"type": "notice", "sessionId": session_id, "notice": {"kind": "model-retry", "retry": 2, "maxRetries": 3, "delayMs": 5000, "code": "ECONNRESET", "message": " socket hang up "}}),
+                            // The same thing again at once is not news.
+                            json!({"type": "notice", "sessionId": session_id, "notice": {"kind": "model-retry", "retry": 3, "maxRetries": 3, "delayMs": 5000}}),
+                            json!({"type": "end", "sessionId": session_id, "attemptId": "a1", "outcome": "abandoned"}),
+                            json!({"type": "snapshot", "sessionId": session_id, "attemptId": "a2", "text": "Hello "}),
+                            json!({"type": "end", "sessionId": session_id, "attemptId": "a2", "outcome": "committed"}),
+                            // A fast next attempt's snapshot, before the
+                            // committed chunks of the last one are consumed.
+                            json!({"type": "snapshot", "sessionId": session_id, "attemptId": "a3", "text": "Nex"}),
+                        ] {
+                            post_bridge(&url, &token, &frame).await;
+                        }
+                        // What dsh commits, on the ACP wire after the end.
+                        notify(
+                            &writer,
+                            &session_id,
+                            json!({
+                                "sessionUpdate": "agent_message_chunk",
+                                "content": {"type": "text", "text": "Hello world"}
+                            }),
+                        )
+                        .await;
+                        for frame in [
+                            json!({"type": "snapshot", "sessionId": session_id, "attemptId": "a3", "text": "Nex"}),
+                            json!({"type": "end", "sessionId": session_id, "attemptId": "a3", "outcome": "committed"}),
+                        ] {
+                            post_bridge(&url, &token, &frame).await;
+                        }
+                        notify(
+                            &writer,
+                            &session_id,
+                            json!({
+                                "sessionUpdate": "agent_message_chunk",
+                                "content": {"type": "text", "text": "Next"}
+                            }),
+                        )
+                        .await;
+                    }
+                    if ask_bridge
+                        && let (Ok(url), Ok(token)) = (
+                            std::env::var("BERRY_DSH_QUESTIONS_URL"),
+                            std::env::var("BERRY_DSH_QUESTIONS_TOKEN"),
+                        )
+                    {
+                        let reply = post_bridge(&url, &token, &json!({
+                            "sessionId": session_id,
+                            "questions": [{"id": "q1", "question": "Which?", "options": [{"label": "Red"}, {"label": "Blue"}]}],
+                            "toolCallId": "call-1"
+                        }))
+                        .await;
+                        let chosen = reply
+                            .as_ref()
+                            .map(|reply| {
+                                reply["status"]
+                                    .as_str()
+                                    .filter(|status| *status == "answered")
+                                    .and_then(|_| reply["answers"][0]["selected"][0].as_str())
+                                    .unwrap_or("nothing-chosen")
+                                    .to_string()
+                            })
+                            .unwrap_or_else(|| "no-reply".to_string());
+                        notify(
+                            &writer,
+                            &session_id,
+                            json!({
+                                "sessionUpdate": "agent_message_chunk",
+                                "content": {"type": "text", "text": chosen}
+                            }),
+                        )
+                        .await;
+                    }
                     if permission {
                         let req_id = Value::String("perm-req-1".to_string());
                         let (tx, rx) = oneshot::channel::<Value>();
@@ -693,9 +818,9 @@ async fn main() {
                         notify(&writer, &session_id, update).await;
                     }
                     let stop_reason = if cancelled || cancel.is_cancelled() {
-                        "cancelled"
+                        "cancelled".to_string()
                     } else {
-                        "end_turn"
+                        stop_reason.unwrap_or_else(|| "end_turn".to_string())
                     };
                     respond(&writer, &prompt_id, json!({"stopReason": stop_reason})).await;
                     {

@@ -75,6 +75,10 @@ pub struct AcpAdapter {
     /// Flavor key whose env defaults/removals apply when spawning (see
     /// [`crate::flavors::apply_flavor_env`]).
     flavor: Option<&'static str>,
+    /// Whether dsh's two sidecar bridges (questions, assistant stream) ride
+    /// this adapter: said outright here, else by the launch's shape and the
+    /// environment ([`crate::dsh_bridges::wanted`]) when the flavor is dsh.
+    dsh_bridges: Option<(bool, bool)>,
 }
 
 impl AcpAdapter {
@@ -91,7 +95,15 @@ impl AcpAdapter {
             question_timeout: question_timeout_from_env(),
             name: "acp",
             flavor: None,
+            dsh_bridges: None,
         }
+    }
+
+    /// Say whether dsh's question bridge and assistant-stream bridge ride
+    /// this adapter, whatever its command is.
+    pub fn with_dsh_bridges(mut self, questions: bool, stream: bool) -> Self {
+        self.dsh_bridges = Some((questions, stream));
+        self
     }
 
     /// Tag this adapter as a declarative ACP flavor: `name()` returns the
@@ -183,6 +195,10 @@ struct AcpTurnState {
     background: crate::background::BackgroundState,
     compaction_count: u32,
     diag: crate::diag::DiagState,
+    /// dsh's live stream for the turn (the assistant-stream bridge).
+    live: LiveStream,
+    /// When each kind of stream notice was said last.
+    said_at: HashMap<&'static str, std::time::Instant>,
 }
 
 impl AcpTurnState {
@@ -202,43 +218,167 @@ impl AcpTurnState {
             background: crate::background::BackgroundState::new(),
             compaction_count: 0,
             diag: crate::diag::DiagState::new(),
+            live: LiveStream::default(),
+            said_at: HashMap::new(),
         }
     }
 
+    /// The stream of the text shown now. An attempt dsh abandoned (a model
+    /// request retried) ends its stream with what it had shown, and what
+    /// comes after is another stream — so the turn's answer is never a failed
+    /// attempt's half-sentence with the next one's glued on.
     fn text_stream(&self) -> StreamRef {
-        StreamRef::text(format!("msg-{}", self.turn_id))
+        StreamRef::text(self.stream_id("msg"))
     }
 
     fn thinking_stream(&self) -> StreamRef {
-        StreamRef::reasoning(format!("think-{}", self.turn_id))
+        StreamRef::reasoning(self.stream_id("think"))
+    }
+
+    fn stream_id(&self, prefix: &str) -> String {
+        match self.live.segment {
+            0 => format!("{prefix}-{}", self.turn_id),
+            segment => format!("{prefix}-{}-{segment}", self.turn_id),
+        }
     }
 
     fn push_text(&mut self, text: &str, events: &crate::adapter::EventSink) {
+        // A committed chunk of an attempt the live stream showed already
+        // says what was shown: only what the live bubble lacked is new.
+        let text = match self.live.committed_text(text) {
+            Some(rest) => rest,
+            None => text.to_string(),
+        };
         if text.is_empty() {
             return;
         }
         let offset = self.text.len() as u64;
-        self.text.push_str(text);
+        self.text.push_str(&text);
         let _ = events.send(AdapterEvent::new(BerryEventPayload::MessageDelta {
             stream: self.text_stream(),
             offset,
-            delta: text.to_string(),
+            delta: text,
             revision: Some(1),
         }));
     }
 
     fn push_thinking(&mut self, text: &str, events: &crate::adapter::EventSink) {
+        let text = match self.live.committed_thinking(text) {
+            Some(rest) => rest,
+            None => text.to_string(),
+        };
         if text.is_empty() {
             return;
         }
         let offset = self.thinking.len() as u64;
-        self.thinking.push_str(text);
+        self.thinking.push_str(&text);
         let _ = events.send(AdapterEvent::new(BerryEventPayload::ThinkingDelta {
             stream: self.thinking_stream(),
             offset,
-            delta: text.to_string(),
+            delta: text,
             revision: Some(1),
         }));
+    }
+
+    /// One event of dsh's assistant-stream bridge: a notice, said at most so
+    /// often; a snapshot, which streams what the attempt produced so far; or
+    /// an attempt's end.
+    fn apply_stream(
+        &mut self,
+        event: crate::dsh_bridges::StreamEvent,
+        events: &crate::adapter::EventSink,
+    ) {
+        use crate::dsh_bridges::{StreamEvent, notice_message, notice_pacing};
+        let now = std::time::Instant::now();
+        match event {
+            StreamEvent::Notice { notice, .. } => {
+                let (kind, least) = notice_pacing(&notice);
+                if self
+                    .said_at
+                    .get(kind)
+                    .is_some_and(|said| now.duration_since(*said) < least)
+                {
+                    return;
+                }
+                self.said_at.insert(kind, now);
+                emit_notice(events, &notice_message(&notice));
+            }
+            StreamEvent::Snapshot {
+                attempt_id,
+                reasoning,
+                text,
+                ..
+            } => {
+                // A visible answer makes an earlier retry or tool notice stale.
+                self.said_at.remove("model-retry");
+                self.said_at.remove("tool-preparing");
+                if self.live.waiting_for_commit(now) || self.live.closed.contains(&attempt_id) {
+                    return;
+                }
+                if self
+                    .live
+                    .attempt
+                    .as_ref()
+                    .is_some_and(|attempt| attempt.id != attempt_id)
+                {
+                    // Another attempt: the one on hand was left without its end.
+                    self.abandon_live_attempt(events);
+                }
+                if self.live.attempt.is_none() {
+                    self.live.attempt = Some(LiveAttempt {
+                        id: attempt_id,
+                        ..Default::default()
+                    });
+                }
+                let live = self.live.attempt.as_mut().expect("the attempt on hand");
+                let thinking =
+                    reasoning.map(|snapshot| extend_shown(&mut live.thinking_shown, &snapshot));
+                let text = text.map(|snapshot| extend_shown(&mut live.text_shown, &snapshot));
+                if let Some(delta) = thinking {
+                    self.push_thinking(&delta, events);
+                }
+                if let Some(delta) = text {
+                    self.push_text(&delta, events);
+                }
+            }
+            StreamEvent::End {
+                attempt_id,
+                committed,
+                ..
+            } => {
+                let on_hand = self
+                    .live
+                    .attempt
+                    .as_ref()
+                    .is_some_and(|attempt| attempt.id == attempt_id);
+                if committed {
+                    // Its committed chunks are on the ACP wire; snapshots wait
+                    // for them (see [`LiveStream::waiting_for_commit`]).
+                    if on_hand && self.live.awaiting_commit.is_none() {
+                        self.live.awaiting_commit = Some((attempt_id, now));
+                    }
+                } else if on_hand {
+                    // Failed or cancelled, and never on the ACP wire: what it
+                    // showed is final, and what comes after is another stream.
+                    self.abandon_live_attempt(events);
+                }
+            }
+        }
+    }
+
+    /// The attempt on hand ended without a commit: what it showed is settled
+    /// as it is, and a new stream starts for what comes after.
+    fn abandon_live_attempt(&mut self, events: &crate::adapter::EventSink) {
+        self.live
+            .closed
+            .extend(self.live.attempt.take().map(|attempt| attempt.id));
+        self.live.awaiting_commit = None;
+        self.flush_streams(events);
+        self.live.segment += 1;
+        self.text.clear();
+        self.thinking.clear();
+        self.text_settled = false;
+        self.thinking_settled = false;
     }
 
     /// Flush any open text/thinking streams (message first, then thinking).
@@ -247,7 +387,7 @@ impl AcpTurnState {
             self.text_settled = true;
             let _ = events.send(AdapterEvent::new(BerryEventPayload::MessageSettled {
                 stream: self.text_stream(),
-                item_id: Some(format!("msg-{}", self.turn_id)),
+                item_id: Some(self.text_stream().stream_id),
                 final_text: self.text.clone(),
                 supersedes_stream_id: None,
             }));
@@ -256,12 +396,145 @@ impl AcpTurnState {
             self.thinking_settled = true;
             let _ = events.send(AdapterEvent::new(BerryEventPayload::ThinkingSettled {
                 stream: self.thinking_stream(),
-                item_id: Some(format!("think-{}", self.turn_id)),
+                item_id: Some(self.thinking_stream().stream_id),
                 final_text: self.thinking.clone(),
                 supersedes_stream_id: None,
             }));
         }
     }
+}
+
+/// dsh's live stream for a turn. The assistant-stream bridge feeds the text
+/// an attempt produces before dsh commits it; the committed chunks that
+/// follow on the ACP wire must not say it twice, and an attempt that fails is
+/// not allowed to leave its half-sentence in the answer.
+#[derive(Default)]
+struct LiveStream {
+    /// The attempt whose snapshots feed the text now, and what it showed.
+    attempt: Option<LiveAttempt>,
+    /// The attempt whose end(committed) came. Its committed chunks are on the
+    /// ACP wire, and snapshots wait for them: a fast next attempt's can cross
+    /// the channels and arrive first, and pairing a settled stream with the
+    /// wrong attempt is worse than losing a moment of live text.
+    awaiting_commit: Option<(String, std::time::Instant)>,
+    /// Attempts that settled; a late snapshot of theirs is dropped.
+    closed: Vec<String>,
+    /// How many streams before this one ended with an abandoned attempt.
+    segment: u32,
+}
+
+#[derive(Default)]
+struct LiveAttempt {
+    id: String,
+    text_shown: String,
+    thinking_shown: String,
+    text_committed: bool,
+    thinking_committed: bool,
+}
+
+/// How long snapshots wait for an attempt's committed chunks before the
+/// stream moves on: they follow within moments, and a turn must not lose its
+/// live stream over an attempt whose never come.
+const COMMIT_WAIT: Duration = Duration::from_secs(30);
+
+impl LiveStream {
+    /// Whether snapshots are being held back for an attempt's committed
+    /// chunks — no longer than [`COMMIT_WAIT`].
+    fn waiting_for_commit(&mut self, now: std::time::Instant) -> bool {
+        match self.awaiting_commit {
+            Some((_, since)) if now.duration_since(since) < COMMIT_WAIT => true,
+            Some(_) => {
+                self.settle();
+                false
+            }
+            None => false,
+        }
+    }
+
+    /// The attempt on hand is over: nothing more of it is live.
+    fn settle(&mut self) {
+        self.closed
+            .extend(self.attempt.take().map(|attempt| attempt.id));
+        self.awaiting_commit = None;
+    }
+
+    /// A committed text chunk of the attempt whose end(committed) came: what
+    /// it says beyond what the live stream showed of it.
+    fn committed_text(&mut self, chunk: &str) -> Option<String> {
+        let id = self.awaiting_commit.as_ref().map(|(id, _)| id.clone())?;
+        let attempt = self
+            .attempt
+            .as_mut()
+            .filter(|attempt| attempt.id == id && !attempt.text_committed)?;
+        attempt.text_committed = true;
+        let rest = after_what_was_shown(&attempt.text_shown, chunk);
+        // Reasoning comes before text: once the text is committed, and the
+        // reasoning with it (or there was none), the attempt is done.
+        if attempt.thinking_committed || attempt.thinking_shown.is_empty() {
+            self.settle();
+        }
+        Some(rest)
+    }
+
+    /// [`Self::committed_text`] for a reasoning chunk.
+    fn committed_thinking(&mut self, chunk: &str) -> Option<String> {
+        let id = self.awaiting_commit.as_ref().map(|(id, _)| id.clone())?;
+        let attempt = self
+            .attempt
+            .as_mut()
+            .filter(|attempt| attempt.id == id && !attempt.thinking_committed)?;
+        attempt.thinking_committed = true;
+        let rest = after_what_was_shown(&attempt.thinking_shown, chunk);
+        if attempt.text_committed || attempt.text_shown.is_empty() {
+            self.settle();
+        }
+        Some(rest)
+    }
+}
+
+/// What a committed chunk says beyond what the live stream showed of the same
+/// attempt. Snapshots are cumulative from the attempt's start, so what was
+/// shown is the chunk's beginning; a chunk that repeats the shown tail, or
+/// shares a boundary with it, is not said twice either.
+fn after_what_was_shown(shown: &str, chunk: &str) -> String {
+    if shown.is_empty() {
+        return chunk.to_string();
+    }
+    if let Some(rest) = chunk.strip_prefix(shown) {
+        return rest.to_string();
+    }
+    let overlap = suffix_prefix_overlap(shown, chunk);
+    chunk.chars().skip(overlap).collect()
+}
+
+/// What a cumulative snapshot says beyond what was shown of it. A snapshot
+/// no longer than what was shown is a stale one overtaken on the wire, and
+/// says nothing.
+fn extend_shown(shown: &mut String, snapshot: &str) -> String {
+    if snapshot.len() <= shown.len() {
+        return String::new();
+    }
+    let delta = match snapshot.strip_prefix(shown.as_str()) {
+        Some(delta) => delta.to_string(),
+        // Not a plain extension: only what does not repeat the shown tail.
+        None => snapshot
+            .chars()
+            .skip(suffix_prefix_overlap(shown, snapshot))
+            .collect(),
+    };
+    *shown = snapshot.to_string();
+    delta
+}
+
+/// The longest suffix of `base` that is a prefix of `next`, in characters.
+fn suffix_prefix_overlap(base: &str, next: &str) -> usize {
+    let base: Vec<char> = base.chars().collect();
+    let next: Vec<char> = next.chars().collect();
+    let max = base.len().min(next.len());
+    (1..=max)
+        .rev()
+        .find(|&length| base[base.len() - length..] == next[..length])
+        .unwrap_or(0)
 }
 
 fn id_key(id: &Value) -> String {
@@ -793,6 +1066,26 @@ fn build_question_record(
             }
         }
     }
+}
+
+/// A question dsh's model put to the user (its question bridge,
+/// [`crate::dsh_bridges`]) as the hub and the clients see it: the record
+/// Cursor's `ask_question` gives, whose `fields.questions` the clients know
+/// how to show.
+pub(crate) fn ask_question_record(
+    request_id: String,
+    session_id: &str,
+    turn_id: &str,
+    questions: &[Value],
+    tool_call_id: Option<&str>,
+) -> QuestionRecord {
+    build_question_record(
+        QuestionMethod::CursorAskQuestion,
+        request_id,
+        session_id.to_string(),
+        turn_id.to_string(),
+        &json!({ "questions": questions, "toolCallId": tool_call_id }),
+    )
 }
 
 /// Build the JSON-RPC `result` for an accepted answer.
@@ -1925,6 +2218,16 @@ impl AgentAdapter for AcpAdapter {
         events: mpsc::UnboundedSender<AdapterEvent>,
     ) -> AdapterOutcome {
         let events = crate::adapter::EventSink::new(events);
+        // What the turn accumulates, shared with the reader and — for dsh —
+        // with the assistant-stream bridge's server.
+        let state = Arc::new(Mutex::new(AcpTurnState::new(
+            ctx.session_id.clone(),
+            ctx.turn_id.clone(),
+        )));
+        // A child token of the turn cancel token: cancelling it when the turn
+        // ends wakes the question waiters still parked on the broker, the
+        // question bridge's among them.
+        let question_cancel = ctx.cancel.child_token();
         if self.command.is_empty() {
             let message = "acp agent command is empty".to_string();
             emit_error(&events, &ctx.turn_id, &message);
@@ -1997,6 +2300,69 @@ impl AgentAdapter for AcpAdapter {
         if let Some(cwd) = &ctx.cwd {
             cmd.current_dir(cwd);
         }
+        // dsh's two sidecar bridges: the plugins are patched in and told of
+        // the loopback servers in their environment. The servers stop, and
+        // the files go with them, when the turn is over. A bridge that cannot
+        // be started is warned of, and the turn runs without it.
+        let bridges = if dsh {
+            let (questions, stream) = self.dsh_bridges.unwrap_or_else(|| {
+                crate::dsh_bridges::wanted(&self.command, |name| std::env::var(name).ok())
+            });
+            // Nobody to ask through (no hub): questions are not bridged.
+            let question = questions
+                .then(|| ctx.questions.clone())
+                .flatten()
+                .map(|broker| crate::dsh_bridges::QuestionSide {
+                    broker,
+                    events: events.clone(),
+                    cancel: question_cancel.clone(),
+                    timeout: self.question_timeout,
+                    session_id: ctx.session_id.clone(),
+                    turn_id: ctx.turn_id.clone(),
+                });
+            let on_stream = stream.then(|| {
+                let state = state.clone();
+                let events = events.clone();
+                Arc::new(move |event: crate::dsh_bridges::StreamEvent| {
+                    lock_or_recover(&state).apply_stream(event, &events);
+                }) as crate::dsh_bridges::OnStream
+            });
+            if question.is_none() && on_stream.is_none() {
+                None
+            } else {
+                match crate::dsh_bridges::DshBridges::start(
+                    crate::dsh_bridges::bridges_dir(),
+                    question,
+                    on_stream,
+                )
+                .await
+                {
+                    Ok(bridges) => {
+                        for patch in bridges.patches() {
+                            cmd.arg("--patch").arg(patch);
+                        }
+                        cmd.envs(bridges.envs());
+                        Some(bridges)
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            session_id = %ctx.session_id,
+                            error = %err,
+                            "dsh's bridges could not be started; the turn runs without them"
+                        );
+                        if questions {
+                            emit_notice(
+                                &events,
+                                "Native DSH questions are unavailable in this session; fallback question cards may time out.",
+                            );
+                        }
+                        None
+                    }
+                }
+            }
+        } else {
+            None
+        };
         let mut child = match cmd.spawn() {
             Ok(child) => child,
             Err(err) => {
@@ -2047,15 +2413,10 @@ impl AgentAdapter for AcpAdapter {
             pending: pending.clone(),
             next_id: AtomicU64::new(0),
         });
-        let state = Arc::new(Mutex::new(AcpTurnState::new(
-            ctx.session_id.clone(),
-            ctx.turn_id.clone(),
-        )));
         // Child tokens of the turn cancel token; cancelling them locally when
         // the turn ends wakes any permission/question waiters still parked on
         // the brokers.
         let permission_cancel = ctx.cancel.child_token();
-        let question_cancel = ctx.cancel.child_token();
         let receiving_history = Arc::new(AtomicBool::new(false));
         let reader_ctx = ReaderCtx {
             conn: conn.clone(),
@@ -2288,6 +2649,10 @@ impl AgentAdapter for AcpAdapter {
         }
         // H-08: every subsequent event carries the native session id.
         events.set_native_session_id(session_id.clone());
+        // dsh's bridges serve this session alone from here on.
+        if let Some(bridges) = &bridges {
+            bridges.set_session(&session_id);
+        }
 
         // What the agent states about its own configuration — its models and
         // their reasoning efforts among the config options — from the
@@ -2532,6 +2897,12 @@ impl AgentAdapter for AcpAdapter {
                         .or_else(|| result.get("stop_reason"))
                         .and_then(|v| v.as_str())
                         .map(String::from);
+                    if stop_reason.as_deref() == Some("max_tokens") {
+                        emit_notice(
+                            &events,
+                            "Turn truncated: the model hit its output limit before finishing (max_tokens).",
+                        );
+                    }
                     if stop_reason.as_deref() == Some("cancelled")
                         || stop_reason.as_deref() == Some("canceled")
                     {

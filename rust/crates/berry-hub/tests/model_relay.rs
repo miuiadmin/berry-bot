@@ -577,24 +577,33 @@ async fn a_session_reaches_its_gateway_through_the_relay_with_its_token() {
         (413, Some("body-too-large"))
     );
 
-    // Every call is on record — with neither a key nor a token in it.
-    let calls = client
-        .get(hub.url("/api/v1/model-catalog/calls"))
-        .bearer_auth(CLIENT_TOKEN)
-        .send()
-        .await
-        .expect("GET calls");
-    let calls: Value = calls.json().await.expect("calls json");
+    // Every call is on record — with neither a key nor a token in it. A
+    // record is written once its answer has gone out, so the last refusals
+    // land a moment after their responses: read until all three are there.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let (calls, rows) = loop {
+        let calls = client
+            .get(hub.url("/api/v1/model-catalog/calls"))
+            .bearer_auth(CLIENT_TOKEN)
+            .send()
+            .await
+            .expect("GET calls");
+        let calls: Value = calls.json().await.expect("calls json");
+        let rows = calls["calls"].as_array().unwrap().clone();
+        let outcomes: Vec<&str> = rows
+            .iter()
+            .map(|row| row["end"].as_str().unwrap())
+            .collect();
+        let complete = ["ok", "error", "refused"]
+            .iter()
+            .all(|wanted| outcomes.contains(wanted));
+        if complete || tokio::time::Instant::now() > deadline {
+            assert!(complete, "every outcome is on record: {outcomes:?}");
+            break (calls, rows);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
     assert_eq!(calls["retainedDays"], 7);
-    let rows = calls["calls"].as_array().unwrap();
-    let outcomes: Vec<&str> = rows
-        .iter()
-        .map(|row| row["end"].as_str().unwrap())
-        .collect();
-    assert!(
-        outcomes.contains(&"ok") && outcomes.contains(&"error") && outcomes.contains(&"refused"),
-        "{outcomes:?}"
-    );
     let ok = rows
         .iter()
         .find(|row| row["end"] == "ok" && row["model"] == "glm-5.4")

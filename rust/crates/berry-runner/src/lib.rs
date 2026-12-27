@@ -17,6 +17,7 @@ pub mod compaction;
 pub mod config;
 pub mod diag;
 pub mod doctor;
+pub mod dsh_bridges;
 pub mod flavors;
 pub mod goal;
 pub mod machine_id;

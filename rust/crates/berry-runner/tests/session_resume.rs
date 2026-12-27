@@ -833,6 +833,218 @@ async fn a_plan_that_carries_a_credential_mounts_nothing_and_the_turn_still_runs
 }
 
 // ---------------------------------------------------------------------------
+// dsh: the sidecar bridges, and a turn cut off at the output limit
+// ---------------------------------------------------------------------------
+
+/// The mock as a dsh process with both bridges said to ride it (its command
+/// is not the official shape, so the bridges would not ride it unsaid).
+fn dsh_adapter_with_bridges(flags: &str) -> Arc<dyn AgentAdapter> {
+    Arc::new(
+        berry_runner::acp::AcpAdapter::with_permission_mode(
+            std::iter::once(mock_agent_path())
+                .chain(flags.split_whitespace().map(str::to_string))
+                .collect(),
+            berry_runner::PermissionMode::Defer,
+        )
+        .with_flavor("dsh")
+        .with_dsh_bridges(true, true),
+    )
+}
+
+#[tokio::test]
+async fn dshs_live_stream_shows_what_the_model_writes_as_it_writes_it_and_never_twice() {
+    let runner = TurnRunner::new(
+        "sess-dsh",
+        dsh_adapter_with_bridges("--resume --stream-bridge"),
+    );
+    let (outcome, events) = run_turn(&runner, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "completed");
+
+    let deltas = |reasoning: bool| -> Vec<String> {
+        events
+            .iter()
+            .filter_map(|event| match &event.payload {
+                BerryEventPayload::MessageDelta { delta, .. } if !reasoning => Some(delta.clone()),
+                BerryEventPayload::ThinkingDelta { delta, .. } if reasoning => Some(delta.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let settled = |reasoning: bool| -> Vec<(String, String)> {
+        events
+            .iter()
+            .filter_map(|event| match &event.payload {
+                BerryEventPayload::MessageSettled {
+                    stream, final_text, ..
+                } if !reasoning => Some((stream.stream_id.clone(), final_text.clone())),
+                BerryEventPayload::ThinkingSettled {
+                    stream, final_text, ..
+                } if reasoning => Some((stream.stream_id.clone(), final_text.clone())),
+                _ => None,
+            })
+            .collect()
+    };
+    // The abandoned attempt's half-sentence is settled as it was shown, and
+    // what the next attempt wrote is another stream.
+    // (The mock's own message chunks follow the bridged ones.)
+    assert_eq!(&deltas(false)[..5], ["Hel", "Hello ", "world", "Nex", "t"]);
+    let settled_text = settled(false);
+    assert_eq!(
+        settled_text[0],
+        ("msg-turn_1".to_string(), "Hel".to_string())
+    );
+    assert_eq!(settled_text[1].0, "msg-turn_1-1");
+    assert!(
+        settled_text[1].1.starts_with("Hello worldNext"),
+        "{}",
+        settled_text[1].1
+    );
+    assert_eq!(&deltas(true)[..2], ["Think", "ing..."]);
+    assert_eq!(
+        settled(true)[0],
+        ("think-turn_1".to_string(), "Thinking...".to_string())
+    );
+
+    let notices: Vec<String> = events
+        .iter()
+        .filter_map(|event| match &event.payload {
+            BerryEventPayload::Notice { message, .. } => message.clone(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        notices,
+        vec![
+            "DSH model request failed (ECONNRESET: socket hang up); retrying 2/3 in 5s."
+                .to_string()
+        ],
+        "the same thing again at once is not news"
+    );
+    // The bridge's files are gone with the turn.
+    let leftovers = std::fs::read_dir(berry_runner::dsh_bridges::bridges_dir())
+        .map(|entries| entries.count())
+        .unwrap_or(0);
+    assert_eq!(
+        leftovers,
+        0,
+        "bridges_dir: {}",
+        berry_runner::dsh_bridges::bridges_dir().display()
+    );
+}
+
+#[tokio::test]
+async fn a_question_dsh_asks_is_answered_through_the_hub_and_comes_back_in_its_shape() {
+    use berry_runner::question::QuestionBroker;
+    let broker = Arc::new(QuestionBroker::new());
+    let runner = TurnRunner::new(
+        "sess-dsh",
+        dsh_adapter_with_bridges("--resume --ask-bridge"),
+    )
+    .with_questions(broker.clone());
+    let events = Arc::new(Mutex::new(Vec::<BerryEvent>::new()));
+    let sink = events.clone();
+    let handle = tokio::spawn(async move {
+        runner
+            .run_prompt(
+                "turn_1".to_string(),
+                "hi".to_string(),
+                None,
+                CancellationToken::new(),
+                move |event| sink.lock().unwrap().push(event),
+            )
+            .await
+    });
+
+    // The question reaches the hub as any other: the record Cursor's
+    // `ask_question` gives.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    let request_id = loop {
+        let asked = events
+            .lock()
+            .unwrap()
+            .iter()
+            .find_map(|event| match &event.payload {
+                BerryEventPayload::QuestionRequested { question } => Some(question.clone()),
+                _ => None,
+            });
+        if let Some(question) = asked {
+            assert_eq!(question.session_id.as_deref(), Some("sess-dsh"));
+            assert_eq!(question.turn_id.as_deref(), Some("turn_1"));
+            assert_eq!(question.tool_call_id.as_deref(), Some("call-1"));
+            assert_eq!(question.prompt.as_deref(), Some("Which?"));
+            let fields = question.fields.as_ref().expect("the questions");
+            assert_eq!(fields["questions"][0]["options"][1]["label"], "Blue");
+            break question.request_id;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the question was never asked"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    };
+    assert_eq!(broker.pending_count().await, 1);
+    assert!(
+        broker
+            .resolve(
+                "sess-dsh",
+                &request_id,
+                Some(serde_json::json!({"0": ["Blue"]}))
+            )
+            .await
+    );
+
+    // What the client chose is what dsh's tool returns: the option's label.
+    let outcome = handle.await.unwrap();
+    assert_eq!(outcome.outcome, "completed");
+    let events = events.lock().unwrap();
+    let said: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match &event.payload {
+            BerryEventPayload::MessageSettled { final_text, .. } => Some(final_text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].starts_with("Blue"),
+        "the label the client chose: {said:?}"
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            &event.payload,
+            BerryEventPayload::QuestionResolved { answers, .. } if answers.as_ref().is_some_and(|a| a["0"] == serde_json::json!(["Blue"]))
+        )),
+        "{events:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_turn_cut_off_at_the_output_limit_says_so() {
+    let dir = temp_dir("dsh-truncated");
+    let runner = TurnRunner::new(
+        "sess-dsh",
+        adapter_for(&spec_with(&dir, "dsh", "--resume --stop-reason max_tokens")),
+    );
+    let (outcome, events) = run_turn(&runner, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    let notices: Vec<String> = events
+        .iter()
+        .filter_map(|event| match &event.payload {
+            BerryEventPayload::Notice { message, .. } => message.clone(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        notices,
+        vec![
+            "Turn truncated: the model hit its output limit before finishing (max_tokens)."
+                .to_string()
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---------------------------------------------------------------------------
 // Claude: --resume <native id>, fresh fallback when resume fails
 // ---------------------------------------------------------------------------
 
