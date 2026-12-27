@@ -278,3 +278,129 @@ pub(crate) async fn clear_session(
         "expandedReason": outcome.expanded_reason,
     })))
 }
+
+// ---------------------------------------------------------------------------
+// What the agent is told of a conversation it is to continue
+// ---------------------------------------------------------------------------
+
+/// The key under a session's metadata that keeps the conversation its agent
+/// is to be told of before the next prompt.
+pub(crate) const SEED_HISTORY_KEY: &str = "seedHistory";
+/// The conversation kept for an agent: at most this many of the session's
+/// last messages, this much of one, and this much altogether — the oldest
+/// leave first.
+const SEED_MAX_MESSAGES: usize = 40;
+const SEED_MAX_TEXT_CHARS: usize = 3_000;
+const SEED_MAX_TOTAL_CHARS: usize = 60_000;
+/// How many of a session's last rows are read to find them.
+const SEED_READ_MESSAGES: i64 = 400;
+
+/// What a message row says, for the agent: the text of a user's prompt, or
+/// of an assistant's answer wherever its content keeps it.
+fn said(content: &Value) -> Option<String> {
+    let text = |value: Option<&Value>| -> Option<String> {
+        value
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string)
+    };
+    if let Some(text) = text(content.get("text")) {
+        return Some(text);
+    }
+    let data = content.get("data")?;
+    if let Some(text) = text(data.get("text")).or_else(|| text(data.get("message"))) {
+        return Some(text);
+    }
+    let blocks = |list: Option<&Value>| -> Option<String> {
+        let parts: Vec<&str> = list?
+            .as_array()?
+            .iter()
+            .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
+            .filter_map(|block| block.get("text").and_then(Value::as_str))
+            .filter(|part| !part.trim().is_empty())
+            .collect();
+        (!parts.is_empty()).then(|| parts.join("\n\n"))
+    };
+    blocks(data.get("content")).or_else(|| blocks(content.get("content")))
+}
+
+/// The conversation within the bounds: `(role, what was said)`, oldest
+/// first, cut to what a prompt may carry — the oldest leave first.
+fn bounded(pairs: Vec<(String, String)>) -> Vec<berry_protocol::PromptHistory> {
+    let mut kept: Vec<berry_protocol::PromptHistory> = pairs
+        .into_iter()
+        .map(|(role, text)| berry_protocol::PromptHistory {
+            role,
+            text: text.chars().take(SEED_MAX_TEXT_CHARS).collect(),
+        })
+        .collect();
+    if kept.len() > SEED_MAX_MESSAGES {
+        kept.drain(..kept.len() - SEED_MAX_MESSAGES);
+    }
+    let mut total: usize = kept.iter().map(|message| message.text.chars().count()).sum();
+    while total > SEED_MAX_TOTAL_CHARS && kept.len() > 2 {
+        total -= kept.remove(0).text.chars().count();
+    }
+    kept
+}
+
+/// What a session's messages say, oldest first.
+fn said_of(rows: &[berry_store::MessageRow]) -> Vec<(String, String)> {
+    rows.iter()
+        .filter_map(|row| {
+            let role = row.role.as_deref()?;
+            // A prompt the agent never took is not part of what it heard.
+            if role == "user" && row.invoked_at.is_none() {
+                return None;
+            }
+            Some((role.to_string(), said(&row.content)?))
+        })
+        .collect()
+}
+
+/// Keep a session's messages as what its agent is told of before the next
+/// prompt. After a fork, or a rewind back to a message, the agent begins a
+/// native session of its own and would otherwise know nothing of the turns
+/// the session kept; the first prompt carries them. A session with nothing
+/// to tell keeps nothing.
+pub(crate) async fn seed_history(state: &AppState, session_id: &str) -> Result<(), ApiError> {
+    let rows = state
+        .store
+        .list_messages(session_id, SEED_READ_MESSAGES, None)
+        .await
+        .map_err(ApiError::from_store)?;
+    let history = bounded(said_of(&rows));
+    let kept = (!history.is_empty()).then(|| json!(history));
+    state
+        .store
+        .set_session_metadata_value(session_id, SEED_HISTORY_KEY, kept)
+        .await
+        .map_err(ApiError::from_store)?;
+    Ok(())
+}
+
+/// The conversation kept for a session, as a prompt states it; `None` when
+/// none is kept.
+pub(crate) fn kept_history(metadata: Option<&Value>) -> Option<Vec<berry_protocol::PromptHistory>> {
+    let pairs = metadata?
+        .get(SEED_HISTORY_KEY)?
+        .as_array()?
+        .iter()
+        .filter_map(|message| {
+            let role = message.get("role")?.as_str()?.to_string();
+            let text = message.get("text")?.as_str()?.to_string();
+            Some((role, text))
+        })
+        .collect();
+    let history = bounded(pairs);
+    (!history.is_empty()).then_some(history)
+}
+
+/// The prompt was taken: the agent has been told, and the seed is nobody's.
+pub(crate) async fn forget_seed(state: &AppState, session_id: &str) {
+    let _ = state
+        .store
+        .set_session_metadata_key(session_id, SEED_HISTORY_KEY, None)
+        .await;
+}

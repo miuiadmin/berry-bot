@@ -1262,6 +1262,9 @@ async fn fork_session(
             .await
             .map_err(ApiError::from_store)?,
     };
+    // The fork begins a native session of its own: the agent is told the
+    // conversation the fork kept with its first prompt.
+    crate::session_ops::seed_history(&state, &row.id).await?;
     Ok(Json(ForkSessionResponse {
         session: row.to_dto(),
     }))
@@ -1334,6 +1337,8 @@ async fn rewind_session(
                 .map_err(ApiError::from_store)?;
         }
         crate::session_ops::drop_runner_session(&state, &session).await;
+        // What was kept before the cut is told to the agent with the next prompt.
+        crate::session_ops::seed_history(&state, &id).await?;
     }
     crate::state::broadcast_snapshot_required(&state, &id, "epoch_changed").await;
     Ok(Json(RewindSessionResponse {
@@ -2675,6 +2680,7 @@ pub(crate) async fn prompt_session_info(
         model_launch: None,
         relay: None,
         native_session_id: None,
+        history: None,
     };
     // The agent's own session id the hub keeps for this session (H-08), as a
     // runner handed it up: stated so that the runner resumes it — whichever
@@ -2688,6 +2694,12 @@ pub(crate) async fn prompt_session_info(
             })
             .and_then(Value::as_str),
     );
+    // The conversation kept for an agent that begins a native session of its
+    // own here (a fork, a rewind back to a message); one that resumes its own
+    // session knows it already.
+    if stated.native_session_id.is_none() {
+        stated.history = crate::session_ops::kept_history(session.metadata.as_ref());
+    }
     // How the agent reaches the session's model this turn (the catalog's
     // plan), and the session's grant for the gateways the plan reaches
     // through the hub. A plan that needs the relay and cannot have a token
