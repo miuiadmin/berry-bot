@@ -12,6 +12,7 @@ use berry_protocol::{
     EventSource, GoalStatus, Origin, RpcError, SourceKind, derive_event_id,
 };
 use tokio::sync::mpsc;
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use crate::adapter::{
@@ -79,11 +80,123 @@ pub struct TurnRunner {
     native_session_binder: Option<NativeSessionBinder>,
     /// H-12: how the effort a turn really ran with is told to the hub.
     effort_reporter: Option<EffortReporter>,
-    /// H-08: whether the hub keeps this session's native id — it said so with
-    /// the last prompt, or a hand-up was answered.
-    native_bound: Arc<AtomicBool>,
-    /// H-08: whether a hand-up is under way (one at a time).
-    native_handing_up: Arc<AtomicBool>,
+    /// H-08: this session's hand-ups of its native id — one at a time — and
+    /// whether the hub keeps the id.
+    native_hand_up: NativeHandUp,
+}
+
+/// The hub's answer to a hand-up of a native session id.
+type NativeAnswer = Result<(), String>;
+
+/// What a session asking to hand its native id up finds (H-08).
+enum HandUp {
+    /// The hub keeps the id: nothing to hand up.
+    Bound,
+    /// Another hand-up of this session is on its way: its answer, when it comes.
+    OnItsWay(watch::Receiver<Option<NativeAnswer>>),
+    /// This call's to make, and the channel its answer goes out on.
+    ToMake(watch::Sender<Option<NativeAnswer>>),
+}
+
+/// A session's hand-ups of its native id to the hub (H-08): one at a time.
+/// The hub keeps an id it was handed (it said so with a prompt, or it took a
+/// hand-up), and a session whose hand-up was refused hands it up again.
+#[derive(Clone, Default)]
+struct NativeHandUp {
+    bound: Arc<AtomicBool>,
+    /// The hand-up under way and the channel its answer goes out on.
+    under_way: Arc<Mutex<Option<watch::Sender<Option<NativeAnswer>>>>>,
+}
+
+impl NativeHandUp {
+    fn is_bound(&self) -> bool {
+        self.bound.load(Ordering::SeqCst)
+    }
+
+    fn mark_bound(&self) {
+        self.bound.store(true, Ordering::SeqCst);
+    }
+
+    fn mark_unbound(&self) {
+        self.bound.store(false, Ordering::SeqCst);
+    }
+
+    /// Look at the session's hand-ups: the hub has the id, or one is on its
+    /// way, or this call's to make — claimed here, in one step, so that two
+    /// calls never both find it free.
+    fn claim(&self) -> HandUp {
+        let mut under_way = lock_or_recover(&self.under_way);
+        if self.is_bound() {
+            return HandUp::Bound;
+        }
+        match under_way.as_ref() {
+            Some(sender) => HandUp::OnItsWay(sender.subscribe()),
+            None => {
+                let (sender, _) = watch::channel(None);
+                *under_way = Some(sender.clone());
+                HandUp::ToMake(sender)
+            }
+        }
+    }
+
+    /// Close a hand-up this runner made: the hub keeps the id when it took
+    /// it, whoever waited for the hand-up hears the answer, and the next one
+    /// may start.
+    fn settle(
+        &self,
+        sender: watch::Sender<Option<NativeAnswer>>,
+        answer: NativeAnswer,
+    ) -> NativeAnswer {
+        if answer.is_ok() {
+            self.mark_bound();
+        }
+        lock_or_recover(&self.under_way).take();
+        let _ = sender.send_replace(Some(answer.clone()));
+        answer
+    }
+
+    /// Hand `native` up and wait for the hub's answer, as a turn must before
+    /// it sends the session's message. A hand-up already on its way is waited
+    /// for: when the hub takes that id this one needs nothing, and when it
+    /// does not, this one is made after it.
+    async fn waiting(&self, binder: NativeSessionBinder, native: String) -> NativeAnswer {
+        loop {
+            match self.claim() {
+                HandUp::Bound => return Ok(()),
+                HandUp::OnItsWay(mut answer) => {
+                    while answer.borrow().is_none() {
+                        if answer.changed().await.is_err() {
+                            break;
+                        }
+                    }
+                }
+                HandUp::ToMake(sender) => {
+                    return self.settle(sender, binder.bind(native.clone()).await);
+                }
+            }
+        }
+    }
+
+    /// Hand `native` up without waiting, as an adapter that learned the id
+    /// only once the message was on its way needs: the hub's answer comes
+    /// later, and the next turn finds the id on record or hands it up again.
+    /// A hand-up already on its way stands for this one — such an adapter
+    /// names the id on every event it emits, and they all carry the same id.
+    fn in_background(&self, binder: NativeSessionBinder, native: String, session_id: String) {
+        let HandUp::ToMake(sender) = self.claim() else {
+            return;
+        };
+        let hand_up = self.clone();
+        tokio::spawn(async move {
+            if let Err(reason) = hand_up.settle(sender, binder.bind(native).await) {
+                tracing::warn!(
+                    session_id = %session_id,
+                    reason = %reason,
+                    "the session's native id could not be handed up to the hub; it is kept on this runner and handed up again next turn"
+                );
+            }
+        });
+    }
 }
 
 impl TurnRunner {
@@ -108,8 +221,7 @@ impl TurnRunner {
             processes: None,
             native_session_binder: None,
             effort_reporter: None,
-            native_bound: Arc::new(AtomicBool::new(false)),
-            native_handing_up: Arc::new(AtomicBool::new(false)),
+            native_hand_up: NativeHandUp::default(),
         }
     }
 
@@ -235,47 +347,29 @@ impl TurnRunner {
                     );
                     *cached = Some(native.to_string());
                 }
-                self.native_bound.store(true, Ordering::SeqCst);
+                self.native_hand_up.mark_bound();
             }
             None => {
-                self.native_bound.store(false, Ordering::SeqCst);
+                self.native_hand_up.mark_unbound();
             }
         }
     }
 
     /// Whether the hub keeps this session's native id.
     pub fn native_session_bound(&self) -> bool {
-        self.native_bound.load(Ordering::SeqCst)
+        self.native_hand_up.is_bound()
     }
 
     /// What the adapter of this turn needs to hand a native id up before it
     /// sends the session's message: nothing when the hub already keeps the id
     /// or when there is no one to ask.
     fn binder_for_turn(&self) -> Option<NativeSessionBinder> {
-        if self.native_session_bound() {
-            return None;
-        }
         let binder = self.native_session_binder.clone()?;
-        let bound = self.native_bound.clone();
-        let handing_up = self.native_handing_up.clone();
+        let hand_up = self.native_hand_up.clone();
         Some(NativeSessionBinder::new(move |native| {
             let binder = binder.clone();
-            let bound = bound.clone();
-            let handing_up = handing_up.clone();
-            Box::pin(async move {
-                if bound.load(Ordering::SeqCst) {
-                    return Ok(());
-                }
-                if handing_up.swap(true, Ordering::SeqCst) {
-                    return Err("the session's id is already being handed up".to_string());
-                }
-                let result = binder.bind(native).await;
-                handing_up.store(false, Ordering::SeqCst);
-                if result.is_ok() {
-                    bound.store(true, Ordering::SeqCst);
-                }
-                result
-            })
+            let hand_up = hand_up.clone();
+            Box::pin(async move { hand_up.waiting(binder, native).await })
         }))
     }
 
@@ -283,17 +377,12 @@ impl TurnRunner {
     /// cannot wait for the hub's answer: the id is handed up in the
     /// background, and the next turn finds it on record or hands it up again.
     fn hand_up_in_background(&self, native: &str) {
-        if let Some(binder) = self.binder_for_turn() {
-            let native = native.to_string();
-            tokio::spawn(async move {
-                if let Err(reason) = binder.bind(native).await {
-                    tracing::warn!(
-                        reason = %reason,
-                        "the session's native id could not be handed up to the hub; it is kept on this runner and handed up again next turn"
-                    );
-                }
-            });
-        }
+        let Some(binder) = self.native_session_binder.clone() else {
+            return;
+        };
+        let session_id = self.session_id.clone();
+        self.native_hand_up
+            .in_background(binder, native.to_string(), session_id);
     }
 
     pub fn native_session_id(&self) -> Option<String> {
@@ -1122,5 +1211,127 @@ mod command_state_tests {
         assert_eq!(event.source_seq, Some(1));
         assert_eq!(event.source.kind, SourceKind::Agent);
         assert_eq!(event.channel, berry_protocol::Channel::State);
+    }
+}
+
+#[cfg(test)]
+mod native_hand_up_tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use tokio::sync::Semaphore;
+
+    /// A hub that takes its time to answer, and takes no id but `taken`.
+    fn slow_hub(
+        asked: Arc<AtomicUsize>,
+        release: Arc<Semaphore>,
+        taken: &'static str,
+    ) -> NativeSessionBinder {
+        NativeSessionBinder::new(move |native: String| {
+            let asked = asked.clone();
+            let release = release.clone();
+            Box::pin(async move {
+                asked.fetch_add(1, Ordering::SeqCst);
+                // Held to the end of the answer: the hub takes its time.
+                let _until_answered = release.acquire().await;
+                if native == taken {
+                    Ok(())
+                } else {
+                    Err("store_error: disk full".to_string())
+                }
+            })
+        })
+    }
+
+    /// Wait until the hub has been asked `count` times.
+    async fn asked(asked: &AtomicUsize, count: usize) {
+        for _ in 0..400 {
+            if asked.load(Ordering::SeqCst) >= count {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!(
+            "the hub was asked {} times, not {count}",
+            asked.load(Ordering::SeqCst)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_native_id_is_handed_up_once_at_a_time_and_whoever_waits_hears_that_answer() {
+        let hand_up = NativeHandUp::default();
+        let asks = Arc::new(AtomicUsize::new(0));
+        let release = Arc::new(Semaphore::new(0));
+        let binder = slow_hub(asks.clone(), release.clone(), "native-1");
+
+        // An adapter naming the id on three events in a row: one hand-up.
+        for _ in 0..3 {
+            hand_up.in_background(binder.clone(), "native-1".to_string(), "sess-1".to_string());
+        }
+        // A turn that must have the answer before it sends waits for the
+        // hand-up on its way; it does not ask again.
+        let waiter = tokio::spawn({
+            let (hand_up, binder) = (hand_up.clone(), binder.clone());
+            async move { hand_up.waiting(binder, "native-1".to_string()).await }
+        });
+        asked(&asks, 1).await;
+        tokio::task::yield_now().await;
+        assert_eq!(asks.load(Ordering::SeqCst), 1, "one hand-up at a time");
+        assert!(!hand_up.is_bound());
+        release.add_permits(1);
+        assert_eq!(waiter.await.unwrap(), Ok(()));
+        assert!(hand_up.is_bound());
+        // The hub keeps the id: nothing more is asked of it.
+        hand_up.in_background(binder.clone(), "native-1".to_string(), "sess-1".to_string());
+        assert_eq!(
+            hand_up
+                .waiting(binder.clone(), "native-1".to_string())
+                .await,
+            Ok(())
+        );
+        assert_eq!(asks.load(Ordering::SeqCst), 1);
+        // The hub says it keeps nothing for the session: the next turn hands
+        // the id up again.
+        hand_up.mark_unbound();
+        release.add_permits(1);
+        assert_eq!(
+            hand_up
+                .waiting(binder.clone(), "native-1".to_string())
+                .await,
+            Ok(())
+        );
+        assert_eq!(asks.load(Ordering::SeqCst), 2);
+
+        // A hub that refuses: a turn waiting on a hand-up on its way hears
+        // that refusal, then makes its own — which is refused in its turn.
+        let refused = NativeHandUp::default();
+        let release = Arc::new(Semaphore::new(0));
+        let binder = slow_hub(asks.clone(), release.clone(), "native-1");
+        let first = tokio::spawn({
+            let (refused, binder) = (refused.clone(), binder.clone());
+            async move { refused.waiting(binder, "native-2".to_string()).await }
+        });
+        asked(&asks, 3).await;
+        let second = tokio::spawn({
+            let (refused, binder) = (refused.clone(), binder.clone());
+            async move { refused.waiting(binder, "native-2".to_string()).await }
+        });
+        tokio::task::yield_now().await;
+        assert_eq!(
+            asks.load(Ordering::SeqCst),
+            3,
+            "the second waits for the first"
+        );
+        release.add_permits(1);
+        assert_eq!(
+            first.await.unwrap(),
+            Err("store_error: disk full".to_string())
+        );
+        asked(&asks, 4).await;
+        assert!(!refused.is_bound());
+        release.add_permits(1);
+        assert_eq!(
+            second.await.unwrap(),
+            Err("store_error: disk full".to_string())
+        );
     }
 }
