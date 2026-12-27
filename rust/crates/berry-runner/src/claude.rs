@@ -5,6 +5,7 @@
 //! unit tested with fixture lines without a real `claude` binary.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -23,6 +24,9 @@ use crate::adapter::{AdapterEvent, AdapterOutcome, AgentAdapter, TurnContext};
 pub struct ClaudeAdapter {
     command: String,
     extra_args: Vec<String>,
+    /// Where the launch settings files are written; the runner's state when
+    /// unset (tests point it elsewhere).
+    launch_settings_dir: Option<PathBuf>,
 }
 
 impl ClaudeAdapter {
@@ -38,7 +42,14 @@ impl ClaudeAdapter {
         Self {
             command,
             extra_args: Vec::new(),
+            launch_settings_dir: None,
         }
+    }
+
+    /// Write the launch settings files into `dir` instead of the runner's state.
+    pub fn with_launch_settings_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.launch_settings_dir = Some(dir.into());
+        self
     }
 
     pub fn from_spec(spec: &str) -> Self {
@@ -57,6 +68,7 @@ impl ClaudeAdapter {
             Self {
                 command,
                 extra_args: args,
+                launch_settings_dir: None,
             }
         } else {
             let mut a = Self::new(None);
@@ -1030,26 +1042,53 @@ impl ClaudeAdapter {
         // relay with the session's token, or — for a gateway this machine
         // reaches itself — the machine's own settings' key. A gateway the
         // machine is to reach itself but holds no key for leaves the CLI on
-        // what the machine has.
-        if let Some(launch) = ctx.model_launch.as_ref() {
+        // what the machine has. The launch is given as the process
+        // environment and as a settings file: Claude Code applies its own
+        // settings' `env` over what it inherited, and a machine's may point
+        // elsewhere.
+        let launch_settings = ctx.model_launch.as_ref().and_then(|launch| {
             match crate::model_launch::claude_env(launch, ctx.relay.as_ref()) {
                 Some(env) => {
                     cmd.envs(&env);
+                    let dir = self
+                        .launch_settings_dir
+                        .clone()
+                        .unwrap_or_else(crate::model_launch::claude_settings_dir);
+                    match crate::model_launch::ClaudeLaunchSettings::write(
+                        &dir,
+                        crate::model_launch::claude_settings_env(launch, &env),
+                    ) {
+                        Ok(settings) => Some(settings),
+                        Err(err) => {
+                            tracing::warn!(
+                                session_id = %ctx.session_id,
+                                error = %err,
+                                "the launch settings file could not be written; claude gets the launch as its process environment only"
+                            );
+                            None
+                        }
+                    }
                 }
                 None if launch.claude.is_some() => {
                     tracing::warn!(
                         session_id = %ctx.session_id,
                         "the session's gateway cannot be reached from this machine; claude runs on what it has"
                     );
+                    None
                 }
-                None => {}
+                None => None,
             }
-        }
+        });
         if let Some(resume) = &resume_flag {
             cmd.args(["--resume", resume]);
         }
-        cmd.args(&self.extra_args)
-            .stdin(Stdio::null())
+        cmd.args(&self.extra_args);
+        // Last, after the operator's args: the launch has the final word on
+        // where the CLI's calls go.
+        if let Some(settings) = &launch_settings {
+            cmd.arg("--settings").arg(settings.path());
+        }
+        cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);

@@ -4,14 +4,17 @@
 //! for the gateways the machine does not reach itself, the session's relay
 //! token ([`RelayGrant`]). This module turns them into what an agent process
 //! is given: for Claude Code the environment (the seats, the gateway's
-//! address and the key), for dsh the overlay its process is patched with and
-//! the environment the overlay's routes read their keys from.
+//! address and the key) and the settings file that makes it hold, for dsh
+//! the overlay its process is patched with and the environment the overlay's
+//! routes read their keys from.
 //!
-//! No key is ever written to disk. A relay token is the only credential that
-//! goes into a process environment, and it is short-lived, scoped to the
-//! session's gateways and withdrawn when the session ends. For a gateway the
-//! machine reaches itself (`key_here`) the key is the machine's own, read
-//! from its Claude Code settings — where it already was.
+//! No gateway key is ever written to disk. A relay token is the only
+//! credential that goes into a process environment, and it is short-lived,
+//! scoped to the session's gateways and withdrawn when the session ends; the
+//! one file that carries it is Claude Code's settings file of the turn, this
+//! user's own, gone when the turn is over. For a gateway the machine reaches
+//! itself (`key_here`) the key is the machine's own, read from its Claude Code
+//! settings — where it already was, and where Claude Code reads it again.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -123,6 +126,97 @@ pub fn claude_env(
         &crate::collect::claude_settings_env(),
         |name| std::env::var(name).ok(),
     )
+}
+
+/// What of a Claude launch env goes into the turn's settings file
+/// ([`ClaudeLaunchSettings`]): all of it through the relay — the token is the
+/// session's, not a key — and, for a gateway the machine reaches itself, all
+/// but the machine's own key. That one stays where Claude Code reads it
+/// anyway: the launch's address is the one in the machine's settings (that
+/// is where the key was found), so blanking nothing and naming the address
+/// changes nothing about the key, and no copy of it is ever written.
+pub fn claude_settings_env(
+    launch: &ModelLaunchPlan,
+    env: &BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    let machine_key = launch.claude.as_ref().is_some_and(|claude| claude.key_here);
+    let is_key = |key: &str| key == "ANTHROPIC_AUTH_TOKEN" || key == "ANTHROPIC_API_KEY";
+    env.iter()
+        .filter(|(key, value)| {
+            let key = key.as_str();
+            !machine_key || !is_key(key) || value.is_empty()
+        })
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
+}
+
+/// Where Claude Code's settings files of a turn are written (a fresh file
+/// per turn, gone when it is over): within the runner's state, this user's
+/// own.
+pub fn claude_settings_dir() -> PathBuf {
+    crate::state::resolve_state_dir_or_default(None)
+        .map(|dir| dir.join("tmp").join("claude-settings"))
+        .unwrap_or_else(|| {
+            std::env::temp_dir()
+                .join("berry-runner")
+                .join("claude-settings")
+        })
+}
+
+/// Claude Code's settings file of one turn: its `env` block is the launch
+/// env. The process environment alone does not carry a launch: Claude Code
+/// applies its own `settings.json` `env` over what it inherited — and on a
+/// machine whose settings name a gateway (a "managed" setup), that is where
+/// they point. A `--settings` file's `env` is applied over those in turn, so
+/// this is how the launch is made to hold. Mode 0600: through the relay it
+/// carries the session's token. The file goes when the turn is over.
+#[derive(Debug)]
+pub struct ClaudeLaunchSettings {
+    path: PathBuf,
+    env: BTreeMap<String, String>,
+}
+
+impl ClaudeLaunchSettings {
+    /// Write the file for `env` into `dir`, made this user's own.
+    pub fn write(dir: &Path, env: BTreeMap<String, String>) -> std::io::Result<Self> {
+        std::fs::create_dir_all(dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        }
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default();
+        let path = dir.join(format!("launch-{}-{nanos:x}.json", std::process::id()));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&path)?;
+        serde_json::to_writer(&mut file, &serde_json::json!({ "env": env }))?;
+        Ok(Self { path, env })
+    }
+
+    /// The file's path, as `--settings` names it.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The environment the file states, as the process is given it too.
+    pub fn env(&self) -> &BTreeMap<String, String> {
+        &self.env
+    }
+}
+
+impl Drop for ClaudeLaunchSettings {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
 }
 
 /// What a dsh process is given for a turn: the overlay it is started with
@@ -469,6 +563,72 @@ mod tests {
         .expect("an environment");
         // The plan blanked `ANTHROPIC_API_KEY`: the key is the auth token.
         assert_eq!(env["ANTHROPIC_AUTH_TOKEN"], "proc-key");
+    }
+
+    #[test]
+    fn the_settings_file_states_the_launch_and_never_the_machine_s_own_key() {
+        let dir =
+            std::env::temp_dir().join(format!("berry-launch-settings-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Through the relay: all of it, the session's token included; this
+        // user's own; gone when the turn is over.
+        let launch = plan(false, "https://gw.example.com");
+        let env = claude_env_in(&launch, Some(&relay()), &Map::new(), |_| None).unwrap();
+        let settings =
+            ClaudeLaunchSettings::write(&dir, claude_settings_env(&launch, &env)).expect("written");
+        let path = settings.path().to_path_buf();
+        let stated: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            stated,
+            json!({"env": {
+                "ANTHROPIC_API_KEY": "",
+                "ANTHROPIC_AUTH_TOKEN": "session-token",
+                "ANTHROPIC_BASE_URL": "https://hub.test/api/v1/relay/claude/src_aaaaaaaa",
+                "ANTHROPIC_MODEL": "glm-5.4",
+            }})
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            assert_eq!(
+                std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+        }
+        drop(settings);
+        assert!(!path.exists(), "gone when the turn is over");
+
+        // A gateway the machine reaches itself: everything but its own key,
+        // which stays where Claude Code reads it anyway.
+        let launch = plan(true, "https://gw.example.com");
+        let machine = Map::from([
+            (
+                "ANTHROPIC_BASE_URL".to_string(),
+                "https://gw.example.com".to_string(),
+            ),
+            (
+                "ANTHROPIC_AUTH_TOKEN".to_string(),
+                "machine-key".to_string(),
+            ),
+        ]);
+        let env = claude_env_in(&launch, None, &machine, |_| None).unwrap();
+        assert_eq!(env["ANTHROPIC_AUTH_TOKEN"], "machine-key");
+        let stated = claude_settings_env(&launch, &env);
+        assert!(
+            !stated.values().any(|value| value == "machine-key"),
+            "{stated:?}"
+        );
+        assert_eq!(stated["ANTHROPIC_BASE_URL"], "https://gw.example.com");
+        assert_eq!(stated["ANTHROPIC_API_KEY"], "");
+        assert_eq!(stated["ANTHROPIC_MODEL"], "glm-5.4");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -340,10 +340,22 @@ fn after<'a>(arg: &str, args: &'a [String]) -> Option<&'a str> {
 async fn claude_adapter_starts_the_cli_on_the_stated_launch() {
     // E-08: with a launch plan the CLI is started on the plan's model and
     // effort, and reaches the session's gateway through the hub's relay with
-    // the session's token — the machine's own key is never used for it.
+    // the session's token — the machine's own key is never used for it. The
+    // launch is given as the process environment and as the CLI's settings
+    // file: Claude Code applies its own settings' env over the former, and a
+    // machine's may point elsewhere.
     let script = r#"#!/bin/sh
 printf '%s\n' "$@" > "$(dirname "$0")/args.txt"
 env | grep -E '^(ANTHROPIC_|CLAUDE_)' | sort > "$(dirname "$0")/env.txt"
+rm -f "$(dirname "$0")/settings.json" "$(dirname "$0")/settings.mode"
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--settings" ]; then
+    cat "$a" > "$(dirname "$0")/settings.json"
+    ls -l "$a" | cut -c1-10 > "$(dirname "$0")/settings.mode"
+  fi
+  prev="$a"
+done
 cat <<'JSON'
 {"type":"result","subtype":"success","is_error":false,"num_turns":1,"duration_ms":1}
 JSON
@@ -371,9 +383,12 @@ JSON
             .await;
         assert_eq!(outcome.outcome, "completed");
     };
-    let adapter: Arc<dyn berry_runner::AgentAdapter> = Arc::new(ClaudeAdapter::from_spec(
-        &format!("claude:{}", path.display()),
-    ));
+    // Where this test's launch settings files go, not the runner's state.
+    let launch_dir = dir.join("launch");
+    let make_adapter =
+        |spec: String| ClaudeAdapter::from_spec(&spec).with_launch_settings_dir(&launch_dir);
+    let adapter: Arc<dyn berry_runner::AgentAdapter> =
+        Arc::new(make_adapter(format!("claude:{}", path.display())));
     let launch = |model: &str| berry_protocol::ModelLaunchPlan {
         catalog_revision: 3,
         model: Some("glm-5.4".into()),
@@ -418,6 +433,36 @@ JSON
     ] {
         assert!(env.iter().any(|l| l == line), "{line} among {env:?}");
     }
+    // The same, as the settings file the CLI is started with — this user's
+    // own, and gone when the turn is over.
+    let settings = after("--settings", &args).expect("a --settings file");
+    assert!(
+        settings.starts_with(&launch_dir.display().to_string()),
+        "{settings}"
+    );
+    assert_eq!(read("settings.mode"), vec!["-rw-------".to_string()]);
+    let stated: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.join("settings.json")).expect("copied by the fake claude"),
+    )
+    .expect("json");
+    assert_eq!(
+        stated,
+        serde_json::json!({"env": {
+            "ANTHROPIC_API_KEY": "",
+            "ANTHROPIC_AUTH_TOKEN": "session-token",
+            "ANTHROPIC_BASE_URL": "https://hub.test/api/v1/relay/claude/src_aaaaaaaa",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL": "glm-5.4[1m]",
+            "ANTHROPIC_MODEL": "glm-5.4",
+        }}),
+        "no key but the session's token, nothing else"
+    );
+    let _ = std::fs::remove_file(dir.join("settings.json"));
+    assert!(
+        std::fs::read_dir(&launch_dir)
+            .map(|mut entries| entries.next().is_none())
+            .unwrap_or(true),
+        "the settings file is gone when the turn is over"
+    );
 
     // The session's stored model names the gateway: the plan's (default)
     // wins, and the seats decide — no `--model`.
@@ -433,10 +478,13 @@ JSON
     );
 
     // No token: the gateway is not reached from this machine, and the CLI
-    // runs on what the machine has — nothing of the plan's is set.
+    // runs on what the machine has — nothing of the plan's is set, no
+    // settings file among its args.
     let runner = TurnRunner::new("sess-launch", adapter.clone());
     runner.apply_model_launch(Some(launch("glm-5.4")), None);
     run(runner).await;
+    let args = read("args.txt");
+    assert!(!args.iter().any(|arg| arg == "--settings"), "{args:?}");
     let env = read("env.txt");
     assert!(
         !env.iter()
@@ -450,9 +498,10 @@ JSON
     );
 
     // Operator extra args win over the plan's model and effort.
-    let override_adapter: Arc<dyn berry_runner::AgentAdapter> = Arc::new(ClaudeAdapter::from_spec(
-        &format!("claude:{} --model op-model --effort low", path.display()),
-    ));
+    let override_adapter: Arc<dyn berry_runner::AgentAdapter> = Arc::new(make_adapter(format!(
+        "claude:{} --model op-model --effort low",
+        path.display()
+    )));
     let runner = TurnRunner::new("sess-launch", override_adapter);
     runner.apply_model_config(None, Some("high".into()));
     runner.apply_model_launch(Some(launch("glm-5.4")), Some(relay()));
@@ -470,12 +519,25 @@ JSON
         "{args:?}"
     );
     assert_eq!(after("--effort", &args), Some("low"));
-    // The gateway is still the session's.
+    // The gateway is still the session's, and the launch's settings file is
+    // the CLI's last word on settings, after the operator's args.
     let env = read("env.txt");
     assert!(
         env.iter()
             .any(|line| line == "ANTHROPIC_AUTH_TOKEN=session-token"),
         "{env:?}"
+    );
+    let settings_pos = args
+        .iter()
+        .position(|arg| arg == "--settings")
+        .expect("--settings");
+    assert_eq!(
+        args.iter()
+            .position(|arg| arg == "--effort")
+            .expect("--effort")
+            < settings_pos,
+        true,
+        "{args:?}"
     );
 
     let _ = std::fs::remove_dir_all(dir);
