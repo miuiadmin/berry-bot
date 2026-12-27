@@ -484,7 +484,7 @@ async fn cancel_queued_prompt_and_errors() {
         "cancelled prompt must not be dispatched"
     );
 
-    // Cancelling it again -> 409 not_queued (message exists, cancelled).
+    // Cancelling it again says the same thing again: it is cancelled.
     let (status, body) = post_json(
         &client,
         &hub,
@@ -493,8 +493,8 @@ async fn cancel_queued_prompt_and_errors() {
         Some(CLIENT_TOKEN),
     )
     .await;
-    assert_eq!(status, 409, "cancel cancelled: {body}");
-    assert_eq!(body["error"]["code"], "not_queued");
+    assert_eq!(status, 200, "cancel cancelled: {body}");
+    assert_eq!(body["state"], "cancelled");
 
     // Unknown id -> 404 queued_prompt_not_found.
     let (status, body) = post_json(

@@ -227,9 +227,10 @@ pub async fn sweep_leftover_prompts(state: &AppState) -> Result<u64, ApiError> {
 /// Cancel a prompt that is not in the durable queue but was never taken by an
 /// agent: left behind by an import, or by a dispatch cut between removing its
 /// queue row and marking it, it can only wait for ever. It is cancelled where
-/// it lies, so "cancel this message" always ends in an answer. A prompt the
-/// agent took, one already cancelled, and one on its way to a turn right now
-/// are not queued (409 `not_queued`).
+/// it lies, so "cancel this message" always ends in an answer: one cancelled
+/// already is answered the same way again, with nothing written a second time.
+/// A prompt the agent took and one on its way to a turn right now are not
+/// queued (409 `not_queued`).
 ///
 /// Caller must hold `state.queue_gate`, so no dispatch is mid-way.
 async fn cancel_leftover_prompt(
@@ -253,7 +254,7 @@ async fn cancel_leftover_prompt(
         return Err(not_queued("is not queued"));
     }
     if row.delivery_state == "cancelled" {
-        return Err(not_queued("was cancelled already"));
+        return Ok(cancelled_response(client_message_id));
     }
     if active_turn(state, session_id)
         .await
