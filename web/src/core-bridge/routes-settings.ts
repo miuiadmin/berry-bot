@@ -7,11 +7,15 @@
  * New Session defaults form usable in core mode:
  *
  *   - `GET /api/hub-settings` starts from the legacy stock defaults, overlays
- *     any edits made in this page session, and calls the hub for reachability
- *     (the legacy-only flags are not persisted across reloads — see gaps).
+ *     any edits made in this page session, and reads the hub (the
+ *     legacy-only flags are not persisted across reloads — see gaps).
  *   - `PUT /api/hub-settings` maps `telemetryLevel` → hub
- *     `telemetryEnabled` and keeps the remaining legacy-only flags in a
+ *     `telemetryEnabled`, and keeps the remaining legacy-only flags in a
  *     per-facade in-memory overlay.
+ *   - The default spawn settings (`peerSpawnDefaults`: default agent,
+ *     permission mode and model per agent) are the hub's own setting of that
+ *     name — read back on every GET, so what the Settings page or the New
+ *     Session form chose lasts beyond the page.
  *   - `GET /api/usage/summary` maps hub `GET /api/v1/usage` onto the legacy
  *     totals / byModel shape (`daily` and `byAgent` stay empty — the hub has
  *     no per-day / per-agent aggregation).
@@ -135,7 +139,14 @@ function mergePeerSpawnDefaultsPatch(
 
 async function handleGetHubSettings(ctx: RouteContext): Promise<HandlerResult> {
     try {
-        await coreRequest(ctx, 'GET', '/api/v1/hub/settings')
+        const hub = await coreRequest(ctx, 'GET', '/api/v1/hub/settings')
+        const stored = isRecord(hub) ? hub.peerSpawnDefaults : undefined
+        if (isRecord(stored) && typeof stored.agent === 'string' && typeof stored.permissionMode === 'string') {
+            overlayFor(ctx.facade).peerSpawnDefaults = mergePeerSpawnDefaultsPatch(
+                cloneStockPeerSpawnDefaults(),
+                stored
+            )
+        }
     } catch (error) {
         if (isCoreBridgeError(error) && (error.status === 401 || error.status === 0)) throw error
         // Settings pages stay readable even when the hub's whitelist read
@@ -172,6 +183,9 @@ async function handlePutHubSettings(ctx: RouteContext): Promise<HandlerResult> {
             body.peerSpawnDefaults
         )
         changed = true
+        await coreRequest(ctx, 'PUT', '/api/v1/hub/settings', {
+            body: { peerSpawnDefaults: overlay.peerSpawnDefaults }
+        })
     }
     if (!changed) throw badRequest('invalid_request', 'At least one hub setting field is required')
     return { body: projectLegacyHubSettings(overlay) }

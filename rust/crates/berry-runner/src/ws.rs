@@ -616,6 +616,9 @@ async fn run_once_inner(
         Err(_) => return Err("runner.hello timed out".into()),
     }
     tracing::info!(machine_id = %config.machine_id, version = env!("CARGO_PKG_VERSION"), "runner.hello accepted");
+    // The build running is up: no longer one whose starts are counted
+    // (upgrade.rs).
+    crate::upgrade::note_up();
 
     // Attach the live outbound queue, then replay any spooled offline events
     // in protocol batches (≤256 events) as `runner.event` requests.
@@ -966,6 +969,16 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
             match crate::relay_calls::abort_params(frame.params.clone().unwrap_or(Value::Null)) {
                 Ok(params) => shared.relay_calls.abort(&params.call_id),
                 Err(err) => tracing::warn!(error = %err, "invalid hub.relay_abort params"),
+            }
+        }
+        methods::HUB_RELAY_PAUSE | methods::HUB_RELAY_RESUME => {
+            // The hub holds enough of the answer for its caller, or reads
+            // again (relay_calls.rs).
+            match crate::relay_calls::abort_params(frame.params.clone().unwrap_or(Value::Null)) {
+                Ok(params) => shared
+                    .relay_calls
+                    .hold(&params.call_id, method == methods::HUB_RELAY_PAUSE),
+                Err(err) => tracing::warn!(error = %err, "invalid relay hold params"),
             }
         }
         methods::HUB_LOCAL => {

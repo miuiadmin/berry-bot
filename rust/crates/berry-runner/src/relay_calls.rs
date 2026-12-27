@@ -15,6 +15,7 @@ use berry_protocol::{
     RunnerRelayAbortParams, RunnerRelayChunk, RunnerRelayEnd, RunnerRelayFailed, RunnerRelayHead,
     RunnerRelayOpenParams, methods,
 };
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use crate::spool::Outbox;
@@ -43,9 +44,17 @@ const NOT_FORWARDED: &[&str] = &[
     "content-encoding",
 ];
 
+/// One call being made for the hub: how it is dropped, and whether the hub
+/// has asked this machine to hold off reading the gateway — it holds enough
+/// of the answer for its caller (the last value of `held`, `false` to read).
+struct Live {
+    token: CancellationToken,
+    held: watch::Sender<bool>,
+}
+
 /// The calls being made for the hub right now, by call id.
 pub struct RelayCallManager {
-    calls: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    calls: Arc<Mutex<HashMap<String, Live>>>,
     outbox: Arc<Outbox>,
 }
 
@@ -60,6 +69,14 @@ impl RelayCallManager {
     /// How many calls are open.
     pub fn open_calls(&self) -> usize {
         lock_or_recover(&self.calls).len()
+    }
+
+    /// `hub.relay_pause` / `hub.relay_resume`: hold off reading the gateway
+    /// for the call, or read again.
+    pub fn hold(&self, call_id: &str, held: bool) {
+        if let Some(live) = lock_or_recover(&self.calls).get(call_id) {
+            let _ = live.held.send(held);
+        }
     }
 
     /// Answer a `hub.relay_open`: make the call and carry the answer back. A
@@ -82,27 +99,42 @@ impl RelayCallManager {
             }
         };
         let token = CancellationToken::new();
+        let (held, read_when_released) = watch::channel(false);
         {
             let mut calls = lock_or_recover(&self.calls);
             // The hub never reuses an id; one that comes again replaces the
             // call that had it, which has nowhere to send its bytes anymore.
-            if let Some(old) = calls.insert(call_id.clone(), token.clone()) {
-                old.cancel();
+            if let Some(old) = calls.insert(
+                call_id.clone(),
+                Live {
+                    token: token.clone(),
+                    held,
+                },
+            ) {
+                old.token.cancel();
             }
         }
         tracing::debug!(call_id = %call_id, "making a model call for the hub");
         let outbox = self.outbox.clone();
         let calls = self.calls.clone();
         tokio::spawn(async move {
-            run(outbox, id, call_id.clone(), request, token).await;
+            run(
+                outbox,
+                id,
+                call_id.clone(),
+                request,
+                read_when_released,
+                token,
+            )
+            .await;
             lock_or_recover(&calls).remove(&call_id);
         });
     }
 
     /// Drop the call `call_id`: the caller is gone or the hub reads no further.
     pub fn abort(&self, call_id: &str) {
-        if let Some(token) = lock_or_recover(&self.calls).get(call_id) {
-            token.cancel();
+        if let Some(live) = lock_or_recover(&self.calls).get(call_id) {
+            live.token.cancel();
         }
     }
 
@@ -110,7 +142,7 @@ impl RelayCallManager {
     pub fn abort_all(&self) {
         let tokens: Vec<CancellationToken> = lock_or_recover(&self.calls)
             .drain()
-            .map(|(_, token)| token)
+            .map(|(_, live)| live.token)
             .collect();
         for token in tokens {
             token.cancel();
@@ -159,6 +191,7 @@ async fn run(
     id: String,
     call_id: String,
     request: reqwest::RequestBuilder,
+    mut read_when_released: watch::Receiver<bool>,
     token: CancellationToken,
 ) {
     let sent = tokio::select! {
@@ -211,6 +244,12 @@ async fn run(
         return;
     }
     loop {
+        // The hub holds enough of the answer for its caller: stand away
+        // from the gateway until it reads again. The gateway's connection
+        // stays, and it waits in turn.
+        if !released(&mut read_when_released, &token).await {
+            return;
+        }
         let chunk = tokio::select! {
             _ = token.cancelled() => return,
             chunk = tokio::time::timeout(STREAM_IDLE_TIMEOUT, response.chunk()) => chunk,
@@ -253,6 +292,25 @@ async fn run(
             Err(_) => {
                 failed(&outbox, &call_id, "the gateway's stream went silent").await;
                 return;
+            }
+        }
+    }
+}
+
+/// Wait until the hub asks this machine to read the gateway again. `false`
+/// when the call is dropped meanwhile. A hub that has said its last word of
+/// the call (the sender is gone) is taken as asking to read.
+async fn released(held: &mut watch::Receiver<bool>, token: &CancellationToken) -> bool {
+    loop {
+        if !*held.borrow_and_update() {
+            return true;
+        }
+        tokio::select! {
+            _ = token.cancelled() => return false,
+            changed = held.changed() => {
+                if changed.is_err() {
+                    return true;
+                }
             }
         }
     }
@@ -303,7 +361,53 @@ async fn send(outbox: &Outbox, frame: &serde_json::Value) -> bool {
     }
 }
 
-/// `hub.relay_abort` as the hub sent it, or why it cannot be read.
+/// `hub.relay_abort`, `hub.relay_pause` or `hub.relay_resume` as the hub sent
+/// it, or why it cannot be read.
 pub fn abort_params(params: serde_json::Value) -> Result<RunnerRelayAbortParams, String> {
     serde_json::from_value(params).map_err(|err| err.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn holds_and_reads_as_the_hub_says() {
+        let token = CancellationToken::new();
+        let (held, mut read) = watch::channel(false);
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime")
+            .block_on(async {
+                assert!(released(&mut read, &token).await, "not held: reads at once");
+                held.send(true).expect("the reader is alive");
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(50), released(&mut read, &token))
+                        .await
+                        .is_err(),
+                    "held: stands away from the gateway"
+                );
+                held.send(false).expect("the reader is alive");
+                assert!(released(&mut read, &token).await, "released: reads again");
+                held.send(true).expect("the reader is alive");
+                token.cancel();
+                assert!(!released(&mut read, &token).await, "dropped while held");
+            });
+    }
+
+    #[tokio::test]
+    async fn a_hub_gone_silent_on_the_call_lets_it_read() {
+        let token = CancellationToken::new();
+        let (held, mut read) = watch::channel(true);
+        drop(held);
+        assert!(released(&mut read, &token).await);
+    }
+
+    #[test]
+    fn pause_and_resume_read_as_the_hub_writes_them() {
+        let params = abort_params(serde_json::json!({"callId": "rc_9"})).expect("read");
+        assert_eq!(params.call_id, "rc_9");
+        assert!(abort_params(serde_json::json!({"id": "rc_9"})).is_err());
+    }
 }

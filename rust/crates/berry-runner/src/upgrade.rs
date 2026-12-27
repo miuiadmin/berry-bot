@@ -7,7 +7,10 @@
 //! Beside the executable: `<exe>.next` is a build fetched whole and checked,
 //! `<exe>.next.sha256` says what it must hash to, `<exe>.download` is one on
 //! its way in, and `<exe>.prev` is the executable as it was before the last
-//! change.
+//! change. `<exe>.upgraded` is left when a new build is put in place, and
+//! counts its starts until the hub accepts that runner's `runner.hello`; a
+//! build that is started [`STARTS_ALLOWED`] times without coming up is
+//! taken back off, and the one before it put in its place.
 //!
 //! The changing of files is done by functions that take the executable's
 //! path, so they are tried on a stand-in; only the thin wrappers at the call
@@ -286,6 +289,59 @@ fn staged_hash(target: &Path) -> Option<String> {
     (sha == declared).then_some(sha)
 }
 
+/// Starts a build put in place is given to come up in — each ending before
+/// the hub accepts its `runner.hello` — before the one before it is put back.
+pub const STARTS_ALLOWED: u32 = 3;
+
+/// `<target>.upgraded`: how many times the build put in place has been
+/// started without the hub accepting it.
+fn upgrade_mark(target: &Path) -> PathBuf {
+    beside(target, ".upgraded")
+}
+
+/// Say that the executable at `target` is a build newly put in place.
+fn mark_upgraded(target: &Path) {
+    let _ = std::fs::write(upgrade_mark(target), b"0\n");
+}
+
+/// A start of `target`. `Ok(true)` when the build put in place has had
+/// [`STARTS_ALLOWED`] starts without coming up, and the one before it was put
+/// back in its place: the caller ends this process so that what runs the
+/// runner starts that one. A start is only counted while the mark says so:
+/// a runner that came up clears it ([`note_up`]).
+fn take_start_on_upgraded(target: &Path) -> Result<bool, String> {
+    let mark = upgrade_mark(target);
+    let Ok(text) = std::fs::read_to_string(&mark) else {
+        return Ok(false);
+    };
+    let starts = text.trim().parse::<u32>().unwrap_or(0);
+    if starts < STARTS_ALLOWED {
+        std::fs::write(&mark, format!("{}\n", starts + 1))
+            .map_err(|err| format!("the new build's start could not be counted: {err}"))?;
+        return Ok(false);
+    }
+    let previous = beside(target, ".prev");
+    let put_back = std::fs::copy(&previous, beside(target, ".back")).and_then(|_| {
+        std::fs::rename(beside(target, ".back"), target)
+    });
+    let _ = std::fs::remove_file(&mark);
+    tracing::error!(
+        starts,
+        "the new build did not come up: the build before it is put back in its place"
+    );
+    put_back
+        .map(|_| true)
+        .map_err(|err| format!("the build before could not be put back: {err}"))
+}
+
+/// The hub accepted this runner's `runner.hello`: the build running is up,
+/// and is no longer one whose starts are counted.
+pub fn note_up() {
+    if let Some(executable) = executable() {
+        let _ = std::fs::remove_file(upgrade_mark(&executable));
+    }
+}
+
 /// Put the build beside `target` in its place, when there is one and it is
 /// whole and not the one running. The executable as it was is kept as
 /// `<target>.prev`. `Ok(true)` when the build was put in place.
@@ -306,6 +362,7 @@ fn apply_staged_at(target: &Path) -> Result<bool, String> {
                     "the build beside the executable could not be put in its place: {err}"
                 )
             })?;
+            mark_upgraded(target);
             let _ = std::fs::remove_file(beside(target, ".next.sha256"));
             tracing::info!(
                 previous = running.as_deref().unwrap_or(""),
@@ -482,12 +539,47 @@ pub fn apply_staged_at_start() -> Result<bool, String> {
     let Some(executable) = executable() else {
         return Err("this runner cannot find its own executable".to_string());
     };
-    apply_staged_at(&executable)
+    if apply_staged_at(&executable)? {
+        return Ok(true);
+    }
+    take_start_on_upgraded(&executable)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_build_that_never_comes_up_is_taken_back_off() {
+        let dir = std::env::temp_dir().join(format!("berry-upgrade-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("berry-runner");
+        std::fs::write(&exe, b"new").unwrap();
+        std::fs::write(beside(&exe, ".prev"), b"before").unwrap();
+        mark_upgraded(&exe);
+        // Starts are counted while the build has not come up …
+        for counted in 1..=STARTS_ALLOWED {
+            assert!(!take_start_on_upgraded(&exe).unwrap());
+            assert_eq!(
+                std::fs::read_to_string(upgrade_mark(&exe)).unwrap().trim(),
+                counted.to_string()
+            );
+        }
+        // … and past the last, the build before is put back and nothing is counted any more.
+        assert!(take_start_on_upgraded(&exe).unwrap());
+        assert_eq!(std::fs::read(&exe).unwrap(), b"before");
+        assert!(!upgrade_mark(&exe).exists());
+        assert!(!take_start_on_upgraded(&exe).unwrap());
+
+        // A runner that came up clears the mark: its restarts are not counted.
+        mark_upgraded(&exe);
+        assert!(!take_start_on_upgraded(&exe).unwrap());
+        let _ = std::fs::remove_file(upgrade_mark(&exe));
+        assert!(!take_start_on_upgraded(&exe).unwrap());
+        assert_eq!(std::fs::read(&exe).unwrap(), b"before");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     use std::sync::Mutex;
 
     /// A directory holding a stand-in executable with `content`, and its path.

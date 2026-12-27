@@ -5,6 +5,7 @@ import { Suspense, lazy, memo, useCallback, useContext, useEffect, useMemo, useR
 import { flushSync } from 'react-dom'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useIsMutating, useQueryClient } from '@tanstack/react-query'
+import { isCoreModeEnabled } from '@/core-bridge/config'
 import { PRESERVE_SESSION_SIDEBAR_SCROLL } from '@/lib/sessionNavigation'
 import { AssistantRuntimeProvider, useAui, useAuiState } from '@assistant-ui/react'
 import { DragDropZone } from '@/components/AssistantChat/DragDropZone'
@@ -1303,8 +1304,14 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
                 }
                 return accepted
             }
+            // `/clear` and `/new` start the conversation over on the hub's side:
+            // where the hub owns the session for every client at once (said by
+            // its capability, and always so on the Rust hub, whose `clear` the
+            // bridge reaches without one). Anywhere else the agent's own CLI
+            // reads the command.
+            const hubOwnsTheConversation = props.session.metadata?.capabilities?.concurrentClients === true || isCoreModeEnabled()
             if (!scratchlistMode && scheduledAt == null && !attachments?.length
-                && props.session.metadata?.capabilities?.concurrentClients && /^\/(clear|new)\s*$/.test(text.trim())) {
+                && hubOwnsTheConversation && /^\/(clear|new)\s*$/.test(text.trim())) {
                 const result = await props.api.clearConversation(props.session.id)
                 await navigate({ to: '/sessions/$sessionId', params: { sessionId: result.sessionId }, ...PRESERVE_SESSION_SIDEBAR_SCROLL })
                 return { attemptId: null }

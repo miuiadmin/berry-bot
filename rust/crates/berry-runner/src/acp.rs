@@ -204,6 +204,9 @@ struct AcpTurnState {
     live: LiveStream,
     /// When each kind of stream notice was said last.
     said_at: HashMap<&'static str, std::time::Instant>,
+    /// dsh's compaction in progress, as its notice said of it — for the
+    /// canonical compaction events every reader shows as one.
+    dsh_compaction: Option<String>,
 }
 
 impl AcpTurnState {
@@ -226,6 +229,7 @@ impl AcpTurnState {
             cumulative,
             live: LiveStream::default(),
             said_at: HashMap::new(),
+            dsh_compaction: None,
         }
     }
 
@@ -327,6 +331,47 @@ impl AcpTurnState {
                     return;
                 }
                 self.said_at.insert(kind, now);
+                // dsh says its compaction as a notice; the canonical events
+                // are said of it too, so it is shown as compaction everywhere.
+                match &notice {
+                    crate::dsh_bridges::Notice::CompactionStart => {
+                        let id = format!(
+                            "dsh-compaction-{}",
+                            std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|since| since.as_millis())
+                                .unwrap_or(0)
+                        );
+                        self.dsh_compaction = Some(id.clone());
+                        let _ = events.send(
+                            AdapterEvent::new(BerryEventPayload::CompactionStarted {
+                                compaction_id: Some(id.clone()),
+                                trigger: Some("auto".to_string()),
+                            })
+                            .with_item(format!("{id}-start")),
+                        );
+                    }
+                    crate::dsh_bridges::Notice::CompactionEnd { error } => {
+                        let id = self.dsh_compaction.take();
+                        let ended = if error.is_empty() {
+                            BerryEventPayload::CompactionCompleted {
+                                compaction_id: id.clone(),
+                                tokens_before: None,
+                                tokens_after: None,
+                            }
+                        } else {
+                            BerryEventPayload::CompactionFailed {
+                                compaction_id: id.clone(),
+                                error: error.clone(),
+                            }
+                        };
+                        let _ = events.send(
+                            AdapterEvent::new(ended)
+                                .with_item(format!("{}-end", id.unwrap_or_default())),
+                        );
+                    }
+                    _ => {}
+                }
                 emit_notice(events, &notice_message(&notice));
             }
             StreamEvent::Snapshot {
