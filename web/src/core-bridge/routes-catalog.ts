@@ -78,7 +78,7 @@ export const catalogRoutes: RouteDef[] = [
         handler: async (ctx) => {
             const machineId = ctx.query.get('machineId')?.trim()
             return {
-                body: await coreRequest(ctx, 'GET', `${BASE}/calls`, { query: machineId ? { machine: machineId } : {} })
+                body: await coreRequest(ctx, 'GET', `${BASE}/calls`, { query: machineId ? { machineId } : {} })
             }
         }
     },

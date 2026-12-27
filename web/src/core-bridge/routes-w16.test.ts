@@ -963,7 +963,7 @@ describe('W2.3 model catalog: the settings page and the pickers over the Rust hu
         return basicHub((req) => {
             if (req.path === '/api/v1/model-catalog' && req.method === 'GET') return { body: answer }
             if (req.path === '/api/v1/model-catalog/calls') {
-                return { body: { retainedDays: 7, calls: [], machine: req.query.machine ?? null } }
+                return { body: { retainedDays: 7, calls: [], machine: req.query.machineId ?? null } }
             }
             if (req.path.startsWith('/api/v1/model-catalog')) {
                 writes.push({ method: req.method, path: req.path, body: req.body })
@@ -980,10 +980,11 @@ describe('W2.3 model catalog: the settings page and the pickers over the Rust hu
         expect(status.status).toBe(200)
         expect(status.json).toEqual(STATUS)
 
-        // The calls of one machine: asked of the hub by that machine.
+        // The calls of one machine: asked of the hub by that machine (`machineId`,
+        // the name the hub's route reads).
         const calls = await call(h, 'GET', '/api/model-catalog/calls?machineId=m1')
         expect(calls.json).toMatchObject({ retainedDays: 7, machine: 'm1' })
-        expect(h.requests.find((r) => r.path === '/api/v1/model-catalog/calls')!.query).toEqual({ machine: 'm1' })
+        expect(h.requests.find((r) => r.path === '/api/v1/model-catalog/calls')!.query).toEqual({ machineId: 'm1' })
 
         const cases: Array<[string, string, unknown, string]> = [
             ['PATCH', '/api/model-catalog/sources/src_aaaaaaaa', { name: 'home, renamed' }, '/api/v1/model-catalog/sources/src_aaaaaaaa'],
