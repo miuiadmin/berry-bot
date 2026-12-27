@@ -423,7 +423,8 @@ describe('ApiClient + real CoreFacade — W1.6 legacy methods', () => {
         expect(await api.getSlashCommands('s1')).toEqual({ success: true, commands: [] })
         expect(await api.getSkills('s1')).toEqual({ success: true, skills: [] })
         expect(await api.listSessionTasks('s1')).toEqual({
-            tasks: [{ id: 't1', sessionId: 's1', kind: 'repeat', state: 'active', items: ['loop'], intervalMs: 600_000, runCount: 2, nextRunAt: 900 }]
+            // In the old web's shape: prompts as `{ text }`, and what ends the task.
+            tasks: [{ id: 't1', sessionId: 's1', kind: 'repeat', state: 'active', items: [{ text: 'loop' }], intervalMs: 600_000, runCount: 2, nextRunAt: 900, totalRuns: null }]
         })
         expect(await api.listSessionJobs('s1')).toEqual({ jobs: [], primary: null, primaryState: 'none' })
         expect(await api.getScratchlist('s1')).toEqual({ entries: [] })
