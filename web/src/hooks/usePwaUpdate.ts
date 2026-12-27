@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { registerSW } from 'virtual:pwa-register'
+import {
+    decideShellReaction,
+    personIsComposing,
+    runningShellEntry,
+    SHELL_ACTIVATED,
+    SHELL_PING,
+    SHELL_PONG,
+    type ShellMessage,
+} from '@/lib/shellUpdate'
 
 export const PWA_UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000
 export const PWA_UPDATE_VISIBILITY_COOLDOWN_MS = 5 * 60 * 1000
@@ -147,6 +156,37 @@ export function usePwaUpdate() {
             updateSWRef.current = null
             registrationRef.current = null
         }
+    }, [])
+
+    // A worker of a new generation takes its pages over as soon as it is
+    // installed (sw.ts), asks each which shell it runs, and tells the ones on
+    // another shell. This page answers, then reloads itself unless the person
+    // is writing — in which case the banner above asks (lib/shellUpdate).
+    useEffect(() => {
+        const worker = typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined
+        if (!worker || typeof worker.addEventListener !== 'function') return
+        const onMessage = (event: MessageEvent) => {
+            const data = event.data as { type?: unknown; entry?: unknown } | null
+            if (!data || typeof data !== 'object') return
+            if (data.type === SHELL_PING) {
+                event.ports?.[0]?.postMessage({ type: SHELL_PONG, entry: runningShellEntry() } satisfies ShellMessage)
+                return
+            }
+            if (data.type !== SHELL_ACTIVATED) return
+            const reaction = decideShellReaction({
+                entry: typeof data.entry === 'string' ? data.entry : null,
+                running: runningShellEntry(),
+                visibility: document.visibilityState,
+                composing: personIsComposing(),
+            })
+            if (reaction === 'reload') {
+                window.location.reload()
+            } else if (reaction === 'ask') {
+                setNeedRefresh(true)
+            }
+        }
+        worker.addEventListener('message', onMessage)
+        return () => worker.removeEventListener('message', onMessage)
     }, [])
 
     const reload = useCallback(() => {

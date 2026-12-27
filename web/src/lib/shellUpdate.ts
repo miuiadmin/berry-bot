@@ -1,0 +1,155 @@
+/**
+ * How a new shell reaches the pages that are already open.
+ *
+ * The worker of a new generation activates as soon as its precache is complete
+ * (`sw.ts`), and from then on a navigation follows the server, so a refresh
+ * always loads the newest shell. A page that is already open keeps running the
+ * code it loaded; this module is the one exchange between the activated worker
+ * and its pages that brings them over:
+ *
+ *   worker → page   `berry:shell-ping` (on a port) — which shell do you run?
+ *   page → worker   `berry:shell-pong` { entry } — the path of its entry script
+ *   worker → page   `berry:shell-activated` { entry } — you run another one
+ *
+ * A page of a generation older than this one has no listener and never answers,
+ * which the worker reads as "not current". The decisions are kept apart from
+ * the worker and the page so that each side stays a thin caller.
+ */
+
+export const SHELL_PING = 'berry:shell-ping'
+export const SHELL_PONG = 'berry:shell-pong'
+export const SHELL_ACTIVATED = 'berry:shell-activated'
+
+export type ShellMessage =
+    | { type: typeof SHELL_PING }
+    | { type: typeof SHELL_PONG; entry: string | null }
+    | { type: typeof SHELL_ACTIVATED; entry: string | null }
+
+/** The entry script of the shell a document runs: `assets/index-<hash>.js`, the one the page's module tag names. */
+export function runningShellEntry(doc: Document = document): string | null {
+    const script = doc.querySelector('script[type="module"][src*="/assets/index-"]')
+    if (!script) return null
+    return pathnameOf(script.getAttribute('src') ?? '', doc.baseURI)
+}
+
+/** The entry script a shell document names: the module script it loads itself (not a chunk it preloads). */
+export function shellEntryOf(shellDocument: string): string | null {
+    const tag = /<script(?=[^>]*\btype="module")(?=[^>]*\bsrc="([^"]*\/assets\/index-[A-Za-z0-9_-]+\.js)")[^>]*>/.exec(shellDocument)
+    return tag ? pathnameOf(tag[1]!, 'https://shell.invalid/') : null
+}
+
+/** The path of a script reference, whatever it was written against (a document with no address of its own included). */
+function pathnameOf(reference: string, base: string): string | null {
+    for (const against of [base, 'https://shell.invalid/']) {
+        try {
+            return new URL(reference, against).pathname
+        } catch {
+            // The base was no address; the next one is.
+        }
+    }
+    return null
+}
+
+/**
+ * True while a person is writing in the page: a text field that holds text,
+ * or the focus standing in one. A reload is fine any other time — drafts and
+ * turns live on the hub — but not in the middle of a sentence.
+ */
+export function personIsComposing(doc: Document = document): boolean {
+    for (const field of doc.querySelectorAll('textarea, [contenteditable="true"]')) {
+        const text = field instanceof HTMLTextAreaElement ? field.value : (field.textContent ?? '')
+        if (text.trim().length > 0 || field === doc.activeElement) return true
+    }
+    return false
+}
+
+export type ShellReaction = 'stay' | 'reload' | 'ask'
+
+/** What an open page does on `berry:shell-activated`: nothing when it already runs that shell; it reloads
+ *  itself when the person is not looking or not writing, and asks otherwise. */
+export function decideShellReaction(context: {
+    entry: string | null
+    running: string | null
+    visibility: DocumentVisibilityState
+    composing: boolean
+}): ShellReaction {
+    if (context.entry === null) return 'stay'
+    if (context.entry === context.running) return 'stay'
+    if (context.visibility === 'hidden') return 'reload'
+    return context.composing ? 'ask' : 'reload'
+}
+
+export type ClientAction = 'leave' | 'reload' | 'tell'
+/** Whether a page is in view (`DocumentVisibilityState` under either lib, the page's and the worker's). */
+export type PageVisibility = 'hidden' | 'visible'
+
+/** What the activated worker does with one open page: nothing to one that already runs its shell; a page
+ *  nobody is looking at is brought over by the worker itself; a page in view is told, and decides for itself. */
+export function decideClientAction(client: { visibilityState: PageVisibility; current: boolean }): ClientAction {
+    if (client.current) return 'leave'
+    return client.visibilityState === 'hidden' ? 'reload' : 'tell'
+}
+
+export interface ShellClientLike {
+    id: string
+    url: string
+    visibilityState: PageVisibility
+    postMessage(message: unknown, transfer: Transferable[]): void
+    navigate(url: string): Promise<unknown>
+}
+
+/** How long the worker waits for a page's answer before reading it as "not current". */
+export const SHELL_ANSWER_WAIT_MS = 1500
+
+/**
+ * The activated worker's round with its pages: asks each which shell it runs,
+ * then acts on each as `decideClientAction` says. Called after `clients.claim()`,
+ * so every page of this origin is among the clients.
+ */
+export async function announceActivatedShell(options: {
+    clients: { matchAll(options: { type: 'window'; includeUncontrolled: false }): Promise<readonly ShellClientLike[]> }
+    entry: string | null
+    answerWaitMs?: number
+}): Promise<{ reloaded: number; told: number }> {
+    const answerWaitMs = options.answerWaitMs ?? SHELL_ANSWER_WAIT_MS
+    const clients = await options.clients.matchAll({ type: 'window', includeUncontrolled: false })
+    const answers = new Map<ShellClientLike, Promise<string | null>>()
+    for (const client of clients) {
+        answers.set(client, new Promise((resolve) => {
+            const channel = new MessageChannel()
+            const settle = (entry: string | null) => {
+                channel.port1.close()
+                resolve(entry)
+            }
+            const timer = setTimeout(() => settle(null), answerWaitMs)
+            channel.port1.onmessage = (event) => {
+                clearTimeout(timer)
+                const entry = (event.data as { entry?: unknown } | null)?.entry
+                settle(typeof entry === 'string' ? entry : null)
+            }
+            try {
+                client.postMessage({ type: SHELL_PING } satisfies ShellMessage, [channel.port2])
+            } catch {
+                clearTimeout(timer)
+                settle(null)
+            }
+        }))
+    }
+    let reloaded = 0
+    let told = 0
+    for (const client of clients) {
+        const running = await answers.get(client)!
+        const action = decideClientAction({
+            visibilityState: client.visibilityState,
+            current: options.entry !== null && running === options.entry,
+        })
+        if (action === 'reload') {
+            await client.navigate(client.url).catch(() => { /* a page that cannot be navigated is told instead */ })
+            reloaded++
+        } else if (action === 'tell') {
+            client.postMessage({ type: SHELL_ACTIVATED, entry: options.entry } satisfies ShellMessage, [])
+            told++
+        }
+    }
+    return { reloaded, told }
+}

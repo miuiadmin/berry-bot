@@ -545,24 +545,27 @@ export class BerryCoreBridge {
      * The view's own rows — the tool cards of its recent events, the current
      * usage, the open error — are published to the old message window as the
      * snapshot applies. A caller about to publish the session's first page
-     * waits here, so that its rows and those land as one publication: a page
-     * answered first is painted first, and the tail then changes under the
-     * reader a moment later. Joins the load in flight, asks for one when none
-     * was ever applied, and stops waiting after `timeoutMs` — the caller then
-     * goes on without it, exactly as it did before.
+     * joins the load in flight here, so that its rows and those land as one
+     * publication: a page answered first is painted first, and the tail then
+     * changes under the reader a moment later.
+     *
+     * Only a load already in flight is joined, for at most `timeoutMs`. It
+     * never starts one: the core that applies a snapshot loads first on a cold
+     * page, and on a slow line a first page that waited for it (it used to ask
+     * for one and wait four seconds) left the chat blank that long while its
+     * rows were already in hand. The caller then goes on without it, exactly
+     * as it did before, and the view's rows join the window as they arrive.
      */
-    async whenSnapshotApplied(sessionId: string, timeoutMs = 4000): Promise<boolean> {
+    async whenSnapshotApplied(sessionId: string, timeoutMs = 1500): Promise<boolean> {
         if (this.snapshottedSessions.has(sessionId)) return true
+        const inFlight = this.snapshotLoads.get(sessionId)
+        if (!inFlight) return false
         let timer: ReturnType<typeof setTimeout> | undefined
         const bounded = new Promise<false>((resolve) => {
             timer = setTimeout(() => resolve(false), timeoutMs)
         })
         try {
-            const inFlight = this.snapshotLoads.get(sessionId)
-            const applied = inFlight
-                ? inFlight.then(() => true, () => false)
-                : (this.disposed ? Promise.resolve(false) : this.resyncSession(sessionId, 'first_page').then(() => true, () => false))
-            await Promise.race([applied, bounded])
+            await Promise.race([inFlight.then(() => true, () => false), bounded])
         } finally {
             if (timer !== undefined) clearTimeout(timer)
         }

@@ -204,7 +204,10 @@ export default defineConfig({
         copyKaTeXFonts(),
         deferAssistantUiViewportSizeRead(),
         VitePWA({
-            // User-controlled reload avoids mid-session surprise reloads (autoUpdate reloads all tabs).
+            // A new worker generation activates by itself (sw.ts) and brings its open
+            // pages over — a page in view that is not being written in reloads, one that
+            // is asks through the banner — so "prompt" only names who reloads that page:
+            // the page. (The plugin's autoUpdate would reload every tab at once.)
             registerType: 'prompt',
             // Icons and favicon live in public/ and are already matched by
             // injectManifest.globPatterns below; disabling includeManifestIcons

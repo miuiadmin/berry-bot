@@ -11,6 +11,7 @@ import {
 import { shareTargetPathname } from './lib/sharePath'
 import { cacheJavaScriptOnly } from './lib/swCachePolicy'
 import { focusOrOpenNotificationClient, resolveNotificationTarget } from './lib/notificationClick'
+import { announceActivatedShell, shellEntryOf } from './lib/shellUpdate'
 
 const sharePath = shareTargetPathname()
 
@@ -31,12 +32,34 @@ type PushPayload = {
     }
 }
 
-precacheAndRoute(self.__WB_MANIFEST)
+const precacheManifest = self.__WB_MANIFEST
+precacheAndRoute(precacheManifest)
 
-// Offline SPA shell fallback: serve precached index.html for client-side routes
-// while excluding API, CLI, Socket.IO, and static hashed asset paths.
+// A new generation takes over as soon as its precache is complete. It used to
+// wait for the person to accept a prompt, and a refresh kept answering with the
+// precached shell of the generation in control — on 2026-12-28 a reader tested
+// fixes for an hour on a page three deploys old. Open pages are brought over in
+// `activate` below; a navigation here is answered from the server first.
+self.addEventListener('install', () => {
+    void self.skipWaiting()
+})
+
+const precachedShell = createHandlerBoundToURL('index.html')
+
+// Navigations follow the server, so that a refresh loads the shell the hub
+// serves now whichever generation is in control (a new one activates by itself
+// a moment later); offline, the precached shell still answers. API, CLI,
+// Socket.IO, and static hashed asset paths are not navigations of the shell.
 registerRoute(
-    new NavigationRoute(createHandlerBoundToURL('index.html'), {
+    new NavigationRoute(async ({ url, request, event }) => {
+        try {
+            const response = await fetch(request)
+            if (response.ok) return response
+        } catch {
+            // Offline: the precached shell is what there is.
+        }
+        return precachedShell({ url, request, event, params: {} })
+    }, {
         denylist: [/^\/api\//, /^\/cli\//, /^\/socket\.io\//, /^\/assets\//],
     }),
 )
@@ -113,9 +136,40 @@ self.addEventListener('message', (event) => {
     }
 })
 
+// Take the open pages over, then bring each to this generation's shell: the
+// worker reloads a page nobody is looking at, and tells a page in view, which
+// reloads itself unless the person is writing (lib/shellUpdate).
 self.addEventListener('activate', (event) => {
-    event.waitUntil(self.clients.claim())
+    event.waitUntil(claimAndBringPagesOver())
 })
+
+async function claimAndBringPagesOver(): Promise<void> {
+    await self.clients.claim()
+    try {
+        await announceActivatedShell({ clients: self.clients, entry: await precachedShellEntry() })
+    } catch (error) {
+        // The pages are still served the new shell on their next navigation.
+        console.warn('shell announcement failed', error)
+    }
+}
+
+/** This generation's precached `index.html`, looked up by the key workbox stored it under. By URL alone the
+ *  cache can still hold the previous generation's copy at the moment this one activates, and answers with it. */
+async function precachedShellDocument(): Promise<Response | undefined> {
+    const entry = precacheManifest.find((item) => (typeof item === 'string' ? item : item.url).split(/[?#]/)[0]?.endsWith('index.html'))
+    if (!entry) return undefined
+    if (typeof entry === 'string') return caches.match(entry)
+    const url = new URL(entry.url, self.location.href)
+    if (entry.revision) url.searchParams.set('__WB_REVISION__', entry.revision)
+    return caches.match(url.href)
+}
+
+/** The entry script this generation's precached `index.html` names. */
+async function precachedShellEntry(): Promise<string | null> {
+    const cached = await precachedShellDocument()
+    if (!cached) return null
+    return shellEntryOf(await cached.text())
+}
 
 self.addEventListener('push', (event) => {
     const payload = event.data?.json() as PushPayload | undefined
