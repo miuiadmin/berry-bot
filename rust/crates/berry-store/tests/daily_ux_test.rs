@@ -682,5 +682,32 @@ async fn archived_sessions_purge_cascades_and_skips_busy() {
     assert!(store.get_session("arch-queued").await.unwrap().is_none());
     assert_eq!(store.count_events("arch-queued").await.unwrap(), 0);
 
+    // Every session deleted here leaves a tombstone, so an import of the old
+    // installation cannot bring it back; a session brought back on purpose
+    // has its tombstone forgotten.
+    let mut deleted = store.list_deleted_session_ids().await.unwrap();
+    assert_eq!(
+        deleted,
+        ["arch-old", "arch-queued"]
+            .into_iter()
+            .map(str::to_string)
+            .collect(),
+        "the purge and the cascade each leave a tombstone"
+    );
+    assert_eq!(store.forget_deleted_session("arch-old").await.unwrap(), 1);
+    deleted.remove("arch-old");
+    assert_eq!(store.list_deleted_session_ids().await.unwrap(), deleted);
+    // A session that is not there leaves nothing behind.
+    assert_eq!(
+        store
+            .delete_session_cascade("never-was")
+            .await
+            .unwrap()
+            .sessions,
+        0
+    );
+    assert_eq!(store.list_deleted_session_ids().await.unwrap(), deleted);
+    assert_eq!(store.forget_deleted_session("arch-old").await.unwrap(), 0);
+
     db.cleanup().await;
 }

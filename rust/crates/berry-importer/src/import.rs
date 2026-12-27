@@ -77,6 +77,12 @@ pub struct LegacyOptions {
     /// the record — a re-import that must not bring back what a person
     /// deleted on the new side.
     pub existing_only: bool,
+    /// Bring back a session this hub has deleted. An import leaves those
+    /// alone by default (the hub keeps a tombstone for each) however it is
+    /// run — what a person deleted on the new side is not the old side's to
+    /// bring back. This says to bring them back after all, and to forget the
+    /// tombstone, so later imports go on updating them.
+    pub bring_deleted: bool,
 }
 
 impl LegacyOptions {
@@ -367,8 +373,17 @@ pub async fn import_legacy_sqlite_with_async(
     let mut session_epoch_nonzero: u64 = 0;
     let mut sessions_without_machine_row: u64 = 0;
     let mut sessions_absent: u64 = 0;
+    let mut sessions_tombstoned: u64 = 0;
     let mut messages_tombstoned: u64 = 0;
     let mut messages_pruned_taken: u64 = 0;
+
+    // Sessions deleted on this hub stay deleted, whatever mode the import
+    // runs in.
+    let deleted_sessions = if options.bring_deleted {
+        HashSet::new()
+    } else {
+        store.list_deleted_session_ids().await?
+    };
 
     for legacy in &sessions {
         if legacy.id.is_empty() || legacy.id.chars().count() > MAX_ID {
@@ -460,11 +475,18 @@ pub async fn import_legacy_sqlite_with_async(
             created_at,
             updated_at: target_updated_at,
         };
+        if deleted_sessions.contains(&session_id) {
+            sessions_tombstoned += 1;
+            continue;
+        }
         if options.existing_only && store.get_session(&session_id).await?.is_none() {
             sessions_absent += 1;
             continue;
         }
         let created_this_run = ensure_imported_session(&store, &fields).await?;
+        if options.bring_deleted {
+            store.forget_deleted_session(&session_id).await?;
+        }
         if created_this_run {
             report.sessions_created += 1;
         } else {
@@ -639,11 +661,17 @@ pub async fn import_legacy_sqlite_with_async(
         ));
     }
     report.sessions_absent = sessions_absent;
+    report.sessions_tombstoned = sessions_tombstoned;
     report.messages_tombstoned = messages_tombstoned;
     report.messages_pruned_taken = messages_pruned_taken;
     if sessions_absent > 0 || messages_tombstoned > 0 {
         report.warnings.push(format!(
             "existing only: {sessions_absent} session(s) not on this hub and {messages_tombstoned} message(s) deleted here were left alone"
+        ));
+    }
+    if sessions_tombstoned > 0 {
+        report.warnings.push(format!(
+            "{sessions_tombstoned} session(s) deleted here stay deleted (--bring-deleted brings them back)"
         ));
     }
     if messages_pruned_taken > 0 {

@@ -125,6 +125,29 @@ impl Store {
         Ok(out)
     }
 
+    /// Ids of the sessions deleted on this hub: an import of the old
+    /// installation, which still has them, leaves every one of them alone.
+    pub async fn list_deleted_session_ids(&self) -> Result<std::collections::HashSet<String>> {
+        let rows = sqlx::query("SELECT session_id FROM deleted_sessions")
+            .fetch_all(&self.pool)
+            .await?;
+        let mut out = std::collections::HashSet::with_capacity(rows.len());
+        for row in rows {
+            out.insert(row.try_get::<String, _>("session_id")?);
+        }
+        Ok(out)
+    }
+
+    /// A session brought back on purpose is no longer one that was deleted:
+    /// the next import must go on updating it like any other.
+    pub async fn forget_deleted_session(&self, session_id: &str) -> Result<u64> {
+        let result = sqlx::query("DELETE FROM deleted_sessions WHERE session_id = ?")
+            .bind(session_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected())
+    }
+
     /// Delete archived sessions whose `updated_at < older_than_ms`, skipping
     /// any session that still has durable queued prompts (`session_prompt_queue`)
     /// (B-08). Cascades all session-owned rows in one transaction and returns
@@ -289,6 +312,18 @@ async fn delete_session_in_tx(
     )
     .await?;
     let sessions = delete_where_in_tx(tx, "DELETE FROM sessions WHERE id = ?", session_id).await?;
+    if sessions > 0 {
+        // It stays deleted: an import of the old installation, which still
+        // has it, reads this and leaves it alone (migration 0014).
+        sqlx::query(
+            "INSERT INTO deleted_sessions (session_id, deleted_at) VALUES (?, ?) \
+             ON DUPLICATE KEY UPDATE deleted_at = VALUES(deleted_at)",
+        )
+        .bind(session_id)
+        .bind(crate::store::now_ms())
+        .execute(&mut **tx)
+        .await?;
+    }
     Ok(ArchivedSessionPurge {
         sessions,
         events,

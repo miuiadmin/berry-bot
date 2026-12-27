@@ -61,6 +61,10 @@ enum Command {
         /// an import after the old hub stopped being the record.
         #[arg(long, env = "BERRY_IMPORTER_EXISTING_ONLY")]
         existing_only: bool,
+        /// Bring back the sessions that were deleted on this hub, which an
+        /// import otherwise leaves deleted in every mode.
+        #[arg(long)]
+        bring_deleted: bool,
         /// Read/count the legacy database only; do not touch MySQL.
         #[arg(long)]
         dry_run: bool,
@@ -206,11 +210,13 @@ fn main() -> ExitCode {
             machine_alias,
             dry_run,
             existing_only,
+            bring_deleted,
         } => {
             let dry_run = dry_run || env_truthy("BERRY_IMPORTER_DRY_RUN");
             let options = LegacyOptions {
                 machine_aliases: machine_alias,
                 existing_only: existing_only || env_truthy("BERRY_IMPORTER_EXISTING_ONLY"),
+                bring_deleted,
             };
             match run(&sqlite, &mysql, dry_run, &options) {
                 Ok(_) => ExitCode::SUCCESS,

@@ -24,7 +24,7 @@
 | crate | 角色 | 一句话职责 |
 |---|---|---|
 | `berry-protocol` | 协议库 + `berry-schema` bin | 协议 v1 唯一真相源：`BerryEvent` 信封 + 全量 payload taxonomy、record、WS 帧、REST DTO、版本/能力常量；生成 `schema/berry-protocol.schema.json` 并自带 schema 新鲜度测试。 |
-| `berry-store` | MySQL 仓储库 | sqlx（MySQL 8）：`migrations/0001…0013`、仓储（sessions / events / messages / queue / auth / devices / machines / models / search / 模型目录 `catalog` / 中继令牌与调用审计 `relay` / 会话任务 `session_tasks`）；事件日志事务内 `(epoch, seq)` 分配、幂等、游标分页与 `snapshot_required`。 |
+| `berry-store` | MySQL 仓储库 | sqlx（MySQL 8）：`migrations/0001…0014`、仓储（sessions / events / messages / queue / auth / devices / machines / models / search / 模型目录 `catalog` / 中继令牌与调用审计 `relay` / 会话任务 `session_tasks`）；事件日志事务内 `(epoch, seq)` 分配、幂等、游标分页与 `snapshot_required`。 |
 | `berry-hub` | 服务端 bin | axum：REST `/api/v1/*`、WS `/ws/v1/client` `/ws/v1/runner` `/ws/v1/terminal`、SSE、Bearer 鉴权 + 多用户 namespace 隔离、模型目录与模型网关（`model_catalog` / `model_catalog_http` / `relay` / `model_keys`，见 §3.1）、队列、会话任务调度（`session_tasks` / `session_tasks_http`，见 §3.3）、权限/提问路由、出站通知（webhook / Telegram / ServerChan）。 |
 | `berry-runner` | Berry Agent daemon bin + 测试 mock bins | WS 客户端 + 心跳/重连；`AgentAdapter`（通用 ACP、Claude stream-json、Codex app-server、Pi、9 个声明式 ACP flavor）；按会话的模型启动（`model_launch`：Claude Code 环境注入、dsh 叠加提供方）、本机设置采集与网关探测（`collect` / `probe`）；权限审批 / 提问 broker；终端 PTY（portable-pty）。测试用 `berry-test-mock-agent` / `-codex` / `-pi`。 |
 | `berry-client-core` | 客户端核心库 | 平台无关：`apply_event` 状态机、`ClientSnapshot`、REST 客户端、WS 与自动重连、SSE 解码/客户端、内存 outbox、`ClientStorage`（native `SqliteStorage`）。wasm32 仅编译纯状态机部分。 |
@@ -161,6 +161,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 - 重连的 `runner.hello` 带 `activeTurns`：每个在跑回合的 `sessionId` / `turnId` / `startedAtMs` / `promptMessageId`。中枢收到后，先清这台机器会话上的旧记录，再把这些回合放回去（只认它自己会话的；时间戳超前就取现在），然后才试着下发各会话的队首——排在后面的 prompt 继续等，会话不会被当成空闲。回放里迟到的 `turn.started` 照旧记 `invoked_at`（`promptMessageId` 就是为此带的：中枢若在"下发"和"听到 turn.started"之间重启过，仍然知道 agent 什么时候接走了这条）。没带 `activeTurns` 的是旧 runner，它的回合随连接一起没了，照旧全清。
 - 中枢这头，连接断开时先看这条连接是不是还是该机器的登记：不是（被更新的连接顶替了）就什么都不动。是，就标机器离线、清它在跑的回合记录（队列里的 prompt 留在 `session_prompt_queue`，重连的 hello 再发）。
 - 后台任务（`background.*`）在 runner 里跟着回合走，回合结束 runner 自己 flush 成 `lost`。所以中枢对账的时点是 hello：这台机器会话上还没结束的后台任务，属于 `activeTurns` 里那些会话的留下（回合自己会报它们的结局），其余的发 `background.lost{reason:"runner_reconnected"}`。断线那一刻只对旧 runner 立即判 `background.lost{reason:"runner_offline"}`（它的进程随连接一起没了）；会保留回合的 runner 断线时不动，等它的下一次 hello。被顶替的旧连接没有属于自己的断线，它的后台任务在顶替它的那次 hello 里结清。
+- 重连退避只在连接接连很快失败时翻倍（500 ms → 30 s）；一条连接只要稳定了 60 秒，它无论怎么断的，下一次等待都从头起——安静跑了几个小时之后中枢重启，不该等成第 n 次重试。
 - 命令回执（`runner.command.receipt`）：回合跨中枢重启结束后的回执，中枢内存里已不记得这条命令，但 `commands` 账本里的行还在——照常更新成它的结局（UPDATE 不会建行，L-10 的"陌生命令不留痕"不变），记 INFO 而不是 WARN。
 - 新旧互相兼容：旧中枢不认识 `activeTurns` / `promptMessageId`，忽略之；新中枢对不带这些字段的旧 runner 按旧办法处理。
 
@@ -224,7 +225,8 @@ CLI 参数（`--hub` / `--token` / `--machine-id` / `--agent` / `--cwd` / `--hea
 | `BERRY_IMPORTER_SQLITE` | `legacy` / `legacy-machines` / `legacy-tasks` 子命令：旧 Berry SQLite 路径。`legacy-tasks` 把旧的循环/队列任务连同运行记录迁入：活动任务默认迁成**暂停**（旧中枢还在跑它们，两边不能同时跑一个任务），旧 Runner 停掉后用 `--resume-active` 迁成活动的、立即到期。 |
 | `BERRY_IMPORTER_MYSQL` | 各子命令：目标 MySQL DSN。 |
 | `BERRY_IMPORTER_MACHINE_ALIASES` | `legacy` / `legacy-machines`：`旧id=新id`，逗号分隔（命令行 `--machine-alias`，可重复）。同一台机器更早一次安装用过的 id：它的会话写成新的 id，旧 id 不再登记成一台永远离线的机器（本机就是 `3d1c0075…=9713add0…`）。 |
-| `BERRY_IMPORTER_EXISTING_ONLY` | `legacy`（命令行 `--existing-only`）：只更新这里已经有的会话和消息——这里删掉的会话、删掉的消息不带回，这里也没有的会话不新建。旧中枢不再是记录方之后的再导入用它；旧侧新建的会话要带过来时不能用它。导入时消息行的 `invoked_at` / `delivery_state` 原样带过来（第一版导入器丢了这两列，历史消息全成了"等 agent 接收"）。 |
+| `BERRY_IMPORTER_EXISTING_ONLY` | `legacy`（命令行 `--existing-only`）：只更新这里已经有的会话和消息——这里删掉的消息不带回，这里也没有的会话不新建。旧中枢不再是记录方之后的再导入用它；旧侧新建的会话要带过来时不能用它。导入时消息行的 `invoked_at` / `delivery_state` 原样带过来（第一版导入器丢了这两列，历史消息全成了"等 agent 接收"）。这里删掉的**会话**不看这个开关：见下一行。 |
+| （仅命令行）`--bring-deleted` | `legacy`：把这里删掉的会话带回来。中枢删会话（`DELETE /sessions/{id}`、归档清理）时在 `deleted_sessions`（迁移 `0014`）留一行墓碑，导入器任何模式下都跳过这些会话（报告 `sessions_tombstoned`）——人在新这边删掉的旧会话，旧库再导一遍也不会复活，最终导入用普通模式也不用担心。带回来之后墓碑抹掉，之后的导入照常更新它。 |
 | `BERRY_IMPORTER_DRY_RUN` | 真值（`1`/`true` 等）等价 `--dry-run`。 |
 | `BERRY_IMPORTER_CLAUDE_ROOT` | `claude`：扫描根（如 `~/.claude/projects`）。 |
 | `BERRY_IMPORTER_CODEX_ROOT` | `codex`：扫描根（如 `~/.codex/sessions`）。 |

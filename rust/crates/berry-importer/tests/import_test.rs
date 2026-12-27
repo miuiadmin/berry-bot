@@ -1572,6 +1572,21 @@ async fn an_existing_only_import_brings_back_nothing_deleted_here() {
         return;
     };
     let legacy = LegacyFixture::new();
+    // On a hub that has none of it yet, existing-only brings nothing in and
+    // says how many sessions it left alone.
+    let report = import_legacy_sqlite_with_async(
+        legacy.path(),
+        &db.url,
+        false,
+        &LegacyOptions {
+            existing_only: true,
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("existing-only import onto nothing");
+    assert_eq!(report.sessions_absent, 2);
+    assert_eq!(report.sessions_created, 0);
     import_legacy_sqlite_with_async(legacy.path(), &db.url, false, &LegacyOptions::default())
         .await
         .expect("import");
@@ -1618,9 +1633,18 @@ async fn an_existing_only_import_brings_back_nothing_deleted_here() {
             .unwrap()
             .is_none()
     );
-    assert_eq!(report.sessions_absent, 1);
+    // The session was deleted here, which is the stronger fact: it is not
+    // merely absent.
+    assert_eq!(report.sessions_tombstoned, 1);
+    assert_eq!(report.sessions_absent, 0);
     assert_eq!(report.messages_tombstoned, 1);
     assert!(report.warnings.iter().any(|w| w.contains("existing only")));
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.contains("--bring-deleted"))
+    );
     // What is here is brought up to date; what only exists here is left alone.
     let own = store
         .get_message(SESSION_A, "cm-own")
@@ -1665,12 +1689,15 @@ async fn an_existing_only_import_brings_back_nothing_deleted_here() {
         Some(1_720_000_009_000)
     );
 
-    // Without the flag both would be brought back — which is what an import
-    // is for while the old hub is still the record.
-    import_legacy_sqlite_with_async(legacy.path(), &db.url, false, &LegacyOptions::default())
-        .await
-        .expect("import");
-    assert!(store.get_session(SESSION_B).await.unwrap().is_some());
+    // Without the flag the message comes back — the old hub is still the
+    // record for what it has — but the session stays deleted: it went with
+    // everything in it, and only `bring_deleted` brings it back.
+    let report =
+        import_legacy_sqlite_with_async(legacy.path(), &db.url, false, &LegacyOptions::default())
+            .await
+            .expect("import");
+    assert!(store.get_session(SESSION_B).await.unwrap().is_none());
+    assert_eq!(report.sessions_tombstoned, 1);
     assert!(
         store
             .get_message(SESSION_A, "msg-a1")
@@ -1678,6 +1705,66 @@ async fn an_existing_only_import_brings_back_nothing_deleted_here() {
             .unwrap()
             .is_some()
     );
+    db.cleanup().await;
+}
+
+/// A session a person deleted on this hub is not brought back by the next
+/// import, in whichever mode it runs; `bring_deleted` is the one way to get
+/// it back, and it forgets the tombstone so later imports go on updating it.
+#[tokio::test]
+async fn a_session_deleted_here_stays_deleted_however_the_old_database_is_imported() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let legacy = LegacyFixture::new();
+    let store = &db.store;
+    import_legacy_sqlite_with_async(legacy.path(), &db.url, false, &LegacyOptions::default())
+        .await
+        .expect("import");
+    store.delete_session_cascade(SESSION_B).await.unwrap();
+    assert_eq!(
+        store.list_deleted_session_ids().await.unwrap(),
+        [SESSION_B.to_string()].into_iter().collect()
+    );
+
+    // The mode that creates what is absent creates everything but that.
+    let report =
+        import_legacy_sqlite_with_async(legacy.path(), &db.url, false, &LegacyOptions::default())
+            .await
+            .expect("import");
+    assert!(store.get_session(SESSION_B).await.unwrap().is_none());
+    assert_eq!(report.sessions_tombstoned, 1);
+    assert_eq!(report.sessions_created, 0);
+    assert_eq!(report.sessions_existing, 1);
+    assert!(report.warnings.iter().any(|w| w.contains("stay deleted")));
+
+    // Back on purpose.
+    let report = import_legacy_sqlite_with_async(
+        legacy.path(),
+        &db.url,
+        false,
+        &LegacyOptions {
+            bring_deleted: true,
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("import bringing the session back");
+    assert!(store.get_session(SESSION_B).await.unwrap().is_some());
+    assert_eq!(report.sessions_created, 1);
+    assert_eq!(report.sessions_tombstoned, 0);
+    assert!(store.list_deleted_session_ids().await.unwrap().is_empty());
+
+    // And it is one of the sessions from then on.
+    let report =
+        import_legacy_sqlite_with_async(legacy.path(), &db.url, false, &LegacyOptions::default())
+            .await
+            .expect("import");
+    assert_eq!(report.sessions_existing, 2);
+    assert_eq!(report.sessions_tombstoned, 0);
+    assert!(store.get_session(SESSION_B).await.unwrap().is_some());
+
     db.cleanup().await;
 }
 

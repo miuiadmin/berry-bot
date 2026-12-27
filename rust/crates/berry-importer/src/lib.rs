@@ -105,6 +105,10 @@ pub struct ImportReport {
     /// alone rather than brought back.
     #[serde(default)]
     pub sessions_absent: u64,
+    /// Old sessions deleted on this hub, left deleted whatever mode the
+    /// import ran in (the hub keeps a tombstone for each).
+    #[serde(default)]
+    pub sessions_tombstoned: u64,
     /// With `existing_only`: old messages deleted on this hub, left deleted.
     #[serde(default)]
     pub messages_tombstoned: u64,
