@@ -1884,30 +1884,45 @@ export function subscribeCoreEvents(options: CoreEventSubscriptionOptions): Core
 
         // Initial open: snapshot (fixed order) → subscribe; connection-changed
         // fires once the WS is welcomed (or immediately if already connected).
-        void bridge.openSession(fullSessionId)
-            .then(() => {
-                if (disposed) {
-                    bridge.closeSession(fullSessionId)
-                    return
-                }
-                opened = true
-                hub.markOpen(fullSessionId)
-                if (bridge.connectionState === 'connected' && !everConnected) {
-                    everConnected = true
-                    disconnectedSinceConnect = false
-                    disconnectNotified = false
-                    emitConnection('ok')
-                } else if (bridge.connectionState === 'error' || bridge.connectionState === 'reconnecting') {
-                    disconnectedSinceConnect = true
+        // A snapshot that fails — the hub restarting, a request dropped — is
+        // tried again, further apart each time: a conversation that was opened
+        // stays dark only for as long as it cannot be read, never until the
+        // page is opened again.
+        let openRetry: ReturnType<typeof setTimeout> | null = null
+        let openDelayMs = 1_000
+        const open = (): void => {
+            if (disposed) return
+            bridge.openSession(fullSessionId)
+                .then(() => {
+                    if (disposed) {
+                        bridge.closeSession(fullSessionId)
+                        return
+                    }
+                    openDelayMs = 1_000
+                    opened = true
+                    hub.markOpen(fullSessionId)
+                    if (bridge.connectionState === 'connected' && !everConnected) {
+                        everConnected = true
+                        disconnectedSinceConnect = false
+                        disconnectNotified = false
+                        emitConnection('ok')
+                    } else if (bridge.connectionState === 'error' || bridge.connectionState === 'reconnecting') {
+                        disconnectedSinceConnect = true
+                        notifyDisconnect()
+                    }
+                })
+                .catch(() => {
+                    if (disposed) return
                     notifyDisconnect()
-                }
-            })
-            .catch(() => {
-                if (disposed) return
-                notifyDisconnect()
-            })
+                    const delay = openDelayMs
+                    openDelayMs = Math.min(openDelayMs * 2, 15_000)
+                    openRetry = setTimeout(open, delay)
+                })
+        }
+        open()
 
         cleanups.push(() => {
+            if (openRetry !== null) clearTimeout(openRetry)
             hub.markClosed(fullSessionId)
             try { bridge.closeSession(fullSessionId) } catch { /* ignore */ }
         })
