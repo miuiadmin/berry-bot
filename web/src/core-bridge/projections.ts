@@ -70,6 +70,8 @@ export interface NormalizedSessionDto {
     titleLocked: boolean
     pinned: boolean
     pinnedAt: number | null
+    /** Global pin, kept in metadata (`globalPinned`) on the Rust hub. */
+    globalPinned?: boolean
     unreadCount: number | null
     lastReadSeq: number | null
     permissionMode: string | null
@@ -803,6 +805,7 @@ export function normalizeSessionDto(raw: unknown, fallbackView?: NormalizedSessi
         titleLocked: asBoolean(source.titleLocked) ?? false,
         pinned: asBoolean(source.pinned) ?? false,
         pinnedAt: asNumber(source.pinnedAt),
+        globalPinned: metadata?.globalPinned === true,
         unreadCount: asNumber(source.unreadCount),
         lastReadSeq: asNumber(source.lastReadSeq),
         permissionMode: asString(source.permissionMode),
@@ -1561,7 +1564,7 @@ function projectSessionSummaryNormalized(dto: NormalizedSessionDto, view: Normal
         createdAt: dto.createdAt,
         lastUserMessageAt: updatedAt,
         pinned: dto.pinned,
-        globalPinned: false,
+        globalPinned: dto.globalPinned === true,
         metadata,
         metadataVersion: dto.updatedAt,
         agentStateVersion: dto.lastSeq,
@@ -1582,7 +1585,7 @@ function projectSessionSummaryNormalized(dto: NormalizedSessionDto, view: Normal
         attachedJobUpdatedAt: 0,
         model: resolvedModel(dto, view),
         modelReasoningEffort: typeof metadataRecord.modelReasoningEffort === 'string' ? metadataRecord.modelReasoningEffort : null,
-        effort: typeof metadataRecord.effort === 'string' ? metadataRecord.effort : null
+        effort: typeof metadataRecord.effort === 'string' ? metadataRecord.effort : (typeof metadataRecord.modelReasoningEffort === 'string' ? metadataRecord.modelReasoningEffort : null)
     }
 }
 
@@ -1620,7 +1623,7 @@ function projectSessionNormalized(dto: NormalizedSessionDto, view: NormalizedSes
         createdAt: dto.createdAt,
         updatedAt,
         pinned: dto.pinned,
-        globalPinned: false,
+        globalPinned: dto.globalPinned === true,
         active,
         activeAt: activeTurnStartedAt ?? updatedAt,
         metadata,
@@ -1636,7 +1639,7 @@ function projectSessionNormalized(dto: NormalizedSessionDto, view: NormalizedSes
         promptWait: computePromptWait(dto, view),
         model: resolvedModel(dto, view),
         modelReasoningEffort: typeof metadataRecord.modelReasoningEffort === 'string' ? metadataRecord.modelReasoningEffort : null,
-        effort: typeof metadataRecord.effort === 'string' ? metadataRecord.effort : null,
+        effort: typeof metadataRecord.effort === 'string' ? metadataRecord.effort : (typeof metadataRecord.modelReasoningEffort === 'string' ? metadataRecord.modelReasoningEffort : null),
         serviceTier: typeof metadataRecord.serviceTier === 'string' ? metadataRecord.serviceTier : null,
         todosUpdatedAt: 0
     }

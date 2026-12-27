@@ -138,6 +138,7 @@ mod tests {
             metadata: None,
             epoch: 0,
             last_seq: 0,
+            transcript_seq: 0,
             last_event_at: None,
             created_at: 0,
             updated_at: 0,

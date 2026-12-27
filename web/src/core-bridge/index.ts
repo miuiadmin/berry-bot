@@ -607,7 +607,13 @@ export class BerryCoreBridge {
 
     /** Stamp a cached DTO with the transcript position the bridge has seen in the DTO's epoch. */
     private withTranscriptSeq(dto: NormalizedSessionDto): NormalizedSessionDto {
-        dto.transcriptSeq = transcriptSeqIn(this, dto.id, dto.epoch)
+        // The hub states the transcript watermark of the session's current
+        // epoch (`transcriptSeq`); the bridge's own latest sighting from live
+        // events may be newer still. Never overwrite the hub's value with null.
+        const seen = transcriptSeqIn(this, dto.id, dto.epoch)
+        const stated = typeof dto.transcriptSeq === 'number' && Number.isFinite(dto.transcriptSeq) ? dto.transcriptSeq : null
+        if (seen !== null && stated !== null) dto.transcriptSeq = Math.max(stated, seen)
+        else if (seen !== null) dto.transcriptSeq = seen
         return dto
     }
 

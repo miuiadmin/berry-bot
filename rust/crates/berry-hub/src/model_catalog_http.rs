@@ -889,10 +889,17 @@ async fn set_session_model(
         }
         match &request.effort {
             Some(Some(effort)) => {
-                object.insert("modelReasoningEffort".into(), json!(effort.trim()));
+                // Old Web flavors read the effort from different metadata
+                // fields (`modelReasoningEffort` for dsh/codex/opencode,
+                // `effort` for Claude and the other effort-capable agents);
+                // both carry the same chosen level.
+                let value = json!(effort.trim());
+                object.insert("modelReasoningEffort".into(), value.clone());
+                object.insert("effort".into(), value);
             }
             Some(None) => {
                 object.remove("modelReasoningEffort");
+                object.remove("effort");
             }
             None => {}
         }

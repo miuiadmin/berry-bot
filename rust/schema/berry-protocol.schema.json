@@ -7035,6 +7035,12 @@
               "description": "`true` after a manual rename (`PATCH` with a non-empty `title`): the\nautomatic title suggestion never overwrites a locked title. Clearing\nthe title (empty string) releases the lock (B-07).",
               "type": "boolean"
             },
+            "transcriptSeq": {
+              "default": 0,
+              "description": "Seq of the latest event that changed the visible transcript (message\nrows, plan/goal/error notices, permission/question cards), in the same\nseq space as `last_seq` and the read watermark. Drives the old Web's\nunread mark: streaming-only events (thinking/tool/usage) leave it.",
+              "format": "int64",
+              "type": "integer"
+            },
             "unreadCount": {
               "default": null,
               "description": "Per-caller unread count (`max(0, lastSeq - lastReadSeq)`), populated on\nsession list / detail reads (B-09). `null` when not computed.",
@@ -11283,6 +11289,12 @@
               "default": false,
               "description": "`true` after a manual rename (`PATCH` with a non-empty `title`): the\nautomatic title suggestion never overwrites a locked title. Clearing\nthe title (empty string) releases the lock (B-07).",
               "type": "boolean"
+            },
+            "transcriptSeq": {
+              "default": 0,
+              "description": "Seq of the latest event that changed the visible transcript (message\nrows, plan/goal/error notices, permission/question cards), in the same\nseq space as `last_seq` and the read watermark. Drives the old Web's\nunread mark: streaming-only events (thinking/tool/usage) leave it.",
+              "format": "int64",
+              "type": "integer"
             },
             "unreadCount": {
               "default": null,
@@ -18730,6 +18742,12 @@
               "description": "`true` after a manual rename (`PATCH` with a non-empty `title`): the\nautomatic title suggestion never overwrites a locked title. Clearing\nthe title (empty string) releases the lock (B-07).",
               "type": "boolean"
             },
+            "transcriptSeq": {
+              "default": 0,
+              "description": "Seq of the latest event that changed the visible transcript (message\nrows, plan/goal/error notices, permission/question cards), in the same\nseq space as `last_seq` and the read watermark. Drives the old Web's\nunread mark: streaming-only events (thinking/tool/usage) leave it.",
+              "format": "int64",
+              "type": "integer"
+            },
             "unreadCount": {
               "default": null,
               "description": "Per-caller unread count (`max(0, lastSeq - lastReadSeq)`), populated on\nsession list / detail reads (B-09). `null` when not computed.",
@@ -22781,6 +22799,12 @@
               "description": "`true` after a manual rename (`PATCH` with a non-empty `title`): the\nautomatic title suggestion never overwrites a locked title. Clearing\nthe title (empty string) releases the lock (B-07).",
               "type": "boolean"
             },
+            "transcriptSeq": {
+              "default": 0,
+              "description": "Seq of the latest event that changed the visible transcript (message\nrows, plan/goal/error notices, permission/question cards), in the same\nseq space as `last_seq` and the read watermark. Drives the old Web's\nunread mark: streaming-only events (thinking/tool/usage) leave it.",
+              "format": "int64",
+              "type": "integer"
+            },
             "unreadCount": {
               "default": null,
               "description": "Per-caller unread count (`max(0, lastSeq - lastReadSeq)`), populated on\nsession list / detail reads (B-09). `null` when not computed.",
@@ -23035,6 +23059,12 @@
           "description": "`true` after a manual rename (`PATCH` with a non-empty `title`): the\nautomatic title suggestion never overwrites a locked title. Clearing\nthe title (empty string) releases the lock (B-07).",
           "type": "boolean"
         },
+        "transcriptSeq": {
+          "default": 0,
+          "description": "Seq of the latest event that changed the visible transcript (message\nrows, plan/goal/error notices, permission/question cards), in the same\nseq space as `last_seq` and the read watermark. Drives the old Web's\nunread mark: streaming-only events (thinking/tool/usage) leave it.",
+          "format": "int64",
+          "type": "integer"
+        },
         "unreadCount": {
           "default": null,
           "description": "Per-caller unread count (`max(0, lastSeq - lastReadSeq)`), populated on\nsession list / detail reads (B-09). `null` when not computed.",
@@ -23232,6 +23262,12 @@
               "default": false,
               "description": "`true` after a manual rename (`PATCH` with a non-empty `title`): the\nautomatic title suggestion never overwrites a locked title. Clearing\nthe title (empty string) releases the lock (B-07).",
               "type": "boolean"
+            },
+            "transcriptSeq": {
+              "default": 0,
+              "description": "Seq of the latest event that changed the visible transcript (message\nrows, plan/goal/error notices, permission/question cards), in the same\nseq space as `last_seq` and the read watermark. Drives the old Web's\nunread mark: streaming-only events (thinking/tool/usage) leave it.",
+              "format": "int64",
+              "type": "integer"
             },
             "unreadCount": {
               "default": null,
@@ -23818,6 +23854,12 @@
               "default": false,
               "description": "`true` after a manual rename (`PATCH` with a non-empty `title`): the\nautomatic title suggestion never overwrites a locked title. Clearing\nthe title (empty string) releases the lock (B-07).",
               "type": "boolean"
+            },
+            "transcriptSeq": {
+              "default": 0,
+              "description": "Seq of the latest event that changed the visible transcript (message\nrows, plan/goal/error notices, permission/question cards), in the same\nseq space as `last_seq` and the read watermark. Drives the old Web's\nunread mark: streaming-only events (thinking/tool/usage) leave it.",
+              "format": "int64",
+              "type": "integer"
             },
             "unreadCount": {
               "default": null,

@@ -310,7 +310,22 @@ describe('useSSE — core mode branch (no EventSource)', () => {
     it('replays snapshot SessionView.tools into the old message window at open', async () => {
         window.history.replaceState(null, '', '/?core=rust')
         sessionStorage.clear()
-        const { facade, ws, views } = createCoreHarness()
+        const { facade, ws, views } = createCoreHarness((req) => {
+            if (req.path === '/api/v1/sessions/s1/snapshot') {
+                return {
+                    body: {
+                        session: { id: 's1', namespace: 'default', title: 'Session one', epoch: 1, lastSeq: 2, createdAt: 100, updatedAt: 200 },
+                        cursor: { epoch: 1, seq: 2 },
+                        recentEvents: [
+                            { eventId: 'e1', sessionId: 's1', epoch: 1, seq: 1, timestamp: 100, channel: 'transcript', origin: 'live', source: { kind: 'agent', agent: 'claude' }, payload: { type: 'tool.started', tool: { callId: 'hist-1', name: 'Bash', status: 'in_progress', input: { command: 'pwd' } } } },
+                            { eventId: 'e2', sessionId: 's1', epoch: 1, seq: 2, timestamp: 200, channel: 'transcript', origin: 'live', source: { kind: 'agent', agent: 'claude' }, payload: { type: 'tool.completed', tool: { callId: 'hist-1', name: 'Bash', status: 'completed', input: { command: 'pwd' }, output: '/repo' } } }
+                        ],
+                        state: { pendingPermissions: [], questions: [], tools: [{ callId: 'hist-1', name: 'Bash', status: 'completed', input: { command: 'pwd' }, output: '/repo' }] }
+                    }
+                }
+            }
+            return undefined as never
+        })
         views.s1 = rawView({
             tools: [{ callId: 'hist-1', name: 'Bash', status: 'completed', input: { command: 'pwd' }, output: '/repo' }]
         })

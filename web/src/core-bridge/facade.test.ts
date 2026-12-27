@@ -770,14 +770,17 @@ describe('legacy route table — writes and permissions', () => {
         await call(h.facade, 'PATCH', '/api/sessions/s1/summary', { body: { text: 'Summary title', titleLocked: true } })
         expect(patches[4]).toEqual({ title: 'Summary title', titleLocked: true })
 
+        await call(h.facade, 'PUT', '/api/sessions/s1/pin', { body: { mode: 'project' } })
+        expect(patches[5]).toEqual({ pinned: true, metadata: { globalPinned: false } })
+
         await call(h.facade, 'PUT', '/api/sessions/s1/pin', { body: { mode: 'global' } })
-        expect(patches[5]).toEqual({ pinned: true })
+        expect(patches[6]).toEqual({ pinned: false, metadata: { globalPinned: true } })
 
         await call(h.facade, 'PUT', '/api/sessions/s1/pin', { body: { mode: 'none' } })
-        expect(patches[6]).toEqual({ pinned: false })
+        expect(patches[7]).toEqual({ pinned: false, metadata: { globalPinned: false } })
 
         await call(h.facade, 'POST', '/api/sessions/s1/archive', { body: {} })
-        expect(patches[7]).toEqual({ status: 'archived' })
+        expect(patches[8]).toEqual({ status: 'archived' })
 
         const unsupported = await call(h.facade, 'PATCH', '/api/sessions/s1', { body: { flavor: 'codex' } })
         expect(unsupported.status).toBe(501)

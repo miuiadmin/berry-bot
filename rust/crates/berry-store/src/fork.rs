@@ -468,10 +468,18 @@ impl Store {
         }
 
         // 3. The forked session row + its epoch-0 head row.
+        let transcript_sql = format!(
+            "SELECT COALESCE(MAX(seq), 0) FROM session_events WHERE session_id = ? AND epoch = 0 AND event_type IN ({})",
+            crate::events::CONTENT_EVENT_TYPES_SQL
+        );
+        let transcript_seq: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(transcript_sql))
+            .bind(&new_session_id)
+            .fetch_one(&mut *tx)
+            .await?;
         let inserted = sqlx::query(
             "INSERT INTO sessions \
-             (id, namespace, machine_id, tag, agent, model, cwd, status, title, title_locked, permission_mode, interaction_mode, metadata, epoch, last_seq, last_event_at, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)",
+             (id, namespace, machine_id, tag, agent, model, cwd, status, title, title_locked, permission_mode, interaction_mode, metadata, epoch, last_seq, transcript_seq, last_event_at, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)",
         )
         .bind(&new_session_id)
         .bind(&source.namespace)
@@ -486,6 +494,7 @@ impl Store {
         .bind(&source.interaction_mode)
         .bind(&metadata_json)
         .bind(upto)
+        .bind(transcript_seq)
         .bind(last_event_at)
         .bind(now)
         .bind(now)
@@ -532,6 +541,7 @@ impl Store {
             metadata: Some(metadata),
             epoch: 0,
             last_seq: upto,
+            transcript_seq,
             last_event_at,
             created_at: now,
             updated_at: now,
@@ -592,11 +602,21 @@ impl Store {
             None
         };
 
+        let transcript_sql = format!(
+            "SELECT COALESCE(MAX(seq), 0) FROM session_events WHERE session_id = ? AND epoch = ? AND event_type IN ({})",
+            crate::events::CONTENT_EVENT_TYPES_SQL
+        );
+        let transcript_seq: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(transcript_sql))
+            .bind(session_id)
+            .bind(new_epoch)
+            .fetch_one(&mut *tx)
+            .await?;
         sqlx::query(
-            "UPDATE sessions SET epoch = ?, last_seq = ?, last_event_at = COALESCE(?, last_event_at), updated_at = ? WHERE id = ?",
+            "UPDATE sessions SET epoch = ?, last_seq = ?, transcript_seq = ?, last_event_at = COALESCE(?, last_event_at), updated_at = ? WHERE id = ?",
         )
         .bind(new_epoch)
         .bind(to_seq)
+        .bind(transcript_seq)
         .bind(last_event_at)
         .bind(now)
         .bind(session_id)
@@ -618,6 +638,7 @@ impl Store {
 
         session.epoch = new_epoch;
         session.last_seq = to_seq;
+        session.transcript_seq = transcript_seq;
         session.updated_at = now;
         Ok(session)
     }

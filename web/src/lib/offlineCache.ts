@@ -266,6 +266,21 @@ export function listOfflineWindows(scope: string): Promise<TimelineEntry[]> {
     return isIndexedDbAvailable() ? listTimeline(scope) : Promise.resolve([])
 }
 
+/** Drop cached message windows for a scope (IndexedDB timeline + legacy
+ *  windows store) without touching the scope's other offline metadata. */
+export async function clearOfflineWindows(scope: string): Promise<void> {
+    if (scope === getActiveOfflineCacheScope()) invalidateScope()
+    if (!isIndexedDbAvailable()) return
+    await Promise.all([
+        clearTimeline(scope),
+        clearTimeline(warmScope(scope)),
+        withTx(OFFLINE_WINDOWS_STORE, 'readwrite', async tx => {
+            const wins = tx.objectStore(OFFLINE_WINDOWS_STORE)
+            for (const r of await getScopeWindows(wins, scope)) wins.delete(r.pk)
+        }, undefined)
+    ])
+}
+
 export async function clearOfflineScope(scope: string): Promise<void> {
     if (scope === getActiveOfflineCacheScope()) invalidateScope()
     if (!isIndexedDbAvailable()) return

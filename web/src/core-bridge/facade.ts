@@ -27,6 +27,7 @@ import { CoreAuth, parseLegacyAccessToken } from './auth'
 import { isCoreModeEnabled, resolveCoreConfig } from './config'
 import type { CoreConfig, CoreConfigInput } from './config'
 import { publishBridgeEvent } from './events'
+import { clearOfflineWindows, getActiveOfflineCacheScope } from '@/lib/offlineCache'
 import { UNRESOLVED_DELIVERY } from './projections'
 import { degradeRoutes } from './routes-degrade'
 import { asFiniteNumber, asString, bridgeHttpError, looksLikeHubFileId } from './routes-helpers'
@@ -1027,10 +1028,19 @@ const routes: RouteDef[] = [
             const sessionId = ctx.params[0]!
             const body = parseBodyObject(ctx.req)
             const mode = typeof body.mode === 'string' ? body.mode : 'none'
+            const bridge = ctx.facade.ensureBridge(ctx.token)
+            // The old Web pins in two scopes: project (the hub's `pinned`)
+            // and global (kept in the session's metadata as `globalPinned`);
+            // a mode is exclusive, so picking one clears the other.
+            const dto = await fetchSessionDto(ctx, bridge, sessionId)
+            const metadata = {
+                ...(isRecord(dto.metadata) ? dto.metadata : {}),
+                globalPinned: mode === 'global'
+            }
             const raw = await coreRequest(ctx, 'PATCH', `/api/v1/sessions/${encodeURIComponent(sessionId)}`, {
-                body: { pinned: mode !== 'none' }
+                body: { pinned: mode === 'project', metadata }
             })
-            if (isRecord(raw) && isRecord(raw.session)) ctx.facade.ensureBridge(ctx.token).rememberSessionDto(raw.session)
+            if (isRecord(raw) && isRecord(raw.session)) bridge.rememberSessionDto(raw.session)
             return { body: { ok: true } }
         }
     },
@@ -1042,12 +1052,15 @@ const routes: RouteDef[] = [
             const sessionId = ctx.params[0]!
             const body = parseBodyObject(ctx.req)
             const bridge = ctx.facade.ensureBridge(ctx.token)
-            const dto = await ensureSessionDto(ctx, bridge, sessionId)
+            // The page's revision comes from live rows and is in the journal's
+            // seq space; read the fresh head so the clamp never undercuts it.
+            const cachedReadSeq = bridge.getSessionDto(sessionId)?.lastReadSeq ?? 0
+            const dto = await fetchSessionDto(ctx, bridge, sessionId)
             if (body.type === 'unread') {
                 // The Rust hub has no manual-unread state (G-12): return the
                 // current watermark so the caller does not crash, and count it.
                 ctx.facade.diagnostics.manualUnreadNoop += 1
-                const seq = dto.lastReadSeq ?? 0
+                const seq = Math.max(dto.lastReadSeq ?? 0, cachedReadSeq)
                 return { body: { readState: { readRevision: seq, manualUnread: false, version: seq } } }
             }
             const wanted = typeof body.readRevision === 'number' && Number.isFinite(body.readRevision) ? Math.trunc(body.readRevision) : dto.lastSeq
@@ -1591,6 +1604,33 @@ export async function routeLegacyRequest(facade: CoreFacade, req: LegacyTranspor
 
 let defaultFacade: CoreFacade | null | undefined
 
+/**
+ * One-time reset of the old Web's persisted message windows after the bridge
+ * changed how pages are read. Windows saved by earlier builds can hold rows
+ * the server no longer serves (old synthetic tool cards, stale cursors), and
+ * the window only upserts — never drops them — so they would keep crowding the
+ * newest messages out of a revisit.
+ */
+const WINDOW_CACHE_REV = '2026-12-28-content-seq'
+function resetStaleWindowCachesOnce(): void {
+    try {
+        if (typeof localStorage === 'undefined') return
+        if (localStorage.getItem('berry_core_window_cache_rev') === WINDOW_CACHE_REV) return
+        localStorage.setItem('berry_core_window_cache_rev', WINDOW_CACHE_REV)
+        const prefixes = ['berry:message-window:v2:', 'berry:message-window:v3:']
+        for (const storage of [localStorage, typeof sessionStorage !== 'undefined' ? sessionStorage : null]) {
+            if (!storage) continue
+            for (let i = storage.length - 1; i >= 0; i -= 1) {
+                const key = storage.key(i)
+                if (key && prefixes.some((prefix) => key.startsWith(prefix))) storage.removeItem(key)
+            }
+        }
+        void clearOfflineWindows(getActiveOfflineCacheScope())
+    } catch {
+        // Best effort; a failure only costs one cached repaint.
+    }
+}
+
 /** True iff the resolved mode is `rust` (query > session > env > storage > old). */
 export function isRustCoreEnabled(input?: CoreConfigInput): boolean {
     return isCoreModeEnabled(input)
@@ -1603,6 +1643,7 @@ export function isRustCoreEnabled(input?: CoreConfigInput): boolean {
 export function getDefaultCoreFacade(): CoreFacade | null {
     if (!isCoreModeEnabled()) return null
     if (defaultFacade === undefined) {
+        resetStaleWindowCachesOnce()
         try {
             defaultFacade = createCoreFacade()
         } catch {

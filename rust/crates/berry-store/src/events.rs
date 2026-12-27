@@ -71,6 +71,26 @@ pub(crate) fn row_to_event(row: &MySqlRow) -> Result<BerryEvent> {
     })
 }
 
+pub(crate) const CONTENT_EVENT_TYPES_SQL: &str = "'message.settled','notice','artifact.image','artifact.diff','error.occurred','error.retry','error.resolved','context.compaction.started','context.compaction.summary','context.compaction.completed','context.compaction.failed','plan.updated','plan.removed','goal.command','goal.updated','goal.cleared','background.started','background.updated','background.finished','background.lost','background.attention','subagent.started','subagent.updated','subagent.completed','subagent.failed','subagent.cancelled','workflow.started','workflow.updated','workflow.backgrounded','workflow.completed','workflow.failed','workflow.cancelled','workflow.removed','permission.requested','permission.resolved','permission.cancelled','question.requested','question.resolved','question.cancelled'";
+
+/// Whether an event changes the session's visible transcript: new rows (a
+/// settled message, notice, error, plan/goal update, permission or question
+/// card, background/subagent/workflow update, image/diff). Streaming deltas,
+/// tool ticks and usage updates are not new reading.
+pub(crate) fn is_content_event_type(event_type: &str) -> bool {
+    matches!(event_type, "message.settled" | "notice")
+        || event_type.starts_with("artifact.")
+        || event_type.starts_with("error.")
+        || event_type.starts_with("context.compaction.")
+        || event_type.starts_with("plan.")
+        || event_type.starts_with("goal.")
+        || (event_type.starts_with("background.") && event_type != "background.snapshot")
+        || event_type.starts_with("subagent.")
+        || event_type.starts_with("workflow.")
+        || event_type.starts_with("permission.")
+        || event_type.starts_with("question.")
+}
+
 async fn append_event_in_tx(
     tx: &mut Transaction<'_, MySql>,
     session_id: &str,
@@ -188,6 +208,16 @@ async fn append_event_in_tx(
         .bind(session_id)
         .execute(&mut **tx)
         .await?;
+    // The visible-transcript watermark (0017): only content events move it;
+    // streaming-only events leave it where it was so the old Web's unread
+    // mark ignores them.
+    if is_content_event_type(&event_type) {
+        sqlx::query("UPDATE sessions SET transcript_seq = ? WHERE id = ?")
+            .bind(seq)
+            .bind(session_id)
+            .execute(&mut **tx)
+            .await?;
+    }
 
     // Keep the session row's mode columns in sync with mode events.
     if let BerryEventPayload::SessionModeChanged {

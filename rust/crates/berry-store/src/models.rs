@@ -28,6 +28,8 @@ pub struct SessionRow {
     pub metadata: Option<Value>,
     pub epoch: i64,
     pub last_seq: i64,
+    /// Seq of the latest event that changed the visible transcript (see 0017).
+    pub transcript_seq: i64,
     pub last_event_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -56,6 +58,7 @@ impl SessionRow {
             next_task_run_at: None,
             epoch: self.epoch,
             last_seq: self.last_seq,
+            transcript_seq: self.transcript_seq,
             created_at: self.created_at,
             updated_at: self.updated_at,
             last_event_at: self.last_event_at,

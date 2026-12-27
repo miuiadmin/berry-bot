@@ -592,6 +592,12 @@ pub struct SessionDto {
     pub epoch: i64,
     #[serde(default)]
     pub last_seq: i64,
+    /// Seq of the latest event that changed the visible transcript (message
+    /// rows, plan/goal/error notices, permission/question cards), in the same
+    /// seq space as `last_seq` and the read watermark. Drives the old Web's
+    /// unread mark: streaming-only events (thinking/tool/usage) leave it.
+    #[serde(default)]
+    pub transcript_seq: i64,
     #[serde(default)]
     pub created_at: i64,
     #[serde(default)]

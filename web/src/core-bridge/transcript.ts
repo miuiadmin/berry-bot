@@ -16,9 +16,10 @@
  * test's stand-in) never see each other's sessions.
  */
 
-/** Events that put or change something in a session's transcript. The others only change its status (a turn
- *  starting or ending, a prompt on its way, usage, settings): they do not count as new reading. */
-export const TRANSCRIPT_EVENT_TYPE = /^(?:message|thinking|tool|notice|artifact|error|context\.compaction|plan|goal|background|subagent|workflow|permission|question)\./
+/** Events that put or change the session's visible transcript (a settled message, a notice/error/plan/goal card,
+ *  a permission or question card, a background/subagent/workflow update, an artifact). Streaming deltas, tool
+ *  ticks, usage and status events are not new reading; the hub's `transcriptSeq` uses the same set. */
+export const TRANSCRIPT_EVENT_TYPE = /^(?:message\.settled|notice|artifact\.|error\.|context\.compaction\.|plan\.|goal\.|background\.(?:started|updated|finished|lost|attention)|subagent\.|workflow\.|permission\.|question\.)/
 
 interface TranscriptPosition {
     epoch: number
