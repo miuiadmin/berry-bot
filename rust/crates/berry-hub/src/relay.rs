@@ -23,7 +23,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
@@ -68,8 +68,12 @@ pub const VIA_BUFFER: usize = 16;
 pub const UNREACHABLE_FOR_MS: i64 = 10 * 60 * 1000;
 /// How often the hub tries each of its gateways itself.
 const HUB_REACH_EVERY: Duration = Duration::from_secs(5 * 60);
-/// Each try gets this long.
-const REACH_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
+/// How long connecting to a gateway may take before the hub holds that it
+/// cannot reach it. A gateway on a machine's own network is a black hole
+/// for the hub: no refusal, just no answer.
+const REACH_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the hub waits for anything at all back once connected.
+const REACH_ANSWER_TIMEOUT: Duration = Duration::from_secs(12);
 
 const HOP_BY_HOP: &[&str] = &[
     "host",
@@ -1246,8 +1250,10 @@ pub fn runner_went_away(state: &AppState, conn_id: u64) {
 
 /// Try every gateway the hub holds a key for, from the hub itself, and hold
 /// what came of each: which calls the hub makes itself and which it hands to
-/// a machine. On the catalog's probe rhythm, no more often than
-/// [`HUB_REACH_EVERY`].
+/// a machine. Only connecting is asked of a gateway — whether it answers at
+/// all is what a call finds out — so a slow one is not mistaken for one the
+/// hub has no way to. No key is sent. On the catalog's probe rhythm, no more
+/// often than [`HUB_REACH_EVERY`].
 pub async fn probe_hub_reach(state: &AppState) {
     if state
         .relay_routes
@@ -1258,24 +1264,20 @@ pub async fn probe_hub_reach(state: &AppState) {
     {
         return;
     }
-    let Ok(prober) = berry_probe::Prober::new(REACH_PROBE_TIMEOUT) else {
-        return;
-    };
     let snap = state.model_catalog.snapshot().await;
-    let keys: Vec<(String, String, String)> = snap
+    let gateways: Vec<(String, String)> = snap
         .sources
         .iter()
         .filter(|entry| entry.source.serves("claude") || entry.source.serves("dsh"))
-        .filter_map(|entry| {
-            let key = state.model_catalog.open_key(&snap, &entry.source.id)?;
-            Some((
-                entry.source.id.clone(),
-                entry.source.base_url.clone(),
-                String::from_utf8_lossy(&key).to_string(),
-            ))
+        .filter(|entry| {
+            state
+                .model_catalog
+                .open_key(&snap, &entry.source.id)
+                .is_some()
         })
+        .map(|entry| (entry.source.id.clone(), entry.source.base_url.clone()))
         .collect();
-    if keys.is_empty() {
+    if gateways.is_empty() {
         // Nothing to try yet: the first key to arrive is tried on the next tick.
         return;
     }
@@ -1284,20 +1286,26 @@ pub async fn probe_hub_reach(state: &AppState) {
         .tried
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Instant::now());
-    let now = crate::state::now_ms();
-    let prober = &prober;
-    let tries = futures_util::future::join_all(keys.iter().map(|(id, base, key)| async move {
-        let probed = prober
-            .probe(
-                base,
-                Some(key.as_str()),
-                None,
-                berry_protocol::DSH_DEFAULT_PROTOCOL,
-            )
+    let tries = futures_util::future::join_all(gateways.iter().map(|(id, base)| async move {
+        let root = format!("{}/", base.trim().trim_end_matches('/'));
+        let tried = reach_http()
+            .get(&root)
+            .timeout(REACH_ANSWER_TIMEOUT)
+            .send()
             .await;
-        (id, probed.state != "unreachable", probed.reason_code)
+        let (reachable, why) = match tried {
+            // Anything back — a refusal included — means the hub got through.
+            Ok(response) => (true, format!("http-{}", response.status().as_u16())),
+            Err(err) if err.is_connect() => (false, "connect".to_string()),
+            // Connected, and no answer in time: a slow gateway, not an
+            // unreachable one.
+            Err(err) if err.is_timeout() => (true, "slow".to_string()),
+            Err(_) => (false, "request".to_string()),
+        };
+        (id, reachable, why)
     }))
     .await;
+    let now = crate::state::now_ms();
     for (id, reachable, why) in tries {
         if state.relay_routes.note_reach(id, reachable, now) {
             tracing::info!(
@@ -1308,6 +1316,19 @@ pub async fn probe_hub_reach(state: &AppState) {
             );
         }
     }
+}
+
+/// The client the hub tries its gateways with: no redirects (where it landed
+/// is what it asked of), connecting on its own short clock.
+fn reach_http() -> &'static reqwest::Client {
+    static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
+    HTTP.get_or_init(|| {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(REACH_CONNECT_TIMEOUT)
+            .build()
+            .expect("a reach http client")
+    })
 }
 
 // ---------------------------------------------------------------------------
