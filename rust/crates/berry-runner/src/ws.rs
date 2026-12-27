@@ -390,39 +390,50 @@ fn startup_cleanup(config: &RunnerConfig) {
     }
 }
 
+/// How long a connection has to stay up for its end not to count as another
+/// failed attempt.
+const STABLE_CONNECTION: Duration = Duration::from_secs(60);
+
 /// Run forever, reconnecting with exponential backoff (500ms → 30s) until
 /// `shutdown` is cancelled. The offline event spool, the sessions and their
 /// running turns live across reconnects: a turn is not the connection's, so a
 /// dropped connection only detaches the outbound queue — events produced
 /// meanwhile are spooled and replayed after the next `runner.hello`, which
 /// also tells the hub which turns are still running.
+///
+/// The backoff doubles only while attempts keep failing close together: once
+/// a connection stayed up for [`STABLE_CONNECTION`] the next wait starts
+/// over from the bottom, however that connection ended — a hub restarting
+/// after hours of quiet is not the n-th retry.
 pub async fn run_forever(config: RunnerConfig, shutdown: CancellationToken) -> Result<(), String> {
     crate::machine_id::check_no_legacy_runner(&config.machine_id)?;
     startup_cleanup(&config);
     let outbox = Outbox::new(open_spool(&config));
     let shared = Shared::build(&config, outbox.clone())?;
-    let mut backoff = INITIAL_BACKOFF;
+    let mut wait = INITIAL_BACKOFF;
     loop {
         if shutdown.is_cancelled() {
             break;
         }
+        let started = std::time::Instant::now();
         let result = run_once_inner(&config, Some(&shutdown), &shared).await;
         if !shutdown.is_cancelled() {
             match &result {
                 Ok(()) => {
                     tracing::warn!(hub = %config.hub_url, "hub connection closed; reconnecting");
-                    backoff = INITIAL_BACKOFF;
                 }
                 Err(err) => {
                     tracing::warn!(hub = %config.hub_url, error = %err, "hub connection failed; reconnecting");
                 }
             }
-            let wait = backoff;
-            backoff = (backoff * 2).min(MAX_BACKOFF);
+            if started.elapsed() >= STABLE_CONNECTION {
+                wait = INITIAL_BACKOFF;
+            }
             tokio::select! {
                 _ = shutdown.cancelled() => break,
                 _ = tokio::time::sleep(wait) => {}
             }
+            wait = (wait * 2).min(MAX_BACKOFF);
         }
     }
     shared.settle().await;
