@@ -383,4 +383,175 @@ impl Store {
         let n: i64 = row.try_get("n")?;
         Ok(n)
     }
+
+    /// The events a transcript read is built from, newest first by `seq`
+    /// (the caller folds them oldest first), at most `max_rows` of them.
+    ///
+    /// `until` is exclusive; `None` reads to the end of the log. The rows of
+    /// a session's `messages` table are user prompts and final answers only —
+    /// a tool call or a reasoning block lives in this log alone, so a page of
+    /// the conversation reads the part of it that falls in the page's time.
+    pub async fn list_transcript_events(
+        &self,
+        session_id: &str,
+        epoch: i64,
+        kinds: TranscriptKinds,
+        since: i64,
+        until: Option<i64>,
+        max_rows: i64,
+    ) -> Result<Vec<TranscriptEventRow>> {
+        let types = match kinds {
+            TranscriptKinds::Tools => {
+                "('tool.started', 'tool.updated', 'tool.output', 'tool.diff', 'tool.completed', \
+                 'tool.failed', 'tool.cancelled')"
+            }
+            TranscriptKinds::ReasoningSettled => "('thinking.settled')",
+        };
+        let sql = format!(
+            "SELECT seq, `timestamp`, event_type, payload FROM session_events \
+             WHERE session_id = ? AND epoch = ? AND event_type IN {types} AND `timestamp` >= ? {until} \
+             ORDER BY seq DESC LIMIT {limit}",
+            until = until.map(|_| "AND `timestamp` < ?").unwrap_or(""),
+            limit = max_rows.clamp(1, 50_000),
+        );
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(session_id)
+            .bind(epoch)
+            .bind(since);
+        if let Some(until) = until {
+            query = query.bind(until);
+        }
+        let rows = query.fetch_all(&self.pool).await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let payload: String = row.try_get("payload")?;
+            out.push(TranscriptEventRow {
+                seq: row.try_get("seq")?,
+                timestamp: row.try_get("timestamp")?,
+                event_type: row.try_get("event_type")?,
+                payload: serde_json::from_str(&payload)?,
+            });
+        }
+        Ok(out)
+    }
+
+    /// When the reasoning stream `stream_id` first showed its text in the
+    /// turn whose events lead up to `settled_seq` (the `thinking.settled` at
+    /// that seq): the earliest `thinking.delta` of the stream after the
+    /// `turn.started` that precedes it. A restarted runner numbers streams
+    /// again, so the same id can belong to an earlier turn; the turn's own
+    /// stretch of the log tells them apart. `None` when the turn holds no
+    /// delta of the stream (a block replayed without its deltas).
+    pub async fn thinking_stream_started_at(
+        &self,
+        session_id: &str,
+        epoch: i64,
+        stream_id: &str,
+        settled_seq: i64,
+    ) -> Result<Option<i64>> {
+        let turn_row = sqlx::query(
+            "SELECT CAST(COALESCE(MAX(seq), 0) AS SIGNED) AS n FROM session_events \
+             WHERE session_id = ? AND epoch = ? AND event_type = 'turn.started' AND seq < ?",
+        )
+        .bind(session_id)
+        .bind(epoch)
+        .bind(settled_seq)
+        .fetch_one(&self.pool)
+        .await?;
+        let turn_start_seq: i64 = turn_row.try_get("n")?;
+        let row = sqlx::query(
+            "SELECT `timestamp` FROM session_events \
+             WHERE session_id = ? AND epoch = ? AND event_type = 'thinking.delta' \
+               AND seq > ? AND seq < ? \
+               AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.stream.streamId')) = ? \
+             ORDER BY seq ASC LIMIT 1",
+        )
+        .bind(session_id)
+        .bind(epoch)
+        .bind(turn_start_seq)
+        .bind(settled_seq)
+        .bind(stream_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|row| row.try_get("timestamp")).transpose()?)
+    }
+}
+
+impl Store {
+    /// The highest number a session's turns were given as `turn_<n>`, or 0
+    /// when the log holds none so numbered.
+    pub async fn max_turn_number(&self, session_id: &str) -> Result<u64> {
+        let rows = sqlx::query(
+            "SELECT DISTINCT turn_id FROM session_events WHERE session_id = ? AND turn_id LIKE 'turn_%'",
+        )
+        .bind(session_id)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut max = 0u64;
+        for row in rows {
+            let turn_id: Option<String> = row.try_get("turn_id")?;
+            if let Some(number) = turn_id
+                .as_deref()
+                .and_then(|id| id.strip_prefix("turn_"))
+                .and_then(|rest| rest.parse::<u64>().ok())
+            {
+                max = max.max(number);
+            }
+        }
+        Ok(max)
+    }
+
+    /// The `seq` of the newest `thinking.settled` of each named stream, so a
+    /// reader can tell a stream's last block from earlier ones a restarted
+    /// runner gave the same id.
+    pub async fn latest_reasoning_settled_seqs(
+        &self,
+        session_id: &str,
+        epoch: i64,
+        stream_ids: &[String],
+    ) -> Result<std::collections::HashMap<String, i64>> {
+        let mut out = std::collections::HashMap::new();
+        if stream_ids.is_empty() {
+            return Ok(out);
+        }
+        let placeholders = vec!["?"; stream_ids.len()].join(", ");
+        let sql = format!(
+            "SELECT JSON_UNQUOTE(JSON_EXTRACT(payload, '$.stream.streamId')) AS stream_id, \
+                    CAST(COALESCE(MAX(seq), 0) AS SIGNED) AS n FROM session_events \
+             WHERE session_id = ? AND epoch = ? AND event_type = 'thinking.settled' \
+               AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.stream.streamId')) IN ({placeholders}) \
+             GROUP BY stream_id"
+        );
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(session_id)
+            .bind(epoch);
+        for id in stream_ids {
+            query = query.bind(id);
+        }
+        for row in query.fetch_all(&self.pool).await? {
+            let stream_id: String = row.try_get("stream_id")?;
+            out.insert(stream_id, row.try_get("n")?);
+        }
+        Ok(out)
+    }
+}
+
+/// Which transcript-building events a [`Store::list_transcript_events`] read
+/// asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TranscriptKinds {
+    /// Every `tool.*` event: each carries the call's record as the runner
+    /// had it at that moment.
+    Tools,
+    /// `thinking.settled`: a reasoning block's final text.
+    ReasoningSettled,
+}
+
+/// One event of a transcript read.
+#[derive(Debug, Clone)]
+pub struct TranscriptEventRow {
+    pub seq: i64,
+    pub timestamp: i64,
+    pub event_type: String,
+    pub payload: serde_json::Value,
 }

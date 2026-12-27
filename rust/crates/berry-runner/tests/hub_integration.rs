@@ -194,6 +194,7 @@ async fn fake_hub(listener: TcpListener, behavior: HubBehavior) -> HubResult {
         cwd: None,
         attachments: None,
         session: None,
+        turn_number: None,
     };
     let prompt = RpcNotification {
         method: methods::HUB_COMMAND_PROMPT.into(),
@@ -1460,6 +1461,7 @@ async fn fake_hub_session_mismatch(listener: TcpListener, kind: MismatchKind) ->
         cwd: None,
         attachments: None,
         session: None,
+        turn_number: None,
     };
     let prompt = RpcNotification {
         method: methods::HUB_COMMAND_PROMPT.into(),
@@ -2015,6 +2017,7 @@ async fn one_runner_runs_each_session_on_its_own_agent() {
             agent: Some(agent.into()),
             ..Default::default()
         }),
+        turn_number: None,
     };
     let prompts = vec![
         prompt("cmd-mock", "sess-mock", Some("mock")),
@@ -2138,6 +2141,7 @@ async fn a_prompt_carries_the_session_settings_to_a_fresh_runner() {
             native_session_id: None,
             history: None,
         }),
+        turn_number: None,
     }];
     let hub = tokio::spawn(multi_prompt_hub(listener, prompts));
 
@@ -2354,6 +2358,7 @@ async fn the_runner_answers_a_collect_and_takes_the_launch_with_the_prompt() {
             relay: Some(relay),
             ..Default::default()
         }),
+        turn_number: None,
     };
     let hub = tokio::spawn(collecting_hub(listener, prompt));
 
@@ -2470,6 +2475,7 @@ fn stated_prompt(command_id: &str, native: Option<&str>) -> PromptCommandParams 
             history: None,
             ..Default::default()
         }),
+        turn_number: None,
     }
 }
 

@@ -686,6 +686,14 @@ pub struct PromptCommandParams {
     /// has for the session; an older hub sends none of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<PromptSession>,
+    /// The number the hub gives this turn, past every turn the session ever
+    /// had. A runner that numbers a session's turns again from 1 at every
+    /// start makes the id of a turn's answer and of its thinking from that
+    /// number, so two lives of the runner gave two answers one id and the
+    /// second wrote over the first. A runner that is told a number uses it;
+    /// an older hub sends none, and the runner keeps its own count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_number: Option<u64>,
 }
 
 /// What the hub states about a session with a prompt.
@@ -2990,6 +2998,7 @@ mod tests {
             cwd: None,
             attachments: None,
             session: None,
+            turn_number: None,
         };
         let v = serde_json::to_value(&params).unwrap();
         assert!(

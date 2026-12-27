@@ -89,6 +89,7 @@ pub fn router(state: AppState) -> Router {
             get(crate::session_ops::get_command),
         )
         .route("/api/v1/sessions/{id}/events", get(list_events))
+        .route("/api/v1/sessions/{id}/transcript", get(session_transcript))
         .route("/api/v1/sessions/{id}/events/stream", get(stream_events))
         .route("/api/v1/sessions/{id}/snapshot", get(get_snapshot))
         .route("/api/v1/sessions/{id}/messages", get(list_messages))
@@ -1470,6 +1471,82 @@ async fn list_events(
         .await
         .map_err(ApiError::from_store)?;
     Ok(Json(page.to_batch_response()))
+}
+
+/// `GET /api/v1/sessions/{id}/transcript?since=<ms>&until=<ms>&maxTools=&maxReasoning=`
+///
+/// The tool calls and reasoning blocks of a stretch of the session's time —
+/// what its `messages` rows leave out (see [`crate::transcript`]). `since`
+/// is inclusive, `until` exclusive and open-ended when absent.
+async fn session_transcript(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Result<Json<crate::transcript::TranscriptResponse>, ApiError> {
+    let caller = require_client(&state, &headers).await?;
+    let session = fetch_session_for_caller(&state, &caller, &id).await?;
+    let since = query_number(&query, "since")?.unwrap_or(0);
+    let until = query_number(&query, "until")?;
+    let max_tools = query_number(&query, "maxTools")?.unwrap_or(150);
+    let max_reasoning = query_number(&query, "maxReasoning")?.unwrap_or(100);
+    let page = crate::transcript::read(
+        &state.store,
+        &state.stream_starts,
+        &id,
+        session.epoch,
+        crate::transcript::TranscriptQuery {
+            since,
+            until,
+            max_tools: max_tools.clamp(1, 2_000) as usize,
+            max_reasoning: max_reasoning.clamp(1, 2_000) as usize,
+        },
+    )
+    .await
+    .map_err(ApiError::from_store)?;
+    Ok(Json(page))
+}
+
+/// A whole-number query parameter; absent, blank or `0` is none. A value
+/// that is not a whole number is a bad request.
+fn query_number(query: &HashMap<String, String>, name: &str) -> Result<Option<i64>, ApiError> {
+    query
+        .get(name)
+        .map(|raw| raw.trim())
+        .filter(|raw| !raw.is_empty())
+        .map(|raw| {
+            raw.parse::<i64>()
+                .ok()
+                .filter(|value| *value > 0)
+                .ok_or_else(|| {
+                    ApiError::bad_request(
+                        "invalid_request",
+                        format!("{name} must be a whole number of milliseconds"),
+                    )
+                })
+        })
+        .transpose()
+}
+
+/// The number the hub hands a session's next turn: past every `turn_<n>`
+/// its log holds and every number handed since the hub started. A restarted
+/// runner numbers a session's turns again from 1, and makes the id of a
+/// turn's answer and of its thinking from that number — so without this, a
+/// new turn's `msg-turn_1` was the id of an answer long settled, and the
+/// hub's `messages` row of the old answer was written over with the new one.
+pub(crate) async fn next_turn_number(state: &AppState, session_id: &str) -> u64 {
+    let mut numbers = state.turn_numbers.lock().await;
+    let seeded = match numbers.get(session_id) {
+        Some(number) => *number,
+        None => {
+            let number = state.store.max_turn_number(session_id).await.unwrap_or(0);
+            numbers.insert(session_id.to_string(), number);
+            number
+        }
+    };
+    let next = seeded + 1;
+    numbers.insert(session_id.to_string(), next);
+    next
 }
 
 #[derive(Debug, Serialize)]
@@ -3013,6 +3090,7 @@ pub async fn dispatch_prompt(
             cwd,
             attachments: crate::files::with_download_grants(&state, &resolved_attachments),
             session: Some(prompt_session_info(state, &session, &command_id).await?),
+            turn_number: Some(next_turn_number(state, session_id).await),
         };
         let params_value = serde_json::to_value(&params)
             .map_err(|_| ApiError::internal("failed to serialize command params"))?;

@@ -556,6 +556,29 @@ impl TurnRunner {
         format!("turn_{n}")
     }
 
+    /// The id of a turn the hub numbered ([`PromptCommandParams::turn_number`]):
+    /// that number, unless it is not above this life's own count — so two
+    /// turns the runner has at once never share an id either. A hub that sent
+    /// none leaves the runner's own numbering.
+    ///
+    /// Every id a turn's answer and thinking carry is made from the turn's
+    /// number (`msg-turn_7`, `think-turn_7`), and the hub keeps one message
+    /// row per such id: with each runner life counting again from 1, the
+    /// answer of a new life's first turn was filed as — and wrote over — the
+    /// first turn's answer of every life before it. The hub, which holds the
+    /// session's whole log, numbers past all of it.
+    pub fn turn_id_for(&self, hub_number: Option<u64>) -> String {
+        let own = self.turn_counter.fetch_add(1, Ordering::SeqCst) + 1;
+        let n = match hub_number {
+            Some(hub) if hub > own => {
+                self.turn_counter.store(hub, Ordering::SeqCst);
+                hub
+            }
+            _ => own,
+        };
+        format!("turn_{n}")
+    }
+
     /// Merge a validated `hub.command.session_config` into the session state.
     /// The change is picked up by the next turn (adapters are spawned per
     /// turn); a command received while a turn is active waits for that next
@@ -1433,5 +1456,19 @@ mod event_id_tests {
         );
         assert_eq!(event.turn_id.as_deref(), Some("turn_1"));
         assert_eq!(event.source.native_turn_id.as_deref(), Some("turn_1"));
+    }
+
+    #[test]
+    fn a_turn_the_hub_numbered_takes_its_number_and_never_one_below_its_own() {
+        let runner = TurnRunner::new("sess-1", Arc::new(Idle));
+        // A hub that numbers past the log: the new life's first turn is not
+        // `turn_1` again.
+        assert_eq!(runner.turn_id_for(Some(7)), "turn_7");
+        // Its count moved with it.
+        assert_eq!(runner.turn_id_for(None), "turn_8");
+        // A number below what this life already reached is not taken: two
+        // turns it runs at once keep different ids.
+        assert_eq!(runner.turn_id_for(Some(3)), "turn_9");
+        assert_eq!(runner.turn_id_for(Some(12)), "turn_12");
     }
 }

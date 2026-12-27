@@ -403,6 +403,115 @@ describe('legacy route table — messages pagination', () => {
         })
     })
 
+    it('a page carries the tool calls and thinking blocks of its stretch, each where it happened', async () => {
+        // Rows every 10 ms from 1_010; a call between the first two rows, a
+        // thinking block before the last answer.
+        const base = sessionHandler({ messages: pageRows(4, 1) })
+        const withTranscript: FakeHttpHandler = (req) => {
+            if (req.path === '/api/v1/sessions/s1/transcript') {
+                return {
+                    body: {
+                        tools: [
+                            {
+                                callId: 'call_a', startedAt: 1_015, completedAt: 1_017,
+                                tool: { callId: 'call_a', name: 'Bash', kind: 'execute', status: 'completed', input: { command: 'ls' }, output: 'a' }
+                            }
+                        ],
+                        reasoning: [
+                            { id: 'think-turn_2', streamId: 'think-turn_2', itemId: 'think-turn_2', startedAt: 1_034, settledAt: 1_035, text: 'thinking…' },
+                            // A restarted runner gave an earlier turn the same stream id.
+                            { id: 'think-turn_2#9', streamId: 'think-turn_2', itemId: null, startedAt: 1_012, settledAt: 1_013, text: 'earlier turn' }
+                        ],
+                        toolsTruncated: false,
+                        oldestToolAt: null
+                    }
+                }
+            }
+            return base(req)
+        }
+        const h = createHarness(withTranscript)
+        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20&withRowHashes=1&minConversation=1')
+        expect(h.requests.find((r) => r.path === '/api/v1/sessions/s1/transcript')!.query).toEqual({
+            since: '1010', maxTools: '130', maxReasoning: '80'
+        })
+        const messages = res.json.messages as Array<Record<string, unknown>>
+        expect(messages.map((m) => m.id)).toEqual([
+            'm1', 'live-stream:think-turn_2#9', 'tool-call:call_a', 'tool-result:call_a', 'm2', 'm3', 'live-stream:think-turn_2', 'm4'
+        ])
+        const callRow = messages[2]!
+        expect(callRow).toMatchObject({ seq: null, createdAt: 1_015, invokedAt: null, role: 'assistant' })
+        expect((callRow.content as { content: { data: { message: { content: Array<{ type: string; name: string }> } } } }).content.data.message.content[0]).toMatchObject({ type: 'tool_use', id: 'call_a', name: 'Bash' })
+        const resultRow = messages[3]!
+        expect(resultRow).toMatchObject({ createdAt: 1_017, invokedAt: null })
+        // Every row of the page, the transcript's included, carries the
+        // fingerprint a reconcile compares to leave the list alone.
+        for (const row of messages) expect(typeof row.rowHash).toBe('string')
+        // The thinking block is the stream's settled line: no `live` mark.
+        const block = (messages[6]!.content as { content: { data: Record<string, unknown> } }).content.data
+        expect(block).toEqual({ type: 'reasoning', id: 'think-turn_2', message: 'thinking…' })
+        // Cursors and the head are the message rows' alone.
+        expect(res.json.page).toMatchObject({
+            direction: 'latest', hasMore: false, nextBeforeSeq: 1, nextBeforeAt: 1_010, snapshotHeadSeq: 4, snapshotHeadAt: 1_040
+        })
+    })
+
+    it('a stretch with more calls than the page brings is cut where the returned calls begin', async () => {
+        const base = sessionHandler({ messages: pageRows(6, 1) })
+        const withTranscript: FakeHttpHandler = (req) => {
+            if (req.path === '/api/v1/sessions/s1/transcript') {
+                return {
+                    body: {
+                        tools: [{ callId: 'call_late', startedAt: 1_042, completedAt: 1_043, tool: { callId: 'call_late', name: 'Read', status: 'completed' } }],
+                        reasoning: [{ id: 'think-old', streamId: 'think-old', itemId: null, startedAt: 1_012, settledAt: 1_013, text: 'before the cut' }],
+                        toolsTruncated: true,
+                        oldestToolAt: 1_042
+                    }
+                }
+            }
+            return base(req)
+        }
+        const h = createHarness(withTranscript)
+        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20')
+        const messages = res.json.messages as Array<Record<string, unknown>>
+        // Rows before the oldest call returned are an older page's.
+        expect(messages.map((m) => m.id)).toEqual(['tool-call:call_late', 'tool-result:call_late', 'm5', 'm6'])
+        expect(res.json.page).toMatchObject({ hasMore: true, nextBeforeSeq: 5, nextBeforeAt: 1_050, snapshotHeadSeq: 6, snapshotHeadAt: 1_060 })
+    })
+
+    it('the newest message row stays even when every returned call came after it', async () => {
+        const base = sessionHandler({ messages: pageRows(3, 1) })
+        const withTranscript: FakeHttpHandler = (req) => {
+            if (req.path === '/api/v1/sessions/s1/transcript') {
+                return {
+                    body: {
+                        tools: [{ callId: 'c', startedAt: 2_000, completedAt: 2_001, tool: { callId: 'c', name: 'Read', status: 'completed' } }],
+                        reasoning: [], toolsTruncated: true, oldestToolAt: 2_000
+                    }
+                }
+            }
+            return base(req)
+        }
+        const h = createHarness(withTranscript)
+        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20')
+        const messages = res.json.messages as Array<Record<string, unknown>>
+        expect(messages.map((m) => m.id)).toEqual(['m3', 'tool-call:c', 'tool-result:c'])
+        expect(res.json.page).toMatchObject({ hasMore: true, nextBeforeSeq: 3, nextBeforeAt: 1_030 })
+    })
+
+    it('a page read before a cursor asks for the stretch up to it, and a hub without the transcript gives the messages alone', async () => {
+        const base = sessionHandler({ messages: pageRows(3, 6) })
+        const h = createHarness(base)
+        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20&beforeSeq=6&beforeAt=1060')
+        expect(res.status).toBe(200)
+        expect((res.json.messages as unknown[]).map((m) => (m as { id: string }).id)).toEqual(['m6', 'm7', 'm8'])
+        const asked = h.requests.find((r) => r.path === '/api/v1/sessions/s1/transcript')
+        expect(asked!.query).toMatchObject({ since: '1060', until: '1060' })
+
+        const limited = createHarness(base)
+        await call(limited.facade, 'GET', '/api/sessions/s1/messages?limit=20&beforeSeq=8')
+        expect(limited.requests.some((r) => r.path === '/api/v1/sessions/s1/transcript')).toBe(false)
+    })
+
     it('catch-up after* is an after page by timeline position, not a latest reset', async () => {
         const h = createHarness(sessionHandler({ messages: pageRows(5, 10) }))
         const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?afterAt=100&afterSeq=2&limit=20&untilAt=99999&untilSeq=99')

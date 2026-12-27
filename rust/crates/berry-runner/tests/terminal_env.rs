@@ -204,6 +204,7 @@ impl FakeHub {
             cwd,
             attachments: None,
             session: None,
+            turn_number: None,
         };
         self.send_command(
             methods::HUB_COMMAND_PROMPT,

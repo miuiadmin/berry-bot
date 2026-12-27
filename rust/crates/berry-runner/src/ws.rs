@@ -1824,7 +1824,7 @@ fn fail_prompt(shared: Arc<Shared>, params: PromptCommandParams, reason: String)
     };
     let outbox = shared.outbox.clone();
     let command_id = params.command_id.clone();
-    let turn_id = runner.next_turn_id();
+    let turn_id = runner.turn_id_for(params.turn_number);
     tokio::spawn(async move {
         runner
             .fail_prompt(&turn_id, reason, |event| {
@@ -1861,7 +1861,7 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
         );
         prev.cancel();
     }
-    let turn_id = runner.next_turn_id();
+    let turn_id = runner.turn_id_for(params.turn_number);
     let cwd = params
         .cwd
         .as_ref()

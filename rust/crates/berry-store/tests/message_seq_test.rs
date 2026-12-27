@@ -124,6 +124,83 @@ async fn next_seq_allocates_monotonic_and_retry_keeps_original_seq() {
 }
 
 #[tokio::test]
+async fn a_second_answer_under_a_taken_id_keeps_the_first() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let store = &db.store;
+    let sid = make_session(store, "answer-ids").await;
+    let answer = |text: &str| msg("msg-turn_1", &sid, 0, "assistant", text);
+
+    // A runner's first turn.
+    let first = store
+        .insert_message_next_seq(answer("the old answer"))
+        .await
+        .unwrap();
+    // The same answer delivered again: one row, brought up to date.
+    let again = store
+        .insert_message_next_seq(answer("the old answer"))
+        .await
+        .unwrap();
+    assert_eq!(again, first);
+
+    // A restarted runner's first turn: its id is made from the turn's number,
+    // so it is the id of the answer already there. The old answer stays, under
+    // an id of its own; the new one has the plain id, the one its live row
+    // carries.
+    let second = store
+        .insert_message_next_seq(answer("the new answer"))
+        .await
+        .unwrap();
+    assert_eq!(
+        second,
+        first + 1,
+        "the new answer is the session's next row"
+    );
+
+    let rows = store.list_messages(&sid, 10, None).await.unwrap();
+    let shown: Vec<(&str, &str)> = rows
+        .iter()
+        .map(|row| (row.id.as_str(), row.content["text"].as_str().unwrap_or("")))
+        .collect();
+    assert_eq!(
+        shown,
+        vec![
+            ("msg-turn_1~1700000000000", "the old answer"),
+            ("msg-turn_1", "the new answer"),
+        ]
+    );
+    let (kept, _) = search_seq(store, &sid, "msg-turn_1~1700000000000")
+        .await
+        .expect("the old answer is still searchable under its own id");
+    assert_eq!(kept, first);
+    assert_eq!(
+        search_seq(store, &sid, "msg-turn_1")
+            .await
+            .map(|(seq, _)| seq),
+        Some(second)
+    );
+
+    // A prompt that is projected again is the same prompt, not another one
+    // taking an id: it is brought up to date in place.
+    store
+        .insert_message_next_seq(msg("local-1", &sid, 0, "user", "hello"))
+        .await
+        .unwrap();
+    store
+        .insert_message_next_seq(msg("local-1", &sid, 0, "user", "hello edited"))
+        .await
+        .unwrap();
+    let rows = store.list_messages(&sid, 10, None).await.unwrap();
+    assert_eq!(rows.len(), 3, "no row was added for the prompt");
+    assert_eq!(rows[2].id, "local-1");
+    assert_eq!(rows[2].content["text"], "hello edited");
+
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn legacy_explicit_seq_rows_keep_seq_and_new_messages_continue_after_max() {
     let Some(db) = TempDb::new().await else {
         eprintln!("{SKIP}");

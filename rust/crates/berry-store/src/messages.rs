@@ -146,6 +146,20 @@ async fn next_message_seq_in_tx(tx: &mut Transaction<'_, MySql>, session_id: &st
     Ok(max.unwrap_or(0) + 1)
 }
 
+/// The id an answer keeps when a later answer takes its own: the id it had,
+/// then `~` and the moment it settled — never longer than `messages.id`
+/// holds. No live row is keyed by it: the client core gives its live rows
+/// the plain item id.
+fn kept_answer_id(id: &str, settled_at: i64) -> String {
+    const MAX_ID_CHARS: usize = 64;
+    let suffix = format!("~{settled_at}");
+    if id.chars().count() + suffix.chars().count() <= MAX_ID_CHARS {
+        return format!("{id}{suffix}");
+    }
+    let keep = MAX_ID_CHARS - suffix.chars().count();
+    format!("{}{}", id.chars().take(keep).collect::<String>(), suffix)
+}
+
 /// Delete message rows a caller selected under lock: each with its search
 /// row and its queued prompt, leaving a tombstone. Answers the ids deleted.
 async fn delete_message_rows(
@@ -333,51 +347,98 @@ impl Store {
         Ok(count)
     }
 
+    /// Project one live message row under its own id with the session's next
+    /// `seq`; a row of that id that is already there is brought up to date.
+    ///
+    /// One answer is never written over another. A runner makes the id of a
+    /// turn's answer from the turn's number, and a restarted runner numbers
+    /// the session's turns again from 1: the second life's `msg-turn_1` is
+    /// the id of an answer long settled, and updating that row in place
+    /// replaced the old answer with the new one — the conversation lost a
+    /// reply every time the runner restarted between two turns. So an
+    /// assistant row whose text differs under an id that is taken keeps the
+    /// answer already there, under an id of its own (`<id>~<when it
+    /// settled>`, what no live row is keyed by), and the new answer takes the
+    /// plain id — the one the client core gives its live row, which a
+    /// reconcile then finds as the same message. The same answer again
+    /// (an event redelivered) only refreshes its row.
     pub async fn insert_message_next_seq(&self, new: NewMessage) -> Result<i64> {
         let content_json = serde_json::to_string(&new.content)?;
         let search_text = extract_searchable_text(&new.content);
         let mut tx = self.pool.begin().await?;
         lock_session_for_messages(&mut tx, &new.session_id).await?;
-        let existing =
-            sqlx::query("SELECT seq FROM messages WHERE session_id = ? AND id = ? FOR UPDATE")
-                .bind(&new.session_id)
-                .bind(&new.id)
-                .fetch_optional(&mut *tx)
-                .await?;
+        let existing = sqlx::query(
+            "SELECT seq, content, created_at FROM messages WHERE session_id = ? AND id = ? FOR UPDATE",
+        )
+        .bind(&new.session_id)
+        .bind(&new.id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let is_answer = new.role.as_deref() == Some("assistant");
+        let mut insert_fresh = false;
         let seq = match existing {
             Some(row) => {
                 let seq: i64 = row.try_get("seq")?;
-                sqlx::query(
-                    "UPDATE messages SET local_id = ?, role = ?, content = ?, created_at = ? \
-                     WHERE session_id = ? AND id = ?",
-                )
-                .bind(&new.local_id)
-                .bind(&new.role)
-                .bind(&content_json)
-                .bind(new.created_at)
-                .bind(&new.session_id)
-                .bind(&new.id)
-                .execute(&mut *tx)
-                .await?;
-                seq
+                let held_content: String = row.try_get("content")?;
+                let held_at: i64 = row.try_get("created_at")?;
+                if is_answer && held_content != content_json {
+                    // The answer that was there stays, under an id of its own.
+                    let kept_id = kept_answer_id(&new.id, held_at);
+                    sqlx::query("UPDATE messages SET id = ? WHERE session_id = ? AND id = ?")
+                        .bind(&kept_id)
+                        .bind(&new.session_id)
+                        .bind(&new.id)
+                        .execute(&mut *tx)
+                        .await?;
+                    sqlx::query(
+                        "UPDATE message_search SET message_id = ? WHERE session_id = ? AND message_id = ?",
+                    )
+                    .bind(&kept_id)
+                    .bind(&new.session_id)
+                    .bind(&new.id)
+                    .execute(&mut *tx)
+                    .await?;
+                    insert_fresh = true;
+                    seq
+                } else {
+                    sqlx::query(
+                        "UPDATE messages SET local_id = ?, role = ?, content = ?, created_at = ? \
+                         WHERE session_id = ? AND id = ?",
+                    )
+                    .bind(&new.local_id)
+                    .bind(&new.role)
+                    .bind(&content_json)
+                    .bind(new.created_at)
+                    .bind(&new.session_id)
+                    .bind(&new.id)
+                    .execute(&mut *tx)
+                    .await?;
+                    seq
+                }
             }
             None => {
-                let seq = next_message_seq_in_tx(&mut tx, &new.session_id).await?;
-                sqlx::query(
-                    "INSERT INTO messages (id, session_id, seq, local_id, role, content, created_at) \
-                     VALUES (?, ?, ?, ?, ?, ?, ?)",
-                )
-                .bind(&new.id)
-                .bind(&new.session_id)
-                .bind(seq)
-                .bind(&new.local_id)
-                .bind(&new.role)
-                .bind(&content_json)
-                .bind(new.created_at)
-                .execute(&mut *tx)
-                .await?;
-                seq
+                insert_fresh = true;
+                0
             }
+        };
+        let seq = if insert_fresh {
+            let seq = next_message_seq_in_tx(&mut tx, &new.session_id).await?;
+            sqlx::query(
+                "INSERT INTO messages (id, session_id, seq, local_id, role, content, created_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(&new.id)
+            .bind(&new.session_id)
+            .bind(seq)
+            .bind(&new.local_id)
+            .bind(&new.role)
+            .bind(&content_json)
+            .bind(new.created_at)
+            .execute(&mut *tx)
+            .await?;
+            seq
+        } else {
+            seq
         };
         write_search_row(&mut tx, &new.session_id, &new.id, seq, &search_text).await?;
         tx.commit().await?;

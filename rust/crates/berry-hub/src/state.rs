@@ -196,6 +196,16 @@ pub struct AppState {
     /// What the session-task scheduler remembers between ticks (C-06, H-14).
     /// A short synchronous `std::sync::Mutex`: never held across an `.await`.
     pub task_runtime: std::sync::Arc<std::sync::Mutex<crate::session_tasks::TaskRuntime>>,
+    /// When each reasoning stream of a session first showed its text, read
+    /// from the log once per hub life (a transcript read places a thinking
+    /// block by it). A short synchronous `std::sync::Mutex`.
+    pub stream_starts: Arc<crate::transcript::StreamStarts>,
+    /// The highest turn number the hub handed a session's runner with a
+    /// prompt (in memory; seeded from the log after a restart). A restarted
+    /// runner numbers turns again from 1, and every id it gives a turn's
+    /// answer and thinking is made from that number. Held across the seed
+    /// read, so two prompts of one session are never handed one number.
+    pub turn_numbers: Arc<tokio::sync::Mutex<HashMap<String, u64>>>,
     next_sub_id: Arc<AtomicU64>,
     next_conn_id: Arc<AtomicU64>,
     id_counter: Arc<AtomicU64>,
@@ -266,6 +276,8 @@ impl AppState {
             task_runtime: std::sync::Arc::new(std::sync::Mutex::new(
                 crate::session_tasks::TaskRuntime::default(),
             )),
+            stream_starts: Arc::new(crate::transcript::StreamStarts::default()),
+            turn_numbers: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             next_sub_id: Arc::new(AtomicU64::new(1)),
             next_conn_id: Arc::new(AtomicU64::new(1)),
             id_counter: Arc::new(AtomicU64::new(0)),

@@ -465,6 +465,7 @@ pub async fn steer_queued_prompt(
                 return Err(err);
             }
         },
+        turn_number: Some(crate::http::next_turn_number(state, session_id).await),
     };
     let frame = match serde_json::to_value(&params) {
         Ok(value) => notification(methods::HUB_COMMAND_PROMPT, value),
@@ -597,6 +598,7 @@ async fn dispatch_next_queued_locked(state: &AppState, session_id: &str) {
                     return;
                 }
             },
+            turn_number: Some(crate::http::next_turn_number(state, session_id).await),
         };
         let frame = match serde_json::to_value(&params) {
             Ok(value) => notification(methods::HUB_COMMAND_PROMPT, value),
