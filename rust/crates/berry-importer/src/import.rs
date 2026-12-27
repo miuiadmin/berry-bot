@@ -120,13 +120,24 @@ impl LegacyOptions {
     }
 }
 
-/// When the old hub archived a session — its `metadata.lifecycleState` is
-/// `archived` — in epoch ms. An archived session without the moment is taken
-/// to have been archived at the dawn of time, which archives it here only if
+/// Reasons the old hub wrote when it archived a session by itself — when its
+/// runner went away or it restarted. They say what became of the old
+/// runner, not what the owner wanted.
+const HUB_OWN_ARCHIVE_REASONS: &[&str] = &["Hub restart", "Session crashed"];
+
+/// When a person had the old hub archive a session — its
+/// `metadata.lifecycleState` is `archived` and the reason is the hub's own
+/// work neither — in epoch ms. A session the old hub archived by itself is
+/// left as it is here. An archived session without the moment is taken to
+/// have been archived at the dawn of time, which archives it here only if
 /// nothing live ever happened to it on this hub.
 fn legacy_archived_at(legacy: &crate::legacy_sqlite::LegacySession) -> Option<i64> {
     let metadata = legacy.metadata.as_ref()?;
     if metadata.get("lifecycleState")?.as_str()? != "archived" {
+        return None;
+    }
+    let reason = metadata.get("archiveReason").and_then(Value::as_str);
+    if reason.is_some_and(|reason| HUB_OWN_ARCHIVE_REASONS.contains(&reason)) {
         return None;
     }
     Some(

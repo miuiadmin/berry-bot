@@ -1931,6 +1931,39 @@ async fn a_session_the_old_hub_archived_is_archived_here_unless_used_here() {
             .expect("import");
     assert_eq!(report.sessions_archived, 0);
 
+    // Archived by the old hub itself — its runner went away, it restarted:
+    // not the owner's doing. Such a session is left as it is here.
+    {
+        let conn = Connection::open(legacy.path()).unwrap();
+        let raw: String = conn
+            .query_row(
+                "SELECT metadata FROM sessions WHERE id = ?",
+                [SESSION_A],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let mut metadata: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
+        metadata["lifecycleState"] = json!("archived");
+        metadata["lifecycleStateSince"] = json!(archived_at + 3_600_000);
+        metadata["archivedBy"] = json!("cli");
+        metadata["archiveReason"] = json!("Hub restart");
+        conn.execute(
+            "UPDATE sessions SET metadata = ?1 WHERE id = ?2",
+            params![metadata.to_string(), SESSION_A],
+        )
+        .unwrap();
+    }
+    let report =
+        import_legacy_sqlite_with_async(legacy.path(), &db.url, false, &LegacyOptions::default())
+            .await
+            .expect("import");
+    assert_eq!(report.sessions_archived, 0);
+    assert_eq!(
+        store.get_session(SESSION_A).await.unwrap().unwrap().status,
+        "active",
+        "a session the old hub archived by itself stays open here"
+    );
+
     // Opened again here and used after the old hub archived it: the next
     // import leaves it open.
     sqlx::query("UPDATE sessions SET status = 'active' WHERE id = ?")
