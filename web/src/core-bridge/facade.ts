@@ -34,6 +34,8 @@ import { catalogRoutes } from './routes-catalog'
 import { searchRoutes } from './routes-search'
 import { sessionRoutes, setSessionEffort } from './routes-sessions'
 import { settingsRoutes } from './routes-settings'
+import { machineRoutes } from './routes-machine'
+import { sessionOpsRoutes } from './routes-session-ops'
 import { taskRoutes } from './routes-tasks'
 import {
     BerryCoreBridge,
@@ -875,6 +877,11 @@ const routes: RouteDef[] = [
     },
     // W1.6 static session routes (content-search, scratchlist-status, …) must
     // be matched before the generic `/api/sessions/:id` GET below.
+    // Session operations and what a session's machine does for the page
+    // (fork, rewind, restart, clear, receipts, skills, files, Git): before
+    // the generic `/api/sessions/:id` reads and before any degradation.
+    ...sessionOpsRoutes,
+    ...machineRoutes,
     ...searchRoutes,
     ...degradeRoutes,
     {
@@ -913,17 +920,35 @@ const routes: RouteDef[] = [
         handler: async (ctx) => {
             const sessionId = ctx.params[0]!
             const body = parseBodyObject(ctx.req)
-            if (!('name' in body) && !('titleLocked' in body)) {
+            // What the page changes on a session: its name and whether that
+            // name is locked, and whether its input is translated before it
+            // reaches the agent. A lock is changed on its own when the name
+            // stays (`name` absent), so the two are read separately.
+            const named = body.name !== undefined
+            const locked = typeof body.titleLocked === 'boolean'
+            const translated = typeof body.translateInput === 'boolean'
+            if (!named && !locked && !translated) {
                 throw new CoreBridgeError(
                     `HTTP 501 Not Implemented: legacy PATCH /api/sessions/:id fields ${Object.keys(body).join(',') || '(none)'} are not bridged yet`,
                     { status: 501, code: 'core_route_unmapped', hubMessage: 'legacy session patch not bridged yet' }
                 )
             }
-            const name = typeof body.name === 'string' ? body.name : ''
+            const bridge = ctx.facade.ensureBridge(ctx.token)
+            const hubBody: Record<string, unknown> = {}
+            // A name (`null` or empty clears it) goes to the hub as the title.
+            if (named) hubBody.title = typeof body.name === 'string' ? body.name.trim() : ''
+            if (locked) hubBody.titleLocked = body.titleLocked
+            if (translated) {
+                const dto = bridge.getSessionDto(sessionId)
+                hubBody.metadata = {
+                    ...(isRecord(dto?.metadata) ? dto.metadata : {}),
+                    translateInput: body.translateInput
+                }
+            }
             const raw = await coreRequest(ctx, 'PATCH', `/api/v1/sessions/${encodeURIComponent(sessionId)}`, {
-                body: { title: name.trim() }
+                body: hubBody
             })
-            if (isRecord(raw) && isRecord(raw.session)) ctx.facade.ensureBridge(ctx.token).rememberSessionDto(raw.session)
+            if (isRecord(raw) && isRecord(raw.session)) bridge.rememberSessionDto(raw.session)
             return { body: { ok: true } }
         }
     },
@@ -968,8 +993,12 @@ const routes: RouteDef[] = [
             const sessionId = ctx.params[0]!
             const body = parseBodyObject(ctx.req)
             const text = typeof body.text === 'string' ? body.text.trim() : ''
+            // The page sends the lock along with the text; it is kept when it comes.
             const raw = await coreRequest(ctx, 'PATCH', `/api/v1/sessions/${encodeURIComponent(sessionId)}`, {
-                body: { title: text }
+                body: {
+                    title: text,
+                    ...(typeof body.titleLocked === 'boolean' ? { titleLocked: body.titleLocked } : {})
+                }
             })
             if (isRecord(raw) && isRecord(raw.session)) ctx.facade.ensureBridge(ctx.token).rememberSessionDto(raw.session)
             return { body: { ok: true } }
@@ -1038,7 +1067,11 @@ const routes: RouteDef[] = [
             const localId = typeof body.localId === 'string' && body.localId.length > 0 ? body.localId : undefined
             const attachments = normalizeAttachmentRefs(body.attachments)
             const bridge = ctx.facade.ensureBridge(ctx.token)
-            const command = await bridge.sendPrompt(sessionId, text, localId, attachments.length > 0 ? { attachments } : {})
+            const commandId = typeof body.commandId === 'string' && body.commandId.length > 0 ? body.commandId : undefined
+            const command = await bridge.sendPrompt(sessionId, text, localId, {
+                ...(attachments.length > 0 ? { attachments } : {}),
+                ...(commandId ? { commandId } : {})
+            })
             // The Rust hub emits `prompt.consumed` only when a queued prompt is
             // dequeued; a prompt dispatched directly gets no acknowledgement
             // event. The old Web keeps its optimistic row out of the timeline

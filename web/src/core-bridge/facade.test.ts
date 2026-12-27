@@ -695,7 +695,7 @@ describe('legacy route table — writes and permissions', () => {
         expect(h.facade.diagnostics.manualUnreadNoop).toBe(1)
     })
 
-    it('rename/summary/pin/archive map to PATCH /sessions/:id; unsupported patch fields return 501', async () => {
+    it('rename/summary/pin/archive/translate map to PATCH /sessions/:id; unsupported patch fields return 501', async () => {
         const patches: Array<Record<string, unknown>> = []
         const handler: FakeHttpHandler = (req) => {
             if (req.path === '/api/v1/sessions/s1' && req.method === 'PATCH') {
@@ -707,22 +707,34 @@ describe('legacy route table — writes and permissions', () => {
         const h = createHarness(handler)
         makeS1View(h.views)
         await call(h.facade, 'PATCH', '/api/sessions/s1', { body: { name: '  Renamed  ', titleLocked: false } })
-        expect(patches[0]).toEqual({ title: 'Renamed' })
+        expect(patches[0]).toEqual({ title: 'Renamed', titleLocked: false })
         expect(h.facade.ensureBridge('tok-test').getSessionDto('s1')?.title).toBe('Renamed')
 
-        await call(h.facade, 'PATCH', '/api/sessions/s1/summary', { body: { text: 'Summary title' } })
-        expect(patches[1]).toEqual({ title: 'Summary title' })
+        // A lock changed on its own leaves the name alone (no empty title reaches the hub).
+        await call(h.facade, 'PATCH', '/api/sessions/s1', { body: { titleLocked: true } })
+        expect(patches[1]).toEqual({ titleLocked: true })
+
+        // Clearing a custom name unlocks it, as the page sends it.
+        await call(h.facade, 'PATCH', '/api/sessions/s1', { body: { name: null, titleLocked: false } })
+        expect(patches[2]).toEqual({ title: '', titleLocked: false })
+
+        // The translation switch is kept among the session's own settings.
+        await call(h.facade, 'PATCH', '/api/sessions/s1', { body: { translateInput: true } })
+        expect(patches[3]).toMatchObject({ metadata: { translateInput: true } })
+
+        await call(h.facade, 'PATCH', '/api/sessions/s1/summary', { body: { text: 'Summary title', titleLocked: true } })
+        expect(patches[4]).toEqual({ title: 'Summary title', titleLocked: true })
 
         await call(h.facade, 'PUT', '/api/sessions/s1/pin', { body: { mode: 'global' } })
-        expect(patches[2]).toEqual({ pinned: true })
+        expect(patches[5]).toEqual({ pinned: true })
 
         await call(h.facade, 'PUT', '/api/sessions/s1/pin', { body: { mode: 'none' } })
-        expect(patches[3]).toEqual({ pinned: false })
+        expect(patches[6]).toEqual({ pinned: false })
 
         await call(h.facade, 'POST', '/api/sessions/s1/archive', { body: {} })
-        expect(patches[4]).toEqual({ status: 'archived' })
+        expect(patches[7]).toEqual({ status: 'archived' })
 
-        const unsupported = await call(h.facade, 'PATCH', '/api/sessions/s1', { body: { translateInput: true } })
+        const unsupported = await call(h.facade, 'PATCH', '/api/sessions/s1', { body: { flavor: 'codex' } })
         expect(unsupported.status).toBe(501)
         expect(unsupported.json.code).toBe('core_route_unmapped')
     })
@@ -761,22 +773,23 @@ describe('legacy route table — writes and permissions', () => {
         expect(h.facade.supportsLegacyRoute('GET', '/api/sessions/s1/messages?limit=20')).toBe(true)
         expect(h.facade.supportsLegacyRoute('POST', '/api/auth')).toBe(true)
         expect(h.facade.supportsLegacyRoute('GET', '/api/bots')).toBe(true)
-        expect(h.facade.supportsLegacyRoute('GET', '/api/sessions/s1/export')).toBe(false)
+        expect(h.facade.supportsLegacyRoute('GET', '/api/sessions/s1/export')).toBe(true)
+        expect(h.facade.supportsLegacyRoute('GET', '/api/sessions/s1/agent-directory')).toBe(false)
     })
 })
 
 describe('unmapped routes, error shapes and legacy transport contract', () => {
     it('unmapped routes return 501 core_route_unmapped, count diagnostics, and never hit the hub', async () => {
         const h = createHarness(sessionHandler())
-        const res = await call(h.facade, 'GET', '/api/sessions/s1/export')
+        const res = await call(h.facade, 'GET', '/api/sessions/s1/agent-directory')
         expect(res.status).toBe(501)
         expect(res.json).toMatchObject({ code: 'core_route_unmapped' })
-        expect(String(res.json.error)).toContain('GET /api/sessions/s1/export')
-        expect(h.facade.diagnostics.unmappedLegacyRoutes.get('GET /api/sessions/s1/export')).toBe(1)
+        expect(String(res.json.error)).toContain('GET /api/sessions/s1/agent-directory')
+        expect(h.facade.diagnostics.unmappedLegacyRoutes.get('GET /api/sessions/s1/agent-directory')).toBe(1)
         expect(h.requests).toHaveLength(0)
 
-        await call(h.facade, 'GET', '/api/sessions/s1/export')
-        expect(h.facade.diagnostics.unmappedLegacyRoutes.get('GET /api/sessions/s1/export')).toBe(2)
+        await call(h.facade, 'GET', '/api/sessions/s1/agent-directory')
+        expect(h.facade.diagnostics.unmappedLegacyRoutes.get('GET /api/sessions/s1/agent-directory')).toBe(2)
     })
 
     it('hub errors are rewritten to {code, error:<message>, message} and keep HTTP <status> in the message', async () => {

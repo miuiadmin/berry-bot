@@ -7,7 +7,9 @@
  * (`200`, empty arrays / safe defaults) instead of `501`, so pages render
  * instead of turning red. Routes that actually map onto a Rust hub endpoint
  * (scratchlist single-entry, simple upload, file delete) do so; the rest are
- * documented as gaps in the W1.6 report.
+ * documented as gaps in the W1.6 report. Skills, slash commands, workspace
+ * files, Git and delivery verification left this table once the hub served
+ * them (`routes-machine.ts`, `routes-session-ops.ts`).
  */
 
 import { isCoreBridgeError, isRecord } from './index'
@@ -281,21 +283,8 @@ function handleChunkedStep(ctx: RouteContext): HandlerResult {
 }
 
 // ---------------------------------------------------------------------------
-// Safe empty workspace / git / verify-delivery / push
+// Safe empty cursor-chat-store / push
 // ---------------------------------------------------------------------------
-
-function handleVerifyDelivery(ctx: RouteContext): HandlerResult {
-    const body = parseBodyObject(ctx.req)
-    const localIds = Array.isArray(body.localIds)
-        ? body.localIds.filter((id): id is string => typeof id === 'string')
-        : []
-    return {
-        body: {
-            verdicts: localIds.map((localId) => ({ localId, state: 'unknown' })),
-            unsupported: true
-        }
-    }
-}
 
 export const degradeRoutes: RouteDef[] = [
     // Bots: never used by the Rust hub; the sidebar renders an empty Bots section.
@@ -398,28 +387,6 @@ export const degradeRoutes: RouteDef[] = [
         handler: async () => ({ body: { jobs: [], primary: null, primaryState: 'none' } })
     },
 
-    // Slash commands / skills: empty lists; the composer merges its built-ins.
-    {
-        method: 'GET',
-        pattern: new RegExp(`^/api/sessions/${ID}/slash-commands$`),
-        name: 'getSlashCommands',
-        handler: async () => ({ body: { success: true, commands: [] } })
-    },
-    {
-        method: 'GET',
-        pattern: new RegExp(`^/api/sessions/${ID}/skills$`),
-        name: 'getSkills',
-        handler: async () => ({ body: { success: true, skills: [] } })
-    },
-
-    // Message delivery verification: the old UI asks when a row is indeterminate.
-    {
-        method: 'POST',
-        pattern: new RegExp(`^/api/sessions/${ID}/messages/verify-delivery$`),
-        name: 'verifyDelivery',
-        handler: handleVerifyDelivery
-    },
-
     // Uploads: single upload maps to hub files; chunked init 404s to trigger the legacy fallback.
     {
         method: 'POST',
@@ -446,43 +413,6 @@ export const degradeRoutes: RouteDef[] = [
         handler: handleUploadDelete
     },
 
-    // Workspace files / git: no runner file RPC on the Rust hub — safe empty states.
-    {
-        method: 'GET',
-        pattern: new RegExp(`^/api/sessions/${ID}/directory$`),
-        name: 'listSessionDirectory',
-        handler: async () => ({ body: { success: true, entries: [] } })
-    },
-    {
-        method: 'GET',
-        pattern: new RegExp(`^/api/sessions/${ID}/files$`),
-        name: 'searchSessionFiles',
-        handler: async () => ({ body: { success: true, files: [] } })
-    },
-    {
-        method: 'GET',
-        pattern: new RegExp(`^/api/sessions/${ID}/file$`),
-        name: 'readSessionFile',
-        handler: async () => ({ body: { success: false, error: 'Workspace files are not available in core mode' } })
-    },
-    {
-        method: 'GET',
-        pattern: new RegExp(`^/api/sessions/${ID}/git-status$`),
-        name: 'getGitStatus',
-        handler: async () => ({ body: { success: true, stdout: '', stderr: '', exitCode: 0 } })
-    },
-    {
-        method: 'GET',
-        pattern: new RegExp(`^/api/sessions/${ID}/git-diff-numstat$`),
-        name: 'getGitDiffNumstat',
-        handler: async () => ({ body: { success: true, stdout: '', stderr: '', exitCode: 0 } })
-    },
-    {
-        method: 'GET',
-        pattern: new RegExp(`^/api/sessions/${ID}/git-diff-file$`),
-        name: 'getGitDiffFile',
-        handler: async () => ({ body: { success: true, stdout: '', stderr: '', exitCode: 0 } })
-    },
     {
         method: 'GET',
         pattern: new RegExp(`^/api/sessions/${ID}/cursor-chat-store$`),
