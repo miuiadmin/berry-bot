@@ -296,7 +296,9 @@ const SEED_MAX_TOTAL_CHARS: usize = 60_000;
 const SEED_READ_MESSAGES: i64 = 400;
 
 /// What a message row says, for the agent: the text of a user's prompt, or
-/// of an assistant's answer wherever its content keeps it.
+/// of an assistant's answer, wherever its content keeps it — as the hub
+/// writes it now (`text`, or an agent payload's text), or as a row brought
+/// over from the old hub keeps it (under `raw`).
 fn said(content: &Value) -> Option<String> {
     let text = |value: Option<&Value>| -> Option<String> {
         value
@@ -305,23 +307,40 @@ fn said(content: &Value) -> Option<String> {
             .filter(|text| !text.is_empty())
             .map(str::to_string)
     };
+    let blocks = |list: Option<&Value>| -> Option<String> {
+        match list? {
+            Value::String(whole) => (!whole.trim().is_empty()).then(|| whole.trim().to_string()),
+            Value::Array(_) => {
+                let parts: Vec<&str> = list?
+                    .as_array()?
+                    .iter()
+                    .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
+                    .filter_map(|block| block.get("text").and_then(Value::as_str))
+                    .filter(|part| !part.trim().is_empty())
+                    .collect();
+                (!parts.is_empty()).then(|| parts.join("\n\n"))
+            }
+            _ => None,
+        }
+    };
     if let Some(text) = text(content.get("text")) {
         return Some(text);
+    }
+    if let Some(raw) = content.get("raw") {
+        // An agent's own log line, as the old hub kept it: what was said is
+        // its message's content.
+        let spoken = ["/content/data/message/content", "/content/message/content", "/message/content"]
+            .iter()
+            .find_map(|pointer| blocks(raw.pointer(pointer)));
+        return spoken.or_else(|| {
+            let found = berry_store::extract_searchable_text(raw.get("content").unwrap_or(raw));
+            (!found.is_empty()).then_some(found)
+        });
     }
     let data = content.get("data")?;
     if let Some(text) = text(data.get("text")).or_else(|| text(data.get("message"))) {
         return Some(text);
     }
-    let blocks = |list: Option<&Value>| -> Option<String> {
-        let parts: Vec<&str> = list?
-            .as_array()?
-            .iter()
-            .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
-            .filter_map(|block| block.get("text").and_then(Value::as_str))
-            .filter(|part| !part.trim().is_empty())
-            .collect();
-        (!parts.is_empty()).then(|| parts.join("\n\n"))
-    };
     blocks(data.get("content")).or_else(|| blocks(content.get("content")))
 }
 
@@ -403,4 +422,68 @@ pub(crate) async fn forget_seed(state: &AppState, session_id: &str) {
         .store
         .set_session_metadata_key(session_id, SEED_HISTORY_KEY, None)
         .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_row_says_is_found_wherever_its_content_keeps_it() {
+        // As the hub writes a row now.
+        assert_eq!(said(&json!({ "type": "text", "text": " fix the login " })).as_deref(), Some("fix the login"));
+        assert_eq!(said(&json!({ "type": "agent", "data": { "text": "done" } })).as_deref(), Some("done"));
+        assert_eq!(
+            said(&json!({ "type": "agent", "data": { "content": [{ "type": "thinking", "text": "…" }, { "type": "text", "text": "done" }] } })).as_deref(),
+            Some("done")
+        );
+        // As a row brought over from the old hub keeps an agent's own log line.
+        let line = |content: Value| json!({ "type": "legacy", "raw": { "meta": {}, "role": "user", "content": { "type": "output", "data": { "message": { "role": "user", "content": content } } } } });
+        assert_eq!(said(&line(json!("fix the login"))).as_deref(), Some("fix the login"));
+        assert_eq!(
+            said(&line(json!([{ "type": "thinking", "thinking": "…" }, { "type": "text", "text": "done" }]))).as_deref(),
+            Some("done")
+        );
+        assert!(said(&json!({ "type": "tool", "tool": "read" })).is_none());
+        assert!(said(&json!({ "type": "text", "text": "   " })).is_none());
+    }
+
+    #[test]
+    fn the_conversation_drops_its_oldest_when_it_is_too_long() {
+        let pairs: Vec<(String, String)> = (0..60).map(|n| ("user".to_string(), format!("turn {n}"))).collect();
+        let kept = bounded(pairs);
+        assert_eq!(kept.len(), SEED_MAX_MESSAGES);
+        assert_eq!(kept[0].text, "turn 20");
+        assert_eq!(kept.last().unwrap().text, "turn 59");
+        let long: Vec<(String, String)> = (0..10)
+            .map(|n| ("assistant".to_string(), "x".repeat(SEED_MAX_TEXT_CHARS + 500)))
+            .chain(std::iter::once(("user".to_string(), "the last".to_string())))
+            .collect();
+        let kept = bounded(long);
+        assert!(kept.iter().map(|message| message.text.chars().count()).sum::<usize>() <= SEED_MAX_TOTAL_CHARS);
+        assert_eq!(kept.last().unwrap().text, "the last");
+        assert!(kept.iter().all(|message| message.text.chars().count() <= SEED_MAX_TEXT_CHARS));
+    }
+
+    #[test]
+    fn a_prompt_the_agent_never_took_is_not_part_of_what_it_heard() {
+        let row = |role: &str, invoked: Option<i64>, text: &str| berry_store::MessageRow {
+            id: String::new(),
+            session_id: String::new(),
+            seq: 0,
+            local_id: None,
+            role: Some(role.to_string()),
+            content: json!({ "type": "text", "text": text }),
+            created_at: 0,
+            invoked_at: invoked,
+            delivery_state: String::new(),
+        };
+        let rows = vec![
+            row("user", Some(1), "taken"),
+            row("assistant", None, "answered"),
+            row("user", None, "never taken"),
+        ];
+        let said = said_of(&rows);
+        assert_eq!(said, vec![("user".to_string(), "taken".to_string()), ("assistant".to_string(), "answered".to_string())]);
+    }
 }

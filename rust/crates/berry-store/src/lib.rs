@@ -44,6 +44,7 @@ pub use drafts::{DraftRow, NewDraft};
 pub use error::{Result, StoreError};
 pub use fork::{MessageCut, PromptCut};
 pub use maintenance::{ExpiredUploadsPrune, MaintenanceStatus};
+pub use messages::extract_searchable_text;
 pub use models::*;
 pub use observations::{NewObservation, ObservationFilter, ObservationRow};
 pub use projection::{

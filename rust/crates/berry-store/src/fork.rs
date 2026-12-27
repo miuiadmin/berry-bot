@@ -35,7 +35,11 @@ use crate::{Result, Store, StoreError};
 /// - A source non-object (string/number/array) is preserved under
 ///   `sourceMetadata` in a fresh object.
 /// - A missing/null source metadata yields just the lineage object.
-fn fork_metadata(source: Option<&Value>, source_id: &str, upto: i64) -> Value {
+///
+/// Not kept: the agent's own session id the source runs on, and the
+/// conversation kept to tell an agent — the fork begins a native session of
+/// its own, and the hub keeps a seed of its own for it.
+fn fork_metadata(source: Option<&Value>, source_id: &str, upto: i64, agent: &str) -> Value {
     let mut map = match source {
         Some(Value::Object(existing)) => existing.clone(),
         Some(other) if !other.is_null() => {
@@ -45,6 +49,8 @@ fn fork_metadata(source: Option<&Value>, source_id: &str, upto: i64) -> Value {
         }
         _ => Map::new(),
     };
+    map.remove(berry_protocol::native_session_metadata_key(agent).as_str());
+    map.remove("seedHistory");
     map.insert(
         "forkedFrom".to_string(),
         Value::String(source_id.to_string()),
@@ -363,7 +369,12 @@ impl Store {
             }
         }
 
-        let metadata = fork_metadata(source.metadata.as_ref(), source_id, upto);
+        let metadata = fork_metadata(
+            source.metadata.as_ref(),
+            source_id,
+            upto,
+            source.agent.as_deref().unwrap_or_default(),
+        );
         let metadata_json = serde_json::to_string(&metadata)?;
         let tag_value = match tag {
             Some(t) => Some(t.to_string()),
