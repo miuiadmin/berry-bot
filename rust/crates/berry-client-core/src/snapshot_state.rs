@@ -24,8 +24,9 @@
 use std::fmt;
 
 use berry_protocol::{
-    BackgroundTaskRecord, BerryEvent, EventCursor, GoalRecord, PermissionRequestRecord, PlanRecord,
-    QuestionRecord, SessionDto, SubagentRecord, ToolCallRecord, UsageRecord, WorkflowRecord,
+    BackgroundTaskRecord, BerryEvent, BerryEventPayload, EventCursor, GoalRecord,
+    PermissionRequestRecord, PlanRecord, QuestionRecord, SessionDto, SubagentRecord,
+    ToolCallRecord, UsageRecord, WorkflowRecord,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -33,7 +34,7 @@ use serde_json::Value;
 use crate::state::{
     ClientState, CompactionItem, DiffArtifact, ErrorEntry, GoalCommandInfo, ImageArtifact,
     NoticeItem, PromptState, PromptStatus, PromptWaitState, SessionModeInfo, SessionState,
-    StateChange, TurnState, apply_event, reset_session_for_resync,
+    StateChange, StreamBuffer, TurnState, apply_event, reset_session_for_resync,
 };
 
 /// Authoritative session snapshot returned by
@@ -108,6 +109,40 @@ pub fn apply_remote_snapshot(
     }
     let cursor = snapshot.cursor;
     let mut changes = reset_session_for_resync(state, session_id, "snapshot_sync");
+    // A recent-events window can begin in the middle of a stream (the runner
+    // only keeps sending deltas; the stream started before the window). Seed
+    // such a stream at the offset its first delta carries so replay appends
+    // from there instead of flagging a desync for the part older than the
+    // window. Streams whose first event is a snapshot or starts at zero need
+    // no seed.
+    if let Some(session) = state.sessions.get_mut(session_id) {
+        // Seat the snapshot's epoch before replay so the first event does not
+        // reset the volatile state (and wipe the seeded streams below).
+        session.epoch = cursor.epoch;
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for event in &snapshot.recent_events {
+            match &event.payload {
+                BerryEventPayload::MessageDelta { stream, offset, .. }
+                | BerryEventPayload::ThinkingDelta { stream, offset, .. } => {
+                    if seen.insert(stream.stream_id.clone()) && *offset > 0 {
+                        let mut buf = StreamBuffer::new(
+                            &stream.stream_id,
+                            stream.kind,
+                            event.turn_id.clone(),
+                            event.seq,
+                        );
+                        buf.offset = *offset;
+                        session.streams.insert(stream.stream_id.clone(), buf);
+                    }
+                }
+                BerryEventPayload::MessageSnapshot { stream, .. }
+                | BerryEventPayload::ThinkingSnapshot { stream, .. } => {
+                    seen.insert(stream.stream_id.clone());
+                }
+                _ => {}
+            }
+        }
+    }
     let mut applied = 0usize;
     for event in &snapshot.recent_events {
         changes.extend(apply_event(state, event));

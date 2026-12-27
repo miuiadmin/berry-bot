@@ -515,3 +515,79 @@ async fn list_messages_window_paginates_before_and_after_without_gaps() {
 fn ids_and_seqs(rows: &[berry_store::MessageRow]) -> Vec<(&str, i64)> {
     rows.iter().map(|r| (r.id.as_str(), r.seq)).collect()
 }
+
+#[tokio::test]
+async fn list_messages_by_position_orders_by_time_then_seq() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let store = &db.store;
+    let sid = make_session(store, "position-pages").await;
+
+    // Insertion (seq) order differs from timeline (created_at, seq) order:
+    // m3 is inserted after m2 but sits between m1 and m2 by time.
+    for (id, seq, created_at) in [
+        ("m1", 1_i64, 100_i64),
+        ("m2", 2, 300),
+        ("m3", 3, 200),
+        ("m4", 4, 400),
+    ] {
+        let mut row = msg(id, &sid, seq, "user", id);
+        row.created_at = created_at;
+        store.insert_message(row).await.unwrap();
+    }
+
+    let ids =
+        |rows: Vec<berry_store::MessageRow>| rows.into_iter().map(|r| r.id).collect::<Vec<_>>();
+    let by_pos = |rows: Vec<berry_store::MessageRow>| {
+        rows.into_iter()
+            .map(|r| (r.id, r.created_at, r.seq))
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        by_pos(
+            store
+                .list_messages_by_position(&sid, 2, None, None, None)
+                .await
+                .unwrap()
+        ),
+        vec![("m2".into(), 300, 2), ("m4".into(), 400, 4)]
+    );
+    assert_eq!(
+        by_pos(
+            store
+                .list_messages_by_position(&sid, 10, Some((300, 2)), None, None)
+                .await
+                .unwrap()
+        ),
+        vec![("m1".into(), 100, 1), ("m3".into(), 200, 3),]
+    );
+    assert_eq!(
+        by_pos(
+            store
+                .list_messages_by_position(&sid, 10, None, Some((100, 1)), None)
+                .await
+                .unwrap()
+        ),
+        vec![
+            ("m3".into(), 200, 3),
+            ("m2".into(), 300, 2),
+            ("m4".into(), 400, 4),
+        ]
+    );
+    // `until` is inclusive and bounds an `after` page.
+    assert_eq!(
+        ids(store
+            .list_messages_by_position(&sid, 10, None, Some((100, 1)), Some((250, 0)))
+            .await
+            .unwrap()),
+        vec!["m3".to_string()]
+    );
+    assert_eq!(
+        store.message_head_position(&sid).await.unwrap(),
+        Some((400, 4))
+    );
+    assert_eq!(store.message_head_position("missing").await.unwrap(), None);
+}

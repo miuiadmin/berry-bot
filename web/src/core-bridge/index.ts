@@ -56,7 +56,7 @@ import type {
     SessionListItem,
     SnapshotStateLike
 } from './projections'
-import { transcriptSeqIn } from './transcript'
+import { noteTranscriptEventsFromSnapshot, transcriptSeqIn } from './transcript'
 import { loadBerryCore } from './wasm'
 import type { CoreHandle, LoadedCore } from './wasm'
 
@@ -334,6 +334,10 @@ export class BerryCoreBridge {
     private readonly resyncQueued = new Set<string>()
     private readonly queuedResyncReasons = new Map<string, string>()
     private readonly resyncPromises = new Map<string, Promise<void>>()
+    /** One snapshot fetch per session at a time: several callers (session detail,
+     *  the event stream's open, a resync) asking together share the same answer
+     *  instead of downloading and replaying the snapshot two or three times. */
+    private readonly snapshotLoads = new Map<string, Promise<CoreSnapshotLoadResult>>()
     private resyncCount = 0
 
     // Projection logs (pending seen-at, request metadata, resolved log)
@@ -900,7 +904,17 @@ export class BerryCoreBridge {
     // Snapshot loading (fixed order)
     // -----------------------------------------------------------------------
 
-    private async loadSnapshotInternal(sessionId: string, options: CoreSnapshotLoadOptions = {}): Promise<CoreSnapshotLoadResult> {
+    private loadSnapshotInternal(sessionId: string, options: CoreSnapshotLoadOptions = {}): Promise<CoreSnapshotLoadResult> {
+        const existing = this.snapshotLoads.get(sessionId)
+        if (existing) return existing
+        const load = this.performSnapshotLoad(sessionId, options).finally(() => {
+            if (this.snapshotLoads.get(sessionId) === load) this.snapshotLoads.delete(sessionId)
+        })
+        this.snapshotLoads.set(sessionId, load)
+        return load
+    }
+
+    private async performSnapshotLoad(sessionId: string, options: CoreSnapshotLoadOptions = {}): Promise<CoreSnapshotLoadResult> {
         this.assertSessionId(sessionId)
         await this.ensureInit()
         if (this.disposed) throw new CoreBridgeError('Bridge is disposed', { code: 'disposed' })
@@ -951,7 +965,10 @@ export class BerryCoreBridge {
 
             // Scan resolved permission/question events + record tool event
             // timestamps BEFORE applying (these logs are independent of wasm
-            // state and feed projections / synthetic tool-card history).
+            // state and feed projections / synthetic tool-card history). The
+            // tool timings describe this snapshot's window: the synthetic
+            // history replays only the tools in it.
+            this.toolTimingsBySession.delete(sessionId)
             for (const event of recentEvents) this.scanBerryEvent(event)
 
             const snapshotJson = JSON.stringify(snap)
@@ -987,6 +1004,20 @@ export class BerryCoreBridge {
                 }
             }
 
+            // The snapshot's recentEvents are transcript history too: remember where
+            // the transcript last changed so a read-through page keeps the session
+            // read when status-only events (a turn ending, a prompt settling) follow.
+            noteTranscriptEventsFromSnapshot(this, sessionId, recentEvents)
+            // The snapshot export begins by resetting the session (reporting a
+            // `needs_resync` / `stream_desync` for that reset and for any stream
+            // window that started mid-stream) and ends by seating the cursor and
+            // clear of that flag. Those internal signals must not look like a live
+            // gap to subscribers: they would ask the old window to invalidate
+            // itself on every snapshot.
+            const settledChanges = changes.filter((change) => {
+                if (!isRecord(change)) return true
+                return change.type !== 'needs_resync' && change.type !== 'stream_desync'
+            })
             const normalizedDto = normalizeSessionDto(snap.session)
             // `GET /api/v1/sessions/{id}/snapshot` returns `session.to_dto()`
             // WITHOUT the caller-scoped read fields that `GET /sessions` and
@@ -1003,16 +1034,16 @@ export class BerryCoreBridge {
                     normalizedDto.lastReadSeq = previousDto.lastReadSeq
                 }
             }
-            this.sessionDtos.set(sessionId, normalizedDto)
+            this.sessionDtos.set(sessionId, this.withTranscriptSeq(normalizedDto))
             this.cursors.set(sessionId, cursor)
             loaded = true
-            this.emitStateChanges(changes)
+            this.emitStateChanges(settledChanges)
             return {
                 session: normalizedDto,
                 cursor,
                 recentEvents,
                 state,
-                changes
+                changes: settledChanges
             }
         } catch (error) {
             if (isCoreBridgeError(error)) throw error

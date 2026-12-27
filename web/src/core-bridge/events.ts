@@ -53,7 +53,7 @@ import type {
     NormalizedSessionView,
     PlanEntryLike
 } from './projections'
-import { noteTranscriptEvent, transcriptSeqOf } from './transcript'
+import { TRANSCRIPT_EVENT_TYPE, noteTranscriptEvent, transcriptSeqOf } from './transcript'
 import type { BerryCoreBridge, ConnectionChangeListener, StateChange, StateChangeListener } from './index'
 
 const PERMISSION_MODES = new Set([
@@ -63,9 +63,6 @@ const PERMISSION_MODES = new Set([
 
 const OPEN_TOOL_STATUSES = new Set(['pending', 'in_progress', 'awaiting_approval'])
 const ACTIVE_BACKGROUND_STATUSES = new Set(['running', 'monitoring', 'waiting', 'blocked'])
-/** Events that put or change something in a session's transcript. The others only change its status (a turn
- *  starting or ending, a prompt on its way, usage, settings): they do not count as new reading. */
-const TRANSCRIPT_EVENT = /^(?:message|thinking|tool|notice|artifact|error|context\.compaction|plan|goal|background|subagent|workflow|permission|question)\./
 
 export interface CoreEventHubDiagnostics {
     unmappedEventTypes: Map<string, number>
@@ -476,7 +473,7 @@ export class CoreEventHub {
             if (seen.has(key)) return
             seen.add(key)
         }
-        if (TRANSCRIPT_EVENT.test(type) && epoch !== null && seq !== null) {
+        if (TRANSCRIPT_EVENT_TYPE.test(type) && epoch !== null && seq !== null) {
             noteTranscriptEvent(this.bridge, sessionId, epoch, seq)
         }
         try {
@@ -1391,12 +1388,18 @@ export class CoreEventHub {
         const timings = this.bridgeToolTimings(sessionId)
         const entries: Array<{ at: number; id: string; content: Record<string, unknown>; text?: string | null }> = []
 
-        vm.raw.tools.forEach((tool, index) => {
+        vm.raw.tools.forEach((tool) => {
             const callId = typeof tool.callId === 'string' ? tool.callId : ''
             if (!callId) return
+            // Only tools the snapshot's recent-events window (or a live frame)
+            // really carried are replayed into the timeline: the hub's state
+            // keeps up to 200 tools from the whole session, and emitting them
+            // all would fill the old window with stale cards dated `base` and
+            // push the real rows out.
             const timing = timings?.get(callId)
-            const callAt = timing?.firstSeen ?? base + index * 2
-            const resultAt = Math.max(callAt, timing?.lastSeen ?? callAt + 1)
+            if (!timing) return
+            const callAt = timing.firstSeen
+            const resultAt = Math.max(callAt, timing.lastSeen)
             const call = projectToolCallMessage(tool, callAt)
             if (call) entries.push({ at: callAt, id: call.id, content: call.content as Record<string, unknown>, text: call.text })
             const result = projectToolResultMessage(tool, resultAt)

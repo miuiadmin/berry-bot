@@ -1470,6 +1470,13 @@ struct MessageListResponse {
 /// Message `seq` is one per-session monotonically increasing sequence assigned
 /// at projection time (`insert_message_next_seq`), so backward and forward
 /// walks over it visit every projected row exactly once.
+///
+/// With `order=position` the page is ordered by the legacy timeline position
+/// `(createdAt, seq)` instead, with `beforeAt`/`afterAt` (and optional
+/// `untilAt`+`until`, inclusive) naming the position cursor; `before`/`after`
+/// carry the seq part of that cursor. The old Web's message window pages by
+/// that position, which can differ from insertion (seq) order for queued
+/// prompts.
 async fn list_messages(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1485,11 +1492,30 @@ async fn list_messages(
         "afterSeq",
         "invalid_after",
     )?);
-    let rows = state
-        .store
-        .list_messages_window(&id, limit, before, after)
-        .await
-        .map_err(ApiError::from_store)?;
+    let by_position = query
+        .get("order")
+        .map(|value| value.trim() == "position")
+        .unwrap_or(false);
+    let rows = if by_position {
+        let before_at = parse_opt_i64_query(&query, "beforeAt", "invalid_before")?;
+        let after_at = parse_opt_i64_query(&query, "afterAt", "invalid_after")?;
+        let until_at = parse_opt_i64_query(&query, "untilAt", "invalid_until")?;
+        let until_seq = parse_opt_i64_query(&query, "until", "invalid_until")?;
+        let before_pos = before_at.map(|at| (at, before.unwrap_or(i64::MAX)));
+        let after_pos = after_at.map(|at| (at, after.unwrap_or(0)));
+        let until_pos = until_at.map(|at| (at, until_seq.unwrap_or(i64::MAX)));
+        state
+            .store
+            .list_messages_by_position(&id, limit, before_pos, after_pos, until_pos)
+            .await
+            .map_err(ApiError::from_store)?
+    } else {
+        state
+            .store
+            .list_messages_window(&id, limit, before, after)
+            .await
+            .map_err(ApiError::from_store)?
+    };
     Ok(Json(MessageListResponse {
         messages: rows.into_iter().map(MessageDto::from).collect(),
     }))

@@ -16,6 +16,10 @@
  * test's stand-in) never see each other's sessions.
  */
 
+/** Events that put or change something in a session's transcript. The others only change its status (a turn
+ *  starting or ending, a prompt on its way, usage, settings): they do not count as new reading. */
+export const TRANSCRIPT_EVENT_TYPE = /^(?:message|thinking|tool|notice|artifact|error|context\.compaction|plan|goal|background|subagent|workflow|permission|question)\./
+
 interface TranscriptPosition {
     epoch: number
     seq: number
@@ -51,4 +55,20 @@ export function transcriptSeqOf(owner: object, sessionId: string): number | null
 export function transcriptSeqIn(owner: object, sessionId: string, epoch: number): number | null {
     const seen = positions.get(owner)?.get(sessionId)
     return seen && seen.epoch === epoch ? seen.seq : null
+}
+
+/** Note the latest transcript position among a snapshot's `recentEvents`
+ *  (their payload type and journal coordinates). */
+export function noteTranscriptEventsFromSnapshot(owner: object, sessionId: string, events: readonly unknown[]): void {
+    for (const entry of events) {
+        if (typeof entry !== 'object' || entry === null) continue
+        const event = entry as { epoch?: unknown; seq?: unknown; payload?: unknown }
+        const payload = event.payload
+        if (typeof payload !== 'object' || payload === null) continue
+        const type = (payload as { type?: unknown }).type
+        if (typeof type !== 'string' || !TRANSCRIPT_EVENT_TYPE.test(type)) continue
+        if (typeof event.epoch === 'number' && typeof event.seq === 'number') {
+            noteTranscriptEvent(owner, sessionId, event.epoch, event.seq)
+        }
+    }
 }

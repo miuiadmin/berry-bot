@@ -123,12 +123,14 @@ interface HubHarness {
     setView: (raw: NormalizedSessionView, dto?: NormalizedSessionDto) => void
     setDto: (dto: NormalizedSessionDto) => void
     patchCalls: Array<{ sessionId: string; patch: Record<string, unknown> }>
+    setToolTimings: (next: Iterable<[string, { firstSeen: number; lastSeen: number }]>) => void
     fireState: (changes: StateChange[]) => void
 }
 
 function createHubHarness(): HubHarness {
     let dto = dtoOf()
     let raw = rawView()
+    let toolTimings = new Map<string, { firstSeen: number; lastSeen: number }>()
     const berryListeners = new Set<(sessionId: string, event: Record<string, unknown>) => void>()
     const stateListeners = new Set<(changes: StateChange[]) => void>()
     const patchCalls: Array<{ sessionId: string; patch: Record<string, unknown> }> = []
@@ -152,6 +154,9 @@ function createHubHarness(): HubHarness {
         },
         getSessionDto(sessionId: string) {
             return sessionId === 's1' ? { ...dto } : null
+        },
+        toolTimings(sessionId: string) {
+            return sessionId === 's1' ? new Map(toolTimings) : new Map()
         }
     } as unknown as BerryCoreBridge
     const hub = new CoreEventHub({ bridge, now: () => 1_000 })
@@ -170,6 +175,7 @@ function createHubHarness(): HubHarness {
         },
         setDto(nextDto) { dto = nextDto },
         patchCalls,
+        setToolTimings(next) { toolTimings = new Map(next) },
         fireState(changes) { for (const listener of [...stateListeners]) listener(changes) }
     }
 }
@@ -1140,6 +1146,7 @@ describe('W1.6 extended events — subagent / workflow / artifact / notice / set
 
     it('markOpen and snapshot resync replay snapshot tools / goal / errors as legacy rows', () => {
         const h = createHubHarness()
+        h.setToolTimings([['c1', { firstSeen: 500, lastSeen: 900 }]])
         h.setView(rawView({
             lastSeq: 9,
             tools: [{ callId: 'c1', name: 'Bash', status: 'completed', input: { command: 'ls' }, output: 'ok' }],
@@ -1155,6 +1162,21 @@ describe('W1.6 extended events — subagent / workflow / artifact / notice / set
         h.fireState([{ type: 'snapshot_applied', sessionId: 's1', epoch: 1 }])
         expect(emitted(h)[0]).toEqual({ type: 'messages-invalidated', sessionId: 's1' })
         expect(received(h).map((event) => event.message!.id).sort()).toEqual(['error:current', 'goal:g1', 'tool-call:c1', 'tool-result:c1'])
+    })
+
+    it('snapshot replay leaves out tools older than the snapshot window (no timing)', () => {
+        const h = createHubHarness()
+        h.setToolTimings([['recent', { firstSeen: 800, lastSeen: 900 }]])
+        h.setView(rawView({
+            lastSeq: 9,
+            tools: [
+                { callId: 'old-1', name: 'Bash', status: 'completed', input: { command: 'ls' }, output: 'ok' },
+                { callId: 'old-2', name: 'Read', status: 'completed', input: { path: 'x' }, output: 'y' },
+                { callId: 'recent', name: 'Bash', status: 'completed', input: { command: 'pwd' }, output: '/' }
+            ]
+        }))
+        h.hub.markOpen('s1')
+        expect(received(h).map((event) => event.message!.id).sort()).toEqual(['tool-call:recent', 'tool-result:recent'])
     })
 })
 

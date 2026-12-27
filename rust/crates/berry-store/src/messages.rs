@@ -791,6 +791,108 @@ impl Store {
         Ok(out)
     }
 
+    /// List projected messages ordered by the legacy timeline position
+    /// `(created_at, seq)` — the order the old Web's message window uses.
+    ///
+    /// - `before`: exclusive upper bound position; returns the newest `limit`
+    ///   rows below it, ascending by position.
+    /// - `after`: exclusive lower bound position; returns the earliest `limit`
+    ///   rows above it, ascending by position (bounded above by `until`, an
+    ///   inclusive upper bound, when given).
+    /// - neither: returns the newest `limit` rows, ascending by position.
+    ///
+    /// `before` takes precedence when both bounds are given.
+    pub async fn list_messages_by_position(
+        &self,
+        session_id: &str,
+        limit: i64,
+        before: Option<(i64, i64)>,
+        after: Option<(i64, i64)>,
+        until: Option<(i64, i64)>,
+    ) -> Result<Vec<MessageRow>> {
+        let limit = limit.clamp(1, 500);
+        let (rows, flip) = match (before, after) {
+            (Some((at, seq)), _) => {
+                let sql = format!(
+                    "SELECT {MESSAGE_COLUMNS} FROM messages \
+                     WHERE session_id = ? AND (created_at < ? OR (created_at = ? AND seq < ?)) \
+                     ORDER BY created_at DESC, seq DESC LIMIT ?"
+                );
+                let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .bind(session_id)
+                    .bind(at)
+                    .bind(at)
+                    .bind(seq)
+                    .bind(limit)
+                    .fetch_all(&self.pool)
+                    .await?;
+                (rows, true)
+            }
+            (None, Some((at, seq))) => {
+                let sql = match until {
+                    Some(_) => format!(
+                        "SELECT {MESSAGE_COLUMNS} FROM messages \
+                         WHERE session_id = ? \
+                           AND (created_at > ? OR (created_at = ? AND seq > ?)) \
+                           AND (created_at < ? OR (created_at = ? AND seq <= ?)) \
+                         ORDER BY created_at ASC, seq ASC LIMIT ?"
+                    ),
+                    None => format!(
+                        "SELECT {MESSAGE_COLUMNS} FROM messages \
+                         WHERE session_id = ? AND (created_at > ? OR (created_at = ? AND seq > ?)) \
+                         ORDER BY created_at ASC, seq ASC LIMIT ?"
+                    ),
+                };
+                let query = sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .bind(session_id)
+                    .bind(at)
+                    .bind(at)
+                    .bind(seq);
+                let query = match until {
+                    Some((until_at, until_seq)) => {
+                        query.bind(until_at).bind(until_at).bind(until_seq)
+                    }
+                    None => query,
+                };
+                let rows = query.bind(limit).fetch_all(&self.pool).await?;
+                (rows, false)
+            }
+            (None, None) => {
+                let sql = format!(
+                    "SELECT {MESSAGE_COLUMNS} FROM messages \
+                     WHERE session_id = ? ORDER BY created_at DESC, seq DESC LIMIT ?"
+                );
+                let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .bind(session_id)
+                    .bind(limit)
+                    .fetch_all(&self.pool)
+                    .await?;
+                (rows, true)
+            }
+        };
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            out.push(row_to_message(row)?);
+        }
+        if flip {
+            out.reverse();
+        }
+        Ok(out)
+    }
+
+    /// The newest timeline position `(created_at, seq)` of a session's
+    /// projected messages, or `None` when the session has none.
+    pub async fn message_head_position(&self, session_id: &str) -> Result<Option<(i64, i64)>> {
+        let row: Option<(i64, i64)> = sqlx::query_as(
+            "SELECT created_at, seq FROM messages WHERE session_id = ? \
+             ORDER BY created_at DESC, seq DESC LIMIT 1",
+        )
+        .bind(session_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row)
+    }
+
     /// List messages for a session in ascending seq order (tail window).
     pub async fn list_messages(
         &self,

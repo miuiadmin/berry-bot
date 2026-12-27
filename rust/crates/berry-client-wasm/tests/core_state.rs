@@ -346,6 +346,47 @@ fn apply_remote_snapshot_json_seats_title_cursor_state_and_events() {
 }
 
 #[test]
+fn apply_remote_snapshot_json_continues_a_stream_started_before_the_window() {
+    let mut core = BerryCore::new();
+    // The recent-events window begins mid-stream: the first delta carries an
+    // offset past zero (the earlier text predates the snapshot window).
+    let snapshot = json!({
+        "session": {"id": "s1", "title": "Mid-stream", "status": "active"},
+        "cursor": {"epoch": 1, "seq": 2},
+        "recentEvents": [
+            event_value(&delta_event("s1", "evt_a", 1, 1, 5, "tail")),
+            event_value(&delta_event("s1", "evt_b", 1, 2, 9, "end")),
+        ]
+    })
+    .to_string();
+    let changes: Vec<Value> =
+        serde_json::from_str(&core.apply_remote_snapshot_json("s1", &snapshot).unwrap()).unwrap();
+    assert_eq!(changes[0]["type"], "needs_resync");
+    assert_eq!(changes[0]["reason"], "snapshot_sync");
+    assert!(
+        !changes.iter().any(|c| matches!(
+            c["type"].as_str(),
+            Some("stream_desync") | Some("needs_resync")
+        ) && c["reason"].as_str() != Some("snapshot_sync")),
+        "replaying a mid-stream window must not flag a stream desync: {changes:?}"
+    );
+    let view: Value = serde_json::from_str(&core.session_view_json("s1").unwrap()).unwrap();
+    assert_eq!(view["streams"][0]["text"], "tailend");
+    assert_eq!(view["needsResync"], false);
+
+    // A live delta continuing at offset 12 appends without a desync.
+    let next: Vec<Value> = serde_json::from_str(
+        &core
+            .apply_event_json(&delta_event("s1", "evt_c", 1, 3, 12, "!"))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(next.iter().all(|c| c["type"] != "needs_resync"));
+    let view: Value = serde_json::from_str(&core.session_view_json("s1").unwrap()).unwrap();
+    assert_eq!(view["streams"][0]["text"], "tailend!");
+}
+
+#[test]
 fn apply_remote_snapshot_json_rejects_mismatch_and_invalid_json_without_mutating_state() {
     let mut core = BerryCore::new();
     core.apply_event_json(&sample_event("s1", "evt_1", 1, "keep"))

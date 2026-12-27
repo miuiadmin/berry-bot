@@ -1387,96 +1387,197 @@ function buildPermissionPayload(body: Record<string, unknown>, includeDefaultDec
     return payload
 }
 
+function hashString(input: string): string {
+    let h1 = 0x811c9dc5
+    let h2 = 0x01000193
+    for (let i = 0; i < input.length; i += 1) {
+        const code = input.charCodeAt(i)
+        h1 = Math.imul(h1 ^ code, 0x01000193) >>> 0
+        h2 = Math.imul(h2 + code, 0x85ebca6b) >>> 0
+    }
+    return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0')
+}
+
+function positionOfMessage(message: Record<string, unknown>): { at: number; seq: number } | null {
+    const at = typeof message.createdAt === 'number' && Number.isFinite(message.createdAt) ? message.createdAt : null
+    const seq = typeof message.seq === 'number' && Number.isFinite(message.seq) ? message.seq : null
+    return at !== null && seq !== null ? { at, seq } : null
+}
+
 async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
     const sessionId = ctx.params[0]!
     const query = ctx.query
     const requestedLimit = numericParam(query.get('limit'))
     const limit = clampInt(requestedLimit ?? 50, 1, 200)
     const beforeSeq = numericParam(query.get('beforeSeq'))
-    const hasBeforeAt = query.has('beforeAt') && query.get('beforeAt') !== ''
-    const hasAfter = (query.has('afterSeq') && query.get('afterSeq') !== '')
-        || (query.has('afterAt') && query.get('afterAt') !== '')
+    const beforeAt = numericParam(query.get('beforeAt'))
+    const afterSeq = numericParam(query.get('afterSeq'))
+    const afterAt = numericParam(query.get('afterAt'))
+    const untilSeq = numericParam(query.get('untilSeq'))
+    const untilAt = numericParam(query.get('untilAt'))
+    const direction: 'latest' | 'before' | 'after' =
+        beforeSeq !== null || beforeAt !== null
+            ? 'before'
+            : (afterSeq !== null || afterAt !== null ? 'after' : 'latest')
     const bridge = ctx.facade.ensureBridge(ctx.token)
-    const dto = await ensureSessionDto(ctx, bridge, sessionId)
+    // Latest pages move the read watermark, so they must cut at a fresh head:
+    // a cached DTO's `lastSeq` can lag behind the page and the old Web would
+    // take the session as read only up to where it was already read.
+    const dto = direction === 'latest'
+        ? await fetchSessionDto(ctx, bridge, sessionId)
+        : await ensureSessionDto(ctx, bridge, sessionId)
     const vm = viewFor(bridge, sessionId)
     const epoch = dto.epoch || vm?.raw.epoch || 0
     const now = ctx.facade.now()
+    const fetchLimit = limit + 1
 
-    // `beforeAt` alone cannot be mapped to the hub's seq cursor (G-03). Stop
-    // older paging cleanly instead of returning a page that would not advance.
-    if (beforeSeq === null && hasBeforeAt) {
-        ctx.facade.diagnostics.messagesAfterFallback += 1
-        return {
-            body: {
-                messages: [],
-                page: {
-                    direction: 'before',
-                    limit,
-                    epoch,
-                    reset: false,
-                    nextBeforeSeq: null,
-                    nextBeforeAt: null,
-                    nextAfterSeq: null,
-                    nextAfterAt: null,
-                    snapshotHeadSeq: dto.lastSeq || null,
-                    snapshotHeadAt: dto.lastEventAt ?? dto.updatedAt ?? null,
-                    hasMore: false
+    let hubQuery: Record<string, string | number | null | undefined>
+    if (direction === 'before') {
+        if (beforeAt !== null) {
+            // The old Web pages by timeline position `(createdAt, seq)`.
+            hubQuery = {
+                order: 'position',
+                limit: fetchLimit,
+                beforeAt,
+                before: beforeSeq !== null ? beforeSeq : '9223372036854775807'
+            }
+        } else if (beforeSeq !== null) {
+            // A bare seq cursor keeps the hub's seq-order page.
+            hubQuery = { limit: fetchLimit, before: beforeSeq }
+        } else {
+            ctx.facade.diagnostics.messagesAfterFallback += 1
+            return {
+                body: {
+                    messages: [],
+                    page: {
+                        direction: 'before',
+                        limit,
+                        epoch,
+                        reset: false,
+                        nextBeforeSeq: null,
+                        nextBeforeAt: null,
+                        nextAfterSeq: null,
+                        nextAfterAt: null,
+                        snapshotHeadSeq: null,
+                        snapshotHeadAt: null,
+                        hasMore: false
+                    }
                 }
             }
         }
+    } else if (direction === 'after') {
+        if (afterAt !== null) {
+            hubQuery = {
+                order: 'position',
+                limit: fetchLimit,
+                afterAt,
+                after: afterSeq !== null ? afterSeq : 0
+            }
+            if (untilAt !== null) {
+                hubQuery.untilAt = untilAt
+                hubQuery.until = untilSeq !== null ? untilSeq : '9223372036854775807'
+            }
+        } else if (afterSeq !== null) {
+            hubQuery = { limit: fetchLimit, after: afterSeq }
+        } else {
+            hubQuery = { order: 'position', limit: fetchLimit }
+        }
+    } else {
+        hubQuery = { order: 'position', limit: fetchLimit }
     }
 
-    const direction: 'latest' | 'before' = beforeSeq !== null ? 'before' : 'latest'
-    if (direction === 'latest' && hasAfter) {
-        // The hub has no `after` cursor: serve the newest page; the window
-        // store treats a `direction:'latest'` answer as an authoritative tail
-        // refresh (W1.5 approximation, G-03).
-        ctx.facade.diagnostics.messagesAfterFallback += 1
-    }
-
-    const fetchLimit = limit + 1
-    const raw = await coreRequest(ctx, 'GET', `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`, {
-        query: direction === 'before' && beforeSeq !== null
-            ? { limit: fetchLimit, before: beforeSeq }
-            : { limit: fetchLimit }
-    })
+    const raw = await coreRequest(ctx, 'GET', `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`, { query: hubQuery })
     const rows = isRecord(raw) && Array.isArray(raw.messages) ? raw.messages.filter(isRecord) : []
     const hasMore = rows.length > limit
-    const kept = hasMore ? rows.slice(rows.length - limit) : rows
-    const messages = projectMessages(kept, { now }) as unknown as MessagesResponse['messages']
+    const kept = direction === 'after'
+        ? (hasMore ? rows.slice(0, limit) : rows)
+        : (hasMore ? rows.slice(rows.length - limit) : rows)
 
-    const first = kept.length > 0 ? kept[0] : null
-    const last = kept.length > 0 ? kept[kept.length - 1] : null
-    const firstSeq = first && typeof first.seq === 'number' ? first.seq : null
-    const firstAt = first && typeof first.createdAt === 'number' ? first.createdAt : null
-    const lastSeq = last && typeof last.seq === 'number' ? last.seq : null
-    const lastAt = last && typeof last.createdAt === 'number' ? last.createdAt : null
+    // A fingerprint the old window compares to keep unchanged row objects:
+    // a poll that brings the same rows then leaves the rendered list alone.
+    const rowHashes = new Map<string, string>()
+    for (const row of kept) {
+        const id = typeof row.id === 'string' && row.id.length > 0 ? row.id : null
+        if (id) rowHashes.set(id, hashString(JSON.stringify(row)))
+    }
+    const messages = projectMessages(kept, { now }) as unknown as Array<Record<string, unknown> & { id: string }>
+    for (const message of messages) {
+        const hash = rowHashes.get(message.id)
+        if (hash) message.rowHash = hash
+    }
 
-    const headSeq = direction === 'before'
-        ? (dto.lastSeq || lastSeq || null)
-        : (lastSeq ?? (dto.lastSeq || null))
-    const headAt = direction === 'before'
-        ? (dto.lastEventAt ?? dto.updatedAt ?? lastAt ?? null)
-        : (lastAt ?? dto.lastEventAt ?? dto.updatedAt ?? null)
+    const firstPos = messages.length > 0 ? positionOfMessage(messages[0]!) : null
+    const lastPos = messages.length > 0 ? positionOfMessage(messages[messages.length - 1]!) : null
 
+    if (direction === 'latest') {
+        const page: NonNullable<MessagesResponse['page']> = {
+            direction: 'latest',
+            limit,
+            epoch,
+            reset: false,
+            nextBeforeSeq: firstPos?.seq ?? null,
+            nextBeforeAt: firstPos?.at ?? null,
+            nextAfterSeq: null,
+            nextAfterAt: null,
+            snapshotHeadSeq: lastPos?.seq ?? null,
+            snapshotHeadAt: lastPos?.at ?? null,
+            hasMore
+        }
+        // A page served at the tail is read through the head it was cut at —
+        // the old hub's rule, and the only thing that moves the read watermark
+        // on. The watermark itself is never the receipt: handed back, a session
+        // could be opened for ever and its new activity would never count as read.
+        page.readThroughRevision = Math.max(0, Math.trunc(dto.lastSeq))
+        return { body: { messages, page } }
+    }
+
+    if (direction === 'before') {
+        const page: NonNullable<MessagesResponse['page']> = {
+            direction: 'before',
+            limit,
+            epoch,
+            reset: false,
+            nextBeforeSeq: firstPos?.seq ?? null,
+            nextBeforeAt: firstPos?.at ?? null,
+            nextAfterSeq: null,
+            nextAfterAt: null,
+            snapshotHeadSeq: lastPos?.seq ?? null,
+            snapshotHeadAt: lastPos?.at ?? null,
+            hasMore
+        }
+        return { body: { messages, page } }
+    }
+
+    // `after`: the catch-up page the window merges into its timeline. Its
+    // `nextAfter*` is the newest position the page reaches; `snapshotHead*`
+    // is the session's head so the old window's loop guard stays fixed while
+    // it walks pages. When this page is the tail itself they coincide.
+    let head = lastPos
+    if (hasMore) {
+        try {
+            const headRaw = await coreRequest(ctx, 'GET', `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`, {
+                query: { order: 'position', limit: 1 }
+            })
+            const headRows = isRecord(headRaw) && Array.isArray(headRaw.messages) ? headRaw.messages.filter(isRecord) : []
+            const newest = headRows.length > 0 ? positionOfMessage(headRows[headRows.length - 1]!) : null
+            if (newest) head = newest
+        } catch {
+            // Keep what this page reached; the next sync tries again.
+        }
+    }
     const page: NonNullable<MessagesResponse['page']> = {
-        direction,
+        direction: 'after',
         limit,
         epoch,
         reset: false,
-        nextBeforeSeq: firstSeq,
-        nextBeforeAt: firstAt,
-        nextAfterSeq: null,
-        nextAfterAt: null,
-        snapshotHeadSeq: headSeq,
-        snapshotHeadAt: headAt,
+        nextBeforeSeq: null,
+        nextBeforeAt: null,
+        nextAfterSeq: lastPos?.seq ?? null,
+        nextAfterAt: lastPos?.at ?? null,
+        snapshotHeadSeq: head?.seq ?? null,
+        snapshotHeadAt: head?.at ?? null,
         hasMore
     }
-    // A page served at the tail is read through the head it was cut at — the
-    // old hub's rule, and the only thing that moves the read watermark on. The
-    // watermark itself is never the receipt: handed back, a session could be
-    // opened for ever and its new activity would never count as read.
-    if (direction === 'latest') page.readThroughRevision = Math.max(0, Math.trunc(dto.lastSeq))
     return { body: { messages, page } }
 }
 

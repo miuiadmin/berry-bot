@@ -344,7 +344,7 @@ describe('legacy route table — messages pagination', () => {
         const h = createHarness(sessionHandler({ messages: rows }), { search: '?coreNamespace=all' })
         const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20&withRowHashes=1&minConversation=1')
         const msgReq = h.requests.find((r) => r.path === '/api/v1/sessions/s1/messages')!
-        expect(msgReq.query).toEqual({ limit: '21' })
+        expect(msgReq.query).toEqual({ order: 'position', limit: '21' })
         const messages = res.json.messages as Array<Record<string, unknown>>
         expect(messages).toHaveLength(20)
         expect(messages.map((m) => m.seq)).toEqual(Array.from({ length: 20 }, (_, i) => i + 2))
@@ -376,7 +376,7 @@ describe('legacy route table — messages pagination', () => {
         const h = createHarness(sessionHandler({ messages: pageRows(201, 600) }))
         const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=200&beforeSeq=801&beforeAt=5000')
         const msgReq = h.requests.find((r) => r.path === '/api/v1/sessions/s1/messages')!
-        expect(msgReq.query).toEqual({ limit: '201', before: '801' })
+        expect(msgReq.query).toEqual({ order: 'position', limit: '201', before: '801', beforeAt: '5000' })
         const messages = res.json.messages as Array<Record<string, unknown>>
         expect(messages).toHaveLength(200)
         expect(messages[0]!.seq).toBe(601)
@@ -391,25 +391,60 @@ describe('legacy route table — messages pagination', () => {
         expect(short.json.page).toMatchObject({ direction: 'latest', hasMore: false, nextBeforeSeq: 1, snapshotHeadSeq: 10 })
     })
 
-    it('beforeAt-only stops older paging cleanly without a hub messages call', async () => {
+    it('beforeAt alone pages by timeline position (position cursor, seq is open-ended)', async () => {
         const h = createHarness(sessionHandler({ messages: pageRows(5, 1) }))
-        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20&beforeAt=1234')
+        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20&beforeAt=1040')
         expect(res.status).toBe(200)
-        expect(res.json.messages).toEqual([])
+        const msgReq = h.requests.find((r) => r.path === '/api/v1/sessions/s1/messages')!
+        expect(msgReq.query).toEqual({ order: 'position', limit: '21', beforeAt: '1040', before: '9223372036854775807' })
+        expect(res.json.messages).toHaveLength(5)
         expect(res.json.page).toMatchObject({
-            direction: 'before', limit: 20, hasMore: false, nextBeforeSeq: null, nextBeforeAt: null
+            direction: 'before', limit: 20, hasMore: false, nextBeforeSeq: 1, nextBeforeAt: 1_010
         })
-        expect(h.requests.some((r) => r.path === '/api/v1/sessions/s1/messages' && r.method === 'GET')).toBe(false)
-        expect(h.facade.diagnostics.messagesAfterFallback).toBe(1)
     })
 
-    it('catch-up after* falls back to a latest page (hub has no after cursor) and counts it', async () => {
+    it('catch-up after* is an after page by timeline position, not a latest reset', async () => {
         const h = createHarness(sessionHandler({ messages: pageRows(5, 10) }))
-        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?afterAt=100&afterSeq=2&limit=20')
+        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?afterAt=100&afterSeq=2&limit=20&untilAt=99999&untilSeq=99')
         const msgReq = h.requests.find((r) => r.path === '/api/v1/sessions/s1/messages')!
-        expect(msgReq.query).toEqual({ limit: '21' })
-        expect(res.json.page).toMatchObject({ direction: 'latest', epoch: 7, hasMore: false, nextBeforeSeq: 10, snapshotHeadSeq: 14 })
-        expect(h.facade.diagnostics.messagesAfterFallback).toBe(1)
+        expect(msgReq.query).toEqual({
+            order: 'position', limit: '21', afterAt: '100', after: '2', untilAt: '99999', until: '99'
+        })
+        const page = res.json.page as Record<string, unknown>
+        expect(page).toMatchObject({
+            direction: 'after', epoch: 7, hasMore: false,
+            nextBeforeSeq: null, nextBeforeAt: null, nextAfterSeq: 14, nextAfterAt: 1_140,
+            snapshotHeadSeq: 14, snapshotHeadAt: 1_140
+        })
+        expect(page.readThroughRevision).toBeUndefined()
+        expect(h.facade.diagnostics.messagesAfterFallback).toBe(0)
+    })
+
+    it('an after page with more rows reports the session head as the snapshot head', async () => {
+        const h = createHarness((req) => {
+            if (req.path === '/api/v1/sessions/s1/messages') {
+                const q = new URLSearchParams(req.query)
+                if (q.get('limit') === '1') return { body: { messages: [{ ...pageRows(1, 99)[0], createdAt: 1_990 }] } }
+                if (q.get('afterAt')) return { body: { messages: pageRows(3, 10) } }
+            }
+            return sessionHandler()(req)
+        })
+        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?afterAt=100&afterSeq=2&limit=2')
+        expect(res.json.page).toMatchObject({
+            direction: 'after', hasMore: true, nextAfterSeq: 11, nextAfterAt: 1_110,
+            snapshotHeadSeq: 99, snapshotHeadAt: 1_990
+        })
+        expect((res.json.messages as unknown[]).length).toBe(2)
+    })
+
+    it('rows carry a stable rowHash so an unchanged poll keeps row identity', async () => {
+        const h = createHarness(sessionHandler({ messages: pageRows(3, 1) }))
+        const first = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20')
+        const second = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20')
+        const hashes = (res: typeof first) => (res.json.messages as Array<Record<string, unknown>>).map((m) => m.rowHash)
+        expect(hashes(first)).toHaveLength(3)
+        expect(hashes(first).every((h) => typeof h === 'string' && h.length > 0)).toBe(true)
+        expect(hashes(second)).toEqual(hashes(first))
     })
 })
 

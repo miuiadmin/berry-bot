@@ -244,7 +244,9 @@ pub struct StreamBuffer {
     pub text: String,
     #[serde(default)]
     pub revision: u64,
-    /// Last validated accumulated offset (Unicode scalar count of `text`).
+    /// Last validated stream offset: the length of the whole stream up to
+    /// the end of `text`, even when the buffer began mid-stream and `text`
+    /// holds only its tail.
     #[serde(default)]
     pub offset: u64,
     #[serde(default)]
@@ -260,7 +262,12 @@ pub struct StreamBuffer {
 }
 
 impl StreamBuffer {
-    fn new(stream_id: &str, kind: StreamKind, turn_id: Option<String>, seq: Option<i64>) -> Self {
+    pub(crate) fn new(
+        stream_id: &str,
+        kind: StreamKind,
+        turn_id: Option<String>,
+        seq: Option<i64>,
+    ) -> Self {
         Self {
             stream_id: stream_id.to_string(),
             kind,
@@ -1786,14 +1793,18 @@ impl SessionState {
             // Stale delta from an older revision: ignore.
             return;
         }
-        let expected = existing.map(|b| char_len(&b.text)).unwrap_or(0);
+        // `offset` counts the whole stream from its start; a buffer seeded
+        // from a snapshot window may hold only the tail of the text, so the
+        // accumulated offset is tracked on the buffer rather than derived
+        // from the text's length.
+        let expected = existing.map(|b| b.offset).unwrap_or(0);
         if offset == expected {
             let buf = self.streams.entry(stream_id.clone()).or_insert_with(|| {
                 StreamBuffer::new(&stream_id, kind, event.turn_id.clone(), event.seq)
             });
             buf.kind = kind;
             buf.text.push_str(delta);
-            buf.offset = char_len(&buf.text);
+            buf.offset += char_len(delta);
             if let Some(rev) = revision
                 && rev > buf.revision
             {
