@@ -578,6 +578,29 @@ pub async fn import_legacy_sqlite_with_async(
         }
     }
 
+    // Sessions the old hub no longer has at all get the same look: an earlier
+    // import brought them, and nothing since has spoken for their prompts.
+    let old_session_ids: Vec<String> = sessions
+        .iter()
+        .filter(|legacy| !legacy.id.is_empty() && legacy.id.chars().count() <= MAX_ID)
+        .map(|legacy| legacy.id.clone())
+        .collect();
+    for (session_id, id, _local_id, created_at) in store
+        .list_untaken_queued_prompts_outside(&old_session_ids)
+        .await?
+    {
+        if !is_uuid(&id) {
+            continue;
+        }
+        store
+            .mark_message_invoked(&session_id, &id, created_at)
+            .await?;
+        store
+            .set_message_delivery_state(&session_id, &id, "invoked")
+            .await?;
+        messages_pruned_taken += 1;
+    }
+
     let remaining_messages = total_messages.saturating_sub(counted_messages);
     if remaining_messages > 0 {
         report.messages_skipped += remaining_messages;

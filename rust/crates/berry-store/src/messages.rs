@@ -559,6 +559,41 @@ impl Store {
             .collect()
     }
 
+    /// [`Self::list_untaken_queued_prompts`] over every session not named in
+    /// `session_ids`, as `(session_id, id, local_id, created_at)`. For the
+    /// sessions a source no longer has at all, which it cannot speak for.
+    pub async fn list_untaken_queued_prompts_outside(
+        &self,
+        session_ids: &[String],
+    ) -> Result<Vec<(String, String, Option<String>, i64)>> {
+        let mut sql = "SELECT m.session_id, m.id, m.local_id, m.created_at FROM messages m \
+                       WHERE m.role = 'user' \
+                         AND m.invoked_at IS NULL AND m.delivery_state = 'queued' \
+                         AND NOT EXISTS (SELECT 1 FROM session_prompt_queue q \
+                                         WHERE q.session_id = m.session_id AND q.client_message_id = m.id)"
+            .to_string();
+        if !session_ids.is_empty() {
+            let placeholders = vec!["?"; session_ids.len()].join(", ");
+            sql.push_str(&format!(" AND m.session_id NOT IN ({placeholders})"));
+        }
+        sql.push_str(" ORDER BY m.session_id ASC, m.created_at ASC, m.id ASC");
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
+        for id in session_ids {
+            query = query.bind(id);
+        }
+        let rows = query.fetch_all(&self.pool).await?;
+        rows.into_iter()
+            .map(|row| {
+                Ok((
+                    row.try_get("session_id")?,
+                    row.try_get("id")?,
+                    row.try_get("local_id")?,
+                    row.try_get("created_at")?,
+                ))
+            })
+            .collect()
+    }
+
     /// List projected messages for a session in ascending `seq` order.
     ///
     /// - `before_seq`: exclusive upper bound; returns the newest `limit` rows

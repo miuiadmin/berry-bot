@@ -1474,16 +1474,58 @@ async fn a_prompt_the_old_hub_pruned_is_noted_as_taken() {
         .await
         .unwrap();
 
+    // A session the old hub no longer has at all: its prompts get the same
+    // look, and this hub's own prompt in it is left alone.
+    {
+        let conn = Connection::open(legacy.path()).unwrap();
+        conn.execute_batch(&format!(
+            "DELETE FROM messages WHERE session_id = '{SESSION_B}';
+             DELETE FROM message_epochs WHERE session_id = '{SESSION_B}';
+             DELETE FROM sessions WHERE id = '{SESSION_B}';"
+        ))
+        .unwrap();
+        drop(conn);
+    }
+    for (id, created_at) in [
+        (PRUNED, 1_719_998_000_000i64),
+        ("cm-own-b", 1_720_009_000_000),
+    ] {
+        store
+            .insert_message(NewMessage {
+                id: id.to_string(),
+                session_id: SESSION_B.to_string(),
+                seq: 900,
+                local_id: Some(id.to_string()),
+                role: Some("user".to_string()),
+                content: content_user_beta(),
+                created_at,
+            })
+            .await
+            .unwrap();
+    }
+
     let report =
         import_legacy_sqlite_with_async(legacy.path(), &db.url, false, &LegacyOptions::default())
             .await
             .expect("re-import");
-    assert_eq!(report.messages_pruned_taken, 1);
+    assert_eq!(report.messages_pruned_taken, 2);
     assert!(report.warnings.iter().any(|w| w.contains("pruned")));
 
     let pruned = store.get_message(SESSION_A, PRUNED).await.unwrap().unwrap();
     assert_eq!(pruned.invoked_at, Some(1_719_999_000_000));
     assert_eq!(pruned.delivery_state, "invoked");
+    let gone_session = store.get_message(SESSION_B, PRUNED).await.unwrap().unwrap();
+    assert_eq!(gone_session.invoked_at, Some(1_719_998_000_000));
+    assert_eq!(gone_session.delivery_state, "invoked");
+    let own_b = store
+        .get_message(SESSION_B, "cm-own-b")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (own_b.invoked_at, own_b.delivery_state.as_str()),
+        (None, "queued")
+    );
     // This hub's own prompt, a prompt really in the queue, and one the old
     // hub still holds (the fixture's `msg-a3`) say what they did.
     let own = store
