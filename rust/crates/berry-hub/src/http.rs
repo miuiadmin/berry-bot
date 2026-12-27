@@ -1136,8 +1136,19 @@ async fn patch_session(
             .await
             .map_err(ApiError::from_db)?;
         if status == "archived" {
-            // An archived session takes no more prompts: its relay tokens end
-            // with it (E-08).
+            // An archived session takes no more prompts: a turn of it still
+            // running is stopped here — it could not reach a model past this
+            // point — and its relay tokens end with it (E-08).
+            if crate::queue::active_turn(&state, &id).await.is_some() {
+                match dispatch_cancel(&state, &caller, &id, None, Some("archived")).await {
+                    Ok(_) => {}
+                    Err(err) => tracing::warn!(
+                        reason = %err.code,
+                        session_id = %id,
+                        "a turn of the archived session could not be cancelled"
+                    ),
+                }
+            }
             state.model_catalog.revoke_session(&id).await;
         }
     }
@@ -3582,6 +3593,7 @@ async fn list_models(
         // availability to state.
         (None, _) => crate::model_catalog::plan::picker_rows_without_machine(&snap, agent),
     };
+    let rows = crate::model_catalog::plan::first_of_each_value(rows);
     let models = rows
         .into_iter()
         .map(|row| ModelInfo {

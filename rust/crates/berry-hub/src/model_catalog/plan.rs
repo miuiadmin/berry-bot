@@ -1611,6 +1611,22 @@ fn efforts_of(model: &ModelCatalogModel) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The rows with a value seen before left out. A model is filed in the
+/// catalog once per list of agents that serve it, so a picker asking for one
+/// agent meets it twice; it is one choice. Of two, the one the machine can use
+/// stays.
+pub fn first_of_each_value(rows: Vec<PickerRow>) -> Vec<PickerRow> {
+    let mut kept: Vec<PickerRow> = Vec::with_capacity(rows.len());
+    for row in rows {
+        match kept.iter_mut().find(|earlier| earlier.value == row.value) {
+            None => kept.push(row),
+            Some(earlier) if !earlier.available && row.available => *earlier = row,
+            Some(_) => {}
+        }
+    }
+    kept
+}
+
 /// Claude Code's picker on one machine: the ticked models of each gateway it
 /// can use, its own first. The model the session is on stays listed even
 /// after it was unticked.
