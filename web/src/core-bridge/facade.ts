@@ -1551,7 +1551,8 @@ async function fetchTranscript(
  * thinking row is the stream's settled line: it carries no `live` mark, and
  * a late delta of the stream does not write over it.
  *
- * Rows before `cut` are left out: they belong to an older page.
+ * A call whose `started` event is before `cut`, and a block that settled
+ * before it, are left out: they belong to an older page.
  */
 function transcriptRows(page: TranscriptPage, cut: number | null): PageRow[] {
     const rows: PageRow[] = []
@@ -1565,7 +1566,10 @@ function transcriptRows(page: TranscriptPage, cut: number | null): PageRow[] {
         }
     }
     for (const block of page.reasoning) {
-        if (cut !== null && block.startedAt < cut) continue
+        // A block belongs to the page whose stretch it settled in, though its
+        // thinking began before — a Claude turn thinks, then calls tools for
+        // an hour, and settles the block at its end.
+        if (cut !== null && block.settledAt < cut) continue
         rows.push({
             id: `live-stream:${block.id}`,
             seq: null,
