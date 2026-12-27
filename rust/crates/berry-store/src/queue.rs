@@ -18,6 +18,10 @@ use crate::{Result, Store};
 const QUEUE_COLUMNS: &str =
     "queue_id, session_id, client_message_id, command_id, prompt, cwd, attachments, enqueued_at";
 
+/// How many ids below a session's lowest are tried for a prompt put back at
+/// the head of its queue before the prompt joins the tail.
+const REQUEUE_HEAD_TRIES: u32 = 4;
+
 fn row_to_queued_prompt(row: &MySqlRow) -> Result<QueuedPromptRow> {
     let raw: Option<String> = row.try_get("attachments")?;
     let attachments = raw
@@ -226,6 +230,85 @@ impl Store {
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    /// Put a prompt back at the head of its session's queue, before whatever
+    /// still waits there: one the hub handed out and no agent ever took, so by
+    /// right the oldest of the session's prompts. Its id is below the
+    /// session's lowest — negative once the positive ids are used up, which
+    /// FIFO order takes no notice of and MySQL's auto-increment counter
+    /// neither. An id another session's waiting row holds is stepped under;
+    /// after [`REQUEUE_HEAD_TRIES`] of those the prompt joins the tail. A row
+    /// already waiting for the same message is returned as it is.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn requeue_prompt_first(
+        &self,
+        session_id: &str,
+        client_message_id: &str,
+        command_id: &str,
+        prompt: &str,
+        cwd: Option<&str>,
+        attachments: &[AttachmentRef],
+        enqueued_at: i64,
+    ) -> Result<QueuedPromptRow> {
+        if let Some(waiting) = self
+            .find_queued_prompt(session_id, client_message_id)
+            .await?
+        {
+            return Ok(waiting);
+        }
+        let lowest: Option<i64> = sqlx::query_scalar(
+            "SELECT MIN(queue_id) FROM session_prompt_queue WHERE session_id = ?",
+        )
+        .bind(session_id)
+        .fetch_one(&self.pool)
+        .await?;
+        let attachments_json = attachments_json(attachments);
+        // Zero is not a position: MySQL reads it as "the next id". Below the
+        // lowest is negative when the lowest is one, and so it is for a
+        // session with nothing waiting.
+        let mut queue_id = lowest.unwrap_or(1) - 1;
+        if queue_id == 0 {
+            queue_id = -1;
+        }
+        for _ in 0..REQUEUE_HEAD_TRIES {
+            let res = sqlx::query(sqlx::AssertSqlSafe(
+                "INSERT INTO session_prompt_queue \
+                 (queue_id, session_id, client_message_id, command_id, prompt, cwd, attachments, enqueued_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            ))
+            .bind(queue_id)
+            .bind(session_id)
+            .bind(client_message_id)
+            .bind(command_id)
+            .bind(prompt)
+            .bind(cwd)
+            .bind(&attachments_json)
+            .bind(enqueued_at)
+            .execute(&self.pool)
+            .await;
+            match res {
+                Ok(_) => {
+                    return self
+                        .find_queued_prompt(session_id, client_message_id)
+                        .await?
+                        .ok_or_else(|| sqlx::Error::RowNotFound.into());
+                }
+                // The id is another session's waiting row's: the next one down.
+                Err(sqlx::Error::Database(err)) if err.is_unique_violation() => queue_id -= 1,
+                Err(err) => return Err(err.into()),
+            }
+        }
+        self.enqueue_prompt_with_attachments(
+            session_id,
+            client_message_id,
+            command_id,
+            prompt,
+            cwd,
+            attachments,
+            enqueued_at,
+        )
+        .await
     }
 
     /// Count a session's queued prompts.

@@ -805,6 +805,24 @@ async fn end_turns(state: &AppState, turns: Vec<(String, ActiveTurn)>, reason: &
     }
 }
 
+/// End a session's active turn from the hub's side, whatever became of the
+/// runner that ran it — for a session its owner is done with (it is being
+/// deleted): nothing is dispatched after it, and its runner's own word of
+/// the turn, if it comes, finds nothing to end.
+pub async fn abandon_active_turn(state: &AppState, session_id: &str, reason: &str) {
+    let turn = state.active_turns.write().await.remove(session_id);
+    state.stale_turns.write().await.remove(session_id);
+    if let Some(turn) = turn {
+        end_turns(
+            state,
+            vec![(session_id.to_string(), turn)],
+            reason,
+            "the session was deleted while its turn ran; the turn is over",
+        )
+        .await;
+    }
+}
+
 /// Every minute, end the turns whose runner has not come back for
 /// [`SUSPENDED_TURN_MAX_MS`]: whatever became of them, nobody is left to say.
 pub fn spawn_suspended_turn_sweeper(state: AppState) {
@@ -912,7 +930,7 @@ pub async fn mark_runner_background_lost(
 pub const RUNNER_TURNS_SETTLE_DELAY_SECS: u64 = 10;
 
 /// End the turns a runner that came back no longer runs, and take back the
-/// prompts they were handed.
+/// prompts no agent ever took.
 ///
 /// A restarted runner's turns went with its process, and it says so itself by
 /// reporting none of them. Nothing is left that would write their
@@ -922,7 +940,14 @@ pub const RUNNER_TURNS_SETTLE_DELAY_SECS: u64 = 10;
 /// here, as the failure it was, and takes back every prompt of the session
 /// handed out before the runner connected (`connected_at`) that no agent ever
 /// took. One on its way to this very connection is newer than that, and is
-/// left alone.
+/// left alone. A person's prompt among them goes back to the head of the
+/// queue and is handed out again: nothing ran it, so nothing is lost and
+/// nothing runs twice. A task's is cancelled where it lies, for the task
+/// sends its prompt again by itself ([`take_back_untaken_prompts`]). The
+/// same is done for a session whose record holds no turn and yet has such a
+/// prompt out — handed to the runner, which went before the agent began, so
+/// no `turn.started` was ever written — only while the prompt is less than
+/// [`UNTAKEN_PROMPT_MAX_AGE_MS`] old.
 ///
 /// `running` names the sessions whose turns the runner says it is still
 /// running; they are not touched.
@@ -933,6 +958,7 @@ pub async fn end_turns_the_runner_no_longer_runs(
     connected_at: i64,
 ) {
     let reason = "runner_restarted";
+    let since = now_ms() - UNTAKEN_PROMPT_MAX_AGE_MS;
     for session_id in machine_session_ids(state, machine_id).await {
         if running.iter().any(|id| id == &session_id) {
             continue;
@@ -946,6 +972,10 @@ pub async fn end_turns_the_runner_no_longer_runs(
             }
         };
         let Some(turn) = turn else {
+            // No turn stands in the session's record, and yet a prompt may be
+            // out: handed to the runner, which went before the agent began.
+            // It is taken back all the same.
+            take_back_untaken_prompts(state, &session_id, connected_at, since).await;
             continue;
         };
         let now = now_ms();
@@ -975,18 +1005,42 @@ pub async fn end_turns_the_runner_no_longer_runs(
             machine_id = %machine_id,
             "a turn the runner that came back no longer runs is ended"
         );
-        let untaken = match state
-            .store
-            .list_untaken_dispatched_prompts(&session_id, connected_at)
-            .await
-        {
-            Ok(rows) => rows,
-            Err(err) => {
-                tracing::warn!(error = %err, session_id = %session_id, "failed to list the prompts the runner never took");
-                continue;
-            }
-        };
-        for (message_id, local_id) in untaken {
+        take_back_untaken_prompts(state, &session_id, connected_at, since).await;
+    }
+}
+
+/// How old a prompt no agent took may be and still be handed out again when
+/// the runner comes back: a day. An older one is left where it lies — what a
+/// person meant a day ago they may no longer.
+pub const UNTAKEN_PROMPT_MAX_AGE_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// Take back every prompt of the session that was handed out before the
+/// runner connected (`connected_at`), not older than `since_created_at`, and
+/// that no agent ever took. A person's goes back to the head of the queue and
+/// is handed out again ([`take_back_untaken_prompt`]); a task's is cancelled
+/// where it lies, for the task sends its prompt again by itself. What was
+/// handed back is dispatched at once when a runner is there.
+async fn take_back_untaken_prompts(
+    state: &AppState,
+    session_id: &str,
+    connected_at: i64,
+    since_created_at: i64,
+) {
+    let reason = "runner_restarted";
+    let untaken = match state
+        .store
+        .list_untaken_dispatched_prompts(session_id, connected_at, since_created_at)
+        .await
+    {
+        Ok(rows) => rows,
+        Err(err) => {
+            tracing::warn!(error = %err, session_id = %session_id, "failed to list the prompts the runner never took");
+            return;
+        }
+    };
+    let mut handed_back = false;
+    for (message_id, local_id) in untaken {
+        if message_id.starts_with(TASK_PROMPT_PREFIX) {
             if let Err(err) = record_prompt_cancelled_as(
                 state,
                 &session_id,
@@ -996,10 +1050,123 @@ pub async fn end_turns_the_runner_no_longer_runs(
             )
             .await
             {
-                tracing::warn!(error = %err, session_id = %session_id, "failed to take back a prompt the runner never took");
+                tracing::warn!(error = %err, session_id = %session_id, "failed to take back a task's prompt the runner never took");
             }
+            continue;
+        }
+        match take_back_untaken_prompt(state, &session_id, &message_id, local_id.as_deref()).await {
+            Ok(true) => {
+                tracing::info!(
+                    session_id = %session_id,
+                    client_message_id = %message_id,
+                    "a prompt no agent took is back at the head of the queue"
+                );
+                handed_back = true;
+            }
+            Ok(false) => {}
+            Err(err) => tracing::warn!(
+                error = %err.code,
+                session_id = %session_id,
+                client_message_id = %message_id,
+                "failed to take back a prompt the runner never took"
+            ),
         }
     }
+    if handed_back {
+        dispatch_next_queued(state, &session_id).await;
+    }
+}
+
+/// The message id every prompt a session task sends begins with
+/// (`SessionTaskRow::local_id_for_run`).
+const TASK_PROMPT_PREFIX: &str = "berry-task:";
+
+/// Put a person's prompt the hub handed out and no agent ever took back at
+/// the head of the session's queue, said with `prompt.requeued`: its row says
+/// `queued` again, as after any dispatch that did not reach the runner.
+///
+/// `false` when nothing says what the prompt was any more (its message row is
+/// gone or holds no text): it is cancelled where it lies instead, so the
+/// session is not left with a row that would never settle.
+async fn take_back_untaken_prompt(
+    state: &AppState,
+    session_id: &str,
+    message_id: &str,
+    local_id: Option<&str>,
+) -> Result<bool, ApiError> {
+    let message = match state.store.get_message(session_id, message_id).await {
+        Ok(Some(message)) => Some(message),
+        Ok(None) => None,
+        Err(err) => return Err(ApiError::from_store(err)),
+    };
+    // The projected user message is the prompt as it was posted
+    // (`files::user_message_content`): the text, and the attachments' refs.
+    let text = message
+        .as_ref()
+        .and_then(|message| message.content.get("text"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
+        .filter(|text| !text.trim().is_empty());
+    let (Some(message), Some(text)) = (message, text) else {
+        tracing::warn!(
+            session_id = %session_id,
+            client_message_id = %message_id,
+            "a prompt the runner never took says no text; it is cancelled where it lies"
+        );
+        record_prompt_cancelled_as(
+            state,
+            session_id,
+            message_id,
+            local_id,
+            "runner_restarted",
+        )
+        .await?;
+        return Ok(false);
+    };
+    let attachments: Vec<AttachmentRef> = message
+        .content
+        .get("attachments")
+        .and_then(|refs| serde_json::from_value(refs.clone()).ok())
+        .unwrap_or_default();
+    let session = match state.store.get_session(session_id).await {
+        Ok(Some(session)) => session,
+        Ok(None) => return Ok(false),
+        Err(err) => return Err(ApiError::from_store(err)),
+    };
+    state
+        .store
+        .requeue_prompt_first(
+            session_id,
+            message_id,
+            &state.gen_id("cmd"),
+            &text,
+            session_cwd(&session).as_deref(),
+            &attachments,
+            message.created_at,
+        )
+        .await
+        .map_err(ApiError::from_store)?;
+    realign_queued_projection(state, session_id).await;
+    if let Err(err) = state
+        .store
+        .set_message_delivery_state(session_id, message_id, "queued")
+        .await
+    {
+        tracing::warn!(error = %err, session_id = %session_id, "failed to mark a handed-back message queued");
+    }
+    // The key carries the time: a prompt handed back twice says so twice.
+    let event = build_hub_event(
+        session_id,
+        "prompt.requeued",
+        &format!("{message_id}:{}", now_ms()),
+        BerryEventPayload::PromptRequeued {
+            client_message_id: Some(message_id.to_string()),
+            local_id: Some(local_id.unwrap_or(message_id).to_string()),
+            reason: Some("runner_restarted".to_string()),
+        },
+    );
+    append_hub_event(state, session_id, event).await?;
+    Ok(true)
 }
 
 /// After a runner (re)connects, clear any stale active tracking for its
@@ -1235,9 +1402,13 @@ async fn restore_queue_row(state: &AppState, item: &QueuedPromptRow, session_id:
         );
         return;
     }
-    // Re-align the queued block's projection order with the restored queue:
-    // the head goes back to the boundary after settled timeline rows and the
-    // remaining queued prompts follow it in FIFO order.
+    realign_queued_projection(state, session_id).await;
+}
+
+/// Re-align the queued block's projection order with the queue: the head
+/// goes back to the boundary after settled timeline rows and the remaining
+/// queued prompts follow it in FIFO order.
+async fn realign_queued_projection(state: &AppState, session_id: &str) {
     if let Ok(Some(head)) = state.store.peek_next_queued_prompt(session_id).await
         && let Err(err) = state
             .store

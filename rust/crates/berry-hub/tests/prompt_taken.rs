@@ -441,6 +441,87 @@ async fn a_prompt_left_behind_is_cancelled_where_it_lies() {
 }
 
 #[tokio::test]
+async fn a_prompt_the_runner_went_with_before_the_agent_began_is_handed_out_again() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        "/api/v1/sessions",
+        json!({"machineId": "m1"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "create session: {body}");
+    let session_id = body["session"]["id"].as_str().unwrap().to_string();
+    let mut client_ws = connect_subscribed_client(&hub, &session_id).await;
+
+    // The prompt is handed out and the runner goes before the agent begins:
+    // no turn was ever started, so nothing in the session's record says a
+    // word about it. It would have stayed `dispatched` for ever.
+    let mut runner = connect_runner(&hub, "m1").await;
+    let (status, body) = send_prompt(&client, &hub, &session_id, "cm-a").await;
+    assert_eq!((status, body["state"].clone()), (202, json!("dispatched")));
+    assert!(
+        recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+            .await
+            .is_some()
+    );
+    drop(runner);
+    // One left the same way two days ago is left where it lies.
+    let two_days_ago = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_millis() as i64
+        - 2 * 24 * 60 * 60 * 1000;
+    let mut old = left_behind(&session_id, "cm-old", 2);
+    old.created_at = two_days_ago;
+    db.store
+        .insert_message_with_delivery(old, None, Some("dispatched"))
+        .await
+        .expect("the old prompt");
+
+    // The runner that comes back is handed the prompt again, as it was
+    // posted, and the page hears it go back to the queue.
+    let (mut runner, _) = connect_runner_running(&hub, "m1", &session_id, json!([])).await;
+    let again = recv_until_method(
+        &mut runner,
+        "hub.command.prompt",
+        Duration::from_secs(berry_hub::queue::RUNNER_TURNS_SETTLE_DELAY_SECS) + WAIT,
+    )
+    .await
+    .expect("prompt A is handed out again");
+    assert_eq!(again["params"]["clientMessageId"], "cm-a", "{again}");
+    assert_eq!(again["params"]["prompt"], "prompt cm-a", "{again}");
+    let requeued = recv_event(&mut client_ws, "prompt.requeued").await;
+    assert_eq!(requeued["payload"]["clientMessageId"], "cm-a");
+    assert_eq!(requeued["payload"]["reason"], "runner_restarted");
+    let consumed = recv_event(&mut client_ws, "prompt.consumed").await;
+    assert_eq!(consumed["payload"]["clientMessageId"], "cm-a");
+    assert_eq!(
+        row_of(&client, &hub, &session_id, "cm-a").await["deliveryState"],
+        "dispatched",
+        "prompt A is out once more"
+    );
+    assert_eq!(
+        row_of(&client, &hub, &session_id, "cm-old").await["deliveryState"],
+        "dispatched",
+        "a prompt no agent took two days ago is left where it lies"
+    );
+    assert!(
+        recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+            .await
+            .is_none(),
+        "only prompt A is handed out again"
+    );
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn the_first_pass_at_start_says_which_prompts_will_never_run() {
     let Some(db) = TempDb::new().await else {
         eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
@@ -754,16 +835,31 @@ async fn a_turn_a_restarted_runner_left_is_ended_and_its_prompt_taken_back() {
     // Another life of the runner comes back and reports no turn. Prompt B was
     // handed out long before and never taken; prompt C is on its way to this
     // very connection, made after it arrived.
-    let (_runner, active) = connect_runner_running(&hub, "m1", &session_id, json!([])).await;
+    let (mut runner, active) = connect_runner_running(&hub, "m1", &session_id, json!([])).await;
     assert!(active.is_null(), "a turn is still tracked: {active}");
+    // Both were handed out a minute ago, before the runner came: only a
+    // prompt less than a day old is handed out again.
+    let a_minute_ago = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_millis() as i64
+        - 60_000;
+    let mut left = left_behind(&session_id, "cm-b", 2);
+    left.created_at = a_minute_ago;
     db.store
-        .insert_message_with_delivery(
-            left_behind(&session_id, "cm-b", 2),
-            None,
-            Some("dispatched"),
-        )
+        .insert_message_with_delivery(left, None, Some("dispatched"))
         .await
         .expect("prompt B");
+    // A task's prompt left the same way: the task sends its prompt again by
+    // itself, so this one is cancelled where it lies.
+    // A second after B, so B — the older — is taken back first.
+    let mut task_prompt = left_behind(&session_id, "berry-task:t1:1", 4);
+    task_prompt.created_at = a_minute_ago + 1_000;
+    let task_prompt_id = task_prompt.id.clone();
+    db.store
+        .insert_message_with_delivery(task_prompt, None, Some("dispatched"))
+        .await
+        .expect("the task's prompt");
     let mut on_its_way = left_behind(&session_id, "cm-c", 3);
     on_its_way.created_at = (std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -776,29 +872,49 @@ async fn a_turn_a_restarted_runner_left_is_ended_and_its_prompt_taken_back() {
         .expect("prompt C");
 
     // The hub waits for what happened while the two were apart, then ends
-    // the turn itself and takes B back. A stays what the agent made of it.
-    let deadline = tokio::time::Instant::now()
-        + Duration::from_secs(berry_hub::queue::RUNNER_TURNS_SETTLE_DELAY_SECS)
-        + WAIT;
-    loop {
-        let row = row_of(&client, &hub, &session_id, "cm-b").await;
-        if row["deliveryState"] == "cancelled" {
-            break;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "prompt B was not taken back: {row}"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    // the turn itself and takes B back: B is a person's and nothing ever ran
+    // it, so it goes back to the head of the queue and is handed out again,
+    // as it was posted. A stays what the agent made of it.
+    let again = recv_until_method(
+        &mut runner,
+        "hub.command.prompt",
+        Duration::from_secs(berry_hub::queue::RUNNER_TURNS_SETTLE_DELAY_SECS) + WAIT,
+    )
+    .await
+    .expect("prompt B is handed out again");
+    assert_eq!(again["params"]["clientMessageId"], "cm-b", "{again}");
+    assert_eq!(again["params"]["prompt"], "prompt cm-b", "{again}");
     let ended = recv_event(&mut client_ws, "turn.ended").await;
     assert_eq!(ended["turnId"], "turn_1");
     assert_eq!(ended["payload"]["outcome"], "failed");
     assert_eq!(ended["payload"]["error"], "runner_restarted");
     assert_eq!(ended["source"]["kind"], "hub");
+    let requeued = recv_event(&mut client_ws, "prompt.requeued").await;
+    assert_eq!(requeued["payload"]["clientMessageId"], "cm-b");
+    assert_eq!(requeued["payload"]["reason"], "runner_restarted");
     let cancelled = recv_event(&mut client_ws, "prompt.cancelled").await;
-    assert_eq!(cancelled["payload"]["clientMessageId"], "cm-b");
+    assert_eq!(cancelled["payload"]["clientMessageId"], task_prompt_id);
     assert_eq!(cancelled["payload"]["reason"], "runner_restarted");
+    let consumed = recv_event(&mut client_ws, "prompt.consumed").await;
+    assert_eq!(consumed["payload"]["clientMessageId"], "cm-b");
+    assert_eq!(
+        db.store
+            .count_queued_prompts(&session_id)
+            .await
+            .expect("count the queue"),
+        0,
+        "prompt B left the queue again"
+    );
+    assert_eq!(
+        row_of(&client, &hub, &session_id, "cm-b").await["deliveryState"],
+        "dispatched",
+        "prompt B is out once more, not run yet"
+    );
+    assert_eq!(
+        row_of(&client, &hub, &session_id, &task_prompt_id).await["deliveryState"],
+        "cancelled",
+        "a task's prompt is cancelled where it lies"
+    );
     // (The hub notes the taking as `invokedAt`; the row's state stays `dispatched`.)
     let taken = row_of(&client, &hub, &session_id, "cm-a").await;
     assert!(taken["invokedAt"].as_i64().is_some(), "prompt A: {taken}");
@@ -820,9 +936,11 @@ async fn a_turn_a_restarted_runner_left_is_ended_and_its_prompt_taken_back() {
         "the session still looks mid-turn: {}",
         snapshot["state"]["activeTurn"]
     );
-    assert!(
-        berry_hub::queue::active_turn(&hub.state, &session_id)
-            .await
-            .is_none()
-    );
+    // What the session waits on now is prompt B's turn to come, not the old
+    // runner's turn.
+    let waiting = berry_hub::queue::active_turn(&hub.state, &session_id)
+        .await
+        .expect("the session waits on prompt B once more");
+    assert_eq!(waiting.turn_id, None, "no turn of the old runner is tracked");
+    assert_eq!(waiting.prompt_message_id.as_deref(), Some("cm-b"));
 }

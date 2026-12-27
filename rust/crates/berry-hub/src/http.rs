@@ -1052,7 +1052,7 @@ async fn patch_session(
 ) -> Result<Json<Value>, ApiError> {
     let caller = require_client(&state, &headers).await?;
     let req = parse_json(body)?;
-    let _existing = fetch_session_for_caller(&state, &caller, &id).await?;
+    let existing = fetch_session_for_caller(&state, &caller, &id).await?;
     if let Some(status) = req.status.as_deref()
         && !ALLOWED_SESSION_STATUSES.contains(&status)
     {
@@ -1152,6 +1152,35 @@ async fn patch_session(
                     ),
                 }
             }
+            // What waited behind that turn is cancelled with it: an archived
+            // session takes no more prompts, and a queue left in it would keep
+            // the session from ever being deleted (`session_busy`). Each is
+            // cancelled as its own cancel route would, so its row says so.
+            match state.store.list_queued_prompts(&id).await {
+                Ok(queued) => {
+                    for item in queued {
+                        if let Err(err) = crate::queue::cancel_queued_prompt(
+                            &state,
+                            &existing,
+                            &item.client_message_id,
+                        )
+                        .await
+                        {
+                            tracing::warn!(
+                                reason = %err.code,
+                                session_id = %id,
+                                client_message_id = %item.client_message_id,
+                                "a queued prompt of the archived session could not be cancelled"
+                            );
+                        }
+                    }
+                }
+                Err(err) => tracing::warn!(
+                    error = %err,
+                    session_id = %id,
+                    "the queue of the archived session could not be read"
+                ),
+            }
             state.model_catalog.revoke_session(&id).await;
         }
     }
@@ -1196,18 +1225,40 @@ async fn delete_session(
             "only archived sessions can be deleted; archive the session first",
         ));
     }
-    let queued = state
-        .store
-        .count_queued_prompts(&id)
-        .await
-        .map_err(ApiError::from_store)?;
-    if queued > 0 || crate::queue::active_turn(&state, &id).await.is_some() {
-        return Err(ApiError::conflict(
-            "session_busy",
-            "session has queued prompts or an active turn",
-        ));
+    // An archived session's turn was told to stop as it was archived, and
+    // its runner says so a moment later: wait for that word rather than
+    // refuse a session its owner is done with.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        let queued = state
+            .store
+            .count_queued_prompts(&id)
+            .await
+            .map_err(ApiError::from_store)?;
+        let running = crate::queue::active_turn(&state, &id).await.is_some();
+        if queued == 0 && !running {
+            break;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            if queued > 0 {
+                return Err(ApiError::conflict(
+                    "session_busy",
+                    "session has queued prompts or an active turn",
+                ));
+            }
+            // The turn outlived its cancel — its runner is gone, or took no
+            // heed — and the session is being deleted: the hub ends it.
+            crate::queue::abandon_active_turn(&state, &id, "session_deleted").await;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     state.model_catalog.revoke_session(&id).await;
+    // The machine's runner forgets the session too — the agent's own session
+    // id it kept for it — so that nothing of this conversation is resumed by
+    // a later session made under the same id. Best effort: the runner keeps
+    // nothing once it is gone.
+    crate::session_ops::drop_runner_session(&state, &session).await;
     state
         .store
         .delete_session_cascade(&id)
