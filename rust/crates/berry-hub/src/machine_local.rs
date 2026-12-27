@@ -560,7 +560,7 @@ fn non_blank(raw: Option<&str>) -> Option<String> {
         .map(str::to_string)
 }
 
-/// `POST /api/v1/machines/{id}/agent-sessions/import` -> 201 `{agent,
+/// `POST /api/v1/machines/{id}/agent-sessions/import` -> 200 `{agent,
 /// machineId, results}`: for each of the agent's sessions asked for, the
 /// machine reads it and the hub makes it a session of its own — on that
 /// machine, in the directory it worked in, under its own title, running on

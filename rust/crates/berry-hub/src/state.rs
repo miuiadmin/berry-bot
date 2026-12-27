@@ -137,6 +137,9 @@ pub struct AppState {
     /// Grants with which runners fetch the attachments of the prompts they
     /// were sent, by the hash of the token (in memory; they live minutes).
     pub file_grants: Arc<std::sync::Mutex<HashMap<String, crate::files::FileGrant>>>,
+    /// Grants with which runners fetch the builds of themselves they were sent
+    /// to, by the hash of the token (in memory; they live minutes).
+    pub build_grants: Arc<std::sync::Mutex<HashMap<String, crate::runner_builds::BuildGrant>>>,
     /// Per-session FIFO prompt queues live in the `session_prompt_queue` table
     /// (durable across hub restarts); there is deliberately no in-memory copy.
     /// Serializes queue/active-turn transitions (enqueue, cancel, steer,
@@ -233,6 +236,7 @@ impl AppState {
             stale_turns: Arc::new(RwLock::new(HashMap::new())),
             session_restarts: Arc::new(crate::session_restarts::RestartRuns::default()),
             file_grants: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            build_grants: Arc::new(std::sync::Mutex::new(HashMap::new())),
             queue_gate: Arc::new(Mutex::new(())),
             terminals: Arc::new(std::sync::Mutex::new(HashMap::new())),
             notifier,

@@ -98,7 +98,7 @@ fn turn_dir(state_dir: Option<&Path>, session_id: &str, turn_id: &str) -> Option
 }
 
 /// The hub as an http(s) origin: the runner speaks to it over `ws(s)://`.
-fn hub_origin(hub_url: &str) -> Option<String> {
+pub(crate) fn hub_origin(hub_url: &str) -> Option<String> {
     let (scheme, rest) = hub_url.split_once("://")?;
     let scheme = match scheme {
         "wss" => "https",

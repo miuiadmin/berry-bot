@@ -40,6 +40,7 @@ pub mod tasks;
 pub mod terminal;
 pub mod turn;
 pub mod usage;
+pub mod upgrade;
 pub mod util;
 pub mod workflow;
 pub mod ws;

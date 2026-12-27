@@ -1,15 +1,16 @@
 /**
  * What the owner's maintenance page asks: large uploads in chunks, a
- * machine's runner restarted, every session restarted at once, the database
- * pruned, the hub upgraded.
+ * machine's runner restarted or brought to a newer build, every session
+ * restarted at once, the database pruned, the hub upgraded.
  *
  * Each rule is the hub's where it has one — the chunked upload
- * (`/api/v1/files/uploads…`), a runner restarting (`hub.local`), a run over
+ * (`/api/v1/files/uploads…`), a runner restarting (`hub.local`) or sent to a
+ * build the hub keeps (`/api/v1/runner-builds`, `runner.upgrade`), a run over
  * the sessions (`/api/v1/maintenance/session-restarts`), the retention prune
  * (`/api/v1/maintenance/prune`) — and this module speaks the page's shapes
  * around it. What the Rust stack does not have yet — pruning by message
- * count, an upgrade of the hub or a runner over the wire — is answered as
- * plainly, in the page's own shape, instead of a 501 on the page.
+ * count, an upgrade of the hub — is answered as plainly, in the page's own
+ * shape, instead of a 501 on the page.
  */
 
 import { CoreBridgeError, isCoreBridgeError, isRecord } from './index'
@@ -36,6 +37,22 @@ function strings(value: unknown): string[] {
 /** The bytes of a request body, as the hub takes a chunk or a file. */
 async function bodyBytes(ctx: RouteContext): Promise<Uint8Array> {
     return new Uint8Array(await new Response(ctx.req.body ?? new Uint8Array()).arrayBuffer())
+}
+
+/** The build a machine's runner runs, as the page names it: what its build
+ * was called, else its version; '' when that cannot be read. */
+async function runnerBuildLabel(ctx: RouteContext, machineId: string): Promise<string> {
+    try {
+        const machines = await coreRequest(ctx, 'GET', '/api/v1/machines')
+        const machine = isRecord(machines) && Array.isArray(machines.machines)
+            ? machines.machines.find((item) => isRecord(item) && item.id === machineId)
+            : undefined
+        const capabilities = isRecord(machine) && isRecord(machine.capabilities) ? machine.capabilities : {}
+        return text(capabilities.buildLabel) || (isRecord(machine) ? text(machine.runnerVersion) : '')
+    } catch {
+        // The upgrade itself says what is wrong when it is.
+        return ''
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -165,22 +182,45 @@ export const maintenanceRoutes: RouteDef[] = [
         pattern: new RegExp(`^/api/machines/${ID}/upgrade-runner$`),
         name: 'upgradeMachineRunner',
         handler: async (ctx) => {
-            // No release pipeline of the Rust stack yet: the runner is replaced by hand.
-            let currentVersion = ''
+            // The machine's runner is sent to the newest build the hub keeps
+            // for its platform: it fetches it, checks it against the hash the
+            // hub states, and changes to it at once or when nothing is running.
+            const machineId = ctx.params[0]!
+            const currentVersion = await runnerBuildLabel(ctx, machineId)
+            let raw: unknown
             try {
-                const machines = await coreRequest(ctx, 'GET', '/api/v1/machines')
-                const machine = isRecord(machines) && Array.isArray(machines.machines)
-                    ? machines.machines.find((item) => isRecord(item) && item.id === ctx.params[0])
-                    : undefined
-                currentVersion = isRecord(machine) ? text(machine.runnerVersion) : ''
+                raw = await coreRequest(ctx, 'POST', `/api/v1/machines/${enc(machineId)}/upgrade-runner`, { body: {}, timeoutMs: null })
             } catch (error) {
                 if (isCoreBridgeError(error) && error.status === 401) throw error
+                const reason = error instanceof Error ? error.message : String(error)
+                return { body: { status: 'error', currentVersion, message: reason } }
             }
+            const answer = isRecord(raw) ? raw : {}
+            const build = isRecord(answer.build) ? answer.build : {}
+            const targetVersion = text(build.version)
+            const message = text(answer.message)
+            if (text(answer.state) === 'current') {
+                return {
+                    body: {
+                        status: 'up-to-date',
+                        currentVersion: targetVersion || currentVersion,
+                        ...(targetVersion ? { targetVersion } : {}),
+                        message
+                    }
+                }
+            }
+            // `restarting`: the build is in place and the runner is starting
+            // again on it; anything else is in place beside it, to be changed
+            // to when nothing is running.
+            const restarting = text(answer.state) === 'restarting'
             return {
                 body: {
-                    status: 'error',
+                    status: 'upgraded',
                     currentVersion,
-                    message: 'The Rust runner is not upgraded over the wire yet: replace its binary and start it again.'
+                    ...(targetVersion ? { targetVersion } : {}),
+                    message,
+                    handoffTriggered: restarting,
+                    phase: restarting ? 'installed' : 'pending'
                 }
             }
         }

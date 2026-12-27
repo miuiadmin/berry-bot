@@ -23,6 +23,7 @@ pub mod modes;
 pub mod notify;
 pub mod queue;
 pub mod relay;
+pub mod runner_builds;
 pub mod session_tasks;
 pub mod session_ops;
 pub mod session_restarts;

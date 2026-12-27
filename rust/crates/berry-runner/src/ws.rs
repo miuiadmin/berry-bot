@@ -31,6 +31,7 @@ use berry_protocol::{
     LocalRequest, LocalResponse, PlanResponseCommandParams, PromptCommandParams, PromptSession,
     RespondPermissionParams, RespondQuestionParams, RpcError, RpcNotification, RpcRequest,
     RunnerActiveTurn, RunnerCommandReceipt, RunnerEventBatch, RunnerHello, RunnerTerminalOpenParams,
+    RunnerUpgradeParams,
     SessionConfigCommandParams, TerminalCloseParams, TerminalInputParams, TerminalResizeParams,
 };
 use futures_util::{SinkExt, StreamExt};
@@ -415,6 +416,21 @@ const STABLE_CONNECTION: Duration = Duration::from_secs(60);
 pub async fn run_forever(config: RunnerConfig, shutdown: CancellationToken) -> Result<(), String> {
     crate::machine_id::check_no_legacy_runner(&config.machine_id)?;
     startup_cleanup(&config);
+    // A build put beside the executable while something was running is put in
+    // place now that nothing is; this process ends, and whatever runs the
+    // runner starts the new one.
+    match crate::upgrade::apply_staged_at_start() {
+        Ok(true) => {
+            tracing::info!(
+                "a build staged earlier is in place of this runner's executable; starting again on it"
+            );
+            std::process::exit(0);
+        }
+        Ok(false) => {}
+        Err(err) => {
+            tracing::warn!(error = %err, "the build beside the executable could not be put in place");
+        }
+    }
     let outbox = Outbox::new(open_spool(&config));
     let shared = Shared::build(&config, outbox.clone())?;
     let mut wait = INITIAL_BACKOFF;
@@ -498,6 +514,12 @@ async fn run_once_inner(
     // The turns still running from before this connection: the hub keeps
     // queuing prompts behind them instead of taking the session for idle.
     let running = shared.running_turns().await;
+    // What this runner is: the hash of its own executable, for the hub to
+    // know which build it runs and whether to send it to another.
+    let build_sha = tokio::task::spawn_blocking(crate::upgrade::own_sha)
+        .await
+        .ok()
+        .flatten();
 
     // Handshake: send runner.hello and wait for the matching response.
     let hello = RpcRequest {
@@ -520,6 +542,12 @@ async fn run_once_inner(
                     // This runner answers `hub.local`: what its working
                     // directories hold (skills, files, Git) for the page.
                     "localReads": true,
+                    // This runner can be brought to a build the hub keeps
+                    // (`runner.upgrade`): the platform it runs on, the hash
+                    // of the executable it is, and what its build was called.
+                    "buildPlatform": crate::upgrade::platform(),
+                    "buildSha256": build_sha,
+                    "buildLabel": option_env!("BERRY_BUILD_LABEL"),
                     "platform": match std::env::consts::OS {
                         "macos" => "darwin",
                         "windows" => "win32",
@@ -977,6 +1005,58 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
                 }
                 if restart {
                     tracing::info!("restarting as the hub asked");
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    std::process::exit(0);
+                }
+            });
+        }
+        methods::RUNNER_UPGRADE => {
+            // Bring this executable to a build the hub keeps (`upgrade.rs`):
+            // a fetch of tens of megabytes is not made on the task that reads
+            // this connection.
+            let id = frame.id.clone().unwrap_or_default();
+            let params = frame.params.clone().unwrap_or(Value::Null);
+            let outbox = shared.outbox.clone();
+            let shared = shared.clone();
+            let hub_url = shared.config.hub_url.clone();
+            tokio::spawn(async move {
+                let idle = {
+                    let shared = shared.clone();
+                    Arc::new(move || lock_or_recover(&shared.running).is_empty())
+                };
+                let idle_after = idle.clone();
+                let answer = match serde_json::from_value::<RunnerUpgradeParams>(params) {
+                    Ok(params) => {
+                        match crate::upgrade::upgrade(
+                            &hub_url,
+                            &params,
+                            idle,
+                            move || crate::upgrade::watch_for_idle(idle_after),
+                        )
+                        .await
+                        {
+                            Ok(result) => Ok(json!(result)),
+                            Err(err) => Err(err),
+                        }
+                    }
+                    Err(err) => Err(RpcError::new(
+                        "invalid_params",
+                        format!("runner.upgrade params are not shaped as expected: {err}"),
+                    )),
+                };
+                // `restarting` is answered and then done: this process ends,
+                // and whatever runs the runner starts the new build.
+                let restarting = matches!(&answer, Ok(value)
+                    if value.get("state").and_then(Value::as_str) == Some("restarting"));
+                let reply = match answer {
+                    Ok(result) => json!({"id": id, "result": result}),
+                    Err(err) => json!({"id": id, "error": err}),
+                };
+                if let Ok(text) = serde_json::to_string(&reply) {
+                    let _ = outbox.send_raw(text).await;
+                }
+                if restarting {
+                    tracing::info!("starting again on the build the hub sent");
                     tokio::time::sleep(Duration::from_millis(500)).await;
                     std::process::exit(0);
                 }

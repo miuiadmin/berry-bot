@@ -313,16 +313,20 @@ export function projectMachine(raw: unknown): Machine {
     const lastSeenAt = typeof record.lastSeenAt === 'number' ? record.lastSeenAt : null
     const online = record.onlineState === 'online'
     const runnerVersion = typeof record.runnerVersion === 'string' ? record.runnerVersion : ''
+    const capabilities = isRecord(record.capabilities) ? record.capabilities : {}
+    // A Rust runner names the build it runs (`buildLabel`): its version alone
+    // is the same for every build, so the page is shown the name.
+    const buildLabel = typeof capabilities.buildLabel === 'string' ? capabilities.buildLabel : ''
     const metadata: MachineMetadata = {
         host: name ?? id,
         platform: (() => {
             if (typeof record.platform === 'string' && record.platform.length > 0) return record.platform
-            if (isRecord(record.capabilities) && typeof record.capabilities.platform === 'string' && record.capabilities.platform.length > 0) {
-                return record.capabilities.platform
+            if (typeof capabilities.platform === 'string' && capabilities.platform.length > 0) {
+                return capabilities.platform
             }
             return 'unknown'
         })(),
-        happyCliVersion: runnerVersion
+        happyCliVersion: buildLabel || runnerVersion
     }
     if (name) metadata.displayName = name
     if (Array.isArray(record.capabilities)) {
@@ -335,6 +339,11 @@ export function projectMachine(raw: unknown): Machine {
         // rest, so advertise the two required capabilities to avoid a false
         // "runner too old" banner (and the click-blocking status stack).
         metadata.capabilities = ['agent-availability', 'cursor-chat-store-status']
+        // A runner that says which build it is (`buildSha256`) can be brought
+        // to another over the wire (`runner.upgrade`): the page offers that.
+        if (typeof capabilities.buildSha256 === 'string' && capabilities.buildSha256.length > 0) {
+            metadata.capabilities = ['agent-availability', 'cursor-chat-store-status', 'upgrade-runner']
+        }
     }
     return {
         id,
@@ -1500,6 +1509,22 @@ export function getDefaultCoreFacade(): CoreFacade | null {
         }
     }
     return defaultFacade ?? null
+}
+
+/**
+ * The runner build the hub brings its machines to — the newest one put on
+ * the hub — for the page's "is there a newer Agent" hint. On the Rust stack
+ * that is the hub's own list of builds, not a public release index. The
+ * build's name, '' when none has been put on the hub; null when the Rust
+ * core is not in use.
+ */
+export async function coreRunnerReleaseVersion(signal?: AbortSignal): Promise<string | null> {
+    const facade = getDefaultCoreFacade()
+    if (!facade) return null
+    const raw = await facade.getRestClient().request('GET', '/api/v1/runner-builds', { signal, timeoutMs: 8000 })
+    const builds = isRecord(raw) && Array.isArray(raw.builds) ? raw.builds : []
+    const newest = builds.find(isRecord)
+    return newest ? asString(newest.version) ?? '' : ''
 }
 
 /** The active bridge of the default facade if one has been created, else null (never creates one). */

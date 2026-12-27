@@ -174,6 +174,9 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::machine_local::router())
         .merge(crate::drafts::router())
         .merge(crate::session_restarts::router())
+        // The builds of the runner the hub keeps, and a machine's runner
+        // brought to one (`runner_builds`).
+        .merge(crate::runner_builds::router())
         .route("/api/v1/models", get(list_models))
         .route("/api/v1/devices", post(register_device).get(list_devices))
         .route("/api/v1/devices/{id}", delete(delete_device))

@@ -465,7 +465,11 @@ fn is_length_limit(err: &str) -> bool {
 }
 
 /// Read a raw `Body` with an explicit byte limit. Over-limit -> 413 `code`.
-async fn read_limited_body(body: Body, limit: u64, code: &str) -> Result<Bytes, ApiError> {
+pub(crate) async fn read_limited_body(
+    body: Body,
+    limit: u64,
+    code: &str,
+) -> Result<Bytes, ApiError> {
     let limit_usize = usize::try_from(limit).unwrap_or(usize::MAX);
     match axum::body::to_bytes(body, limit_usize).await {
         Ok(bytes) => Ok(bytes),

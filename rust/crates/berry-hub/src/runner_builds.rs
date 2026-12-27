@@ -1,0 +1,496 @@
+//! Builds of the runner, kept by the hub and handed to its machines — the
+//! page's "upgrade this machine's runner". A build is put on the hub once
+//! (`POST /api/v1/runner-builds`, the executable as the body); a machine's
+//! runner is sent to it (`runner.upgrade`) with a grant to fetch it, checks
+//! what it got against the hash the hub states, puts it in place of its own
+//! executable and starts again when nothing is running on it.
+//!
+//! A platform's newest build is the one its machines are brought to. Nothing
+//! upgrades a machine on its own: an administrator asks for it, machine by
+//! machine.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use berry_protocol::{RunnerUpgradeParams, methods};
+use berry_store::{NewRunnerBuild, RunnerBuildRow};
+use serde_json::{Value, json};
+
+use crate::error::ApiError;
+use crate::files::read_limited_body;
+use crate::http::require_client;
+use crate::state::{AppState, now_ms, runner_request};
+
+/// The most one build may be: a runner is some tens of megabytes.
+const MAX_BUILD_BYTES: u64 = 256 * 1024 * 1024;
+/// The builds kept in the answer of a listing.
+const BUILDS_LISTED: usize = 200;
+/// How long a grant is good after the hub sent the upgrade it rides on, and
+/// how many are kept at most.
+const DOWNLOAD_GRANT_MS: i64 = 30 * 60 * 1000;
+const DOWNLOAD_GRANTS_KEPT: usize = 2_000;
+/// How long the hub waits for a runner to fetch a build and put it in place:
+/// a slow link takes its time over tens of megabytes, and the page that asked
+/// gives up a little after this.
+const UPGRADE_TIMEOUT: Duration = Duration::from_secs(170);
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/api/v1/runner-builds",
+            post(upload_runner_build).get(list_runner_builds),
+        )
+        .route(
+            "/api/v1/runner-builds/{id}/content",
+            get(download_runner_build),
+        )
+        .route(
+            "/api/v1/runner-builds/{id}",
+            axum::routing::delete(delete_runner_build),
+        )
+        .route(
+            "/api/v1/machines/{id}/upgrade-runner",
+            post(upgrade_runner),
+        )
+}
+
+/// One grant: the build it opens and when it stops doing so.
+pub struct BuildGrant {
+    pub build_id: String,
+    pub expires_at: i64,
+}
+
+/// A build as the hub states it to a client.
+fn build_json(build: &RunnerBuildRow) -> Value {
+    json!({
+        "id": build.id,
+        "platform": build.platform,
+        "version": build.version,
+        "sha256": build.sha256,
+        "size": build.size,
+        "createdAt": build.created_at,
+    })
+}
+
+/// A platform name as the hub states it: `darwin-arm64`, `linux-x64`.
+fn platform_name(raw: &str) -> Result<String, ApiError> {
+    let platform = raw.trim().to_ascii_lowercase();
+    let well_formed = !platform.is_empty()
+        && platform.len() <= 32
+        && platform
+            .split('-')
+            .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric()));
+    if well_formed {
+        Ok(platform)
+    } else {
+        Err(ApiError::bad_request(
+            "invalid_request",
+            "platform must be an operating system and an architecture, like darwin-arm64 or linux-x64",
+        ))
+    }
+}
+
+/// Whether the bytes begin as an executable does: a Mach-O file (thin or
+/// universal), an ELF one, or a Windows one. A build that is anything else —
+/// an archive, for one — is refused here rather than put on every machine.
+fn looks_executable(bytes: &[u8]) -> bool {
+    const MACHO64_LE: [u8; 4] = [0xcf, 0xfa, 0xed, 0xfe];
+    const MACHO64_BE: [u8; 4] = [0xfe, 0xed, 0xfa, 0xcf];
+    const MACHO_FAT: [u8; 4] = [0xca, 0xfe, 0xba, 0xbe];
+    const ELF: [u8; 4] = [0x7f, b'E', b'L', b'F'];
+    const WINDOWS: [u8; 2] = [b'M', b'Z'];
+    if bytes.len() < 4 {
+        return false;
+    }
+    let head: [u8; 4] = [bytes[0], bytes[1], bytes[2], bytes[3]];
+    [MACHO64_LE, MACHO64_BE, MACHO_FAT, ELF].contains(&head) || head[..2] == WINDOWS
+}
+
+/// `POST /api/v1/runner-builds?platform=&version=` (admin) -> 201
+/// `{id, platform, version, sha256, size, createdAt}`: the body is the
+/// runner's executable for that platform. From then on it is the build a
+/// runner of that platform is brought to.
+async fn upload_runner_build(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+    body: Body,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let caller = require_client(&state, &headers).await?;
+    crate::auth::require_admin(&caller)?;
+    let platform = platform_name(query.get("platform").map(String::as_str).unwrap_or(""))?;
+    let version = query
+        .get("version")
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty() && v.len() <= 64 && !v.chars().any(char::is_control))
+        .ok_or_else(|| {
+            ApiError::bad_request(
+                "invalid_request",
+                "version is required: a name for the build, at most 64 characters",
+            )
+        })?;
+    if let Some(len) = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        && len > MAX_BUILD_BYTES
+    {
+        return Err(ApiError::payload_too_large(
+            "build_too_large",
+            format!("a build must be at most {MAX_BUILD_BYTES} bytes"),
+        ));
+    }
+    let bytes = read_limited_body(body, MAX_BUILD_BYTES, "build_too_large").await?;
+    if !looks_executable(&bytes) {
+        return Err(ApiError::unsupported_media_type(
+            "not_an_executable",
+            "the body must be the runner's executable, not an archive of it",
+        ));
+    }
+    let put = state
+        .blobs
+        .put_bytes(&bytes)
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "blob write failed");
+            ApiError::internal("failed to store the build")
+        })?;
+    let row = state
+        .store
+        .insert_runner_build(&NewRunnerBuild {
+            id: None,
+            platform: platform.clone(),
+            version: version.clone(),
+            sha256: put.sha256,
+            size: bytes.len() as i64,
+        })
+        .await
+        .map_err(ApiError::from_store)?;
+    let _ = state
+        .store
+        .append_hub_audit(
+            crate::bootstrap::actor_label(&caller),
+            "runner_build.put",
+            &row.id,
+            Some(&json!({
+                "platform": row.platform,
+                "version": row.version,
+                "sha256": row.sha256,
+            })),
+        )
+        .await;
+    tracing::info!(
+        build_id = %row.id,
+        platform = %row.platform,
+        version = %row.version,
+        size = row.size,
+        "runner build put on the hub"
+    );
+    Ok((StatusCode::CREATED, Json(build_json(&row))))
+}
+
+/// `GET /api/v1/runner-builds` -> `{builds, latest}`: the builds put on the
+/// hub, newest first, and for each platform the newest one.
+async fn list_runner_builds(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    require_client(&state, &headers).await?;
+    let rows = state
+        .store
+        .list_runner_builds()
+        .await
+        .map_err(ApiError::from_store)?;
+    let rows: Vec<RunnerBuildRow> = rows.into_iter().take(BUILDS_LISTED).collect();
+    let mut latest: HashMap<String, Value> = HashMap::new();
+    for row in &rows {
+        latest
+            .entry(row.platform.clone())
+            .or_insert_with(|| build_json(row));
+    }
+    Ok(Json(json!({
+        "builds": rows.iter().map(build_json).collect::<Vec<_>>(),
+        "latest": latest,
+    })))
+}
+
+/// A grant to fetch `build_id`, as the token to present.
+fn issue_grant(state: &AppState, build_id: &str) -> String {
+    let now = now_ms();
+    let token = crate::auth::generate_token();
+    let mut grants = state
+        .build_grants
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if grants.len() >= DOWNLOAD_GRANTS_KEPT {
+        grants.retain(|_, grant| grant.expires_at > now);
+    }
+    grants.insert(
+        crate::auth::sha256_hex(&token),
+        BuildGrant {
+            build_id: build_id.to_string(),
+            expires_at: now + DOWNLOAD_GRANT_MS,
+        },
+    );
+    token
+}
+
+/// Whether the request's bearer token is a live grant for the build `id`.
+fn build_by_grant(state: &AppState, headers: &HeaderMap, id: &str) -> Option<()> {
+    let token = crate::auth::bearer_from_headers(headers)?;
+    let grants = state
+        .build_grants
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let grant = grants.get(&crate::auth::sha256_hex(&token))?;
+    (grant.build_id == id && grant.expires_at > now_ms()).then_some(())
+}
+
+/// `GET /api/v1/runner-builds/{id}/content`: the executable's bytes. A
+/// runner sent to a build fetches it with the grant the hub gave it (as the
+/// bearer token), for the grant's half hour; anyone else has to be an
+/// administrator.
+async fn download_runner_build(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    let build = state
+        .store
+        .get_runner_build(&id)
+        .await
+        .map_err(ApiError::from_store)?
+        .ok_or_else(|| ApiError::not_found("build_not_found", format!("build {id} not found")))?;
+    if build_by_grant(&state, &headers, &id).is_none() {
+        let caller = require_client(&state, &headers).await?;
+        crate::auth::require_admin(&caller)?;
+    }
+    let bytes = match state.blobs.read_bytes(&build.sha256).await {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => {
+            return Err(ApiError::not_found(
+                "build_not_found",
+                format!("content for build {id} is not available"),
+            ));
+        }
+        Err(err) => {
+            tracing::error!(error = %err, build_id = %id, "failed to read blob");
+            return Err(ApiError::internal("failed to read build content"));
+        }
+    };
+    let length = HeaderValue::from_str(&bytes.len().to_string())
+        .unwrap_or_else(|_| HeaderValue::from_static("0"));
+    let etag = HeaderValue::from_str(&format!("\"{}\"", build.sha256))
+        .unwrap_or_else(|_| HeaderValue::from_static("\"0\""));
+    let mut resp = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .header(header::CONTENT_DISPOSITION, "attachment")
+        .header(header::CONTENT_LENGTH, length)
+        .header(header::ETAG, etag)
+        .header("x-content-type-options", "nosniff")
+        .body(Body::from(bytes))
+        .map_err(|_| ApiError::internal("failed to build download response"))?;
+    resp.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=0"),
+    );
+    Ok(resp.into_response())
+}
+
+/// `DELETE /api/v1/runner-builds/{id}` (admin) -> 204. A machine that runs
+/// the build keeps running it; the build is only no longer offered.
+async fn delete_runner_build(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let caller = require_client(&state, &headers).await?;
+    crate::auth::require_admin(&caller)?;
+    let gone = state
+        .store
+        .delete_runner_build(&id)
+        .await
+        .map_err(ApiError::from_store)?;
+    if !gone {
+        return Err(ApiError::not_found(
+            "build_not_found",
+            format!("build {id} not found"),
+        ));
+    }
+    let _ = state
+        .store
+        .append_hub_audit(
+            crate::bootstrap::actor_label(&caller),
+            "runner_build.delete",
+            &id,
+            None,
+        )
+        .await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// What a runner said about its own build in its hello.
+struct RunnerBuild {
+    platform: Option<String>,
+    sha256: Option<String>,
+}
+
+fn runner_build(capabilities: Option<&Value>) -> RunnerBuild {
+    let text = |key: &str| {
+        capabilities
+            .and_then(|caps| caps.get(key))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+    RunnerBuild {
+        platform: text("buildPlatform"),
+        sha256: text("buildSha256"),
+    }
+}
+
+/// A runner of a build that cannot upgrade itself (it predates `runner.upgrade`).
+fn runner_predates_upgrade() -> ApiError {
+    ApiError::new(
+        StatusCode::NOT_IMPLEMENTED,
+        "runner_too_old",
+        "this machine's runner is of a build that cannot upgrade itself; replace its executable once by hand",
+    )
+}
+
+/// `POST /api/v1/machines/{id}/upgrade-runner` (admin) -> `{ok, state, build,
+/// previousSha256?, message}`: the machine's runner is sent to the newest
+/// build for its platform. `current` when it already is that build;
+/// `restarting` when it put the build in place and is about to start again;
+/// `staged` when something was running, so it put the build beside its own
+/// and changes to it when nothing is. A runner that predates the upgrade:
+/// 501 `runner_too_old`. No build for its platform: 409 `no_build`.
+async fn upgrade_runner(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let caller = require_client(&state, &headers).await?;
+    crate::auth::require_admin(&caller)?;
+    let machine = state
+        .store
+        .get_machine(&id)
+        .await
+        .map_err(ApiError::from_store)?
+        .filter(|machine| caller.can_access_machine(machine))
+        .ok_or_else(|| {
+            ApiError::not_found("machine_not_found", format!("machine {id} not found"))
+        })?;
+    let handle = state
+        .runners
+        .read()
+        .await
+        .get(&machine.id)
+        .cloned()
+        .ok_or_else(|| {
+            ApiError::conflict(
+                "runner_unavailable",
+                "the machine's runner is not connected",
+            )
+        })?;
+    let own = runner_build(machine.capabilities.as_ref());
+    let Some(platform) = own.platform.as_deref() else {
+        return Err(runner_predates_upgrade());
+    };
+    let build = state
+        .store
+        .latest_runner_build(platform)
+        .await
+        .map_err(ApiError::from_store)?
+        .ok_or_else(|| {
+            ApiError::conflict(
+                "no_build",
+                format!("no build of the runner for {platform} has been put on the hub"),
+            )
+        })?;
+    if own.sha256.as_deref() == Some(build.sha256.as_str()) {
+        return Ok(Json(json!({
+            "ok": true,
+            "state": "current",
+            "build": build_json(&build),
+            "message": format!("the machine's runner already is build {}", build.version),
+        })));
+    }
+    let token = issue_grant(&state, &build.id);
+    let result = match runner_request(
+        &state,
+        &handle,
+        methods::RUNNER_UPGRADE,
+        json!(RunnerUpgradeParams {
+            build_id: build.id.clone(),
+            version: Some(build.version.clone()),
+            sha256: build.sha256.clone(),
+            size: build.size,
+            download_token: token,
+        }),
+        UPGRADE_TIMEOUT,
+    )
+    .await
+    {
+        Ok(result) => result,
+        Err(err) if err.code == "method_not_found" => return Err(runner_predates_upgrade()),
+        Err(err) => return Err(ApiError::conflict(err.code, err.message)),
+    };
+    let state_word = result
+        .get("state")
+        .and_then(Value::as_str)
+        .unwrap_or("staged")
+        .to_string();
+    let previous = result
+        .get("previousSha256")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let message = match state_word.as_str() {
+        "restarting" => format!("the machine's runner is restarting on build {}", build.version),
+        "staged" => format!(
+            "build {} is in place on the machine; its runner changes to it when nothing is running",
+            build.version
+        ),
+        other => format!(
+            "the machine's runner answered `{other}` for build {}",
+            build.version
+        ),
+    };
+    let _ = state
+        .store
+        .append_hub_audit(
+            crate::bootstrap::actor_label(&caller),
+            "runner.upgrade",
+            &machine.id,
+            Some(&json!({
+                "platform": build.platform,
+                "version": build.version,
+                "sha256": build.sha256,
+                "state": state_word,
+                "previousSha256": previous,
+            })),
+        )
+        .await;
+    tracing::info!(
+        machine_id = %machine.id,
+        build_id = %build.id,
+        version = %build.version,
+        state = %state_word,
+        "a runner sent to a build"
+    );
+    Ok(Json(json!({
+        "ok": true,
+        "state": state_word,
+        "build": build_json(&build),
+        "previousSha256": previous,
+        "message": message,
+    })))
+}

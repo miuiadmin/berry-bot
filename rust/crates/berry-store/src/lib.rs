@@ -25,6 +25,7 @@ mod queue;
 mod read_state;
 mod relay;
 mod retention;
+mod runner_builds;
 mod search;
 mod session_state;
 mod session_tasks;
@@ -56,6 +57,7 @@ pub use projection::{
 };
 pub use relay::{NewRelayToken, RelayTokenRow};
 pub use retention::PruneReport;
+pub use runner_builds::{NewRunnerBuild, RunnerBuildRow};
 pub use session_tasks::{
     KIND_QUEUE, KIND_REPEAT, MAX_ACTIVE_PER_SESSION, MAX_INTERVAL_MS, MAX_ITEM_CHARS,
     MAX_QUEUE_ITEMS, MIN_INTERVAL_MS, NewSessionTask, NewSessionTaskRun, RUN_PREVIEW_CHARS,

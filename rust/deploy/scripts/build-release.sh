@@ -17,6 +17,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUST_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 REPO_DIR="$(cd "$RUST_DIR/.." && pwd)"
+# 构建标签（提交的短哈希）编进 runner：hub 和页面据此认出机器上跑的是哪一次构建；
+# 可用环境变量 BERRY_BUILD_LABEL 覆盖。
+export BERRY_BUILD_LABEL="${BERRY_BUILD_LABEL:-$(cd "$RUST_DIR" && git rev-parse --short HEAD 2>/dev/null || true)}"
+[ -n "$BERRY_BUILD_LABEL" ] || export BERRY_BUILD_LABEL=unknown
 WEB_DIR="$REPO_DIR/web-next"
 OUT_DIR="$RUST_DIR/dist"
 sha_cmd() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }

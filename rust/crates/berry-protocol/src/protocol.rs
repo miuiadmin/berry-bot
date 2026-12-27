@@ -51,6 +51,12 @@ pub mod methods {
     /// skills and slash commands its directory offers, a directory listed, a
     /// file read, the working tree's Git state.
     pub const HUB_LOCAL: &str = "hub.local";
+    /// hub -> runner request: bring this runner to a build the hub keeps
+    /// (`RunnerUpgradeParams` → `RunnerUpgradeResult`). The runner fetches the
+    /// executable with the grant the hub gives it, checks it against the
+    /// hash the hub states, puts it in place of its own, and starts again
+    /// when nothing is running.
+    pub const RUNNER_UPGRADE: &str = "runner.upgrade";
     pub const HUB_PING: &str = "hub.ping";
 
     // client -> hub
@@ -1498,6 +1504,41 @@ pub struct RunnerRelayHead {
 #[serde(rename_all = "camelCase")]
 pub struct RunnerRelayAbortParams {
     pub call_id: String,
+}
+
+/// `runner.upgrade` params (hub -> runner): the build of the runner this
+/// machine is brought to.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerUpgradeParams {
+    /// The hub's id of the build — also what it is fetched under.
+    pub build_id: String,
+    /// What the one who put the build on the hub called it.
+    #[serde(default)]
+    pub version: Option<String>,
+    /// The executable's SHA-256, hex: what the fetched bytes must hash to.
+    pub sha256: String,
+    /// The executable's size in bytes: what is fetched may not be larger.
+    pub size: i64,
+    /// A bearer token the runner fetches the build with, good for a while.
+    pub download_token: String,
+}
+
+/// `runner.upgrade` result (runner -> hub).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerUpgradeResult {
+    /// `restarting`: the build is in place of the runner's own and the runner
+    /// is about to end so that what runs it starts the new one; `staged`: in
+    /// place beside it, put to use when nothing is running; `current`: the
+    /// runner already is this build.
+    pub state: String,
+    /// The SHA-256 of the build the runner ran before, hex.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_sha256: Option<String>,
+    /// The SHA-256 of the build in place now, hex.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
 }
 
 /// `runner.relay_chunk` notification params (runner -> hub): base64 bytes of
