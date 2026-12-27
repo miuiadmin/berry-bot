@@ -588,7 +588,9 @@ describe('legacy route table — writes and permissions', () => {
             ],
             queuedLocalIds: ['q-1'],
             // Never going to run here: the person decides.
-            indeterminateLocalIds: ['lost-1']
+            indeterminateLocalIds: ['lost-1'],
+            // Cancelled here: dropped, not asked about again.
+            cancelledBeforeArrivalLocalIds: ['gone-1']
         })
         const asked = h.requests.find((r) => r.path === '/api/v1/sessions/s1/messages/states')!
         expect(asked.method).toBe('POST')

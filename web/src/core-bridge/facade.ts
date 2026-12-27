@@ -1098,6 +1098,7 @@ const routes: RouteDef[] = [
             const queuedLocalIds: string[] = []
             const indeterminateLocalIds: string[] = []
             const invokedLocalMessages: Array<{ localId: string; invokedAt: number }> = []
+            const cancelledLocalIds: string[] = []
             for (const localId of localIds) {
                 const state = states.get(localId)
                 if (state && state.invokedAt !== null) {
@@ -1112,10 +1113,22 @@ const routes: RouteDef[] = [
                 } else if (state && UNRESOLVED_DELIVERY.has(state.deliveryState ?? '')) {
                     // Never going to run, or unverifiable: the person decides.
                     indeterminateLocalIds.push(localId)
+                } else if (state?.deliveryState === 'cancelled') {
+                    // Cancelled here: the page drops it instead of going on
+                    // asking whether it ran — the old hub's word for a prompt
+                    // that will not be had.
+                    cancelledLocalIds.push(localId)
                 }
-                // No row, `cancelled`, `failed`: nothing of this page's to report.
+                // No row, `failed`: nothing of this page's to report.
             }
-            return { body: { queuedLocalIds, indeterminateLocalIds, invokedLocalMessages } }
+            return {
+                body: {
+                    queuedLocalIds,
+                    indeterminateLocalIds,
+                    invokedLocalMessages,
+                    ...(cancelledLocalIds.length ? { cancelledBeforeArrivalLocalIds: cancelledLocalIds } : {})
+                }
+            }
         }
     },
     {
