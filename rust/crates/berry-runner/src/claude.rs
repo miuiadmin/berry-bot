@@ -1032,6 +1032,12 @@ impl ClaudeAdapter {
         if let Some(mode) = permission_flag {
             cmd.args(["--permission-mode", mode]);
         }
+        // The prompt's attachments sit outside the working directory (under
+        // the runner's state directory); their directory is added to the
+        // session's for the turn so the agent reads them without asking.
+        for dir in crate::attachments::directories(&ctx.attachments) {
+            cmd.arg("--add-dir").arg(&dir);
+        }
         if let Some(model) = &model_flag {
             cmd.args(["--model", model]);
         }

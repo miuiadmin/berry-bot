@@ -42,6 +42,20 @@ pub fn references(attachments: &[PromptAttachment], skip_inline_images: bool) ->
         .join(" ")
 }
 
+/// The directories the attachments are in, each once, in order — the ones an
+/// agent that keeps to its working directory is given as well for the turn.
+pub fn directories(attachments: &[PromptAttachment]) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for attachment in attachments {
+        if let Some(dir) = attachment.path.parent()
+            && !out.iter().any(|seen| seen == dir)
+        {
+            out.push(dir.to_path_buf());
+        }
+    }
+    out
+}
+
 /// The prompt with its attachments named before its text.
 pub fn prompt_with_references(
     prompt: &str,
