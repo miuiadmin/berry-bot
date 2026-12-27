@@ -42,6 +42,9 @@ pub const DEFAULT_RETENTION_SWEEP_MS: u64 = 3_600_000;
 pub const DEFAULT_AUTH_MAX_TOKENS_PER_USER: u64 = 20;
 /// Default session-task scheduler interval (5 s, C-06/H-14).
 pub const DEFAULT_SESSION_TASKS_TICK_MS: u64 = 5_000;
+/// Default interval of the look that brings every machine's runner to the
+/// newest build kept for it (2 min); `0` leaves upgrading to administrators.
+pub const DEFAULT_RUNNER_UPGRADE_TICK_MS: u64 = 120_000;
 /// Default maximum uploaded file size in bytes (25 MiB, F-01).
 pub const DEFAULT_MAX_UPLOAD_BYTES: u64 = 25 * 1024 * 1024;
 /// Default chunked upload chunk size in bytes (4 MiB, F-01).
@@ -151,6 +154,11 @@ pub struct Config {
     /// session-task scheduler looks at due tasks and their unsettled
     /// prompts; `0` disables the scheduler (C-06, H-14).
     pub session_tasks_tick_ms: u64,
+    /// `BERRY_RUNNER_UPGRADE_TICK_MS` (default 120000): how often the hub
+    /// brings every connected runner to the newest build kept for its
+    /// platform — never interrupting a turn, so the runner changes when it
+    /// is idle; `0` disables it and leaves upgrading to administrators.
+    pub runner_upgrade_tick_ms: u64,
     /// `BERRY_ALLOWED_ORIGINS` (comma-separated; empty = no Origin check).
     /// When set, `/api/*` and the three WS upgrade endpoints reject a request
     /// carrying a non-matching `Origin` header with 403 `origin_not_allowed`
@@ -248,6 +256,7 @@ impl fmt::Debug for Config {
             .field("retention_days", &self.retention_days)
             .field("retention_sweep_ms", &self.retention_sweep_ms)
             .field("session_tasks_tick_ms", &self.session_tasks_tick_ms)
+            .field("runner_upgrade_tick_ms", &self.runner_upgrade_tick_ms)
             .field("allowed_origins", &self.allowed_origins)
             .field("auth_max_tokens_per_user", &self.auth_max_tokens_per_user)
             .field("model_catalog_file", &self.model_catalog_file)
@@ -364,6 +373,10 @@ impl Config {
             env_non_empty("BERRY_SESSION_TASKS_TICK_MS"),
             DEFAULT_SESSION_TASKS_TICK_MS,
         );
+        let runner_upgrade_tick_ms = parse_non_negative_u64(
+            env_non_empty("BERRY_RUNNER_UPGRADE_TICK_MS"),
+            DEFAULT_RUNNER_UPGRADE_TICK_MS,
+        );
         let allowed_origins = parse_allowed_origins(env_non_empty("BERRY_ALLOWED_ORIGINS"));
         let auth_max_tokens_per_user = parse_non_negative_u64(
             env_non_empty("BERRY_AUTH_MAX_TOKENS_PER_USER"),
@@ -441,6 +454,7 @@ impl Config {
             retention_days,
             retention_sweep_ms,
             session_tasks_tick_ms,
+            runner_upgrade_tick_ms,
             allowed_origins,
             auth_max_tokens_per_user,
             model_catalog_file,
@@ -636,6 +650,7 @@ mod tests {
             retention_days: DEFAULT_RETENTION_DAYS,
             retention_sweep_ms: DEFAULT_RETENTION_SWEEP_MS,
             session_tasks_tick_ms: DEFAULT_SESSION_TASKS_TICK_MS,
+            runner_upgrade_tick_ms: DEFAULT_RUNNER_UPGRADE_TICK_MS,
             allowed_origins: Vec::new(),
             auth_max_tokens_per_user: DEFAULT_AUTH_MAX_TOKENS_PER_USER,
             model_catalog_file: None,

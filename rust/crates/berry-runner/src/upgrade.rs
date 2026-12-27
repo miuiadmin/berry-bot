@@ -277,20 +277,22 @@ fn discard_staged(target: &Path) {
     let _ = std::fs::remove_file(beside(target, ".next.sha256"));
 }
 
+/// The build beside `target`, when one is there and whole: it hashes to what
+/// its stamp says.
+fn staged_hash(target: &Path) -> Option<String> {
+    let declared = std::fs::read_to_string(beside(target, ".next.sha256")).ok()?;
+    let declared = declared.trim().to_ascii_lowercase();
+    let sha = sha256_file(&beside(target, ".next")).ok()?;
+    (sha == declared).then_some(sha)
+}
+
 /// Put the build beside `target` in its place, when there is one and it is
 /// whole and not the one running. The executable as it was is kept as
 /// `<target>.prev`. `Ok(true)` when the build was put in place.
 fn apply_staged_at(target: &Path) -> Result<bool, String> {
     let staged = beside(target, ".next");
-    let stamp = beside(target, ".next.sha256");
-    let Ok(declared) = std::fs::read_to_string(&stamp) else {
-        discard_staged(target);
-        return Ok(false);
-    };
-    let declared = declared.trim().to_ascii_lowercase();
-    let staged_sha = sha256_file(&staged);
-    match staged_sha {
-        Ok(sha) if sha == declared => {
+    match staged_hash(target) {
+        Some(sha) => {
             let running = sha256_file(target).ok();
             if running.as_deref() == Some(sha.as_str()) {
                 // The one running already.
@@ -304,7 +306,7 @@ fn apply_staged_at(target: &Path) -> Result<bool, String> {
                     "the build beside the executable could not be put in its place: {err}"
                 )
             })?;
-            let _ = std::fs::remove_file(&stamp);
+            let _ = std::fs::remove_file(beside(target, ".next.sha256"));
             tracing::info!(
                 previous = running.as_deref().unwrap_or(""),
                 build = %sha,
@@ -312,8 +314,8 @@ fn apply_staged_at(target: &Path) -> Result<bool, String> {
             );
             Ok(true)
         }
-        _ => {
-            // Not whole: it was not finished being put there.
+        None => {
+            // Nothing, or not whole: it was not finished being put there.
             discard_staged(target);
             Ok(false)
         }
@@ -382,13 +384,26 @@ pub async fn upgrade(
             sha256: previous,
         });
     }
-    let Some(origin) = crate::attachments::hub_origin(hub_url) else {
-        return Err(RpcError::new(
-            "upgrade_unsupported",
-            "the hub has no http origin to fetch the build from",
-        ));
-    };
-    stage(crate::relay_calls::http(), &origin, params).await?;
+    // A build already beside the executable and whole need not come again:
+    // the hub asks again while the runner has something running.
+    let staged = tokio::task::spawn_blocking(|| executable().and_then(|exe| staged_hash(&exe)))
+        .await
+        .ok()
+        .flatten();
+    if staged.as_deref() != Some(wanted.as_str()) {
+        let Some(origin) = crate::attachments::hub_origin(hub_url) else {
+            return Err(RpcError::new(
+                "upgrade_unsupported",
+                "the hub has no http origin to fetch the build from",
+            ));
+        };
+        stage(crate::relay_calls::http(), &origin, params).await?;
+    } else {
+        tracing::info!(
+            sha256 = %wanted,
+            "the build is already beside the executable; it is not fetched again"
+        );
+    }
     if idle() {
         tokio::time::sleep(QUIET_HOLD).await;
         if idle() {
@@ -586,6 +601,17 @@ mod tests {
         stage_by_hand(&exe, b"the build running", &sha(b"the build running"));
         assert_eq!(apply_staged_at(&exe), Ok(false));
         assert!(!beside(&exe, ".next").exists());
+        clean(&exe);
+    }
+
+    #[test]
+    fn a_build_beside_the_executable_is_known_whole_only_with_its_stamp() {
+        let exe = stand_in("staged-hash", b"the build running");
+        assert_eq!(staged_hash(&exe), None);
+        stage_by_hand(&exe, b"the build fetched", &sha(b"the build fetched"));
+        assert_eq!(staged_hash(&exe), Some(sha(b"the build fetched")));
+        stage_by_hand(&exe, b"the build fet", &sha(b"the build fetched"));
+        assert_eq!(staged_hash(&exe), None);
         clean(&exe);
     }
 

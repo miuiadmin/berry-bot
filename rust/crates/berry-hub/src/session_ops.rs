@@ -456,7 +456,7 @@ mod tests {
         assert_eq!(kept[0].text, "turn 20");
         assert_eq!(kept.last().unwrap().text, "turn 59");
         let long: Vec<(String, String)> = (0..10)
-            .map(|n| ("assistant".to_string(), "x".repeat(SEED_MAX_TEXT_CHARS + 500)))
+            .map(|_| ("assistant".to_string(), "x".repeat(SEED_MAX_TEXT_CHARS + 500)))
             .chain(std::iter::once(("user".to_string(), "the last".to_string())))
             .collect();
         let kept = bounded(long);

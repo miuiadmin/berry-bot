@@ -169,6 +169,8 @@ pub fn test_config(model_catalog_file: Option<PathBuf>) -> Config {
         // The session-task scheduler is driven by hand in the tests that need
         // it (`berry_hub::session_tasks::tick_at`), never by the clock.
         session_tasks_tick_ms: 0,
+        // Nothing is upgraded by the clock in the tests.
+        runner_upgrade_tick_ms: 0,
         allowed_origins: Vec::new(),
         auth_max_tokens_per_user: DEFAULT_AUTH_MAX_TOKENS_PER_USER,
         model_catalog_file,

@@ -5,9 +5,10 @@
 //! what it got against the hash the hub states, puts it in place of its own
 //! executable and starts again when nothing is running on it.
 //!
-//! A platform's newest build is the one its machines are brought to. Nothing
-//! upgrades a machine on its own: an administrator asks for it, machine by
-//! machine.
+//! A platform's newest build is the one its machines are brought to: an
+//! administrator asks for a machine, or the hub brings every connected runner
+//! along by itself — when a build is put on and every few minutes — never
+//! interrupting a turn for it (`bring_runners_to_builds`).
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -194,6 +195,11 @@ async fn upload_runner_build(
         size = row.size,
         "runner build put on the hub"
     );
+    // The machines are brought to it now, not at the next look.
+    let hub = state.clone();
+    tokio::spawn(async move {
+        bring_runners_to_builds(&hub).await;
+    });
     Ok((StatusCode::CREATED, Json(build_json(&row))))
 }
 
@@ -368,49 +374,31 @@ fn runner_predates_upgrade() -> ApiError {
     )
 }
 
-/// `POST /api/v1/machines/{id}/upgrade-runner` body.
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct UpgradeRunnerBody {
-    /// How the runner takes the build over: `idle` (and an omitted field)
-    /// when nothing is running on it; `forced` after its running turns are
-    /// cancelled — the administrator chose interruption over waiting.
-    #[serde(default)]
-    pub mode: Option<String>,
+/// What there is to do for a machine whose runner is connected.
+enum Due {
+    /// It already is the newest build kept for its platform.
+    Current(RunnerBuildRow),
+    /// It is to be sent to this build.
+    Upgrade {
+        handle: crate::state::RunnerHandle,
+        build: RunnerBuildRow,
+    },
 }
 
-/// `POST /api/v1/machines/{id}/upgrade-runner {mode?}` (admin) -> `{ok,
-/// state, build, previousSha256?, cancelledTurns?, message}`: the machine's
-/// runner is sent to the newest build for its platform. `current` when it
-/// already is that build; `restarting` when it put the build in place and is
-/// about to start again; `staged` when something was running, so it put the
-/// build beside its own and changes to it when nothing is. A runner that
-/// predates the upgrade: 501 `runner_too_old`. No build for its platform:
-/// 409 `no_build`.
-async fn upgrade_runner(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    body: Result<Json<UpgradeRunnerBody>, JsonRejection>,
-) -> Result<Json<Value>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
-    crate::auth::require_admin(&caller)?;
-    let body = crate::http::parse_json(body)?;
-    let mode = body.mode.as_deref().map(str::trim).unwrap_or("idle");
-    if !matches!(mode, "idle" | "forced") {
-        return Err(ApiError::bad_request(
-            "invalid_request",
-            "mode must be idle or forced",
-        ));
-    }
+/// Look at a machine's runner: connected, able to upgrade itself, and which
+/// build of its platform it is to be brought to. A runner that predates the
+/// upgrade: `runner_too_old`; no build for its platform: `no_build`.
+async fn upgrade_due(state: &AppState, machine_id: &str) -> Result<Due, ApiError> {
     let machine = state
         .store
-        .get_machine(&id)
+        .get_machine(machine_id)
         .await
         .map_err(ApiError::from_store)?
-        .filter(|machine| caller.can_access_machine(machine))
         .ok_or_else(|| {
-            ApiError::not_found("machine_not_found", format!("machine {id} not found"))
+            ApiError::not_found(
+                "machine_not_found",
+                format!("machine {machine_id} not found"),
+            )
         })?;
     let handle = state
         .runners
@@ -440,13 +428,130 @@ async fn upgrade_runner(
             )
         })?;
     if own.sha256.as_deref() == Some(build.sha256.as_str()) {
-        return Ok(Json(json!({
-            "ok": true,
-            "state": "current",
-            "build": build_json(&build),
-            "message": format!("the machine's runner already is build {}", build.version),
-        })));
+        return Ok(Due::Current(build));
     }
+    Ok(Due::Upgrade { handle, build })
+}
+
+/// What came of sending a runner to a build: what the runner said it did.
+struct Sent {
+    state: String,
+    previous: Option<String>,
+}
+
+/// Send the machine's runner to `build` and say what it did — `restarting`
+/// when it put the build in place and is about to start again, `staged` when
+/// something was running and it put the build beside its own.
+async fn send_upgrade(
+    state: &AppState,
+    handle: &crate::state::RunnerHandle,
+    build: &RunnerBuildRow,
+) -> Result<Sent, ApiError> {
+    let token = issue_grant(state, &build.id);
+    let result = match runner_request(
+        state,
+        handle,
+        methods::RUNNER_UPGRADE,
+        json!(RunnerUpgradeParams {
+            build_id: build.id.clone(),
+            version: Some(build.version.clone()),
+            sha256: build.sha256.clone(),
+            size: build.size,
+            download_token: token,
+        }),
+        UPGRADE_TIMEOUT,
+    )
+    .await
+    {
+        Ok(result) => result,
+        Err(err) if err.code == "method_not_found" => return Err(runner_predates_upgrade()),
+        Err(err) => return Err(ApiError::conflict(err.code, err.message)),
+    };
+    Ok(Sent {
+        state: result
+            .get("state")
+            .and_then(Value::as_str)
+            .unwrap_or("staged")
+            .to_string(),
+        previous: result
+            .get("previousSha256")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+    })
+}
+
+/// What the answer says of what the runner did.
+fn message_for(state: &str, build: &RunnerBuildRow) -> String {
+    match state {
+        "restarting" => format!("the machine's runner is restarting on build {}", build.version),
+        "staged" => format!(
+            "build {} is in place on the machine; its runner changes to it when nothing is running",
+            build.version
+        ),
+        other => format!(
+            "the machine's runner answered `{other}` for build {}",
+            build.version
+        ),
+    }
+}
+
+/// `POST /api/v1/machines/{id}/upgrade-runner` body.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpgradeRunnerBody {
+    /// How the runner takes the build over: `idle` (and an omitted field)
+    /// when nothing is running on it; `forced` after its running turns are
+    /// cancelled — the administrator chose interruption over waiting.
+    #[serde(default)]
+    pub mode: Option<String>,
+}
+
+/// `POST /api/v1/machines/{id}/upgrade-runner {mode?}` (admin) -> `{ok,
+/// state, build, mode, cancelledTurns, previousSha256?, message}`: the
+/// machine's runner is sent to the newest build for its platform. `current`
+/// when it already is that build; `restarting` when it put the build in place
+/// and is about to start again; `staged` when something was running, so it
+/// put the build beside its own and changes to it when nothing is. A runner
+/// that predates the upgrade: 501 `runner_too_old`. No build for its
+/// platform: 409 `no_build`.
+async fn upgrade_runner(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Result<Json<UpgradeRunnerBody>, JsonRejection>,
+) -> Result<Json<Value>, ApiError> {
+    let caller = require_client(&state, &headers).await?;
+    crate::auth::require_admin(&caller)?;
+    let body = crate::http::parse_json(body)?;
+    let mode = body.mode.as_deref().map(str::trim).unwrap_or("idle");
+    if !matches!(mode, "idle" | "forced") {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "mode must be idle or forced",
+        ));
+    }
+    state
+        .store
+        .get_machine(&id)
+        .await
+        .map_err(ApiError::from_store)?
+        .filter(|machine| caller.can_access_machine(machine))
+        .ok_or_else(|| {
+            ApiError::not_found("machine_not_found", format!("machine {id} not found"))
+        })?;
+    let (handle, build) = match upgrade_due(&state, &id).await? {
+        Due::Current(build) => {
+            return Ok(Json(json!({
+                "ok": true,
+                "state": "current",
+                "build": build_json(&build),
+                "mode": mode,
+                "cancelledTurns": 0,
+                "message": format!("the machine's runner already is build {}", build.version),
+            })));
+        }
+        Due::Upgrade { handle, build } => (handle, build),
+    };
     // `forced`: what runs on the machine is stopped first, so the runner has
     // nothing to wait for. The prompts are the hub's own to settle after.
     let mut cancelled_turns = 0usize;
@@ -462,7 +567,7 @@ async fn upgrade_runner(
             let Ok(Some(session)) = state.store.get_session(&session_id).await else {
                 continue;
             };
-            if session.machine_id.as_deref() != Some(machine.id.as_str()) {
+            if session.machine_id.as_deref() != Some(id.as_str()) {
                 continue;
             }
             match crate::http::dispatch_cancel(
@@ -487,79 +592,148 @@ async fn upgrade_runner(
             tokio::time::sleep(Duration::from_millis(1500)).await;
         }
     }
-    let token = issue_grant(&state, &build.id);
-    let result = match runner_request(
-        &state,
-        &handle,
-        methods::RUNNER_UPGRADE,
-        json!(RunnerUpgradeParams {
-            build_id: build.id.clone(),
-            version: Some(build.version.clone()),
-            sha256: build.sha256.clone(),
-            size: build.size,
-            download_token: token,
-        }),
-        UPGRADE_TIMEOUT,
-    )
-    .await
-    {
-        Ok(result) => result,
-        Err(err) if err.code == "method_not_found" => return Err(runner_predates_upgrade()),
-        Err(err) => return Err(ApiError::conflict(err.code, err.message)),
-    };
-    let state_word = result
-        .get("state")
-        .and_then(Value::as_str)
-        .unwrap_or("staged")
-        .to_string();
-    let previous = result
-        .get("previousSha256")
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let message = match state_word.as_str() {
-        "restarting" => format!("the machine's runner is restarting on build {}", build.version),
-        "staged" => format!(
-            "build {} is in place on the machine; its runner changes to it when nothing is running",
-            build.version
-        ),
-        other => format!(
-            "the machine's runner answered `{other}` for build {}",
-            build.version
-        ),
-    };
+    let sent = send_upgrade(&state, &handle, &build).await?;
+    let message = message_for(&sent.state, &build);
     let _ = state
         .store
         .append_hub_audit(
             crate::bootstrap::actor_label(&caller),
             "runner.upgrade",
-            &machine.id,
+            &id,
             Some(&json!({
                 "platform": build.platform,
                 "version": build.version,
                 "sha256": build.sha256,
-                "state": state_word,
+                "state": sent.state,
                 "mode": mode,
                 "cancelledTurns": cancelled_turns,
-                "previousSha256": previous,
+                "previousSha256": sent.previous,
             })),
         )
         .await;
     tracing::info!(
-        machine_id = %machine.id,
+        machine_id = %id,
         build_id = %build.id,
         version = %build.version,
-        state = %state_word,
+        state = %sent.state,
         mode,
         cancelled_turns,
         "a runner sent to a build"
     );
     Ok(Json(json!({
         "ok": true,
-        "state": state_word,
+        "state": sent.state,
         "build": build_json(&build),
         "mode": mode,
         "cancelledTurns": cancelled_turns,
-        "previousSha256": previous,
+        "previousSha256": sent.previous,
         "message": message,
     })))
+}
+
+/// How long the hub waits before it asks a runner again that stayed on its
+/// old build — it had something running and staged the new one.
+const ASK_AGAIN_MS: i64 = 10 * 60 * 1000;
+
+/// When each machine's runner was last sent to the build it is still not on.
+fn asked() -> &'static std::sync::Mutex<HashMap<String, (String, i64)>> {
+    static ASKED: std::sync::OnceLock<
+        std::sync::Mutex<HashMap<String, (String, i64)>>,
+    > = std::sync::OnceLock::new();
+    ASKED.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+fn asked_recently(machine_id: &str, build_sha256: &str) -> bool {
+    let asked = asked();
+    let asked = asked.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    asked.get(machine_id).is_some_and(|(sha256, at)| {
+        sha256 == build_sha256 && now_ms() - *at < ASK_AGAIN_MS
+    })
+}
+
+fn note_asked(machine_id: &str, build_sha256: &str) {
+    let asked = asked();
+    asked
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(machine_id.to_string(), (build_sha256.to_string(), now_ms()));
+}
+
+fn forget_asked(machine_id: &str) {
+    let asked = asked();
+    asked
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(machine_id);
+}
+
+/// Bring every connected runner to the newest build kept for its platform,
+/// as the old hub's own upgrade loop brought its runners along: a runner that
+/// can upgrade itself and is not on that build is sent to it — it fetches the
+/// build, and changes to it when nothing is running. Nothing is interrupted;
+/// a runner of a build that cannot upgrade itself is left for an
+/// administrator; a runner that stayed on its old build is asked again after
+/// [`ASK_AGAIN_MS`], not at every look. How many runners were sent.
+pub async fn bring_runners_to_builds(state: &AppState) -> usize {
+    let machine_ids: Vec<String> = state.runners.read().await.keys().cloned().collect();
+    let mut sent = 0usize;
+    for machine_id in machine_ids {
+        let (handle, build) = match upgrade_due(state, &machine_id).await {
+            Ok(Due::Upgrade { handle, build }) => (handle, build),
+            Ok(Due::Current(_)) => {
+                forget_asked(&machine_id);
+                continue;
+            }
+            // Too old a runner, no build for its platform, or it went away
+            // between the listing and the look: nothing to send.
+            Err(err) if matches!(err.code.as_str(), "runner_too_old" | "no_build" | "machine_not_found") => {
+                continue;
+            }
+            Err(err) => {
+                tracing::debug!(machine_id = %machine_id, reason = %err.code, "a runner was not looked at");
+                continue;
+            }
+        };
+        if asked_recently(&machine_id, &build.sha256) {
+            continue;
+        }
+        note_asked(&machine_id, &build.sha256);
+        sent += 1;
+        let state = state.clone();
+        let id = machine_id.clone();
+        tokio::spawn(async move {
+            match send_upgrade(&state, &handle, &build).await {
+                Ok(sent) => tracing::info!(
+                    machine_id = %id,
+                    version = %build.version,
+                    state = %sent.state,
+                    "a runner brought to the newest build kept for it"
+                ),
+                Err(err) => tracing::warn!(
+                    machine_id = %id,
+                    version = %build.version,
+                    reason = %err.code,
+                    "a runner could not be brought to the newest build kept for it"
+                ),
+            }
+        });
+    }
+    sent
+}
+
+/// Look every `runner_upgrade_tick_ms` and bring the runners along; nothing
+/// when that is `0`.
+pub fn spawn_runner_upgrades(state: AppState) {
+    if state.config.runner_upgrade_tick_ms == 0 {
+        return;
+    }
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(
+                state.config.runner_upgrade_tick_ms.max(1_000),
+            ))
+            .await;
+            bring_runners_to_builds(&state).await;
+        }
+    });
 }

@@ -362,6 +362,9 @@ pub fn spawn_background_tasks(state: &AppState) {
     if state.config.session_tasks_tick_ms > 0 {
         crate::session_tasks::spawn(state.clone());
     }
+    // Every connected runner is brought to the newest build kept for it, by
+    // the clock (`0` leaves that to administrators).
+    crate::runner_builds::spawn_runner_upgrades(state.clone());
 }
 
 /// A prompt row that reads `queued` with no row in the durable queue will
