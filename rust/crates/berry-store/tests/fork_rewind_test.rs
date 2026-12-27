@@ -534,7 +534,7 @@ async fn fork_truncated_zero_auto_id_and_errors() {
             .await
             .unwrap_err();
         assert!(
-            matches!(err, StoreError::InvalidEvent(ref msg) if msg.contains("upto_seq out of range")),
+            matches!(err, StoreError::InvalidEvent(ref msg) if msg.contains("fork boundary out of range")),
             "bad upto {bad}: {err}"
         );
     }
@@ -571,11 +571,12 @@ async fn rewind_advances_epoch_and_keeps_old_events() {
         assert_eq!(out.event.seq, Some(i));
     }
 
-    // Rewind to the tail (valid: to_seq == last_seq).
+    // Rewind to the tail (valid: to_seq == last_seq): the kept events are
+    // replayed into the new epoch, so lastSeq is toSeq.
     let before = now_ms();
     let rewound = store.rewind_session("rw", 3).await.expect("rewind");
     assert_eq!(rewound.epoch, 1);
-    assert_eq!(rewound.last_seq, 0);
+    assert_eq!(rewound.last_seq, 3);
     assert!(rewound.updated_at >= before);
     assert_eq!(rewound.tag.as_deref(), Some("rw-tag"));
     assert_eq!(rewound.title.as_deref(), Some("回滚会话"));
@@ -583,14 +584,22 @@ async fn rewind_advances_epoch_and_keeps_old_events() {
 
     let stored = store.get_session("rw").await.unwrap().unwrap();
     assert_eq!(stored.epoch, 1);
-    assert_eq!(stored.last_seq, 0);
+    assert_eq!(stored.last_seq, 3);
 
-    // Old epoch rows stay for audit.
-    assert_eq!(store.count_events("rw").await.unwrap(), 3);
-    // The current epoch is empty.
+    // Old epoch rows stay for audit; the new epoch holds the replayed three.
+    assert_eq!(store.count_events("rw").await.unwrap(), 6);
     let current = store.list_events("rw", None, 10).await.unwrap();
     assert_eq!(current.kind, EventBatchKind::Events);
-    assert!(current.events.is_empty());
+    let ids: Vec<&str> = current
+        .events
+        .iter()
+        .map(|event| event.event_id.as_str())
+        .collect();
+    assert_eq!(ids, ["rw-e1:r1", "rw-e2:r1", "rw-e3:r1"]);
+    assert!(current
+        .events
+        .iter()
+        .all(|event| event.origin == Some(Origin::Replay)));
     // A cursor from the old epoch asks for a snapshot.
     let stale = store
         .list_events("rw", Some(EventCursor::new(0, 3)), 10)
@@ -598,34 +607,36 @@ async fn rewind_advances_epoch_and_keeps_old_events() {
         .unwrap();
     assert_eq!(stale.kind, EventBatchKind::SnapshotRequired);
     assert_eq!(stale.reason.as_deref(), Some("epoch_changed"));
-    // A cursor already on the new epoch is accepted.
+    // A cursor already on the new epoch reads what it holds.
     let fresh_cursor = store
         .list_events("rw", Some(EventCursor::new(1, 0)), 10)
         .await
         .unwrap();
     assert_eq!(fresh_cursor.kind, EventBatchKind::Events);
-    assert!(fresh_cursor.events.is_empty());
-    assert_eq!(fresh_cursor.next_cursor, Some(EventCursor::new(1, 0)));
+    assert_eq!(fresh_cursor.events.len(), 3);
+    assert_eq!(fresh_cursor.next_cursor, Some(EventCursor::new(1, 3)));
 
-    // Appending after the rewind writes epoch 1 from seq 1.
+    // Appending after the rewind goes on in epoch 1, after the replayed ones.
     let out = store
         .append_event("rw", message_delta("rw-new-1", "after rewind", T + 5000))
         .await
         .unwrap();
     assert_eq!(out.event.epoch, Some(1));
-    assert_eq!(out.event.seq, Some(1));
+    assert_eq!(out.event.seq, Some(4));
     assert!(!out.deduplicated);
     let listed = store.list_events("rw", None, 10).await.unwrap();
-    assert_eq!(listed.events.len(), 1);
-    assert_eq!(listed.events[0].event_id, "rw-new-1");
-    assert_eq!(listed.events[0].epoch, Some(1));
-    assert_eq!(listed.events[0].seq, Some(1));
-    assert_eq!(store.count_events("rw").await.unwrap(), 4);
+    assert_eq!(listed.events.len(), 4);
+    let last = &listed.events[3];
+    assert_eq!(last.event_id, "rw-new-1");
+    assert_eq!(last.epoch, Some(1));
+    assert_eq!(last.seq, Some(4));
+    assert_eq!(store.count_events("rw").await.unwrap(), 7);
 
-    // Rewind again -> epoch 2; the epoch-1 cursor is now stale.
+    // Rewind again -> epoch 2 keeps the first event; the epoch-1 cursor is
+    // now stale.
     let again = store.rewind_session("rw", 1).await.expect("rewind again");
     assert_eq!(again.epoch, 2);
-    assert_eq!(again.last_seq, 0);
+    assert_eq!(again.last_seq, 1);
     let stale_one = store
         .list_events("rw", Some(EventCursor::new(1, 1)), 10)
         .await
@@ -637,11 +648,11 @@ async fn rewind_advances_epoch_and_keeps_old_events() {
         .await
         .unwrap();
     assert_eq!(out.event.epoch, Some(2));
-    assert_eq!(out.event.seq, Some(1));
-    assert_eq!(store.count_events("rw").await.unwrap(), 5);
+    assert_eq!(out.event.seq, Some(2));
+    assert_eq!(store.count_events("rw").await.unwrap(), 9);
 
     // Out-of-range `to_seq` values are rejected and leave the epoch alone.
-    for bad in [5, -1] {
+    for bad in [3, -1] {
         let err = store.rewind_session("rw", bad).await.unwrap_err();
         assert!(
             matches!(err, StoreError::InvalidEvent(ref msg) if msg.contains("to_seq out of range")),
@@ -649,7 +660,7 @@ async fn rewind_advances_epoch_and_keeps_old_events() {
         );
     }
     assert_eq!(store.get_session("rw").await.unwrap().unwrap().epoch, 2);
-    assert_eq!(store.get_session("rw").await.unwrap().unwrap().last_seq, 1);
+    assert_eq!(store.get_session("rw").await.unwrap().unwrap().last_seq, 2);
 
     // Missing session.
     let err = store.rewind_session("missing-rw", 0).await.unwrap_err();
@@ -680,27 +691,31 @@ async fn fork_copies_only_current_epoch_after_source_rewind() {
         .append_event("src-rw", message_delta("new-1", "new", T + 7000))
         .await
         .unwrap();
+    // The rewind kept the first two: the new event is the third of epoch 1.
     assert_eq!(out.event.epoch, Some(1));
-    assert_eq!(out.event.seq, Some(1));
+    assert_eq!(out.event.seq, Some(3));
 
-    // Fork copies only the current epoch (epoch 1, seq 1) as epoch 0 seq 1.
+    // The fork copies only the current epoch (two replayed, one new) as
+    // epoch 0, seq 1 to 3.
     let fork = store
         .fork_session("src-rw", Some("fork-rw".into()), None, None)
         .await
         .expect("fork after rewind");
-    assert_eq!(fork.last_seq, 1);
+    assert_eq!(fork.last_seq, 3);
     assert_eq!(fork.last_event_at, Some(T + 7000));
-    assert_eq!(fork.metadata.as_ref().unwrap()["forkedAtSeq"], 1);
+    assert_eq!(fork.metadata.as_ref().unwrap()["forkedAtSeq"], 3);
     let page = store.list_events("fork-rw", None, 10).await.unwrap();
-    assert_eq!(page.events.len(), 1);
-    assert_eq!(page.events[0].event_id, "new-1");
-    assert_eq!(page.events[0].epoch, Some(0));
-    assert_eq!(page.events[0].seq, Some(1));
-    assert_eq!(page.events[0].origin, Some(Origin::Replay));
+    let copied: Vec<&str> = page.events.iter().map(|event| event.event_id.as_str()).collect();
+    assert_eq!(copied, ["old-1:r1", "old-2:r1", "new-1"]);
+    assert_eq!(page.events[2].epoch, Some(0));
+    assert_eq!(page.events[2].seq, Some(3));
+    assert_eq!(page.events[2].origin, Some(Origin::Replay));
+    // Nothing of the old epoch, which held one event more.
+    assert_eq!(store.count_events("fork-rw").await.unwrap(), 3);
 
-    // The old epoch's seq count is not a valid boundary on the current epoch.
+    // A boundary past the current epoch's last seq is refused.
     let err = store
-        .fork_session("src-rw", Some("fork-rw-2".into()), Some(2), None)
+        .fork_session("src-rw", Some("fork-rw-2".into()), Some(4), None)
         .await
         .unwrap_err();
     assert!(matches!(err, StoreError::InvalidEvent(_)));

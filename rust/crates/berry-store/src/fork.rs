@@ -698,52 +698,93 @@ async fn replay_events(
     .fetch_all(&mut *conn)
     .await?;
 
-    let mut last_event_at = None;
+    /// An event as it is copied: every column the copy writes.
+    struct Copied {
+        seq: i64,
+        event_id: String,
+        event_type: String,
+        turn_id: Option<String>,
+        channel: String,
+        source_seq: Option<i64>,
+        timestamp: i64,
+        source_json: Option<String>,
+        parent_event_id: Option<String>,
+        correlation_id: Option<String>,
+        payload: String,
+    }
+
+    let mut copied: Vec<Copied> = Vec::with_capacity(event_rows.len());
     for row in &event_rows {
-        let seq: i64 = row.try_get("seq")?;
         let event_id: String = row.try_get("event_id")?;
-        let event_type: String = row.try_get("event_type")?;
-        let turn_id: Option<String> = row.try_get("turn_id")?;
-        let channel: String = row.try_get("channel")?;
-        let source_seq: Option<i64> = row.try_get("source_seq")?;
-        let timestamp: i64 = row.try_get("timestamp")?;
-        let source_json: Option<String> = row.try_get("source_json")?;
-        let parent_event_id: Option<String> = row.try_get("parent_event_id")?;
-        let correlation_id: Option<String> = row.try_get("correlation_id")?;
-        let payload: String = row.try_get("payload")?;
-        let event_id = match rekey {
-            Some(epoch) => replayed_id(&event_id, epoch),
-            None => event_id,
-        };
+        copied.push(Copied {
+            seq: row.try_get("seq")?,
+            event_id: match rekey {
+                Some(epoch) => replayed_id(&event_id, epoch),
+                None => event_id,
+            },
+            event_type: row.try_get("event_type")?,
+            turn_id: row.try_get("turn_id")?,
+            channel: row.try_get("channel")?,
+            source_seq: row.try_get("source_seq")?,
+            timestamp: row.try_get("timestamp")?,
+            source_json: row.try_get("source_json")?,
+            parent_event_id: row.try_get("parent_event_id")?,
+            correlation_id: row.try_get("correlation_id")?,
+            payload: row.try_get("payload")?,
+        });
+    }
 
-        sqlx::query(
+    // The copies go in a few statements, not one each: a long session holds
+    // tens of thousands of events. A statement carries at most so many rows,
+    // and at most so much of them.
+    const INSERT_ROWS: usize = 200;
+    const INSERT_BYTES: usize = 4 * 1024 * 1024;
+    let mut at = 0;
+    while at < copied.len() {
+        let mut end = at;
+        let mut bytes = 0usize;
+        while end < copied.len() && end - at < INSERT_ROWS {
+            bytes += copied[end].payload.len() + 96;
+            end += 1;
+            if bytes > INSERT_BYTES {
+                break;
+            }
+        }
+        let mut insert = sqlx::QueryBuilder::<sqlx::MySql>::new(
             "INSERT INTO session_events \
-             (session_id, epoch, seq, event_id, event_type, turn_id, channel, origin, source_seq, `timestamp`, ingested_at, source_json, parent_event_id, correlation_id, payload) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, 'replay', ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(to.0)
-        .bind(to.1)
-        .bind(seq)
-        .bind(&event_id)
-        .bind(&event_type)
-        .bind(&turn_id)
-        .bind(&channel)
-        .bind(source_seq)
-        .bind(timestamp)
-        .bind(now)
-        .bind(&source_json)
-        .bind(&parent_event_id)
-        .bind(&correlation_id)
-        .bind(&payload)
-        .execute(&mut *conn)
-        .await?;
+             (session_id, epoch, seq, event_id, event_type, turn_id, channel, origin, source_seq, `timestamp`, \
+              ingested_at, source_json, parent_event_id, correlation_id, payload) ",
+        );
+        insert.push_values(&copied[at..end], |mut b, event| {
+            b.push_bind(to.0)
+                .push_bind(to.1)
+                .push_bind(event.seq)
+                .push_bind(&event.event_id)
+                .push_bind(&event.event_type)
+                .push_bind(&event.turn_id)
+                .push_bind(&event.channel)
+                .push_bind("replay")
+                .push_bind(event.source_seq)
+                .push_bind(event.timestamp)
+                .push_bind(now)
+                .push_bind(&event.source_json)
+                .push_bind(&event.parent_event_id)
+                .push_bind(&event.correlation_id)
+                .push_bind(&event.payload);
+        });
+        insert.build().execute(&mut *conn).await?;
+        at = end;
+    }
 
-        last_event_at = Some(timestamp);
+    let mut last_event_at = None;
+    for event in &copied {
+        last_event_at = Some(event.timestamp);
 
         // Fold the copied event into the projection so the state matches the
         // log as copied (origin = replay).
-        let payload: BerryEventPayload = serde_json::from_str(&payload)?;
-        let source_value: EventSource = source_json
+        let payload: BerryEventPayload = serde_json::from_str(&event.payload)?;
+        let source_value: EventSource = event
+            .source_json
             .as_deref()
             .filter(|raw| !raw.is_empty())
             .map(serde_json::from_str)
@@ -751,17 +792,17 @@ async fn replay_events(
             .unwrap_or_default();
         let copied_event = BerryEvent {
             schema_version: BERRY_EVENT_SCHEMA_VERSION,
-            event_id: event_id.clone(),
+            event_id: event.event_id.clone(),
             session_id: to.0.to_string(),
-            turn_id: turn_id.clone(),
+            turn_id: event.turn_id.clone(),
             epoch: Some(to.1),
-            seq: Some(seq),
-            timestamp,
-            source_seq,
+            seq: Some(event.seq),
+            timestamp: event.timestamp,
+            source_seq: event.source_seq,
             ingested_at: Some(now),
             source: source_value,
-            parent_event_id: parent_event_id.clone(),
-            correlation_id: correlation_id.clone(),
+            parent_event_id: event.parent_event_id.clone(),
+            correlation_id: event.correlation_id.clone(),
             channel: Channel::Transcript,
             origin: Some(Origin::Replay),
             payload,
