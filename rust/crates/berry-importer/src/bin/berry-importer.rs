@@ -56,6 +56,11 @@ enum Command {
             value_delimiter = ','
         )]
         machine_alias: Vec<String>,
+        /// Bring up to date what is here already and create nothing: a
+        /// session or message deleted on this hub is not brought back. For
+        /// an import after the old hub stopped being the record.
+        #[arg(long, env = "BERRY_IMPORTER_EXISTING_ONLY")]
+        existing_only: bool,
         /// Read/count the legacy database only; do not touch MySQL.
         #[arg(long)]
         dry_run: bool,
@@ -200,10 +205,12 @@ fn main() -> ExitCode {
             mysql,
             machine_alias,
             dry_run,
+            existing_only,
         } => {
             let dry_run = dry_run || env_truthy("BERRY_IMPORTER_DRY_RUN");
             let options = LegacyOptions {
                 machine_aliases: machine_alias,
+                existing_only: existing_only || env_truthy("BERRY_IMPORTER_EXISTING_ONLY"),
             };
             match run(&sqlite, &mysql, dry_run, &options) {
                 Ok(_) => ExitCode::SUCCESS,
@@ -222,6 +229,7 @@ fn main() -> ExitCode {
             let dry_run = dry_run || env_truthy("BERRY_IMPORTER_DRY_RUN");
             let options = LegacyOptions {
                 machine_aliases: machine_alias,
+                ..Default::default()
             };
             match run_legacy_machines(&sqlite, &mysql, dry_run, &options) {
                 Ok(_) => ExitCode::SUCCESS,

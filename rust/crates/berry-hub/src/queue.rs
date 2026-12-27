@@ -187,6 +187,9 @@ pub async fn list_queue(state: &AppState, session_id: &str) -> Vec<QueuedPromptD
 
 /// Cancel one queued prompt: remove its DB row, project `cancelled`, emit
 /// `prompt.cancelled` + broadcast, return `{clientMessageId, state:"cancelled"}`.
+///
+/// A prompt that is not in the queue but was never taken either is cancelled
+/// where it lies ([`cancel_leftover_prompt`]).
 pub async fn cancel_queued_prompt(
     state: &AppState,
     session: &SessionRow,
@@ -201,9 +204,73 @@ pub async fn cancel_queued_prompt(
         .await
         .map_err(ApiError::from_store)?;
     if !deleted {
-        return Err(not_in_queue_error(state, session_id, client_message_id).await);
+        return cancel_leftover_prompt(state, session_id, client_message_id).await;
     }
+    record_prompt_cancelled(state, session_id, client_message_id).await?;
+    Ok(cancelled_response(client_message_id))
+}
 
+/// Say of every prompt that reads `queued` with no row in the durable queue
+/// that it is `lost` (`Store::mark_orphaned_queued_messages`), and return
+/// how many were. Under the queue gate, so no dispatch is mid-way between
+/// removing a queue row and marking its prompt.
+pub async fn sweep_leftover_prompts(state: &AppState) -> Result<u64, ApiError> {
+    let _gate = state.queue_gate.lock().await;
+    state
+        .store
+        .mark_orphaned_queued_messages()
+        .await
+        .map_err(ApiError::from_store)
+}
+
+/// Cancel a prompt that is not in the durable queue but was never taken by an
+/// agent: left behind by an import, or by a dispatch cut between removing its
+/// queue row and marking it, it can only wait for ever. It is cancelled where
+/// it lies, so "cancel this message" always ends in an answer. A prompt the
+/// agent took, one already cancelled, and one on its way to a turn right now
+/// are not queued (409 `not_queued`).
+///
+/// Caller must hold `state.queue_gate`, so no dispatch is mid-way.
+async fn cancel_leftover_prompt(
+    state: &AppState,
+    session_id: &str,
+    client_message_id: &str,
+) -> Result<QueuedPromptActionResponse, ApiError> {
+    let row = match state.store.get_message(session_id, client_message_id).await {
+        Ok(Some(row)) => row,
+        Ok(None) => {
+            return Err(ApiError::not_found(
+                "queued_prompt_not_found",
+                format!("queued prompt {client_message_id} not found"),
+            ));
+        }
+        Err(err) => return Err(ApiError::from_store(err)),
+    };
+    let not_queued =
+        |why: &str| ApiError::conflict("not_queued", format!("prompt {client_message_id} {why}"));
+    if row.invoked_at.is_some() || row.delivery_state == "invoked" {
+        return Err(not_queued("is not queued"));
+    }
+    if row.delivery_state == "cancelled" {
+        return Err(not_queued("was cancelled already"));
+    }
+    if active_turn(state, session_id)
+        .await
+        .is_some_and(|turn| turn.prompt_message_id.as_deref() == Some(client_message_id))
+    {
+        return Err(not_queued("is being handed to the agent"));
+    }
+    record_prompt_cancelled(state, session_id, client_message_id).await?;
+    Ok(cancelled_response(client_message_id))
+}
+
+/// Project `cancelled` and emit `prompt.cancelled` for a prompt the caller
+/// has settled is not going to run.
+async fn record_prompt_cancelled(
+    state: &AppState,
+    session_id: &str,
+    client_message_id: &str,
+) -> Result<(), ApiError> {
     let event = build_hub_event(
         session_id,
         "prompt.cancelled",
@@ -222,10 +289,14 @@ pub async fn cancel_queued_prompt(
     {
         tracing::warn!(error = %err, session_id = %session_id, "failed to mark cancelled message state");
     }
-    Ok(QueuedPromptActionResponse {
+    Ok(())
+}
+
+fn cancelled_response(client_message_id: &str) -> QueuedPromptActionResponse {
+    QueuedPromptActionResponse {
         client_message_id: client_message_id.to_string(),
         state: "cancelled".to_string(),
-    })
+    }
 }
 
 /// Steer one queued prompt: read the queued row from the DB, if a turn is
@@ -312,6 +383,7 @@ pub async fn steer_queued_prompt(
                 turn_id: None,
                 started_at_ms: now,
                 command_id: Some(item.command_id.clone()),
+                prompt_message_id: Some(item.client_message_id.clone()),
             },
         );
     }
@@ -554,6 +626,7 @@ async fn dispatch_next_queued_locked(state: &AppState, session_id: &str) {
                     turn_id: None,
                     started_at_ms: now,
                     command_id: Some(item.command_id.clone()),
+                    prompt_message_id: Some(item.client_message_id.clone()),
                 },
             );
         }
@@ -736,9 +809,23 @@ async fn observe_turn_event(state: &AppState, session_id: &str, event: &BerryEve
                     turn_id: None,
                     started_at_ms: started,
                     command_id: None,
+                    prompt_message_id: None,
                 });
             entry.turn_id = turn_id;
             entry.started_at_ms = started;
+            let prompt_message_id = entry.prompt_message_id.take();
+            drop(guard);
+            // The agent took the prompt, and `invoked_at` is that fact (the old
+            // hub stamped it on the CLI's `messages-consumed`). First write
+            // wins: a replayed `turn.started` never moves a row's place.
+            if let Some(message_id) = prompt_message_id
+                && let Err(err) = state
+                    .store
+                    .mark_message_invoked(session_id, &message_id, started)
+                    .await
+            {
+                tracing::warn!(error = %err, session_id = %session_id, "failed to note the taken prompt");
+            }
             false
         }
         BerryEventPayload::TurnEnded { .. } => {

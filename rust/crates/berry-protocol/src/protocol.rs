@@ -425,6 +425,37 @@ pub struct QueuedPromptActionResponse {
     pub state: String,
 }
 
+/// `POST /api/v1/sessions/{id}/messages/states` body: the client message ids
+/// of prompts a page still holds as unconfirmed (at most 1000 are answered).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageStatesRequest {
+    #[serde(default)]
+    pub local_ids: Vec<String>,
+}
+
+/// What became of one prompt, for a page to settle a message it still holds.
+/// `invokedAt` is the fact that the agent took it; `deliveryState` is the
+/// hub's word for how far it got (`queued`, `dispatched`, `cancelled`, `lost`,
+/// or an imported row's own, `invoked`…). `createdAt` is when the prompt was
+/// made, the place a page shows a handed-over prompt at.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageStateDto {
+    pub local_id: String,
+    pub created_at: i64,
+    pub invoked_at: Option<i64>,
+    pub delivery_state: String,
+}
+
+/// `POST /api/v1/sessions/{id}/messages/states` 200 response. An id with no
+/// row is not in `states`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageStatesResponse {
+    pub states: Vec<MessageStateDto>,
+}
+
 /// `POST /api/v1/sessions/{id}/mode` body (D-03). At least one of
 /// `permissionMode` / `interactionMode` must be present. Both use the legacy
 /// `shared/src/modes.ts` canonical vocabulary; `permissionMode` is additionally

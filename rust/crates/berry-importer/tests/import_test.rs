@@ -21,7 +21,7 @@ use berry_protocol::{
     BerryEventPayload, Channel, EventBatchKind, EventIdInput, Origin, SourceKind, StreamKind,
     ToolKind, ToolStatus, derive_event_id,
 };
-use berry_store::NewMachine;
+use berry_store::{NewMachine, NewMessage};
 use common::{TempDb, base_url};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
@@ -1239,6 +1239,7 @@ async fn a_machine_that_went_by_another_id_is_taken_for_the_newer_one() {
         .expect("runner connects");
     let options = LegacyOptions {
         machine_aliases: vec![format!("{OLDER}={MACHINE_ALPHA}")],
+        ..Default::default()
     };
 
     let report = import_legacy_sqlite_with_async(legacy.path(), &db.url, false, &options)
@@ -1299,6 +1300,7 @@ async fn a_machine_that_went_by_another_id_is_taken_for_the_newer_one() {
     for bad in refused {
         let options = LegacyOptions {
             machine_aliases: bad.iter().map(|pair| pair.to_string()).collect(),
+            ..Default::default()
         };
         let err = import_legacy_sqlite_with_async(legacy.path(), &db.url, true, &options)
             .await
@@ -1316,6 +1318,177 @@ async fn a_machine_that_went_by_another_id_is_taken_for_the_newer_one() {
         );
     }
     assert_eq!(count_rows(&db, "machines").await, 2);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn what_became_of_a_prompt_comes_across_with_it() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let legacy = LegacyFixture::new();
+    let report =
+        import_legacy_sqlite_with_async(legacy.path(), &db.url, false, &LegacyOptions::default())
+            .await
+            .expect("import");
+    assert_eq!(report.messages_tombstoned, 0);
+    assert_eq!(report.sessions_absent, 0);
+
+    let store = &db.store;
+    // `msg-a1` the old hub's agent took, and its row says so.
+    let taken = store
+        .get_message(SESSION_A, "msg-a1")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(taken.invoked_at, Some(1_720_000_000_200));
+    assert_eq!(taken.delivery_state, "invoked");
+    assert_eq!(taken.local_id.as_deref(), Some("local-a1"));
+
+    // A row the old hub still held reads `queued` with nothing taken.
+    let waiting = store
+        .get_message(SESSION_A, "msg-a3")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(waiting.invoked_at, None);
+    assert_eq!(waiting.delivery_state, "queued");
+
+    // A later import that finds the old hub took it says so here too.
+    let conn = Connection::open(legacy.path()).unwrap();
+    conn.execute(
+        "UPDATE messages SET invoked_at = 1720000009000, delivery_state = 'invoked' WHERE id = 'msg-a3'",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    import_legacy_sqlite_with_async(legacy.path(), &db.url, false, &LegacyOptions::default())
+        .await
+        .expect("re-import");
+    let taken = store
+        .get_message(SESSION_A, "msg-a3")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(taken.invoked_at, Some(1_720_000_009_000));
+    assert_eq!(taken.delivery_state, "invoked");
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn an_existing_only_import_brings_back_nothing_deleted_here() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let legacy = LegacyFixture::new();
+    import_legacy_sqlite_with_async(legacy.path(), &db.url, false, &LegacyOptions::default())
+        .await
+        .expect("import");
+    let store = &db.store;
+    assert!(store.get_session(SESSION_B).await.unwrap().is_some());
+
+    // Deleted on this hub after the old hub stopped being the record.
+    store.delete_session_cascade(SESSION_B).await.unwrap();
+    store.delete_message(SESSION_A, "msg-a1").await.unwrap();
+    // A prompt this hub sent itself, of which the old hub knows nothing.
+    store
+        .insert_message(NewMessage {
+            id: "cm-own".to_string(),
+            session_id: SESSION_A.to_string(),
+            seq: 999,
+            local_id: Some("cm-own".to_string()),
+            role: Some("user".to_string()),
+            content: content_user_beta(),
+            created_at: 1_720_009_000_000,
+        })
+        .await
+        .unwrap();
+    store
+        .set_message_delivery_state(SESSION_A, "cm-own", "dispatched")
+        .await
+        .unwrap();
+
+    let report = import_legacy_sqlite_with_async(
+        legacy.path(),
+        &db.url,
+        false,
+        &LegacyOptions {
+            existing_only: true,
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("existing-only import");
+    assert!(store.get_session(SESSION_B).await.unwrap().is_none());
+    assert!(
+        store
+            .get_message(SESSION_A, "msg-a1")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(report.sessions_absent, 1);
+    assert_eq!(report.messages_tombstoned, 1);
+    assert!(report.warnings.iter().any(|w| w.contains("existing only")));
+    // What is here is brought up to date; what only exists here is left alone.
+    let own = store
+        .get_message(SESSION_A, "cm-own")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(own.delivery_state, "dispatched");
+    assert!(
+        store
+            .get_message(SESSION_A, "msg-a2")
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    // The old hub's other rows of the session are still brought up to date.
+    let conn = Connection::open(legacy.path()).unwrap();
+    conn.execute(
+        "UPDATE messages SET invoked_at = 1720000009000, delivery_state = 'invoked' WHERE id = 'msg-a3'",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    import_legacy_sqlite_with_async(
+        legacy.path(),
+        &db.url,
+        false,
+        &LegacyOptions {
+            existing_only: true,
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("existing-only re-import");
+    assert_eq!(
+        store
+            .get_message(SESSION_A, "msg-a3")
+            .await
+            .unwrap()
+            .unwrap()
+            .invoked_at,
+        Some(1_720_000_009_000)
+    );
+
+    // Without the flag both would be brought back — which is what an import
+    // is for while the old hub is still the record.
+    import_legacy_sqlite_with_async(legacy.path(), &db.url, false, &LegacyOptions::default())
+        .await
+        .expect("import");
+    assert!(store.get_session(SESSION_B).await.unwrap().is_some());
+    assert!(
+        store
+            .get_message(SESSION_A, "msg-a1")
+            .await
+            .unwrap()
+            .is_some()
+    );
     db.cleanup().await;
 }
 

@@ -15248,6 +15248,98 @@
       "title": "MessageSearchHit",
       "type": "object"
     },
+    "MessageStateDto": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What became of one prompt, for a page to settle a message it still holds.\n`invokedAt` is the fact that the agent took it; `deliveryState` is the\nhub's word for how far it got (`queued`, `dispatched`, `cancelled`, `lost`,\nor an imported row's own, `invoked`…). `createdAt` is when the prompt was\nmade, the place a page shows a handed-over prompt at.",
+      "properties": {
+        "createdAt": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "deliveryState": {
+          "type": "string"
+        },
+        "invokedAt": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "localId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "localId",
+        "createdAt",
+        "deliveryState"
+      ],
+      "title": "MessageStateDto",
+      "type": "object"
+    },
+    "MessageStatesRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`POST /api/v1/sessions/{id}/messages/states` body: the client message ids\nof prompts a page still holds as unconfirmed (at most 1000 are answered).",
+      "properties": {
+        "localIds": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "title": "MessageStatesRequest",
+      "type": "object"
+    },
+    "MessageStatesResponse": {
+      "$defs": {
+        "MessageStateDto": {
+          "description": "What became of one prompt, for a page to settle a message it still holds.\n`invokedAt` is the fact that the agent took it; `deliveryState` is the\nhub's word for how far it got (`queued`, `dispatched`, `cancelled`, `lost`,\nor an imported row's own, `invoked`…). `createdAt` is when the prompt was\nmade, the place a page shows a handed-over prompt at.",
+          "properties": {
+            "createdAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "deliveryState": {
+              "type": "string"
+            },
+            "invokedAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "localId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "localId",
+            "createdAt",
+            "deliveryState"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`POST /api/v1/sessions/{id}/messages/states` 200 response. An id with no\nrow is not in `states`.",
+      "properties": {
+        "states": {
+          "items": {
+            "$ref": "#/$defs/MessageStateDto"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "states"
+      ],
+      "title": "MessageStatesResponse",
+      "type": "object"
+    },
     "ModelCatalogResponse": {
       "$defs": {
         "ModelInfo": {

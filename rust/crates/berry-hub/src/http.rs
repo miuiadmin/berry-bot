@@ -18,12 +18,13 @@ use berry_protocol::{
     DeviceDto, DeviceListResponse, EventBatchKind, EventCursor, EventIdInput, EventSource,
     ForkSessionRequest, ForkSessionResponse, GoalCommandParams, GoalCommandRequest,
     GoalCommandResponse, GoalRecord, GoalStatus, HealthResponse, HubSnapshotRequired, LoginRequest,
-    LoginResponse, MarkSessionReadRequest, MeResponse, MessageDeleteResponse, ModelCatalogResponse,
-    ModelInfo, Origin, PROTOCOL_VERSION, PatchSessionRequest, PlanResponseCommandParams,
-    PlanResponseRequest, PlanResponseResponse, PromptCommandParams, PromptSession,
-    QueuedPromptActionResponse, RegisterDeviceRequest, RegisterRequest, RegisterResponse,
-    RespondPermissionParams, RespondQuestionParams, RewindSessionRequest, RewindSessionResponse,
-    SearchResponse, SessionConfigCommandParams, SessionDto, SessionListResponse, SessionModeDto,
+    LoginResponse, MarkSessionReadRequest, MeResponse, MessageDeleteResponse, MessageStateDto,
+    MessageStatesRequest, MessageStatesResponse, ModelCatalogResponse, ModelInfo, Origin,
+    PROTOCOL_VERSION, PatchSessionRequest, PlanResponseCommandParams, PlanResponseRequest,
+    PlanResponseResponse, PromptCommandParams, PromptSession, QueuedPromptActionResponse,
+    RegisterDeviceRequest, RegisterRequest, RegisterResponse, RespondPermissionParams,
+    RespondQuestionParams, RewindSessionRequest, RewindSessionResponse, SearchResponse,
+    SessionConfigCommandParams, SessionDto, SessionListResponse, SessionModeDto,
     SessionQueueResponse, SessionReadStateResponse, SetSessionModeRequest, SetSessionModeResponse,
     SourceKind, TruncateMessagesRequest, UsageSummaryResponse, derive_event_id, methods,
 };
@@ -98,6 +99,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/sessions/{id}/prompt", post(prompt_session))
         .route("/api/v1/sessions/{id}/cancel", post(cancel_session))
         .route("/api/v1/sessions/{id}/queue", get(get_session_queue))
+        .route(
+            "/api/v1/sessions/{id}/messages/states",
+            post(get_session_message_states),
+        )
         .route(
             "/api/v1/sessions/{id}/queue/{client_message_id}/cancel",
             post(cancel_queued_session_prompt),
@@ -1799,6 +1804,44 @@ async fn get_session_queue(
     Ok(Json(SessionQueueResponse { items }))
 }
 
+/// `POST /api/v1/sessions/{id}/messages/states` — what became of some
+/// prompts by client message id, for a page that still holds them as
+/// unconfirmed (client auth + namespace check).
+async fn get_session_message_states(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Result<Json<MessageStatesRequest>, JsonRejection>,
+) -> Result<Json<MessageStatesResponse>, ApiError> {
+    let caller = require_client(&state, &headers).await?;
+    let _session = fetch_session_for_caller(&state, &caller, &id).await?;
+    let body = parse_json(body)?;
+    let mut local_ids: Vec<String> = Vec::with_capacity(body.local_ids.len());
+    for local_id in body.local_ids {
+        let local_id = local_id.trim().to_string();
+        if !local_id.is_empty() && !local_ids.contains(&local_id) {
+            local_ids.push(local_id);
+        }
+        if local_ids.len() >= 1000 {
+            break;
+        }
+    }
+    let states = state
+        .store
+        .list_message_states(&id, &local_ids)
+        .await
+        .map_err(ApiError::from_store)?
+        .into_iter()
+        .map(|row| MessageStateDto {
+            local_id: row.local_id,
+            created_at: row.created_at,
+            invoked_at: row.invoked_at,
+            delivery_state: row.delivery_state,
+        })
+        .collect();
+    Ok(Json(MessageStatesResponse { states }))
+}
+
 /// `POST /api/v1/sessions/{id}/queue/{clientMessageId}/cancel` -> 200
 /// `{clientMessageId, state:"cancelled"}`.
 async fn cancel_queued_session_prompt(
@@ -2760,8 +2803,13 @@ pub async fn dispatch_prompt(
             .map_err(|_| ApiError::internal("failed to serialize command params"))?;
         let frame = notification(methods::HUB_COMMAND_PROMPT, params_value);
         let now = now_ms();
+        let msg_id = match client_message_id {
+            Some(cid) if !cid.trim().is_empty() => cid.to_string(),
+            _ => state.gen_id("msg"),
+        };
         // Install the active placeholder before sending so a fast `turn.started`
-        // updates it and a second prompt queues behind it.
+        // updates it (and notes that the agent took `msg_id`) and a second
+        // prompt queues behind it.
         {
             let mut guard = state.active_turns.write().await;
             guard.insert(
@@ -2770,6 +2818,7 @@ pub async fn dispatch_prompt(
                     turn_id: None,
                     started_at_ms: now,
                     command_id: Some(command_id.clone()),
+                    prompt_message_id: Some(msg_id.clone()),
                 },
             );
         }
@@ -2777,10 +2826,6 @@ pub async fn dispatch_prompt(
         // `insert_message_next_seq` assigns the session's next monotonic seq,
         // and committing the row first guarantees a fast response's assistant
         // `message.settled` can never receive a smaller seq than its prompt.
-        let msg_id = match client_message_id {
-            Some(cid) if !cid.trim().is_empty() => cid.to_string(),
-            _ => state.gen_id("msg"),
-        };
         let local_id = client_message_id
             .filter(|s| !s.trim().is_empty())
             .map(str::to_string);

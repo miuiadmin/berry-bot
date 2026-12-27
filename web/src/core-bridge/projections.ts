@@ -538,6 +538,8 @@ export interface LegacyMessageItem {
     invokedAt: number | null
     status?: 'queued' | 'sending' | 'sent' | 'failed'
     deliveryState?: 'indeterminate'
+    /** With `deliveryState: 'indeterminate'`: what the hub could establish. */
+    deliveryVerdict?: 'unknown' | 'absent' | 'lost'
     /** Convenience summary derived from the role-wrapped envelope. */
     role: 'user' | 'assistant' | 'system'
     text: string | null
@@ -2027,17 +2029,22 @@ export function projectMessageRow(raw: unknown, ctx?: ProjectionContext): Legacy
     const rawLocalId = asString(row.localId)
     const deliveryState = asString(row.deliveryState)
     const createdAt = asNumber(row.createdAt) ?? ctx?.now ?? 0
-    // The Rust hub reuses the client message id as the persisted row id and
-    // leaves `invokedAt` null after a prompt is handed to the runner. The old
-    // Web classifies `id === localId` rows as still-optimistic and
+    // The old Web classifies `id === localId` rows as still-optimistic and
     // `invokedAt === null` user rows as waiting for pickup (they render in the
-    // pending area as "checking whether it ran", never in the timeline). For a
-    // user row the hub already dispatched/sent, project it as a settled server
-    // row: keep the row id, drop the colliding optimistic `localId`, and give
-    // `invokedAt` a timestamp so it renders in order in the conversation.
-    const delivered = projected.role === 'user' && (deliveryState === 'dispatched' || deliveryState === 'sent')
+    // pending area as "checking whether it ran", never in the timeline). The
+    // Rust hub reuses the client message id as the persisted row id, so a user
+    // row the agent took is projected as a settled server row: keep the row id,
+    // drop the colliding optimistic `localId`, and place it at `invokedAt`.
+    // Taken is `invokedAt` (the hub notes it when the runner starts the turn on
+    // the prompt) or an imported row's own `invoked` state.
+    const rowInvokedAt = asNumber(row.invokedAt) ?? null
+    const taken = rowInvokedAt !== null || deliveryState === 'invoked'
+    // A prompt handed to the runner is shown as sent from when it was made:
+    // until the hub has noted the turn's start, that is all it can say.
+    const handedOver = deliveryState === 'dispatched' || deliveryState === 'sent'
+    const delivered = projected.role === 'user' && (taken || handedOver)
     const localId = delivered && rawLocalId === id ? null : rawLocalId
-    const invokedAt = asNumber(row.invokedAt) ?? (delivered ? createdAt : null)
+    const invokedAt = rowInvokedAt ?? (delivered ? createdAt : null)
     const item: LegacyMessageItem = {
         id,
         seq: asNumber(row.seq),
@@ -2048,13 +2055,29 @@ export function projectMessageRow(raw: unknown, ctx?: ProjectionContext): Legacy
         role: projected.role,
         text: projected.text
     }
-    if (deliveryState === 'queued') item.status = 'queued'
-    else if (deliveryState === 'dispatched' || deliveryState === 'sent') item.status = 'sent'
+    if (delivered) item.status = 'sent'
+    else if (deliveryState === 'queued') item.status = 'queued'
     else if (deliveryState === 'sending') item.status = 'sending'
     else if (deliveryState === 'failed' || deliveryState === 'cancelled') item.status = 'failed'
-    if (deliveryState === 'indeterminate') item.deliveryState = 'indeterminate'
+    // The hub could not settle the prompt (`lost`: it will never run here; a
+    // row the old hub could not verify comes across as it was). The old Web
+    // keeps such a row unresolved, with the verdict to offer a resend or a
+    // discard — never as waiting or as sent.
+    if (UNRESOLVED_DELIVERY.has(deliveryState ?? '')) {
+        item.deliveryState = 'indeterminate'
+        const verdict = UNRESOLVED_DELIVERY.get(deliveryState ?? '')
+        if (verdict) item.deliveryVerdict = verdict
+    }
     return item
 }
+
+/** The old hub's unsettled delivery states, and what a page is told about them (`indeterminate` says nothing more). */
+export const UNRESOLVED_DELIVERY: ReadonlyMap<string, 'unknown' | 'absent' | 'lost' | undefined> = new Map([
+    ['indeterminate', undefined],
+    ['unverified', 'unknown'],
+    ['absent', 'absent'],
+    ['lost', 'lost']
+])
 
 export function projectMessages(rawRows: unknown, ctx?: ProjectionContext): LegacyMessageItem[] {
     if (!Array.isArray(rawRows)) return []

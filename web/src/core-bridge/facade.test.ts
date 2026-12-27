@@ -506,8 +506,16 @@ describe('legacy route table — writes and permissions', () => {
         const handler: FakeHttpHandler = (req) => {
             if (req.path === '/api/v1/sessions/s1/queue') return { body: { items: queue } }
             if (req.path === '/api/v1/sessions/s1/queue/l1/cancel') return { body: { clientMessageId: 'l1', state: 'cancelled' } }
-            if (req.path === '/api/v1/sessions/s1/queue/l1/steer') return { body: { clientMessageId: 'l1', state: 'steered' } }
-            if (req.path === '/api/v1/sessions/s1/cancel') return { status: 202, body: { commandId: 'c', state: 'dispatched', error: null } }
+        if (req.path === '/api/v1/sessions/s1/queue/l1/steer') return { body: { clientMessageId: 'l1', state: 'steered' } }
+        // The hub answers for the row itself.
+        if (req.path === '/api/v1/sessions/s1/queue/unknown/cancel') {
+            return { status: 404, body: { error: { code: 'queued_prompt_not_found', message: 'queued prompt unknown not found' } } }
+        }
+        if (req.path === '/api/v1/sessions/s1/queue/taken-1/cancel') {
+            return { status: 409, body: { error: { code: 'not_queued', message: 'prompt taken-1 is not queued' } } }
+        }
+        if (req.path === '/api/v1/sessions/s1/queue/left-1/cancel') return { body: { clientMessageId: 'left-1', state: 'cancelled' } }
+        if (req.path === '/api/v1/sessions/s1/cancel') return { status: 202, body: { commandId: 'c', state: 'dispatched', error: null } }
             return sessionHandler()(req)
         }
         const h = createHarness(handler)
@@ -524,6 +532,17 @@ describe('legacy route table — writes and permissions', () => {
         const missing = await call(h.facade, 'DELETE', '/api/sessions/s1/messages/unknown')
         expect(missing.status).toBe(404)
         expect(missing.json.code).toBe('queued_prompt_not_found')
+        expect(missing.json.message).toBe('queued prompt unknown not found')
+
+        // A prompt left behind with no queue row is cancelled where it lies;
+        // one the agent took is refused, each by the hub's own answer.
+        const left = await call(h.facade, 'DELETE', '/api/sessions/s1/messages/left-1')
+        expect(left.status).toBe(200)
+        expect(left.json).toEqual({ status: 'cancelled', localId: 'left-1' })
+        const taken = await call(h.facade, 'DELETE', '/api/sessions/s1/messages/taken-1')
+        expect(taken.status).toBe(409)
+        expect(taken.json.code).toBe('not_queued')
+        expect(taken.json.message).toBe('prompt taken-1 is not queued')
 
         const aborted = await call(h.facade, 'POST', '/api/sessions/s1/abort', { body: {} })
         expect(aborted.json).toEqual({ ok: true })
@@ -535,6 +554,51 @@ describe('legacy route table — writes and permissions', () => {
 
         const resumed = await call(h.facade, 'POST', '/api/sessions/s1/resume')
         expect(resumed.json).toEqual({ sessionId: 's1' })
+    })
+
+    it('queued-state answers from what the hub says became of each prompt', async () => {
+        const handler: FakeHttpHandler = (req) => {
+            if (req.path === '/api/v1/sessions/s1/queue') return { body: { items: [{ clientMessageId: 'q-1', prompt: 'hi', enqueuedAt: 1 }] } }
+            if (req.path === '/api/v1/sessions/s1/messages/states') {
+                return {
+                    body: {
+                        states: [
+                            { localId: 'taken-1', createdAt: 10, invokedAt: 1_234, deliveryState: 'dispatched' },
+                            { localId: 'handed-1', createdAt: 2_000, invokedAt: null, deliveryState: 'dispatched' },
+                            { localId: 'lost-1', createdAt: 3_000, invokedAt: null, deliveryState: 'lost' },
+                            { localId: 'q-1', createdAt: 4_000, invokedAt: null, deliveryState: 'queued' },
+                            { localId: 'gone-1', createdAt: 5_000, invokedAt: null, deliveryState: 'cancelled' }
+                        ]
+                    }
+                }
+            }
+            return sessionHandler()(req)
+        }
+        const h = createHarness(handler)
+        const res = await call(h.facade, 'POST', '/api/sessions/s1/messages/queued-state', {
+            body: { localIds: ['taken-1', 'handed-1', 'lost-1', 'q-1', 'gone-1', 'never-1', 'taken-1', ''] }
+        })
+        expect(res.status).toBe(200)
+        expect(res.json).toEqual({
+            // Taken at the noted time; handed over at when it was made, the
+            // place a page load shows it at.
+            invokedLocalMessages: [
+                { localId: 'taken-1', invokedAt: 1_234 },
+                { localId: 'handed-1', invokedAt: 2_000 }
+            ],
+            queuedLocalIds: ['q-1'],
+            // Never going to run here: the person decides.
+            indeterminateLocalIds: ['lost-1']
+        })
+        const asked = h.requests.find((r) => r.path === '/api/v1/sessions/s1/messages/states')!
+        expect(asked.method).toBe('POST')
+        expect(asked.body).toEqual({ localIds: ['taken-1', 'handed-1', 'lost-1', 'q-1', 'gone-1', 'never-1'] })
+
+        // Nothing asked, nothing looked up.
+        h.requests.length = 0
+        const none = await call(h.facade, 'POST', '/api/sessions/s1/messages/queued-state', { body: {} })
+        expect(none.json).toEqual({ queuedLocalIds: [], indeterminateLocalIds: [], invokedLocalMessages: [] })
+        expect(h.requests).toHaveLength(0)
     })
 
     it('approvePermission selects ACP optionIds, routes answers to questions; deny selects reject / declines', async () => {

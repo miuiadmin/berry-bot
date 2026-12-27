@@ -794,6 +794,52 @@ describe('message projections (MessageItem)', () => {
             deliveryState: 'cancelled'
         })
         expect(cancelled.status).toBe('failed')
+
+        // Imported history: the old hub kept when the agent took a prompt and
+        // its own word for how far it got. A taken prompt is a settled row at
+        // its noted time, whatever else the state says.
+        const imported = projectMessageRow({
+            id: 'local-old',
+            localId: 'local-old',
+            role: 'user',
+            content: { type: 'text', text: 'a month ago' },
+            createdAt: 800,
+            invokedAt: 810,
+            deliveryState: 'queued'
+        })
+        expect(imported).toMatchObject({ id: 'local-old', localId: null, invokedAt: 810, status: 'sent' })
+        expect(imported.deliveryState).toBeUndefined()
+
+        const invokedState = projectMessageRow({
+            id: 'local-invoked',
+            localId: 'local-invoked',
+            role: 'user',
+            content: { type: 'text', text: 'taken, time unknown' },
+            createdAt: 820,
+            invokedAt: null,
+            deliveryState: 'invoked'
+        })
+        expect(invokedState).toMatchObject({ id: 'local-invoked', localId: null, invokedAt: 820, status: 'sent' })
+
+        // Unresolved rows are neither waiting nor sent, and keep the verdict.
+        const expectUnresolved = (deliveryState: string, verdict: 'unknown' | 'absent' | 'lost' | undefined) => {
+            const row = projectMessageRow({
+                id: `local-${deliveryState}`,
+                localId: `local-${deliveryState}`,
+                role: 'user',
+                content: { type: 'text', text: 'unsent' },
+                createdAt: 900,
+                invokedAt: null,
+                deliveryState
+            })
+            expect(row).toMatchObject({ invokedAt: null, deliveryState: 'indeterminate' })
+            expect(row.status).toBeUndefined()
+            expect(row.deliveryVerdict).toBe(verdict)
+        }
+        expectUnresolved('lost', 'lost')
+        expectUnresolved('unverified', 'unknown')
+        expectUnresolved('absent', 'absent')
+        expectUnresolved('indeterminate', undefined)
     })
 
     it('maps user attachments from new AttachmentRef to legacy AttachmentMetadata', () => {

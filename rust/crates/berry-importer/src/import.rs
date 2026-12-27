@@ -71,6 +71,12 @@ pub(crate) struct ImportedSessionFields {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LegacyOptions {
     pub machine_aliases: Vec<String>,
+    /// Bring up to date what is here already, and create nothing: a session
+    /// the new hub no longer has (deleted there) is left alone, and so is a
+    /// message deleted there. For an import after the old hub stopped being
+    /// the record — a re-import that must not bring back what a person
+    /// deleted on the new side.
+    pub existing_only: bool,
 }
 
 impl LegacyOptions {
@@ -360,6 +366,8 @@ pub async fn import_legacy_sqlite_with_async(
     let mut bad_local_ids: u64 = 0;
     let mut session_epoch_nonzero: u64 = 0;
     let mut sessions_without_machine_row: u64 = 0;
+    let mut sessions_absent: u64 = 0;
+    let mut messages_tombstoned: u64 = 0;
 
     for legacy in &sessions {
         if legacy.id.is_empty() || legacy.id.chars().count() > MAX_ID {
@@ -451,17 +459,35 @@ pub async fn import_legacy_sqlite_with_async(
             created_at,
             updated_at: target_updated_at,
         };
+        if options.existing_only && store.get_session(&session_id).await?.is_none() {
+            sessions_absent += 1;
+            continue;
+        }
         let created_this_run = ensure_imported_session(&store, &fields).await?;
         if created_this_run {
             report.sessions_created += 1;
         } else {
             report.sessions_existing += 1;
         }
+        // Messages deleted on this side stay deleted.
+        let tombstones: HashSet<String> = if options.existing_only {
+            store
+                .list_deleted_message_ids(&session_id)
+                .await?
+                .into_iter()
+                .collect()
+        } else {
+            HashSet::new()
+        };
 
         let mut seen_local_ids: HashSet<String> = HashSet::new();
         let messages = reader.messages_for_session(&session_id)?;
         for msg in &messages {
             counted_messages += 1;
+            if tombstones.contains(&msg.id) {
+                messages_tombstoned += 1;
+                continue;
+            }
             if msg.id.is_empty() || msg.id.chars().count() > MAX_ID {
                 report.messages_skipped += 1;
                 bad_message_ids += 1;
@@ -490,16 +516,22 @@ pub async fn import_legacy_sqlite_with_async(
                 *fallback_counts.entry(decoded.kind.label()).or_default() += 1;
             }
 
+            // What the old hub kept of the delivery comes along: a message
+            // its agent took is taken here too, not waiting for one.
             store
-                .insert_message(NewMessage {
-                    id: msg.id.clone(),
-                    session_id: session_id.clone(),
-                    seq: msg.seq,
-                    local_id,
-                    role: Some(decoded.role_hint.as_str().to_string()),
-                    content: decoded.content,
-                    created_at: msg.created_at,
-                })
+                .insert_message_with_delivery(
+                    NewMessage {
+                        id: msg.id.clone(),
+                        session_id: session_id.clone(),
+                        seq: msg.seq,
+                        local_id,
+                        role: Some(decoded.role_hint.as_str().to_string()),
+                        content: decoded.content,
+                        created_at: msg.created_at,
+                    },
+                    msg.invoked_at,
+                    msg.delivery_state.as_deref(),
+                )
                 .await?;
             report.messages_imported += 1;
 
@@ -555,6 +587,13 @@ pub async fn import_legacy_sqlite_with_async(
     if sessions_without_machine_row > 0 {
         report.warnings.push(format!(
             "{sessions_without_machine_row} session(s) name a machine with no row in the old machines table; the hub reports them as unavailable with reason `no_machine` until a runner connects under that id"
+        ));
+    }
+    report.sessions_absent = sessions_absent;
+    report.messages_tombstoned = messages_tombstoned;
+    if sessions_absent > 0 || messages_tombstoned > 0 {
+        report.warnings.push(format!(
+            "existing only: {sessions_absent} session(s) not on this hub and {messages_tombstoned} message(s) deleted here were left alone"
         ));
     }
 

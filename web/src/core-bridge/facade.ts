@@ -27,8 +27,9 @@ import { CoreAuth, parseLegacyAccessToken } from './auth'
 import { isCoreModeEnabled, resolveCoreConfig } from './config'
 import type { CoreConfig, CoreConfigInput } from './config'
 import { publishBridgeEvent } from './events'
+import { UNRESOLVED_DELIVERY } from './projections'
 import { degradeRoutes } from './routes-degrade'
-import { looksLikeHubFileId } from './routes-helpers'
+import { asFiniteNumber, asString, bridgeHttpError, looksLikeHubFileId } from './routes-helpers'
 import { catalogRoutes } from './routes-catalog'
 import { searchRoutes } from './routes-search'
 import { sessionRoutes, setSessionEffort } from './routes-sessions'
@@ -1062,47 +1063,59 @@ const routes: RouteDef[] = [
         handler: async (ctx) => {
             const sessionId = ctx.params[0]!
             const body = parseBodyObject(ctx.req)
-            const localIds = Array.isArray(body.localIds)
-                ? body.localIds.filter((id): id is string => typeof id === 'string')
-                : []
-            const bridge = ctx.facade.ensureBridge(ctx.token)
-            const queueRaw = await coreRequest(ctx, 'GET', `/api/v1/sessions/${encodeURIComponent(sessionId)}/queue`)
+            const localIds: string[] = []
+            if (Array.isArray(body.localIds)) {
+                for (const id of body.localIds) {
+                    if (typeof id === 'string' && id.length > 0 && !localIds.includes(id)) localIds.push(id)
+                }
+            }
+            const empty = { queuedLocalIds: [] as string[], indeterminateLocalIds: [] as string[], invokedLocalMessages: [] as Array<{ localId: string; invokedAt: number }> }
+            if (localIds.length === 0) return { body: empty }
+            // The hub's own facts, as the old hub answered from its rows: the
+            // durable queue, and what became of each prompt row — never a guess
+            // from what this page happened to see.
+            const base = `/api/v1/sessions/${encodeURIComponent(sessionId)}`
+            const [queueRaw, statesRaw] = await Promise.all([
+                coreRequest(ctx, 'GET', `${base}/queue`),
+                coreRequest(ctx, 'POST', `${base}/messages/states`, { body: { localIds } })
+            ])
             const items = isRecord(queueRaw) && Array.isArray(queueRaw.items) ? queueRaw.items.filter(isRecord) : []
             const queuedSet = new Set<string>()
             for (const item of items) {
                 if (typeof item.clientMessageId === 'string') queuedSet.add(item.clientMessageId)
             }
+            const states = new Map<string, { createdAt: number; invokedAt: number | null; deliveryState: string | null }>()
+            const rows = isRecord(statesRaw) && Array.isArray(statesRaw.states) ? statesRaw.states.filter(isRecord) : []
+            for (const state of rows) {
+                const localId = asString(state.localId)
+                if (localId === null) continue
+                states.set(localId, {
+                    createdAt: asFiniteNumber(state.createdAt) ?? 0,
+                    invokedAt: asFiniteNumber(state.invokedAt),
+                    deliveryState: asString(state.deliveryState)
+                })
+            }
             const queuedLocalIds: string[] = []
             const indeterminateLocalIds: string[] = []
             const invokedLocalMessages: Array<{ localId: string; invokedAt: number }> = []
-            const cancelledBeforeArrivalLocalIds: string[] = []
-            const vm = viewFor(bridge, sessionId)
-            const prompts = vm?.raw.prompts ?? []
             for (const localId of localIds) {
-                const prompt = prompts.find((entry) =>
-                    entry.clientMessageId === localId || entry.localId === localId || entry.key === localId)
-                const status = prompt?.status
-                if (queuedSet.has(localId) || status === 'queued' || status === 'requeued') {
-                    if (!queuedLocalIds.includes(localId)) queuedLocalIds.push(localId)
-                } else if (status === 'indeterminate') {
+                const state = states.get(localId)
+                if (state && state.invokedAt !== null) {
+                    invokedLocalMessages.push({ localId, invokedAt: state.invokedAt })
+                } else if (state && (state.deliveryState === 'dispatched' || state.deliveryState === 'sent')) {
+                    // Handed to the runner: sent, the same way a page load
+                    // shows it (placed at when it was made), so a page holding
+                    // it as unconfirmed settles the same way on both paths.
+                    invokedLocalMessages.push({ localId, invokedAt: state.createdAt })
+                } else if (queuedSet.has(localId) || state?.deliveryState === 'queued') {
+                    queuedLocalIds.push(localId)
+                } else if (state && UNRESOLVED_DELIVERY.has(state.deliveryState ?? '')) {
+                    // Never going to run, or unverifiable: the person decides.
                     indeterminateLocalIds.push(localId)
-                } else if (status === 'consumed' || status === 'steered' || status === 'delivery_verified') {
-                    invokedLocalMessages.push({
-                        localId,
-                        invokedAt: typeof prompt?.timestamp === 'number' ? prompt.timestamp : ctx.facade.now()
-                    })
-                } else if (status === 'cancelled') {
-                    cancelledBeforeArrivalLocalIds.push(localId)
                 }
+                // No row, `cancelled`, `failed`: nothing of this page's to report.
             }
-            return {
-                body: {
-                    queuedLocalIds,
-                    indeterminateLocalIds,
-                    invokedLocalMessages,
-                    ...(cancelledBeforeArrivalLocalIds.length > 0 ? { cancelledBeforeArrivalLocalIds } : {})
-                }
-            }
+            return { body: { queuedLocalIds, indeterminateLocalIds, invokedLocalMessages } }
         }
     },
     {
@@ -1112,17 +1125,13 @@ const routes: RouteDef[] = [
         handler: async (ctx) => {
             const sessionId = ctx.params[0]!
             const messageId = ctx.params[1]!
-            const queueRaw = await coreRequest(ctx, 'GET', `/api/v1/sessions/${encodeURIComponent(sessionId)}/queue`)
-            const items = isRecord(queueRaw) && Array.isArray(queueRaw.items) ? queueRaw.items.filter(isRecord) : []
-            const item = items.find((entry) => entry.clientMessageId === messageId)
-            if (!item) {
-                throw new CoreBridgeError('HTTP 404 Not Found: {"error":{"code":"queued_prompt_not_found","message":"Queued prompt not found"}}', {
-                    status: 404,
-                    code: 'queued_prompt_not_found',
-                    hubMessage: 'Queued prompt not found'
-                })
-            }
-            await coreRequest(ctx, 'POST', `/api/v1/sessions/${encodeURIComponent(sessionId)}/queue/${encodeURIComponent(messageId)}/cancel`)
+            // The hub answers for the row itself — queued, left behind with no
+            // queue row, taken by the agent (409 `not_queued`) or unknown (404
+            // `queued_prompt_not_found`) — so cancelling always ends in an
+            // answer from the record rather than from a queue snapshot.
+            const raw = await coreRequest(ctx, 'POST', `/api/v1/sessions/${encodeURIComponent(sessionId)}/queue/${encodeURIComponent(messageId)}/cancel`)
+            const cancelled = isRecord(raw) && raw.state === 'cancelled'
+            if (!cancelled) throw bridgeHttpError(502, 'bad_gateway', 'The hub did not confirm the cancellation')
             return { body: { status: 'cancelled', localId: messageId } }
         }
     },

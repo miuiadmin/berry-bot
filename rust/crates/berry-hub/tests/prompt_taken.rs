@@ -1,0 +1,481 @@
+//! C-04 on the Rust hub: a prompt the agent took says when that happened, a
+//! prompt left with no queue row is said `lost` and can be cancelled where it
+//! lies, and a page can ask what became of prompts it still holds.
+//!
+//! Skipped when BERRY_TEST_MYSQL_URL is unset.
+
+mod common;
+
+use std::time::Duration;
+
+use berry_protocol::{BerryEvent, BerryEventPayload, Channel, RunnerEventBatch};
+use berry_store::NewMessage;
+use common::*;
+use reqwest::Client;
+use serde_json::{Value, json};
+
+const WAIT: Duration = Duration::from_secs(2);
+const T1: i64 = 1_700_000_000_000;
+const T2: i64 = 1_700_000_000_500;
+
+fn turn_started(event_id: &str, session_id: &str, turn_id: &str, at: i64) -> BerryEvent {
+    let mut ev = BerryEvent::new(
+        event_id,
+        session_id,
+        Channel::State,
+        BerryEventPayload::TurnStarted {
+            trigger: Some("user_prompt".into()),
+            started_modes: None,
+            model: None,
+            attempt: None,
+        },
+    );
+    ev.turn_id = Some(turn_id.to_string());
+    ev.timestamp = at;
+    ev
+}
+
+fn turn_ended(event_id: &str, session_id: &str, turn_id: &str) -> BerryEvent {
+    let mut ev = BerryEvent::new(
+        event_id,
+        session_id,
+        Channel::State,
+        BerryEventPayload::TurnEnded {
+            outcome: "completed".to_string(),
+            stop_reason: Some("end_turn".into()),
+            num_turns: Some(1),
+            duration_ms: Some(10),
+            error: None,
+        },
+    );
+    ev.turn_id = Some(turn_id.to_string());
+    ev.timestamp = T1 + 100;
+    ev
+}
+
+async fn post_json(
+    client: &Client,
+    hub: &Hub,
+    path: &str,
+    body: Value,
+    bearer: Option<&str>,
+) -> (u16, Value) {
+    let mut req = client.post(hub.url(path)).json(&body);
+    if let Some(token) = bearer {
+        req = req.bearer_auth(token);
+    }
+    let resp = req.send().await.expect("POST request");
+    let status = resp.status().as_u16();
+    let value: Value = resp.json().await.expect("POST JSON response");
+    (status, value)
+}
+
+async fn get_messages(client: &Client, hub: &Hub, session_id: &str) -> Vec<Value> {
+    let resp = client
+        .get(hub.url(&format!("/api/v1/sessions/{session_id}/messages")))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .expect("GET messages");
+    assert_eq!(resp.status().as_u16(), 200);
+    let body: Value = resp.json().await.expect("messages JSON");
+    body["messages"].as_array().cloned().unwrap_or_default()
+}
+
+async fn row_of(client: &Client, hub: &Hub, session_id: &str, id: &str) -> Value {
+    get_messages(client, hub, session_id)
+        .await
+        .into_iter()
+        .find(|m| m["id"] == id)
+        .unwrap_or_else(|| panic!("message {id} is not projected"))
+}
+
+/// The hub notes a taken prompt right after it has answered the runner, so a
+/// page that reads the row the moment `turn.started` came out may still see
+/// it un-taken: wait for the fact.
+async fn wait_invoked(client: &Client, hub: &Hub, session_id: &str, id: &str) -> i64 {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let row = row_of(client, hub, session_id, id).await;
+        if let Some(at) = row["invokedAt"].as_i64() {
+            return at;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "prompt {id} was never noted as taken: {row}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Send a `runner.event` batch from the fake runner and wait for its response.
+async fn runner_send_event(runner: &mut Ws, id: &str, events: Vec<BerryEvent>) {
+    let params = serde_json::to_value(RunnerEventBatch { events }).expect("batch");
+    send_json(
+        runner,
+        &json!({"id": id, "method": "runner.event", "params": params}),
+    )
+    .await;
+    let resp = recv_response(runner, id, WAIT)
+        .await
+        .expect("runner.event response");
+    assert!(resp.get("error").is_none(), "runner.event error: {resp}");
+}
+
+/// Wait for the next `hub.event` frame carrying `event_type`.
+async fn recv_event(client_ws: &mut Ws, event_type: &str) -> Value {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        assert!(
+            !remaining.is_zero(),
+            "timed out waiting for hub.event {event_type}"
+        );
+        let frame = recv_json(client_ws, remaining)
+            .await
+            .unwrap_or_else(|| panic!("connection closed while waiting for {event_type}"));
+        if frame["method"] == "hub.event"
+            && frame["params"]["event"]["payload"]["type"] == event_type
+        {
+            return frame["params"]["event"].clone();
+        }
+    }
+}
+
+async fn cancel(client: &Client, hub: &Hub, session_id: &str, id: &str) -> (u16, Value) {
+    post_json(
+        client,
+        hub,
+        &format!("/api/v1/sessions/{session_id}/queue/{id}/cancel"),
+        json!({}),
+        Some(CLIENT_TOKEN),
+    )
+    .await
+}
+
+async fn states(client: &Client, hub: &Hub, session_id: &str, local_ids: Value) -> Value {
+    let (status, body) = post_json(
+        client,
+        hub,
+        &format!("/api/v1/sessions/{session_id}/messages/states"),
+        json!({"localIds": local_ids}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "message states: {body}");
+    body
+}
+
+async fn send_prompt(client: &Client, hub: &Hub, session_id: &str, id: &str) -> (u16, Value) {
+    post_json(
+        client,
+        hub,
+        &format!("/api/v1/sessions/{session_id}/prompt"),
+        json!({"prompt": format!("prompt {id}"), "commandId": format!("cmd-{id}"), "clientMessageId": id}),
+        Some(CLIENT_TOKEN),
+    )
+    .await
+}
+
+fn left_behind(session_id: &str, id: &str, seq: i64) -> NewMessage {
+    NewMessage {
+        id: id.to_string(),
+        session_id: session_id.to_string(),
+        seq,
+        local_id: Some(id.to_string()),
+        role: Some("user".to_string()),
+        content: json!({ "type": "text", "text": format!("prompt {id}") }),
+        created_at: 1_600_000_000_000 + seq,
+    }
+}
+
+#[tokio::test]
+async fn a_taken_prompt_says_when_the_agent_took_it() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        "/api/v1/sessions",
+        json!({"machineId": "m1"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "create session: {body}");
+    let session_id = body["session"]["id"].as_str().unwrap().to_string();
+
+    let mut runner = connect_runner(&hub, "m1").await;
+    let mut client_ws = connect_subscribed_client(&hub, &session_id).await;
+
+    // Dispatched straight away: taken only once the runner starts the turn.
+    let (status, body) = send_prompt(&client, &hub, &session_id, "cm-a").await;
+    assert_eq!(status, 202, "prompt A: {body}");
+    assert_eq!(body["state"], "dispatched");
+    assert!(
+        recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+            .await
+            .is_some()
+    );
+    let row = row_of(&client, &hub, &session_id, "cm-a").await;
+    assert_eq!(row["deliveryState"], "dispatched");
+    assert!(row["invokedAt"].is_null(), "{row}");
+
+    runner_send_event(
+        &mut runner,
+        "e-start-1",
+        vec![turn_started("evt-start-1", &session_id, "turn_1", T1)],
+    )
+    .await;
+    recv_event(&mut client_ws, "turn.started").await;
+    assert_eq!(wait_invoked(&client, &hub, &session_id, "cm-a").await, T1);
+    let row = row_of(&client, &hub, &session_id, "cm-a").await;
+    assert_eq!(row["deliveryState"], "dispatched");
+
+    // A taken prompt is not queued any more.
+    let (status, body) = cancel(&client, &hub, &session_id, "cm-a").await;
+    assert_eq!(status, 409, "cancel taken: {body}");
+    assert_eq!(body["error"]["code"], "not_queued");
+
+    // Queued behind the turn, dispatched when it ends, taken when the next
+    // turn starts.
+    let (status, body) = send_prompt(&client, &hub, &session_id, "cm-b").await;
+    assert_eq!(status, 202, "prompt B: {body}");
+    assert_eq!(body["state"], "queued");
+    let _ = recv_event(&mut client_ws, "prompt.queued").await;
+    let row = row_of(&client, &hub, &session_id, "cm-b").await;
+    assert_eq!(row["deliveryState"], "queued");
+    assert!(row["invokedAt"].is_null(), "{row}");
+
+    runner_send_event(
+        &mut runner,
+        "e-end-1",
+        vec![turn_ended("evt-end-1", &session_id, "turn_1")],
+    )
+    .await;
+    assert!(
+        recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+            .await
+            .is_some(),
+        "prompt B dispatched after turn 1"
+    );
+    let _ = recv_event(&mut client_ws, "prompt.consumed").await;
+    let row = row_of(&client, &hub, &session_id, "cm-b").await;
+    assert_eq!(row["deliveryState"], "dispatched");
+    assert!(
+        row["invokedAt"].is_null(),
+        "handed over is not taken: {row}"
+    );
+
+    runner_send_event(
+        &mut runner,
+        "e-start-2",
+        vec![turn_started("evt-start-2", &session_id, "turn_2", T2)],
+    )
+    .await;
+    recv_event(&mut client_ws, "turn.started").await;
+    assert_eq!(wait_invoked(&client, &hub, &session_id, "cm-b").await, T2);
+
+    // A page holding both asks what became of them.
+    let body = states(
+        &client,
+        &hub,
+        &session_id,
+        json!(["cm-a", "cm-b", "cm-nope"]),
+    )
+    .await;
+    let mut seen: Vec<(String, Value, Value)> = body["states"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            (
+                s["localId"].as_str().unwrap().to_string(),
+                s["invokedAt"].clone(),
+                s["deliveryState"].clone(),
+            )
+        })
+        .collect();
+    seen.sort_by(|a, b| a.0.cmp(&b.0));
+    // Each answer names the row's own place, for a page to show a handed-over
+    // prompt at.
+    assert!(
+        body["states"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["createdAt"].as_i64().unwrap_or(0) > 0),
+        "{}",
+        body["states"]
+    );
+    assert_eq!(
+        seen,
+        vec![
+            ("cm-a".to_string(), json!(T1), json!("dispatched")),
+            ("cm-b".to_string(), json!(T2), json!("dispatched")),
+        ]
+    );
+
+    // The states route is the session owner's to ask.
+    let (status, _) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{session_id}/messages/states"),
+        json!({"localIds": ["cm-a"]}),
+        None,
+    )
+    .await;
+    assert_eq!(status, 401, "message states without a token");
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_prompt_left_behind_is_cancelled_where_it_lies() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        "/api/v1/sessions",
+        json!({"machineId": "m1"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "create session: {body}");
+    let session_id = body["session"]["id"].as_str().unwrap().to_string();
+    let store = &hub.state.store;
+    let mut client_ws = connect_subscribed_client(&hub, &session_id).await;
+
+    // What an import leaves when the old hub still held the prompts, and what
+    // a dispatch cut short leaves.
+    for (id, seq) in [("cm-left", 1), ("cm-gone", 2), ("cm-taken", 3)] {
+        store
+            .insert_message(left_behind(&session_id, id, seq))
+            .await
+            .unwrap();
+    }
+    store
+        .mark_message_invoked(&session_id, "cm-taken", 123)
+        .await
+        .unwrap();
+    store
+        .set_message_delivery_state(&session_id, "cm-gone", "dispatched")
+        .await
+        .unwrap();
+    let mut agent_row = left_behind(&session_id, "a-1", 4);
+    agent_row.local_id = None;
+    agent_row.role = Some("assistant".to_string());
+    store.insert_message(agent_row).await.unwrap();
+
+    // The pass at start says which prompts will never run here (its own first
+    // pass may have run before the rows were here, so run it again).
+    assert!(
+        berry_hub::queue::sweep_leftover_prompts(&hub.state)
+            .await
+            .unwrap()
+            <= 1
+    );
+    let body = states(
+        &client,
+        &hub,
+        &session_id,
+        json!(["cm-left", "cm-gone", "cm-taken", "a-1", "cm-nope"]),
+    )
+    .await;
+    let mut seen: Vec<(String, Value)> = body["states"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            (
+                s["localId"].as_str().unwrap().to_string(),
+                s["deliveryState"].clone(),
+            )
+        })
+        .collect();
+    seen.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        seen,
+        vec![
+            // The agent's own row is found by its row id, and is no one's prompt.
+            ("a-1".to_string(), json!("queued")),
+            ("cm-gone".to_string(), json!("dispatched")),
+            ("cm-left".to_string(), json!("lost")),
+            ("cm-taken".to_string(), json!("queued")),
+        ]
+    );
+
+    // "Cancel this message" ends in an answer for both, each with its event.
+    for id in ["cm-left", "cm-gone"] {
+        let (status, body) = cancel(&client, &hub, &session_id, id).await;
+        assert_eq!(status, 200, "cancel {id}: {body}");
+        assert_eq!(body["state"], "cancelled");
+        let event = recv_event(&mut client_ws, "prompt.cancelled").await;
+        assert_eq!(event["payload"]["clientMessageId"], id);
+        let row = row_of(&client, &hub, &session_id, id).await;
+        assert_eq!(row["deliveryState"], "cancelled");
+        assert!(row["invokedAt"].is_null(), "{row}");
+    }
+
+    // A taken prompt was never the hub's to cancel; an unknown id is not there.
+    let (status, body) = cancel(&client, &hub, &session_id, "cm-taken").await;
+    assert_eq!(status, 409, "cancel taken: {body}");
+    assert_eq!(body["error"]["code"], "not_queued");
+    let (status, body) = cancel(&client, &hub, &session_id, "cm-nope").await;
+    assert_eq!(status, 404, "cancel unknown: {body}");
+    assert_eq!(body["error"]["code"], "queued_prompt_not_found");
+    assert!(
+        recv_json(&mut client_ws, Duration::from_millis(300))
+            .await
+            .is_none(),
+        "nothing cancelled that was not left behind"
+    );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn the_first_pass_at_start_says_which_prompts_will_never_run() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    // A row the previous hub left, with no queue row to dispatch it from.
+    let sid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let store = &db.store;
+    store
+        .create_session(berry_store::NewSession {
+            id: Some(sid.to_string()),
+            agent: Some("claude".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    store
+        .insert_message(left_behind(sid, "cm-old", 1))
+        .await
+        .unwrap();
+
+    // Kept alive while its first pass runs.
+    let _hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let mut left = None;
+    for _ in 0..50 {
+        left = store.get_message(sid, "cm-old").await.unwrap();
+        if left.as_ref().unwrap().delivery_state == "lost" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        left.unwrap().delivery_state,
+        "lost",
+        "the pass at start must have said it"
+    );
+    db.cleanup().await;
+}

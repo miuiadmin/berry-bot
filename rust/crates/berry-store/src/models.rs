@@ -208,6 +208,16 @@ pub struct MessageRow {
     pub delivery_state: String,
 }
 
+/// What became of one prompt row, for the Web to settle a message it is
+/// still holding as unconfirmed ([`crate::Store::list_message_states`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageStateRow {
+    pub local_id: String,
+    pub created_at: i64,
+    pub invoked_at: Option<i64>,
+    pub delivery_state: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueuedPromptRow {
     pub queue_id: i64,

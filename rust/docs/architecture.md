@@ -146,6 +146,13 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 - 调度的每一步都是对任务行的比较并交换，两个 tick（或 tick 与人的暂停）不会同时动同一条 prompt。REST：`/api/v1/sessions/{id}/tasks`（GET / POST）、`…/tasks/history`、`…/tasks/{taskId}`（PATCH / DELETE）、`…/tasks/{taskId}/run`，按任务 id 的别名 `/api/v1/session-tasks…` 给终端的 `berry-runner task list|pause|resume`；每次变动发 `session.tasks.changed`，旧 Web 桥接成 `session-tasks-changed` 后重取。会话 DTO 带 `activeTaskCount` / `nextTaskRunAt`。`BERRY_SESSION_TASKS_TICK_MS=0` 关掉调度器。
 - 切换时补的两条（12-27）：prompt 的本地 id 是 `berry-task:{taskId}:{n}`，`n` 取任务计数加一——除非会话上已有**另一条消息**占着这个号（旧中枢在快照之后又发过一轮，导入时带的是它自己的消息 id，新 prompt 挤不进去），那就顺延到第一个空号，计数直接写成这个号；任务自己发出又收回的那条不算占号，照旧写回它上面。活动任务若既没有排期也没有未结 prompt（一步被打断留下的），每个 tick 都把它当成现在到期去发；对它 `PATCH {"state":"active"}` 同样补上排期。
 
+### 3.4 一条 prompt 的下落（C-04，12-27 补）
+
+- 用户消息行记着两件事实：`invoked_at`——agent 什么时候接走了它（runner 报 `turn.started` 时写，只写一次；旧中枢是 CLI 回 `messages-consumed` 时写，语义相同）；`delivery_state`——走到哪一步：`queued`（在 `session_prompt_queue` 里排队）、`dispatched`（交给了 runner）、`cancelled`、`lost`。旧 Web 把 `invokedAt` 非空的用户行当作已在时间线里，否则当作"等 agent 接收"；导入时这两列原样带过来，历史消息才不会被显示成一堆待确认。
+- `queued` 却在队列里没有行的 prompt 在这里永远不会发出（导入带来的，或下发被打断的）：中枢启动时和之后每分钟把它们标成 `lost`，旧 Web 显示成"未能确认送达"，由人重发或丢弃。
+- 取消（`POST …/queue/{clientMessageId}/cancel`）由中枢按行本身回答：在队列里就出队；不在队列里、agent 也没接走、此刻也没在交给 agent 的（遗留的、`lost` 的、交出去没下文的）就地标成 `cancelled` 并发 `prompt.cancelled`——"取消这条消息"总有结论；agent 已接走或已经取消的回 409 `not_queued`，没这行回 404 `queued_prompt_not_found`。
+- `POST /api/v1/sessions/{id}/messages/states {"localIds":[…]}` 按客户端消息 id 回答每条 prompt 的 `createdAt` / `invokedAt` / `deliveryState`（旧中枢的 `getLocalMessageStates`）；旧 Web 桥接用它回答 `queued-state`（"核验状态"、断线后的对账），不再靠页面自己看到的去猜。
+
 ## 4. 环境变量总表
 
 配置只保留必要项（连接 / 凭据 / 路径 / 端口等），旧 244 个 `BERRY_*` **不保留**（见 [`adr/0001-drop-legacy.md`](adr/0001-drop-legacy.md)）。
@@ -206,6 +213,7 @@ CLI 参数（`--hub` / `--token` / `--machine-id` / `--agent` / `--cwd` / `--hea
 | `BERRY_IMPORTER_SQLITE` | `legacy` / `legacy-machines` / `legacy-tasks` 子命令：旧 Berry SQLite 路径。`legacy-tasks` 把旧的循环/队列任务连同运行记录迁入：活动任务默认迁成**暂停**（旧中枢还在跑它们，两边不能同时跑一个任务），旧 Runner 停掉后用 `--resume-active` 迁成活动的、立即到期。 |
 | `BERRY_IMPORTER_MYSQL` | 各子命令：目标 MySQL DSN。 |
 | `BERRY_IMPORTER_MACHINE_ALIASES` | `legacy` / `legacy-machines`：`旧id=新id`，逗号分隔（命令行 `--machine-alias`，可重复）。同一台机器更早一次安装用过的 id：它的会话写成新的 id，旧 id 不再登记成一台永远离线的机器（本机就是 `3d1c0075…=9713add0…`）。 |
+| `BERRY_IMPORTER_EXISTING_ONLY` | `legacy`（命令行 `--existing-only`）：只更新这里已经有的会话和消息——这里删掉的会话、删掉的消息不带回，这里也没有的会话不新建。旧中枢不再是记录方之后的再导入用它；旧侧新建的会话要带过来时不能用它。导入时消息行的 `invoked_at` / `delivery_state` 原样带过来（第一版导入器丢了这两列，历史消息全成了"等 agent 接收"）。 |
 | `BERRY_IMPORTER_DRY_RUN` | 真值（`1`/`true` 等）等价 `--dry-run`。 |
 | `BERRY_IMPORTER_CLAUDE_ROOT` | `claude`：扫描根（如 `~/.claude/projects`）。 |
 | `BERRY_IMPORTER_CODEX_ROOT` | `codex`：扫描根（如 `~/.codex/sessions`）。 |

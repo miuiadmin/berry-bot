@@ -91,6 +91,9 @@ pub struct ActiveTurn {
     /// Command id of the prompt that started this active turn (when dispatched
     /// by the hub).
     pub command_id: Option<String>,
+    /// The prompt's own message row, for the turn's `turn.started` to note
+    /// that the agent took it. Cleared once noted.
+    pub prompt_message_id: Option<String>,
 }
 
 /// A request the hub made of a runner over its socket, waiting for the
@@ -318,9 +321,27 @@ pub fn spawn_background_tasks(state: &AppState) {
     spawn_relay_pruner(state.clone());
     spawn_catalog_reloader(state.clone());
     crate::model_catalog_http::spawn_catalog_probes(state.clone());
+    spawn_leftover_prompt_sweeper(state.clone());
     if state.config.session_tasks_tick_ms > 0 {
         crate::session_tasks::spawn(state.clone());
     }
+}
+
+/// A prompt row that reads `queued` with no row in the durable queue will
+/// never be dispatched, and is said to be `lost`
+/// (`queue::sweep_leftover_prompts`) so nobody waits on it for ever. The
+/// first pass is at start, before any client is served.
+fn spawn_leftover_prompt_sweeper(state: AppState) {
+    tokio::spawn(async move {
+        loop {
+            match crate::queue::sweep_leftover_prompts(&state).await {
+                Ok(0) => {}
+                Ok(count) => tracing::info!(count, "prompts with no queue row marked lost"),
+                Err(err) => tracing::warn!(error = %err, "leftover prompt sweep failed"),
+            }
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }
+    });
 }
 
 /// The importer writes the catalog's tables beside the hub (the old hub's

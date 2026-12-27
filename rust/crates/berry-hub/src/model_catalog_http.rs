@@ -225,7 +225,7 @@ async fn set_source_key(
             let _ = catalog.discover(&[source]).await;
         });
     }
-    key_response(&state, id, had_key, true).await
+    key_response(id, had_key, true).await
 }
 
 /// `DELETE /api/v1/model-catalog/sources/{id}/key`: forget the key the hub
@@ -243,15 +243,10 @@ async fn clear_source_key(
         Err(err) => return catalog_error(err).into_response(),
     };
     tracing::info!(source_id = %id, had_key, "the key the hub held for a gateway was forgotten");
-    key_response(&state, id, had_key, false).await
+    key_response(id, had_key, false).await
 }
 
-async fn key_response(
-    state: &AppState,
-    source_id: String,
-    had_key: bool,
-    has_key: bool,
-) -> Response {
+async fn key_response(source_id: String, had_key: bool, has_key: bool) -> Response {
     Json(ModelCatalogSourceKeyResponse {
         ok: true,
         source_id,

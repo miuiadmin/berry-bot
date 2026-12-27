@@ -101,6 +101,13 @@ pub struct ImportReport {
     pub events_created: u64,
     /// Events that already existed (same deterministic `event_id`).
     pub events_deduplicated: u64,
+    /// With `existing_only`: old sessions that are not on this hub, left
+    /// alone rather than brought back.
+    #[serde(default)]
+    pub sessions_absent: u64,
+    /// With `existing_only`: old messages deleted on this hub, left deleted.
+    #[serde(default)]
+    pub messages_tombstoned: u64,
     /// Rows in the legacy `machines` table. Imported as offline machines so
     /// imported sessions keep pointing at a machine the hub knows (legacy
     /// SQLite importer only; `0` elsewhere).

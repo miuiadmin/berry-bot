@@ -7,7 +7,7 @@ use serde_json::Value;
 use sqlx::mysql::{MySql, MySqlRow};
 use sqlx::{Row, Transaction};
 
-use crate::models::{MessageDeleteOutcome, MessageRow, NewMessage};
+use crate::models::{MessageDeleteOutcome, MessageRow, MessageStateRow, NewMessage};
 use crate::{Result, Store};
 
 fn row_to_message(row: &MySqlRow) -> Result<MessageRow> {
@@ -155,14 +155,36 @@ impl Store {
     /// (imported history keeps its original, possibly interleaved, legacy seq).
     /// New live projections should use [`Store::insert_message_next_seq`].
     pub async fn insert_message(&self, new: NewMessage) -> Result<()> {
+        self.insert_message_with_delivery(new, None, None).await
+    }
+
+    /// [`Self::insert_message`] carrying what the old hub kept of the row's
+    /// delivery: when the agent took the message, and the old hub's own word
+    /// for how far it got (`queued`, `invoked`, `lost`…), kept as it was. On a
+    /// row that exists both are brought up to date; `None` leaves a column as
+    /// it is. A message the old hub shows as taken must never come across as
+    /// still waiting for the agent.
+    pub async fn insert_message_with_delivery(
+        &self,
+        new: NewMessage,
+        invoked_at: Option<i64>,
+        delivery_state: Option<&str>,
+    ) -> Result<()> {
         let content_json = serde_json::to_string(&new.content)?;
         let search_text = extract_searchable_text(&new.content);
+        let delivery_state = delivery_state.map(str::trim).filter(|s| !s.is_empty());
         let mut tx = self.pool.begin().await?;
+        // A new row starts as `queued` (the column's own default); on a row
+        // that exists `None` leaves the fact as it is.
+        let inserted_state = delivery_state.unwrap_or("queued");
         sqlx::query(
-            "INSERT INTO messages (id, session_id, seq, local_id, role, content, created_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?) \
+            "INSERT INTO messages (id, session_id, seq, local_id, role, content, created_at, \
+                                 invoked_at, delivery_state) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) \
              ON DUPLICATE KEY UPDATE content = VALUES(content), seq = VALUES(seq), \
-               local_id = VALUES(local_id), role = VALUES(role), created_at = VALUES(created_at)",
+               local_id = VALUES(local_id), role = VALUES(role), created_at = VALUES(created_at), \
+               invoked_at = COALESCE(?, invoked_at), \
+               delivery_state = COALESCE(?, delivery_state)",
         )
         .bind(&new.id)
         .bind(&new.session_id)
@@ -171,11 +193,34 @@ impl Store {
         .bind(&new.role)
         .bind(&content_json)
         .bind(new.created_at)
+        .bind(invoked_at)
+        .bind(inserted_state)
+        .bind(invoked_at)
+        .bind(delivery_state)
         .execute(&mut *tx)
         .await?;
         write_search_row(&mut tx, &new.session_id, &new.id, new.seq, &search_text).await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Note when the agent took a prompt: written once on the row, never
+    /// moved. `true` when the row was there to note it on.
+    pub async fn mark_message_invoked(
+        &self,
+        session_id: &str,
+        message_id: &str,
+        invoked_at: i64,
+    ) -> Result<bool> {
+        let res = sqlx::query(
+            "UPDATE messages SET invoked_at = ? WHERE session_id = ? AND id = ? AND invoked_at IS NULL",
+        )
+        .bind(invoked_at)
+        .bind(session_id)
+        .bind(message_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(res.rows_affected() > 0)
     }
 
     /// Insert or update one projected message, assigning the session's next
@@ -417,6 +462,67 @@ impl Store {
                 .execute(&self.pool)
                 .await?;
         Ok(res.rows_affected() > 0)
+    }
+
+    /// What became of some of a session's prompt rows, keyed by the client
+    /// message id they were sent under (the old hub's
+    /// `getLocalMessageStates`): when the agent took each one and how far it
+    /// got. An id with no row is simply not in the answer.
+    pub async fn list_message_states(
+        &self,
+        session_id: &str,
+        local_ids: &[String],
+    ) -> Result<Vec<MessageStateRow>> {
+        if local_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let placeholders = vec!["?"; local_ids.len()].join(", ");
+        let sql = format!(
+            "SELECT id, local_id, created_at, invoked_at, delivery_state FROM messages \
+             WHERE session_id = ? AND (id IN ({placeholders}) OR local_id IN ({placeholders}))"
+        );
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(session_id);
+        for id in local_ids {
+            query = query.bind(id);
+        }
+        for id in local_ids {
+            query = query.bind(id);
+        }
+        let rows = query.fetch_all(&self.pool).await?;
+        rows.into_iter()
+            .map(|row| {
+                let id: Option<String> = row.try_get("id")?;
+                let local_id: Option<String> = row.try_get("local_id")?;
+                Ok(MessageStateRow {
+                    local_id: local_id
+                        .filter(|s| !s.is_empty())
+                        .or(id)
+                        .unwrap_or_default(),
+                    created_at: row.try_get("created_at")?,
+                    invoked_at: row.try_get("invoked_at")?,
+                    delivery_state: row.try_get("delivery_state")?,
+                })
+            })
+            .collect()
+    }
+
+    /// Say of every prompt that still reads `queued` but has no row in the
+    /// durable queue that it is `lost`: this hub will never dispatch it. One
+    /// comes that way from an import, or from a dispatch cut between removing
+    /// its queue row and marking it. Only user prompts are looked at — an
+    /// agent's own rows are never dispatched, and read `queued` for good.
+    /// Returns how many rows were so marked.
+    pub async fn mark_orphaned_queued_messages(&self) -> Result<u64> {
+        let res = sqlx::query(
+            "UPDATE messages m \
+             SET m.delivery_state = 'lost' \
+             WHERE m.role = 'user' AND m.invoked_at IS NULL AND m.delivery_state = 'queued' \
+               AND NOT EXISTS (SELECT 1 FROM session_prompt_queue q \
+                               WHERE q.session_id = m.session_id AND q.client_message_id = m.id)",
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(res.rows_affected())
     }
 
     /// List projected messages for a session in ascending `seq` order.
