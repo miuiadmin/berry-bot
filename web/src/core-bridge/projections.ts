@@ -80,6 +80,9 @@ export interface NormalizedSessionDto {
     updatedAt: number
     lastEventAt: number | null
     metadata: Record<string, unknown> | null
+    /** The session's active tasks and when the earliest is due (`null` when the hub stated nothing). */
+    activeTaskCount: number | null
+    nextTaskRunAt: number | null
 }
 
 export interface SessionListItem {
@@ -800,7 +803,9 @@ export function normalizeSessionDto(raw: unknown, fallbackView?: NormalizedSessi
         createdAt,
         updatedAt,
         lastEventAt: asNumber(source.lastEventAt),
-        metadata: metadata ? { ...metadata } : null
+        metadata: metadata ? { ...metadata } : null,
+        activeTaskCount: asNumber(source.activeTaskCount),
+        nextTaskRunAt: asNumber(source.nextTaskRunAt)
     }
 }
 
@@ -1553,8 +1558,9 @@ function projectSessionSummaryNormalized(dto: NormalizedSessionDto, view: Normal
         derivedToolWork: derivedToolWork(view),
         futureScheduledMessageCount: 0,
         nextScheduledAt: null,
-        activeTaskCount: 0,
-        nextTaskRunAt: null,
+        // The session's active tasks (loop and queue tasks), from the hub.
+        activeTaskCount: dto.activeTaskCount ?? 0,
+        nextTaskRunAt: dto.nextTaskRunAt ?? null,
         promptWait,
         attachedJob: null,
         attachedJobUpdatedAt: 0,

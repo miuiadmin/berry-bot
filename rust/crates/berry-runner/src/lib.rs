@@ -31,6 +31,7 @@ pub mod registry;
 pub mod spool;
 pub mod state;
 pub mod subagent;
+pub mod tasks;
 pub mod terminal;
 pub mod turn;
 pub mod usage;

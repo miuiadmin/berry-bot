@@ -100,16 +100,66 @@ pub struct LegacyMessage {
     pub scheduled_at: Option<i64>,
 }
 
+/// One row of the legacy `session_tasks` table: a task that prompts a
+/// session on its own — repeating every `interval_ms`, or once. `items` is
+/// the stored JSON: an array of prompt strings. `state` is `active` or
+/// `paused`; a task with a `pending_local_id` has a prompt of its own still
+/// unsettled in the session.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LegacyTask {
+    pub id: String,
+    pub session_id: String,
+    pub kind: Option<String>,
+    pub state: Option<String>,
+    pub items: Option<Value>,
+    pub interval_ms: Option<i64>,
+    pub max_runs: Option<i64>,
+    pub run_count: i64,
+    pub next_run_at: Option<i64>,
+    pub start_at: Option<i64>,
+    pub pending_local_id: Option<String>,
+    pub pending_since: Option<i64>,
+    pub pending_session_id: Option<String>,
+    pub last_run_at: Option<i64>,
+    pub last_consumed_at: Option<i64>,
+    pub last_error: Option<String>,
+    pub waiting_reason: Option<String>,
+    pub deadline_at: Option<i64>,
+    pub created_at: Option<i64>,
+    pub updated_at: Option<i64>,
+}
+
+/// One row of the legacy `session_task_runs` table: one dispatch of a task.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LegacyTaskRun {
+    pub id: String,
+    pub session_id: String,
+    pub task_id: String,
+    pub task_kind: Option<String>,
+    pub run_number: i64,
+    pub local_id: Option<String>,
+    pub outcome: Option<String>,
+    pub scheduled_for: Option<i64>,
+    pub recorded_at: i64,
+    pub taken_at: Option<i64>,
+    pub detail: Option<String>,
+    pub preview: Option<String>,
+}
+
 /// Read-only handle over a legacy SQLite file.
 pub struct LegacyReader {
     conn: Connection,
     session_columns: HashSet<String>,
     message_columns: HashSet<String>,
     machine_columns: HashSet<String>,
+    task_columns: HashSet<String>,
+    task_run_columns: HashSet<String>,
     has_sessions_table: bool,
     has_messages_table: bool,
     has_message_epochs_table: bool,
     has_machines_table: bool,
+    has_tasks_table: bool,
+    has_task_runs_table: bool,
     warnings: Vec<String>,
 }
 
@@ -123,6 +173,7 @@ impl std::fmt::Debug for LegacyReader {
             .field("has_messages_table", &self.has_messages_table)
             .field("has_message_epochs_table", &self.has_message_epochs_table)
             .field("has_machines_table", &self.has_machines_table)
+            .field("has_tasks_table", &self.has_tasks_table)
             .field("warnings", &self.warnings)
             .finish()
     }
@@ -151,6 +202,8 @@ impl LegacyReader {
         let has_messages_table = table_exists(&conn, "messages")?;
         let has_message_epochs_table = table_exists(&conn, "message_epochs")?;
         let has_machines_table = table_exists(&conn, "machines")?;
+        let has_tasks_table = table_exists(&conn, "session_tasks")?;
+        let has_task_runs_table = table_exists(&conn, "session_task_runs")?;
 
         let session_columns = if has_sessions_table {
             table_columns(&conn, "sessions")?
@@ -166,6 +219,18 @@ impl LegacyReader {
             table_columns(&conn, "machines")?
         } else {
             HashSet::new()
+        };
+        let (task_columns, task_run_columns) = if has_tasks_table {
+            (
+                table_columns(&conn, "session_tasks")?,
+                if has_task_runs_table {
+                    table_columns(&conn, "session_task_runs")?
+                } else {
+                    HashSet::new()
+                },
+            )
+        } else {
+            (HashSet::new(), HashSet::new())
         };
 
         let mut warnings = Vec::new();
@@ -218,12 +283,89 @@ impl LegacyReader {
             session_columns,
             message_columns,
             machine_columns,
+            task_columns,
+            task_run_columns,
             has_sessions_table,
             has_messages_table,
             has_message_epochs_table,
             has_machines_table,
+            has_tasks_table,
+            has_task_runs_table,
             warnings,
         })
+    }
+
+    /// Every task of the legacy `session_tasks` table, oldest first. Empty
+    /// when the old database has no such table (an installation from before
+    /// tasks existed).
+    pub fn read_tasks(&self) -> Result<Vec<LegacyTask>, ImportError> {
+        if !self.has_tasks_table || !self.task_columns.contains("id") {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self
+            .conn
+            .prepare("SELECT * FROM session_tasks ORDER BY created_at, id")?;
+        let mut rows = stmt.query([])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            let cols = &self.task_columns;
+            let items = get_optional_text(row, cols, "items")
+                .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+            out.push(LegacyTask {
+                id: get_text(row, cols, "id").unwrap_or_default(),
+                session_id: get_text(row, cols, "session_id").unwrap_or_default(),
+                kind: get_optional_text(row, cols, "kind"),
+                state: get_optional_text(row, cols, "state"),
+                items,
+                interval_ms: get_i64(row, cols, "interval_ms"),
+                max_runs: get_i64(row, cols, "max_runs"),
+                run_count: get_i64(row, cols, "run_count").unwrap_or(0),
+                next_run_at: get_i64(row, cols, "next_run_at"),
+                start_at: get_i64(row, cols, "start_at"),
+                pending_local_id: get_optional_text(row, cols, "pending_local_id"),
+                pending_since: get_i64(row, cols, "pending_since"),
+                pending_session_id: get_optional_text(row, cols, "pending_session_id"),
+                last_run_at: get_i64(row, cols, "last_run_at"),
+                last_consumed_at: get_i64(row, cols, "last_consumed_at"),
+                last_error: get_optional_text(row, cols, "last_error"),
+                waiting_reason: get_optional_text(row, cols, "waiting_reason"),
+                deadline_at: get_i64(row, cols, "deadline_at"),
+                created_at: get_i64(row, cols, "created_at"),
+                updated_at: get_i64(row, cols, "updated_at"),
+            });
+        }
+        Ok(out)
+    }
+
+    /// Every run of the legacy `session_task_runs` table, oldest first.
+    /// Empty when the old database has no such table.
+    pub fn read_task_runs(&self) -> Result<Vec<LegacyTaskRun>, ImportError> {
+        if !self.has_task_runs_table || !self.task_run_columns.contains("id") {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self
+            .conn
+            .prepare("SELECT * FROM session_task_runs ORDER BY recorded_at, id")?;
+        let mut rows = stmt.query([])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            let cols = &self.task_run_columns;
+            out.push(LegacyTaskRun {
+                id: get_text(row, cols, "id").unwrap_or_default(),
+                session_id: get_text(row, cols, "session_id").unwrap_or_default(),
+                task_id: get_text(row, cols, "task_id").unwrap_or_default(),
+                task_kind: get_optional_text(row, cols, "task_kind"),
+                run_number: get_i64(row, cols, "run_number").unwrap_or(0),
+                local_id: get_optional_text(row, cols, "local_id"),
+                outcome: get_optional_text(row, cols, "outcome"),
+                scheduled_for: get_i64(row, cols, "scheduled_for"),
+                recorded_at: get_i64(row, cols, "recorded_at").unwrap_or(0),
+                taken_at: get_i64(row, cols, "taken_at"),
+                detail: get_optional_text(row, cols, "detail"),
+                preview: get_optional_text(row, cols, "preview"),
+            });
+        }
+        Ok(out)
     }
 
     /// Warnings collected while opening the database (schema drift).

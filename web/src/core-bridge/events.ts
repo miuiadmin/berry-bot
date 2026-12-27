@@ -500,6 +500,12 @@ export class CoreEventHub {
                 case 'session.title.changed':
                     this.handleTitleChanged(sessionId, payload, event)
                     return
+                case 'session.tasks.changed':
+                    // The hub's scheduler moved a task on (a run sent, taken
+                    // or skipped; a task paused, resumed, edited or deleted):
+                    // the old web refetches the session's tasks.
+                    this.emit({ type: 'session-tasks-changed', sessionId } as unknown as SyncEvent)
+                    return
                 case 'session.settings.changed':
                     this.handleSessionSettingsEvent(sessionId, payload, event)
                     return

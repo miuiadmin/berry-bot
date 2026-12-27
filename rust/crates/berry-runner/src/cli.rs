@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use crate::auth::{auth_status, clear_auth, save_auth};
 use crate::config::{
-    AuthArgs, AuthCommand, Cli, Command, DoctorArgs, ImportArgs, RunArgs, RunnerConfig, UsageArgs,
-    VersionArgs,
+    AuthArgs, AuthCommand, Cli, Command, DoctorArgs, ImportArgs, RunArgs, RunnerConfig, TaskArgs,
+    UsageArgs, VersionArgs,
 };
 use crate::doctor::{
     DoctorOptions, find_executable, render_report, render_report_json, run_doctor,
@@ -23,6 +23,17 @@ pub async fn execute(cli: Cli) -> i32 {
         Command::Version(args) => execute_version(args),
         Command::Usage(args) => execute_usage(args),
         Command::Import(args) => execute_import(args),
+        Command::Task(args) => execute_task(args).await,
+    }
+}
+
+async fn execute_task(args: TaskArgs) -> i32 {
+    match crate::tasks::run(args).await {
+        Ok(()) => 0,
+        Err(err) => {
+            eprintln!("berry-runner task: {err}");
+            1
+        }
     }
 }
 

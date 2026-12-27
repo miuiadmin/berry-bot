@@ -2298,7 +2298,7 @@ impl AgentAdapter for AcpAdapter {
         let state = Arc::new(Mutex::new(AcpTurnState::new(
             ctx.session_id.clone(),
             ctx.turn_id.clone(),
-            self.flavor.as_deref() == Some("dsh"),
+            self.flavor == Some("dsh"),
         )));
         // A child token of the turn cancel token: cancelling it when the turn
         // ends wakes the question waiters still parked on the broker, the

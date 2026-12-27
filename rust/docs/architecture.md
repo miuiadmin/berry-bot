@@ -24,8 +24,8 @@
 | crate | 角色 | 一句话职责 |
 |---|---|---|
 | `berry-protocol` | 协议库 + `berry-schema` bin | 协议 v1 唯一真相源：`BerryEvent` 信封 + 全量 payload taxonomy、record、WS 帧、REST DTO、版本/能力常量；生成 `schema/berry-protocol.schema.json` 并自带 schema 新鲜度测试。 |
-| `berry-store` | MySQL 仓储库 | sqlx（MySQL 8）：`migrations/0001…0012`、仓储（sessions / events / messages / queue / auth / devices / machines / models / search / 模型目录 `catalog` / 中继令牌与调用审计 `relay`）；事件日志事务内 `(epoch, seq)` 分配、幂等、游标分页与 `snapshot_required`。 |
-| `berry-hub` | 服务端 bin | axum：REST `/api/v1/*`、WS `/ws/v1/client` `/ws/v1/runner` `/ws/v1/terminal`、SSE、Bearer 鉴权 + 多用户 namespace 隔离、模型目录与模型网关（`model_catalog` / `model_catalog_http` / `relay` / `model_keys`，见 §3.1）、队列、权限/提问路由、出站通知（webhook / Telegram / ServerChan）。 |
+| `berry-store` | MySQL 仓储库 | sqlx（MySQL 8）：`migrations/0001…0013`、仓储（sessions / events / messages / queue / auth / devices / machines / models / search / 模型目录 `catalog` / 中继令牌与调用审计 `relay` / 会话任务 `session_tasks`）；事件日志事务内 `(epoch, seq)` 分配、幂等、游标分页与 `snapshot_required`。 |
+| `berry-hub` | 服务端 bin | axum：REST `/api/v1/*`、WS `/ws/v1/client` `/ws/v1/runner` `/ws/v1/terminal`、SSE、Bearer 鉴权 + 多用户 namespace 隔离、模型目录与模型网关（`model_catalog` / `model_catalog_http` / `relay` / `model_keys`，见 §3.1）、队列、会话任务调度（`session_tasks` / `session_tasks_http`，见 §3.3）、权限/提问路由、出站通知（webhook / Telegram / ServerChan）。 |
 | `berry-runner` | Berry Agent daemon bin + 测试 mock bins | WS 客户端 + 心跳/重连；`AgentAdapter`（通用 ACP、Claude stream-json、Codex app-server、Pi、9 个声明式 ACP flavor）；按会话的模型启动（`model_launch`：Claude Code 环境注入、dsh 叠加提供方）、本机设置采集与网关探测（`collect` / `probe`）；权限审批 / 提问 broker；终端 PTY（portable-pty）。测试用 `berry-test-mock-agent` / `-codex` / `-pi`。 |
 | `berry-client-core` | 客户端核心库 | 平台无关：`apply_event` 状态机、`ClientSnapshot`、REST 客户端、WS 与自动重连、SSE 解码/客户端、内存 outbox、`ClientStorage`（native `SqliteStorage`）。wasm32 仅编译纯状态机部分。 |
 | `berry-client-wasm` | wasm-bindgen 封装 | `BerryCoreWasm`（applyEventJson / ingestHubFrameJson / snapshotJson / listener 等）→ `pkg/` 供**旧 `web/` 壳改造**（`web/src/core-bridge/`）接入；网络由 JS host 喂帧。`web-next/` 仅原型用法参考，非产品 |
@@ -137,6 +137,13 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 - runner 自己拿到的 ID 在**会话第一条消息发出之前**上交（`runner.session.state` 带 `id` 即一问）；中枢存不下来就不发消息——ID 没有可靠落下就宁可不发（12-25 那类"重开后续不上"的根因）。Claude / Codex / Pi 要到回合中途才知道 ID，所以在后台交接；ACP 在 `session/prompt` 之前。
 - **dsh 被钉在它的会话上**：恢复失败、agent 返回了另一个 ID、或它不能恢复——这一轮失败（说明里写明"nothing was sent"），绝不悄悄 `session/new`；其他 ACP flavor 保留宽松回退。恢复回放的历史不进事件流；回合结束 `session/close`（agent 提供 `close` 能力时）。
 
+### 3.3 会话任务：定时与循环任务（C-06 / H-14）
+
+- 一个任务属于一个会话，按计划给它发 prompt：`repeat` 每 `interval_ms` 一次（或到 `max_runs` 为止），`queue` 把一组 prompt 依次发出、相邻两次隔 `interval_ms`。表 `session_tasks` / `session_task_runs`（迁移 `0013`）的列沿用旧中枢，旧任务原样迁入（`berry-importer legacy-tasks`）。
+- 中枢的调度器（`session_tasks`）每 5 秒看一遍到期和有未结 prompt 的任务，每个任务推进一步：**到期**的 prompt 走普通的 prompt 通道（会话在忙就排在队列里，与人的 prompt 无异）；**未结**的 prompt 在 agent 跑过之后结算为 `taken`（prompt 之后有消息，或它上面起过一个已结束的回合）；runner 一分钟没接的 prompt 再送一次（15 s → 60 s，共三次），然后任务带着 `prompt_not_taken` 等到截止（prompt 发出后 `max(2 × interval, 30 min)`），过了截止就放弃（`skipped / delivery_unresolved`，消息盖 `lost`，发 `prompt.delivery_verified`）。
+- 语义照旧中枢 `hub/src/sync/sessionTaskRunner.ts` 与 12-25 的修复：迟到的那一拍跳过错过的格点；上一条 prompt 还没结时路过的格点记一次 `skipped / previous_prompt_waiting`（同一 prompt 至多每小时一条）；机器离线或会话不可用——任务保持 active、按退避重试、每个新错误码一条历史；会话被归档——未结的 prompt 等满宽限后收回（不计次），任务暂停并写 `session_archived`；发完的任务自删，运行记录每会话留 500 条 / 30 天。
+- 调度的每一步都是对任务行的比较并交换，两个 tick（或 tick 与人的暂停）不会同时动同一条 prompt。REST：`/api/v1/sessions/{id}/tasks`（GET / POST）、`…/tasks/history`、`…/tasks/{taskId}`（PATCH / DELETE）、`…/tasks/{taskId}/run`，按任务 id 的别名 `/api/v1/session-tasks…` 给终端的 `berry-runner task list|pause|resume`；每次变动发 `session.tasks.changed`，旧 Web 桥接成 `session-tasks-changed` 后重取。会话 DTO 带 `activeTaskCount` / `nextTaskRunAt`。`BERRY_SESSION_TASKS_TICK_MS=0` 关掉调度器。
+
 ## 4. 环境变量总表
 
 配置只保留必要项（连接 / 凭据 / 路径 / 端口等），旧 244 个 `BERRY_*` **不保留**（见 [`adr/0001-drop-legacy.md`](adr/0001-drop-legacy.md)）。
@@ -162,6 +169,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 | `BERRY_SERVERCHAN_API_BASE` | `https://sctapi.ftqq.com` | ServerChan API 基址。 |
 | `BERRY_NOTIFY_TIMEOUT_MS` | `5000` | 通知 HTTP 超时。 |
 | `BERRY_NOTIFY_TURN_END` | `failed` | `turn.ended` 通知策略：`failed` \| `all` \| `off`。 |
+| `BERRY_SESSION_TASKS_TICK_MS` | `5000` | 会话任务调度器的间隔；`0` 关掉调度器（任务和记录仍在，只是不再发出，见 §3.3）。 |
 | `RUST_LOG` | `info` | tracing `EnvFilter`。 |
 
 ### Berry Agent（`berry-runner`）
@@ -193,7 +201,7 @@ CLI 参数（`--hub` / `--token` / `--machine-id` / `--agent` / `--cwd` / `--hea
 
 | 变量 | 说明 |
 |---|---|
-| `BERRY_IMPORTER_SQLITE` | `legacy` 子命令：旧 Berry SQLite 路径。 |
+| `BERRY_IMPORTER_SQLITE` | `legacy` / `legacy-machines` / `legacy-tasks` 子命令：旧 Berry SQLite 路径。`legacy-tasks` 把旧的循环/队列任务连同运行记录迁入：活动任务默认迁成**暂停**（旧中枢还在跑它们，两边不能同时跑一个任务），旧 Runner 停掉后用 `--resume-active` 迁成活动的、立即到期。 |
 | `BERRY_IMPORTER_MYSQL` | 各子命令：目标 MySQL DSN。 |
 | `BERRY_IMPORTER_DRY_RUN` | 真值（`1`/`true` 等）等价 `--dry-run`。 |
 | `BERRY_IMPORTER_CLAUDE_ROOT` | `claude`：扫描根（如 `~/.claude/projects`）。 |

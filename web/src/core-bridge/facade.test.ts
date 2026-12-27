@@ -66,6 +66,8 @@ function dtoOf(id: string, overrides: Partial<NormalizedSessionDto> = {}): Norma
         updatedAt: now,
         lastEventAt: now,
         metadata: {},
+        activeTaskCount: null,
+        nextTaskRunAt: null,
         ...overrides
     }
 }

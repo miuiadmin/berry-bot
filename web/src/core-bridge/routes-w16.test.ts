@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest'
 import { createCoreFacade } from './facade'
 import { resolveCoreConfig } from './config'
+import { projectSessionSummary } from './projections'
 import {
     createFakeCore,
     createFakeWebSocketFactory,
@@ -694,7 +695,7 @@ describe('W1.6 settings / usage / model catalog / maintenance safe routes', () =
     })
 })
 
-describe('W1.6 degraded empty states (bots, voice, tasks, skills, slash, jobs, files, git, push)', () => {
+describe('W1.6 degraded empty states (bots, voice, skills, slash, jobs, files, git, push)', () => {
     it('returns the legacy empty/default shapes without touching the hub', async () => {
         const h = createHarness(basicHub())
         const expectations: Array<[string, string, Record<string, unknown> | null, number?]> = [
@@ -704,8 +705,6 @@ describe('W1.6 degraded empty states (bots, voice, tasks, skills, slash, jobs, f
             ['POST', '/api/voice/telemetry', { ok: true }],
             ['GET', '/api/sessions/s1/skills', { success: true, skills: [] }],
             ['GET', '/api/sessions/s1/slash-commands', { success: true, commands: [] }],
-            ['GET', '/api/sessions/s1/tasks', { tasks: [] }],
-            ['GET', '/api/sessions/s1/tasks/history?limit=20', { runs: [] }],
             ['GET', '/api/sessions/s1/jobs', { jobs: [], primary: null, primaryState: 'none' }],
             ['GET', '/api/sessions/s1/directory', { success: true, entries: [] }],
             ['GET', '/api/sessions/s1/files?query=x', { success: true, files: [] }],
@@ -756,6 +755,82 @@ describe('W1.6 degraded empty states (bots, voice, tasks, skills, slash, jobs, f
 
         const hubHits = h.requests.filter((r) => !['/api/v1/features', '/api/v1/machines', '/api/v1/sessions', '/health'].includes(r.path))
         expect(hubHits).toHaveLength(0)
+    })
+})
+
+describe("session tasks on the hub's own routes (C-06, H-14)", () => {
+    const task = {
+        id: 'task_1',
+        sessionId: 's1',
+        kind: 'repeat',
+        state: 'active',
+        items: ['loop'],
+        intervalMs: 600_000,
+        runCount: 12,
+        nextRunAt: 1_700_000,
+        pendingLocalId: null,
+        lastError: null,
+        waitingReason: null,
+        deadlineAt: null
+    }
+    const notHandled = { status: 404, body: { error: { code: 'not_found', message: 'no' } } } as const
+    function hubWithTasks(): FakeHttpHandler {
+        return basicHub(async (req) => {
+            if (req.method === 'GET' && req.path === '/api/v1/sessions/s1/tasks') return { body: { tasks: [task] } }
+            if (req.method === 'GET' && req.path === '/api/v1/sessions/s1/tasks/history') return { body: { runs: [{ id: 'r1', outcome: 'taken' }] } }
+            if (req.method === 'POST' && req.path === '/api/v1/sessions/s1/tasks') return { body: { task: { ...task, id: 'task_2', runCount: 0 } } }
+            if (req.method === 'PATCH' && req.path === '/api/v1/sessions/s1/tasks/task_1') return { body: { task: { ...task, state: 'paused', nextRunAt: null } } }
+            if (req.method === 'DELETE' && req.path === '/api/v1/sessions/s1/tasks/task_1') return { body: { ok: true, prompt: 'cancelled' } }
+            if (req.method === 'POST' && req.path === '/api/v1/sessions/s1/tasks/task_1/run') {
+                return { status: 409, body: { error: { code: 'prompt_pending', message: "the task's last prompt has not settled yet" } } }
+            }
+            return notHandled
+        })
+    }
+
+    it('lists tasks and runs from the hub and passes every write through under the old names', async () => {
+        const h = createHarness(hubWithTasks())
+        const list = await call(h, 'GET', '/api/sessions/s1/tasks')
+        expect(list.status).toBe(200)
+        expect(list.json).toEqual({ tasks: [task] })
+
+        const runs = await call(h, 'GET', '/api/sessions/s1/tasks/history?limit=20')
+        expect(runs.status).toBe(200)
+        expect(runs.json).toEqual({ runs: [{ id: 'r1', outcome: 'taken' }] })
+        const history = h.requests.find((r) => r.path === '/api/v1/sessions/s1/tasks/history')!
+        expect(history.query).toEqual({ limit: '20' })
+
+        const created = await call(h, 'POST', '/api/sessions/s1/tasks', { body: { text: 'loop', intervalMs: 600_000, maxRuns: 3 } })
+        expect(created.status).toBe(200)
+        expect((created.json.task as Record<string, unknown>).id).toBe('task_2')
+        expect(h.requests.find((r) => r.method === 'POST' && r.path === '/api/v1/sessions/s1/tasks')!.body)
+            .toEqual({ text: 'loop', intervalMs: 600_000, maxRuns: 3 })
+
+        const paused = await call(h, 'PATCH', '/api/sessions/s1/tasks/task_1', { body: { paused: true } })
+        expect(paused.status).toBe(200)
+        expect((paused.json.task as Record<string, unknown>).state).toBe('paused')
+        expect(h.requests.find((r) => r.method === 'PATCH' && r.path === '/api/v1/sessions/s1/tasks/task_1')!.body)
+            .toEqual({ paused: true })
+
+        const removed = await call(h, 'DELETE', '/api/sessions/s1/tasks/task_1')
+        expect(removed.json).toEqual({ ok: true, prompt: 'cancelled' })
+        expect(h.requests.every((r) => r.url.startsWith(HUB))).toBe(true)
+    })
+
+    it("passes the hub's refusal of run-now through (409 prompt_pending)", async () => {
+        const h = createHarness(hubWithTasks())
+        const run = await call(h, 'POST', '/api/sessions/s1/tasks/task_1/run')
+        expect(run.status).toBe(409)
+        expect(run.json.code).toBe('prompt_pending')
+        expect(run.json.error).toBe("the task's last prompt has not settled yet")
+    })
+
+    it('carries the session task count and next run from the hub onto the session', async () => {
+        const h = createHarness(basicHub())
+        const projected = projectSessionSummary(dtoOf('s1', { activeTaskCount: 2, nextTaskRunAt: 1_700_000 }))
+        expect(projected).toMatchObject({ activeTaskCount: 2, nextTaskRunAt: 1_700_000 })
+        // A hub that states nothing: none.
+        expect(projectSessionSummary(dtoOf('s1'))).toMatchObject({ activeTaskCount: 0, nextTaskRunAt: null })
     })
 })
 

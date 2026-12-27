@@ -52,6 +52,7 @@ pub mod import;
 pub mod legacy_sqlite;
 pub mod opencode_transcript;
 pub mod pi_transcript;
+pub mod tasks;
 
 use std::path::PathBuf;
 
@@ -108,6 +109,22 @@ pub struct ImportReport {
     /// connected runner is never disturbed.
     #[serde(default)]
     pub machines_registered: u64,
+    /// Rows in the legacy `session_tasks` table (`legacy-tasks` only).
+    #[serde(default)]
+    pub tasks_total: u64,
+    /// Tasks written into MySQL on this run (a task already there is left
+    /// as it is).
+    #[serde(default)]
+    pub tasks_imported: u64,
+    /// Active tasks that came over paused, because the old hub still runs
+    /// beside the new one.
+    #[serde(default)]
+    pub tasks_paused_by_import: u64,
+    /// Rows in the legacy `session_task_runs` table, and those written.
+    #[serde(default)]
+    pub task_runs_total: u64,
+    #[serde(default)]
+    pub task_runs_imported: u64,
     /// Human-readable diagnostics (aggregated; never one line per row).
     pub warnings: Vec<String>,
     /// Number of transcript files discovered by local-transcript importers
@@ -143,3 +160,4 @@ pub use pi_transcript::{
     import_pi_transcripts, import_pi_transcripts_async, parse_pi_transcript, parse_pi_transcripts,
     scan_pi_sessions,
 };
+pub use tasks::{import_legacy_tasks, import_legacy_tasks_async};

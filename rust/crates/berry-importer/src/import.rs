@@ -195,7 +195,10 @@ pub fn register_legacy_machines(
 }
 
 /// A private runtime for a synchronous importer, refused inside an existing one.
-fn private_runtime(caller: &str, async_name: &str) -> Result<tokio::runtime::Runtime, ImportError> {
+pub(crate) fn private_runtime(
+    caller: &str,
+    async_name: &str,
+) -> Result<tokio::runtime::Runtime, ImportError> {
     if tokio::runtime::Handle::try_current().is_ok() {
         return Err(ImportError::Runtime(format!(
             "{caller} cannot be called inside a tokio runtime; use {async_name}"

@@ -388,19 +388,7 @@ export const degradeRoutes: RouteDef[] = [
         handler: handleDeleteScratchlistEntry
     },
 
-    // Session tasks (multi-run scheduler): the Rust hub has none — empty lists.
-    {
-        method: 'GET',
-        pattern: new RegExp(`^/api/sessions/${ID}/tasks$`),
-        name: 'listSessionTasks',
-        handler: async () => ({ body: { tasks: [] } })
-    },
-    {
-        method: 'GET',
-        pattern: new RegExp(`^/api/sessions/${ID}/tasks/history$`),
-        name: 'listSessionTaskRuns',
-        handler: async () => ({ body: { runs: [] } })
-    },
+    // Session tasks live on the Rust hub (`routes-tasks.ts`).
 
     // Attached session jobs: empty primary; the Rust hub tracks background work in event state.
     {

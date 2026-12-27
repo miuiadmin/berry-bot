@@ -33,6 +33,7 @@ import { catalogRoutes } from './routes-catalog'
 import { searchRoutes } from './routes-search'
 import { sessionRoutes, setSessionEffort } from './routes-sessions'
 import { settingsRoutes } from './routes-settings'
+import { taskRoutes } from './routes-tasks'
 import {
     BerryCoreBridge,
     CoreBridgeError,
@@ -1249,6 +1250,8 @@ const routes: RouteDef[] = [
     },
     // W1.6 session creation / model discovery / session setters.
     ...sessionRoutes,
+    // Session tasks (C-06, H-14): the hub's scheduler behind the old routes.
+    ...taskRoutes,
     // W2.3 the model catalog: the Rust hub's own routes under their old names.
     ...catalogRoutes,
     // W1.6 settings / usage / maintenance safe routes.

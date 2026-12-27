@@ -364,6 +364,9 @@ describe('ApiClient + real CoreFacade — W1.6 legacy methods', () => {
             if (req.path === '/api/v1/sessions/s1/scratchlist' && req.method === 'GET') {
                 return { body: { scratchlist: null } }
             }
+            if (req.path === '/api/v1/sessions/s1/tasks' && req.method === 'GET') {
+                return { body: { tasks: [{ id: 't1', sessionId: 's1', kind: 'repeat', state: 'active', items: ['loop'], intervalMs: 600_000, runCount: 2, nextRunAt: 900 }] } }
+            }
             return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
         }
         const recorder = createFetchRecorder(handler)
@@ -419,7 +422,9 @@ describe('ApiClient + real CoreFacade — W1.6 legacy methods', () => {
         expect(await api.listBots()).toEqual({ bots: [] })
         expect(await api.getSlashCommands('s1')).toEqual({ success: true, commands: [] })
         expect(await api.getSkills('s1')).toEqual({ success: true, skills: [] })
-        expect(await api.listSessionTasks('s1')).toEqual({ tasks: [] })
+        expect(await api.listSessionTasks('s1')).toEqual({
+            tasks: [{ id: 't1', sessionId: 's1', kind: 'repeat', state: 'active', items: ['loop'], intervalMs: 600_000, runCount: 2, nextRunAt: 900 }]
+        })
         expect(await api.listSessionJobs('s1')).toEqual({ jobs: [], primary: null, primaryState: 'none' })
         expect(await api.getScratchlist('s1')).toEqual({ entries: [] })
         expect(await api.getScratchlistSessionIds()).toEqual([])

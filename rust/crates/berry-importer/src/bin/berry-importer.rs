@@ -20,7 +20,7 @@ use berry_importer::opencode_transcript::default_opencode_root;
 use berry_importer::pi_transcript::default_pi_root;
 use berry_importer::{
     CatalogImportReport, ImportError, ImportReport, import_catalog, import_claude_transcripts,
-    import_codex_transcripts, import_cursor_sessions, import_legacy_sqlite,
+    import_codex_transcripts, import_cursor_sessions, import_legacy_sqlite, import_legacy_tasks,
     import_opencode_transcripts, import_pi_transcripts, register_legacy_machines,
 };
 
@@ -62,6 +62,24 @@ enum Command {
         /// Read/count the legacy database only; do not touch MySQL.
         #[arg(long)]
         dry_run: bool,
+    },
+    /// Bring the old hub's session tasks (loop and queue tasks) and their
+    /// runs over (C-06). Active tasks come over paused while the old hub may
+    /// still be running them; `--resume-active` keeps them active instead.
+    LegacyTasks {
+        /// Path to the legacy SQLite database file.
+        #[arg(long, env = "BERRY_IMPORTER_SQLITE")]
+        sqlite: PathBuf,
+        /// MySQL connection URL, e.g. mysql://user:pass@host:3306/db.
+        #[arg(long, env = "BERRY_IMPORTER_MYSQL")]
+        mysql: String,
+        /// Read/count the legacy database only; do not touch MySQL.
+        #[arg(long)]
+        dry_run: bool,
+        /// Keep active tasks active, due at once — only for once the old
+        /// runner is stopped.
+        #[arg(long)]
+        resume_active: bool,
     },
     /// Import the old hub's model catalog: gateways, models and what each
     /// machine uses (the `modelCatalog` of its settings.json) (E-08). The old
@@ -184,6 +202,21 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Command::LegacyTasks {
+            sqlite,
+            mysql,
+            dry_run,
+            resume_active,
+        } => {
+            let dry_run = dry_run || env_truthy("BERRY_IMPORTER_DRY_RUN");
+            match run_legacy_tasks(&sqlite, &mysql, dry_run, resume_active) {
+                Ok(_) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    ExitCode::from(1)
+                }
+            }
+        }
         Command::Catalog {
             settings,
             mysql,
@@ -287,6 +320,17 @@ fn run_legacy_machines(
     dry_run: bool,
 ) -> Result<ImportReport, ImportError> {
     let report = register_legacy_machines(sqlite, mysql, dry_run)?;
+    emit_report(&report)?;
+    Ok(report)
+}
+
+fn run_legacy_tasks(
+    sqlite: &Path,
+    mysql: &str,
+    dry_run: bool,
+    resume_active: bool,
+) -> Result<ImportReport, ImportError> {
+    let report = import_legacy_tasks(sqlite, mysql, dry_run, resume_active)?;
     emit_report(&report)?;
     Ok(report)
 }

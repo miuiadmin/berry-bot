@@ -72,6 +72,8 @@ function dtoOf(overrides: Partial<NormalizedSessionDto> = {}): NormalizedSession
         updatedAt: 200,
         lastEventAt: 200,
         metadata: {},
+        activeTaskCount: null,
+        nextTaskRunAt: null,
         ...overrides
     }
 }
@@ -553,6 +555,13 @@ describe('CoreEventHub — prompt delivery / queue events', () => {
                 expect(h.events[0]).toMatchObject({ sessionId: 's1', ...expected })
             }
         }
+    })
+
+    it("maps session.tasks.changed to the old session-tasks-changed, which makes the web refetch the session's tasks", () => {
+        const h = createHubHarness()
+        h.hub.handleBerryEvent('s1', berryEvent({ type: 'session.tasks.changed', sessionId: 's1', taskId: 't1', reason: 'taken' }, 3, 1_500))
+        expect(h.events).toHaveLength(1)
+        expect(h.events[0]).toMatchObject({ type: 'session-tasks-changed', sessionId: 's1' })
     })
 })
 

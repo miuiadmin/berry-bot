@@ -69,6 +69,43 @@ pub enum Command {
     Usage(UsageArgs),
     /// Entry point that delegates to `berry-importer` (or explains it).
     Import(ImportArgs),
+    /// A session's scheduled and repeating tasks, asked of the hub.
+    Task(TaskArgs),
+}
+
+/// `berry-runner task list|pause|resume`: a client of the hub's task API,
+/// with a client token (never a runner token).
+#[derive(Debug, Clone, Args)]
+pub struct TaskArgs {
+    /// Hub URL, e.g. https://berry.example (default `BERRY_API_URL`, then the
+    /// stored auth's hub).
+    #[arg(long)]
+    pub hub: Option<String>,
+    /// Client token (default `BERRY_CLIENT_TOKEN`, `BERRY_CLI_TOKEN`; the
+    /// value is never printed).
+    #[arg(long)]
+    pub token: Option<String>,
+    /// State directory whose stored auth names the hub.
+    #[arg(long = "state-dir")]
+    pub state_dir: Option<PathBuf>,
+    /// Print machine-readable JSON.
+    #[arg(long)]
+    pub json: bool,
+    #[command(subcommand)]
+    pub command: TaskCommand,
+}
+
+#[derive(Debug, Clone, Subcommand)]
+pub enum TaskCommand {
+    /// List tasks — of one session, or of every session.
+    List {
+        #[arg(long)]
+        session: Option<String>,
+    },
+    /// Pause a task.
+    Pause { task_id: String },
+    /// Resume a task.
+    Resume { task_id: String },
 }
 
 #[derive(Debug, Clone, Args, Default)]
