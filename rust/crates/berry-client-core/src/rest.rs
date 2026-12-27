@@ -284,6 +284,7 @@ impl RestClient {
         new_id: Option<&str>,
     ) -> Result<SessionDto, ClientError> {
         let body = ForkSessionRequest {
+            before_message_id: None,
             upto_seq,
             tag: tag.filter(|s| !s.is_empty()).map(str::to_string),
             new_id: new_id.filter(|s| !s.is_empty()).map(str::to_string),
@@ -307,7 +308,7 @@ impl RestClient {
         session_id: &str,
         to_seq: i64,
     ) -> Result<SessionDto, ClientError> {
-        let body = RewindSessionRequest { to_seq };
+        let body = RewindSessionRequest { to_seq, before_message_id: None };
         let path = format!("{}/rewind", session_path(session_id));
         let url = self.url(&path, &[]);
         let resp = send(self.request(Method::POST, &url).json(&body)).await?;

@@ -46,6 +46,11 @@ pub mod methods {
     /// hub -> runner notification: the caller is gone or the hub will read no
     /// further; the call is dropped on the machine (`RunnerRelayAbortParams`).
     pub const HUB_RELAY_ABORT: &str = "hub.relay_abort";
+    /// hub -> runner request: something done on the machine for a session and
+    /// answered there and then (`LocalRequest` → `LocalResponse`) — the
+    /// skills and slash commands its directory offers, a directory listed, a
+    /// file read, the working tree's Git state.
+    pub const HUB_LOCAL: &str = "hub.local";
     pub const HUB_PING: &str = "hub.ping";
 
     // client -> hub
@@ -252,6 +257,13 @@ pub struct CreateSessionResponse {
 pub struct ForkSessionRequest {
     #[serde(default)]
     pub upto_seq: Option<i64>,
+    /// Fork with what came before this message (by id or by local id): the
+    /// message itself and everything after it are left out, as is a prompt
+    /// that has not run. The events kept are those before the turn the
+    /// message is part of. When given, `uptoSeq` is not read; a message the
+    /// session does not have is 404 `message_not_found`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_message_id: Option<String>,
     #[serde(default)]
     pub tag: Option<String>,
     #[serde(default)]
@@ -271,7 +283,18 @@ pub struct ForkSessionResponse {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RewindSessionRequest {
+    /// The event the session is taken back to: the new epoch holds the
+    /// events up to it again (`lastSeq` becomes `toSeq`); `0` empties it.
+    /// Not read when `beforeMessageId` is given.
+    #[serde(default)]
     pub to_seq: i64,
+    /// Take the session back to a message instead of to an event: it and
+    /// everything after it go from the conversation, the rows from it on and
+    /// the events of its turn on, and what came before stays. The message may
+    /// be given by id or by local id; one the session does not have is 404
+    /// `message_not_found`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_message_id: Option<String>,
 }
 
 /// `POST /api/v1/sessions/{id}/rewind` 200 response (`{session: SessionDto}`):
@@ -328,6 +351,11 @@ pub struct PatchSessionRequest {
     /// automatic title generation may run again.
     #[serde(default)]
     pub title: Option<String>,
+    /// Lock or release the title on its own, after `title` was applied: a
+    /// locked title is kept as automatic title generation would otherwise
+    /// replace it; a released one lets the next generation run.
+    #[serde(default)]
+    pub title_locked: Option<bool>,
     #[serde(default)]
     pub model: Option<String>,
     #[serde(default)]
@@ -338,7 +366,7 @@ pub struct PatchSessionRequest {
     pub epoch: Option<i64>,
     #[serde(default)]
     pub metadata: Option<Value>,
-    /// Pin or unpin the session (B-10). Pinning stamps `pinnedAt`; unpinning
+    /// Pin or unpin the session (B-10). Pinning stamps `pinnedAt`; unpining
     /// clears it.
     #[serde(default)]
     pub pinned: Option<bool>,
@@ -709,6 +737,184 @@ pub struct RunnerSessionStateParams {
     /// session's effort (H-12). Either field may come alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<String>,
+}
+
+/// `hub.local`: the hub asks a runner to do something on its machine and to
+/// answer. `op` says what, and each op reads the fields it needs from the
+/// rest — a session's own directory comes from its `sessionId` unless `cwd`
+/// is stated. Every op is read-only on the machine but `session.drop`, which
+/// forgets what the runner cached for a session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalRequest {
+    /// One of `session.drop`, `skills`, `slashCommands`, `listDirectory`,
+    /// `pathExists`, `readFile`, `searchFiles`, `gitStatus`,
+    /// `gitDiffNumstat`, `gitDiffFile`.
+    pub op: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// The agent whose conventions an op follows (`skills`, `slashCommands`):
+    /// where the user's and the project's are kept. Absent means `claude`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// The directory an op works from; when absent, the session's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// `listDirectory` (the directory), `pathExists` and `readFile` (the file),
+    /// `gitDiffFile` (the file in the working tree).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// `searchFiles`: a fragment of the path, case-insensitively.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+    /// `searchFiles`: the most entries to answer (the runner clamps it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    /// `gitDiffNumstat` and `gitDiffFile`: `true` for what is staged against
+    /// the last commit, `false` (or absent) for what is changed in the working
+    /// tree alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staged: Option<bool>,
+}
+
+/// One entry of a directory listed by `hub.local` (`listDirectory`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalDirectoryEntry {
+    pub name: String,
+    /// Absolute.
+    pub path: String,
+    pub is_dir: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified_at: Option<i64>,
+    /// A symlink: `path` is the link, not what it points to.
+    #[serde(default)]
+    pub is_symlink: bool,
+    /// A directory that holds a repository (it has a `.git`), for a client
+    /// that shows where one may work.
+    #[serde(default)]
+    pub is_git_repo: bool,
+}
+
+/// A skill the session's directory offers (`hub.local` `skills`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalSkill {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// The skill's `SKILL.md`, absolute.
+    pub path: String,
+    /// Where it was found: `project` (under the working directory or one of
+    /// its ancestors up to the repository root), `user` (the user's skills
+    /// directories), `plugin` (an installed plugin's) or `admin`
+    /// (`/etc/codex/skills`).
+    pub source: String,
+    /// What `SKILL.md` says under its frontmatter: the skill's instructions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+}
+
+/// A slash command the session's directory offers (`hub.local`
+/// `slashCommands`): one the user, a plugin or the project defined. The
+/// commands an agent has built in are not among them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalSlashCommand {
+    /// Without the leading slash, and as the agent names it: `fix` for
+    /// `/fix`, `review:swift` for `review/swift.md` in a directory of
+    /// commands, `plugin:name` for a plugin's.
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// The command's markdown file, absolute.
+    pub path: String,
+    /// `user`, `plugin` or `project`.
+    pub source: String,
+    /// The plugin's name, for a plugin's command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_name: Option<String>,
+    /// What the file says under its frontmatter: what the command sends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+}
+
+/// A file read on the machine (`hub.local` `readFile`). Text is UTF-8 when it
+/// can be, and base64 under `encoding: "base64"` when it cannot; a file past
+/// the runner's size cap is cut and `truncated` is set.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalFile {
+    /// Absolute.
+    pub path: String,
+    /// The file's whole size in bytes.
+    pub size: u64,
+    pub truncated: bool,
+    pub encoding: String,
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified_at: Option<i64>,
+}
+
+/// One file of the working tree's Git state (`hub.local` `gitStatus`,
+/// `gitDiffNumstat`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalGitFile {
+    pub path: String,
+    /// The two-letter `git status --porcelain` code, or one letter for an
+    /// untracked file (`??`).
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub additions: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deletions: Option<i64>,
+}
+
+/// The working tree's Git state as one answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalGit {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    pub files: Vec<LocalGitFile>,
+    /// `gitDiffFile`: the unified diff of the one file asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff: Option<String>,
+    /// What `git` printed for the op, as it printed it: `git status
+    /// --porcelain=v2 --branch` for `gitStatus`, `git diff --numstat` (with
+    /// `--cached` when staged) for `gitDiffNumstat` — for a client that reads
+    /// Git's own text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+}
+
+/// The answer to a `hub.local` request: the field of the op that was asked,
+/// the rest absent. A failure is the RPC error of the frame instead.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalResponse {
+    /// `session.drop`: the runner no longer holds anything for the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entries: Option<Vec<LocalDirectoryEntry>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skills: Option<Vec<LocalSkill>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commands: Option<Vec<LocalSlashCommand>>,
+    /// `pathExists`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exists: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<LocalFile>,
+    /// `searchFiles`: absolute paths, the closest matches first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paths: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git: Option<LocalGit>,
 }
 
 /// The hub's answer to [`RunnerSessionStateParams`].
@@ -2275,7 +2481,7 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&head).unwrap(),
-            json!({"status": 200, "headers": {"content-type": "text/event-stream"}})
+            serde_json::json!({"status": 200, "headers": {"content-type": "text/event-stream"}})
         );
         let chunk = RunnerRelayChunk {
             call_id: "rc_1".into(),
@@ -2283,7 +2489,7 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&chunk).unwrap(),
-            json!({"callId": "rc_1", "data": "aGk="})
+            serde_json::json!({"callId": "rc_1", "data": "aGk="})
         );
         let failed = RunnerRelayFailed {
             call_id: "rc_1".into(),
@@ -2291,7 +2497,7 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&failed).unwrap(),
-            json!({"callId": "rc_1", "message": "the gateway's stream broke"})
+            serde_json::json!({"callId": "rc_1", "message": "the gateway's stream broke"})
         );
         let abort: RunnerRelayAbortParams =
             serde_json::from_value(json!({"callId": "rc_1"})).unwrap();
@@ -2513,6 +2719,7 @@ mod tests {
     fn fork_rewind_dtos_roundtrip_and_use_camel_case() {
         let req = ForkSessionRequest {
             upto_seq: Some(3),
+            before_message_id: Some("local-1".into()),
             tag: Some("branch".into()),
             new_id: Some("fork-1".into()),
         };
@@ -2520,7 +2727,9 @@ mod tests {
         assert_eq!(v["uptoSeq"], 3);
         assert_eq!(v["tag"], "branch");
         assert_eq!(v["newId"], "fork-1");
+        assert_eq!(v["beforeMessageId"], "local-1");
         let round: ForkSessionRequest = serde_json::from_value(v).unwrap();
+        assert_eq!(round.before_message_id.as_deref(), Some("local-1"));
         assert_eq!(round.upto_seq, Some(3));
         assert_eq!(round.tag.as_deref(), Some("branch"));
         assert_eq!(round.new_id.as_deref(), Some("fork-1"));
@@ -2531,11 +2740,16 @@ mod tests {
         assert!(empty.tag.is_none());
         assert!(empty.new_id.is_none());
 
-        let rewind = RewindSessionRequest { to_seq: 2 };
+        let rewind = RewindSessionRequest { to_seq: 2, before_message_id: None };
         let v = serde_json::to_value(&rewind).unwrap();
         assert_eq!(v["toSeq"], 2);
+        assert!(v.get("beforeMessageId").is_none());
         let round: RewindSessionRequest = serde_json::from_value(v).unwrap();
         assert_eq!(round.to_seq, 2);
+        let at_message: RewindSessionRequest =
+            serde_json::from_value(serde_json::json!({"beforeMessageId": "m-9"})).unwrap();
+        assert_eq!(at_message.before_message_id.as_deref(), Some("m-9"));
+        assert_eq!(at_message.to_seq, 0);
 
         let session = crate::records::SessionDto::default();
         let fork_resp = ForkSessionResponse {

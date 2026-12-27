@@ -28,9 +28,9 @@ use std::time::Duration;
 use berry_protocol::protocol::methods;
 use berry_protocol::{
     AnyFrame, BerryEvent, BerryEventPayload, CancelCommandParams, GoalCommandParams,
-    PlanResponseCommandParams, PromptCommandParams, PromptSession, RespondPermissionParams,
-    RespondQuestionParams, RpcError, RpcNotification, RpcRequest, RunnerActiveTurn,
-    RunnerCommandReceipt, RunnerEventBatch, RunnerHello, RunnerTerminalOpenParams,
+    LocalRequest, LocalResponse, PlanResponseCommandParams, PromptCommandParams, PromptSession,
+    RespondPermissionParams, RespondQuestionParams, RpcError, RpcNotification, RpcRequest,
+    RunnerActiveTurn, RunnerCommandReceipt, RunnerEventBatch, RunnerHello, RunnerTerminalOpenParams,
     SessionConfigCommandParams, TerminalCloseParams, TerminalInputParams, TerminalResizeParams,
 };
 use futures_util::{SinkExt, StreamExt};
@@ -934,6 +934,40 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
                 Ok(params) => shared.relay_calls.abort(&params.call_id),
                 Err(err) => tracing::warn!(error = %err, "invalid hub.relay_abort params"),
             }
+        }
+        methods::HUB_LOCAL => {
+            // Something done on this machine for a session and answered here
+            // (`local.rs`). It reads the disk and may run `git`, so it runs off
+            // the task that reads this connection.
+            let id = frame.id.clone().unwrap_or_default();
+            let params = frame.params.clone().unwrap_or(Value::Null);
+            let outbox = shared.outbox.clone();
+            let shared = shared.clone();
+            tokio::spawn(async move {
+                let answer = tokio::task::spawn_blocking(move || -> Result<LocalResponse, RpcError> {
+                    let request: LocalRequest = serde_json::from_value(params).map_err(|err| {
+                        RpcError::new(
+                            "invalid_params",
+                            format!("hub.local params are not shaped as expected: {err}"),
+                        )
+                    })?;
+                    crate::local::handle(request, &|session_id| {
+                        lock_or_recover(&shared.sessions).remove(session_id);
+                    })
+                })
+                .await
+                .unwrap_or_else(|err| Err(RpcError::new("local_failed", err.to_string())));
+                let reply = match answer {
+                    Ok(result) => json!({
+                        "id": id,
+                        "result": serde_json::to_value(result).unwrap_or(Value::Null)
+                    }),
+                    Err(err) => json!({"id": id, "error": err}),
+                };
+                if let Ok(text) = serde_json::to_string(&reply) {
+                    let _ = outbox.send_raw(text).await;
+                }
+            });
         }
         methods::HUB_COMMAND_CANCEL => {
             let params = frame.params.unwrap_or(Value::Null);
