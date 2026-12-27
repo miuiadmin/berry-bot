@@ -48,10 +48,10 @@ function refused(error: unknown, extra: Record<string, unknown> = {}): HandlerRe
     return { body: { success: false, error: message(error), code: code(error), ...extra } }
 }
 
-/** Whether the fault is the machine's absence — its runner is away, or predates `hub.local` — rather than what was asked of it. */
+/** Whether the fault is the machine's absence — its runner is away, predates `hub.local`, or did not answer — rather than what was asked of it. */
 function cannotAsk(error: unknown): boolean {
     const why = code(error)
-    return why === 'method_not_found' || why === 'runner_unavailable'
+    return why === 'method_not_found' || why === 'runner_unavailable' || why === 'timeout'
 }
 
 /** A machine that cannot be asked answers as the bridge did before it had a machine to ask: nothing found, nothing wrong. */
