@@ -86,6 +86,7 @@ async fn send_prompts_and_collect(
             }
             Some("runner.session.state") => {
                 session_states.push(frame.params.clone().unwrap_or_default());
+                support::answer_session_state(ws, &frame).await;
             }
             Some("runner.command.receipt") => {
                 if let Some(r) = support::receipt_state(&frame) {
@@ -399,6 +400,7 @@ async fn new_prompt_for_same_session_cancels_previous_turn() {
             .await
             .expect("first turn.started")
             .expect("frame");
+        support::answer_session_state(&mut ws, &frame).await;
         events.extend(events_from_frame(&frame));
         if events
             .iter()
@@ -416,6 +418,7 @@ async fn new_prompt_for_same_session_cancels_previous_turn() {
             .await
             .expect("both receipts")
             .expect("frame");
+        support::answer_session_state(&mut ws, &frame).await;
         if frame.method.as_deref() == Some("runner.event") {
             events.extend(events_from_frame(&frame));
         }
@@ -531,6 +534,7 @@ async fn session_config_model_extension_and_native_session_state_notification() 
             .await
             .expect("turn completes")
             .expect("frame");
+        support::answer_session_state(&mut ws, &frame).await;
         if frame.method.as_deref() == Some("runner.session.state") {
             native_state_notifs.push(frame.params.clone().unwrap_or_default());
         }
@@ -545,7 +549,7 @@ async fn session_config_model_extension_and_native_session_state_notification() 
         native_state_notifs
             .iter()
             .any(|p| { p["sessionId"] == "sess-1" && p["nativeSessionId"] == "mock-session-1" }),
-        "runner.session.state notification carries nativeSessionId: {native_state_notifs:?}"
+        "runner.session.state carries nativeSessionId: {native_state_notifs:?}"
     );
     // Adapter received the model override from session_config.
     let calls: Vec<serde_json::Value> = std::fs::read_to_string(&marker)

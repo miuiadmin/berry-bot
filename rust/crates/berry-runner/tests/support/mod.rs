@@ -111,6 +111,21 @@ pub async fn next_frame(ws: &mut Ws) -> Option<AnyFrame> {
     }
 }
 
+/// The hub's answer to a runner's `runner.session.state` request (H-08): it
+/// keeps the native session id the runner handed up. Not such a request —
+/// a notification, or any other frame — and nothing is sent.
+pub async fn answer_session_state(ws: &mut Ws, frame: &AnyFrame) {
+    if frame.method.as_deref() == Some("runner.session.state")
+        && let Some(id) = frame.id.clone()
+    {
+        send_value(
+            ws,
+            &json!({"id": id, "result": {"ok": true, "key": "mockSessionId"}}),
+        )
+        .await;
+    }
+}
+
 /// Read `runner.hello` and answer with a welcome-shaped result.
 pub async fn handshake(ws: &mut Ws) -> Value {
     loop {
