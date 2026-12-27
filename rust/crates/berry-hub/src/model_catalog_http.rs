@@ -16,7 +16,8 @@ use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use berry_protocol::{
-    AddModelCatalogModelRequest, CollectModelSetupRequest, CollectModelSetupResponse, RELAY_AGENTS,
+    AddModelCatalogModelRequest, CollectModelSetupRequest, CollectModelSetupResponse,
+    ModelCatalogSourceKeyResponse, RELAY_AGENTS, SetModelCatalogSourceKeyRequest,
     SetSessionModelRequest, SetSessionModelResponse, UpdateModelCatalogModelRequest,
     UpdateModelCatalogSourceRequest, methods,
 };
@@ -45,6 +46,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v1/model-catalog/sources/{id}",
             axum::routing::patch(update_source).delete(delete_source),
+        )
+        .route(
+            "/api/v1/model-catalog/sources/{id}/key",
+            axum::routing::put(set_source_key).delete(clear_source_key),
         )
         .route(
             "/api/v1/model-catalog/sources/{id}/discover",
@@ -188,6 +193,71 @@ async fn delete_source(
             .status(&machines(&state).await.unwrap_or_default())
             .await,
     )
+    .into_response()
+}
+
+/// `PUT /api/v1/model-catalog/sources/{id}/key` `{"key"}`: hand the hub a
+/// gateway's key to keep, sealed — for a gateway no machine on this hub holds
+/// a key for. The key is never read back; the gateway is asked for its models
+/// right after, with the key the hub gained. The owner alone may do it.
+async fn set_source_key(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Result<Json<SetModelCatalogSourceKeyRequest>, JsonRejection>,
+) -> Response {
+    if let Err(err) = require_owner(&state, &headers).await {
+        return err.into_response();
+    }
+    let request = match crate::http::parse_json(body) {
+        Ok(request) => request,
+        Err(err) => return err.into_response(),
+    };
+    let had_key = match state.model_catalog.set_source_key(&id, &request.key).await {
+        Ok(had_key) => had_key,
+        Err(err) => return catalog_error(err).into_response(),
+    };
+    tracing::info!(source_id = %id, replaced = had_key, "a gateway's key was handed to the hub");
+    if !had_key {
+        let catalog = state.model_catalog.clone();
+        let source = id.clone();
+        tokio::spawn(async move {
+            let _ = catalog.discover(&[source]).await;
+        });
+    }
+    key_response(&state, id, had_key, true).await
+}
+
+/// `DELETE /api/v1/model-catalog/sources/{id}/key`: forget the key the hub
+/// held for a gateway.
+async fn clear_source_key(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(err) = require_owner(&state, &headers).await {
+        return err.into_response();
+    }
+    let had_key = match state.model_catalog.clear_source_key(&id).await {
+        Ok(had_key) => had_key,
+        Err(err) => return catalog_error(err).into_response(),
+    };
+    tracing::info!(source_id = %id, had_key, "the key the hub held for a gateway was forgotten");
+    key_response(&state, id, had_key, false).await
+}
+
+async fn key_response(
+    state: &AppState,
+    source_id: String,
+    had_key: bool,
+    has_key: bool,
+) -> Response {
+    Json(ModelCatalogSourceKeyResponse {
+        ok: true,
+        source_id,
+        had_key,
+        has_key,
+    })
     .into_response()
 }
 

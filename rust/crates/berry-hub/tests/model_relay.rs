@@ -175,6 +175,23 @@ async fn connect_runner_with_setup(hub: &Hub, gateway: &str) -> Ws {
 
 /// [`connect_runner_with_setup`], for machine `machine`.
 async fn connect_runner_as(hub: &Hub, machine: &str, gateway: &str) -> Ws {
+    connect_runner_with_claude(
+        hub,
+        machine,
+        json!({
+            "status": "managed",
+            "baseUrl": gateway,
+            "authEnvName": "ANTHROPIC_AUTH_TOKEN",
+            "key": GATEWAY_KEY,
+            "seats": {"ANTHROPIC_MODEL": "glm-5.4"}
+        }),
+    )
+    .await
+}
+
+/// [`connect_runner_as`], answering the hub's `hub.collect` with `claude` as
+/// the machine's Claude Code setup, and no dsh credential.
+async fn connect_runner_with_claude(hub: &Hub, machine: &str, claude: Value) -> Ws {
     let mut ws = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
         .await
         .expect("connect runner ws");
@@ -197,7 +214,7 @@ async fn connect_runner_as(hub: &Hub, machine: &str, gateway: &str) -> Ws {
     assert!(resp.get("error").is_none(), "runner.hello failed: {resp}");
 
     // The hub asks for the machine's setup; the runner hands Claude Code's
-    // gateway and key up (never the other way).
+    // setup up (never the other way).
     let mut ask = None;
     for _ in 0..5 {
         let frame = recv_json(&mut ws, WAIT).await.expect("a frame after hello");
@@ -216,20 +233,60 @@ async fn connect_runner_as(hub: &Hub, machine: &str, gateway: &str) -> Ws {
         &mut ws,
         &json!({
             "id": id,
-            "result": {
-                "claude": {
-                    "status": "managed",
-                    "baseUrl": gateway,
-                    "authEnvName": "ANTHROPIC_AUTH_TOKEN",
-                    "key": GATEWAY_KEY,
-                    "seats": {"ANTHROPIC_MODEL": "glm-5.4"}
-                },
-                "keyRefs": {}
-            }
+            "result": {"claude": claude, "keyRefs": {}}
         }),
     )
     .await;
     ws
+}
+
+/// Store, as the importer does, a catalog of one gateway at `gateway` with a
+/// model for Claude Code — brought over from another hub, where the machine
+/// that holds its key still is: no key on this hub.
+async fn store_gateway_nobody_holds_a_key_for(db: &common::TempDb, gateway: &str) {
+    use berry_protocol::{CatalogSourceClaude, ModelCatalogModel, ModelCatalogSource};
+    use berry_store::{CatalogModelRow, CatalogSourceRow, CatalogState};
+
+    let stamp = db.store.next_catalog_stamp().await.expect("catalog stamp");
+    db.store
+        .upsert_catalog_sources(&[CatalogSourceRow {
+            source: ModelCatalogSource {
+                id: "src_office".into(),
+                name: "office gateway".into(),
+                base_url: gateway.to_string(),
+                claude: Some(CatalogSourceClaude::default()),
+                ..Default::default()
+            },
+            api_key_enc: None,
+            created_at: stamp,
+            updated_at: stamp,
+        }])
+        .await
+        .expect("store the gateway");
+    db.store
+        .upsert_catalog_models(&[CatalogModelRow {
+            model: ModelCatalogModel {
+                id: "m_office_glm".into(),
+                source_id: "src_office".into(),
+                model: "glm-5.4".into(),
+                agents: vec!["claude".to_string()],
+                shown_in_picker: true,
+                ..Default::default()
+            },
+            created_at: stamp,
+            updated_at: stamp,
+        }])
+        .await
+        .expect("store the model");
+    db.store
+        .save_catalog_state(&CatalogState {
+            revision: 16887,
+            updated_at: stamp,
+            disabled: false,
+            ..Default::default()
+        })
+        .await
+        .expect("store the catalog state");
 }
 
 async fn status(client: &reqwest::Client, hub: &Hub) -> Value {
@@ -304,6 +361,24 @@ async fn wait_reachable(client: &reqwest::Client, hub: &Hub, machine: &str, sour
         "Claude Code on {machine} never reached {source}: {}",
         catalog["machines"]
     );
+}
+
+/// Pick `model` for the session; its status and body.
+async fn pick_model(
+    client: &reqwest::Client,
+    hub: &Hub,
+    session_id: &str,
+    model: &str,
+) -> (reqwest::StatusCode, String) {
+    let resp = client
+        .post(hub.url(&format!("/api/v1/sessions/{session_id}/model")))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"model": model}))
+        .send()
+        .await
+        .expect("POST model");
+    let status = resp.status();
+    (status, resp.text().await.expect("the answer"))
 }
 
 async fn create_session(client: &reqwest::Client, hub: &Hub, agent: &str, model: &str) -> String {
@@ -753,6 +828,224 @@ async fn a_gateway_the_hub_has_no_key_for_is_refused_by_the_relay() {
         stated.get("relay").is_none(),
         "nothing goes through the hub"
     );
+
+    hub.abort();
+    db.cleanup().await;
+}
+
+/// A gateway no machine on this hub holds a key for — its catalog was
+/// brought over from another hub, where the machine holding its key still is
+/// — can have its key handed to the hub by hand: the hub keeps it sealed,
+/// never reads it back, and any machine's sessions reach the gateway through
+/// the relay. Forgetting the key takes that away.
+#[tokio::test]
+async fn a_key_handed_to_the_hub_by_hand_lets_a_machine_reach_a_gateway_nobody_holds_a_key_for() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let (gateway, log) = spawn_gateway().await;
+    store_gateway_nobody_holds_a_key_for(&db, &gateway).await;
+    let mut config = test_config(None);
+    config.secret_key = Some("test-secret".to_string());
+    config.public_url = Some("https://hub.test".to_string());
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let client = reqwest::Client::new();
+    const SOURCE: &str = "src_office";
+
+    // A machine of this hub, with nothing set up for the gateway.
+    let mut runner =
+        connect_runner_with_claude(&hub, HOME, json!({"status": "unconfigured"})).await;
+    let catalog = status(&client, &hub).await;
+    let source = catalog["catalog"]["sources"]
+        .as_array()
+        .expect("sources")
+        .iter()
+        .find(|source| source["id"] == SOURCE)
+        .expect("the imported gateway");
+    assert_eq!(source["hasKey"], false);
+
+    // Its model cannot be picked: nobody here holds a key.
+    let session_id = create_session(&client, &hub, "claude", "glm-5.4").await;
+    let (refused_status, refused_text) = pick_model(&client, &hub, &session_id, "glm-5.4").await;
+    assert_eq!(refused_status, 409, "nobody holds a key: {refused_text}");
+    assert!(refused_text.contains("no-key"), "{refused_text}");
+
+    // The key is handed to the hub — by the owner only, and never an empty one.
+    let key_path = format!("/api/v1/model-catalog/sources/{SOURCE}/key");
+    let stranger = client
+        .put(hub.url(&key_path))
+        .json(&json!({"key": GATEWAY_KEY}))
+        .send()
+        .await
+        .expect("PUT key");
+    assert_eq!(stranger.status(), 401);
+    let bad = client
+        .put(hub.url(&key_path))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"key": "  "}))
+        .send()
+        .await
+        .expect("PUT key");
+    assert_eq!(
+        bad.status(),
+        400,
+        "an empty key is refused: {}",
+        bad.text().await.unwrap()
+    );
+    let put = client
+        .put(hub.url(&key_path))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"key": GATEWAY_KEY}))
+        .send()
+        .await
+        .expect("PUT key");
+    let put_status = put.status();
+    let put_text = put.text().await.expect("PUT key body");
+    assert!(put_status.is_success(), "{put_text}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&put_text).unwrap(),
+        json!({"ok": true, "sourceId": SOURCE, "hadKey": false, "hasKey": true})
+    );
+    assert!(
+        !put_text.contains(GATEWAY_KEY),
+        "never the key in the answer"
+    );
+    let catalog = status(&client, &hub).await;
+    let source = catalog["catalog"]["sources"]
+        .as_array()
+        .expect("sources")
+        .iter()
+        .find(|source| source["id"] == SOURCE)
+        .expect("the gateway");
+    assert_eq!(source["hasKey"], true);
+    assert!(source.get("apiKey").is_none(), "never a key on the page");
+    assert!(
+        !serde_json::to_string(&catalog)
+            .unwrap()
+            .contains(GATEWAY_KEY),
+        "never the key anywhere on the page"
+    );
+
+    // The model can be picked, and the prompt states a relay grant: the hub
+    // holds the key, so the session reaches the gateway through it.
+    let (picked_status, picked_text) = pick_model(&client, &hub, &session_id, "glm-5.4").await;
+    assert_eq!(picked_status, 200, "{picked_text}");
+    let prompt = client
+        .post(hub.url(&format!("/api/v1/sessions/{session_id}/prompt")))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"prompt": "hello"}))
+        .send()
+        .await
+        .expect("POST /prompt");
+    assert_eq!(prompt.status(), 202);
+    let command = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("the prompt reaches the runner");
+    let stated = &command["params"]["session"];
+    assert_eq!(stated["modelLaunch"]["claude"]["sourceId"], SOURCE);
+    assert_eq!(stated["modelLaunch"]["claude"]["keyHere"], false);
+    let relay = &stated["relay"];
+    let token = relay["token"].as_str().expect("a relay token").to_string();
+    assert_eq!(relay["sources"], json!([format!("claude:{SOURCE}")]));
+    assert!(!serde_json::to_string(stated).unwrap().contains(GATEWAY_KEY));
+    let call = client
+        .post(hub.url(&format!(
+            "/api/v1/relay/claude/{SOURCE}/v1/messages?beta=true"
+        )))
+        .header("x-api-key", &token)
+        .header("anthropic-version", "2023-06-01")
+        .body(
+            json!({"model": "glm-5.4", "max_tokens": 16, "stream": true, "messages": []})
+                .to_string(),
+        )
+        .send()
+        .await
+        .expect("relay call");
+    assert_eq!(call.status(), 200, "through the hub, with its key");
+    let text = call.text().await.expect("the stream");
+    assert!(text.contains("message_stop"), "{text}");
+    let forwarded = seen(&log)
+        .into_iter()
+        .rev()
+        .find(|r| r.uri.starts_with("/v1/messages"))
+        .expect("forwarded");
+    assert_eq!(forwarded.auth, vec![format!("x-api-key={GATEWAY_KEY}")]);
+
+    // The key is forgotten: the gateway is out of reach again from this hub.
+    let forgotten = client
+        .delete(hub.url(&key_path))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .expect("DELETE key");
+    let forgotten_status = forgotten.status();
+    let forgotten_text = forgotten.text().await.expect("DELETE key body");
+    assert!(forgotten_status.is_success(), "{forgotten_text}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&forgotten_text).unwrap(),
+        json!({"ok": true, "sourceId": SOURCE, "hadKey": true, "hasKey": false})
+    );
+    let catalog = status(&client, &hub).await;
+    let source = catalog["catalog"]["sources"]
+        .as_array()
+        .expect("sources")
+        .iter()
+        .find(|source| source["id"] == SOURCE)
+        .expect("the gateway");
+    assert_eq!(source["hasKey"], false);
+    let session_id = create_session(&client, &hub, "claude", "glm-5.4").await;
+    let refused = client
+        .post(hub.url(&format!("/api/v1/sessions/{session_id}/model")))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"model": "glm-5.4"}))
+        .send()
+        .await
+        .expect("POST model");
+    assert_eq!(refused.status(), 409, "refused again");
+
+    hub.abort();
+    db.cleanup().await;
+}
+
+/// A hub without a secret cannot seal a key: handing one is refused in words,
+/// and nothing is kept.
+#[tokio::test]
+async fn a_key_handed_to_a_hub_without_a_secret_is_refused() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let (gateway, _log) = spawn_gateway().await;
+    store_gateway_nobody_holds_a_key_for(&db, &gateway).await;
+    let mut config = test_config(None);
+    config.public_url = Some("https://hub.test".to_string());
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let client = reqwest::Client::new();
+    let _runner = connect_runner_with_claude(&hub, HOME, json!({"status": "unconfigured"})).await;
+    let put = client
+        .put(hub.url("/api/v1/model-catalog/sources/src_office/key"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"key": GATEWAY_KEY}))
+        .send()
+        .await
+        .expect("PUT key");
+    let put_status = put.status();
+    let put_text = put.text().await.expect("PUT key body");
+    assert_eq!(put_status, 409, "{put_text}");
+    assert!(put_text.contains("no-secret"), "{put_text}");
+    let catalog = status(&client, &hub).await;
+    let source = catalog["catalog"]["sources"]
+        .as_array()
+        .expect("sources")
+        .iter()
+        .find(|source| source["id"] == "src_office")
+        .expect("the gateway");
+    assert_eq!(source["hasKey"], false);
 
     hub.abort();
     db.cleanup().await;

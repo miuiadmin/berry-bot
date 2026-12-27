@@ -779,6 +779,63 @@ impl ModelCatalog {
         Ok(source)
     }
 
+    /// Keep a key the hub was handed for a gateway (sealed), in place of
+    /// whatever it held — for a gateway no machine on this hub holds a key
+    /// for, as one whose key lives on a machine still on another hub. Says
+    /// whether the hub held a key before.
+    pub async fn set_source_key(&self, id: &str, key: &str) -> Result<bool, CatalogError> {
+        let key = key.trim();
+        if key.is_empty() || key.chars().count() > 4096 {
+            return Err(CatalogError::BadRequest(
+                "key must be 1-4096 characters".into(),
+            ));
+        }
+        if !self.cipher.is_configured() {
+            return Err(CatalogError::conflict(
+                "no-secret",
+                "The hub holds no secret to seal a key with (BERRY_SECRET_KEY); set one and restart the hub first",
+            ));
+        }
+        let cipher = self.cipher.clone();
+        let (_, had_key) = self
+            .mutate(|snap| {
+                let entry = snap
+                    .sources
+                    .iter_mut()
+                    .find(|entry| entry.source.id == id)
+                    .ok_or_else(|| CatalogError::NotFound(format!("no gateway {id}")))?;
+                let sealed = cipher
+                    .seal(key.as_bytes())
+                    .map_err(|_| CatalogError::Unavailable("the key could not be sealed".into()))?;
+                let had_key = entry.holds_key();
+                entry.sealed_key = Some(Arc::new(sealed));
+                entry.source.has_key = true;
+                Ok(had_key)
+            })
+            .await?;
+        Ok(had_key)
+    }
+
+    /// Forget the key the hub held for a gateway: its sessions reach it
+    /// again only through a machine that holds a key for it. Says whether
+    /// the hub held one.
+    pub async fn clear_source_key(&self, id: &str) -> Result<bool, CatalogError> {
+        let (_, had_key) = self
+            .mutate(|snap| {
+                let entry = snap
+                    .sources
+                    .iter_mut()
+                    .find(|entry| entry.source.id == id)
+                    .ok_or_else(|| CatalogError::NotFound(format!("no gateway {id}")))?;
+                let had_key = entry.holds_key();
+                entry.sealed_key = None;
+                entry.source.has_key = false;
+                Ok(had_key)
+            })
+            .await?;
+        Ok(had_key)
+    }
+
     pub async fn delete_source(&self, id: &str) -> Result<(), CatalogError> {
         self.mutate(|snap| {
             snap.sources
