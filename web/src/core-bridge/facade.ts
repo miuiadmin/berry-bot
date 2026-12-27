@@ -38,6 +38,7 @@ import { machineRoutes } from './routes-machine'
 import { draftRoutes } from './routes-drafts'
 import { maintenanceRoutes } from './routes-maintenance'
 import { sessionOpsRoutes } from './routes-session-ops'
+import { agentSessionRoutes } from './routes-agent-sessions'
 import { taskRoutes } from './routes-tasks'
 import {
     BerryCoreBridge,
@@ -886,6 +887,7 @@ const routes: RouteDef[] = [
     ...maintenanceRoutes,
     ...sessionOpsRoutes,
     ...machineRoutes,
+    ...agentSessionRoutes,
     ...searchRoutes,
     ...degradeRoutes,
     {
