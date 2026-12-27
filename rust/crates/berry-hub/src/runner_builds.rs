@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use axum::body::Body;
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -20,6 +21,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use berry_protocol::{RunnerUpgradeParams, methods};
 use berry_store::{NewRunnerBuild, RunnerBuildRow};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::error::ApiError;
@@ -366,20 +368,41 @@ fn runner_predates_upgrade() -> ApiError {
     )
 }
 
-/// `POST /api/v1/machines/{id}/upgrade-runner` (admin) -> `{ok, state, build,
-/// previousSha256?, message}`: the machine's runner is sent to the newest
-/// build for its platform. `current` when it already is that build;
-/// `restarting` when it put the build in place and is about to start again;
-/// `staged` when something was running, so it put the build beside its own
-/// and changes to it when nothing is. A runner that predates the upgrade:
-/// 501 `runner_too_old`. No build for its platform: 409 `no_build`.
+/// `POST /api/v1/machines/{id}/upgrade-runner` body.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpgradeRunnerBody {
+    /// How the runner takes the build over: `idle` (and an omitted field)
+    /// when nothing is running on it; `forced` after its running turns are
+    /// cancelled — the administrator chose interruption over waiting.
+    #[serde(default)]
+    pub mode: Option<String>,
+}
+
+/// `POST /api/v1/machines/{id}/upgrade-runner {mode?}` (admin) -> `{ok,
+/// state, build, previousSha256?, cancelledTurns?, message}`: the machine's
+/// runner is sent to the newest build for its platform. `current` when it
+/// already is that build; `restarting` when it put the build in place and is
+/// about to start again; `staged` when something was running, so it put the
+/// build beside its own and changes to it when nothing is. A runner that
+/// predates the upgrade: 501 `runner_too_old`. No build for its platform:
+/// 409 `no_build`.
 async fn upgrade_runner(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    body: Result<Json<UpgradeRunnerBody>, JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
     let caller = require_client(&state, &headers).await?;
     crate::auth::require_admin(&caller)?;
+    let body = crate::http::parse_json(body)?;
+    let mode = body.mode.as_deref().map(str::trim).unwrap_or("idle");
+    if !matches!(mode, "idle" | "forced") {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "mode must be idle or forced",
+        ));
+    }
     let machine = state
         .store
         .get_machine(&id)
@@ -423,6 +446,46 @@ async fn upgrade_runner(
             "build": build_json(&build),
             "message": format!("the machine's runner already is build {}", build.version),
         })));
+    }
+    // `forced`: what runs on the machine is stopped first, so the runner has
+    // nothing to wait for. The prompts are the hub's own to settle after.
+    let mut cancelled_turns = 0usize;
+    if mode == "forced" {
+        let busy: Vec<String> = state
+            .active_turns
+            .read()
+            .await
+            .keys()
+            .cloned()
+            .collect();
+        for session_id in busy {
+            let Ok(Some(session)) = state.store.get_session(&session_id).await else {
+                continue;
+            };
+            if session.machine_id.as_deref() != Some(machine.id.as_str()) {
+                continue;
+            }
+            match crate::http::dispatch_cancel(
+                &state,
+                &caller,
+                &session.id,
+                None,
+                Some("runner upgraded by an administrator"),
+            )
+            .await
+            {
+                Ok(_) => cancelled_turns += 1,
+                Err(err) => tracing::warn!(
+                    session_id = %session.id,
+                    reason = %err.code,
+                    "a turn could not be cancelled before the runner's upgrade"
+                ),
+            }
+        }
+        if cancelled_turns > 0 {
+            // The turns end on the machine a moment after they are told to.
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+        }
     }
     let token = issue_grant(&state, &build.id);
     let result = match runner_request(
@@ -475,6 +538,8 @@ async fn upgrade_runner(
                 "version": build.version,
                 "sha256": build.sha256,
                 "state": state_word,
+                "mode": mode,
+                "cancelledTurns": cancelled_turns,
                 "previousSha256": previous,
             })),
         )
@@ -484,12 +549,16 @@ async fn upgrade_runner(
         build_id = %build.id,
         version = %build.version,
         state = %state_word,
+        mode,
+        cancelled_turns,
         "a runner sent to a build"
     );
     Ok(Json(json!({
         "ok": true,
         "state": state_word,
         "build": build_json(&build),
+        "mode": mode,
+        "cancelledTurns": cancelled_turns,
         "previousSha256": previous,
         "message": message,
     })))
