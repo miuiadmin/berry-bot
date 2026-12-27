@@ -27,6 +27,7 @@ use berry_protocol::{
     SessionConfigCommandParams, SessionDto, SessionListResponse, SessionModeDto,
     SessionQueueResponse, SessionReadStateResponse, SetSessionModeRequest, SetSessionModeResponse,
     SourceKind, TruncateMessagesRequest, UsageSummaryResponse, derive_event_id, methods,
+    native_session_metadata_key,
 };
 use berry_store::{
     DeviceRow, FirstUserOutcome, MachineRow, MessageRow, MessageSearchHit, NewMessage, NewSession,
@@ -73,6 +74,20 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/v1/sessions/{id}/fork", post(fork_session))
         .route("/api/v1/sessions/{id}/rewind", post(rewind_session))
+        // Session operations (`session_ops`): restart and clear a
+        // conversation, read what became of a command.
+        .route(
+            "/api/v1/sessions/{id}/restart",
+            post(crate::session_ops::restart_session),
+        )
+        .route(
+            "/api/v1/sessions/{id}/clear",
+            post(crate::session_ops::clear_session),
+        )
+        .route(
+            "/api/v1/commands/{command_id}",
+            get(crate::session_ops::get_command),
+        )
         .route("/api/v1/sessions/{id}/events", get(list_events))
         .route("/api/v1/sessions/{id}/events/stream", get(stream_events))
         .route("/api/v1/sessions/{id}/snapshot", get(get_snapshot))
@@ -150,7 +165,13 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/sessions/{id}/goal", post(goal_command))
         .route("/api/v1/sessions/{id}/plan/approve", post(respond_plan))
         .route("/api/v1/machines", get(list_machines))
-        .route("/api/v1/machines/{id}", get(get_machine))
+        .route(
+            "/api/v1/machines/{id}",
+            get(get_machine).patch(crate::session_ops::patch_machine),
+        )
+        // What a session's machine does for the client (`machine_local`):
+        // skills, slash commands, directories, files, Git.
+        .merge(crate::machine_local::router())
         .route("/api/v1/models", get(list_models))
         .route("/api/v1/devices", post(register_device).get(list_devices))
         .route("/api/v1/devices/{id}", delete(delete_device))
@@ -1069,6 +1090,16 @@ async fn patch_session(
                 .map_err(ApiError::from_store)?;
         }
     }
+    // After the title, so a caller that sends both ends with the lock it asked for.
+    if let Some(locked) = req.title_locked {
+        sqlx::query("UPDATE sessions SET title_locked = ?, updated_at = ? WHERE id = ?")
+            .bind(locked)
+            .bind(now)
+            .bind(&id)
+            .execute(state.store.pool())
+            .await
+            .map_err(ApiError::from_db)?;
+    }
     if let Some(pinned) = req.pinned {
         state
             .store
@@ -1196,21 +1227,28 @@ async fn fork_session(
     // M-10: refuse forks that would copy more than `fork_max_events` events
     // (`0` = unlimited) before any copy is written.
     let max_events = state.config.fork_max_events;
-    let row = state
-        .store
-        .fork_session_with_limit(
-            &id,
-            req.new_id,
-            req.upto_seq,
-            req.tag.as_deref(),
-            if max_events == 0 {
-                None
-            } else {
-                Some(max_events.min(usize::MAX as u64) as usize)
-            },
-        )
-        .await
-        .map_err(ApiError::from_store)?;
+    let max_events = if max_events == 0 {
+        None
+    } else {
+        Some(max_events.min(usize::MAX as u64) as usize)
+    };
+    // A fork at a message (B1): what came before it — the message itself and
+    // all after it stay with the source.
+    let row = match req.before_message_id.as_deref().map(str::trim) {
+        Some(message_id) if !message_id.is_empty() => {
+            let (to_seq, cut) = message_cut(&state, &_source, message_id).await?;
+            state
+                .store
+                .fork_session_at_message(&id, req.new_id, to_seq, cut.from_seq, req.tag.as_deref(), max_events)
+                .await
+                .map_err(ApiError::from_store)?
+        }
+        _ => state
+            .store
+            .fork_session_with_limit(&id, req.new_id, req.upto_seq, req.tag.as_deref(), max_events)
+            .await
+            .map_err(ApiError::from_store)?,
+    };
     Ok(Json(ForkSessionResponse {
         session: row.to_dto(),
     }))
@@ -1221,11 +1259,14 @@ async fn fork_session(
 /// Client auth + `fetch_session_for_caller`. Refused with 409 `turn_active`
 /// while the session has an active turn in hub memory (checked under
 /// `queue_gate` so it cannot race a prompt dispatch). The session advances to
-/// `epoch + 1` with `lastSeq: 0` (old epoch rows stay for audit); a `toSeq`
-/// outside `0..=lastSeq` -> 400 `invalid_request`. On success every live
-/// subscriber of the session receives `hub.snapshot-required` with reason
-/// `epoch_changed` (`toSeq` is a validation/semantic boundary; the new epoch
-/// starts empty).
+/// `epoch + 1`, which holds the events up to `toSeq` again as history, so
+/// `lastSeq` becomes `toSeq` (old epoch rows stay for audit); a `toSeq`
+/// outside `0..=lastSeq` -> 400 `invalid_request`. Back to a message
+/// (`beforeMessageId`) instead: the rows from that message on are deleted and
+/// the events kept are those before its turn; the agent's own session id is
+/// forgotten, so the next prompt begins a native session of its own. On
+/// success every live subscriber of the session receives `hub.snapshot-required`
+/// with reason `epoch_changed`.
 async fn rewind_session(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1234,7 +1275,16 @@ async fn rewind_session(
 ) -> Result<Json<RewindSessionResponse>, ApiError> {
     let caller = require_client(&state, &headers).await?;
     let req = parse_json(body)?;
-    let _session = fetch_session_for_caller(&state, &caller, &id).await?;
+    let session = fetch_session_for_caller(&state, &caller, &id).await?;
+    // Back to a message (B1): it and everything after it leave the
+    // conversation; the log keeps the events before its turn.
+    let cut = match req.before_message_id.as_deref().map(str::trim) {
+        Some(message_id) if !message_id.is_empty() => {
+            Some(message_cut(&state, &session, message_id).await?)
+        }
+        _ => None,
+    };
+    let to_seq = cut.as_ref().map(|(to_seq, _)| *to_seq).unwrap_or(req.to_seq);
     let row = {
         let _gate = state.queue_gate.lock().await;
         if crate::queue::active_turn(&state, &id).await.is_some() {
@@ -1245,17 +1295,66 @@ async fn rewind_session(
         }
         let row = state
             .store
-            .rewind_session(&id, req.to_seq)
+            .rewind_session(&id, to_seq)
             .await
             .map_err(ApiError::from_store)?;
+        if let Some((_, cut)) = &cut {
+            state
+                .store
+                .truncate_messages(&id, cut.from_seq)
+                .await
+                .map_err(ApiError::from_store)?;
+        }
         // A rewind invalidates superseded-turn bookkeeping from the old epoch.
         state.stale_turns.write().await.remove(&id);
         row
     };
+    if cut.is_some() {
+        // The agent's own session knows the part that was taken back: the
+        // next prompt begins a native session of its own, and the runner
+        // drops what it cached.
+        if let Some(agent) = session.agent.as_deref() {
+            state
+                .store
+                .set_session_metadata_key(&id, &native_session_metadata_key(agent), None)
+                .await
+                .map_err(ApiError::from_store)?;
+        }
+        crate::session_ops::drop_runner_session(&state, &session).await;
+    }
     crate::state::broadcast_snapshot_required(&state, &id, "epoch_changed").await;
     Ok(Json(RewindSessionResponse {
-        session: row.to_dto(),
+        session: decorate_session_dto_for_caller(&state, &caller, &row).await?,
     }))
+}
+
+/// Where a message cuts a conversation, as the log says too: the rows from
+/// the message's own seq on leave ([`berry_store::MessageCut`]), and the
+/// events from the first of its turn's on — so `to_seq`, the last event kept,
+/// is one less than the turn's first. The events before a turn are found the
+/// way the store does ([`Store::prompt_turn_first_seq`]); a message that
+/// began no turn leaves the log as it is.
+async fn message_cut(
+    state: &AppState,
+    session: &SessionRow,
+    message_id: &str,
+) -> Result<(i64, berry_store::MessageCut), ApiError> {
+    let cut = state
+        .store
+        .cut_before_message(&session.id, message_id)
+        .await
+        .map_err(ApiError::from_store)?;
+    let to_seq = match &cut.prompt {
+        Some(prompt) => state
+            .store
+            .prompt_turn_first_seq(&session.id, session.epoch, prompt)
+            .await
+            .map_err(ApiError::from_store)?
+            - 1,
+        // An answer with no prompt before it: everything the log holds is its turn's.
+        None => 0,
+    };
+    Ok((to_seq.max(0), cut))
 }
 
 // ---------------------------------------------------------------------------
@@ -3296,7 +3395,7 @@ async fn get_snapshot(
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct MachineDto {
+pub(crate) struct MachineDto {
     id: String,
     namespace: String,
     name: Option<String>,
@@ -3330,8 +3429,8 @@ struct MachineListResponse {
 }
 
 #[derive(Debug, Serialize)]
-struct MachineResponse {
-    machine: MachineDto,
+pub(crate) struct MachineResponse {
+    pub(crate) machine: MachineDto,
 }
 
 /// `GET /api/v1/machines[?namespace=]` -> `{"machines": [MachineDto...]}`.
