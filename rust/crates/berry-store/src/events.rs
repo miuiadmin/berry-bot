@@ -436,12 +436,16 @@ impl Store {
     }
 
     /// When the reasoning stream `stream_id` first showed its text in the
-    /// turn whose events lead up to `settled_seq` (the `thinking.settled` at
-    /// that seq): the earliest `thinking.delta` of the stream after the
-    /// `turn.started` that precedes it. A restarted runner numbers streams
-    /// again, so the same id can belong to an earlier turn; the turn's own
-    /// stretch of the log tells them apart. `None` when the turn holds no
-    /// delta of the stream (a block replayed without its deltas).
+    /// stretch of the log that leads up to `settled_seq` (the
+    /// `thinking.settled` at that seq): the earliest `thinking.delta` of the
+    /// stream after the last boundary before it — the `turn.started` of the
+    /// turn, or the `thinking.settled` of the block before it, whichever is
+    /// nearer. A restarted runner numbers streams again, so the same id can
+    /// belong to an earlier turn; that stretch tells them apart. A history
+    /// brought over from the old hub has no `turn.started` at all, and a
+    /// block of it no deltas: bounded by the block before it, the read is a
+    /// handful of rows instead of the whole log up to it. `None` when the
+    /// stretch holds no delta of the stream.
     pub async fn thinking_stream_started_at(
         &self,
         session_id: &str,
@@ -451,7 +455,8 @@ impl Store {
     ) -> Result<Option<i64>> {
         let turn_row = sqlx::query(
             "SELECT CAST(COALESCE(MAX(seq), 0) AS SIGNED) AS n FROM session_events \
-             WHERE session_id = ? AND epoch = ? AND event_type = 'turn.started' AND seq < ?",
+             WHERE session_id = ? AND epoch = ? AND event_type IN ('turn.started', 'thinking.settled') \
+               AND seq < ?",
         )
         .bind(session_id)
         .bind(epoch)
