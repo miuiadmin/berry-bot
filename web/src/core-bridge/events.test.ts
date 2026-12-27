@@ -572,19 +572,19 @@ describe('CoreEventHub — prompt delivery / queue events', () => {
 })
 
 describe('CoreEventHub — resync signals and unmapped events', () => {
-    it('needs_resync → snapshot_applied emits messages-invalidated only for opened sessions', () => {
+    it('needs_resync asks an opened session for its tail and never empties its window', () => {
         const h = createHubHarness()
+        h.fireState([{ type: 'needs_resync', sessionId: 's1', reason: 'seq_gap:4->6' }])
+        expect(h.gaps).toEqual([])
         h.fireState([{ type: 'snapshot_applied', sessionId: 's1', epoch: 1 }])
         expect(h.events).toHaveLength(0)
 
         h.hub.markOpen('s1')
-        h.fireState([{ type: 'needs_resync', sessionId: 's1', reason: 'event_gap' }])
+        h.fireState([{ type: 'needs_resync', sessionId: 's1', reason: 'seq_gap:4->6' }])
+        expect(h.gaps).toEqual(['s1'])
+        // The snapshot that follows says nothing against the rows the window holds.
         h.fireState([{ type: 'snapshot_applied', sessionId: 's1', epoch: 1 }])
-        expect(h.events).toHaveLength(1)
-        expect(h.events[0]).toMatchObject({ type: 'messages-invalidated', sessionId: 's1' })
-        // second snapshot_applied without a new gap is silent
-        h.fireState([{ type: 'snapshot_applied', sessionId: 's1', epoch: 1 }])
-        expect(h.events).toHaveLength(1)
+        expect(emitted(h).some((event) => event.type === 'messages-invalidated')).toBe(false)
     })
 
     it('stream_desync notifies onStreamGap for opened sessions; unmapped types are counted', () => {
@@ -705,7 +705,7 @@ describe('subscribeCoreEvents — full session over a real bridge + fake WS', ()
         bridge.dispose()
     })
 
-    it('reports disconnect then re-syncs on reconnect, emitting messages-invalidated + connection-changed', async () => {
+    it('reports disconnect then re-syncs on reconnect, handing the old Web a resume with a gap', async () => {
         const views: Record<string, unknown> = {
             s1: rawView({ lastSeq: 0, streams: [] })
         }
@@ -738,9 +738,10 @@ describe('subscribeCoreEvents — full session over a real bridge + fake WS', ()
         second.open()
         const hello2 = second.framesByMethod('client.hello')[0]!
         second.receive({ id: hello2.id, result: { hubVersion: 'hub-1', protocolVersion: 1, apiVersion: 1 } })
-        await waitUntil(() => events.some((event) => event.type === 'connection-changed' && (event.data as { resume?: string }).resume === 'ok'))
+        await waitUntil(() => events.some((event) => event.type === 'connection-changed' && (event.data as { resume?: string }).resume === 'gap'))
         expect(requests.filter((r) => r.path.endsWith('/snapshot')).length).toBeGreaterThan(snapshotCountBefore)
-        expect(events.some((event) => event.type === 'messages-invalidated')).toBe(true)
+        // The window is recovered from its tail by the old Web; it is not emptied and rebuilt.
+        expect(events.some((event) => event.type === 'messages-invalidated')).toBe(false)
 
         subscription.dispose()
     })
@@ -1156,11 +1157,10 @@ describe('W1.6 extended events — subagent / workflow / artifact / notice / set
         h.hub.markOpen('s1')
         expect(received(h).map((event) => event.message!.id).sort()).toEqual(['error:current', 'goal:g1', 'tool-call:c1', 'tool-result:c1'])
 
-        // Resync: messages-invalidated first, then the same synthetic rows are re-projected.
+        // Resync: the same synthetic rows are re-projected, and no window is emptied.
         h.events.length = 0
-        h.hub.markResyncPending('s1')
         h.fireState([{ type: 'snapshot_applied', sessionId: 's1', epoch: 1 }])
-        expect(emitted(h)[0]).toEqual({ type: 'messages-invalidated', sessionId: 's1' })
+        expect(emitted(h).some((event) => event.type === 'messages-invalidated')).toBe(false)
         expect(received(h).map((event) => event.message!.id).sort()).toEqual(['error:current', 'goal:g1', 'tool-call:c1', 'tool-result:c1'])
     })
 

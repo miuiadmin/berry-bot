@@ -18,7 +18,9 @@
  *       session.mode.changed, session.title.changed, tool.* (derivedToolWork),
  *       permission.* / question.* (versioned agentState), plan.updated (todos),
  *       background.* (counts/tasks)
- *     - messages-invalidated after a snapshot resync
+ *     - a lost place in the live stream (`needs_resync` / `stream_desync`) is a
+ *       stream gap to the old Web, which recovers from its tail; a resync never
+ *       empties the window
  *
  *   W1.6 adds:
  *     - goal.* / goal.command (legacy thread-goal events), error.* folded into
@@ -149,7 +151,6 @@ export class CoreEventHub {
     private readonly gapListeners = new Set<GapListener>()
     private readonly streamTexts = new Map<string, Map<string, StreamTrackerEntry>>()
     private readonly openedSessions = new Set<string>()
-    private readonly pendingResync = new Set<string>()
     private readonly seenEvents = new Map<string, Set<string>>()
     private readonly settledStreams = new Map<string, Set<string>>()
     private readonly syntheticFingerprints = new Map<string, Map<string, string>>()
@@ -200,7 +201,6 @@ export class CoreEventHub {
     /** Called by a full-session subscription after the snapshot+subscribe sequence succeeded. */
     markOpen(sessionId: string): void {
         this.openedSessions.add(sessionId)
-        this.pendingResync.delete(sessionId)
         const vm = this.viewFor(sessionId)
         this.resetStreamTrackers(sessionId, vm)
         this.syncHistoricalSynthetic(sessionId, vm)
@@ -208,7 +208,6 @@ export class CoreEventHub {
 
     markClosed(sessionId: string): void {
         this.openedSessions.delete(sessionId)
-        this.pendingResync.delete(sessionId)
         this.streamTexts.delete(sessionId)
         this.seenEvents.delete(sessionId)
         this.settledStreams.delete(sessionId)
@@ -234,11 +233,6 @@ export class CoreEventHub {
                 })
             }
         }
-    }
-
-    /** Ask the next `snapshot_applied` for this session to emit `messages-invalidated`. */
-    markResyncPending(sessionId: string): void {
-        this.pendingResync.add(sessionId)
     }
 
     /**
@@ -417,36 +411,26 @@ export class CoreEventHub {
         for (const change of changes) {
             const sessionId = typeof change.sessionId === 'string' ? change.sessionId : ''
             if (!sessionId) continue
-            if (change.type === 'needs_resync') {
-                if (this.openedSessions.has(sessionId)) this.pendingResync.add(sessionId)
-                continue
-            }
-            if (change.type === 'stream_desync') {
-                if (this.openedSessions.has(sessionId)) {
-                    // The bridge schedules a full resync for stream_desync; ask
-                    // the next snapshot_applied to invalidate the old window.
-                    this.pendingResync.add(sessionId)
-                    this.emitGap(sessionId)
-                }
+            if (change.type === 'needs_resync' || change.type === 'stream_desync') {
+                // The core lost its place in the live stream: events it did not
+                // see, or a stream whose offsets do not line up. That is a
+                // stream gap and nothing against the rows the window holds —
+                // they come from the hub's pages — so the window is asked for
+                // its tail, as after any gap. It is not emptied for it: emptied
+                // and rebuilt on every notice, the page went blank and came
+                // back for each delta of a stream that stayed out of step.
+                if (this.openedSessions.has(sessionId)) this.emitGap(sessionId)
                 continue
             }
             if (change.type === 'snapshot_applied') {
                 if (!this.openedSessions.has(sessionId)) continue
-                const invalidated = this.pendingResync.delete(sessionId)
                 // A fresh snapshot replaces derived state: settle any open
-                // stream tracking, drop synthetic fingerprints so the new
-                // view's tools/goal/errors are re-projected, and (when asked)
-                // invalidate the old history window first.
+                // stream tracking and drop synthetic fingerprints so the new
+                // view's tools/goal/errors are re-projected.
                 const vm = this.viewFor(sessionId)
                 this.resetStreamTrackers(sessionId, vm)
                 this.settledStreams.delete(sessionId)
                 this.clearSynthetic(sessionId)
-                if (invalidated) {
-                    this.emit({
-                        type: 'messages-invalidated',
-                        sessionId
-                    } as unknown as SyncEvent)
-                }
                 this.syncHistoricalSynthetic(sessionId, vm)
             }
         }
@@ -1875,13 +1859,16 @@ export function subscribeCoreEvents(options: CoreEventSubscriptionOptions): Core
                 if (disconnectedSinceConnect && !resyncing) {
                     disconnectedSinceConnect = false
                     resyncing = true
-                    hub.markResyncPending(fullSessionId)
+                    // The old Web recovers a connection that came back with a
+                    // gap the way it always did — the open window is caught up
+                    // from its tail and the queued state is read again — and it
+                    // does so on a handshake that says the gap was not replayed.
                     void bridge.resyncSession(fullSessionId, 'reconnect')
                         .catch(() => { /* bridge records lastError; connection-changed still resumes */ })
                         .then(() => {
                             if (disposed) return
                             resyncing = false
-                            emitConnection('ok')
+                            emitConnection('gap')
                         })
                 }
                 return
