@@ -278,3 +278,40 @@ fn tool_name_mapping() {
     assert_eq!(map_tool_name("TodoWrite"), ToolKind::Other);
     assert_eq!(map_tool_name("SomethingNew"), ToolKind::Other);
 }
+
+#[test]
+fn stream_offsets_count_characters() {
+    let mut state = ClaudeTurnState::new("turn_1");
+    let lines = [
+        r#"{"type":"system","subtype":"init","session_id":"native-sess","tools":[]}"#,
+        r#"{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_1"}}}"#,
+        r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"当前目录"}}}"#,
+        r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"是 /tmp"}}}"#,
+        r#"{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","thinking":"先看"}}}"#,
+        r#"{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","thinking":"再说"}}}"#,
+    ];
+    let events = parse_lines(&lines, &mut state);
+    let said: Vec<(&str, u64, String)> = events
+        .iter()
+        .filter_map(|payload| match payload {
+            BerryEventPayload::MessageDelta { offset, delta, .. } => {
+                Some(("message", *offset, delta.clone()))
+            }
+            BerryEventPayload::ThinkingDelta { offset, delta, .. } => {
+                Some(("thinking", *offset, delta.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    // In bytes the second text would start at 12: a reader counting
+    // characters would read it as a stream that lost its place.
+    assert_eq!(
+        said,
+        vec![
+            ("message", 0, "当前目录".to_string()),
+            ("message", 4, "是 /tmp".to_string()),
+            ("thinking", 0, "先看".to_string()),
+            ("thinking", 2, "再说".to_string()),
+        ]
+    );
+}

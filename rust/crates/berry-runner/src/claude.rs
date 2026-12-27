@@ -483,7 +483,10 @@ pub fn parse_claude_line_at(
                 match str_at(delta, "type") {
                     Some("text_delta") => {
                         if let Some(text) = str_at(delta, "text").filter(|t| !t.is_empty()) {
-                            let offset = state.text.len() as u64;
+                            // A stream's offset counts characters, as every
+                            // reader of it does: in bytes, text in Chinese
+                            // reads as a stream that lost its place.
+                            let offset = state.text.chars().count() as u64;
                             state.text.push_str(text);
                             state.text_streamed = true;
                             out.push(AdapterEvent::new(BerryEventPayload::MessageDelta {
@@ -497,7 +500,7 @@ pub fn parse_claude_line_at(
                     Some("thinking_delta") => {
                         let text = str_at(delta, "thinking").or_else(|| str_at(delta, "text"));
                         if let Some(text) = text.filter(|t| !t.is_empty()) {
-                            let offset = state.thinking.len() as u64;
+                            let offset = state.thinking.chars().count() as u64;
                             state.thinking.push_str(text);
                             out.push(AdapterEvent::new(BerryEventPayload::ThinkingDelta {
                                 stream: state.thinking_stream(),

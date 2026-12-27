@@ -258,35 +258,35 @@ impl AcpTurnState {
     /// the wire first, the bridge's final snapshot and the attempt's end a
     /// moment after).
     fn push_text(&mut self, text: &str, events: &crate::adapter::EventSink) {
-        let offset = self.text.len() as u64;
         let delta = if self.cumulative {
             self.live.text_committed = true;
             reconcile(self.live.shown(false), text)
         } else {
             text.to_string()
         };
-        self.say_text(offset, &delta, events);
+        self.say_text(&delta, events);
         self.live.settle_committed();
     }
 
     fn push_thinking(&mut self, text: &str, events: &crate::adapter::EventSink) {
-        let offset = self.thinking.len() as u64;
         let delta = if self.cumulative {
             self.live.thinking_committed = true;
             reconcile(self.live.shown(true), text)
         } else {
             text.to_string()
         };
-        self.say_thinking(offset, &delta, events);
+        self.say_thinking(&delta, events);
         self.live.settle_committed();
     }
 
-    /// Say `delta` of the answer after what the stream said (`offset`).
-    fn say_text(&mut self, offset: u64, delta: &str, events: &crate::adapter::EventSink) {
+    /// Say `delta` of the answer after what the stream said. A stream's
+    /// `offset` counts characters, as every reader of it does: in bytes, text
+    /// in Chinese reads as a stream that lost its place.
+    fn say_text(&mut self, delta: &str, events: &crate::adapter::EventSink) {
         if delta.is_empty() {
             return;
         }
-        debug_assert_eq!(offset, self.text.len() as u64);
+        let offset = self.text.chars().count() as u64;
         self.text.push_str(delta);
         let _ = events.send(AdapterEvent::new(BerryEventPayload::MessageDelta {
             stream: self.text_stream(),
@@ -296,11 +296,11 @@ impl AcpTurnState {
         }));
     }
 
-    fn say_thinking(&mut self, offset: u64, delta: &str, events: &crate::adapter::EventSink) {
+    fn say_thinking(&mut self, delta: &str, events: &crate::adapter::EventSink) {
         if delta.is_empty() {
             return;
         }
-        debug_assert_eq!(offset, self.thinking.len() as u64);
+        let offset = self.thinking.chars().count() as u64;
         self.thinking.push_str(delta);
         let _ = events.send(AdapterEvent::new(BerryEventPayload::ThinkingDelta {
             stream: self.thinking_stream(),
@@ -430,13 +430,11 @@ impl AcpTurnState {
                 }
                 if let Some(snapshot) = reasoning {
                     let delta = reconcile(self.live.shown(true), &snapshot);
-                    let offset = self.thinking.len() as u64;
-                    self.say_thinking(offset, &delta, events);
+                    self.say_thinking(&delta, events);
                 }
                 if let Some(snapshot) = text {
                     let delta = reconcile(self.live.shown(false), &snapshot);
-                    let offset = self.text.len() as u64;
-                    self.say_text(offset, &delta, events);
+                    self.say_text(&delta, events);
                 }
             }
             StreamEvent::End {
@@ -3639,6 +3637,38 @@ mod tests {
         assert_eq!(
             Said::settled(&said.thinking),
             [("think-turn_1".to_string(), "thinking...".to_string())]
+        );
+    }
+    #[test]
+    fn stream_offsets_count_characters() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let sink = crate::adapter::EventSink::new(tx);
+        let mut state = AcpTurnState::new("sess-1".into(), "turn_1".into(), false);
+        state.say_text("`cat` 的输出", &sink);
+        state.say_text("：三行", &sink);
+        state.say_thinking("先看", &sink);
+        state.say_thinking("再看", &sink);
+        let mut said = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            let name = event.payload.type_name().to_string();
+            match event.payload {
+                BerryEventPayload::MessageDelta { offset, delta, .. }
+                | BerryEventPayload::ThinkingDelta { offset, delta, .. } => {
+                    said.push((name, offset, delta.chars().count() as u64))
+                }
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        // In bytes the second text would start at 13: a reader counting
+        // characters would read it as a stream that lost its place.
+        assert_eq!(
+            said,
+            vec![
+                ("message.delta".to_string(), 0, 9),
+                ("message.delta".to_string(), 9, 3),
+                ("thinking.delta".to_string(), 0, 2),
+                ("thinking.delta".to_string(), 2, 2),
+            ]
         );
     }
 }
