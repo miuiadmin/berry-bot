@@ -1501,10 +1501,26 @@ impl AgentAdapter for PiAdapter {
         prompt: String,
         events: mpsc::UnboundedSender<AdapterEvent>,
     ) -> AdapterOutcome {
-        let events = crate::adapter::EventSink::new(events);
+        self.run_pi_turn(ctx, prompt, crate::adapter::EventSink::new(events), true)
+            .await
+    }
+}
+
+impl PiAdapter {
+    /// One Pi turn — on the session the hub keeps for this one when `resume`
+    /// is set, else on a session Pi starts.
+    async fn run_pi_turn(
+        &self,
+        ctx: TurnContext,
+        prompt: String,
+        events: crate::adapter::EventSink,
+        resume: bool,
+    ) -> AdapterOutcome {
         // What was typed, before the conversation before it and the
         // attachments' paths are put in front: a command is looked for here.
         let bare = prompt.trim().to_string();
+        // Kept as it came, for a start without the session (below).
+        let prompt_as_it_came = prompt.clone();
         // The prompt's attachments are named to the agent by path, before the text.
         let prompt =
             crate::attachments::prompt_with_references(&crate::history::with_history(&prompt, &ctx.history), &ctx.attachments, false);
@@ -1517,11 +1533,16 @@ impl AgentAdapter for PiAdapter {
         let operator_has_session_flag = spawn_args
             .iter()
             .any(|a| a == "--session" || a.starts_with("--session="));
+        // Whether this turn asked Pi for the hub's session by itself: only
+        // then can it be started again without it (a session the operator's
+        // spec names stays).
+        let mut session_asked = false;
         if let Some(native) = ctx
             .native_session_id
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
+            && resume
         {
             if operator_has_session_flag {
                 tracing::info!(
@@ -1532,6 +1553,7 @@ impl AgentAdapter for PiAdapter {
             } else {
                 spawn_args.push("--session".to_string());
                 spawn_args.push(native.to_string());
+                session_asked = true;
             }
         }
         let operator_has_model_flag = spawn_args
@@ -1639,6 +1661,29 @@ impl AgentAdapter for PiAdapter {
         let state_data = match state_res {
             Ok(data) => data,
             Err(message) => {
+                // Pi goes at its start when the session it was asked to
+                // continue is not there: a session whose first turn wrote no
+                // message leaves no session file, and Pi keeps a session only
+                // once it has one. It is started once more without it — the
+                // hub states the conversation before the prompt
+                // (`history`), so nothing of it is lost — and the new
+                // session's id is what the hub keeps from here on.
+                if session_asked && message.contains("pi agent exited") {
+                    tracing::info!(
+                        session_id = %ctx.session_id,
+                        native_session_id = ?ctx.native_session_id,
+                        "pi went at its start with the session it was asked to continue; started again without it"
+                    );
+                    ctx.unregister_child(child_pid);
+                    finish_child(&mut child, reader_handle).await;
+                    return Box::pin(self.run_pi_turn(
+                        ctx,
+                        prompt_as_it_came,
+                        events.clone(),
+                        false,
+                    ))
+                    .await;
+                }
                 emit_error(&events, &ctx.turn_id, &message);
                 ctx.unregister_child(child_pid);
                 finish_child(&mut child, reader_handle).await;
