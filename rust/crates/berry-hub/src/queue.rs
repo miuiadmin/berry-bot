@@ -1024,19 +1024,14 @@ pub async fn dispatch_queue_for_machine(
     let _gate = state.queue_gate.lock().await;
     let session_ids = machine_session_ids(state, machine_id).await;
     // What the hub held of this machine's turns across the connection
-    // (`clear_machine_active_turns_if_current`): a turn named below is alive
-    // again; one not named ended with the runner that ran it, and is said to.
-    let mut unnamed = Vec::new();
-    {
-        let mut suspended = state.suspended_turns.write().await;
-        for session_id in &session_ids {
-            if let Some(held) = suspended.remove(session_id)
-                && !running.iter().any(|turn| &turn.session_id == session_id)
-            {
-                unnamed.push((session_id.clone(), held.turn));
-            }
-        }
-    }
+    // (`clear_machine_active_turns_if_current`) is let go of here: a turn the
+    // runner does not name is ended once its spool is heard
+    // (`end_turns_the_runner_no_longer_runs`), not before.
+    state
+        .suspended_turns
+        .write()
+        .await
+        .retain(|session_id, _| !session_ids.iter().any(|id| id == session_id));
     for session_id in &session_ids {
         clear_session_active_turns_locked(state, session_id).await;
     }
@@ -1062,15 +1057,6 @@ pub async fn dispatch_queue_for_machine(
                 prompt_message_id: turn.prompt_message_id.clone(),
             },
         );
-    }
-    if !unnamed.is_empty() {
-        end_turns(
-            state,
-            unnamed,
-            "runner_restarted",
-            "the machine's runner restarted mid-turn; the turn was cut — send again to continue",
-        )
-        .await;
     }
     for session_id in &session_ids {
         dispatch_next_queued_locked(state, session_id).await;
