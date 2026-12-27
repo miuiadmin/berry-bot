@@ -170,10 +170,12 @@ pub struct ModelCatalog {
 struct Reachability {
     by_machine: HashMap<String, BTreeMap<String, ReachabilityView>>,
     offline_since: HashMap<String, i64>,
+    /// The machines whose probes are under way right now.
+    probing: std::collections::HashSet<String>,
 }
 
 /// How long a machine's probes are trusted.
-const PROBE_EVERY_MS: i64 = 10 * 60_000;
+pub(crate) const PROBE_EVERY_MS: i64 = 10 * 60_000;
 /// Probes sent to gateways at once.
 const PROBE_CONCURRENCY: usize = 4;
 
@@ -1339,23 +1341,64 @@ impl ModelCatalog {
         Ok(added)
     }
 
-    /// When this machine was last probed.
-    pub async fn last_probe_at(&self, machine_id: &str) -> Option<i64> {
-        self.reachability
-            .lock()
-            .await
-            .by_machine
-            .get(machine_id)
-            .and_then(|probes| probes.values().filter_map(|probe| probe.checked_at).max())
+    /// Whether this machine's probes are due: it has none, or they are older
+    /// than [`PROBE_EVERY_MS`], or a gateway lies within its reach that it has
+    /// not been asked about yet (one added since it was last probed, one
+    /// another machine's read gained the hub a key for, or all of them after
+    /// it was away).
+    pub async fn probe_is_due(&self, machine_id: &str) -> bool {
+        let snap = self.snapshot().await;
+        let reachability = self.reachability.lock().await;
+        let Some(probes) = reachability.by_machine.get(machine_id) else {
+            return true;
+        };
+        let last = probes.values().filter_map(|probe| probe.checked_at).max();
+        if last.is_none_or(|last| now_ms() - last >= PROBE_EVERY_MS) {
+            return true;
+        }
+        snap.sources.iter().any(|entry| {
+            RELAY_AGENTS.iter().any(|agent| {
+                entry.source.serves(agent)
+                    && snap.reach_to(machine_id, &entry.source.id, agent).is_ok()
+            }) && !probes.contains_key(&entry.source.id)
+        })
     }
 
-    /// Probe a machine when its probes are stale or missing: every gateway
-    /// of the catalog, with the key that reaches it — the hub's own where it
-    /// holds one, the machine's own elsewhere, which `ask_runner` gets from
-    /// the machine (`capable` says it can be asked; otherwise those are
-    /// `skipped`). What came of it is kept for the settings page, and the
-    /// models a reachable gateway listed join the catalog.
+    /// Probe a machine: every gateway of the catalog, with the key that
+    /// reaches it — the hub's own where it holds one, the machine's own
+    /// elsewhere, which `ask_runner` gets from the machine (`capable` says it
+    /// can be asked; otherwise those are `skipped`). What came of it is kept
+    /// for the settings page, and the models a reachable gateway listed join
+    /// the catalog. Whether the probes are due is the caller's to say
+    /// ([`Self::probe_is_due`]); one machine is probed once at a time, and an
+    /// ask that comes meanwhile counts as answered by the one under way.
     pub async fn probe_machine<F, Fut>(
+        &self,
+        machine_id: &str,
+        capable: bool,
+        ask_runner: F,
+    ) -> Result<(usize, usize), CatalogError>
+    where
+        F: FnOnce(ProbeModelSourcesRequest) -> Fut,
+        Fut: std::future::Future<Output = Result<ProbeModelSourcesResponse, String>>,
+    {
+        if !self
+            .reachability
+            .lock()
+            .await
+            .probing
+            .insert(machine_id.to_string())
+        {
+            return Ok((0, 0));
+        }
+        let result = self
+            .probe_machine_inner(machine_id, capable, ask_runner)
+            .await;
+        self.reachability.lock().await.probing.remove(machine_id);
+        result
+    }
+
+    async fn probe_machine_inner<F, Fut>(
         &self,
         machine_id: &str,
         capable: bool,

@@ -408,7 +408,8 @@ async fn collect_machine(
 }
 
 /// `POST /model-catalog/machines/{id}/probe`: read the machine, then ask
-/// every gateway what it comes to with the key that reaches it from there.
+/// every gateway what it comes to with the key that reaches it from there —
+/// now, whether or not it was probed of late (that is what the page asked).
 async fn probe_machine(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -429,11 +430,11 @@ async fn probe_machine(
         )
         .into_response();
     };
-    if let Err(code) = collect_from_runner(&state, &id, &handle).await {
+    if let Err(code) = read_setup(&state, &id, &handle).await {
         let _ = state.model_catalog.record_read_error(&id, &code).await;
     }
     let capable = capable(&state, &id).await;
-    if let Err(err) = probe_state(&state, &id, capable).await {
+    if let Err(err) = probe_state(&state, &id, capable, true).await {
         return catalog_error(err).into_response();
     }
     status_response(&state).await
@@ -454,17 +455,30 @@ async fn capable(state: &AppState, machine_id: &str) -> bool {
 const PROBE_TIMEOUT: Duration = Duration::from_secs(45);
 /// How long a machine's probes may take in all.
 const PROBE_ALL_TIMEOUT: Duration = Duration::from_secs(60);
-/// How long a machine's probes are trusted.
-const PROBE_EVERY_MS: i64 = 10 * 60_000;
 
-/// Probe a machine when its probes are missing or stale (called on a
-/// runner's hello, every ten minutes while it is up, and by the page).
+/// Probe a machine in the background when its probes are due (called on
+/// every machine that is up every ten minutes, and on the other machines
+/// after one of them was read: it may have brought a gateway they have not
+/// been asked about yet).
 pub fn probe_if_stale(state: &AppState, machine_id: &str, capable: bool) {
+    probe_later(state, machine_id, capable, false);
+}
+
+/// Probe a machine in the background now, whether or not it was probed of
+/// late — after its setup was read, since what it holds may have changed.
+pub fn probe_now(state: &AppState, machine_id: &str, capable: bool) {
+    probe_later(state, machine_id, capable, true);
+}
+
+fn probe_later(state: &AppState, machine_id: &str, capable: bool, force: bool) {
     let state = state.clone();
     let machine_id = machine_id.to_string();
     tokio::spawn(async move {
-        match tokio::time::timeout(PROBE_ALL_TIMEOUT, probe_state(&state, &machine_id, capable))
-            .await
+        match tokio::time::timeout(
+            PROBE_ALL_TIMEOUT,
+            probe_state(&state, &machine_id, capable, force),
+        )
+        .await
         {
             Ok(Ok((added, _))) if added > 0 => tracing::info!(
                 machine_id = %machine_id,
@@ -482,14 +496,15 @@ pub fn probe_if_stale(state: &AppState, machine_id: &str, capable: bool) {
 /// One machine's probes, with its runner when it is connected and can be
 /// asked. A runner of an earlier build answers "unknown method" to
 /// `hub.probe`; its gateways are then only those the hub holds a key for.
+/// Unless `force`, only when its probes are due
+/// ([`crate::model_catalog::ModelCatalog::probe_is_due`]).
 async fn probe_state(
     state: &AppState,
     machine_id: &str,
     capable: bool,
+    force: bool,
 ) -> Result<(usize, usize), CatalogError> {
-    if let Some(at) = state.model_catalog.last_probe_at(machine_id).await
-        && crate::state::now_ms() - at < PROBE_EVERY_MS
-    {
+    if !force && !state.model_catalog.probe_is_due(machine_id).await {
         return Ok((0, 0));
     }
     let handle = {
@@ -518,8 +533,9 @@ async fn probe_state(
 
 /// Read a machine's setup through its runner and fold the answer in. The
 /// gateways that gained a key are asked for their models right after, in the
-/// background (the page does not wait for it).
-pub async fn collect_from_runner(
+/// background (the page does not wait for it). Returns the gateways whose
+/// key the hub gained.
+async fn read_setup(
     state: &AppState,
     machine_id: &str,
     handle: &RunnerHandle,
@@ -574,6 +590,37 @@ pub async fn collect_from_runner(
     Ok(gained)
 }
 
+/// Read a machine's setup, then — with what was read — have the gateways
+/// tried: this machine's own probes at once, whether or not it was probed of
+/// late (what it holds may have changed); and every other machine that is
+/// up, for a gateway this machine brought that they have not been asked
+/// about yet. None of that is waited for here.
+pub async fn collect_from_runner(
+    state: &AppState,
+    machine_id: &str,
+    handle: &RunnerHandle,
+) -> Result<Vec<String>, String> {
+    let gained = read_setup(state, machine_id, handle).await?;
+    probe_now(state, machine_id, capable(state, machine_id).await);
+    // This machine may have brought a gateway the others have not tried yet.
+    let others: Vec<(String, bool)> = state
+        .store
+        .list_machines(None)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|row| row.id != machine_id && row.online_state == "online")
+        .map(|row| {
+            let capable = runner_reads_its_setup(row.capabilities.as_ref());
+            (row.id, capable)
+        })
+        .collect();
+    for (other, capable) in others {
+        probe_if_stale(state, &other, capable);
+    }
+    Ok(gained)
+}
+
 /// On a runner's hello: read its setup when its runner can be asked and its
 /// record is missing or stale. A runner of an earlier build answers "unknown
 /// method" and is left alone.
@@ -608,8 +655,6 @@ pub fn collect_if_stale(state: &AppState, machine_id: &str, capabilities: Option
                     .await;
             }
         }
-        // With what was read: the machine tries the gateways.
-        probe_if_stale(&state, &machine_id, true);
     });
 }
 

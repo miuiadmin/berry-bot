@@ -170,6 +170,11 @@ async fn spawn_gateway() -> (String, Log) {
 /// `hub.collect` with Claude Code pointing at `gateway`, and return the
 /// socket (the prompt command will come next).
 async fn connect_runner_with_setup(hub: &Hub, gateway: &str) -> Ws {
+    connect_runner_as(hub, HOME, gateway).await
+}
+
+/// [`connect_runner_with_setup`], for machine `machine`.
+async fn connect_runner_as(hub: &Hub, machine: &str, gateway: &str) -> Ws {
     let mut ws = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
         .await
         .expect("connect runner ws");
@@ -179,7 +184,7 @@ async fn connect_runner_with_setup(hub: &Hub, gateway: &str) -> Ws {
             "id": "h1",
             "method": "runner.hello",
             "params": {
-                "machineId": HOME,
+                "machineId": machine,
                 "runnerVersion": "test-runner-0.1.0",
                 "capabilities": {"agents": ["claude"], "modelSetup": true}
             }
@@ -253,6 +258,51 @@ async fn wait_for_gateway(client: &reqwest::Client, hub: &Hub) -> String {
     panic!(
         "the gateway never gained a key: {:?}",
         status(client, hub).await
+    );
+}
+
+/// Wait until the catalog holds a second gateway with a key, and return its id.
+async fn wait_for_second_gateway(client: &reqwest::Client, hub: &Hub) -> String {
+    for _ in 0..50 {
+        let catalog = status(client, hub).await;
+        let with_key: Vec<&Value> = catalog["catalog"]["sources"]
+            .as_array()
+            .expect("sources")
+            .iter()
+            .filter(|source| source["hasKey"] == true)
+            .collect();
+        if with_key.len() == 2 {
+            return with_key[1]["id"].as_str().unwrap().to_string();
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    panic!(
+        "a second gateway never gained a key: {:?}",
+        status(client, hub).await
+    );
+}
+
+/// Wait until `machine`'s probes say Claude Code reaches `source`, and
+/// return that view (a view is kept only once the machine's probes are over).
+async fn wait_reachable(client: &reqwest::Client, hub: &Hub, machine: &str, source: &str) -> Value {
+    for _ in 0..150 {
+        let catalog = status(client, hub).await;
+        if let Some(view) = catalog["machines"]
+            .as_array()
+            .expect("machines")
+            .iter()
+            .find(|entry| entry["machineId"] == machine)
+            .and_then(|entry| entry["reachability"][source].as_object())
+            .filter(|view| view["claude"]["state"] == "reachable")
+        {
+            return Value::Object(view.clone());
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    let catalog = status(client, hub).await;
+    panic!(
+        "Claude Code on {machine} never reached {source}: {}",
+        catalog["machines"]
     );
 }
 
@@ -922,6 +972,69 @@ async fn a_catalog_that_cannot_be_read_is_reported_not_fatal() {
 /// The settings page over the Rust hub: a machine never read is listed and
 /// said so, a machine's gateways are probed for it once the hub holds a key,
 /// and what cannot be done is refused in the page's own words.
+#[tokio::test]
+async fn a_machine_read_is_probed_at_once_and_the_others_for_what_it_brought() {
+    const OTHER: &str = "99999999-8888-4777-8666-555555555555";
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let (first, _log) = spawn_gateway().await;
+    let mut config = test_config(None);
+    config.secret_key = Some("test-secret".to_string());
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let client = reqwest::Client::new();
+    let machine_of = |catalog: &Value, id: &str| {
+        catalog["machines"]
+            .as_array()
+            .expect("machines")
+            .iter()
+            .find(|machine| machine["machineId"] == id)
+            .cloned()
+            .expect("the machine is listed")
+    };
+
+    // Read on its hello; probed at once, with the key the hub gained.
+    let _home = connect_runner_with_setup(&hub, &first).await;
+    let first_id = wait_for_gateway(&client, &hub).await;
+    let probe = wait_reachable(&client, &hub, HOME, &first_id).await;
+    let first_checked = probe["checkedAt"].as_i64().expect("checked at");
+
+    // Well within the ten minutes a probe is trusted, the page asks for this
+    // machine to be probed again: it is, not found "not due".
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let again = client
+        .post(hub.url(&format!("/api/v1/model-catalog/machines/{HOME}/probe")))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .expect("probe");
+    assert_eq!(again.status(), 200);
+    let again: Value = again.json().await.expect("status");
+    let again_checked = machine_of(&again, HOME)["reachability"][&first_id]["checkedAt"]
+        .as_i64()
+        .expect("checked at");
+    assert!(
+        again_checked > first_checked,
+        "{again_checked} is not newer than {first_checked}: the machine was not probed again"
+    );
+
+    // A second machine comes with another gateway. Its read gains the hub
+    // that gateway's key — and the first machine, probed a moment ago, is
+    // asked about that gateway too, with the hub's key.
+    let (second, _log) = spawn_gateway().await;
+    let _other = connect_runner_as(&hub, OTHER, &second).await;
+    let second_id = wait_for_second_gateway(&client, &hub).await;
+    assert_ne!(second_id, first_id);
+    wait_reachable(&client, &hub, HOME, &second_id).await;
+
+    // The new machine itself: about both gateways.
+    wait_reachable(&client, &hub, OTHER, &first_id).await;
+    wait_reachable(&client, &hub, OTHER, &second_id).await;
+}
+
 #[tokio::test]
 async fn the_settings_page_sees_what_a_machine_can_reach_and_is_refused_in_words() {
     use berry_store::MachineRegistration;
