@@ -377,6 +377,27 @@ fn dsh_route_model(
     }
 }
 
+/// The model as a route of the plan defines it — the gateway's own
+/// definition, field for field — from any route of the plan, mounted or not
+/// (one the machine reaches with its own configuration carries it too).
+/// `None` when no route of the plan lists the model.
+fn defined_model(dsh: &DshLaunch, model_id: &str) -> Option<Result<serde_json::Value, String>> {
+    for route in &dsh.routes {
+        if let Some(entry) = route.models.iter().find(|entry| entry.id == model_id) {
+            let raw = route.raw_models.as_ref().and_then(|raw| raw.get(model_id));
+            return Some(dsh_route_model(entry, raw));
+        }
+    }
+    for own in &dsh.own_routes {
+        if let Some(model) = own.models.iter().find(|model| model.model.id == model_id)
+            && model.raw.is_some()
+        {
+            return Some(dsh_route_model(&model.model, model.raw.as_ref()));
+        }
+    }
+    None
+}
+
 /// What a catalog route's provider definition names itself: the fields the
 /// plan states, which what the route said besides does not overwrite.
 const ROUTE_STATED: &[&str] = &["displayName", "api", "baseURL", "apiKeyEnv", "models"];
@@ -646,7 +667,13 @@ pub fn dsh_overlay_rows(
         if provider.is_empty() || providers.contains_key(provider) {
             continue;
         }
-        let only_model = with_output_cap(serde_json::json!({ "id": model_id }));
+        // The model as a route of the plan defines it, when one does: dsh
+        // checks the definition when it opens the session — the efforts the
+        // session was saved with included — so a row written from the id
+        // alone refuses them (2026-12-27: the loop sessions the old hub ran
+        // at `max` on a gateway its model string named by a former name).
+        let only_model = defined_model(dsh, model_id)
+            .unwrap_or_else(|| Ok(with_output_cap(serde_json::json!({ "id": model_id }))))?;
         let defined = if let Some(like) = mounted
             .iter()
             .find(|route| route.models.iter().any(|entry| entry.id == *model_id))
@@ -1625,5 +1652,92 @@ mod tests {
             "the machine's own setting stays"
         );
         assert_eq!(dsh_permission_env(None, true), None);
+    }
+
+    #[test]
+    fn a_provider_defined_so_a_session_opens_carries_the_models_definition() {
+        use berry_protocol::{DshFixedRoute, DshLaunch, DshModelEntry, DshRoute};
+        // The machine reaches this gateway with its own dsh configuration, so
+        // the overlay mounts no route for it — but the plan still says how
+        // the gateway defines the model.
+        let definition = json!({
+            "id": "gpt-6.3-astra",
+            "name": "GPT 6.3 Astra (模型网关)",
+            "contextWindow": 920000,
+            "maxTokens": 128000,
+            "input": ["text", "image"],
+            "reasoningEfforts": {"high": "high", "low": "low", "max": "max", "medium": "medium", "xhigh": "xhigh"},
+        });
+        let dsh = DshLaunch {
+            own: None,
+            fixed: Some(DshFixedRoute {
+                original: json!({"baseURL": "https://home.example.com", "apiKeyEnv": "HOME_KEY"}),
+                base_url: "https://hub.test/api/v1/relay/dsh/fixed".into(),
+                api_key_env: "BERRY_DSH_KEY_FIXED".into(),
+                models: vec![],
+            }),
+            routes: vec![DshRoute {
+                route: "berry-c12b178c".into(),
+                display_name: "模型网关-gpt".into(),
+                source_id: "src_c12b178c".into(),
+                base_url: "https://gw.example.com".into(),
+                api_key_env: "BERRY_DSH_KEY_c12b178c".into(),
+                api: Some("anthropic-messages".into()),
+                provider: None,
+                models: vec![DshModelEntry {
+                    id: "gpt-6.3-astra".into(),
+                    ..Default::default()
+                }],
+                raw_models: Some(Map::from([(
+                    "gpt-6.3-astra".to_string(),
+                    definition.clone(),
+                )])),
+                key_here: true,
+            }],
+            own_routes: vec![],
+        };
+        let mut env = BTreeMap::new();
+        // The session was last run on `hapi-c12b178c`, a name the table does
+        // not have: it is defined for that one model, as the pointed fixed
+        // route — and with the model's definition, efforts included.
+        let rows = dsh_overlay_rows(
+            &dsh,
+            Some("https://hub.test/api/v1/relay"),
+            &mut env,
+            Some("tok"),
+            &[("hapi-c12b178c".to_string(), "gpt-6.3-astra".to_string())],
+        )
+        .unwrap();
+        let providers = &rows
+            .iter()
+            .find(|row| row["id"] == "llm-pi-ai")
+            .expect("the pi-ai row")["config"]["providers"];
+        let provider = &providers["hapi-c12b178c"];
+        assert_eq!(
+            provider["baseURL"],
+            "https://hub.test/api/v1/relay/dsh/fixed"
+        );
+        assert_eq!(provider["apiKeyEnv"], "BERRY_DSH_KEY_FIXED");
+        let model = &provider["models"][0];
+        assert_eq!(model["id"], "gpt-6.3-astra");
+        assert_eq!(model["reasoningEfforts"]["max"], "max");
+        assert_eq!(model["contextWindow"], 920000);
+        // With no definition anywhere, the row is written from the id alone.
+        let thin = dsh_overlay_rows(
+            &dsh,
+            Some("https://hub.test/api/v1/relay"),
+            &mut env,
+            Some("tok"),
+            &[("hapi-c12b178c".to_string(), "gpt-unknown".to_string())],
+        )
+        .unwrap();
+        let providers =
+            &thin.iter().find(|row| row["id"] == "llm-pi-ai").unwrap()["config"]["providers"];
+        assert_eq!(providers["hapi-c12b178c"]["models"][0]["id"], "gpt-unknown");
+        assert!(
+            providers["hapi-c12b178c"]["models"][0]
+                .get("reasoningEfforts")
+                .is_none()
+        );
     }
 }

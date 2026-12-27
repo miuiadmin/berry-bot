@@ -812,3 +812,108 @@ async fn a_finished_task_deletes_itself_and_subscribers_hear_of_tasks() {
     assert_eq!(history[0]["outcome"], "taken");
     db.cleanup().await;
 }
+
+// ---------------------------------------------------------------------------
+// 8. A run number the session already holds — a prompt the old hub sent under
+//    it after the snapshot its task came from, brought over by the import
+//    under an id of its own — is passed over: nothing collides, the count
+//    becomes the number the prompt went out under.
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_run_number_the_old_hub_already_used_is_skipped() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skipping: BERRY_TEST_MYSQL_URL is not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let (session_id, task) = loop_task(&client, &hub, "m7").await;
+    let task_id = task["id"].as_str().unwrap().to_string();
+    let due = task["nextRunAt"].as_i64().unwrap();
+    // The old hub's last prompt, as the import left it.
+    sqlx::query(
+        "INSERT INTO messages (session_id, id, seq, local_id, role, content, created_at) \
+         VALUES (?, 'legacy-1539', 1, ?, 'user', '[]', ?)",
+    )
+    .bind(&session_id)
+    .bind(local_id(&task, 1))
+    .bind(due - 1)
+    .execute(hub.state.store.pool())
+    .await
+    .unwrap();
+    let mut runner = connect_runner(&hub, "m7").await;
+    assert_eq!(tick(&hub, due).await, vec![(task_id.clone(), Step::Sent)]);
+    let command = next_prompt(&mut runner).await;
+    assert_eq!(command["params"]["clientMessageId"], local_id(&task, 2));
+    let after = tasks(&client, &hub, &session_id).await;
+    assert_eq!(after[0]["runCount"], 2);
+    assert_eq!(after[0]["pendingLocalId"], local_id(&task, 2));
+    assert_eq!(after[0]["nextRunAt"], due + MINUTE);
+    // Both prompts are on the session.
+    assert_eq!(
+        message(&client, &hub, &session_id, &local_id(&task, 2))
+            .await
+            .expect("the prompt is projected")["deliveryState"],
+        "dispatched"
+    );
+    assert!(
+        message(&client, &hub, &session_id, "legacy-1539")
+            .await
+            .is_some()
+    );
+    assert_eq!(runs(&client, &hub, &session_id).await[0]["runNumber"], 2);
+    agent_answers(&mut runner, &session_id, "turn_old", "done").await;
+    assert_eq!(tick(&hub, due + 1_000).await, vec![(task_id, Step::Taken)]);
+    db.cleanup().await;
+}
+
+// ---------------------------------------------------------------------------
+// 9. An active task left with neither a schedule nor a prompt out — as the
+//    first cutover left its tasks — runs again by itself, and by hand.
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn an_active_task_left_without_a_schedule_runs_again() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skipping: BERRY_TEST_MYSQL_URL is not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let (session_id, task) = loop_task(&client, &hub, "m8").await;
+    let task_id = task["id"].as_str().unwrap().to_string();
+    let task_path = format!("/api/v1/sessions/{session_id}/tasks/{task_id}");
+    let now = berry_hub::state::now_ms();
+    let unschedule =
+        || sqlx::query("UPDATE session_tasks SET next_run_at = NULL WHERE id = ?").bind(&task_id);
+    unschedule().execute(hub.state.store.pool()).await.unwrap();
+    let mut runner = connect_runner(&hub, "m8").await;
+    assert_eq!(tick(&hub, now).await, vec![(task_id.clone(), Step::Sent)]);
+    let command = next_prompt(&mut runner).await;
+    assert_eq!(command["params"]["clientMessageId"], local_id(&task, 1));
+    let after = tasks(&client, &hub, &session_id).await;
+    assert_eq!(after[0]["runCount"], 1);
+    assert_eq!(after[0]["pendingLocalId"], local_id(&task, 1));
+    let next_slot = after[0]["nextRunAt"].as_i64().unwrap();
+    assert!(
+        next_slot > now && next_slot <= now + MINUTE,
+        "the next slot is on the grid: {after:?}"
+    );
+
+    // The same, by hand: resuming it gives it a schedule, and resuming a task
+    // that has one leaves it alone.
+    agent_answers(&mut runner, &session_id, "turn_a", "done").await;
+    tick(&hub, now + 1_000).await;
+    assert!(tasks(&client, &hub, &session_id).await[0]["pendingLocalId"].is_null());
+    unschedule().execute(hub.state.store.pool()).await.unwrap();
+    let (status, body) = patch(&client, &hub, &task_path, json!({"state": "active"})).await;
+    assert_eq!(status, 200, "resume: {body}");
+    assert_eq!(body["task"]["state"], "active");
+    let resumed = body["task"]["nextRunAt"].as_i64().unwrap();
+    assert!(resumed > now, "resumed schedule: {body}");
+    let (status, body) = patch(&client, &hub, &task_path, json!({"state": "active"})).await;
+    assert_eq!(status, 200, "resume again: {body}");
+    assert_eq!(body["task"]["nextRunAt"], resumed);
+    db.cleanup().await;
+}

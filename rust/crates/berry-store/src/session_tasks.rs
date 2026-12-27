@@ -399,25 +399,30 @@ impl Store {
         Ok(res.rows_affected() > 0)
     }
 
-    /// Record that the task's prompt was handed to the session. Only when the
-    /// task still has no prompt waiting (or exactly `expected_pending`), so
-    /// two deliveries of one slot count once. Returns whether it did.
+    /// Record that run `run_number` of the task was handed to the session.
+    /// Only when the task still has no prompt waiting (or exactly
+    /// `expected_pending`), so two deliveries of one slot count once. The
+    /// count becomes `run_number` outright: a run number the session's
+    /// history already holds (one the old hub sent, brought over by the
+    /// import) is skipped, and the count follows. Returns whether it did.
     #[allow(clippy::too_many_arguments)]
     pub async fn mark_session_task_sent(
         &self,
         id: &str,
         expected_pending: Option<&str>,
+        run_number: i64,
         local_id: &str,
         pending_session_id: &str,
         next_run_at: Option<i64>,
         now: i64,
     ) -> Result<bool> {
         let res = sqlx::query(
-            "UPDATE session_tasks SET run_count = run_count + 1, pending_local_id = ?, \
+            "UPDATE session_tasks SET run_count = ?, pending_local_id = ?, \
              pending_session_id = ?, pending_since = ?, last_run_at = ?, next_run_at = ?, \
              last_error = NULL, waiting_reason = NULL, deadline_at = NULL, updated_at = ? \
              WHERE id = ? AND pending_local_id <=> ?",
         )
+        .bind(run_number)
         .bind(local_id)
         .bind(pending_session_id)
         .bind(now)
@@ -429,6 +434,41 @@ impl Store {
         .execute(&self.pool)
         .await?;
         Ok(res.rows_affected() > 0)
+    }
+
+    /// Whether a message with an id of its own holds this local id on the
+    /// session: a prompt the old hub sent under it after the snapshot its task
+    /// came from, brought over by the import. The task's own prompt under it
+    /// (sent, then taken back uncounted) is not in the way — sending under
+    /// that id writes over it, as it always did.
+    pub async fn message_local_id_held_by_another(
+        &self,
+        session_id: &str,
+        local_id: &str,
+    ) -> Result<bool> {
+        let found: Option<i64> = sqlx::query_scalar(
+            "SELECT 1 FROM messages WHERE session_id = ? AND local_id = ? AND id <> ? LIMIT 1",
+        )
+        .bind(session_id)
+        .bind(local_id)
+        .bind(local_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(found.is_some())
+    }
+
+    /// Active tasks with neither a schedule nor a prompt out — left so by a
+    /// step that was cut short. They are due now.
+    pub async fn list_unscheduled_session_tasks(&self) -> Result<Vec<SessionTaskRow>> {
+        let sql = format!(
+            "SELECT {TASK_COLUMNS} FROM session_tasks \
+             WHERE state = 'active' AND next_run_at IS NULL AND pending_local_id IS NULL \
+             ORDER BY created_at, id"
+        );
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .fetch_all(&self.pool)
+            .await?;
+        rows.iter().map(row_to_task).collect()
     }
 
     /// The task's prompt was taken by the agent: its wait is over and the

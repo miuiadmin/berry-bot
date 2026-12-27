@@ -420,8 +420,46 @@ pub async fn tick_at(state: &AppState, now: i64) -> Result<TickReport, StoreErro
             }
         }
     }
+    // An active task with neither a schedule nor a prompt out was left so by
+    // a step that was cut short (a prompt taken back, the hub stopped before
+    // the task was paused): it is due now, not never.
+    for task in state.store.list_unscheduled_session_tasks().await? {
+        match deliver(state, &task, &directory, now).await {
+            Ok(Step::None) => {}
+            Ok(step) => report.steps.push((task.id.clone(), step)),
+            Err(err) => {
+                tracing::warn!(error = %err, task_id = %task.id, "session task step failed")
+            }
+        }
+    }
     prune(state, now).await;
     Ok(report)
+}
+
+/// The number of the task's next run: one past its count — unless a prompt
+/// the old hub sent under that number's id is already on the session (sent
+/// past the snapshot its task came from, brought over by the import under an
+/// id of its own, so a new prompt under it would not fit beside it), in
+/// which case the first free one after it. `None` when the task has no such
+/// prompt.
+async fn free_run_number(
+    state: &AppState,
+    task: &SessionTaskRow,
+) -> Result<Option<i64>, StoreError> {
+    for taken_before in 0..1000 {
+        let run_number = task.run_count + 1 + taken_before;
+        if task.item_for_run(run_number).is_none() {
+            return Ok(Some(run_number));
+        }
+        if !state
+            .store
+            .message_local_id_held_by_another(&task.session_id, &task.local_id_for_run(run_number))
+            .await?
+        {
+            return Ok(Some(run_number));
+        }
+    }
+    Ok(None)
 }
 
 /// Send a due task's prompt.
@@ -448,7 +486,9 @@ async fn deliver(
     if availability.state != SessionAvailability::READY {
         return refuse(state, task, availability.reason.as_deref(), now).await;
     }
-    let run_number = task.run_count + 1;
+    let Some(run_number) = free_run_number(state, task).await? else {
+        return Ok(Step::None);
+    };
     let Some(prompt) = task.item_for_run(run_number) else {
         return finish(state, task, "deleted").await;
     };
@@ -468,7 +508,15 @@ async fn deliver(
         Ok(_) => {
             state
                 .store
-                .mark_session_task_sent(&task.id, None, &local_id, &session.id, next, now)
+                .mark_session_task_sent(
+                    &task.id,
+                    None,
+                    run_number,
+                    &local_id,
+                    &session.id,
+                    next,
+                    now,
+                )
                 .await?
         }
         Err(err) => {
@@ -602,8 +650,8 @@ async fn settle(state: &AppState, task: &SessionTaskRow, now: i64) -> Result<Ste
         .clone()
         .unwrap_or_else(|| task.session_id.clone());
     let Some(session) = state.store.get_session(&session_id).await? else {
-        // The session is gone: nothing to run into.
-        return take_back(state, task, &session_id, &local_id, None, now).await;
+        // The session is gone: nothing left to run into.
+        return finish(state, task, "deleted").await;
     };
     // An archived session: the prompt waits out its grace, then comes back
     // uncounted and the task is paused — only a person can clear this.
@@ -633,8 +681,10 @@ async fn settle(state: &AppState, task: &SessionTaskRow, now: i64) -> Result<Ste
         return Ok(Step::Refused);
     }
     let Some(message) = state.store.get_message(&session_id, &local_id).await? else {
-        // Rewound or forked away: the prompt is over, and it never ran.
-        return take_back(state, task, &session_id, &local_id, None, now).await;
+        // Rewound or forked away: the prompt is over, and it never ran. The
+        // task keeps its schedule.
+        let next = next_after_settle(task, now);
+        return take_back(state, task, &session_id, &local_id, next, now).await;
     };
     let active = crate::queue::active_turn(state, &session_id).await;
     match message.delivery_state.as_str() {

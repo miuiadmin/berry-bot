@@ -262,7 +262,14 @@ async fn apply_update(
     match wanted {
         Wanted::Unchanged => {}
         Wanted::Pause if task.state != STATE_PAUSED => pause(state, task, now).await?,
-        Wanted::Resume if task.state != STATE_ACTIVE => resume(state, task, now).await?,
+        // Resuming a task that is active but was left without a schedule
+        // gives it one; a healthy active task is left as it is.
+        Wanted::Resume
+            if task.state != STATE_ACTIVE
+                || (task.next_run_at.is_none() && task.pending_local_id.is_none()) =>
+        {
+            resume(state, task, now).await?
+        }
         Wanted::Pause | Wanted::Resume => {}
     }
     Ok(())

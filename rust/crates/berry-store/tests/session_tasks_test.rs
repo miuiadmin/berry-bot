@@ -70,13 +70,29 @@ async fn a_prompt_is_counted_once_and_settled_by_its_own_id() {
     // count again.
     assert!(
         store
-            .mark_session_task_sent("t1", None, "berry-task:t1:1", "sess-1", Some(61_000), 1_500)
+            .mark_session_task_sent(
+                "t1",
+                None,
+                1,
+                "berry-task:t1:1",
+                "sess-1",
+                Some(61_000),
+                1_500
+            )
             .await
             .unwrap()
     );
     assert!(
         !store
-            .mark_session_task_sent("t1", None, "berry-task:t1:1", "sess-1", Some(61_000), 1_501)
+            .mark_session_task_sent(
+                "t1",
+                None,
+                1,
+                "berry-task:t1:1",
+                "sess-1",
+                Some(61_000),
+                1_501
+            )
             .await
             .unwrap()
     );
@@ -122,7 +138,15 @@ async fn taking_a_prompt_back_uncounts_it_and_a_skipped_slot_moves_once() {
         .await
         .unwrap();
     store
-        .mark_session_task_sent("t1", None, "berry-task:t1:1", "sess-1", Some(61_000), 1_000)
+        .mark_session_task_sent(
+            "t1",
+            None,
+            1,
+            "berry-task:t1:1",
+            "sess-1",
+            Some(61_000),
+            1_000,
+        )
         .await
         .unwrap();
     // Taken back: the run is not counted, so it is sent again.
@@ -304,6 +328,103 @@ async fn run_rows_keep_their_newest_per_prompt_and_are_pruned() {
             .unwrap()
             .len(),
         500
+    );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_run_number_the_session_already_holds_is_skipped_and_an_unscheduled_task_is_due() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let store = &db.store;
+    // A prompt the old hub sent under the id run 1 would take, brought over
+    // by the import under another message id.
+    sqlx::query(
+        "INSERT INTO messages (session_id, id, seq, local_id, role, content, created_at) \
+         VALUES ('sess-9', 'legacy-1', 1, 'berry-task:t9:1', 'user', '[]', 1)",
+    )
+    .execute(store.pool())
+    .await
+    .unwrap();
+    assert!(
+        store
+            .message_local_id_held_by_another("sess-9", "berry-task:t9:1")
+            .await
+            .unwrap()
+    );
+    assert!(
+        !store
+            .message_local_id_held_by_another("sess-9", "berry-task:t9:2")
+            .await
+            .unwrap()
+    );
+    // The task's own prompt under an id — sent, taken back — is not in the way.
+    sqlx::query(
+        "INSERT INTO messages (session_id, id, seq, local_id, role, content, created_at) \
+         VALUES ('sess-9', 'berry-task:t9:2', 2, 'berry-task:t9:2', 'user', '[]', 2)",
+    )
+    .execute(store.pool())
+    .await
+    .unwrap();
+    assert!(
+        !store
+            .message_local_id_held_by_another("sess-9", "berry-task:t9:2")
+            .await
+            .unwrap()
+    );
+
+    // The count becomes the run number it was sent under, outright.
+    store
+        .insert_session_task(&new_task("t9", "sess-9", KIND_REPEAT, &["loop"], 1_000))
+        .await
+        .unwrap();
+    assert!(
+        store
+            .mark_session_task_sent(
+                "t9",
+                None,
+                2,
+                "berry-task:t9:2",
+                "sess-9",
+                Some(61_000),
+                1_000
+            )
+            .await
+            .unwrap()
+    );
+    let task = store.get_session_task("t9").await.unwrap().unwrap();
+    assert_eq!(task.run_count, 2);
+
+    // An active task with neither a schedule nor a prompt out is found.
+    assert!(
+        store
+            .list_unscheduled_session_tasks()
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .settle_session_task_prompt("t9", "berry-task:t9:2", Some(2_000), None, 2_000)
+            .await
+            .unwrap()
+    );
+    let unscheduled = store.list_unscheduled_session_tasks().await.unwrap();
+    assert_eq!(unscheduled.len(), 1);
+    assert_eq!(unscheduled[0].id, "t9");
+    // A paused one is not, nor is one with a prompt out.
+    store
+        .set_session_task_state("t9", STATE_PAUSED, None, 3_000)
+        .await
+        .unwrap();
+    assert!(
+        store
+            .list_unscheduled_session_tasks()
+            .await
+            .unwrap()
+            .is_empty()
     );
     db.cleanup().await;
 }

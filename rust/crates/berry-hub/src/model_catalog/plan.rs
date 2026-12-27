@@ -2534,6 +2534,74 @@ mod tests {
     }
 
     #[test]
+    fn a_session_naming_a_gateway_by_its_name_from_before_the_rename_opens_on_it() {
+        let snap = snapshot(
+            vec![
+                source(
+                    "src_aaaaaaaa",
+                    "https://home.example.com",
+                    &["claude", "dsh"],
+                    true,
+                    true,
+                ),
+                source(
+                    "src_cccccccc",
+                    "https://super.example.com/v1",
+                    &["dsh"],
+                    false,
+                    true,
+                ),
+                source(
+                    "src_dddddddd",
+                    "https://gpt.example.com/v1",
+                    &["dsh"],
+                    false,
+                    true,
+                ),
+            ],
+            vec![
+                model("src_aaaaaaaa", "glm-5.4", &["claude", "dsh"], true),
+                model("src_cccccccc", "glm-5.4", &["dsh"], true),
+                model("src_dddddddd", "gpt-x", &["dsh"], true),
+            ],
+            vec![routes_machine()],
+        );
+        let machine = snap.machine("mac");
+        // The old hub mounted the catalog's routes as `hapi-<id>`; a session
+        // started then still says so, and dsh opens it on that name or not at
+        // all — so that is the name it is mounted under, with the model's
+        // definition.
+        let plan = build_model_launch_plan(
+            &snap,
+            &input(machine, "dsh", Some(r#"["hapi-dddddddd","gpt-x"]"#)),
+        );
+        assert_eq!(
+            plan.source_id.as_deref(),
+            Some("src_dddddddd"),
+            "the gateway behind the former name"
+        );
+        let dsh = plan
+            .launch
+            .as_ref()
+            .expect("a launch")
+            .dsh
+            .as_ref()
+            .unwrap();
+        let route = dsh
+            .routes
+            .iter()
+            .find(|route| route.route == "hapi-dddddddd")
+            .expect("mounted under the name the session gives it");
+        assert_eq!(route.source_id, "src_dddddddd");
+        assert_eq!(route.models[0].id, "gpt-x");
+        assert_eq!(
+            route.raw_models.as_ref().unwrap()["gpt-x"]["name"],
+            "gpt-x name"
+        );
+        assert!(plan.relay_sources.contains(&"dsh:src_dddddddd".to_string()));
+    }
+
+    #[test]
     fn a_dsh_route_nobody_can_reach_is_refused_when_picked_and_kept_otherwise() {
         let mut snap = snapshot(
             vec![

@@ -120,9 +120,14 @@ pub fn dsh_model_value(route: &str, model: &str) -> String {
     .to_string()
 }
 
-/// The gateway a `berry-<id>` route name stands for.
+/// The gateway a catalog route name stands for: `berry-<id>`, or `hapi-<id>`
+/// — the name the catalog's routes went by before the rename. A session
+/// started then still names its gateway that way, and dsh opens it on that
+/// name or not at all.
 pub fn source_id_of_catalog_route(route: &str) -> Option<String> {
-    let id = route.strip_prefix("berry-")?;
+    let id = route
+        .strip_prefix("berry-")
+        .or_else(|| route.strip_prefix("hapi-"))?;
     (id.len() == 8
         && id
             .chars()
@@ -1251,8 +1256,14 @@ mod tests {
             source_id_of_catalog_route("berry-2a4de0c9").as_deref(),
             Some("src_2a4de0c9")
         );
+        // The name the routes went by before the rename.
+        assert_eq!(
+            source_id_of_catalog_route("hapi-2a4de0c9").as_deref(),
+            Some("src_2a4de0c9")
+        );
         assert_eq!(source_id_of_catalog_route("super"), None);
         assert_eq!(source_id_of_catalog_route("berry-2A4DE0C9"), None);
+        assert_eq!(source_id_of_catalog_route("hapi-"), None);
         assert_eq!(
             dsh_route_address("https://gw.example.com/v1/", None),
             "https://gw.example.com"
