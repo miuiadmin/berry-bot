@@ -2897,7 +2897,7 @@ pub async fn dispatch_prompt(
             prompt: prompt.to_string(),
             client_message_id: client_message_id.map(str::to_string),
             cwd,
-            attachments: (!resolved_attachments.is_empty()).then(|| resolved_attachments.clone()),
+            attachments: crate::files::with_download_grants(&state, &resolved_attachments),
             session: Some(prompt_session_info(state, &session, &command_id).await?),
         };
         let params_value = serde_json::to_value(&params)

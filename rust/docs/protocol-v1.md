@@ -104,7 +104,7 @@
 | runner→hub | `runner.event` | `RunnerEventBatch{events: [BerryEvent]}` |
 | runner→hub | `runner.command.receipt` | `RunnerCommandReceipt{commandId, state, error?}` |
 | runner→hub | `runner.session.state` | `RunnerSessionStateParams{sessionId, nativeSessionId?, reasoningEffort?}`（H-08 / H-12）。带 `id` 发送即为一问，二者至少其一：`nativeSessionId` 让中枢把 agent 自己的会话 ID 存进会话元数据（键名沿用旧中枢的 `<agent>SessionId`，如 `dshSessionId`、`claudeSessionId`；agent 名不是单个词时为 `nativeSessionId`）；`reasoningEffort` 是这一轮实际生效的推理档位（会话要的档位模型没有、被夹到它最高档时上报），存为 `metadata.modelReasoningEffort`，下一条 prompt 交代的就是它。答 `{ok: true, key?}`（`key` 仅在存了原生会话 ID 时有）；拒绝：`invalid_params`（两者都没有）、`session_not_found`、`session_not_yours`（不是本机本命名空间的会话）、`store_error`。不带 `id` 只上报、同样保存、不回答（旧 runner 的通知）。runner 在 ACP 会话的第一条消息发出前等原生会话 ID 的回答——存不下去就不发；档位的回答不影响发消息。 |
-| hub→runner | `hub.command.prompt` | `PromptCommandParams{commandId, sessionId, prompt, clientMessageId?, cwd?, attachments?, session?}`；`session`（H-12 / E-08）为中枢对这条 prompt 的全部交代：`{agent?, model?, permissionMode?, interactionMode?, reasoningEffort?, modelLaunch?, relay?, nativeSessionId?}`——`nativeSessionId` 是中枢为该会话保存的 agent 原生会话 ID（runner 据此恢复，不再重复上交；缺失时用 runner 自己留的，并在发消息前上交）；`modelLaunch` 是目录算出的启动计划（Claude：`{sourceId, baseUrl, model, env{座席}, keyHere}`；dsh：`{own?, fixed?, routes[], ownRoutes[]}`；不带 key），`relay` 是会话的中继授权 `{urlBase, token, sources["claude:src_…"], expiresAt}`，只在计划里有需要经中枢的网关时才有 |
+| hub→runner | `hub.command.prompt` | `PromptCommandParams{commandId, sessionId, prompt, clientMessageId?, cwd?, attachments?, session?}`（`attachments[]` 每项带中枢给的 `downloadToken`，见 §13.5）；`session`（H-12 / E-08）为中枢对这条 prompt 的全部交代：`{agent?, model?, permissionMode?, interactionMode?, reasoningEffort?, modelLaunch?, relay?, nativeSessionId?}`——`nativeSessionId` 是中枢为该会话保存的 agent 原生会话 ID（runner 据此恢复，不再重复上交；缺失时用 runner 自己留的，并在发消息前上交）；`modelLaunch` 是目录算出的启动计划（Claude：`{sourceId, baseUrl, model, env{座席}, keyHere}`；dsh：`{own?, fixed?, routes[], ownRoutes[]}`；不带 key），`relay` 是会话的中继授权 `{urlBase, token, sources["claude:src_…"], expiresAt}`，只在计划里有需要经中枢的网关时才有 |
 | hub→runner | `hub.command.cancel` | `CancelCommandParams{commandId, sessionId, reason?}` |
 | hub→runner | `hub.command.respond_permission` | `RespondPermissionParams{commandId, sessionId, requestId, optionId?, payload?}` |
 | hub→runner | `hub.command.respond_question` | `RespondQuestionParams{commandId, sessionId, requestId, answers?}` |
@@ -369,7 +369,9 @@
   2. 每个 `fileId` 格式合法（`file_...`）、存在、`status=complete` 且 `namespace == session.namespace`；否则 404 `file_not_found`（跨 ns 不泄露存在性）。
   3. `files.session_id` 为空 → 随后绑定到该 session（`bind_file_session`）；若已绑定到**其它** session → 400 `invalid_attachment`。
   4. 附件 `size` 总和 ≤ `BERRY_MAX_ATTACHMENT_BYTES_PER_PROMPT`（超限 400 `attachments_too_large`；`0` 不限）。
-- **下发 runner**：`hub.command.prompt` 的 `PromptCommandParams` 新增可选字段 `attachments`（`Vec<AttachmentRef>`；无附件时**省略键**，旧帧不变；老客户端/runner 反序列化忽略未知字段）。**runner 尚未消费**（仅解析参数；blob 内容需后续经 `GET /api/v1/files/{id}/content` 拉取或由 runner 侧接线）。
+- **下发 runner**：`hub.command.prompt` 的 `PromptCommandParams` 新增可选字段 `attachments`（`Vec<AttachmentRef>`；无附件时**省略键**，旧帧不变；老客户端/runner 反序列化忽略未知字段）。
+- **下载授权（grant）**：中枢在**每次派发**（直接派发、steer、`turn.ended` 自动派发队首）时给每个附件填 `AttachmentRef.downloadToken`（仅在此处出现）：随机 bearer token，只对这一个 `fileId` 有效、15 分钟过期，中枢内存里只存它的 sha256（上限 2 万条，满了先清过期的）。runner 用 `GET /api/v1/files/{fileId}/content` + `Authorization: Bearer <downloadToken>` 取字节（不需要客户端身份）；同一端点对其它调用者仍按客户端身份与 namespace 判权。`downloadToken` **不落库**（队列行、消息投影、事件 payload 里都没有）、不下发给客户端（客户端读到的 `AttachmentRef` 没有这个键）。旧 runner 忽略该键（`AttachmentRef`/`PromptCommandParams` 不拒未知字段），行为同之前。
+- **runner 消费**：runner 收到 prompt 后、回合开始前，用授权把附件取到本机 `<stateDir>/uploads/<sessionId>/<turnId>/NN-<filename>`（单文件上限：中枢给的 `size`，未给则 64 MiB；单个取 60 秒超时）；回合结束后删该目录，runner 启动时清整个 `uploads/`。agent 得到附件的方式：Claude / Codex / Pi / dsh 等——在提示文本**前面**加 `@<绝对路径>` 引用（每附件一个）；ACP agent 声明 `agentCapabilities.promptCapabilities.image` 时，png/jpeg/webp/gif 另外以 `session/prompt` 的 `{type:"image", data:<base64>, mimeType}` 内容块给出（此时不再重复 `@路径`）。取不到的附件不阻断回合：在会话里发一条 `notice`（`severity: warning`，`message: attachment <文件名>: <原因>`），回合照常进行。
 - **消息投影**：追加/入队的 `USER_MESSAGE`（`messages` 表 `content` JSON）在无附件时保持 `{"type":"text","text":...}`；有附件时为 `{"type":"text","text":...,"attachments":[AttachmentRef...]}`（仅增可选字段）。
 - **排队**：`session_prompt_queue.attachments`（LONGTEXT，迁移 0008）持久化已校验的附件引用；steer / `turn.ended` 自动派发队首时 `hub.command.prompt` 带上同一 `attachments`。`prompt.queued` / `prompt.consumed` / `prompt.steered` 事件 payload 形状**未改**（为兼容既有事件匹配，不新增字段）；附件元数据在消息投影 `content.attachments` 与下发的 prompt 命令里。
 - **F-02 图像/媒体内联引用契约**：上传后 `FileDto.url` = `/api/v1/files/{fileId}/content`；展示图片请用 `?inline=1` 取 `inline` disposition。内联媒体引用统一形状（写在自由结构里，如 `artifact.image.source` 这个已有 `Value?` 字段）：
@@ -382,10 +384,10 @@
 
 ### 13.6 未实现 / remaining
 
-- runner 消费 `PromptCommandParams.attachments`（拉取内容/转 base64 传给 agent）、`artifact.image` 的 file 源渲染。
+- `artifact.image` 的 file 源渲染。
 - HTTP Range 下载 / 分块流式响应（当前下载一次性读入内存）。
 - blob 孤儿清扫 / 过期未完成上传清理 / 生命周期维护任务；`files` 行与 blob 在极端失败下的补偿清理。
-- prompt 队列项入队后文件被删除时派发不再校验（已入队即按元数据下发）。
+- prompt 队列项入队后文件被删除时派发不再校验（已入队即按元数据下发；runner 取不到时会话里收到 `notice`）。
 - F-02 的 `generated_image` / `inlineMediaSource` 归一化逻辑（旧 TS `shared`/normalize）未移植成 hub 侧归一化器，仅建立存储与引用契约。
 - scratchlist 与旧 TS v2 多条目 + 每条目上传/限流/SSE `scratchlistUpdatedAt` 的完整 parity（当前为单例 `content + attachments` 最小集）。
 

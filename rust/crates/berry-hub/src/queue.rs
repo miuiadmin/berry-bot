@@ -442,7 +442,7 @@ pub async fn steer_queued_prompt(
         // H-01: always the session's own cwd (never the client-supplied one
         // persisted in the queue row).
         cwd: session_cwd(session),
-        attachments: (!item.attachments.is_empty()).then(|| item.attachments.clone()),
+        attachments: crate::files::with_download_grants(state, &item.attachments),
         session: match prompt_session_info(state, session, &item.command_id).await {
             Ok(stated) => Some(stated),
             Err(err) => {
@@ -573,7 +573,7 @@ async fn dispatch_next_queued_locked(state: &AppState, session_id: &str) {
             // H-01: always the session's own cwd (never the client-supplied
             // one persisted in the queue row).
             cwd: session_cwd(&session),
-            attachments: (!item.attachments.is_empty()).then(|| item.attachments.clone()),
+            attachments: crate::files::with_download_grants(state, &item.attachments),
             session: match prompt_session_info(state, &session, &item.command_id).await {
                 Ok(stated) => Some(stated),
                 Err(err) => {

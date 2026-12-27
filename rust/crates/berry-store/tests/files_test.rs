@@ -314,6 +314,7 @@ async fn scratchlist_upsert_and_roundtrip_attachments() {
         filename: Some("x.png".to_string()),
         mime: Some("image/png".to_string()),
         size: Some(12),
+        download_token: None,
     };
     let row: ScratchlistRow = store
         .put_scratchlist(
@@ -384,6 +385,7 @@ async fn queued_prompt_persists_attachments_across_restore() {
         filename: Some("q.png".to_string()),
         mime: Some("image/png".to_string()),
         size: Some(3),
+        download_token: None,
     };
     let row = store
         .enqueue_prompt_with_attachments(

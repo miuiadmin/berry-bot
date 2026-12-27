@@ -658,7 +658,7 @@ impl TurnRunner {
     }
 
     /// Stamp an adapter event with the unified `BerryEvent` envelope.
-    fn build_event(&self, turn_id: &str, ev: AdapterEvent) -> BerryEvent {
+    pub(crate) fn build_event(&self, turn_id: &str, ev: AdapterEvent) -> BerryEvent {
         let seq = self.source_seq.fetch_add(1, Ordering::SeqCst) + 1;
         let agent = self.adapter.name();
         if let Some(native) = ev.native_session_id.as_deref() {
@@ -741,7 +741,7 @@ impl TurnRunner {
     where
         F: FnMut(BerryEvent),
     {
-        self.run_prompt_with_emitter(turn_id, prompt, cwd, cancel, move |event| {
+        self.run_prompt_with_emitter(turn_id, prompt, Vec::new(), cwd, cancel, move |event| {
             emit(event);
             std::future::ready(())
         })
@@ -763,6 +763,7 @@ impl TurnRunner {
         &self,
         turn_id: String,
         prompt: String,
+        attachments: Vec<crate::attachments::PromptAttachment>,
         cwd: Option<PathBuf>,
         cancel: CancellationToken,
         mut emit: F,
@@ -845,6 +846,7 @@ impl TurnRunner {
             permissions: self.permissions.clone(),
             questions: self.questions.clone(),
             session_config,
+            attachments,
             goal,
             native_session_id: self.native_session_id(),
             model,

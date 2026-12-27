@@ -134,6 +134,9 @@ pub struct AppState {
     pub stale_turns: Arc<RwLock<HashMap<String, Vec<String>>>>,
     /// The runs of "restart every session" this hub started (in memory).
     pub session_restarts: Arc<crate::session_restarts::RestartRuns>,
+    /// Grants with which runners fetch the attachments of the prompts they
+    /// were sent, by the hash of the token (in memory; they live minutes).
+    pub file_grants: Arc<std::sync::Mutex<HashMap<String, crate::files::FileGrant>>>,
     /// Per-session FIFO prompt queues live in the `session_prompt_queue` table
     /// (durable across hub restarts); there is deliberately no in-memory copy.
     /// Serializes queue/active-turn transitions (enqueue, cancel, steer,
@@ -229,6 +232,7 @@ impl AppState {
             active_turns: Arc::new(RwLock::new(HashMap::new())),
             stale_turns: Arc::new(RwLock::new(HashMap::new())),
             session_restarts: Arc::new(crate::session_restarts::RestartRuns::default()),
+            file_grants: Arc::new(std::sync::Mutex::new(HashMap::new())),
             queue_gate: Arc::new(Mutex::new(())),
             terminals: Arc::new(std::sync::Mutex::new(HashMap::new())),
             notifier,

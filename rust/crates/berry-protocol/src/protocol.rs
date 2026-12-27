@@ -984,6 +984,12 @@ pub struct AttachmentRef {
     pub mime: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<i64>,
+    /// Set by the hub in the prompt it sends a runner, and nowhere else: a
+    /// short-lived bearer token with which that runner fetches the file's
+    /// content (`GET /api/v1/files/{fileId}/content`). Never stored, never
+    /// shown to a client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_token: Option<String>,
 }
 
 /// Stored file record returned by `POST /api/v1/files`,
@@ -2830,6 +2836,7 @@ mod tests {
             filename: Some("pic.png".into()),
             mime: Some("image/png".into()),
             size: Some(42),
+            download_token: None,
         };
         let v = serde_json::to_value(&att).unwrap();
         assert_eq!(v["fileId"], "file_abc");

@@ -392,6 +392,8 @@ fn startup_cleanup(config: &RunnerConfig) {
                 "startup session state cleanup finished"
             );
         }
+        // What a process before this one kept for the turns it ran is no one's.
+        crate::attachments::remove_all(Some(dir));
     }
 }
 
@@ -1776,6 +1778,7 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
     let session_id = params.session_id.clone();
     let prompt_message_id = params.client_message_id.clone();
     let prompt = params.prompt;
+    let requested_attachments = params.attachments.clone().unwrap_or_default();
     let session_lock = {
         let mut locks = lock_or_recover(&shared.session_locks);
         locks
@@ -1810,6 +1813,33 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
             let outbox = emit_outbox.clone();
             async move { emit_runner_event(&outbox, event).await }
         };
+        // The prompt's attachments, on this machine for the turn. One that
+        // could not be had is said in the session; the turn goes on without it.
+        let attachments = if requested_attachments.is_empty() {
+            Vec::new()
+        } else {
+            let (had, missed) = crate::attachments::fetch(
+                &task_shared.config.hub_url,
+                task_shared.config.state_dir.as_deref(),
+                &session_id,
+                &turn_id,
+                &requested_attachments,
+            )
+            .await;
+            for missed in missed {
+                emit(runner.build_event(
+                    &turn_id,
+                    crate::adapter::AdapterEvent::new(BerryEventPayload::Notice {
+                        severity: Some("warning".to_string()),
+                        title: None,
+                        description: None,
+                        message: Some(format!("attachment {missed}")),
+                    }),
+                ))
+                .await;
+            }
+            had
+        };
         // Running from here until the adapter is done, whatever happens to
         // the hub connection in between: the next `runner.hello` tells the hub
         // so it keeps this session busy.
@@ -1820,9 +1850,17 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
             prompt_message_id,
         );
         let outcome = runner
-            .run_prompt_with_emitter(turn_id.clone(), prompt, cwd, cancel.clone(), emit)
+            .run_prompt_with_emitter(
+                turn_id.clone(),
+                prompt,
+                attachments,
+                cwd,
+                cancel.clone(),
+                emit,
+            )
             .await;
         task_shared.forget_running(&session_id, &turn_id);
+        crate::attachments::remove_turn(task_shared.config.state_dir.as_deref(), &session_id, &turn_id);
 
         {
             let mut active = lock_or_recover(&task_shared.active);

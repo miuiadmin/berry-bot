@@ -31,6 +31,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use base64::Engine as _;
 use berry_protocol::{
     BerryEventPayload, Channel, PermissionOption, PermissionRequestRecord, PlanEntry, PlanRecord,
     QuestionRecord, StreamRef, ToolCallRecord, ToolKind, ToolStatus, UsageRecord,
@@ -658,6 +659,49 @@ fn emit_error(events: &crate::adapter::EventSink, turn_id: &str, message: &str) 
             ..Default::default()
         },
     }));
+}
+
+/// What `session/prompt` is given: the text, with every attachment named by
+/// path before it — and, when the agent says it takes images, each inline
+/// image after it as a content block, which is then not named a second time.
+fn prompt_content(
+    prompt: &str,
+    attachments: &[crate::attachments::PromptAttachment],
+    images_ok: bool,
+    events: &crate::adapter::EventSink,
+) -> Vec<Value> {
+    let text = crate::attachments::prompt_with_references(prompt, attachments, images_ok);
+    let mut content = vec![json!({"type": "text", "text": text})];
+    if !images_ok {
+        return content;
+    }
+    for attachment in attachments
+        .iter()
+        .filter(|attachment| crate::attachments::is_inline_image(&attachment.mime))
+    {
+        match std::fs::read(&attachment.path) {
+            Ok(bytes) => {
+                let mime = if attachment.mime.eq_ignore_ascii_case("image/jpg") {
+                    "image/jpeg".to_string()
+                } else {
+                    attachment.mime.clone()
+                };
+                content.push(json!({
+                    "type": "image",
+                    "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+                    "mimeType": mime
+                }));
+            }
+            Err(err) => emit_notice(
+                events,
+                &format!(
+                    "could not attach image {}: {err}",
+                    attachment.path.display()
+                ),
+            ),
+        }
+    }
+    content
 }
 
 /// Say something in the session that is neither the agent's nor a failure of
@@ -2920,9 +2964,13 @@ impl AgentAdapter for AcpAdapter {
         }
 
         // 3. session/prompt (cancellable)
+        let images_ok = init_value
+            .pointer("/agentCapabilities/promptCapabilities/image")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let prompt_params = json!({
             "sessionId": session_id,
-            "prompt": [{"type": "text", "text": prompt}]
+            "prompt": prompt_content(&prompt, &ctx.attachments, images_ok, &events)
         });
         let mut cancelled = false;
         let prompt_result: Result<Value, String> = {

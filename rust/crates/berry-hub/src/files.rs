@@ -450,6 +450,7 @@ pub(crate) async fn resolve_attachments(
             filename: Some(file.filename),
             mime: Some(file.mime),
             size: Some(file.size),
+            download_token: None,
         });
     }
     Ok(out)
@@ -641,18 +642,104 @@ pub async fn delete_file(
     Ok(StatusCode::NO_CONTENT)
 }
 
+// ---------------------------------------------------------------------------
+// Download grants: how a runner fetches the attachments of a prompt
+// ---------------------------------------------------------------------------
+
+/// How long a grant is good after the hub sent the prompt its attachment
+/// rides on, and how many are kept at most.
+const DOWNLOAD_GRANT_MS: i64 = 15 * 60 * 1000;
+const DOWNLOAD_GRANTS_KEPT: usize = 20_000;
+
+/// One grant: the file it opens and when it stops doing so.
+pub struct FileGrant {
+    pub file_id: String,
+    pub expires_at: i64,
+}
+
+/// A prompt's attachments as the runner they are sent to fetches them: each
+/// with a grant of its own — a random bearer token, good for that file for a
+/// quarter of an hour, kept in memory under its hash. `None` when the prompt
+/// carries nothing.
+pub(crate) fn with_download_grants(
+    state: &AppState,
+    attachments: &[AttachmentRef],
+) -> Option<Vec<AttachmentRef>> {
+    if attachments.is_empty() {
+        return None;
+    }
+    let now = now_ms();
+    let mut grants = state
+        .file_grants
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if grants.len() >= DOWNLOAD_GRANTS_KEPT {
+        grants.retain(|_, grant| grant.expires_at > now);
+    }
+    let granted = attachments
+        .iter()
+        .map(|attachment| {
+            let token = crate::auth::generate_token();
+            grants.insert(
+                crate::auth::sha256_hex(&token),
+                FileGrant {
+                    file_id: attachment.file_id.clone(),
+                    expires_at: now + DOWNLOAD_GRANT_MS,
+                },
+            );
+            AttachmentRef {
+                download_token: Some(token),
+                ..attachment.clone()
+            }
+        })
+        .collect();
+    Some(granted)
+}
+
+/// Whether the request's bearer token is a live grant for the file `id`.
+fn file_by_grant(state: &AppState, headers: &HeaderMap, id: &str) -> Option<()> {
+    let token = crate::auth::bearer_from_headers(headers)?;
+    let grants = state
+        .file_grants
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let grant = grants.get(&crate::auth::sha256_hex(&token))?;
+    (grant.file_id == id && grant.expires_at > now_ms()).then_some(())
+}
+
 /// `GET /api/v1/files/{id}/content`: raw bytes with `Content-Type` (stored
 /// MIME), `Content-Length`, `Content-Disposition` (safe fallback + RFC 5987
 /// filename*; `?inline=1` switches to `inline`), `X-Content-Type-Options:
-/// nosniff` and `ETag: "<sha256>"`.
+/// nosniff` and `ETag: "<sha256>"`. A runner sent this file as a prompt's
+/// attachment fetches it with the grant the hub gave it (as the bearer
+/// token), for the grant's quarter of an hour; anyone else has to be a
+/// client who may see the file.
 pub async fn download_file(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<Response, ApiError> {
-    let caller = require_client(&state, &headers).await?;
-    let file = fetch_file_for_caller(&state, &caller, &id).await?;
+    let file = match file_by_grant(&state, &headers, &id) {
+        Some(()) => {
+            let Some(file) = state
+                .store
+                .get_file(&id)
+                .await
+                .map_err(ApiError::from_store)?
+            else {
+                return Err(ApiError::not_found(
+                    "file_not_found",
+                    format!("file {id} not found"),
+                ));
+            };
+            file
+        }
+        None => {
+            let caller = require_client(&state, &headers).await?;
+            fetch_file_for_caller(&state, &caller, &id).await?
+        }
+    };
     let bytes = match state.blobs.read_bytes(&file.sha256).await {
         Ok(Some(bytes)) => bytes,
         Ok(None) => {

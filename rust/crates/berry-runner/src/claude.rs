@@ -1193,6 +1193,9 @@ impl AgentAdapter for ClaudeAdapter {
         events: mpsc::UnboundedSender<AdapterEvent>,
     ) -> AdapterOutcome {
         let events = crate::adapter::EventSink::new(events);
+        // The prompt's attachments are named to the agent by path, before the text.
+        let prompt =
+            crate::attachments::prompt_with_references(&prompt, &ctx.attachments, false);
         let resume_id = ctx
             .native_session_id
             .clone()

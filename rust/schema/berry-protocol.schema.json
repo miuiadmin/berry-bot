@@ -245,6 +245,13 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "Reference to an uploaded file attached to a prompt, queued prompt or\nscratchlist entry. Only `fileId` is client-supplied: the hub validates the\nfile (same namespace, same or unbound session) and fills `filename` /\n`mime` / `size` from the authoritative `files` record.",
       "properties": {
+        "downloadToken": {
+          "description": "Set by the hub in the prompt it sends a runner, and nowhere else: a\nshort-lived bearer token with which that runner fetches the file's\ncontent (`GET /api/v1/files/{fileId}/content`). Never stored, never\nshown to a client.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "fileId": {
           "type": "string"
         },
@@ -6716,6 +6723,13 @@
         "AttachmentRef": {
           "description": "Reference to an uploaded file attached to a prompt, queued prompt or\nscratchlist entry. Only `fileId` is client-supplied: the hub validates the\nfile (same namespace, same or unbound session) and fills `filename` /\n`mime` / `size` from the authoritative `files` record.",
           "properties": {
+            "downloadToken": {
+              "description": "Set by the hub in the prompt it sends a runner, and nowhere else: a\nshort-lived bearer token with which that runner fetches the file's\ncontent (`GET /api/v1/files/{fileId}/content`). Never stored, never\nshown to a client.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "fileId": {
               "type": "string"
             },
@@ -7269,6 +7283,13 @@
         "AttachmentRef": {
           "description": "Reference to an uploaded file attached to a prompt, queued prompt or\nscratchlist entry. Only `fileId` is client-supplied: the hub validates the\nfile (same namespace, same or unbound session) and fills `filename` /\n`mime` / `size` from the authoritative `files` record.",
           "properties": {
+            "downloadToken": {
+              "description": "Set by the hub in the prompt it sends a runner, and nowhere else: a\nshort-lived bearer token with which that runner fetches the file's\ncontent (`GET /api/v1/files/{fileId}/content`). Never stored, never\nshown to a client.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "fileId": {
               "type": "string"
             },
@@ -7341,6 +7362,13 @@
         "AttachmentRef": {
           "description": "Reference to an uploaded file attached to a prompt, queued prompt or\nscratchlist entry. Only `fileId` is client-supplied: the hub validates the\nfile (same namespace, same or unbound session) and fills `filename` /\n`mime` / `size` from the authoritative `files` record.",
           "properties": {
+            "downloadToken": {
+              "description": "Set by the hub in the prompt it sends a runner, and nowhere else: a\nshort-lived bearer token with which that runner fetches the file's\ncontent (`GET /api/v1/files/{fileId}/content`). Never stored, never\nshown to a client.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "fileId": {
               "type": "string"
             },
@@ -7425,6 +7453,13 @@
         "AttachmentRef": {
           "description": "Reference to an uploaded file attached to a prompt, queued prompt or\nscratchlist entry. Only `fileId` is client-supplied: the hub validates the\nfile (same namespace, same or unbound session) and fills `filename` /\n`mime` / `size` from the authoritative `files` record.",
           "properties": {
+            "downloadToken": {
+              "description": "Set by the hub in the prompt it sends a runner, and nowhere else: a\nshort-lived bearer token with which that runner fetches the file's\ncontent (`GET /api/v1/files/{fileId}/content`). Never stored, never\nshown to a client.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "fileId": {
               "type": "string"
             },
@@ -16742,6 +16777,13 @@
         "AttachmentRef": {
           "description": "Reference to an uploaded file attached to a prompt, queued prompt or\nscratchlist entry. Only `fileId` is client-supplied: the hub validates the\nfile (same namespace, same or unbound session) and fills `filename` /\n`mime` / `size` from the authoritative `files` record.",
           "properties": {
+            "downloadToken": {
+              "description": "Set by the hub in the prompt it sends a runner, and nowhere else: a\nshort-lived bearer token with which that runner fetches the file's\ncontent (`GET /api/v1/files/{fileId}/content`). Never stored, never\nshown to a client.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "fileId": {
               "type": "string"
             },
@@ -17312,6 +17354,13 @@
         "AttachmentRef": {
           "description": "Reference to an uploaded file attached to a prompt, queued prompt or\nscratchlist entry. Only `fileId` is client-supplied: the hub validates the\nfile (same namespace, same or unbound session) and fills `filename` /\n`mime` / `size` from the authoritative `files` record.",
           "properties": {
+            "downloadToken": {
+              "description": "Set by the hub in the prompt it sends a runner, and nowhere else: a\nshort-lived bearer token with which that runner fetches the file's\ncontent (`GET /api/v1/files/{fileId}/content`). Never stored, never\nshown to a client.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "fileId": {
               "type": "string"
             },
@@ -17870,6 +17919,13 @@
         "AttachmentRef": {
           "description": "Reference to an uploaded file attached to a prompt, queued prompt or\nscratchlist entry. Only `fileId` is client-supplied: the hub validates the\nfile (same namespace, same or unbound session) and fills `filename` /\n`mime` / `size` from the authoritative `files` record.",
           "properties": {
+            "downloadToken": {
+              "description": "Set by the hub in the prompt it sends a runner, and nowhere else: a\nshort-lived bearer token with which that runner fetches the file's\ncontent (`GET /api/v1/files/{fileId}/content`). Never stored, never\nshown to a client.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "fileId": {
               "type": "string"
             },
@@ -22022,6 +22078,13 @@
         "AttachmentRef": {
           "description": "Reference to an uploaded file attached to a prompt, queued prompt or\nscratchlist entry. Only `fileId` is client-supplied: the hub validates the\nfile (same namespace, same or unbound session) and fills `filename` /\n`mime` / `size` from the authoritative `files` record.",
           "properties": {
+            "downloadToken": {
+              "description": "Set by the hub in the prompt it sends a runner, and nowhere else: a\nshort-lived bearer token with which that runner fetches the file's\ncontent (`GET /api/v1/files/{fileId}/content`). Never stored, never\nshown to a client.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "fileId": {
               "type": "string"
             },
@@ -22089,6 +22152,13 @@
         "AttachmentRef": {
           "description": "Reference to an uploaded file attached to a prompt, queued prompt or\nscratchlist entry. Only `fileId` is client-supplied: the hub validates the\nfile (same namespace, same or unbound session) and fills `filename` /\n`mime` / `size` from the authoritative `files` record.",
           "properties": {
+            "downloadToken": {
+              "description": "Set by the hub in the prompt it sends a runner, and nowhere else: a\nshort-lived bearer token with which that runner fetches the file's\ncontent (`GET /api/v1/files/{fileId}/content`). Never stored, never\nshown to a client.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "fileId": {
               "type": "string"
             },

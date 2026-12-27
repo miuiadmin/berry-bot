@@ -37,6 +37,10 @@ pub struct TurnContext {
     /// surface on a best-effort basis; unsupported mappings are logged and
     /// never fail the turn.
     pub session_config: SessionConfigState,
+    /// The prompt's attachments as they are on this machine for the turn
+    /// (`attachments.rs`): the agent is told of them by path, and an ACP
+    /// agent that takes images is given them as content blocks.
+    pub attachments: Vec<crate::attachments::PromptAttachment>,
     /// Snapshot of the runner-tracked goal at turn start (from
     /// `hub.command.goal` or provider goal events). Codex replays it through
     /// `thread/goal/set` on the new thread; other adapters ignore it.

@@ -144,7 +144,7 @@ fn build(params: &RunnerRelayOpenParams) -> Result<reqwest::RequestBuilder, Stri
 /// The client calls go out with: no timeout of its own (each phase is timed
 /// here), no redirects (the gateway's answer is passed on as it came), no
 /// decompression (the hub's caller gets the bytes as they came).
-fn http() -> &'static reqwest::Client {
+pub(crate) fn http() -> &'static reqwest::Client {
     static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
     HTTP.get_or_init(|| {
         reqwest::Client::builder()
