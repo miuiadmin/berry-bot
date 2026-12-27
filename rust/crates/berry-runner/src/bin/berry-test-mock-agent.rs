@@ -170,6 +170,47 @@ struct MockAgentOptions {
     reject_effort: Option<String>,
     /// Append `{method, params}` JSON lines for session handshake requests.
     rpc_marker: Option<String>,
+    /// Append one JSON line about how the agent was started: its arguments,
+    /// the variables a launch sets, and the overlay files it was patched
+    /// with.
+    launch_marker: Option<String>,
+}
+
+/// Write down how this agent was started (tests of a dsh launch): the
+/// arguments, the key variables a launch hands it (their values here are test
+/// tokens) and `DSH_PERMISSION_MODE`, and each `--patch` file — whether it is
+/// there while the agent runs, its mode and its content.
+fn record_launch(path: &str) {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let env: serde_json::Map<String, Value> = std::env::vars()
+        .filter(|(name, _)| name.starts_with("BERRY_DSH_KEY_") || name == "DSH_PERMISSION_MODE")
+        .map(|(name, value)| (name, Value::String(value)))
+        .collect();
+    let patches: Vec<Value> = args
+        .windows(2)
+        .filter(|pair| pair[0] == "--patch")
+        .map(|pair| {
+            let path = pair[1].as_str();
+            let metadata = std::fs::metadata(path).ok();
+            json!({
+                "path": path,
+                "exists": metadata.is_some(),
+                "mode": metadata.as_ref().map(|metadata| metadata.permissions().mode() & 0o777),
+                "content": std::fs::read_to_string(path).ok(),
+            })
+        })
+        .collect();
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        && let Ok(line) =
+            serde_json::to_string(&json!({"argv": args, "env": env, "patches": patches}))
+    {
+        let _ = writeln!(file, "{line}");
+    }
 }
 
 fn record_rpc(marker: Option<&str>, method: &str, params: &Value) {
@@ -204,6 +245,7 @@ fn parse_args() -> MockAgentOptions {
         config_options: false,
         reject_effort: None,
         rpc_marker: None,
+        launch_marker: None,
     };
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -228,6 +270,7 @@ fn parse_args() -> MockAgentOptions {
             "--config-options" => options.config_options = true,
             "--reject-effort" => options.reject_effort = args.next(),
             "--rpc-marker" => options.rpc_marker = args.next(),
+            "--launch-marker" => options.launch_marker = args.next(),
             other => {
                 if let Some(v) = other.strip_prefix("--delay-ms=") {
                     options.delay_ms = v.parse().unwrap_or(0);
@@ -235,6 +278,8 @@ fn parse_args() -> MockAgentOptions {
                     options.session_id = v.to_string();
                 } else if let Some(v) = other.strip_prefix("--rpc-marker=") {
                     options.rpc_marker = Some(v.to_string());
+                } else if let Some(v) = other.strip_prefix("--launch-marker=") {
+                    options.launch_marker = Some(v.to_string());
                 } else {
                     let scenario = scenario_updates(other);
                     options.extras.extend(scenario);
@@ -347,6 +392,9 @@ fn config_options(live: &Live) -> Value {
 #[tokio::main]
 async fn main() {
     let options = parse_args();
+    if let Some(path) = &options.launch_marker {
+        record_launch(path);
+    }
     let delay_ms = options.delay_ms;
     let permission = options.permission;
     let question = options.question;

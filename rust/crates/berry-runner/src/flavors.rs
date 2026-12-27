@@ -73,7 +73,7 @@ pub static FLAVORS: &[AcpFlavor] = &[
         default_command: &["dsh", "--profile", "acp"],
         env: &[],
         env_remove: &[],
-        notes: "legacy cli/src/dsh/utils/dshBackend.ts: `dsh --profile acp`; optional `--patch <file>` overlays. Spawn-time DSH_PERMISSION_MODE (read-only / danger-full-access) and bridge env (BERRY_DSH_QUESTIONS_*, BERRY_DSH_STREAM_*) are not applied yet. BERRY_DSH_ACP_COMMAND overrides the binary in TS.",
+        notes: "legacy cli/src/dsh/utils/dshBackend.ts: `dsh --profile acp`; `--patch <file>` overlays (the session's model routes, the question and assistant-stream bridges). BERRY_DSH_ACP_COMMAND / _ARGS_JSON / _CONFIG set the default argv (see resolve_dsh_command). Spawn-time DSH_PERMISSION_MODE is applied from the session's permission mode (model_launch::dsh_permission_env).",
     },
     AcpFlavor {
         key: "grok",
@@ -131,14 +131,63 @@ pub fn find_flavor(key: &str) -> Option<&'static AcpFlavor> {
     FLAVORS.iter().find(|flavor| flavor.key == key)
 }
 
-/// Assemble the default argv (`command + args`) for a flavor.
+/// The dsh flavor's default argv as this machine's environment sets it
+/// (legacy `cli/src/dsh/utils/dshBackend.ts`). `BERRY_DSH_ACP_COMMAND` names
+/// the binary; `BERRY_DSH_ACP_ARGS_JSON` replaces the arguments wholesale (a
+/// JSON array of strings); `BERRY_DSH_ACP_CONFIG` is a config overlay — the
+/// official CLI has no `--config` flag and takes it as `--profile acp
+/// --patch <file>`, a custom command as `--config <file>`; a custom command
+/// alone gets no arguments at all, for a custom wrapper must not silently
+/// receive the official flags.
+pub fn resolve_dsh_command(env: impl Fn(&str) -> Option<String>) -> Result<Vec<String>, String> {
+    const ARGS_JSON_ERROR: &str = "BERRY_DSH_ACP_ARGS_JSON must be a JSON array of strings";
+    let non_blank = |name: &str| {
+        env(name)
+            .filter(|value| !value.trim().is_empty())
+            .map(|value| value.trim().to_string())
+    };
+    let custom = non_blank("BERRY_DSH_ACP_COMMAND");
+    let command = custom.clone().unwrap_or_else(|| "dsh".to_string());
+    if let Some(raw) = non_blank("BERRY_DSH_ACP_ARGS_JSON") {
+        let value: serde_json::Value =
+            serde_json::from_str(&raw).map_err(|_| ARGS_JSON_ERROR.to_string())?;
+        let args = value
+            .as_array()
+            .filter(|items| items.iter().all(|item| item.is_string()))
+            .ok_or_else(|| ARGS_JSON_ERROR.to_string())?;
+        return Ok(std::iter::once(command)
+            .chain(
+                args.iter()
+                    .map(|item| item.as_str().expect("a string").to_string()),
+            )
+            .collect());
+    }
+    if let Some(config) = non_blank("BERRY_DSH_ACP_CONFIG") {
+        return Ok(if custom.is_some() {
+            vec![command, "--config".into(), config]
+        } else {
+            vec![
+                command,
+                "--profile".into(),
+                "acp".into(),
+                "--patch".into(),
+                config,
+            ]
+        });
+    }
+    if custom.is_some() {
+        return Ok(vec![command]);
+    }
+    Ok(vec![command, "--profile".into(), "acp".into()])
+}
+
+/// The flavor's default argv (`command + args`), as the environment sets the
+/// dsh one; when that is wrongly set, the table's.
 pub fn resolve_flavor_command(key: &str) -> Option<Vec<String>> {
     find_flavor(key).map(|flavor| {
-        flavor
-            .default_command
-            .iter()
-            .map(|s| s.to_string())
-            .collect()
+        default_argv_checked(flavor)
+            .map(|(_, argv)| argv)
+            .unwrap_or_else(|_| default_argv(flavor))
     })
 }
 
@@ -189,7 +238,7 @@ pub fn apply_flavor_env(key: &str, cmd: &mut Command) {
 pub fn match_flavor_spec(spec: &str) -> Option<Result<(&'static AcpFlavor, Vec<String>), String>> {
     let spec = spec.trim();
     if let Some(flavor) = find_flavor(spec) {
-        return Some(Ok((flavor, default_argv(flavor))));
+        return Some(default_argv_checked(flavor));
     }
     if let Some((head, rest)) = spec.split_once(':') {
         let flavor = find_flavor(head.trim())?;
@@ -203,7 +252,10 @@ pub fn match_flavor_spec(spec: &str) -> Option<Result<(&'static AcpFlavor, Vec<S
     }
     let mut tokens = spec.split_whitespace();
     let flavor = find_flavor(tokens.next()?)?;
-    let mut argv = default_argv(flavor);
+    let mut argv = match default_argv_checked(flavor) {
+        Ok((_, argv)) => argv,
+        Err(err) => return Some(Err(err)),
+    };
     argv.extend(tokens.map(|s| s.to_string()));
     Some(Ok((flavor, argv)))
 }
@@ -214,6 +266,18 @@ fn default_argv(flavor: &AcpFlavor) -> Vec<String> {
         .iter()
         .map(|s| s.to_string())
         .collect()
+}
+
+/// The flavor's default argv as this machine's environment sets it: only the
+/// dsh one can be set ([`resolve_dsh_command`]), and a wrongly set one is an
+/// error rather than a silent default.
+fn default_argv_checked(
+    flavor: &'static AcpFlavor,
+) -> Result<(&'static AcpFlavor, Vec<String>), String> {
+    if flavor.key == "dsh" {
+        return resolve_dsh_command(|name| std::env::var(name).ok()).map(|argv| (flavor, argv));
+    }
+    Ok((flavor, default_argv(flavor)))
 }
 
 /// Every agent name the runner knows how to serve: the base adapters
@@ -285,6 +349,63 @@ mod tests {
             vec![("ZCODE_BIN".to_string(), ZCODE_DEFAULT_BIN.to_string())]
         );
         assert!(resolved_flavor_env("unknown", |_| false).is_empty());
+    }
+
+    #[test]
+    fn the_dsh_command_follows_the_environment() {
+        let none = |_: &str| None::<String>;
+        assert_eq!(
+            resolve_dsh_command(none).unwrap(),
+            vec!["dsh", "--profile", "acp"]
+        );
+        fn with(names: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
+            move |name: &str| {
+                names
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| value.to_string())
+            }
+        }
+        // A custom wrapper must not silently receive the official flags.
+        let wrapper = with(&[("BERRY_DSH_ACP_COMMAND", " /opt/dsh-w ")]);
+        assert_eq!(resolve_dsh_command(wrapper).unwrap(), vec!["/opt/dsh-w"]);
+        assert_eq!(
+            resolve_dsh_command(with(&[
+                ("BERRY_DSH_ACP_COMMAND", "/opt/old-server"),
+                ("BERRY_DSH_ACP_CONFIG", "/tmp/old.yml"),
+            ]))
+            .unwrap(),
+            vec!["/opt/old-server", "--config", "/tmp/old.yml"]
+        );
+        assert_eq!(
+            resolve_dsh_command(with(&[("BERRY_DSH_ACP_CONFIG", "/tmp/overlay.yml")])).unwrap(),
+            vec!["dsh", "--profile", "acp", "--patch", "/tmp/overlay.yml"]
+        );
+        // The arguments wholesale, whatever else is set.
+        assert_eq!(
+            resolve_dsh_command(with(&[
+                (
+                    "BERRY_DSH_ACP_ARGS_JSON",
+                    r#"["--profile", "acp", "--patch", "a.yml"]"#
+                ),
+                ("BERRY_DSH_ACP_CONFIG", "/tmp/overlay.yml"),
+            ]))
+            .unwrap(),
+            vec!["dsh", "--profile", "acp", "--patch", "a.yml"]
+        );
+        for wrongly in [r#"{"a": 1}"#, r#"["ok", 1]"#, "not json"] {
+            let env =
+                move |name: &str| (name == "BERRY_DSH_ACP_ARGS_JSON").then(|| wrongly.to_string());
+            assert_eq!(
+                resolve_dsh_command(env).unwrap_err(),
+                "BERRY_DSH_ACP_ARGS_JSON must be a JSON array of strings"
+            );
+        }
+        // Blank is not set.
+        assert_eq!(
+            resolve_dsh_command(with(&[("BERRY_DSH_ACP_COMMAND", "  ")])).unwrap(),
+            vec!["dsh", "--profile", "acp"]
+        );
     }
 
     #[test]

@@ -678,8 +678,7 @@ fn entry_of(id: &str, name: Option<&str>) -> DshModelEntry {
             .map(str::trim)
             .filter(|name| !name.is_empty() && name.chars().count() <= 256)
             .map(str::to_string),
-        context_window: None,
-        max_tokens: None,
+        ..Default::default()
     }
 }
 
@@ -696,9 +695,38 @@ fn plan_model_value(value: &serde_json::Value) -> Option<DshModelEntry> {
             .and_then(serde_json::Value::as_i64)
             .filter(|number| *number > 0 && *number <= cap)
     };
+    let text = |key: &str, max: usize| -> Option<String> {
+        value
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty() && text.chars().count() <= max)
+            .map(str::to_string)
+    };
+    // What the model takes, as the machine's own definition of it says.
+    let input_modalities = value
+        .get("inputModalities")
+        .and_then(serde_json::Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|modality| !modality.is_empty() && modality.chars().count() <= 32)
+                .take(8)
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .filter(|modalities| !modalities.is_empty());
     Some(DshModelEntry {
         context_window: bound("contextWindow", 100_000_000),
         max_tokens: bound("maxTokens", 10_000_000),
+        description: text("description", 512),
+        image_pixel_budget: bound("imagePixelBudget", i64::MAX),
+        image_max_bytes: bound("imageMaxBytes", i64::MAX),
+        system_prompt_update: text("systemPromptUpdate", 64),
+        tool_update: text("toolUpdate", 64),
+        input_modalities,
         ..entry_of(id, value.get("name").and_then(serde_json::Value::as_str))
     })
 }
@@ -954,8 +982,7 @@ fn own_route_rows(
                 .unwrap_or(DshModelEntry {
                     id: model.id.clone(),
                     name: model.name.clone(),
-                    context_window: None,
-                    max_tokens: None,
+                    ..Default::default()
                 });
             listed.push(DshOwnRouteModel {
                 model: entry,
@@ -990,8 +1017,7 @@ fn own_route_rows(
                     .unwrap_or(DshModelEntry {
                         id: row.model.clone(),
                         name: row.name.clone().filter(|name| !name.trim().is_empty()),
-                        context_window: None,
-                        max_tokens: None,
+                        ..Default::default()
                     });
                 listed.push(DshOwnRouteModel { model: entry, raw });
             }
@@ -2585,5 +2611,48 @@ mod tests {
         assert_eq!(rows[0].value, r#"["deepseek-official","glm-5.4"]"#);
         assert_eq!(rows[0].name, "glm-5.4 name");
         assert!(rows[0].is_current);
+    }
+
+    #[test]
+    fn a_model_definition_is_carried_as_far_as_its_bounds_allow() {
+        let whole = plan_model_value(&serde_json::json!({
+            "id": "glm-5.4", "name": " GLM 5.4 ", "description": "the model",
+            "contextWindow": 200_000, "maxTokens": 8192,
+            "imagePixelBudget": 1000, "imageMaxBytes": 3_000_000,
+            "systemPromptUpdate": "append", "toolUpdate": "replace",
+            "inputModalities": ["text", " image ", "", "pdf"]
+        }))
+        .unwrap();
+        assert_eq!(
+            whole,
+            DshModelEntry {
+                id: "glm-5.4".into(),
+                name: Some("GLM 5.4".into()),
+                context_window: Some(200_000),
+                max_tokens: Some(8192),
+                description: Some("the model".into()),
+                image_pixel_budget: Some(1000),
+                image_max_bytes: Some(3_000_000),
+                system_prompt_update: Some("append".into()),
+                tool_update: Some("replace".into()),
+                input_modalities: Some(vec![
+                    "text".to_string(),
+                    "image".to_string(),
+                    "pdf".to_string()
+                ]),
+            }
+        );
+        // Past a bound, or not of the kind: left out, the rest kept.
+        let partial = plan_model_value(&serde_json::json!({
+            "id": "glm-5.4", "description": "   ", "maxTokens": 0, "imagePixelBudget": -1,
+            "toolUpdate": 64, "inputModalities": ["   ", ""]
+        }))
+        .unwrap();
+        assert_eq!(partial.description, None);
+        assert_eq!(partial.max_tokens, None);
+        assert_eq!(partial.image_pixel_budget, None);
+        assert_eq!(partial.tool_update, None);
+        assert_eq!(partial.input_modalities, None);
+        assert_eq!(partial.id, "glm-5.4");
     }
 }

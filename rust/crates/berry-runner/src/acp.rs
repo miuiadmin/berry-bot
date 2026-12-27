@@ -1939,15 +1939,34 @@ impl AgentAdapter for AcpAdapter {
         if let Some(key) = self.flavor {
             crate::flavors::apply_flavor_env(key, &mut cmd);
         }
+        let dsh = self.flavor == Some("dsh");
+        if dsh {
+            // The session's permission mode reaches dsh's sandbox only here:
+            // dsh reads DSH_PERMISSION_MODE when it starts and has no mode
+            // call of its own. A machine that set the variable keeps it.
+            let machine_set =
+                std::env::var_os("DSH_PERMISSION_MODE").is_some_and(|value| !value.is_empty());
+            if let Some(mode) = crate::model_launch::dsh_permission_env(
+                ctx.session_config.permission_mode.as_deref(),
+                machine_set,
+            ) {
+                cmd.env("DSH_PERMISSION_MODE", mode);
+            }
+        }
         // dsh: the session's model routes as an overlay the process is
         // patched with, and the keys its routes read (E-08). The overlay is
-        // removed when the turn is over.
-        let _overlay = if self.flavor == Some("dsh") {
+        // removed when the turn is over. A plan that cannot be written — one
+        // of its routes carries a credential, or the disk is full — is not
+        // thrown at the session: it starts without the route table and runs
+        // on the machine's own route (the hub's catalog models then fail to
+        // switch and roll back), which is better than not starting at all.
+        let _overlay = if dsh {
             match ctx.model_launch.as_ref() {
                 Some(launch) => match crate::model_launch::write_dsh_overlay(
                     launch,
                     ctx.relay.as_ref(),
                     &crate::model_launch::dsh_overlay_dir(),
+                    ctx.native_session_id.as_deref(),
                 ) {
                     Ok(Some(overlay)) => {
                         cmd.arg("--patch").arg(&overlay.path);
@@ -1956,10 +1975,18 @@ impl AgentAdapter for AcpAdapter {
                     }
                     Ok(None) => None,
                     Err(err) => {
-                        let message =
-                            format!("the session's model routes could not be written: {err}");
-                        emit_error(&events, &ctx.turn_id, &message);
-                        return AdapterOutcome::failed(message);
+                        tracing::warn!(
+                            session_id = %ctx.session_id,
+                            error = %err,
+                            "the session's dsh routes could not be written; starting without them"
+                        );
+                        emit_notice(
+                            &events,
+                            &format!(
+                                "The session's model routes could not be mounted ({err}); it runs on this machine's own route."
+                            ),
+                        );
+                        None
                     }
                 },
                 None => None,

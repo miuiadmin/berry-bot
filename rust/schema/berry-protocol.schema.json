@@ -16102,7 +16102,7 @@
           "type": "object"
         },
         "DshModelEntry": {
-          "description": "A model as a launch plan may carry it.",
+          "description": "A model as a launch plan may carry it. The fields past the id are what a\nmodel row may say of itself; dsh validates them when it composes its\nconfiguration, so an invalid one is reported there.",
           "properties": {
             "contextWindow": {
               "format": "int64",
@@ -16111,8 +16111,38 @@
                 "null"
               ]
             },
+            "description": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "id": {
               "type": "string"
+            },
+            "imageMaxBytes": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "imagePixelBudget": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "inputModalities": {
+              "description": "What the model takes (`text`, `image`): the `llm-deepseek` row keeps\nthem as they are, a `llm-pi-ai` row writes them as `input`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
             },
             "maxTokens": {
               "format": "int64",
@@ -16122,6 +16152,18 @@
               ]
             },
             "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "systemPromptUpdate": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "toolUpdate": {
               "type": [
                 "string",
                 "null"

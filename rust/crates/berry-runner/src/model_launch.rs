@@ -20,8 +20,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use berry_protocol::{
-    CLAUDE_LAUNCH_ENV_KEYS, DSH_DEFAULT_PROTOCOL, DshLaunch, DshModelEntry, DshOwnRouteModel,
-    ModelLaunchPlan, RelayGrant, normalize_gateway_url,
+    CLAUDE_LAUNCH_ENV_KEYS, DSH_DEFAULT_PROTOCOL, DSH_OWN_ROUTE, DSH_PROTOCOLS, DshLaunch,
+    DshModelEntry, DshRoute, ModelLaunchPlan, RelayGrant, dsh_route_address, find_inline_secret,
+    normalize_gateway_url,
 };
 
 /// Output cap a dsh model row gets when its definition names none: gateways
@@ -222,6 +223,7 @@ impl Drop for ClaudeLaunchSettings {
 /// What a dsh process is given for a turn: the overlay it is started with
 /// (`--patch`), and the environment its routes read their keys from. The
 /// file goes when the turn is over.
+#[derive(Debug)]
 pub struct DshOverlay {
     pub path: PathBuf,
     pub env: BTreeMap<String, String>,
@@ -233,80 +235,334 @@ impl Drop for DshOverlay {
     }
 }
 
-/// Where the session overlays are written (a fresh file per turn).
+/// Where the session overlays are written (a fresh file per turn): within
+/// the runner's state, this user's own.
 pub fn dsh_overlay_dir() -> PathBuf {
-    std::env::temp_dir()
-        .join("berry-runner")
-        .join("dsh-overlays")
+    crate::state::resolve_state_dir_or_default(None)
+        .map(|dir| dir.join("tmp").join("dsh-overlays"))
+        .unwrap_or_else(|| {
+            std::env::temp_dir()
+                .join("berry-runner")
+                .join("dsh-overlays")
+        })
 }
 
-/// A dsh model row as the overlay writes it: the definition as it was given,
-/// with an output cap when it names none.
-fn dsh_model_row(entry: &DshModelEntry, raw: Option<&serde_json::Value>) -> serde_json::Value {
-    let mut row = raw
-        .cloned()
-        .unwrap_or_else(|| serde_json::json!({ "id": entry.id }));
-    if row.get("id").and_then(serde_json::Value::as_str) != Some(entry.id.as_str()) {
-        row = serde_json::json!({ "id": entry.id });
-    }
-    let object = row.as_object_mut().expect("a model row is an object");
-    if let Some(name) = entry.name.as_deref().filter(|name| !name.trim().is_empty())
-        && object
-            .get("name")
-            .and_then(serde_json::Value::as_str)
-            .is_none_or(str::is_empty)
-    {
-        object.insert("name".into(), name.into());
-    }
-    let context_window = object
-        .get("contextWindow")
-        .and_then(serde_json::Value::as_i64);
+/// Modalities dsh's `llm-pi-ai` plugin accepts on a model row (any other
+/// invalidates the whole block).
+const DSH_PI_AI_INPUT_MODALITIES: &[&str] = &["text", "image"];
+
+/// A model row with an output cap: its own when it names one, else the
+/// fallback, never above a smaller `contextWindow` the row declares.
+fn with_output_cap(mut row: serde_json::Value) -> serde_json::Value {
+    let Some(object) = row.as_object_mut() else {
+        return row;
+    };
     let has_cap = object
         .get("maxTokens")
         .and_then(serde_json::Value::as_i64)
         .is_some_and(|max| max > 0);
-    if !has_cap {
-        object.insert(
-            "maxTokens".into(),
-            context_window
-                .filter(|window| *window > 0)
-                .unwrap_or(DSH_FALLBACK_MAX_TOKENS)
-                .min(DSH_FALLBACK_MAX_TOKENS)
-                .into(),
-        );
+    if has_cap {
+        return row;
     }
+    let context_window = object
+        .get("contextWindow")
+        .and_then(serde_json::Value::as_i64)
+        .filter(|window| *window > 0);
+    object.insert(
+        "maxTokens".into(),
+        context_window
+            .unwrap_or(DSH_FALLBACK_MAX_TOKENS)
+            .min(DSH_FALLBACK_MAX_TOKENS)
+            .into(),
+    );
     row
 }
 
-fn dsh_models(
-    rows: &[DshModelEntry],
-    raw_of: impl Fn(&DshModelEntry) -> Option<serde_json::Value>,
-) -> serde_json::Value {
-    rows.iter()
-        .map(|entry| dsh_model_row(entry, raw_of(entry).as_ref()))
-        .collect::<Vec<_>>()
-        .into()
+fn put_text(
+    row: &mut serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    value: &Option<String>,
+) {
+    if let Some(value) = value.as_deref().filter(|value| !value.trim().is_empty()) {
+        row.insert(key.to_string(), value.into());
+    }
+}
+
+fn put_number(
+    row: &mut serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    value: &Option<i64>,
+) {
+    if let Some(value) = value.filter(|value| *value > 0) {
+        row.insert(key.to_string(), value.into());
+    }
+}
+
+/// A model of the machine's own route (`llm-deepseek`) as the overlay writes
+/// it: the definition as the plan carries it — a patch replaces the row
+/// whole, so what the machine's own configuration says of the model is said
+/// again here — and an output cap when it names none. What the model takes
+/// keeps its own name on this row.
+fn dsh_own_entry(entry: &DshModelEntry) -> serde_json::Value {
+    let mut row = serde_json::Map::new();
+    row.insert("id".into(), entry.id.clone().into());
+    put_text(&mut row, "name", &entry.name);
+    put_text(&mut row, "description", &entry.description);
+    put_number(&mut row, "contextWindow", &entry.context_window);
+    put_number(&mut row, "maxTokens", &entry.max_tokens);
+    put_number(&mut row, "imagePixelBudget", &entry.image_pixel_budget);
+    put_number(&mut row, "imageMaxBytes", &entry.image_max_bytes);
+    put_text(&mut row, "systemPromptUpdate", &entry.system_prompt_update);
+    put_text(&mut row, "toolUpdate", &entry.tool_update);
+    if let Some(modalities) = entry
+        .input_modalities
+        .as_ref()
+        .filter(|modalities| !modalities.is_empty())
+    {
+        row.insert("inputModalities".into(), modalities.clone().into());
+    }
+    with_output_cap(serde_json::Value::Object(row))
+}
+
+/// A model of a `llm-pi-ai` route as the overlay writes it when the route did
+/// not define it: what the plan says of it, with what it takes as `input`.
+fn dsh_pi_ai_entry(entry: &DshModelEntry) -> serde_json::Value {
+    let mut row = serde_json::Map::new();
+    row.insert("id".into(), entry.id.clone().into());
+    put_text(&mut row, "name", &entry.name);
+    put_number(&mut row, "contextWindow", &entry.context_window);
+    put_number(&mut row, "maxTokens", &entry.max_tokens);
+    let input: Vec<&str> = entry
+        .input_modalities
+        .iter()
+        .flatten()
+        .filter(|modality| DSH_PI_AI_INPUT_MODALITIES.contains(&modality.as_str()))
+        .map(String::as_str)
+        .collect();
+    if !input.is_empty() {
+        row.insert("input".into(), input.into());
+    }
+    with_output_cap(serde_json::Value::Object(row))
+}
+
+/// A route says something besides its address, key and models that could be
+/// a credential: it is not written anywhere. `Err` names what was wrong with
+/// the route table, never anything in it.
+fn refuse_secrets(where_: &str, value: &serde_json::Value) -> Result<(), String> {
+    match find_inline_secret(value) {
+        Some(path) => Err(format!(
+            "a dsh route of the launch plan carries a credential ({where_}.{path}); the plan is not used"
+        )),
+        None => Ok(()),
+    }
+}
+
+/// A model row of a `llm-pi-ai` route: the route's own definition of it when
+/// it has one for this id (written as it was, with an output cap), else what
+/// the plan says of it.
+fn dsh_route_model(
+    entry: &DshModelEntry,
+    raw: Option<&serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    match raw {
+        Some(defined)
+            if defined.is_object()
+                && defined.get("id").and_then(serde_json::Value::as_str)
+                    == Some(entry.id.as_str()) =>
+        {
+            refuse_secrets("models", defined)?;
+            Ok(with_output_cap(defined.clone()))
+        }
+        _ => Ok(dsh_pi_ai_entry(entry)),
+    }
+}
+
+/// What a catalog route's provider definition names itself: the fields the
+/// plan states, which what the route said besides does not overwrite.
+const ROUTE_STATED: &[&str] = &["displayName", "api", "baseURL", "apiKeyEnv", "models"];
+
+/// A catalog route as the `llm-pi-ai` plugin takes it: spoken to through the
+/// hub's relay, with what the route that filed the gateway said besides, and
+/// each model as that route defined it. `only` narrows the models to one.
+fn dsh_route_provider(
+    route: &DshRoute,
+    relay_url: &str,
+    only: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    if let Some(provider) = &route.provider {
+        refuse_secrets("provider", provider)?;
+    }
+    let mut provider = serde_json::json!({
+        "displayName": route.display_name,
+        "api": route.api.clone().unwrap_or_else(|| DSH_DEFAULT_PROTOCOL.to_string()),
+        "baseURL": format!("{}/dsh/{}", relay_url.trim_end_matches('/'), route.source_id),
+        "apiKeyEnv": route.api_key_env,
+    });
+    if let (Some(object), Some(extra)) = (
+        provider.as_object_mut(),
+        route
+            .provider
+            .as_ref()
+            .and_then(serde_json::Value::as_object),
+    ) {
+        for (key, value) in extra {
+            // What the route said besides address, key and models.
+            if !ROUTE_STATED.contains(&key.as_str()) {
+                object.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    let mut models = Vec::new();
+    for entry in &route.models {
+        if let Some(only) = only
+            && entry.id != only
+        {
+            continue;
+        }
+        let raw = route.raw_models.as_ref().and_then(|raw| raw.get(&entry.id));
+        models.push(dsh_route_model(entry, raw)?);
+    }
+    provider["models"] = models.into();
+    Ok(provider)
 }
 
 /// Fields of the fixed route's own config that the pointed route replaces.
 const FIXED_ROUTE_REPLACED: &[&str] = &["baseURL", "apiKeyEnv", "models", "model"];
 
+/// The provider and the model a dsh session was last run on, as dsh keeps
+/// them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DshLastUsedModel {
+    pub provider: String,
+    pub model: String,
+}
+
+/// dsh's own record of where a session resumes: the selection it has not run
+/// on yet (`pending`), then the one it last ran (`last_used`).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct DshModelSelection {
+    pub pending: Option<DshLastUsedModel>,
+    pub last_used: Option<DshLastUsedModel>,
+}
+
+/// `$DSH_HOME`, else `~/.dsh`.
+pub fn dsh_home() -> Option<PathBuf> {
+    std::env::var_os("DSH_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".dsh")))
+}
+
+/// Read dsh's own record of what a session last ran on: its project cache
+/// (`storages/session_projcache/sessions/<id>.json`) keeps
+/// `modelSelection.{pending,lastUsed}`, and `session/resume` opens the
+/// session on that provider, by name. dsh's files are read here, never
+/// written; one that is not there, or not as expected, says nothing.
+pub fn read_dsh_model_selection(home: Option<&Path>, native_session_id: &str) -> DshModelSelection {
+    if native_session_id.is_empty()
+        || !native_session_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+    {
+        return DshModelSelection::default();
+    }
+    let Some(home) = home else {
+        return DshModelSelection::default();
+    };
+    let path = home
+        .join("storages")
+        .join("session_projcache")
+        .join("sessions")
+        .join(format!("{native_session_id}.json"));
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .map(|record| parse_dsh_model_selection(&record))
+        .unwrap_or_default()
+}
+
+/// [`read_dsh_model_selection`] over a record as read: `record.rows.
+/// modelSelection.val`.
+pub fn parse_dsh_model_selection(record: &serde_json::Value) -> DshModelSelection {
+    let value = record
+        .pointer("/record/rows/modelSelection/val")
+        .and_then(serde_json::Value::as_object);
+    let pick = |candidate: Option<&serde_json::Value>| -> Option<DshLastUsedModel> {
+        let provider = candidate?.get("provider")?.as_str()?;
+        let model = candidate?.get("model")?.as_str()?;
+        (!provider.is_empty() && !model.is_empty()).then(|| DshLastUsedModel {
+            provider: provider.to_string(),
+            model: model.to_string(),
+        })
+    };
+    DshModelSelection {
+        pending: pick(value.and_then(|value| value.get("pending"))),
+        last_used: pick(value.and_then(|value| value.get("lastUsed"))),
+    }
+}
+
+/// Providers to define under a name this table does not have, each for the
+/// one model the session last ran: `(provider, model id)`. dsh opens a
+/// session on its pending selection, else on the one it last ran, by name; a
+/// name the plan's table does not define and the session does not open at
+/// all (a gateway's name from before, one the catalog does not hold for this
+/// machine now). Only a session that is opened again has run on anything.
+pub fn dsh_providers_to_define(
+    selection: &DshModelSelection,
+    dsh: &DshLaunch,
+) -> Vec<(String, String)> {
+    let defined: std::collections::HashSet<&str> = std::iter::once(DSH_OWN_ROUTE)
+        .chain(dsh.routes.iter().map(|route| route.route.as_str()))
+        .chain(dsh.own_routes.iter().map(|route| route.route.as_str()))
+        .collect();
+    let mut seeds = Vec::new();
+    for wanted in [selection.pending.as_ref(), selection.last_used.as_ref()]
+        .into_iter()
+        .flatten()
+    {
+        // The pending one first; a name is defined once.
+        if defined.contains(wanted.provider.as_str())
+            || seeds
+                .iter()
+                .any(|(provider, _)| provider == &wanted.provider)
+        {
+            continue;
+        }
+        seeds.push((wanted.provider.clone(), wanted.model.clone()));
+    }
+    seeds
+}
+
 /// The overlay rows of a dsh launch plan, as `{id, config}` plugin rows (a
 /// patch replaces a plugin's config whole), before the file is written.
+///
+/// Only environment variable names (`apiKeyEnv`) appear in the rows: secret
+/// key values are never written to disk, and a route of the plan that carries
+/// one is refused before anything is written (`Err`).
+///
+/// `also_known_as` are providers to define besides the routes, under a name
+/// the session was last run on ([`dsh_providers_to_define`]).
 pub fn dsh_overlay_rows(
     dsh: &DshLaunch,
     relay_url: Option<&str>,
     env: &mut BTreeMap<String, String>,
     token: Option<&str>,
-) -> Vec<serde_json::Value> {
+    also_known_as: &[(String, String)],
+) -> Result<Vec<serde_json::Value>, String> {
     let mut rows = Vec::new();
     // The machine's own fixed route, with the catalog's models of its gateway.
     if let Some(own) = &dsh.own {
+        refuse_secrets("ownRoute", &own.config)?;
         let mut config = own.config.clone();
         if !config.is_object() {
             config = serde_json::json!({});
         }
-        config["models"] = dsh_models(&own.models, |_| None);
+        config["models"] = own
+            .models
+            .iter()
+            .map(dsh_own_entry)
+            .collect::<Vec<_>>()
+            .into();
         rows.push(serde_json::json!({ "id": "llm-deepseek", "config": config }));
     }
     // The fixed route of a machine whose own routes another tool wrote,
@@ -315,6 +571,7 @@ pub fn dsh_overlay_rows(
         && relay_url.is_some()
         && let Some(token) = token
     {
+        refuse_secrets("fixedRoute", &fixed.original)?;
         let mut config = fixed.original.clone();
         if let Some(object) = config.as_object_mut() {
             for field in FIXED_ROUTE_REPLACED {
@@ -327,13 +584,37 @@ pub fn dsh_overlay_rows(
         config["models"] = fixed
             .models
             .iter()
-            .map(|model| dsh_model_row(&model.model, None))
+            .map(|model| dsh_own_entry(&model.model))
             .collect::<Vec<_>>()
             .into();
         env.insert(fixed.api_key_env.clone(), token.to_string());
         rows.push(serde_json::json!({ "id": "llm-deepseek", "config": config }));
     }
     let mut providers = serde_json::Map::new();
+    // The machine's own routes, written back beside the catalog's with what
+    // the machine has for them (their keys are the machine's own): each as
+    // the machine has it, with the models the session lists on it.
+    for own in &dsh.own_routes {
+        if providers.contains_key(&own.route) {
+            continue;
+        }
+        refuse_secrets("ownRoute", &own.config)?;
+        let mut config = own.config.clone();
+        if !config.is_object() {
+            config = serde_json::json!({});
+        }
+        if let Some(object) = config.as_object_mut() {
+            object.remove("models");
+        }
+        config["models"] = own
+            .models
+            .iter()
+            .map(|model| dsh_route_model(&model.model, model.raw.as_ref()))
+            .collect::<Result<Vec<_>, _>>()?
+            .into();
+        providers.insert(own.route.clone(), config);
+    }
+    // The catalog's gateways, each mounted through the relay.
     for route in &dsh.routes {
         if route.key_here {
             // The machine reaches this gateway with its own dsh configuration;
@@ -343,68 +624,110 @@ pub fn dsh_overlay_rows(
         let Some(url) = relay_url else {
             continue;
         };
-        let raw = route.raw_models.clone().unwrap_or_default();
-        let mut provider = serde_json::json!({
-            "displayName": route.display_name,
-            "api": route.api.clone().unwrap_or_else(|| DSH_DEFAULT_PROTOCOL.to_string()),
-            "baseURL": format!("{}/dsh/{}", url.trim_end_matches('/'), route.source_id),
-            "apiKeyEnv": route.api_key_env,
-            "models": dsh_models(&route.models, |entry| raw.get(&entry.id).cloned()),
-        });
-        if let (Some(object), Some(extra)) = (
-            provider.as_object_mut(),
-            route
-                .provider
-                .as_ref()
-                .and_then(serde_json::Value::as_object),
-        ) {
-            for (key, value) in extra {
-                // What the route said besides address, key and models.
-                if !["displayName", "api", "baseURL", "apiKeyEnv", "models"].contains(&key.as_str())
-                {
-                    object.insert(key.clone(), value.clone());
-                }
-            }
-        }
+        let provider = dsh_route_provider(route, url, None)?;
         if let Some(token) = token {
             env.insert(route.api_key_env.clone(), token.to_string());
         }
         providers.insert(route.route.clone(), provider);
     }
-    // The machine's own routes, written back beside the catalog's with what
-    // the machine has for them (their keys are the machine's own).
-    for own in &dsh.own_routes {
-        if providers.contains_key(&own.route) {
+    // A provider the session was last run on, by a name this table does not
+    // have: dsh opens the session on that name or not at all, so it is
+    // defined here, for the one model the session last ran — as the route
+    // that has that model, else as the first of the catalog's, else as the
+    // pointed fixed route, else as the machine's own. The session is moved to
+    // the model the hub has for it as soon as it is open; this is for opening
+    // it.
+    let mounted: Vec<&DshRoute> = dsh
+        .routes
+        .iter()
+        .filter(|route| !route.key_here && relay_url.is_some())
+        .collect();
+    for (provider, model_id) in also_known_as {
+        if provider.is_empty() || providers.contains_key(provider) {
             continue;
         }
-        let mut config = own.config.clone();
-        if !config.is_object() {
-            config = serde_json::json!({});
-        }
-        config["models"] = own
-            .models
+        let only_model = with_output_cap(serde_json::json!({ "id": model_id }));
+        let defined = if let Some(like) = mounted
             .iter()
-            .map(|model: &DshOwnRouteModel| dsh_model_row(&model.model, model.raw.as_ref()))
-            .collect::<Vec<_>>()
-            .into();
-        providers.insert(own.route.clone(), config);
+            .find(|route| route.models.iter().any(|entry| entry.id == *model_id))
+        {
+            // That route under the other name, for that one model — the same
+            // definition, field for field. dsh checks the route when it opens
+            // the session: a provider's own settings (`reasoning` among them)
+            // and the model's raw definition say which efforts the model has.
+            // Written from the list's entry alone, the effort a session was
+            // saved with was refused as one the model does not support, and
+            // no process could open that session again (2026-12-25: sessions
+            // saved on a gateway's name from before a rename).
+            if let Some(token) = token {
+                env.insert(like.api_key_env.clone(), token.to_string());
+            }
+            dsh_route_provider(like, relay_url.unwrap_or_default(), Some(model_id))?
+        } else if let Some(first) = mounted.first() {
+            serde_json::json!({
+                "api": first.api.clone().unwrap_or_else(|| DSH_DEFAULT_PROTOCOL.to_string()),
+                "baseURL": format!("{}/dsh/{}", relay_url.unwrap_or_default().trim_end_matches('/'), first.source_id),
+                "apiKeyEnv": first.api_key_env,
+                "models": [only_model],
+            })
+        } else if let Some(fixed) = dsh.fixed.iter().find(|fixed| !fixed.base_url.is_empty()) {
+            // The pointed fixed route is the machine's own route: it speaks
+            // whatever protocol that route speaks, and its address is the one
+            // that protocol asks for.
+            let fixed_api = fixed
+                .original
+                .get("api")
+                .and_then(serde_json::Value::as_str)
+                .filter(|api| DSH_PROTOCOLS.contains(api))
+                .unwrap_or(DSH_DEFAULT_PROTOCOL);
+            serde_json::json!({
+                "api": fixed_api,
+                "baseURL": dsh_route_address(&fixed.base_url, Some(fixed_api)),
+                "apiKeyEnv": fixed.api_key_env,
+                "models": [only_model],
+            })
+        } else if let Some(own) = &dsh.own {
+            // The machine's own route, which the plan carries anyway: the
+            // session opens on the name it has.
+            let mut definition = own.config.clone();
+            if let Some(object) = definition.as_object_mut() {
+                object.remove("models");
+                object.remove("model");
+            }
+            definition["models"] = serde_json::json!([only_model]);
+            definition
+        } else {
+            continue;
+        };
+        providers.insert(provider.clone(), defined);
     }
     if !providers.is_empty() || (dsh.own.is_none() && dsh.fixed.is_none()) {
         rows.push(serde_json::json!({ "id": "llm-pi-ai", "config": { "providers": providers } }));
     }
-    rows
+    Ok(rows)
 }
 
 /// Write the session's dsh overlay under `dir` (mode 0600, a fresh file each
 /// time) and say what the process is given. `None` when the plan mounts
 /// nothing.
+///
+/// A session opened again (`native_session_id`) is opened on the provider it
+/// last ran, by name: one the plan's table does not have is defined on it,
+/// for that model ([`dsh_providers_to_define`]).
 pub fn write_dsh_overlay(
     launch: &ModelLaunchPlan,
     relay: Option<&RelayGrant>,
     dir: &Path,
+    native_session_id: Option<&str>,
 ) -> Result<Option<DshOverlay>, String> {
     let Some(dsh) = launch.dsh.as_ref() else {
         return Ok(None);
+    };
+    let also_known_as = match native_session_id {
+        Some(id) => {
+            dsh_providers_to_define(&read_dsh_model_selection(dsh_home().as_deref(), id), dsh)
+        }
+        None => Vec::new(),
     };
     let mut env = BTreeMap::new();
     let rows = dsh_overlay_rows(
@@ -412,7 +735,8 @@ pub fn write_dsh_overlay(
         relay.map(|relay| relay.url_base.as_str()),
         &mut env,
         relay.map(|relay| relay.token.as_str()),
-    );
+        &also_known_as,
+    )?;
     if rows.is_empty() {
         return Ok(None);
     }
@@ -426,6 +750,28 @@ pub fn write_dsh_overlay(
     let path = dir.join(format!("dsh-catalog-{}-{nanos:x}.yml", std::process::id()));
     write_secret(&path, yaml.as_bytes())?;
     Ok(Some(DshOverlay { path, env }))
+}
+
+/// `DSH_PERMISSION_MODE` for a dsh process, from the session's permission
+/// mode. dsh reads it when it starts and has no mode call of its own, so this
+/// is the only way a mode reaches its sandbox; a switch mid-session stays a
+/// Berry-side approval decision over `request_permission`. `read-only` pins
+/// its read-only preset; `yolo` — and a session that says nothing,
+/// auto-approval being the default for dsh — lets it run everything;
+/// `default` and `safe-yolo` leave it to dsh's own default. A machine that
+/// set the variable (`machine_set`) keeps it.
+pub fn dsh_permission_env(
+    permission_mode: Option<&str>,
+    machine_set: bool,
+) -> Option<&'static str> {
+    if machine_set {
+        return None;
+    }
+    match permission_mode {
+        Some("read-only") => Some("read-only"),
+        None | Some("yolo") => Some("danger-full-access"),
+        Some(_) => None,
+    }
 }
 
 /// Write a file only this user may read (0600), atomically.
@@ -670,6 +1016,9 @@ mod tests {
                         name: Some("GLM 5.4".into()),
                         context_window: Some(1048576),
                         max_tokens: None,
+                        description: Some("GLM 5.4 on the gateway".into()),
+                        input_modalities: Some(vec!["text".into(), "image".into()]),
+                        ..Default::default()
                     },
                 }],
             }),
@@ -681,12 +1030,18 @@ mod tests {
                 api_key_env: "BERRY_DSH_KEY_dddddddd".into(),
                 api: Some("openai-responses".into()),
                 provider: Some(json!({"reasoning": "high", "baseURL": "not-this"})),
-                models: vec![DshModelEntry {
-                    id: "gpt-x".into(),
-                    name: None,
-                    context_window: None,
-                    max_tokens: None,
-                }],
+                models: vec![
+                    DshModelEntry {
+                        id: "gpt-x".into(),
+                        ..Default::default()
+                    },
+                    DshModelEntry {
+                        id: "gpt-y".into(),
+                        name: Some("GPT Y".into()),
+                        input_modalities: Some(vec!["text".into(), "image".into(), "pdf".into()]),
+                        ..Default::default()
+                    },
+                ],
                 raw_models: Some(Map::from([(
                     "gpt-x".to_string(),
                     json!({"id": "gpt-x", "name": "GPT X", "maxTokens": 4096}),
@@ -699,9 +1054,7 @@ mod tests {
                 models: vec![DshOwnRouteModel {
                     model: DshModelEntry {
                         id: "glm-5.4".into(),
-                        name: None,
-                        context_window: None,
-                        max_tokens: None,
+                        ..Default::default()
                     },
                     raw: Some(json!({"id": "glm-5.4", "name": "GLM 5.4"})),
                 }],
@@ -719,7 +1072,9 @@ mod tests {
             Some(&relay().url_base),
             &mut env,
             Some(&relay().token),
-        );
+            &[],
+        )
+        .unwrap();
         assert_eq!(
             rows.len(),
             2,
@@ -737,7 +1092,17 @@ mod tests {
             "what the route said otherwise stays"
         );
         assert!(fixed["config"].get("model").is_none(), "replaced fields go");
-        assert_eq!(fixed["config"]["models"][0]["name"], "GLM 5.4");
+        let model = &fixed["config"]["models"][0];
+        assert_eq!(model["name"], "GLM 5.4");
+        // A patch replaces the row whole: what the plan says of the model is
+        // said again, as the machine's own route writes it.
+        assert_eq!(model["description"], "GLM 5.4 on the gateway");
+        assert_eq!(model["contextWindow"], 1048576);
+        assert_eq!(model["inputModalities"], json!(["text", "image"]));
+        assert_eq!(
+            model["maxTokens"], 131072,
+            "an output cap when it names none"
+        );
         let providers = &rows[1]["config"]["providers"];
         assert_eq!(
             providers["berry-dddddddd"]["baseURL"],
@@ -749,6 +1114,12 @@ mod tests {
             "the gateway's own definition"
         );
         assert_eq!(providers["berry-dddddddd"]["reasoning"], "high");
+        // A model the route did not define: what the plan says of it, with
+        // what it takes as `input` — only what the plugin accepts.
+        let undefined = &providers["berry-dddddddd"]["models"][1];
+        assert_eq!(undefined["id"], "gpt-y");
+        assert_eq!(undefined["input"], json!(["text", "image"]));
+        assert_eq!(undefined["maxTokens"], 131072);
         assert_eq!(
             providers["berry-dddddddd"]["baseURL"],
             "https://hub.test/api/v1/relay/dsh/src_dddddddd",
@@ -812,14 +1183,19 @@ mod tests {
         // No token: the pointed route has nowhere to go and the catalog's
         // routes are not mounted, so the process is not patched at all.
         assert!(
-            write_dsh_overlay(&launch, None, std::path::Path::new("/nonexistent-ignored"))
-                .unwrap()
-                .is_none()
+            write_dsh_overlay(
+                &launch,
+                None,
+                std::path::Path::new("/nonexistent-ignored"),
+                None
+            )
+            .unwrap()
+            .is_none()
         );
 
         let dir =
             std::env::temp_dir().join(format!("berry-dsh-overlay-test-{}", std::process::id()));
-        let overlay = write_dsh_overlay(&launch, Some(&relay()), &dir)
+        let overlay = write_dsh_overlay(&launch, Some(&relay()), &dir, None)
             .unwrap()
             .expect("an overlay");
         let text = std::fs::read_to_string(&overlay.path).unwrap();
@@ -864,5 +1240,390 @@ mod tests {
         drop(overlay);
         assert!(!path.exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    /// A plan with one catalog route through the relay and nothing else.
+    fn route_launch(provider: Option<serde_json::Value>) -> ModelLaunchPlan {
+        use berry_protocol::{DshLaunch, DshModelEntry, DshRoute};
+        ModelLaunchPlan {
+            catalog_revision: 1,
+            model: None,
+            claude: None,
+            dsh: Some(DshLaunch {
+                routes: vec![DshRoute {
+                    route: "berry-dddddddd".into(),
+                    display_name: "gpt".into(),
+                    source_id: "src_dddddddd".into(),
+                    base_url: "https://gpt.example.com/v1".into(),
+                    api_key_env: "BERRY_DSH_KEY_dddddddd".into(),
+                    api: None,
+                    provider,
+                    models: vec![DshModelEntry {
+                        id: "gpt-x".into(),
+                        ..Default::default()
+                    }],
+                    raw_models: None,
+                    key_here: false,
+                }],
+                ..Default::default()
+            }),
+        }
+    }
+
+    #[test]
+    fn a_route_that_carries_a_credential_is_refused_and_nothing_is_written() {
+        use berry_protocol::{
+            DshFixedModel, DshFixedRoute, DshLaunch, DshModelEntry, DshOwnRouteModel,
+            DshOwnRouteRow,
+        };
+        // What was wrong and where, never anything of it.
+        for (where_, launch) in [
+            (
+                "provider",
+                route_launch(Some(json!({"apiKey": "sk-the-provider-key"}))),
+            ),
+            ("models", {
+                let mut launch = route_launch(None);
+                launch.dsh.as_mut().unwrap().routes[0].raw_models = Some(Map::from([(
+                    "gpt-x".to_string(),
+                    json!({"id": "gpt-x", "authToken": "the-model-token"}),
+                )]));
+                launch
+            }),
+            (
+                "fixedRoute",
+                ModelLaunchPlan {
+                    dsh: Some(DshLaunch {
+                        fixed: Some(DshFixedRoute {
+                            original: json!({"api": "anthropic-messages", "headers": {"password": "the-fixed-password"}}),
+                            base_url: "https://hub.test/api/v1/relay/dsh/fixed".into(),
+                            api_key_env: "BERRY_DSH_KEY_FIXED".into(),
+                            models: vec![DshFixedModel {
+                                source_id: "src_aaaaaaaa".into(),
+                                model: DshModelEntry {
+                                    id: "glm-5.4".into(),
+                                    ..Default::default()
+                                },
+                            }],
+                        }),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            ),
+            ("ownRoute", {
+                let mut launch = route_launch(None);
+                launch.dsh.as_mut().unwrap().own_routes = vec![DshOwnRouteRow {
+                    route: "super".into(),
+                    config: json!({"apiKeyEnv": "SUPER_KEY", "secretRef": "not-a-secret", "clientSecret": "the-own-secret"}),
+                    models: vec![DshOwnRouteModel {
+                        model: DshModelEntry {
+                            id: "glm-5.4".into(),
+                            ..Default::default()
+                        },
+                        raw: None,
+                    }],
+                }];
+                launch
+            }),
+        ] {
+            let dir = std::env::temp_dir().join(format!(
+                "berry-dsh-refused-{}-{}",
+                std::process::id(),
+                where_
+            ));
+            let err = write_dsh_overlay(&launch, Some(&relay()), &dir, None).unwrap_err();
+            assert!(err.contains(where_), "{where_}: {err}");
+            assert!(err.contains("carries a credential"), "{err}");
+            for secret in [
+                "sk-the-provider-key",
+                "the-model-token",
+                "the-fixed-password",
+                "the-own-secret",
+            ] {
+                assert!(!err.contains(secret), "the message never quotes it: {err}");
+            }
+            assert!(!dir.exists(), "nothing is written: {}", dir.display());
+        }
+        // A name that only says where a key lives is not a key, nor is a
+        // number under a secret-looking name.
+        let launch = route_launch(Some(
+            json!({"apiKeyEnv": "SOME_KEY", "tokenCacheSize": 3, "authRef": "ref-1"}),
+        ));
+        let mut env = Map::new();
+        assert!(
+            dsh_overlay_rows(
+                launch.dsh.as_ref().unwrap(),
+                Some(&relay().url_base),
+                &mut env,
+                Some(&relay().token),
+                &[]
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_session_opened_again_finds_the_provider_it_last_ran_on() {
+        use berry_protocol::{DshFixedModel, DshFixedRoute, DshOwnRoute};
+        // dsh's record: the selection not run on yet, then the one it last ran.
+        let record = json!({"record": {"rows": {"title": {"val": "x"}, "modelSelection": {"val": {
+            "pending": {"provider": "berry-oldgate", "model": "glm-5.4"},
+            "lastUsed": {"provider": "renamed-gateway", "model": "glm-5.3-flash"}
+        }}}}});
+        let selection = parse_dsh_model_selection(&record);
+        assert_eq!(
+            selection,
+            DshModelSelection {
+                pending: Some(DshLastUsedModel {
+                    provider: "berry-oldgate".into(),
+                    model: "glm-5.4".into()
+                }),
+                last_used: Some(DshLastUsedModel {
+                    provider: "renamed-gateway".into(),
+                    model: "glm-5.3-flash".into()
+                }),
+            }
+        );
+        assert_eq!(
+            parse_dsh_model_selection(
+                &json!({"record": {"rows": {"modelSelection": {"val": {"pending": {"provider": "", "model": "x"}, "lastUsed": "junk"}}}}})
+            ),
+            DshModelSelection::default()
+        );
+        assert_eq!(
+            parse_dsh_model_selection(&json!({})),
+            DshModelSelection::default()
+        );
+
+        // The names the table has are not defined again — a route, the
+        // machine's own route, the llm plugin's own provider; the pending one
+        // comes first; a name is defined once.
+        let mut launch = route_launch(None);
+        {
+            let dsh = launch.dsh.as_mut().unwrap();
+            dsh.routes[0].route = "renamed-gateway".into();
+            dsh.own_routes = vec![berry_protocol::DshOwnRouteRow {
+                route: "deepseek-official".into(),
+                config: json!({"api": "anthropic-messages", "baseURL": "https://machine.example.com", "apiKeyEnv": "MACHINE_KEY"}),
+                models: vec![],
+            }];
+        }
+        assert_eq!(
+            dsh_providers_to_define(&selection, launch.dsh.as_ref().unwrap()),
+            vec![("berry-oldgate".to_string(), "glm-5.4".to_string())],
+            "the name a route has now is not defined again"
+        );
+        launch.dsh.as_mut().unwrap().own_routes.clear();
+        launch.dsh.as_mut().unwrap().routes[0].route = "berry-dddddddd".into();
+        assert_eq!(
+            dsh_providers_to_define(&selection, launch.dsh.as_ref().unwrap()),
+            vec![
+                ("berry-oldgate".to_string(), "glm-5.4".to_string()),
+                ("renamed-gateway".to_string(), "glm-5.3-flash".to_string())
+            ]
+        );
+        let twice = DshModelSelection {
+            pending: Some(DshLastUsedModel {
+                provider: "same".into(),
+                model: "a".into(),
+            }),
+            last_used: Some(DshLastUsedModel {
+                provider: "same".into(),
+                model: "b".into(),
+            }),
+        };
+        assert_eq!(
+            dsh_providers_to_define(&twice, launch.dsh.as_ref().unwrap()),
+            vec![("same".to_string(), "a".to_string())]
+        );
+
+        // dsh's file itself, read from where it keeps it — and not read at
+        // all for an id that would not name one.
+        let home = std::env::temp_dir().join(format!("berry-dsh-home-{}", std::process::id()));
+        let sessions = home.join("storages/session_projcache/sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::write(
+            sessions.join("native-1.json"),
+            serde_json::to_vec(&record).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(read_dsh_model_selection(Some(&home), "native-1"), selection);
+        assert_eq!(
+            read_dsh_model_selection(Some(&home), "native-2"),
+            DshModelSelection::default(),
+            "no record says nothing"
+        );
+        assert_eq!(
+            read_dsh_model_selection(Some(&home), "../native-1"),
+            DshModelSelection::default(),
+            "only an id names a record"
+        );
+        let _ = std::fs::remove_dir_all(&home);
+
+        // A name the table does not have is defined on it, for that one model:
+        // as the route that has the model — the same definition, field for
+        // field, with the key variable the route reads.
+        let mut launch = route_launch(Some(json!({"reasoning": "high"})));
+        launch.dsh.as_mut().unwrap().routes[0].models = vec![
+            berry_protocol::DshModelEntry {
+                id: "glm-5.4".into(),
+                ..Default::default()
+            },
+            berry_protocol::DshModelEntry {
+                id: "gpt-x".into(),
+                ..Default::default()
+            },
+        ];
+        launch.dsh.as_mut().unwrap().routes[0].raw_models = Some(Map::from([(
+            "glm-5.4".to_string(),
+            json!({"id": "glm-5.4", "name": "GLM 5.4", "reasoningEfforts": {"low": "low", "high": "high"}}),
+        )]));
+        let mut env = Map::new();
+        let rows = dsh_overlay_rows(
+            launch.dsh.as_ref().unwrap(),
+            Some(&relay().url_base),
+            &mut env,
+            Some(&relay().token),
+            &[("berry-oldgate".into(), "glm-5.4".into())],
+        )
+        .unwrap();
+        let providers = &rows[0]["config"]["providers"];
+        assert_eq!(providers["berry-oldgate"]["reasoning"], "high");
+        assert_eq!(providers["berry-oldgate"]["displayName"], "gpt");
+        assert_eq!(
+            providers["berry-oldgate"]["baseURL"],
+            "https://hub.test/api/v1/relay/dsh/src_dddddddd"
+        );
+        assert_eq!(
+            providers["berry-oldgate"]["apiKeyEnv"],
+            "BERRY_DSH_KEY_dddddddd"
+        );
+        assert_eq!(
+            providers["berry-oldgate"]["models"],
+            json!([{"id": "glm-5.4", "name": "GLM 5.4", "reasoningEfforts": {"low": "low", "high": "high"}, "maxTokens": 131072}]),
+            "that one model, as the route defines it"
+        );
+        assert_eq!(
+            env.get("BERRY_DSH_KEY_dddddddd").map(String::as_str),
+            Some("session-token")
+        );
+
+        // A model no route has: as the first of the catalog's routes.
+        let rows = dsh_overlay_rows(
+            launch.dsh.as_ref().unwrap(),
+            Some(&relay().url_base),
+            &mut env,
+            Some(&relay().token),
+            &[("old".into(), "glm-9".into())],
+        )
+        .unwrap();
+        let providers = &rows[0]["config"]["providers"];
+        assert_eq!(
+            providers["old"],
+            json!({"api": "anthropic-messages", "baseURL": "https://hub.test/api/v1/relay/dsh/src_dddddddd", "apiKeyEnv": "BERRY_DSH_KEY_dddddddd", "models": [{"id": "glm-9", "maxTokens": 131072}]})
+        );
+
+        // No catalog route: as the pointed fixed route, which speaks whatever
+        // the machine's own route speaks; else as the machine's own route.
+        let fixed = ModelLaunchPlan {
+            dsh: Some(DshLaunch {
+                fixed: Some(DshFixedRoute {
+                    original: json!({"api": "openai-responses", "baseURL": "https://home.example.com/v1", "apiKeyEnv": "HOME_KEY", "extra": "kept"}),
+                    base_url: "https://hub.test/api/v1/relay/dsh/fixed".into(),
+                    api_key_env: "BERRY_DSH_KEY_FIXED".into(),
+                    models: vec![DshFixedModel {
+                        source_id: "src_aaaaaaaa".into(),
+                        model: berry_protocol::DshModelEntry {
+                            id: "glm-5.4".into(),
+                            ..Default::default()
+                        },
+                    }],
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let rows = dsh_overlay_rows(
+            fixed.dsh.as_ref().unwrap(),
+            Some(&relay().url_base),
+            &mut env,
+            Some(&relay().token),
+            &[("old".into(), "glm-9".into())],
+        )
+        .unwrap();
+        let providers = &rows[1]["config"]["providers"];
+        assert_eq!(
+            providers["old"],
+            json!({"api": "openai-responses", "baseURL": "https://hub.test/api/v1/relay/dsh/fixed", "apiKeyEnv": "BERRY_DSH_KEY_FIXED", "models": [{"id": "glm-9", "maxTokens": 131072}]})
+        );
+        let own = ModelLaunchPlan {
+            dsh: Some(DshLaunch {
+                own: Some(DshOwnRoute {
+                    config: json!({"baseURL": "https://home.example.com", "apiKeyEnv": "HOME_KEY", "model": "deepseek-v4", "models": [{"id": "deepseek-v4"}]}),
+                    models: vec![],
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let rows = dsh_overlay_rows(
+            own.dsh.as_ref().unwrap(),
+            Some(&relay().url_base),
+            &mut env,
+            Some(&relay().token),
+            &[("old".into(), "glm-9".into())],
+        )
+        .unwrap();
+        assert_eq!(
+            rows.len(),
+            2,
+            "the machine's own route, and the provider under the old name: {rows:?}"
+        );
+        let providers = &rows[1]["config"]["providers"];
+        assert_eq!(
+            providers["old"],
+            json!({"baseURL": "https://home.example.com", "apiKeyEnv": "HOME_KEY", "models": [{"id": "glm-9", "maxTokens": 131072}]})
+        );
+
+        // Through it all: a session opened again gets its providers from dsh's
+        // own record of it, and the file says so.
+        let dir = std::env::temp_dir().join(format!("berry-dsh-alias-{}", std::process::id()));
+        let overlay = write_dsh_overlay(&launch, Some(&relay()), &dir, Some("native-1"))
+            .unwrap()
+            .expect("an overlay");
+        assert!(!overlay.path.to_string_lossy().contains("native-1"));
+        let text = std::fs::read_to_string(&overlay.path).unwrap();
+        assert!(
+            text.contains("glm-5.4") && text.contains("berry-dddddddd"),
+            "{text}"
+        );
+        drop(overlay);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_permission_mode_reaches_dsh_from_the_session_unless_the_machine_set_it() {
+        // dsh reads the variable when it starts and has no mode call.
+        assert_eq!(
+            dsh_permission_env(Some("read-only"), false),
+            Some("read-only")
+        );
+        assert_eq!(
+            dsh_permission_env(Some("yolo"), false),
+            Some("danger-full-access")
+        );
+        assert_eq!(
+            dsh_permission_env(None, false),
+            Some("danger-full-access"),
+            "no mode said: auto-approval is the default for dsh"
+        );
+        assert_eq!(dsh_permission_env(Some("default"), false), None);
+        assert_eq!(dsh_permission_env(Some("safe-yolo"), false), None);
+        assert_eq!(
+            dsh_permission_env(Some("read-only"), true),
+            None,
+            "the machine's own setting stays"
+        );
+        assert_eq!(dsh_permission_env(None, true), None);
     }
 }

@@ -667,6 +667,172 @@ async fn dsh_takes_its_model_and_its_effort_as_config_options() {
 }
 
 // ---------------------------------------------------------------------------
+// dsh: how a session's process is started (routes, keys, permission mode)
+// ---------------------------------------------------------------------------
+
+/// A plan with one catalog route through the relay.
+fn dsh_route_plan(provider: Option<Value>) -> berry_protocol::ModelLaunchPlan {
+    use berry_protocol::{DshLaunch, DshModelEntry, DshRoute, ModelLaunchPlan};
+    ModelLaunchPlan {
+        catalog_revision: 1,
+        model: None,
+        claude: None,
+        dsh: Some(DshLaunch {
+            routes: vec![DshRoute {
+                route: "berry-dddddddd".into(),
+                display_name: "gpt".into(),
+                source_id: "src_dddddddd".into(),
+                base_url: "https://gpt.example.com/v1".into(),
+                api_key_env: "BERRY_DSH_KEY_dddddddd".into(),
+                api: None,
+                provider,
+                models: vec![DshModelEntry {
+                    id: "gpt-x".into(),
+                    ..Default::default()
+                }],
+                raw_models: None,
+                key_here: false,
+            }],
+            ..Default::default()
+        }),
+    }
+}
+
+fn session_relay() -> berry_protocol::RelayGrant {
+    berry_protocol::RelayGrant {
+        url_base: "https://hub.test/api/v1/relay".into(),
+        token: "session-token".into(),
+        sources: vec!["dsh:src_dddddddd".into()],
+        expires_at: 0,
+    }
+}
+
+#[tokio::test]
+async fn a_dsh_turn_is_started_with_its_routes_its_keys_and_its_permission_mode() {
+    use berry_runner::commands::SessionConfigState;
+    // The session's permission mode, and what dsh is pinned to.
+    for (mode, pinned) in [
+        (Some("read-only"), Some("read-only")),
+        (Some("yolo"), Some("danger-full-access")),
+        (None, Some("danger-full-access")),
+        (Some("default"), None),
+    ] {
+        let dir = temp_dir("dsh-launch");
+        let marker = dir.join("launch.jsonl");
+        let spec = spec_with(
+            &dir,
+            "dsh",
+            &format!("--resume --launch-marker {}", marker.display()),
+        );
+        let runner = TurnRunner::new("sess-dsh", adapter_for(&spec));
+        runner.apply_model_launch(Some(dsh_route_plan(None)), Some(session_relay()));
+        runner.apply_session_config(SessionConfigState {
+            permission_mode: mode.map(str::to_string),
+            interaction_mode: None,
+        });
+        let (outcome, _) = run_turn(&runner, "turn_1", "hi", None).await;
+        assert_eq!(outcome.outcome, "completed", "mode {mode:?}");
+
+        let launches = read_jsonl(&marker);
+        assert_eq!(launches.len(), 1, "one process for the turn");
+        let launch = &launches[0];
+        let argv: Vec<&str> = launch["argv"]
+            .as_array()
+            .expect("argv")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        let patch = argv
+            .iter()
+            .position(|arg| *arg == "--patch")
+            .expect("the session's routes are patched in");
+        assert_eq!(launch["patches"].as_array().expect("patches").len(), 1);
+        let overlay = &launch["patches"][0];
+        assert_eq!(overlay["exists"], true, "there while the agent runs");
+        assert_eq!(overlay["mode"], 0o600);
+        let content = overlay["content"].as_str().expect("content");
+        assert!(
+            content.contains("llm-pi-ai")
+                && content.contains("berry-dddddddd")
+                && content.contains("/relay/dsh/src_dddddddd"),
+            "{content}"
+        );
+        assert!(
+            !content.contains("session-token"),
+            "the key is in the environment, never in the file"
+        );
+        assert_eq!(argv[patch + 1], overlay["path"].as_str().unwrap());
+        assert!(
+            !Path::new(&argv[patch + 1]).exists(),
+            "the file goes when the turn is over"
+        );
+        assert_eq!(
+            launch["env"]["BERRY_DSH_KEY_dddddddd"], "session-token",
+            "the route's key variable carries the session's token"
+        );
+        match pinned {
+            Some(pinned) => assert_eq!(launch["env"]["DSH_PERMISSION_MODE"], pinned),
+            None => assert!(
+                launch["env"].get("DSH_PERMISSION_MODE").is_none(),
+                "default leaves it to dsh: {:?}",
+                launch["env"]
+            ),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[tokio::test]
+async fn a_plan_that_carries_a_credential_mounts_nothing_and_the_turn_still_runs() {
+    // Nothing of such a plan is written anywhere; the session is not thrown
+    // at either — it starts on the machine's own route, and the session is
+    // told why its catalog models will not switch.
+    let dir = temp_dir("dsh-refused");
+    let marker = dir.join("launch.jsonl");
+    let spec = spec_with(
+        &dir,
+        "dsh",
+        &format!("--resume --launch-marker {}", marker.display()),
+    );
+    let runner = TurnRunner::new("sess-dsh", adapter_for(&spec));
+    runner.apply_model_launch(
+        Some(dsh_route_plan(Some(
+            serde_json::json!({"apiKey": "sk-the-key"}),
+        ))),
+        Some(session_relay()),
+    );
+    let (outcome, events) = run_turn(&runner, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    let launches = read_jsonl(&marker);
+    let launch = &launches[0];
+    let argv: Vec<&str> = launch["argv"]
+        .as_array()
+        .expect("argv")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(!argv.contains(&"--patch"), "{argv:?}");
+    assert!(launch["env"].get("BERRY_DSH_KEY_dddddddd").is_none());
+    let said: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match &event.payload {
+            BerryEventPayload::Notice { message, .. } => message.as_deref(),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        said.iter()
+            .any(|message| message.contains("could not be mounted")),
+        "{said:?}"
+    );
+    assert!(
+        !said.iter().any(|message| message.contains("sk-the-key")),
+        "the notice never quotes it: {said:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---------------------------------------------------------------------------
 // Claude: --resume <native id>, fresh fallback when resume fails
 // ---------------------------------------------------------------------------
 

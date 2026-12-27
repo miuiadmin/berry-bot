@@ -221,7 +221,7 @@ impl TestHub {
                 // H-08: before a session's first message the runner asks the
                 // hub to keep the native session id; a hub that answers it
                 // lets the message go.
-                Some(m) if m == "runner.session.state" => {
+                Some("runner.session.state") => {
                     support::answer_session_state(&mut self.ws, &frame).await;
                 }
                 _ => {}

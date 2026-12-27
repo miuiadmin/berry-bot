@@ -43,8 +43,8 @@ pub use adapter::{
 };
 pub use config::{Cli, Command, DEFAULT_HEARTBEAT_MS, PermissionMode, RunArgs, RunnerConfig};
 pub use flavors::{
-    AcpFlavor, apply_flavor_env, find_flavor, flavor_specs, resolve_flavor_command,
-    supported_agents,
+    AcpFlavor, apply_flavor_env, find_flavor, flavor_specs, resolve_dsh_command,
+    resolve_flavor_command, supported_agents,
 };
 pub use permission::{PermissionBroker, PermissionDecision, PermissionRegistration};
 pub use question::{QuestionBroker, QuestionDecision, QuestionRegistration};

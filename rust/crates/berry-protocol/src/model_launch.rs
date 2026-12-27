@@ -624,7 +624,9 @@ pub struct ClaudeLaunch {
     pub key_here: bool,
 }
 
-/// A model as a launch plan may carry it.
+/// A model as a launch plan may carry it. The fields past the id are what a
+/// model row may say of itself; dsh validates them when it composes its
+/// configuration, so an invalid one is reported there.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DshModelEntry {
@@ -635,6 +637,20 @@ pub struct DshModelEntry {
     pub context_window: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_pixel_budget: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_max_bytes: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_prompt_update: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_update: Option<String>,
+    /// What the model takes (`text`, `image`): the `llm-deepseek` row keeps
+    /// them as they are, a `llm-pi-ai` row writes them as `input`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_modalities: Option<Vec<String>>,
 }
 
 /// A gateway mounted as a route of the session's dsh.
@@ -736,6 +752,57 @@ pub struct RelayGrant {
     /// `claude:src_…` / `dsh:src_…`.
     pub sources: Vec<String>,
     pub expires_at: i64,
+}
+
+/// Whether a configuration key could hold a secret — `…_KEY`, `…TOKEN`,
+/// `…AUTH`… A key that only names where a secret lives (`apiKeyEnv`) is not
+/// a secret itself.
+pub fn is_secret_value_key(key: &str) -> bool {
+    let upper = key.to_ascii_uppercase();
+    let looks_like_one = ["KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL", "AUTH"]
+        .iter()
+        .any(|word| upper.contains(word));
+    let names_a_place = ["ENV", "VAR", "REF", "NAME", "PATH", "FILE"]
+        .iter()
+        .any(|suffix| upper.ends_with(suffix));
+    looks_like_one && !names_a_place
+}
+
+/// A configuration entry that could hold a secret: a secret-looking name
+/// with a string (or a missing) value. A number or a flag under such a name is
+/// a setting, not a key — `llm-deepseek`'s `maxTokens` is one.
+pub fn is_secret_config_entry(key: &str, value: &Value) -> bool {
+    is_secret_value_key(key) && (value.is_null() || value.is_string())
+}
+
+/// A credential written into a plain configuration tree: the dotted path of
+/// the first entry whose name looks like a secret and whose value is a
+/// string, or `None` when there is none. A machine's dsh routes are asked
+/// this before anything repeats them; a route with one in it is a route
+/// nobody writes anywhere.
+pub fn find_inline_secret(value: &Value) -> Option<String> {
+    fn walk(value: &Value, path: &mut Vec<String>) -> Option<String> {
+        match value {
+            Value::Array(items) => items.iter().find_map(|item| walk(item, path)),
+            Value::Object(map) => map.iter().find_map(|(key, inner)| {
+                if is_secret_config_entry(key, inner) {
+                    return Some(
+                        path.iter()
+                            .chain([key])
+                            .cloned()
+                            .collect::<Vec<_>>()
+                            .join("."),
+                    );
+                }
+                path.push(key.clone());
+                let found = walk(inner, path);
+                path.pop();
+                found
+            }),
+            _ => None,
+        }
+    }
+    walk(value, &mut Vec::new())
 }
 
 /// Deserialize an optional nullable field, keeping "absent" apart from
@@ -1300,5 +1367,38 @@ mod tests {
         assert!(value.get("dsh").is_none());
         let back: ModelLaunchPlan = serde_json::from_value(value).unwrap();
         assert_eq!(back, plan);
+    }
+
+    #[test]
+    fn a_credential_in_a_configuration_tree_is_found_and_a_key_variable_is_not_one() {
+        use serde_json::json;
+        assert!(is_secret_value_key("apiKey"));
+        assert!(is_secret_value_key("authToken"));
+        assert!(is_secret_value_key("PASSWORD"));
+        assert!(is_secret_value_key("client_credential"));
+        assert!(!is_secret_value_key("apiKeyEnv"), "names where a key lives");
+        assert!(!is_secret_value_key("tokenRef"));
+        assert!(!is_secret_value_key("baseURL"));
+        // A number or a flag under a secret-looking name is a setting.
+        assert!(!is_secret_config_entry("maxTokens", &json!(4096)));
+        assert!(is_secret_config_entry("apiKey", &serde_json::Value::Null));
+
+        assert_eq!(
+            find_inline_secret(&json!({"displayName": "x", "apiKey": "sk-1"})),
+            Some("apiKey".to_string())
+        );
+        assert_eq!(
+            find_inline_secret(
+                &json!({"providers": {"berry-ab12cd34": {"models": [{"id": "m", "nested": {"refreshToken": "t"}}]}}})
+            ),
+            Some("providers.berry-ab12cd34.models.nested.refreshToken".to_string()),
+            "through nested routes and model lists"
+        );
+        assert_eq!(
+            find_inline_secret(
+                &json!({"apiKeyEnv": "BERRY_DSH_KEY_ab12cd34", "api": "anthropic-messages", "models": [{"id": "m", "maxTokens": 100}]})
+            ),
+            None
+        );
     }
 }
