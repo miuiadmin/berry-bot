@@ -720,7 +720,13 @@ async fn set_session_model(
             if text.is_empty() {
                 return Err(ApiError::bad_request("invalid_request", "model is empty"));
             }
-            (Some(Some(text.to_string())), session.model.clone())
+            // dsh knows its pair only as it writes it.
+            let value = if session.agent.as_deref() == Some("dsh") {
+                berry_protocol::canonical_model_value(text)
+            } else {
+                text.to_string()
+            };
+            (Some(Some(value)), session.model.clone())
         }
         Some(Value::Object(pick)) => {
             let provider = pick

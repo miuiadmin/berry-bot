@@ -120,6 +120,22 @@ pub fn dsh_model_value(route: &str, model: &str) -> String {
     .to_string()
 }
 
+/// The model value as a session of an agent that names models by their pair
+/// (dsh) is to store it. dsh knows a model by the pair exactly as it writes
+/// it — `["route","model"]`, no spaces — and answers `unknown model option`
+/// to the same pair spelled any other way; a picker that sends it spaced is
+/// put right. Anything that is not a pair of two strings stays as it is.
+pub fn canonical_model_value(text: &str) -> String {
+    let trimmed = text.trim();
+    match serde_json::from_str::<Vec<Value>>(trimmed) {
+        Ok(parts) if parts.len() == 2 => match (parts[0].as_str(), parts[1].as_str()) {
+            (Some(route), Some(model)) => dsh_model_value(route.trim(), model.trim()),
+            _ => trimmed.to_string(),
+        },
+        _ => trimmed.to_string(),
+    }
+}
+
 /// The gateway a catalog route name stands for: `berry-<id>`, or `hapi-<id>`
 /// — the name the catalog's routes went by before the rename. A session
 /// started then still names its gateway that way, and dsh opens it on that
@@ -1172,6 +1188,31 @@ pub struct FallbackView {
 }
 
 #[cfg(test)]
+#[test]
+fn a_model_pair_is_stored_as_dsh_writes_it() {
+    let canonical = dsh_model_value("hapi-cf3c0a55", "glm-5.4");
+    assert_eq!(canonical, r#"["hapi-cf3c0a55","glm-5.4"]"#);
+    assert_eq!(
+        canonical_model_value(r#"["hapi-cf3c0a55", "glm-5.4"]"#),
+        canonical
+    );
+    assert_eq!(
+        canonical_model_value(r#" [ "hapi-cf3c0a55" , "glm-5.4" ] "#),
+        canonical
+    );
+    // Not a pair: a plain id, Claude Code's long-context value, a pair
+    // of other things, a longer list — each stays as it came, trimmed.
+    assert_eq!(canonical_model_value(" glm-5.4 "), "glm-5.4");
+    assert_eq!(
+        canonical_model_value("[1m]claude-opus-5-5"),
+        "[1m]claude-opus-5-5"
+    );
+    assert_eq!(canonical_model_value(r#"["a",1]"#), r#"["a",1]"#);
+    assert_eq!(
+        canonical_model_value(r#"["a","b","c"]"#),
+        r#"["a","b","c"]"#
+    );
+}
 mod tests {
     use super::*;
 
