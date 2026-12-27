@@ -8,6 +8,10 @@
 //! `<exe>.next.sha256` says what it must hash to, `<exe>.download` is one on
 //! its way in, and `<exe>.prev` is the executable as it was before the last
 //! change.
+//!
+//! The changing of files is done by functions that take the executable's
+//! path, so they are tried on a stand-in; only the thin wrappers at the call
+//! sites name this process's own executable.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -38,9 +42,9 @@ fn executable() -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-/// A path beside the executable, its name with `suffix` on it.
-fn beside(executable: &Path, suffix: &str) -> PathBuf {
-    let mut name = executable.as_os_str().to_os_string();
+/// A path beside `target`, its name with `suffix` on it.
+fn beside(target: &Path, suffix: &str) -> PathBuf {
+    let mut name = target.as_os_str().to_os_string();
     name.push(suffix);
     PathBuf::from(name)
 }
@@ -102,16 +106,16 @@ fn urlencode(raw: &str) -> String {
 /// Whether something is running on this runner.
 pub type Idle = Arc<dyn Fn() -> bool + Send + Sync>;
 
-/// Fetch the build and put it, checked, beside the executable. What went
-/// wrong is the error's message; nothing is left on disk when something did.
-async fn stage(origin: &str, params: &RunnerUpgradeParams) -> Result<(), RpcError> {
-    let Some(executable) = executable() else {
-        return Err(RpcError::new(
-            "upgrade_unsupported",
-            "this runner cannot find its own executable",
-        ));
-    };
-    let partial = beside(&executable, ".download");
+/// Fetch the build and put it, checked, beside `target` as `<target>.next`.
+/// What went wrong is the error's message; nothing is left on disk when
+/// something did.
+async fn stage_beside(
+    client: &reqwest::Client,
+    target: &Path,
+    origin: &str,
+    params: &RunnerUpgradeParams,
+) -> Result<(), RpcError> {
+    let partial = beside(target, ".download");
     let url = format!(
         "{origin}/api/v1/runner-builds/{}/content",
         urlencode(params.build_id.trim())
@@ -123,7 +127,7 @@ async fn stage(origin: &str, params: &RunnerUpgradeParams) -> Result<(), RpcErro
         .unwrap_or(usize::try_from(MAX_BUILD_BYTES).unwrap_or(usize::MAX));
     let sent = tokio::time::timeout(
         FETCH_TIMEOUT,
-        crate::relay_calls::http()
+        client
             .get(&url)
             .header(
                 reqwest::header::AUTHORIZATION,
@@ -156,14 +160,15 @@ async fn stage(origin: &str, params: &RunnerUpgradeParams) -> Result<(), RpcErro
             ),
         ));
     }
+    let write_failed = |err: std::io::Error| {
+        RpcError::new(
+            "upgrade_write_failed",
+            format!("the build could not be written beside the executable: {err}"),
+        )
+    };
     let mut file = tokio::fs::File::create(&partial)
         .await
-        .map_err(|err| {
-            RpcError::new(
-                "upgrade_write_failed",
-                format!("the build could not be written beside the executable: {err}"),
-            )
-        })?;
+        .map_err(write_failed)?;
     let mut fetched = fetched;
     let mut hasher = Sha256::new();
     let mut written: usize = 0;
@@ -179,10 +184,7 @@ async fn stage(origin: &str, params: &RunnerUpgradeParams) -> Result<(), RpcErro
                 }
                 hasher.update(&bytes);
                 if let Err(err) = file.write_all(&bytes).await {
-                    failed = Some(RpcError::new(
-                        "upgrade_write_failed",
-                        format!("the build could not be written beside the executable: {err}"),
-                    ));
+                    failed = Some(write_failed(err));
                     break;
                 }
             }
@@ -211,10 +213,7 @@ async fn stage(origin: &str, params: &RunnerUpgradeParams) -> Result<(), RpcErro
     }
     if let Err(err) = flushed {
         let _ = tokio::fs::remove_file(&partial).await;
-        return Err(RpcError::new(
-            "upgrade_write_failed",
-            format!("the build could not be written beside the executable: {err}"),
-        ));
+        return Err(write_failed(err));
     }
     if too_large {
         let _ = tokio::fs::remove_file(&partial).await;
@@ -234,7 +233,9 @@ async fn stage(origin: &str, params: &RunnerUpgradeParams) -> Result<(), RpcErro
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if let Err(err) = tokio::fs::set_permissions(&partial, std::fs::Permissions::from_mode(0o755)).await {
+        if let Err(err) =
+            tokio::fs::set_permissions(&partial, std::fs::Permissions::from_mode(0o755)).await
+        {
             let _ = tokio::fs::remove_file(&partial).await;
             return Err(RpcError::new(
                 "upgrade_write_failed",
@@ -242,21 +243,15 @@ async fn stage(origin: &str, params: &RunnerUpgradeParams) -> Result<(), RpcErro
             ));
         }
     }
-    let staged = beside(&executable, ".next");
-    let stamp = beside(&executable, ".next.sha256");
+    let staged = beside(target, ".next");
+    let stamp = beside(target, ".next.sha256");
     if let Err(err) = tokio::fs::rename(&partial, &staged).await {
         let _ = tokio::fs::remove_file(&partial).await;
-        return Err(RpcError::new(
-            "upgrade_write_failed",
-            format!("the build could not be put beside the executable: {err}"),
-        ));
+        return Err(write_failed(err));
     }
     if let Err(err) = tokio::fs::write(&stamp, format!("{digest}\n")).await {
         let _ = tokio::fs::remove_file(&staged).await;
-        return Err(RpcError::new(
-            "upgrade_write_failed",
-            format!("the build could not be put beside the executable: {err}"),
-        ));
+        return Err(write_failed(err));
     }
     tracing::info!(
         build_id = %params.build_id,
@@ -269,38 +264,38 @@ async fn stage(origin: &str, params: &RunnerUpgradeParams) -> Result<(), RpcErro
 }
 
 /// Take a build that is not whole — or is the one running — away from beside
-/// the executable.
-fn discard_staged(executable: &Path) {
-    let _ = std::fs::remove_file(beside(executable, ".next"));
-    let _ = std::fs::remove_file(beside(executable, ".next.sha256"));
+/// `target`.
+fn discard_staged(target: &Path) {
+    let _ = std::fs::remove_file(beside(target, ".next"));
+    let _ = std::fs::remove_file(beside(target, ".next.sha256"));
 }
 
-/// Put the build beside the executable in its place, when there is one and
-/// it is whole and not the one running. `Ok(true)` when it was.
-fn apply_staged_now() -> Result<bool, String> {
-    let Some(executable) = executable() else {
-        return Err("this runner cannot find its own executable".to_string());
-    };
-    let staged = beside(&executable, ".next");
-    let stamp = beside(&executable, ".next.sha256");
+/// Put the build beside `target` in its place, when there is one and it is
+/// whole and not the one running. The executable as it was is kept as
+/// `<target>.prev`. `Ok(true)` when the build was put in place.
+fn apply_staged_at(target: &Path) -> Result<bool, String> {
+    let staged = beside(target, ".next");
+    let stamp = beside(target, ".next.sha256");
     let Ok(declared) = std::fs::read_to_string(&stamp) else {
-        discard_staged(&executable);
+        discard_staged(target);
         return Ok(false);
     };
     let declared = declared.trim().to_ascii_lowercase();
     let staged_sha = sha256_file(&staged);
     match staged_sha {
         Ok(sha) if sha == declared => {
-            let running = own_sha();
+            let running = sha256_file(target).ok();
             if running.as_deref() == Some(sha.as_str()) {
                 // The one running already.
-                discard_staged(&executable);
+                discard_staged(target);
                 return Ok(false);
             }
-            std::fs::copy(&executable, beside(&executable, ".prev"))
+            std::fs::copy(target, beside(target, ".prev"))
                 .map_err(|err| format!("the executable as it is could not be kept: {err}"))?;
-            std::fs::rename(&staged, &executable).map_err(|err| {
-                format!("the build beside the executable could not be put in its place: {err}")
+            std::fs::rename(&staged, target).map_err(|err| {
+                format!(
+                    "the build beside the executable could not be put in its place: {err}"
+                )
             })?;
             let _ = std::fs::remove_file(&stamp);
             tracing::info!(
@@ -312,21 +307,41 @@ fn apply_staged_now() -> Result<bool, String> {
         }
         _ => {
             // Not whole: it was not finished being put there.
-            discard_staged(&executable);
+            discard_staged(target);
             Ok(false)
         }
     }
 }
 
-/// Put a staged build in place of the executable and tell whether to start
-/// again on it.
-pub async fn apply_staged() -> Result<bool, String> {
+/// Fetch the build and put it, checked, beside this runner's executable.
+async fn stage(
+    client: &reqwest::Client,
+    origin: &str,
+    params: &RunnerUpgradeParams,
+) -> Result<(), RpcError> {
+    let Some(executable) = executable() else {
+        return Err(RpcError::new(
+            "upgrade_unsupported",
+            "this runner cannot find its own executable",
+        ));
+    };
+    stage_beside(client, &executable, origin, params).await
+}
+
+/// Put a staged build in place of this runner's executable and tell whether
+/// to start again on it.
+async fn apply_staged() -> Result<bool, String> {
     if !CAN_REPLACE {
         return Ok(false);
     }
-    tokio::task::spawn_blocking(apply_staged_now)
-        .await
-        .unwrap_or_else(|err| Err(err.to_string()))
+    tokio::task::spawn_blocking(|| {
+        let Some(executable) = executable() else {
+            return Err("this runner cannot find its own executable".to_string());
+        };
+        apply_staged_at(&executable)
+    })
+    .await
+    .unwrap_or_else(|err| Err(err.to_string()))
 }
 
 /// Answer a `runner.upgrade`: fetch the build, check it, and — when nothing
@@ -366,7 +381,7 @@ pub async fn upgrade(
             "the hub has no http origin to fetch the build from",
         ));
     };
-    stage(&origin, params).await?;
+    stage(crate::relay_calls::http(), &origin, params).await?;
     if idle() {
         tokio::time::sleep(QUIET_HOLD).await;
         if idle() {
@@ -423,7 +438,10 @@ pub fn watch_for_idle(idle: Idle) {
                     return;
                 }
                 Err(err) => {
-                    tracing::warn!(error = %err, "the build beside the executable could not be put in place");
+                    tracing::warn!(
+                        error = %err,
+                        "the build beside the executable could not be put in place"
+                    );
                     WATCHING.store(false, Ordering::SeqCst);
                     return;
                 }
@@ -439,5 +457,226 @@ pub fn apply_staged_at_start() -> Result<bool, String> {
     if !CAN_REPLACE {
         return Ok(false);
     }
-    apply_staged_now()
+    let Some(executable) = executable() else {
+        return Err("this runner cannot find its own executable".to_string());
+    };
+    apply_staged_at(&executable)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    /// A directory holding a stand-in executable with `content`, and its path.
+    fn stand_in(tag: &str, content: &[u8]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "berry-upgrade-test-{}-{tag}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("berry-runner");
+        std::fs::write(&exe, content).unwrap();
+        exe
+    }
+
+    fn stage_by_hand(exe: &Path, content: &[u8], declared: &str) {
+        std::fs::write(beside(exe, ".next"), content).unwrap();
+        std::fs::write(beside(exe, ".next.sha256"), format!("{declared}\n")).unwrap();
+    }
+
+    /// Answer one request with `body` and hand back what was asked for.
+    async fn serve_once(status: &'static str, body: Vec<u8>) -> (String, Arc<Mutex<String>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let asked = Arc::new(Mutex::new(String::new()));
+        let seen = asked.clone();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 1024];
+            loop {
+                let read = socket.read(&mut buffer).await.unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buffer[..read]);
+                if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            *seen.lock().unwrap() = String::from_utf8_lossy(&request).to_string();
+            let head = format!(
+                "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.write_all(&body).await.unwrap();
+        });
+        (origin, asked)
+    }
+
+    fn params(build_id: &str, sha256: &str, size: i64) -> RunnerUpgradeParams {
+        RunnerUpgradeParams {
+            build_id: build_id.to_string(),
+            version: Some("test".to_string()),
+            sha256: sha256.to_string(),
+            size,
+            download_token: "a-grant".to_string(),
+        }
+    }
+
+    fn sha(bytes: &[u8]) -> String {
+        hex::encode(Sha256::digest(bytes))
+    }
+
+    fn clean(exe: &Path) {
+        let _ = std::fs::remove_dir_all(exe.parent().unwrap());
+    }
+
+    #[test]
+    fn the_platform_is_named_as_the_hub_names_builds() {
+        let platform = platform();
+        let mut parts = platform.split('-');
+        let (os, arch) = (parts.next().unwrap(), parts.next().unwrap());
+        assert!(parts.next().is_none());
+        let word = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+        assert!(word(os) && word(arch));
+    }
+
+    #[test]
+    fn a_whole_staged_build_is_put_in_place_and_the_old_one_kept() {
+        let exe = stand_in("whole", b"the build running");
+        stage_by_hand(&exe, b"the build fetched", &sha(b"the build fetched"));
+        assert_eq!(apply_staged_at(&exe), Ok(true));
+        assert_eq!(std::fs::read(&exe).unwrap(), b"the build fetched");
+        assert_eq!(
+            std::fs::read(beside(&exe, ".prev")).unwrap(),
+            b"the build running"
+        );
+        assert!(!beside(&exe, ".next").exists());
+        assert!(!beside(&exe, ".next.sha256").exists());
+        clean(&exe);
+    }
+
+    #[test]
+    fn a_staged_build_that_is_not_whole_is_dropped() {
+        let exe = stand_in("partial", b"the build running");
+        // Interrupted on its way in: its stamp names the whole, it is not that.
+        stage_by_hand(&exe, b"the build fet", &sha(b"the build fetched"));
+        assert_eq!(apply_staged_at(&exe), Ok(false));
+        assert_eq!(std::fs::read(&exe).unwrap(), b"the build running");
+        assert!(!beside(&exe, ".next").exists());
+        assert!(!beside(&exe, ".next.sha256").exists());
+        clean(&exe);
+    }
+
+    #[test]
+    fn a_staged_build_that_is_the_one_running_is_dropped() {
+        let exe = stand_in("same", b"the build running");
+        stage_by_hand(&exe, b"the build running", &sha(b"the build running"));
+        assert_eq!(apply_staged_at(&exe), Ok(false));
+        assert!(!beside(&exe, ".next").exists());
+        clean(&exe);
+    }
+
+    #[test]
+    fn with_nothing_staged_the_executable_is_left_alone() {
+        let exe = stand_in("none", b"the build running");
+        assert_eq!(apply_staged_at(&exe), Ok(false));
+        assert_eq!(std::fs::read(&exe).unwrap(), b"the build running");
+        assert!(!beside(&exe, ".prev").exists());
+        clean(&exe);
+    }
+
+    #[tokio::test]
+    async fn a_fetched_build_is_checked_before_it_is_put_beside_the_executable() {
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap();
+        let exe = stand_in("fetched", b"the build running");
+        let (origin, asked) = serve_once("200 OK", b"the build fetched".to_vec()).await;
+        let fetched = sha(b"the build fetched");
+        stage_beside(&client, &exe, &origin, &params("build 1", &fetched, 16))
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read(beside(&exe, ".next")).unwrap(),
+            b"the build fetched"
+        );
+        assert_eq!(
+            std::fs::read_to_string(beside(&exe, ".next.sha256")).unwrap(),
+            format!("{fetched}\n")
+        );
+        assert!(!beside(&exe, ".download").exists());
+        let request = asked.lock().unwrap().clone();
+        assert!(request.starts_with("GET /api/v1/runner-builds/build%201/content HTTP/1.1"));
+        assert!(request.contains("authorization: Bearer a-grant"), "{request}");
+        clean(&exe);
+    }
+
+    #[tokio::test]
+    async fn a_build_that_does_not_hash_to_what_the_hub_said_is_not_kept() {
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap();
+        let exe = stand_in("corrupt", b"the build running");
+        let (origin, _) = serve_once("200 OK", b"another build".to_vec()).await;
+        let answer = stage_beside(
+            &client,
+            &exe,
+            &origin,
+            &params("build 1", &sha(b"the build fetched"), 32),
+        )
+        .await;
+        assert_eq!(answer.unwrap_err().code, "upgrade_corrupt");
+        assert_eq!(std::fs::read(&exe).unwrap(), b"the build running");
+        assert!(!beside(&exe, ".next").exists());
+        assert!(!beside(&exe, ".download").exists());
+        clean(&exe);
+    }
+
+    #[tokio::test]
+    async fn a_build_larger_than_the_hub_said_is_not_kept() {
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap();
+        let exe = stand_in("large", b"the build running");
+        let (origin, _) = serve_once("200 OK", b"the build fetched".to_vec()).await;
+        let answer = stage_beside(
+            &client,
+            &exe,
+            &origin,
+            &params("build 1", &sha(b"the build fetched"), 4),
+        )
+        .await;
+        assert_eq!(answer.unwrap_err().code, "upgrade_corrupt");
+        assert!(!beside(&exe, ".next").exists());
+        clean(&exe);
+    }
+
+    #[tokio::test]
+    async fn a_build_the_hub_does_not_hand_over_is_not_kept() {
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap();
+        let exe = stand_in("refused", b"the build running");
+        let (origin, _) = serve_once("404 Not Found", b"{}".to_vec()).await;
+        let answer = stage_beside(
+            &client,
+            &exe,
+            &origin,
+            &params("build 1", &sha(b"the build fetched"), 32),
+        )
+        .await;
+        assert_eq!(answer.unwrap_err().code, "upgrade_fetch_failed");
+        assert!(!beside(&exe, ".download").exists());
+        clean(&exe);
+    }
 }
