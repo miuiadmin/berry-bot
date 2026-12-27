@@ -847,7 +847,8 @@ async fn rewind_advances_epoch_notifies_and_resets_cursor() {
         assert_eq!(frame["params"]["sessionId"], "sess-rw");
     }
 
-    // Rewind to the tail: epoch -> 1, lastSeq -> 0.
+    // Rewind to the tail: epoch -> 1, and the kept events are replayed into
+    // it, so lastSeq stays 2.
     let (status, body) = post_json(
         &client,
         &hub,
@@ -859,7 +860,7 @@ async fn rewind_advances_epoch_notifies_and_resets_cursor() {
     assert_eq!(status, 200, "rewind: {body}");
     assert_eq!(body["session"]["id"], "sess-rw");
     assert_eq!(body["session"]["epoch"], 1);
-    assert_eq!(body["session"]["lastSeq"], 0);
+    assert_eq!(body["session"]["lastSeq"], 2);
     assert_eq!(body["session"]["tag"], "rw");
 
     // The subscribed WS client is told to re-snapshot.
@@ -881,7 +882,7 @@ async fn rewind_advances_epoch_notifies_and_resets_cursor() {
     assert_eq!(body["kind"], "snapshot_required");
     assert_eq!(body["reason"], "epoch_changed");
 
-    // The new epoch is empty in list_events / snapshot.
+    // The new epoch holds the two events again, as history.
     let (status, body) = get_json(
         &client,
         &hub,
@@ -889,9 +890,16 @@ async fn rewind_advances_epoch_notifies_and_resets_cursor() {
         Some(CLIENT_TOKEN),
     )
     .await;
-    assert_eq!(status, 200, "empty epoch: {body}");
+    assert_eq!(status, 200, "kept epoch: {body}");
     assert_eq!(body["kind"], "events");
-    assert!(body["events"].as_array().unwrap().is_empty());
+    let kept: Vec<String> = body["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| event["eventId"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(kept, ["evt-1:r1", "evt-2:r1"]);
+    assert_eq!(body["events"][0]["origin"], "replay");
     let (status, snapshot_body) = get_json(
         &client,
         &hub,
@@ -902,10 +910,9 @@ async fn rewind_advances_epoch_notifies_and_resets_cursor() {
     assert_eq!(status, 200, "snapshot: {snapshot_body}");
     assert_eq!(snapshot_body["session"]["epoch"], 1);
     assert_eq!(snapshot_body["cursor"]["epoch"], 1);
-    assert_eq!(snapshot_body["cursor"]["seq"], 0);
-    assert!(snapshot_body["recentEvents"].as_array().unwrap().is_empty());
+    assert_eq!(snapshot_body["cursor"]["seq"], 2);
 
-    // A runner event after rewinding lands in epoch 1 at seq 1.
+    // A runner event after rewinding lands in epoch 1 after the kept ones.
     let resp = send_runner_events(
         &mut runner,
         "e-rw-2",
@@ -918,7 +925,7 @@ async fn rewind_advances_epoch_notifies_and_resets_cursor() {
         .expect("new epoch hub.event");
     assert_eq!(live["params"]["event"]["eventId"], "evt-new");
     assert_eq!(live["params"]["event"]["epoch"], 1);
-    assert_eq!(live["params"]["event"]["seq"], 1);
+    assert_eq!(live["params"]["event"]["seq"], 3);
 
     let (_, body) = get_json(
         &client,
@@ -927,10 +934,14 @@ async fn rewind_advances_epoch_notifies_and_resets_cursor() {
         Some(CLIENT_TOKEN),
     )
     .await;
-    assert_eq!(event_ids(&body), vec!["evt-new"]);
-    assert_eq!(body["events"][0]["epoch"], 1);
-    assert_eq!(body["events"][0]["seq"], 1);
-    // Cursor at the new epoch replays from there.
+    assert_eq!(
+        event_ids(&body),
+        vec!["evt-1:r1", "evt-2:r1", "evt-new"]
+    );
+    assert_eq!(body["events"][2]["epoch"], 1);
+    assert_eq!(body["events"][2]["seq"], 3);
+    // A cursor at the start of the new epoch reads all it holds, the kept
+    // ones first.
     let (_, body) = get_json(
         &client,
         &hub,
@@ -939,9 +950,9 @@ async fn rewind_advances_epoch_notifies_and_resets_cursor() {
     )
     .await;
     assert_eq!(body["kind"], "events");
-    assert_eq!(event_ids(&body), vec!["evt-new"]);
+    assert_eq!(event_ids(&body), vec!["evt-1:r1", "evt-2:r1", "evt-new"]);
     assert_eq!(body["nextCursor"]["epoch"], 1);
-    assert_eq!(body["nextCursor"]["seq"], 1);
+    assert_eq!(body["nextCursor"]["seq"], 3);
     // Old epoch cursor is still stale.
     let (_, body) = get_json(
         &client,
@@ -953,7 +964,8 @@ async fn rewind_advances_epoch_notifies_and_resets_cursor() {
     assert_eq!(body["kind"], "snapshot_required");
     assert_eq!(body["reason"], "epoch_changed");
 
-    // Second rewind -> epoch 2; the epoch-1 cursor becomes stale too.
+    // Second rewind -> epoch 2 keeps the first event; the epoch-1 cursor
+    // becomes stale too.
     let (status, body) = post_json(
         &client,
         &hub,
@@ -964,7 +976,7 @@ async fn rewind_advances_epoch_notifies_and_resets_cursor() {
     .await;
     assert_eq!(status, 200, "second rewind: {body}");
     assert_eq!(body["session"]["epoch"], 2);
-    assert_eq!(body["session"]["lastSeq"], 0);
+    assert_eq!(body["session"]["lastSeq"], 1);
     let snapshot = recv_until_method(&mut client_ws, "hub.snapshot-required", WAIT)
         .await
         .expect("second hub.snapshot-required");
@@ -1053,7 +1065,8 @@ async fn rewind_rejects_active_turn() {
     .await;
     assert_eq!(status, 200, "rewind after turn end: {body}");
     assert_eq!(body["session"]["epoch"], 1);
-    assert_eq!(body["session"]["lastSeq"], 0);
+    // Taken back to the first event: it is kept, so lastSeq is 1.
+    assert_eq!(body["session"]["lastSeq"], 1);
 
     hub.abort();
     db.cleanup().await;

@@ -285,9 +285,11 @@ pub struct ForkSessionResponse {
 pub struct RewindSessionRequest {
     /// The event the session is taken back to: the new epoch holds the
     /// events up to it again (`lastSeq` becomes `toSeq`); `0` empties it.
-    /// Not read when `beforeMessageId` is given.
-    #[serde(default)]
-    pub to_seq: i64,
+    /// Not read when `beforeMessageId` is given; one of the two is required
+    /// (400 `invalid_request`), so a request that says neither takes nothing
+    /// back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_seq: Option<i64>,
     /// Take the session back to a message instead of to an event: it and
     /// everything after it go from the conversation, the rows from it on and
     /// the events of its turn on, and what came before stays. The message may
@@ -2870,16 +2872,16 @@ mod tests {
         assert!(empty.tag.is_none());
         assert!(empty.new_id.is_none());
 
-        let rewind = RewindSessionRequest { to_seq: 2, before_message_id: None };
+        let rewind = RewindSessionRequest { to_seq: Some(2), before_message_id: None };
         let v = serde_json::to_value(&rewind).unwrap();
         assert_eq!(v["toSeq"], 2);
         assert!(v.get("beforeMessageId").is_none());
         let round: RewindSessionRequest = serde_json::from_value(v).unwrap();
-        assert_eq!(round.to_seq, 2);
+        assert_eq!(round.to_seq, Some(2));
         let at_message: RewindSessionRequest =
             serde_json::from_value(serde_json::json!({"beforeMessageId": "m-9"})).unwrap();
         assert_eq!(at_message.before_message_id.as_deref(), Some("m-9"));
-        assert_eq!(at_message.to_seq, 0);
+        assert!(at_message.to_seq.is_none());
 
         let session = crate::records::SessionDto::default();
         let fork_resp = ForkSessionResponse {

@@ -18447,10 +18447,12 @@
           ]
         },
         "toSeq": {
-          "default": 0,
-          "description": "The event the session is taken back to: the new epoch holds the\nevents up to it again (`lastSeq` becomes `toSeq`); `0` empties it.\nNot read when `beforeMessageId` is given.",
+          "description": "The event the session is taken back to: the new epoch holds the\nevents up to it again (`lastSeq` becomes `toSeq`); `0` empties it.\nNot read when `beforeMessageId` is given; one of the two is required\n(400 `invalid_request`), so a request that says neither takes nothing\nback.",
           "format": "int64",
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "title": "RewindSessionRequest",

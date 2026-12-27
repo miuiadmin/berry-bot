@@ -1657,6 +1657,7 @@ async fn rest_client_round_trip_against_fake_hub() {
             "sess_1",
             PatchSessionRequest {
                 title: Some("New Title".to_string()),
+                title_locked: None,
                 model: None,
                 agent: None,
                 status: None,

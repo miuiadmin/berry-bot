@@ -1300,7 +1300,18 @@ async fn rewind_session(
         }
         _ => None,
     };
-    let to_seq = cut.as_ref().map(|(to_seq, _)| *to_seq).unwrap_or(req.to_seq);
+    // A request that says neither where to go back to nor the message it goes
+    // back to takes nothing back.
+    let to_seq = match (&cut, req.to_seq) {
+        (Some((to_seq, _)), _) => *to_seq,
+        (None, Some(to_seq)) => to_seq,
+        (None, None) => {
+            return Err(ApiError::bad_request(
+                "invalid_request",
+                "toSeq or beforeMessageId is required",
+            ));
+        }
+    };
     let row = {
         let _gate = state.queue_gate.lock().await;
         if crate::queue::active_turn(&state, &id).await.is_some() {

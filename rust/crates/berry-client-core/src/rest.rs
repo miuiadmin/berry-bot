@@ -308,7 +308,7 @@ impl RestClient {
         session_id: &str,
         to_seq: i64,
     ) -> Result<SessionDto, ClientError> {
-        let body = RewindSessionRequest { to_seq, before_message_id: None };
+        let body = RewindSessionRequest { to_seq: Some(to_seq), before_message_id: None };
         let path = format!("{}/rewind", session_path(session_id));
         let url = self.url(&path, &[]);
         let resp = send(self.request(Method::POST, &url).json(&body)).await?;

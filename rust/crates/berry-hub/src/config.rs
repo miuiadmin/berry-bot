@@ -29,8 +29,11 @@ pub const DEFAULT_HTTP_RATE_LIMIT_PER_MIN: u64 = 600;
 pub const DEFAULT_HTTP_RATE_LIMIT_BURST: u64 = 100;
 /// Default maximum queued prompts per session (M-10); `0` = unlimited.
 pub const DEFAULT_QUEUE_MAX_PER_SESSION: u64 = 100;
-/// Default maximum events a fork may copy (M-10); `0` = unlimited.
-pub const DEFAULT_FORK_MAX_EVENTS: u64 = 2000;
+/// Default maximum events a fork may copy (M-10); `0` = unlimited. A long
+/// session holds tens of thousands (every streamed delta is one), and the
+/// old hub forked any of them; the bound keeps an enormous copy from running
+/// away, it does not keep long sessions from being forked.
+pub const DEFAULT_FORK_MAX_EVENTS: u64 = 100_000;
 /// Default retention window in days (0 = disabled, M-10).
 pub const DEFAULT_RETENTION_DAYS: u64 = 0;
 /// Default retention sweep interval (1 hour, M-10).
@@ -135,7 +138,7 @@ pub struct Config {
     /// `BERRY_QUEUE_MAX_PER_SESSION` (default 100): max queued prompts per
     /// session; `0` = unlimited (M-10).
     pub queue_max_per_session: u64,
-    /// `BERRY_FORK_MAX_EVENTS` (default 2000): max events a fork may copy;
+    /// `BERRY_FORK_MAX_EVENTS` (default 100000): max events a fork may copy;
     /// `0` = unlimited (M-10).
     pub fork_max_events: u64,
     /// `BERRY_RETENTION_DAYS` (default 0 = disabled): retention window for
