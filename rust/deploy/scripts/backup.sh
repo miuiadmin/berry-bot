@@ -126,15 +126,29 @@ fi
 echo "• 清单：$DEST/SHA256SUMS"
 
 # --- 5) prune ---
+# Only the backup directories themselves. The backup root's own name matches
+# `berry-*` too, and `find` lists the starting point: without `-mindepth 1`
+# it sorted first and, on the day the seventh backup arrived, was removed with
+# every backup in it (2026-12-27). The guard below refuses anything but a
+# `berry-<timestamp>` directory directly under the root.
 if [ "$KEEP" -gt 0 ] 2>/dev/null; then
+  BACKUP_ROOT="${BACKUP_DIR%/}"
   dirs=()
-  while IFS= read -r d; do [ -n "$d" ] && dirs+=("$d"); done < <(find "$BACKUP_DIR" -maxdepth 1 -type d -name 'berry-*' -print | sort)
+  while IFS= read -r d; do [ -n "$d" ] && dirs+=("$d"); done < <(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name 'berry-*' -print | sort)
   n="${#dirs[@]}"
   if [ "$n" -gt "$KEEP" ]; then
     remove=$((n - KEEP))
     for ((i=0; i<remove; i++)); do
-      echo "• 清理旧备份：${dirs[$i]}"
-      rm -rf "${dirs[$i]}"
+      case "${dirs[$i]}" in
+        "$BACKUP_ROOT"/berry-[0-9]*)
+          echo "• 清理旧备份：${dirs[$i]}"
+          rm -rf -- "${dirs[$i]}"
+          ;;
+        *)
+          echo "✗ 拒绝清理：${dirs[$i]} 不是备份目录下的 berry-<时间戳> 目录" >&2
+          exit 1
+          ;;
+      esac
     done
   fi
 fi
