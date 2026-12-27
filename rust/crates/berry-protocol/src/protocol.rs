@@ -915,6 +915,10 @@ pub struct LocalResponse {
     pub paths: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git: Option<LocalGit>,
+    /// `runner.restart`: the runner answered, and is about to start again
+    /// (it ends its process; whatever runs it — launchd does — starts it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restarted: Option<bool>,
 }
 
 /// The hub's answer to [`RunnerSessionStateParams`].
@@ -1106,6 +1110,63 @@ pub struct PutScratchlistRequest {
     pub content: String,
     #[serde(default)]
     pub attachments: Vec<AttachmentRef>,
+}
+
+/// A session's draft: what the page's composer keeps for it before it is sent.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftDto {
+    pub id: String,
+    pub session_id: String,
+    pub text: String,
+    #[serde(default)]
+    pub attachments: Vec<AttachmentRef>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// `GET /api/v1/sessions/{id}/drafts` -> `{drafts}`, oldest first.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftsResponse {
+    pub drafts: Vec<DraftDto>,
+}
+
+/// `POST /api/v1/sessions/{id}/drafts` -> 201, and
+/// `PATCH /api/v1/sessions/{id}/drafts/{draftId}` -> 200.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftResponse {
+    pub draft: DraftDto,
+}
+
+/// `POST /api/v1/sessions/{id}/drafts` body. `id` is the caller's own id for
+/// the draft (1-64 characters of `[A-Za-z0-9_.:-]`; generated when absent). A
+/// draft of the same session that already has it is the answer, 200, so a
+/// repeated write changes nothing twice; one of another session -> 409
+/// `conflict`. `createdAt` is when the caller wrote
+/// it — not after now. `text` at most 256 KiB; `attachments` as a prompt's.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateDraftRequest {
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub created_at: Option<i64>,
+    #[serde(default)]
+    pub attachments: Vec<AttachmentRef>,
+}
+
+/// `PATCH /api/v1/sessions/{id}/drafts/{draftId}` body: what to change.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchDraftRequest {
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub attachments: Option<Vec<AttachmentRef>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

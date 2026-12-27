@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use berry_protocol::{RpcError, methods};
 use berry_store::SessionRow;
@@ -41,6 +41,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v1/machines/{id}/paths/exists",
             get(machine_path_exists),
+        )
+        .route(
+            "/api/v1/machines/{id}/restart-runner",
+            post(restart_runner),
         )
 }
 
@@ -324,6 +328,37 @@ async fn machine_directory(
     .map_err(local_error)?;
     let entries = answer.get("entries").cloned().unwrap_or(Value::Null);
     Ok(Json(json!({ "path": path, "entries": entries })))
+}
+
+/// How long the hub waits for a runner to say it is restarting.
+const RUNNER_RESTART_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// `POST /api/v1/machines/{id}/restart-runner` (admin) -> `{ok, message}`:
+/// the machine's runner is asked to start again (`hub.local`
+/// `runner.restart`); it answers and then ends its process, and whatever
+/// runs it — launchd does — starts it. Turns it was running end with it.
+/// A runner that predates `hub.local` cannot: 501 `method_not_found`.
+async fn restart_runner(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let caller = require_client(&state, &headers).await?;
+    crate::auth::require_admin(&caller)?;
+    let handle = machine_runner(&state, &caller, &id).await?;
+    runner_request(
+        &state,
+        &handle,
+        methods::HUB_LOCAL,
+        json!({ "op": "runner.restart" }),
+        RUNNER_RESTART_TIMEOUT,
+    )
+    .await
+    .map_err(local_error)?;
+    Ok(Json(json!({
+        "ok": true,
+        "message": "the machine's runner is restarting",
+    })))
 }
 
 /// `GET /api/v1/machines/{id}/paths/exists?path=` -> `{exists}`.

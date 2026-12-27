@@ -131,6 +131,7 @@ pub fn handle(
         file: None,
         paths: None,
         git: None,
+        restarted: None,
     };
     let agent = request
         .agent
@@ -143,6 +144,9 @@ pub fn handle(
             drop_session(required_field(&request.session_id, "sessionId")?);
             response.dropped = Some(true);
         }
+        // The connection's reader answers first (see `ws.rs`), then the
+        // process ends; what runs the runner starts it again.
+        "runner.restart" => response.restarted = Some(true),
         "skills" => response.skills = Some(skills(&working_dir(&request)?, agent)),
         "slashCommands" => {
             response.commands = Some(slash_commands(&working_dir(&request)?, agent));

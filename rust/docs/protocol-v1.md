@@ -546,6 +546,7 @@
   | `gitStatus` | `git status --porcelain=v2 --branch` | 结构化 `files[{path,status,additions,deletions}]` + 原文 `output` |
   | `gitDiffNumstat` | `git diff --numstat`（`staged` 时 `--cached`） | 原文 `output` |
   | `gitDiffFile` | 一个文件的 unified diff（对 HEAD / `--cached` / 工作区；未跟踪文件对 `/dev/null`） | 原文 `diff` |
+  | `runner.restart` | runner 答复后结束自己的进程，由启动它的东西（launchd）再拉起；它正在跑的回合随之结束 | 答复带 `restarted: true` |
 
 - **Git 传原文**：旧页面自己读 Git 的文本（`web/src/lib/gitParsers.ts`），所以中枢与壳都不替它解析，`output` / `diff` 原样到页面。
 - **发现规则（外部事实，照旧）**：用户级 `~/.agents/skills` 与 `<configDir>/skills`（claude `~/.claude`、codex `~/.codex` 或 `$CODEX_HOME`、grok、dsh `$DSH_HOME`、hermes、berry、copilot、agy `~/.gemini/config`）；项目级沿 `cwd` 向上到 `.git` 根，取 `.agents/skills` 与 `.<flavor>/skills`；Claude 插件取 `installed_plugins.json` 里最近安装的；codex 另有 `/etc/codex/skills`。`SKILL.md` 只认 frontmatter 的 `name` / `description`，同名先到先得（项目 → 用户 → 插件 → 管理）。Slash 命令读 `<config>/commands`（claude）、`prompts`（codex）、opencode 的 `command`、grok 的 `~/.agents/commands`，以及项目里的 `.claude/commands` 等；递归收 `*.md`，目录层级以 `:` 连接，插件的带 `plugin:` 前缀；优先级 项目 > 插件 > 用户。
@@ -575,3 +576,24 @@
 - **回合起点怎么找**（`Store::cut_before_message` + `Store::prompt_turn_first_seq`）：消息是 prompt 时取它自己，是回答时取它之前最近的一条 prompt；日志里该回合的第一个事件，先按「agent 接手的那一刻」精确找——行的 `invokedAt` 就是 runner 那条 `turn.started` 自己的时间戳；找不到（迁移来的历史、别的时钟）再按时间找：早于 `min(createdAt, invokedAt)` 的事件，因为行记的是中枢的钟、runner 的事件记的是 runner 的钟；按时间落在边界之前的 `turn.started` 属于这条 prompt（runner 的钟慢了），这条 prompt 的 `prompt.consumed` 标记也是它的，一并算进被切掉的部分。
 - **rewind 保留历史**：新 epoch 以「历史」的形式重放所保留的事件——`seq`、时间戳、payload 原样，`origin = replay`，事件 id 改为原 id 加 `:r<epoch>`（超过 128 字符则截到能放下的长度再加整段 id 的摘要，保证唯一）；`lastSeq` 变为 `toSeq`，实时日志从它接着走。原 `POST …/rewind {toSeq}` 的语义随之更新为同一规则（`toSeq: 0` 即清空日志）。什么都不删：旧 epoch 的行留作审计，`list_events` 只读当前 epoch；持有旧游标的客户端收到 `snapshot-required(epoch_changed)`。
 - **已知限制**：fork、rewind、clear 之后，agent 的原生上下文不随之回退——下一个 prompt 开的是新的原生会话，之前保留的对话只在页面上在，不在 agent 的上下文里。把保留的对话按 agent 带过去（transcript 携带 / 各适配器的原生 fork）是后续项。
+
+### 16.4 会话草稿（2026-12-27 晚，迁移 `0015_session_drafts`）
+
+旧页面的 composer 给每个会话存若干条草稿（每条可带附件）。以前桥接把多条草稿硬塞进单例 `session_scratchlist`（只剩最后一条）；现在中枢按会话存多条。`session_scratchlist` 原样保留，不再被旧页面使用。
+
+- **表** `session_drafts(id, session_id, content, attachments JSON, created_at, updated_at)`，随会话级联删除。
+- `GET /api/v1/drafts/sessions` → `{sessionIds}`：有草稿的会话（按调用者的 namespace）。
+- `GET /api/v1/sessions/{id}/drafts` → `{drafts:[DraftDto]}`，**新的在前**（旧中枢的顺序）。`DraftDto{id, sessionId, text, attachments:[AttachmentRef], createdAt, updatedAt}`。
+- `POST /api/v1/sessions/{id}/drafts` `{text, id?, createdAt?, attachments?}` → 201 `{draft}`。`id` 是页面自己的条目 id（1–64 个 `[A-Za-z0-9_.:-]`，缺省生成）；**同一会话已有同 id 的草稿时直接答它（200）**——页面迁移本地草稿时按 id 重试是幂等的；别的会话占了才是 409 `conflict`。`createdAt` 不晚于现在。正文 ≤ 10,000 字符（页面上限），每会话 ≤ 200 条（409 `draft_limit_reached`）；附件按 prompt 附件的规则校验（文件存在、同 namespace、绑定本会话）。
+- `PATCH /api/v1/sessions/{id}/drafts/{draftId}` `{text?, attachments?}` → `{draft}`；没给的字段不动。`DELETE` 同路径 → 204。不存在的草稿 404 `draft_not_found`。
+- **回滚**：回到本批之前的中枢要先 `DELETE FROM _sqlx_migrations WHERE version = 15`（表留着无害）。
+
+### 16.5 维护：全部会话重启、重启某台机器的 runner
+
+- **重启某台机器的 runner**：`POST /api/v1/machines/{id}/restart-runner`（仅 owner/admin）→ `{ok, message}`。中枢发 `hub.local runner.restart`，runner 答复后退出进程，由 launchd 再拉起；它正在跑的回合随之结束。没声明 `localReads` 的旧 runner 答不了：501 `method_not_found`。
+- **全部会话重启**（旧页面维护页的「重启所有会话」）：`/api/v1/maintenance/session-restarts`（仅 owner/admin）
+  - `POST {machineIds?, sessionIds?, includeBusy?=true, dryRun?}`：`dryRun` → `{plan:{sessions:[{sessionId, machineId, flavor, busy, wouldRestart}]}, counts:{total, queued, skipped, byReason}}`；否则起一个 run，202 `{runId, status:"running"}`；同一时刻只有一个 run（409 `restart_run_active`）。
+  - run 在答复之后在后台逐个会话做：有回合在跑且 `includeBusy` → 取消回合；再让机器的 runner 丢弃该会话（`session.drop`）→ `restarted`；机器没有（会答的）runner → `skipped/machine_offline`；`includeBusy=false` 而回合在跑 → `skipped/turn_active`；取消失败 → `failed`。
+  - `GET` → `{current: run|null}`（调用者 namespace 里最新的一个）；`GET …/{runId}` → `{run}`（404 `run_not_found`）；`POST …/{runId}/cancel` → `{cancelling:true}`：在手上的做完，不再开始新的。
+  - `run{runId, state: running|done|cancelled, total, done, startedAt, finishedAt?, results:[{sessionId, machineId, flavor, status, reason?, code?, ms}]}`。run 只在内存里：中枢重启即忘；结束一小时后不可再读。
+- **旧页面里没有对应能力、桥接照实作答的**：按消息条数清理数据库（Rust 中枢按保留期清理：`POST /api/v1/maintenance/prune`）、中枢在线升级、runner 在线升级（要等 Rust 栈的发布流水线）。

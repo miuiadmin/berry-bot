@@ -132,6 +132,8 @@ pub struct AppState {
     /// Old turn ids that were superseded by a steer/cancel race: their
     /// `turn.ended` must not clear the newer active turn or trigger dispatch.
     pub stale_turns: Arc<RwLock<HashMap<String, Vec<String>>>>,
+    /// The runs of "restart every session" this hub started (in memory).
+    pub session_restarts: Arc<crate::session_restarts::RestartRuns>,
     /// Per-session FIFO prompt queues live in the `session_prompt_queue` table
     /// (durable across hub restarts); there is deliberately no in-memory copy.
     /// Serializes queue/active-turn transitions (enqueue, cancel, steer,
@@ -226,6 +228,7 @@ impl AppState {
             commands: Arc::new(RwLock::new(HashMap::new())),
             active_turns: Arc::new(RwLock::new(HashMap::new())),
             stale_turns: Arc::new(RwLock::new(HashMap::new())),
+            session_restarts: Arc::new(crate::session_restarts::RestartRuns::default()),
             queue_gate: Arc::new(Mutex::new(())),
             terminals: Arc::new(std::sync::Mutex::new(HashMap::new())),
             notifier,

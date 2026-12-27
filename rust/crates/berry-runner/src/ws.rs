@@ -960,6 +960,9 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
                 })
                 .await
                 .unwrap_or_else(|err| Err(RpcError::new("local_failed", err.to_string())));
+                // `runner.restart` is answered here and then done: this
+                // process ends, and whatever runs the runner starts it again.
+                let restart = matches!(&answer, Ok(result) if result.restarted == Some(true));
                 let reply = match answer {
                     Ok(result) => json!({
                         "id": id,
@@ -969,6 +972,11 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
                 };
                 if let Ok(text) = serde_json::to_string(&reply) {
                     let _ = outbox.send_raw(text).await;
+                }
+                if restart {
+                    tracing::info!("restarting as the hub asked");
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    std::process::exit(0);
                 }
             });
         }

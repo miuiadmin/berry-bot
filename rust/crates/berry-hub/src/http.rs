@@ -172,6 +172,8 @@ pub fn router(state: AppState) -> Router {
         // What a session's machine does for the client (`machine_local`):
         // skills, slash commands, directories, files, Git.
         .merge(crate::machine_local::router())
+        .merge(crate::drafts::router())
+        .merge(crate::session_restarts::router())
         .route("/api/v1/models", get(list_models))
         .route("/api/v1/devices", post(register_device).get(list_devices))
         .route("/api/v1/devices/{id}", delete(delete_device))
@@ -366,7 +368,7 @@ pub(crate) fn is_valid_namespace(namespace: &str) -> bool {
 
 /// Validate a client-chosen session id (`sessionId` on create, `newId` on
 /// fork): non-empty, at most 64 characters, `[A-Za-z0-9_.:-]` only.
-fn validate_client_session_id(field: &str, value: &str) -> Result<(), ApiError> {
+pub(crate) fn validate_client_session_id(field: &str, value: &str) -> Result<(), ApiError> {
     let len = value.chars().count();
     let valid = (1..=CLIENT_SESSION_ID_MAX_CHARS).contains(&len)
         && value
