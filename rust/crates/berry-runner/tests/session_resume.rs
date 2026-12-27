@@ -533,6 +533,140 @@ async fn the_native_id_is_handed_up_before_the_sessions_first_message() {
 }
 
 // ---------------------------------------------------------------------------
+// dsh: its model and its reasoning effort are config options (H-12)
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn dsh_takes_its_model_and_its_effort_as_config_options() {
+    use berry_runner::adapter::EffortReporter;
+    let told = Arc::new(Mutex::new(Vec::<String>::new()));
+    let reporter = || {
+        let told = told.clone();
+        EffortReporter::new(move |effort: String| {
+            let told = told.clone();
+            Box::pin(async move {
+                told.lock().unwrap().push(effort);
+                Ok(())
+            })
+        })
+    };
+    // Every `session/set_config_option` as `(configId, value)`, in order.
+    let sets = |dir: &Path| -> Vec<(String, String)> {
+        read_jsonl(&dir.join("rpc.jsonl"))
+            .iter()
+            .filter(|call| call["method"] == "session/set_config_option")
+            .map(|call| {
+                (
+                    call["params"]["configId"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_string(),
+                    call["params"]["value"].as_str().unwrap_or("").to_string(),
+                )
+            })
+            .collect()
+    };
+    let model_value = "[\"llm-pi-ai\",\"glm-5.3-flash\"]";
+
+    // A model the session stores (an opaque value, sent back as it is) and
+    // an effort the model does not have: the model goes through the agent's
+    // model option — dsh has no session/set_model — then the effort, clamped
+    // to the model's highest, which is told to the hub.
+    let dir = temp_dir("dsh-options");
+    let runner = TurnRunner::new(
+        "sess-dsh",
+        adapter_for(&spec_with(&dir, "dsh", "--resume --config-options")),
+    )
+    .with_effort_reporter(reporter());
+    runner.apply_model_config(Some(model_value.into()), Some("max".into()));
+    let (outcome, _) = run_turn(&runner, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    let calls = read_jsonl(&dir.join("rpc.jsonl"));
+    assert_eq!(
+        sets(&dir),
+        vec![
+            ("model".to_string(), model_value.to_string()),
+            ("thought".to_string(), "high".to_string())
+        ],
+        "the model first (a switch resets the level), then the effort clamped"
+    );
+    assert!(
+        !calls
+            .iter()
+            .any(|call| call["method"] == "session/set_model"),
+        "dsh has no session/set_model"
+    );
+    assert_eq!(*told.lock().unwrap(), vec!["high".to_string()]);
+
+    // An effort the model has is asked for as it is; "default" is no switch.
+    // Nothing is told in either case.
+    for (effort, asked) in [("high", vec![("thought", "high")]), ("default", vec![])] {
+        let dir = temp_dir("dsh-options");
+        told.lock().unwrap().clear();
+        let runner = TurnRunner::new(
+            "sess-dsh",
+            adapter_for(&spec_with(&dir, "dsh", "--resume --config-options")),
+        )
+        .with_effort_reporter(reporter());
+        runner.apply_model_config(None, Some(effort.into()));
+        let (outcome, _) = run_turn(&runner, "turn_1", "hi", None).await;
+        assert_eq!(outcome.outcome, "completed");
+        let asked: Vec<(String, String)> = asked
+            .into_iter()
+            .map(|(id, value)| (id.to_string(), value.to_string()))
+            .collect();
+        assert_eq!(sets(&dir), asked, "effort {effort:?}");
+        assert!(told.lock().unwrap().is_empty(), "effort {effort:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // The agent says it does not know the effort (a list behind a model that
+    // just changed): the highest other one is asked for once more, and that
+    // is what took.
+    let dir = temp_dir("dsh-options-refused");
+    told.lock().unwrap().clear();
+    let runner = TurnRunner::new(
+        "sess-dsh",
+        adapter_for(&spec_with(
+            &dir,
+            "dsh",
+            "--resume --config-options --reject-effort high",
+        )),
+    )
+    .with_effort_reporter(reporter());
+    runner.apply_model_config(None, Some("high".into()));
+    let (outcome, _) = run_turn(&runner, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    assert_eq!(
+        sets(&dir),
+        vec![
+            ("thought".to_string(), "high".to_string()),
+            ("thought".to_string(), "low".to_string())
+        ]
+    );
+    assert_eq!(*told.lock().unwrap(), vec!["low".to_string()]);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Another ACP agent keeps `session/set_model`, whatever options it states.
+    let dir = temp_dir("acp-set-model");
+    let runner = TurnRunner::new(
+        "sess-acp",
+        adapter_for(&spec_with(&dir, "acp", "--resume --config-options")),
+    );
+    runner.apply_model_config(Some("m-2".into()), Some("max".into()));
+    let (outcome, _) = run_turn(&runner, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    let calls = read_jsonl(&dir.join("rpc.jsonl"));
+    assert!(sets(&dir).is_empty(), "{calls:?}");
+    let set_model = calls
+        .iter()
+        .find(|call| call["method"] == "session/set_model")
+        .expect("session/set_model");
+    assert_eq!(set_model["params"]["modelId"], "m-2");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---------------------------------------------------------------------------
 // Claude: --resume <native id>, fresh fallback when resume fails
 // ---------------------------------------------------------------------------
 

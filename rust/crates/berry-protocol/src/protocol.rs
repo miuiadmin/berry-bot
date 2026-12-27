@@ -657,8 +657,14 @@ pub fn native_session_metadata_key(agent: &str) -> String {
 #[serde(rename_all = "camelCase")]
 pub struct RunnerSessionStateParams {
     pub session_id: String,
+    /// The agent's own session id the session runs on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_session_id: Option<String>,
+    /// The reasoning effort a turn ran with, when it was not the one the
+    /// session asked for (the agent clamped it): the hub keeps it as the
+    /// session's effort (H-12). Either field may come alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
 }
 
 /// The hub's answer to [`RunnerSessionStateParams`].

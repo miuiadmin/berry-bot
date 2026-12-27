@@ -162,6 +162,12 @@ struct MockAgentOptions {
     replay_on_resume: bool,
     /// Answer `session/resume` with a session id of the agent's own.
     resume_returns_other: bool,
+    /// State a model option and a `thought_level` option with the session, as
+    /// dsh does (grouped model choices; efforts "", low, high — no `max`),
+    /// and answer `session/set_config_option`.
+    config_options: bool,
+    /// Refuse this reasoning effort as one the model does not know.
+    reject_effort: Option<String>,
     /// Append `{method, params}` JSON lines for session handshake requests.
     rpc_marker: Option<String>,
 }
@@ -195,6 +201,8 @@ fn parse_args() -> MockAgentOptions {
         fail_resume: false,
         replay_on_resume: false,
         resume_returns_other: false,
+        config_options: false,
+        reject_effort: None,
         rpc_marker: None,
     };
     while let Some(arg) = args.next() {
@@ -217,6 +225,8 @@ fn parse_args() -> MockAgentOptions {
             "--fail-resume" => options.fail_resume = true,
             "--replay-on-resume" => options.replay_on_resume = true,
             "--resume-returns-other" => options.resume_returns_other = true,
+            "--config-options" => options.config_options = true,
+            "--reject-effort" => options.reject_effort = args.next(),
             "--rpc-marker" => options.rpc_marker = args.next(),
             other => {
                 if let Some(v) = other.strip_prefix("--delay-ms=") {
@@ -286,6 +296,54 @@ fn id_key(id: &Value) -> String {
     }
 }
 
+/// What the mock's config options currently say.
+struct Live {
+    model: String,
+    effort: String,
+}
+
+impl Default for Live {
+    fn default() -> Self {
+        Self {
+            model: "[\"llm-pi-ai\",\"glm-5.4\"]".to_string(),
+            effort: "high".to_string(),
+        }
+    }
+}
+
+/// The config options dsh states with a session: a model picker whose
+/// choices are grouped (nested one level, opaque JSON values) and a thought
+/// level without `max`.
+fn config_options(live: &Live) -> Value {
+    json!([
+        {
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "currentValue": live.model,
+            "options": [{
+                "group": "llm-pi-ai",
+                "name": "llm-pi-ai",
+                "options": [
+                    {"value": "[\"llm-pi-ai\",\"glm-5.4\"]", "name": "glm-5.4"},
+                    {"value": "[\"llm-pi-ai\",\"glm-5.3-flash\"]", "name": "glm-5.3-flash"}
+                ]
+            }]
+        },
+        {
+            "id": "thought",
+            "name": "Thought level",
+            "category": "thought_level",
+            "currentValue": live.effort,
+            "options": [
+                {"value": "", "name": "Provider default"},
+                {"value": "low", "name": "Low"},
+                {"value": "high", "name": "High"}
+            ]
+        }
+    ])
+}
+
 #[tokio::main]
 async fn main() {
     let options = parse_args();
@@ -301,6 +359,7 @@ async fn main() {
     let active: Arc<StdMutex<HashMap<String, Active>>> = Arc::new(StdMutex::new(HashMap::new()));
     let pending_responses: Arc<StdMutex<HashMap<String, oneshot::Sender<Value>>>> =
         Arc::new(StdMutex::new(HashMap::new()));
+    let live = Arc::new(StdMutex::new(Live::default()));
 
     let stdin = tokio::io::stdin();
     let mut reader = BufReader::new(stdin);
@@ -355,7 +414,49 @@ async fn main() {
             }
             ("session/new", Some(id)) => {
                 record_rpc(rpc_marker.as_deref(), "session/new", &params);
-                respond(&writer, &id, json!({"sessionId": mock_session_id})).await;
+                let mut result = json!({"sessionId": mock_session_id});
+                if options.config_options {
+                    result["configOptions"] = config_options(&live.lock().unwrap());
+                }
+                respond(&writer, &id, result).await;
+            }
+            ("session/set_config_option", Some(id)) => {
+                record_rpc(rpc_marker.as_deref(), "session/set_config_option", &params);
+                let config_id = params
+                    .get("configId")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let value = params.get("value").and_then(|v| v.as_str()).unwrap_or("");
+                // What becomes of it, decided and the lock let go before anything is awaited.
+                let outcome = {
+                    let mut live = live.lock().unwrap();
+                    if config_id == "thought" && options.reject_effort.as_deref() == Some(value) {
+                        None
+                    } else {
+                        match config_id {
+                            "model" => live.model = value.to_string(),
+                            "thought" => live.effort = value.to_string(),
+                            _ => {}
+                        }
+                        let mut result = json!({});
+                        if options.config_options {
+                            result["configOptions"] = config_options(&live);
+                        }
+                        Some(result)
+                    }
+                };
+                match outcome {
+                    Some(result) => respond(&writer, &id, result).await,
+                    None => {
+                        respond_error(
+                            &writer,
+                            &id,
+                            -32602,
+                            &format!("Invalid params: unknown reasoning effort …: {value}"),
+                        )
+                        .await
+                    }
+                }
             }
             ("session/load", Some(id)) => {
                 record_rpc(rpc_marker.as_deref(), "session/load", &params);
@@ -367,7 +468,11 @@ async fn main() {
                         .and_then(|v| v.as_str())
                         .map(String::from)
                         .unwrap_or_else(|| mock_session_id.clone());
-                    respond(&writer, &id, json!({"sessionId": sid})).await;
+                    let mut result = json!({"sessionId": sid});
+                    if options.config_options {
+                        result["configOptions"] = config_options(&live.lock().unwrap());
+                    }
+                    respond(&writer, &id, result).await;
                 }
             }
             ("session/resume", Some(id)) => {
@@ -389,11 +494,14 @@ async fn main() {
                         .await;
                     }
                     // As dsh 0.2.x: no id in the answer.
-                    let result = if options.resume_returns_other {
+                    let mut result = if options.resume_returns_other {
                         json!({"sessionId": "another-native-session"})
                     } else {
                         json!({})
                     };
+                    if options.config_options {
+                        result["configOptions"] = config_options(&live.lock().unwrap());
+                    }
                     respond(&writer, &id, result).await;
                 }
             }

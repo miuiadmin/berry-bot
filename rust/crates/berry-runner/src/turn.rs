@@ -15,7 +15,8 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::adapter::{
-    AdapterEvent, AdapterOutcome, AgentAdapter, NativeSessionBinder, TurnContext, default_channel,
+    AdapterEvent, AdapterOutcome, AgentAdapter, EffortReporter, NativeSessionBinder, TurnContext,
+    default_channel,
 };
 use crate::commands::{
     PlanApplyOutcome, SessionConfigState, SessionRuntimeState, TrackedGoal, ValidatedGoalCommand,
@@ -76,6 +77,8 @@ pub struct TurnRunner {
     /// H-08: how a native session id is handed up to the hub, which keeps it
     /// for the session and answers (`runner.session.state`).
     native_session_binder: Option<NativeSessionBinder>,
+    /// H-12: how the effort a turn really ran with is told to the hub.
+    effort_reporter: Option<EffortReporter>,
     /// H-08: whether the hub keeps this session's native id — it said so with
     /// the last prompt, or a hand-up was answered.
     native_bound: Arc<AtomicBool>,
@@ -104,6 +107,7 @@ impl TurnRunner {
             stall_max_notices: DEFAULT_STALL_MAX_NOTICES,
             processes: None,
             native_session_binder: None,
+            effort_reporter: None,
             native_bound: Arc::new(AtomicBool::new(false)),
             native_handing_up: Arc::new(AtomicBool::new(false)),
         }
@@ -196,6 +200,13 @@ impl TurnRunner {
     /// Child-process tracker (H-16).
     pub fn with_processes(mut self, processes: Arc<ProcessTracker>) -> Self {
         self.processes = Some(processes);
+        self
+    }
+
+    /// Tell the hub, through `reporter`, which reasoning effort a turn ran
+    /// with when it was not the one the session asked for (H-12).
+    pub fn with_effort_reporter(mut self, reporter: EffortReporter) -> Self {
+        self.effort_reporter = Some(reporter);
         self
     }
 
@@ -725,7 +736,7 @@ impl TurnRunner {
             }
         }
 
-        let (session_config, goal, model_launch, relay, bind_native_session) = {
+        let (session_config, goal, model_launch, relay, bind_native_session, report_effort) = {
             let runtime = lock_or_recover(&self.runtime);
             (
                 runtime.config.clone(),
@@ -733,6 +744,7 @@ impl TurnRunner {
                 runtime.model_launch.clone(),
                 runtime.relay.clone(),
                 self.binder_for_turn(),
+                self.effort_reporter.clone(),
             )
         };
         let adapter_cancel = cancel.child_token();
@@ -751,6 +763,7 @@ impl TurnRunner {
             model_launch,
             relay,
             bind_native_session,
+            report_effort,
             processes: self.processes.clone(),
         };
         let (tx, mut rx) = mpsc::unbounded_channel::<AdapterEvent>();

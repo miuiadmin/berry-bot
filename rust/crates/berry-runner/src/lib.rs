@@ -4,6 +4,7 @@
 //! back to the hub.
 
 pub mod acp;
+pub mod acp_options;
 pub mod adapter;
 pub mod auth;
 pub mod background;

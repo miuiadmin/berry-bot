@@ -63,6 +63,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 - **key 的来向只有一个：向上。** runner 在 `hub.collect` 里把本机 Claude Code 设置（`~/.claude/settings.json` 的 `env`）与 dsh 凭据里被点名的环境变量值交给中枢；中枢用 `BERRY_SECRET_KEY`（XChaCha20-Poly1305）封存。中枢从不把 key 下发给 runner。中枢在 runner `hello` 时若该机器记录缺失或超过 10 分钟即重读（`collect_if_stale`）。
 - **可达规则**（`model_catalog/plan.rs::reach`）：`Relay`——中枢持有该网关 key；`Direct`——网关登记在某台机器名下（loopback 地址）且就是这台机器，或中枢没有 key 而这台机器自己有；否则 `no-key` / `machine-local`。一个 key 都没有的网关不会被假装可用。
 - **启动计划随每条 prompt 下发**：`PromptSession.modelLaunch`（Claude：座席环境、`--model`、网关地址、`keyHere`；dsh：叠加提供方路由与固定路由改址）与 `PromptSession.relay`（`RelayGrant{urlBase, token, sources, expiresAt}`，仅当计划里有需要经中枢的网关）。runner 据此为**子进程**注入环境——令牌是短命、限定会话与网关、可撤销的；真 key 只在 `Direct` 模式下使用且本就是机器自己的。Claude Code 另得一份 `--settings` 文件（0600、每轮新建、放在操作者参数之后、退出即删）：Claude Code 会用它自己 `settings.json` 的 `env` 盖掉进程环境，而托管配置的机器上那里正写着网关地址，只有 `--settings` 文件的 `env` 才盖得过它。经中继时文件里只有会话令牌；`Direct` 模式下文件不含机器的 key（Claude Code 本来就从机器自己的设置里读它）。dsh 的叠加文件 0600、每轮新建、进程退出即删，文件里只有 `apiKeyEnv` 名字。
+- **dsh 的模型与档位是配置项**（`acp_options.rs`）：dsh 没有 `session/set_model`，它的模型和"思考档位"都是 `configOptions`，用 `session/set_config_option` 改；值是不透明字符串（模型是一段 JSON 编码的提供方与模型对），照来时的样子送回。runner 从 `session/new|resume|load` 和每次 set 的回答里读 `configOptions`，分组选项摊平、空值丢掉（同旧 runner）。每轮**先设模型，再设档位**（切模型会重置档位）：会话要的档位模型没有（很多模型没有 `max`）就要它最高的那一档，并把实际生效的档位经 `runner.session.state{reasoningEffort}` 告诉中枢——存为 `metadata.modelReasoningEffort`，下一次 prompt 交代的就是它；`default`/`auto` 是不切换；agent 以"不认识这个档位"拒绝时回退一次（当前档位，否则最高的另一档）。其他 ACP agent 照旧走 `session/set_model`。
 - **中继**（`relay.rs`，`/api/v1/relay/{claude|dsh}/{sourceId}/{tail}`）：流式反代，令牌鉴权（会话绑定、网关限定、12h 空闲过期、每会话最多 8 个），匿名/按地址/按会话三级令牌桶，首字节 180s、流空闲 300s、单次 30min、body 32MiB；拒绝码：`no-token`、`token-unknown`、`origin-refused`、`gateway-unknown`、`gateway-no-key`、`rate-limit-*`、`body-too-large`……（响应头 `x-berry-relay-reason`）。会话归档/删除即撤销令牌。
 - **管理 REST**（`model_catalog_http.rs`，仅 owner）：目录状态（全部机器，含未读取的与已离开的）、网关改名/改址/删除（在用拒绝 `gateway-in-use`）、模型增（已存在则重新勾选）/改/勾选/删（机器在用拒绝 `model-in-use`）、发现模型、全量或单机重读、探测、忘记机器（离开期间不再列出，回来即重读）、关闭目录。
 - **探测**（`hub.probe` / `berry-probe`）：中枢持 key 的网关由中枢自己探；只有机器持 key 的网关由 runner 用本机 key 探（请求不带 key）。结果只在内存里；一台机器何时再探：刚被重读之后**立刻**（它持有的可能变了）、在线每 10 分钟、目录里出现了它够得着却还没问过的网关（例如另一台机器刚给中枢带来一个 key）、页面点「重新探测」时立刻；离开 10 分钟即忘。同一台机器同一时刻只探一次。设置页每个模型×每台机器的 ✓/✗ 即来自这里。
@@ -127,6 +128,12 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 | `0003_message_search.sql` | `message_search`（`FULLTEXT … WITH PARSER ngram`） | 消息全文搜索（CJK ≥2 字，`utf8mb4_unicode_ci`）。 |
 | `0004_devices_push.sql` | `devices` 加 `token_hash` / `device_id` / `updated_at`，唯一键 `(platform, token_hash)` | 推送设备幂等登记（当前只登记，实际推送发送未做）。 |
 | `0005_prompt_queue.sql` | `session_prompt_queue`（自增 `queue_id` FIFO，唯一 `(session_id, client_message_id)`） | 活跃 turn 期间的持久化 prompt 队列（重启保留）。 |
+
+### 3.2 会话身份：原生会话 ID（H-08）
+
+- 会话元数据里存着 agent 自己的会话 ID，键名沿用旧中枢的 `<agent>SessionId`（`dshSessionId`、`claudeSessionId`……）。中枢下每条 prompt 时以 `PromptSession.nativeSessionId` 交代，runner 拿它恢复（ACP：`session/resume`，agent 不提供时 `session/load`），不再靠猜。
+- runner 自己拿到的 ID 在**会话第一条消息发出之前**上交（`runner.session.state` 带 `id` 即一问）；中枢存不下来就不发消息——ID 没有可靠落下就宁可不发（12-25 那类"重开后续不上"的根因）。Claude / Codex / Pi 要到回合中途才知道 ID，所以在后台交接；ACP 在 `session/prompt` 之前。
+- **dsh 被钉在它的会话上**：恢复失败、agent 返回了另一个 ID、或它不能恢复——这一轮失败（说明里写明"nothing was sent"），绝不悄悄 `session/new`；其他 ACP flavor 保留宽松回退。恢复回放的历史不进事件流；回合结束 `session/close`（agent 提供 `close` 能力时）。
 
 ## 4. 环境变量总表
 

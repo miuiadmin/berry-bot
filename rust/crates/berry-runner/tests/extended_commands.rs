@@ -23,6 +23,8 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_util::sync::CancellationToken;
 
+mod support;
+
 fn mock_agent_path() -> String {
     if let Some(path) = option_env!("CARGO_BIN_EXE_berry-test-mock-agent")
         && Path::new(path).exists()
@@ -204,7 +206,7 @@ impl TestHub {
             let Ok(frame) = serde_json::from_str::<AnyFrame>(text.as_str()) else {
                 continue;
             };
-            let params = frame.params.unwrap_or(Value::Null);
+            let params = frame.params.clone().unwrap_or(Value::Null);
             match frame.method.as_deref() {
                 Some(m) if m == methods::RUNNER_EVENT => {
                     let batch: RunnerEventBatch =
@@ -215,6 +217,12 @@ impl TestHub {
                     let receipt: RunnerCommandReceipt =
                         serde_json::from_value(params).expect("RunnerCommandReceipt");
                     self.receipts.push(receipt);
+                }
+                // H-08: before a session's first message the runner asks the
+                // hub to keep the native session id; a hub that answers it
+                // lets the message go.
+                Some(m) if m == "runner.session.state" => {
+                    support::answer_session_state(&mut self.ws, &frame).await;
                 }
                 _ => {}
             }

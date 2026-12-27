@@ -52,6 +52,11 @@ pub struct TurnContext {
     /// on record; absent when the hub already keeps this session's id (it
     /// stated it with the prompt), or when the runner has no one to ask.
     pub bind_native_session: Option<NativeSessionBinder>,
+    /// H-12: how an adapter tells the hub which reasoning effort a turn
+    /// really ran with, when the agent could not be given the one the session
+    /// asked for (dsh clamps `max` to the model's highest). Absent when the
+    /// runner has no one to tell.
+    pub report_effort: Option<EffortReporter>,
     /// H-12: effective model override for this turn (session override, else
     /// runner `--model`/`BERRY_RUNNER_MODEL`).
     pub model: Option<String>,
@@ -94,6 +99,34 @@ impl NativeSessionBinder {
     /// Hand `native_session_id` up for the session of the turn.
     pub async fn bind(&self, native_session_id: String) -> Result<(), String> {
         (self.0)(native_session_id).await
+    }
+}
+
+/// Tells the hub the reasoning effort a turn ran with, so that the session
+/// shows the one that took and not the one that was refused (H-12). `Err`
+/// says why the hub could not be told.
+#[derive(Clone)]
+pub struct EffortReporter(
+    Arc<dyn Fn(String) -> BoxFuture<'static, Result<(), String>> + Send + Sync>,
+);
+
+impl std::fmt::Debug for EffortReporter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EffortReporter")
+    }
+}
+
+impl EffortReporter {
+    pub fn new<F>(report: F) -> Self
+    where
+        F: Fn(String) -> BoxFuture<'static, Result<(), String>> + Send + Sync + 'static,
+    {
+        Self(Arc::new(report))
+    }
+
+    /// Tell the hub the session ran with `effort`.
+    pub async fn report(&self, effort: String) -> Result<(), String> {
+        (self.0)(effort).await
     }
 }
 

@@ -66,18 +66,23 @@ async fn spool_replays_offline_events_after_reconnect() {
     support::handshake(&mut ws1).await;
     support::send_value(&mut ws1, &support::prompt_frame("cmd-1", "sess-1", "hi")).await;
     let mut seen_ids: HashSet<String> = HashSet::new();
-    let mut got_started = false;
+    // Wait until the agent is streaming: by then its session id is recorded
+    // with the hub (answered below) and the message has gone out.
+    let mut streaming = false;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    while !got_started {
+    while !streaming {
         let frame = tokio::time::timeout_at(deadline, support::next_frame(&mut ws1))
             .await
-            .expect("turn.started within timeout")
+            .expect("first streamed chunk within timeout")
             .expect("frame");
+        // H-08: the runner hands the new session's native id up before the
+        // first message goes and waits for this answer.
+        support::answer_session_state(&mut ws1, &frame).await;
         if let Some(events) = events_from_frame(&frame) {
             for ev in events {
                 seen_ids.insert(ev.event_id.clone());
-                if matches!(ev.payload, BerryEventPayload::TurnStarted { .. }) {
-                    got_started = true;
+                if matches!(ev.payload, BerryEventPayload::MessageDelta { .. }) {
+                    streaming = true;
                 }
             }
         }
@@ -114,10 +119,7 @@ async fn spool_replays_offline_events_after_reconnect() {
             BerryEventPayload::TurnEnded { outcome, .. } if outcome == "cancelled"
         )),
         "late cancelled turn.ended must be spooled and replayed: {:?}",
-        replayed
-            .iter()
-            .map(|e| e.payload.type_name())
-            .collect::<Vec<_>>()
+        replayed.iter().map(|e| &e.payload).collect::<Vec<_>>()
     );
     // Replayed sourceSeq is strictly increasing (spool preserves producer order).
     let seqs: Vec<i64> = replayed.iter().filter_map(|e| e.source_seq).collect();
@@ -138,6 +140,7 @@ async fn spool_replays_offline_events_after_reconnect() {
             .await
             .expect("cmd-2 completes")
             .expect("frame");
+        support::answer_session_state(&mut ws2, &frame).await;
         if let Some(events) = events_from_frame(&frame) {
             // Live frames are notifications (no id).
             assert!(frame.id.is_none(), "live events are notifications");

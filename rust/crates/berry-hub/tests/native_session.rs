@@ -61,15 +61,16 @@ async fn connect_runner_offering(hub: &Hub, machine: &str, agents: &[&str]) -> W
     ws
 }
 
-/// Hand a native id up as a request, and return the hub's answer.
-async fn hand_up(ws: &mut Ws, request_id: &str, session_id: &str, native: Value) -> Value {
+/// Hand something up as a request — `told` beside the session id — and
+/// return the hub's answer.
+async fn hand_up(ws: &mut Ws, request_id: &str, session_id: &str, told: Value) -> Value {
+    let mut params = json!({"sessionId": session_id});
+    for (key, value) in told.as_object().expect("an object of what is told") {
+        params[key] = value.clone();
+    }
     send_json(
         ws,
-        &json!({
-            "id": request_id,
-            "method": "runner.session.state",
-            "params": {"sessionId": session_id, "nativeSessionId": native}
-        }),
+        &json!({"id": request_id, "method": "runner.session.state", "params": params}),
     )
     .await;
     recv_response(ws, request_id, WAIT)
@@ -129,7 +130,13 @@ async fn a_native_session_id_is_kept_under_the_old_hubs_key_and_stated_with_ever
     // A runner of another machine does not speak for it: refused, and the
     // session's metadata is not touched.
     let mut stranger = connect_runner_offering(&hub, AWAY, &["dsh"]).await;
-    let answer = hand_up(&mut stranger, "s1", &migrated, json!("not-yours")).await;
+    let answer = hand_up(
+        &mut stranger,
+        "s1",
+        &migrated,
+        json!({"nativeSessionId": "not-yours"}),
+    )
+    .await;
     assert_eq!(answer["error"]["code"], "session_not_yours", "{answer}");
     let stored = store.get_session(&migrated).await.unwrap().unwrap();
     assert_eq!(
@@ -139,7 +146,13 @@ async fn a_native_session_id_is_kept_under_the_old_hubs_key_and_stated_with_ever
 
     // The runner of the session hands a new id up: kept under the agent's
     // key, beside the rest of the metadata, and answered with that key.
-    let answer = hand_up(&mut runner, "s2", &migrated, json!("native-new")).await;
+    let answer = hand_up(
+        &mut runner,
+        "s2",
+        &migrated,
+        json!({"nativeSessionId": "native-new"}),
+    )
+    .await;
     assert_eq!(
         answer["result"],
         json!({"ok": true, "key": "dshSessionId"}),
@@ -157,7 +170,13 @@ async fn a_native_session_id_is_kept_under_the_old_hubs_key_and_stated_with_ever
         json!({"machineId": HOME, "agent": "claude", "cwd": "/tmp"}),
     )
     .await;
-    let answer = hand_up(&mut runner, "s3", &claude, json!("claude-native")).await;
+    let answer = hand_up(
+        &mut runner,
+        "s3",
+        &claude,
+        json!({"nativeSessionId": "claude-native"}),
+    )
+    .await;
     assert_eq!(
         answer["result"],
         json!({"ok": true, "key": "claudeSessionId"}),
@@ -192,10 +211,69 @@ async fn a_native_session_id_is_kept_under_the_old_hubs_key_and_stated_with_ever
     );
 
     // Refusals in words: a session that does not exist, an id not given.
-    let answer = hand_up(&mut runner, "s4", "sess-nobody", json!("x")).await;
+    let answer = hand_up(
+        &mut runner,
+        "s4",
+        "sess-nobody",
+        json!({"nativeSessionId": "x"}),
+    )
+    .await;
     assert_eq!(answer["error"]["code"], "session_not_found", "{answer}");
-    let answer = hand_up(&mut runner, "s5", &claude, Value::Null).await;
+    let answer = hand_up(
+        &mut runner,
+        "s5",
+        &claude,
+        json!({"nativeSessionId": Value::Null}),
+    )
+    .await;
     assert_eq!(answer["error"]["code"], "invalid_params", "{answer}");
+
+    // The effort a turn really ran with, told on its own: kept as the
+    // session's effort, and stated with the next prompt; told together with
+    // the id, both are kept.
+    let effort = create_session(
+        &client,
+        &hub,
+        json!({"machineId": HOME, "agent": "dsh", "cwd": "/tmp", "metadata": {"modelReasoningEffort": "max"}}),
+    )
+    .await;
+    let answer = hand_up(
+        &mut runner,
+        "s6",
+        &effort,
+        json!({"reasoningEffort": "high"}),
+    )
+    .await;
+    assert_eq!(answer["result"], json!({"ok": true}), "{answer}");
+    let stored = store.get_session(&effort).await.unwrap().unwrap();
+    assert_eq!(
+        stored.metadata.as_ref().unwrap()["modelReasoningEffort"],
+        "high",
+        "the effort that took replaces the one asked for"
+    );
+    assert_eq!(post_prompt(&client, &hub, &effort).await, 202);
+    let stated = stated_with_the_prompt(&mut runner, &effort).await;
+    assert_eq!(stated["reasoningEffort"], "high");
+    assert!(
+        stated.get("nativeSessionId").is_none(),
+        "nothing told of an id"
+    );
+    let answer = hand_up(
+        &mut runner,
+        "s7",
+        &effort,
+        json!({"nativeSessionId": "native-both", "reasoningEffort": "low"}),
+    )
+    .await;
+    assert_eq!(
+        answer["result"],
+        json!({"ok": true, "key": "dshSessionId"}),
+        "{answer}"
+    );
+    let stored = store.get_session(&effort).await.unwrap().unwrap();
+    let metadata = stored.metadata.as_ref().unwrap();
+    assert_eq!(metadata["dshSessionId"], "native-both");
+    assert_eq!(metadata["modelReasoningEffort"], "low");
 }
 
 #[tokio::test]

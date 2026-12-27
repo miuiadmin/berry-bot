@@ -134,6 +134,8 @@ use crate::{
     RunnerCommandReceipt,
     RunnerEventBatch,
     RunnerHello,
+    RunnerSessionStateParams,
+    RunnerSessionStateResponse,
     RunnerTerminalError,
     RunnerTerminalExit,
     RunnerTerminalOpenParams,
@@ -277,6 +279,10 @@ pub fn export_schema_document() -> Value {
         RunnerHello,
         RunnerEventBatch,
         RunnerCommandReceipt,
+        // runner → hub request: keep the agent's own session id / the effort
+        // a turn ran with (H-08 / H-12), and the hub's answer.
+        RunnerSessionStateParams,
+        RunnerSessionStateResponse,
         ClientSubscribeParams,
         HubEventNotification,
         HubSnapshotRequired,

@@ -42,7 +42,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_util::sync::CancellationToken;
 
-use crate::adapter::NativeSessionBinder;
+use crate::adapter::{EffortReporter, NativeSessionBinder};
 use crate::commands::{
     MAX_COMMAND_ID_CHARS, SessionConfigState, session_config_warnings, validate_command_id,
     validate_goal_command, validate_plan_response, validate_session_config, validate_session_id,
@@ -1371,6 +1371,28 @@ fn session_runner(
                 &shared,
                 methods::RUNNER_SESSION_STATE,
                 json!({"sessionId": session_id, "nativeSessionId": native}),
+                NATIVE_BIND_TIMEOUT,
+            )
+            .await?;
+            if let Some(err) = answer.error {
+                return Err(format!("{}: {}", err.code, err.message));
+            }
+            Ok(())
+        })
+    }));
+    // H-12: the effort a turn really ran with is told the same way, and the
+    // hub keeps it for the session — so the picker shows the level the agent
+    // took, not the one it refused.
+    let reporter_shared = shared.clone();
+    let reporter_session_id = session_id.to_string();
+    runner = runner.with_effort_reporter(EffortReporter::new(move |effort| {
+        let shared = reporter_shared.clone();
+        let session_id = reporter_session_id.clone();
+        Box::pin(async move {
+            let answer = ask_hub(
+                &shared,
+                methods::RUNNER_SESSION_STATE,
+                json!({"sessionId": session_id, "reasoningEffort": effort}),
                 NATIVE_BIND_TIMEOUT,
             )
             .await?;

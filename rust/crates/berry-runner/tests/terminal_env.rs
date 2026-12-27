@@ -90,6 +90,20 @@ impl FakeHub {
             .expect("send command");
     }
 
+    /// The hub's answer to the runner's `runner.session.state` request
+    /// (H-08): it keeps the native session id the runner handed up.
+    async fn answer_session_state(&mut self, frame: &AnyFrame) {
+        if frame.method.as_deref() == Some("runner.session.state")
+            && let Some(id) = frame.id.clone()
+        {
+            let resp = json!({"id": id, "result": {"ok": true, "key": "mockSessionId"}});
+            self.sink
+                .send(Message::Text(serde_json::to_string(&resp).unwrap().into()))
+                .await
+                .expect("answer session state");
+        }
+    }
+
     async fn read_frame(&mut self, timeout: Duration) -> Option<AnyFrame> {
         let deadline = tokio::time::Instant::now() + timeout;
         loop {
@@ -208,10 +222,11 @@ impl FakeHub {
                 .read_frame(remaining)
                 .await
                 .expect("frame before timeout");
+            self.answer_session_state(&frame).await;
             match frame.method.as_deref() {
                 Some(m) if m == methods::RUNNER_EVENT => {
                     let batch: RunnerEventBatch =
-                        serde_json::from_value(frame.params.unwrap_or(Value::Null))
+                        serde_json::from_value(frame.params.clone().unwrap_or(Value::Null))
                             .expect("RunnerEventBatch");
                     events.extend(batch.events);
                 }

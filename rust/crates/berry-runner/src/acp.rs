@@ -312,6 +312,67 @@ fn emit_error(events: &crate::adapter::EventSink, turn_id: &str, message: &str) 
     }));
 }
 
+/// Say something in the session that is neither the agent's nor a failure of
+/// the turn — a setting that could not be applied, for instance.
+fn emit_notice(events: &crate::adapter::EventSink, message: &str) {
+    let _ = events.send(AdapterEvent::new(BerryEventPayload::Notice {
+        severity: Some("warning".to_string()),
+        title: None,
+        description: None,
+        message: Some(message.to_string()),
+    }));
+}
+
+/// Ask dsh for the session's reasoning effort (H-12): its "thought level" is
+/// the config option of category `thought_level`. What the session wants may
+/// be more than the model offers, so the model's highest effort is asked for;
+/// when the agent answers that it does not know the effort (a list that lags
+/// behind a model that just changed), the effort the session has, else the
+/// highest other one, is asked for once more.
+///
+/// Returns the effort that took — `""` for the provider's default — or `None`
+/// when "default" was no switch; `Err` says why none could be set.
+async fn set_dsh_effort(
+    conn: &Connection,
+    config: Option<&crate::acp_options::ConfigOptions>,
+    session_id: &str,
+    wanted: &str,
+) -> Result<Option<String>, String> {
+    use crate::acp_options::{THOUGHT_LEVEL, is_unknown_effort};
+    let option = config
+        .and_then(|config| config.of_category(THOUGHT_LEVEL))
+        .ok_or_else(|| "the model exposes no reasoning efforts".to_string())?;
+    let ask = match option.effort_to_ask(wanted) {
+        Ok(None) => return Ok(None),
+        Ok(Some(ask)) => ask.to_string(),
+        // An option that lists nothing: asked for as it is.
+        Err(crate::acp_options::NoChoices) => wanted.to_string(),
+    };
+    let set = |value: &str| {
+        conn.request(
+            "session/set_config_option",
+            json!({"sessionId": session_id, "configId": option.id, "value": value}),
+        )
+    };
+    match tokio::time::timeout(Duration::from_secs(15), set(&ask)).await {
+        Ok(Ok(_)) => Ok(Some(ask)),
+        Ok(Err(message)) if !wanted.is_empty() && is_unknown_effort(&message) => {
+            match option.effort_instead_of(&ask) {
+                Some(fallback) => {
+                    match tokio::time::timeout(Duration::from_secs(15), set(fallback)).await {
+                        Ok(Ok(_)) => Ok(Some(fallback.to_string())),
+                        Ok(Err(err)) => Err(format!("{message}; then {fallback}: {err}")),
+                        Err(_) => Err(format!("{message}; then {fallback}: no answer in time")),
+                    }
+                }
+                None => Err(message),
+            }
+        }
+        Ok(Err(message)) => Err(message),
+        Err(_) => Err(format!("setting {ask} got no answer in time")),
+    }
+}
+
 struct ReaderCtx {
     conn: Arc<Connection>,
     events: crate::adapter::EventSink,
@@ -2201,36 +2262,155 @@ impl AgentAdapter for AcpAdapter {
         // H-08: every subsequent event carries the native session id.
         events.set_native_session_id(session_id.clone());
 
-        // 2a. H-12 model override: best-effort `session/set_model` (agents
-        // without the method answer method-not-found; the model is recorded
-        // and the turn proceeds).
-        if let Some(model) = ctx
+        // What the agent states about its own configuration — its models and
+        // their reasoning efforts among the config options — from the
+        // session's answer, and afresh from the answer to every set.
+        let mut config = crate::acp_options::ConfigOptions::capture(&new_value);
+        let set_config_option = |config_id: &str, value: &str| {
+            conn.request(
+                "session/set_config_option",
+                json!({"sessionId": session_id, "configId": config_id, "value": value}),
+            )
+        };
+
+        // 2a. H-12 model. dsh has no `session/set_model` (it answers -32601):
+        // its model is a config option whose values are opaque — sent back
+        // exactly as the session stores them. The other agents take
+        // `session/set_model`, as before. Best effort in both: a switch the
+        // agent refuses is said in the session, and the turn runs on the
+        // model the agent has.
+        let model = ctx
             .model
             .as_deref()
             .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .filter(|model| !model.is_empty());
+        let dsh = self.flavor == Some("dsh");
+        let dsh_model_option = dsh
+            .then(|| {
+                config
+                    .as_ref()
+                    .and_then(|config| config.of_category(crate::acp_options::MODEL))
+                    .map(|option| option.id.clone())
+            })
+            .flatten();
+        match (model, dsh_model_option) {
+            (Some(model), Some(config_id)) => {
+                match tokio::time::timeout(
+                    Duration::from_secs(15),
+                    set_config_option(&config_id, model),
+                )
+                .await
+                {
+                    Ok(Ok(answer)) => {
+                        if let Some(fresh) = crate::acp_options::ConfigOptions::capture(&answer) {
+                            config = Some(fresh);
+                        }
+                        tracing::info!(
+                            session_id = %ctx.session_id,
+                            model,
+                            "model set through the agent's model config option"
+                        );
+                    }
+                    Ok(Err(err)) => {
+                        tracing::warn!(
+                            session_id = %ctx.session_id,
+                            model,
+                            error = %err,
+                            "the agent refused the model; the turn runs on the model it has"
+                        );
+                        emit_notice(
+                            &events,
+                            &format!("The agent could not switch to model {model}: {err}"),
+                        );
+                    }
+                    Err(_) => {
+                        tracing::warn!(
+                            session_id = %ctx.session_id,
+                            model,
+                            "the agent did not answer the model switch in time"
+                        );
+                        emit_notice(
+                            &events,
+                            &format!(
+                                "The agent did not answer the switch to model {model} in time."
+                            ),
+                        );
+                    }
+                }
+            }
+            (Some(model), None) if !dsh => {
+                let set_model = conn.request(
+                    "session/set_model",
+                    json!({"sessionId": session_id, "modelId": model}),
+                );
+                match tokio::time::timeout(Duration::from_secs(10), set_model).await {
+                    Ok(Ok(_)) => tracing::info!(
+                        session_id = %ctx.session_id,
+                        model = model,
+                        "model override applied via acp session/set_model"
+                    ),
+                    Ok(Err(err)) => tracing::warn!(
+                        session_id = %ctx.session_id,
+                        model = model,
+                        error = %err,
+                        "acp session/set_model failed; model recorded only"
+                    ),
+                    Err(_) => tracing::warn!(
+                        session_id = %ctx.session_id,
+                        model = model,
+                        "acp session/set_model timed out; model recorded only"
+                    ),
+                }
+            }
+            (Some(_), None) => tracing::warn!(
+                session_id = %ctx.session_id,
+                "dsh exposes no model config option; the session's model is recorded only"
+            ),
+            (None, _) => {}
+        }
+
+        // 2c. H-12 reasoning effort for dsh: its "thought level" is a config
+        // option too. What the session asks for may be more than the model
+        // offers (`max`, for many a model): the highest effort the model has
+        // is asked for instead, and the hub is told which one took, so that
+        // the picker shows it. A model switch resets the level, so this
+        // comes after it.
+        if dsh
+            && let Some(requested) = ctx
+                .reasoning_effort
+                .as_deref()
+                .map(str::trim)
+                .filter(|effort| !effort.is_empty())
         {
-            let set_model = conn.request(
-                "session/set_model",
-                json!({"sessionId": session_id, "modelId": model}),
-            );
-            match tokio::time::timeout(Duration::from_secs(10), set_model).await {
-                Ok(Ok(_)) => tracing::info!(
-                    session_id = %ctx.session_id,
-                    model = model,
-                    "model override applied via acp session/set_model"
-                ),
-                Ok(Err(err)) => tracing::warn!(
-                    session_id = %ctx.session_id,
-                    model = model,
-                    error = %err,
-                    "acp session/set_model failed; model recorded only"
-                ),
-                Err(_) => tracing::warn!(
-                    session_id = %ctx.session_id,
-                    model = model,
-                    "acp session/set_model timed out; model recorded only"
-                ),
+            let wanted = crate::acp_options::effort_wanted(requested);
+            match set_dsh_effort(&conn, config.as_ref(), &session_id, &wanted).await {
+                Ok(Some(effective)) => {
+                    if !wanted.is_empty()
+                        && effective != wanted
+                        && let Some(report) = &ctx.report_effort
+                        && let Err(reason) = report.report(effective.clone()).await
+                    {
+                        tracing::warn!(
+                            session_id = %ctx.session_id,
+                            effort = %effective,
+                            reason = %reason,
+                            "the effort that took could not be told to the hub"
+                        );
+                    }
+                }
+                Ok(None) => {}
+                Err(reason) => {
+                    tracing::warn!(
+                        session_id = %ctx.session_id,
+                        effort = %wanted,
+                        reason = %reason,
+                        "the agent's reasoning effort could not be set"
+                    );
+                    emit_notice(
+                        &events,
+                        &format!("The agent could not set reasoning effort {requested}: {reason}"),
+                    );
+                }
             }
         }
 

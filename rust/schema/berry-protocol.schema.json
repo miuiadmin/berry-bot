@@ -20192,6 +20192,55 @@
       "title": "RunnerHello",
       "type": "object"
     },
+    "RunnerSessionStateParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`runner.session.state`: a runner hands up the agent's own session id it\nruns a session on. The hub keeps it in the session's metadata and answers;\na runner that asked with an id waits for that answer before it sends the\nsession's first message (H-08: a message is never sent on a native session\nthe hub could not record). `nativeSessionId: null` clears it.",
+      "properties": {
+        "nativeSessionId": {
+          "description": "The agent's own session id the session runs on.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reasoningEffort": {
+          "description": "The reasoning effort a turn ran with, when it was not the one the\nsession asked for (the agent clamped it): the hub keeps it as the\nsession's effort (H-12). Either field may come alone.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "title": "RunnerSessionStateParams",
+      "type": "object"
+    },
+    "RunnerSessionStateResponse": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The hub's answer to [`RunnerSessionStateParams`].",
+      "properties": {
+        "key": {
+          "description": "The key the id was kept under, so the runner can say what it bound.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ok": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "title": "RunnerSessionStateResponse",
+      "type": "object"
+    },
     "RunnerTerminalError": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "`runner.terminal_error` notification params (runner -> hub).",

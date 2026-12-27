@@ -842,13 +842,26 @@ async fn project_event(state: &AppState, session_id: &str, event: &BerryEvent) {
     }
 }
 
-/// `runner.session.state`: a runner hands up the agent's own session id it
-/// runs a session on (H-08). The hub keeps it in the session's metadata —
-/// under the key the old hub used for that agent, so a session brought over
-/// from it resumes on the same native session — and answers; a runner that
-/// asked with an id sends the session's first message only once it has that
-/// answer. A runner speaks only for the sessions of its own machine and
-/// namespace (M-03).
+/// A told value as it is kept: trimmed, blank as nothing, and no longer than
+/// `max` characters.
+fn told(value: Option<&str>, max: usize) -> Result<Option<&str>, String> {
+    let value = value.map(str::trim).filter(|value| !value.is_empty());
+    if value.is_some_and(|value| value.chars().count() > max) {
+        Err(format!("at most {max} characters"))
+    } else {
+        Ok(value)
+    }
+}
+
+/// `runner.session.state`: what a runner tells the hub about a session it
+/// runs (H-08, H-12) — the agent's own session id, and the reasoning effort a
+/// turn really ran with when the agent could not be given the one asked for.
+/// The hub keeps the id in the session's metadata under the key the old hub
+/// used for that agent, so a session brought over from it resumes on the same
+/// native session; the effort as the session's effort, so every picker shows
+/// the level that took. It answers; a runner that asked with an id sends the
+/// session's first message only once it has that answer. A runner speaks only
+/// for the sessions of its own machine and namespace (M-03).
 async fn handle_session_state(
     state: &AppState,
     out_tx: &mpsc::Sender<String>,
@@ -871,21 +884,23 @@ async fn handle_session_state(
         let (id, message) = invalid("sessionId must be 1-128 characters".to_string());
         return respond_runner_error(out_tx, id, "invalid_params", &message).await;
     }
-    let native = parsed
-        .native_session_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|native| !native.is_empty());
-    if native.is_some_and(|native| native.chars().count() > 256) {
-        let (id, message) = invalid("nativeSessionId must be at most 256 characters".to_string());
-        return respond_runner_error(out_tx, id, "invalid_params", &message).await;
-    }
+    let (native, effort) = match (
+        told(parsed.native_session_id.as_deref(), 256),
+        told(parsed.reasoning_effort.as_deref(), 64),
+    ) {
+        (Ok(native), Ok(effort)) => (native, effort),
+        (Err(message), _) | (_, Err(message)) => {
+            let (id, message) = invalid(message);
+            return respond_runner_error(out_tx, id, "invalid_params", &message).await;
+        }
+    };
     // Nothing told is nothing to keep: a notification passes, a request is
     // refused (a runner that asked waits for this answer).
-    let Some(native) = native else {
-        let (id, message) = invalid("nativeSessionId is required".to_string());
+    if native.is_none() && effort.is_none() {
+        let (id, message) =
+            invalid("nothing to keep: nativeSessionId or reasoningEffort".to_string());
         return respond_runner_error(out_tx, id, "invalid_params", &message).await;
-    };
+    }
     let kept = async {
         let session = state
             .store
@@ -901,19 +916,36 @@ async fn handle_session_state(
                 "the session is not this runner's to speak for".to_string(),
             ));
         }
-        let key = native_session_metadata_key(session.agent.as_deref().unwrap_or_default());
-        state
-            .store
-            .set_session_metadata_key(&session.id, &key, Some(native))
-            .await
-            .map_err(|err| ("store_error", err.to_string()))?
-            .ok_or_else(|| ("session_not_found", "no such session".to_string()))?;
-        Ok::<String, (&'static str, String)>(key)
+        let mut key = None;
+        if let Some(native) = native {
+            let native_key =
+                native_session_metadata_key(session.agent.as_deref().unwrap_or_default());
+            state
+                .store
+                .set_session_metadata_key(&session.id, &native_key, Some(native))
+                .await
+                .map_err(|err| ("store_error", err.to_string()))?
+                .ok_or_else(|| ("session_not_found", "no such session".to_string()))?;
+            key = Some(native_key);
+        }
+        if let Some(effort) = effort {
+            state
+                .store
+                .set_session_metadata_key(&session.id, "modelReasoningEffort", Some(effort))
+                .await
+                .map_err(|err| ("store_error", err.to_string()))?
+                .ok_or_else(|| ("session_not_found", "no such session".to_string()))?;
+        }
+        Ok::<Option<String>, (&'static str, String)>(key)
     }
     .await;
     match (kept, id) {
         (Ok(key), Some(id)) => {
-            send_value(out_tx, &rpc_result(&id, json!({"ok": true, "key": key}))).await
+            let mut answer = json!({"ok": true});
+            if let Some(key) = &key {
+                answer["key"] = json!(key);
+            }
+            send_value(out_tx, &rpc_result(&id, answer)).await
         }
         (Ok(_), None) => true,
         (Err((code, message)), id) => respond_runner_error(out_tx, id, code, &message).await,
