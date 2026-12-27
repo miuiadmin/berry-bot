@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use berry_protocol::{BerryEventPayload, Channel};
+use futures_util::future::BoxFuture;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -40,10 +41,17 @@ pub struct TurnContext {
     /// `hub.command.goal` or provider goal events). Codex replays it through
     /// `thread/goal/set` on the new thread; other adapters ignore it.
     pub goal: Option<TrackedGoal>,
-    /// H-08: previously persisted native agent session id for this session
-    /// (Claude `--resume`, ACP `session/load`, Codex `thread/resume`, Pi
-    /// `--session`). `None` starts a fresh native session.
+    /// H-08: the native agent session id to resume this session on (Claude
+    /// `--resume`, ACP `session/resume` or `session/load`, Codex
+    /// `thread/resume`, Pi `--session`): the one the hub keeps for the
+    /// session, else the one this runner kept. `None` starts a fresh native
+    /// session.
     pub native_session_id: Option<String>,
+    /// H-08: how an adapter that learns a native session id *before* it sends
+    /// the session's message hands it up and waits for the hub to say it is
+    /// on record; absent when the hub already keeps this session's id (it
+    /// stated it with the prompt), or when the runner has no one to ask.
+    pub bind_native_session: Option<NativeSessionBinder>,
     /// H-12: effective model override for this turn (session override, else
     /// runner `--model`/`BERRY_RUNNER_MODEL`).
     pub model: Option<String>,
@@ -58,6 +66,35 @@ pub struct TurnContext {
     /// H-16: child-process tracker used by adapters to record spawned agent
     /// pids for orphan cleanup.
     pub processes: Option<Arc<crate::process::ProcessTracker>>,
+}
+
+/// Hands the agent's own session id of a session up to the hub and waits
+/// until the hub says it is on record (H-08): a message is never sent on a
+/// native session that could not be recorded, for then the next turn could
+/// not resume it. `Err` says why it could not be recorded.
+#[derive(Clone)]
+pub struct NativeSessionBinder(
+    Arc<dyn Fn(String) -> BoxFuture<'static, Result<(), String>> + Send + Sync>,
+);
+
+impl std::fmt::Debug for NativeSessionBinder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("NativeSessionBinder")
+    }
+}
+
+impl NativeSessionBinder {
+    pub fn new<F>(bind: F) -> Self
+    where
+        F: Fn(String) -> BoxFuture<'static, Result<(), String>> + Send + Sync + 'static,
+    {
+        Self(Arc::new(bind))
+    }
+
+    /// Hand `native_session_id` up for the session of the turn.
+    pub async fn bind(&self, native_session_id: String) -> Result<(), String> {
+        (self.0)(native_session_id).await
+    }
 }
 
 impl TurnContext {

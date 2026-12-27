@@ -16315,6 +16315,13 @@
               ],
               "description": "How the agent reaches the session's model for this turn, built by the\nhub from the model catalog (H-12, E-08). It carries no key: a gateway\nthe machine cannot reach itself is reached through the hub's relay\nwith `relay`. Absent when the catalog says nothing for the session."
             },
+            "nativeSessionId": {
+              "description": "The agent's own session id the hub keeps for this session (H-08), as a\nrunner handed it up ([`RunnerSessionStateParams`]). Stated so that any\nrunner of the machine resumes the session where it left off, and so\nthat the runner need not bind it again. Absent when the hub keeps none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "permissionMode": {
               "type": [
                 "string",

@@ -12,7 +12,8 @@ use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use berry_protocol::{
     API_VERSION, AnyFrame, BERRY_EVENT_SCHEMA_VERSION, BerryEvent, BerryEventPayload, HubWelcome,
-    PROTOCOL_VERSION, RunnerCommandReceipt, RunnerEventBatch, RunnerHello, methods,
+    PROTOCOL_VERSION, RunnerCommandReceipt, RunnerEventBatch, RunnerHello,
+    RunnerSessionStateParams, methods, native_session_metadata_key,
 };
 use berry_store::{AppendOutcome, NewMachine, NewMessage as StoreNewMessage};
 use futures_util::{SinkExt, StreamExt};
@@ -313,11 +314,15 @@ async fn handle_frame(
         }
         methods::RUNNER_COMMAND_RECEIPT => handle_command_receipt(state, out_tx, id, params).await,
         methods::RUNNER_SESSION_STATE => {
-            if let Some(id) = id {
-                send_value(out_tx, &rpc_result(&id, json!({"ok": true}))).await
-            } else {
-                true
-            }
+            handle_session_state(
+                state,
+                out_tx,
+                id,
+                machine_id.as_deref(),
+                namespace.as_deref(),
+                params,
+            )
+            .await
         }
         methods::RUNNER_TERMINAL_OUTPUT => {
             crate::terminal::handle_runner_terminal_output(
@@ -834,6 +839,84 @@ async fn project_event(state: &AppState, session_id: &str, event: &BerryEvent) {
         if let Err(err) = state.store.insert_message_next_seq(msg).await {
             tracing::warn!(error = %err, session_id = %session_id, "failed to project message");
         }
+    }
+}
+
+/// `runner.session.state`: a runner hands up the agent's own session id it
+/// runs a session on (H-08). The hub keeps it in the session's metadata —
+/// under the key the old hub used for that agent, so a session brought over
+/// from it resumes on the same native session — and answers; a runner that
+/// asked with an id sends the session's first message only once it has that
+/// answer. A runner speaks only for the sessions of its own machine and
+/// namespace (M-03).
+async fn handle_session_state(
+    state: &AppState,
+    out_tx: &mpsc::Sender<String>,
+    id: Option<String>,
+    machine_id: Option<&str>,
+    namespace: Option<&str>,
+    params: Value,
+) -> bool {
+    let invalid = |message: String| (id.clone(), message);
+    let parsed: RunnerSessionStateParams = match serde_json::from_value(params) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            let (id, message) = invalid(format!(
+                "runner.session.state params are not shaped as expected: {err}"
+            ));
+            return respond_runner_error(out_tx, id, "invalid_params", &message).await;
+        }
+    };
+    if parsed.session_id.trim().is_empty() || parsed.session_id.chars().count() > 128 {
+        let (id, message) = invalid("sessionId must be 1-128 characters".to_string());
+        return respond_runner_error(out_tx, id, "invalid_params", &message).await;
+    }
+    let native = parsed
+        .native_session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|native| !native.is_empty());
+    if native.is_some_and(|native| native.chars().count() > 256) {
+        let (id, message) = invalid("nativeSessionId must be at most 256 characters".to_string());
+        return respond_runner_error(out_tx, id, "invalid_params", &message).await;
+    }
+    // Nothing told is nothing to keep: a notification passes, a request is
+    // refused (a runner that asked waits for this answer).
+    let Some(native) = native else {
+        let (id, message) = invalid("nativeSessionId is required".to_string());
+        return respond_runner_error(out_tx, id, "invalid_params", &message).await;
+    };
+    let kept = async {
+        let session = state
+            .store
+            .get_session(&parsed.session_id)
+            .await
+            .map_err(|err| ("store_error", err.to_string()))?
+            .ok_or_else(|| ("session_not_found", "no such session".to_string()))?;
+        if session.machine_id.as_deref() != machine_id
+            || session.namespace != namespace.unwrap_or("default")
+        {
+            return Err((
+                "session_not_yours",
+                "the session is not this runner's to speak for".to_string(),
+            ));
+        }
+        let key = native_session_metadata_key(session.agent.as_deref().unwrap_or_default());
+        state
+            .store
+            .set_session_metadata_key(&session.id, &key, Some(native))
+            .await
+            .map_err(|err| ("store_error", err.to_string()))?
+            .ok_or_else(|| ("session_not_found", "no such session".to_string()))?;
+        Ok::<String, (&'static str, String)>(key)
+    }
+    .await;
+    match (kept, id) {
+        (Ok(key), Some(id)) => {
+            send_value(out_tx, &rpc_result(&id, json!({"ok": true, "key": key}))).await
+        }
+        (Ok(_), None) => true,
+        (Err((code, message)), id) => respond_runner_error(out_tx, id, code, &message).await,
     }
 }
 

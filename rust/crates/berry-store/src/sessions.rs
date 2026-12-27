@@ -224,4 +224,42 @@ impl Store {
         }
         Ok(())
     }
+
+    /// Keep `value` under `key` of a session's metadata — a native session id
+    /// as a runner hands it up (H-08) — leaving every other key as it is;
+    /// `None` removes the key. Not a change anyone made to the session, so
+    /// `updated_at` stays. Returns the metadata as it is now; `None` when
+    /// there is no such session.
+    pub async fn set_session_metadata_key(
+        &self,
+        id: &str,
+        key: &str,
+        value: Option<&str>,
+    ) -> Result<Option<Value>> {
+        let Some(session) = self.get_session(id).await? else {
+            return Ok(None);
+        };
+        let mut metadata = match session.metadata {
+            Some(Value::Object(map)) => map,
+            _ => serde_json::Map::new(),
+        };
+        match value.filter(|value| !value.trim().is_empty()) {
+            Some(value) => {
+                metadata.insert(key.to_string(), Value::String(value.to_string()));
+            }
+            None => {
+                metadata.remove(key);
+            }
+        }
+        let raw = serde_json::to_string(&Value::Object(metadata))?;
+        sqlx::query("UPDATE sessions SET metadata = ? WHERE id = ?")
+            .bind(raw)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(self
+            .get_session(id)
+            .await?
+            .and_then(|session| session.metadata))
+    }
 }

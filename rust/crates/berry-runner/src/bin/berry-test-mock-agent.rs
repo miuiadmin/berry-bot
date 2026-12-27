@@ -10,6 +10,11 @@
 //!   session, stopping further updates and responding `{"stopReason":"cancelled"}`
 //! - `session/set_mode` -> accepts any `modeId`, responds `{}` and emits a
 //!   `current_mode_update` session update (observable applied mode)
+//! - `--resume`: advertise `sessionCapabilities {resume, close}` (what dsh
+//!   0.2.x offers), answer `session/resume` with `{}` (no id, as dsh does)
+//!   and `session/close` with `{}`; `--fail-resume` makes the resume fail;
+//!   `--replay-on-resume` replays a history `session/update` before the
+//!   resume answers; `--resume-returns-other` answers with another id.
 //! - anything else -> JSON-RPC error `-32601`
 //!
 //! Optional `--permission` makes the prompt first issue a reverse
@@ -149,6 +154,14 @@ struct MockAgentOptions {
     load_session: bool,
     /// Make `session/load` fail (exercises the session/new fallback).
     fail_load: bool,
+    /// Advertise `sessionCapabilities {resume, close}` and answer them.
+    resume: bool,
+    /// Make `session/resume` fail.
+    fail_resume: bool,
+    /// Replay a history `session/update` before `session/resume` answers.
+    replay_on_resume: bool,
+    /// Answer `session/resume` with a session id of the agent's own.
+    resume_returns_other: bool,
     /// Append `{method, params}` JSON lines for session handshake requests.
     rpc_marker: Option<String>,
 }
@@ -178,6 +191,10 @@ fn parse_args() -> MockAgentOptions {
         session_id: "mock-session-1".to_string(),
         load_session: false,
         fail_load: false,
+        resume: false,
+        fail_resume: false,
+        replay_on_resume: false,
+        resume_returns_other: false,
         rpc_marker: None,
     };
     while let Some(arg) = args.next() {
@@ -196,6 +213,10 @@ fn parse_args() -> MockAgentOptions {
             }
             "--load-session" => options.load_session = true,
             "--fail-load" => options.fail_load = true,
+            "--resume" => options.resume = true,
+            "--fail-resume" => options.fail_resume = true,
+            "--replay-on-resume" => options.replay_on_resume = true,
+            "--resume-returns-other" => options.resume_returns_other = true,
             "--rpc-marker" => options.rpc_marker = args.next(),
             other => {
                 if let Some(v) = other.strip_prefix("--delay-ms=") {
@@ -320,10 +341,15 @@ async fn main() {
         match (method.as_str(), id) {
             ("initialize", Some(id)) => {
                 record_rpc(rpc_marker.as_deref(), "initialize", &params);
+                let mut agent_capabilities = json!({"loadSession": options.load_session});
+                if options.resume {
+                    agent_capabilities["sessionCapabilities"] =
+                        json!({"resume": true, "close": true});
+                }
                 respond(
                     &writer,
                     &id,
-                    json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": options.load_session}}),
+                    json!({"protocolVersion": 1, "agentCapabilities": agent_capabilities}),
                 )
                 .await;
             }
@@ -344,11 +370,43 @@ async fn main() {
                     respond(&writer, &id, json!({"sessionId": sid})).await;
                 }
             }
+            ("session/resume", Some(id)) => {
+                record_rpc(rpc_marker.as_deref(), "session/resume", &params);
+                if options.fail_resume {
+                    respond_error(&writer, &id, -32602, "session is active elsewhere").await;
+                } else {
+                    if options.replay_on_resume {
+                        let sid = params
+                            .get("sessionId")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("mock-session")
+                            .to_string();
+                        notify(
+                            &writer,
+                            &sid,
+                            json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "replayed: what was said before"}}),
+                        )
+                        .await;
+                    }
+                    // As dsh 0.2.x: no id in the answer.
+                    let result = if options.resume_returns_other {
+                        json!({"sessionId": "another-native-session"})
+                    } else {
+                        json!({})
+                    };
+                    respond(&writer, &id, result).await;
+                }
+            }
+            ("session/close", Some(id)) => {
+                record_rpc(rpc_marker.as_deref(), "session/close", &params);
+                respond(&writer, &id, json!({})).await;
+            }
             ("session/set_model", Some(id)) => {
                 record_rpc(rpc_marker.as_deref(), "session/set_model", &params);
                 respond(&writer, &id, json!({})).await;
             }
             ("session/prompt", Some(id)) => {
+                record_rpc(rpc_marker.as_deref(), "session/prompt", &params);
                 let session_id = params
                     .get("sessionId")
                     .and_then(|v| v.as_str())

@@ -6,6 +6,7 @@ use berry_protocol::{
     AnyFrame, BerryEvent, BerryEventPayload, CancelCommandParams, Channel, Origin,
     PromptCommandParams, PromptSession, RespondPermissionParams, RespondQuestionParams,
     RpcNotification, RpcResponse, RunnerCommandReceipt, RunnerEventBatch, RunnerHello,
+    RunnerSessionStateParams,
 };
 use berry_runner::RunnerConfig;
 use berry_runner::config::PermissionMode;
@@ -75,6 +76,28 @@ struct HubResult {
     events: Vec<BerryEvent>,
     receipts: Vec<RunnerCommandReceipt>,
     heartbeats: Vec<Value>,
+    /// Every native session id the runner handed up (`runner.session.state`).
+    session_states: Vec<RunnerSessionStateParams>,
+}
+
+/// The hub's answer to a runner's `runner.session.state` — it keeps the id,
+/// or with `refuse` says it could not — and a record of what was handed up;
+/// `None` when the frame is not such a request. The fake hubs call it
+/// wherever they read a frame in a collect loop, before anything else.
+fn answer_session_state(frame: &AnyFrame, result: &mut HubResult, refuse: bool) -> Option<String> {
+    if frame.method.as_deref() != Some(methods::RUNNER_SESSION_STATE) {
+        return None;
+    }
+    let params: RunnerSessionStateParams =
+        serde_json::from_value(frame.params.clone().unwrap_or(Value::Null))
+            .expect("RunnerSessionStateParams");
+    result.session_states.push(params);
+    let answer = if refuse {
+        json!({"id": frame.id, "error": {"code": "store_error", "message": "the disk is full"}})
+    } else {
+        json!({"id": frame.id, "result": {"ok": true, "key": "mockSessionId"}})
+    };
+    Some(answer.to_string())
 }
 
 struct ReceivedFrame {
@@ -198,6 +221,11 @@ async fn fake_hub(listener: TcpListener, behavior: HubBehavior) -> HubResult {
                 Ok(f) => f,
                 Err(_) => continue,
             };
+
+            if let Some(reply) = answer_session_state(&frame, &mut result, false) {
+                sink.send(Message::Text(reply.into())).await.unwrap();
+                continue;
+            }
             let received = ReceivedFrame {
                 method: frame.method.clone().unwrap_or_default(),
                 params: frame.params.clone().unwrap_or(Value::Null),
@@ -1460,6 +1488,11 @@ async fn fake_hub_session_mismatch(listener: TcpListener, kind: MismatchKind) ->
                 Ok(f) => f,
                 Err(_) => continue,
             };
+
+            if let Some(reply) = answer_session_state(&frame, &mut result, false) {
+                sink.send(Message::Text(reply.into())).await.unwrap();
+                continue;
+            }
             let received = ReceivedFrame {
                 method: frame.method.clone().unwrap_or_default(),
                 params: frame.params.clone().unwrap_or(Value::Null),
@@ -1849,12 +1882,36 @@ fn runner_bin_path() -> String {
 /// A fake hub that sends several prompts at once — for different sessions —
 /// and collects until every one has its receipt.
 async fn multi_prompt_hub(listener: TcpListener, prompts: Vec<PromptCommandParams>) -> HubResult {
+    prompts_hub(listener, prompts, false, false).await
+}
+
+/// [`multi_prompt_hub`], with the prompts either all at once or one after
+/// another (each once the one before has its receipt — for prompts to one
+/// session), and with the hub either keeping a native session id a runner
+/// hands up or refusing to.
+async fn prompts_hub(
+    listener: TcpListener,
+    prompts: Vec<PromptCommandParams>,
+    sequential: bool,
+    refuse_session_state: bool,
+) -> HubResult {
     let (tcp, _) = listener.accept().await.expect("accept runner");
     let ws = tokio_tungstenite::accept_async(tcp)
         .await
         .expect("ws handshake");
     let (mut sink, mut stream) = ws.split();
     let mut result = HubResult::default();
+    macro_rules! send_prompt {
+        ($params:expr) => {{
+            let frame = RpcNotification {
+                method: methods::HUB_COMMAND_PROMPT.into(),
+                params: Some(serde_json::to_value($params).unwrap()),
+            };
+            sink.send(Message::Text(serde_json::to_string(&frame).unwrap().into()))
+                .await
+                .unwrap();
+        }};
+    }
 
     // Handshake, then the first heartbeat.
     let setup = async {
@@ -1891,15 +1948,15 @@ async fn multi_prompt_hub(listener: TcpListener, prompts: Vec<PromptCommandParam
         .await
         .expect("hello + first heartbeat within 5s");
 
-    for params in &prompts {
-        let frame = RpcNotification {
-            method: methods::HUB_COMMAND_PROMPT.into(),
-            params: Some(serde_json::to_value(params).unwrap()),
-        };
-        sink.send(Message::Text(serde_json::to_string(&frame).unwrap().into()))
-            .await
-            .unwrap();
-    }
+    let mut sent = if sequential {
+        send_prompt!(&prompts[0]);
+        1
+    } else {
+        for params in &prompts {
+            send_prompt!(params);
+        }
+        prompts.len()
+    };
 
     let collect = async {
         while result.receipts.len() < prompts.len() {
@@ -1912,6 +1969,11 @@ async fn multi_prompt_hub(listener: TcpListener, prompts: Vec<PromptCommandParam
             let Ok(frame) = serde_json::from_str::<AnyFrame>(text.as_str()) else {
                 continue;
             };
+
+            if let Some(reply) = answer_session_state(&frame, &mut result, refuse_session_state) {
+                sink.send(Message::Text(reply.into())).await.unwrap();
+                continue;
+            }
             let params = frame.params.clone().unwrap_or(Value::Null);
             match frame.method.as_deref() {
                 Some(m) if m == methods::RUNNER_EVENT => {
@@ -1923,14 +1985,18 @@ async fn multi_prompt_hub(listener: TcpListener, prompts: Vec<PromptCommandParam
                     result
                         .receipts
                         .push(serde_json::from_value(params).expect("RunnerCommandReceipt"));
+                    if sequential && sent < prompts.len() && result.receipts.len() == sent {
+                        send_prompt!(&prompts[sent]);
+                        sent += 1;
+                    }
                 }
                 _ => {}
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(30), collect)
+    tokio::time::timeout(Duration::from_secs(20), collect)
         .await
-        .expect("every prompt answered within 30s");
+        .expect("every prompt its receipt within 20s");
     result
 }
 
@@ -2069,6 +2135,7 @@ async fn a_prompt_carries_the_session_settings_to_a_fresh_runner() {
             reasoning_effort: Some("high".into()),
             model_launch: None,
             relay: None,
+            native_session_id: None,
         }),
     }];
     let hub = tokio::spawn(multi_prompt_hub(listener, prompts));
@@ -2214,6 +2281,11 @@ async fn collecting_hub(listener: TcpListener, prompt: PromptCommandParams) -> (
             let Ok(frame) = serde_json::from_str::<AnyFrame>(&text) else {
                 continue;
             };
+
+            if let Some(reply) = answer_session_state(&frame, &mut result, false) {
+                sink.send(Message::Text(reply.into())).await.unwrap();
+                continue;
+            }
             let method = frame.method.clone().unwrap_or_default();
             let params = frame.params.clone().unwrap_or(Value::Null);
             match method.as_str() {
@@ -2340,5 +2412,145 @@ async fn the_runner_answers_a_collect_and_takes_the_launch_with_the_prompt() {
             .events
             .iter()
             .any(|ev| ev.payload.type_name() == "turn.ended")
+    );
+}
+
+/// One runner connection against a fake hub sending `prompts`: returns what
+/// the hub saw. `agent_spec` is the agent the runner serves.
+async fn runner_against(
+    prompts: Vec<PromptCommandParams>,
+    sequential: bool,
+    refuse_session_state: bool,
+    agent_spec: String,
+) -> HubResult {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let hub = tokio::spawn(prompts_hub(
+        listener,
+        prompts,
+        sequential,
+        refuse_session_state,
+    ));
+    let shutdown = CancellationToken::new();
+    let config = RunnerConfig {
+        hub_url: format!("ws://{addr}/ws/v1/runner"),
+        token: "test-token".into(),
+        machine_id: "machine-test".into(),
+        agent_spec,
+        cwd: None,
+        heartbeat_ms: 25,
+        permissions: PermissionMode::Defer,
+        namespace: None,
+        ..Default::default()
+    };
+    let shutdown_clone = shutdown.clone();
+    let runner =
+        tokio::spawn(async move { berry_runner::run_forever(config, shutdown_clone).await });
+    let result = tokio::time::timeout(Duration::from_secs(20), hub)
+        .await
+        .expect("fake hub finished in time")
+        .expect("fake hub task ok");
+    shutdown.cancel();
+    let _ = runner.await;
+    result
+}
+
+fn stated_prompt(command_id: &str, native: Option<&str>) -> PromptCommandParams {
+    PromptCommandParams {
+        command_id: command_id.into(),
+        session_id: "sess-1".into(),
+        prompt: "hi".into(),
+        client_message_id: None,
+        cwd: None,
+        attachments: None,
+        session: Some(PromptSession {
+            agent: Some("mock".into()),
+            native_session_id: native.map(String::from),
+            ..Default::default()
+        }),
+    }
+}
+
+#[tokio::test]
+async fn the_native_id_is_handed_up_before_the_message_and_not_again_once_the_hub_states_it() {
+    // H-08: a hub that keeps no native id for the session is handed the id
+    // before the session's message goes; one that states the id with the
+    // prompt is not asked again, and the session is resumed on that id.
+    let result = runner_against(
+        vec![
+            stated_prompt("cmd-1", None),
+            stated_prompt("cmd-2", Some("mock-session-1")),
+            stated_prompt("cmd-3", Some("mock-session-1")),
+        ],
+        true,
+        false,
+        format!("mock:{} --resume", mock_agent_path()),
+    )
+    .await;
+
+    for command in ["cmd-1", "cmd-2", "cmd-3"] {
+        assert_eq!(receipt_state(&result, command), "applied", "{command}");
+    }
+    assert_eq!(
+        result.session_states.len(),
+        1,
+        "handed up once — before the first message; the hub stated it with the prompts after: {:?}",
+        result.session_states
+    );
+    assert_eq!(
+        result.session_states[0].native_session_id.as_deref(),
+        Some("mock-session-1")
+    );
+    assert_eq!(result.session_states[0].session_id, "sess-1");
+    // Every turn ended on it (a turn's end states the native session it ran
+    // on; its start may come before the agent has said which).
+    let ended: Vec<&BerryEvent> = result
+        .events
+        .iter()
+        .filter(|ev| ev.payload.type_name() == "turn.ended")
+        .collect();
+    assert_eq!(ended.len(), 3);
+    assert!(
+        ended
+            .iter()
+            .all(|ev| ev.source.native_session_id.as_deref() == Some("mock-session-1")),
+        "each turn ended on the native session: {:?}",
+        ended
+            .iter()
+            .map(|ev| ev.source.native_session_id.clone())
+            .collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test]
+async fn a_native_id_the_hub_cannot_record_means_no_message_is_sent() {
+    let result = runner_against(
+        vec![stated_prompt("cmd-1", None)],
+        false,
+        true,
+        format!("mock:{}", mock_agent_path()),
+    )
+    .await;
+
+    assert_eq!(result.session_states.len(), 1, "asked once");
+    assert_eq!(receipt_state(&result, "cmd-1"), "failed");
+    let types: Vec<&str> = result
+        .events
+        .iter()
+        .map(|ev| ev.payload.type_name())
+        .collect();
+    assert!(
+        !types.contains(&"message.delta") && !types.contains(&"tool.started"),
+        "the agent was not set to work: {types:?}"
+    );
+    let error = result
+        .events
+        .iter()
+        .find(|ev| ev.payload.type_name() == "error.occurred")
+        .expect("the failure is said in the session");
+    let said = serde_json::to_string(&error.payload).unwrap();
+    assert!(
+        said.contains("could not be recorded with the hub") && said.contains("the disk is full"),
+        "{said}"
     );
 }

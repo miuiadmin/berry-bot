@@ -269,6 +269,270 @@ async fn acp_without_load_session_capability_starts_fresh_session() {
 }
 
 // ---------------------------------------------------------------------------
+// ACP: session/resume where the agent offers it (dsh 0.2.x), the session
+// released at the end, the id bound before the first message, dsh held to
+// its session
+// ---------------------------------------------------------------------------
+
+fn methods_of(calls: &[Value]) -> Vec<&str> {
+    calls.iter().filter_map(|c| c["method"].as_str()).collect()
+}
+
+fn spec_with(dir: &Path, flavor: &str, flags: &str) -> String {
+    format!(
+        "{flavor}:{} {flags} --rpc-marker {}",
+        mock_agent_path(),
+        dir.join("rpc.jsonl").display()
+    )
+}
+
+fn adapter_for(spec: &str) -> Arc<dyn AgentAdapter> {
+    Arc::from(
+        berry_runner::adapters_from_spec_with_permissions(
+            spec,
+            berry_runner::PermissionMode::Defer,
+        )
+        .unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn acp_resumes_with_session_resume_where_offered_and_releases_the_session() {
+    let dir = temp_dir("acp-resume");
+    let store = Arc::new(StateStore::open(dir.join("state")));
+    let spec = spec_with(&dir, "acp", "--resume --replay-on-resume");
+
+    // Turn 1: a new session, and once the turn is over the session is
+    // released for the next process (`session/close`, where offered).
+    let runner = TurnRunner::new("sess-acp", adapter_for(&spec)).with_state(store.clone());
+    let (outcome, _) = run_turn(&runner, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    assert_eq!(
+        methods_of(&read_jsonl(&dir.join("rpc.jsonl"))),
+        vec![
+            "initialize",
+            "session/new",
+            "session/prompt",
+            "session/close"
+        ]
+    );
+
+    // Turn 2, on a fresh runner: `session/resume` — not `session/load`, which
+    // dsh 0.2.x does not offer — and no new session behind the id's back.
+    // What the agent replays while resuming is history, not this turn's.
+    let runner = TurnRunner::new("sess-acp", adapter_for(&spec)).with_state(store.clone());
+    let (outcome, events) = run_turn(&runner, "turn_2", "again", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    let calls = read_jsonl(&dir.join("rpc.jsonl"));
+    let methods = methods_of(&calls);
+    assert_eq!(
+        methods.iter().filter(|m| **m == "session/resume").count(),
+        1
+    );
+    assert!(!methods.contains(&"session/load"), "{methods:?}");
+    assert_eq!(
+        methods.iter().filter(|m| **m == "session/new").count(),
+        1,
+        "no new session on resume: {methods:?}"
+    );
+    assert_eq!(methods.last(), Some(&"session/close"));
+    let resume = calls
+        .iter()
+        .find(|c| c["method"] == "session/resume")
+        .unwrap();
+    assert_eq!(resume["params"]["sessionId"], "mock-session-1");
+    assert!(
+        events
+            .iter()
+            .all(|ev| !serde_json::to_string(ev).unwrap().contains("replayed:")),
+        "the replayed transcript is not emitted as this turn's"
+    );
+    assert_eq!(
+        events.last().unwrap().source.native_session_id.as_deref(),
+        Some("mock-session-1")
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn dsh_is_held_to_its_session() {
+    // A dsh session the hub keeps an id for is resumed — or the turn fails
+    // with nothing sent. It never runs on a fresh session behind that id's
+    // back, nor on another one the agent answers with.
+    for (flags, expected) in [
+        (
+            "--resume --fail-resume",
+            "could not resume the session this session runs on",
+        ),
+        ("--resume --resume-returns-other", "resumed another session"),
+        ("", "offers neither session/resume nor session/load"),
+    ] {
+        let dir = temp_dir("dsh-held");
+        let store = Arc::new(StateStore::open(dir.join("state")));
+        store
+            .save(&SessionState {
+                native_session_id: Some("native-before".into()),
+                agent: Some("dsh".into()),
+                ..SessionState::new("sess-dsh")
+            })
+            .unwrap();
+        let runner = TurnRunner::new("sess-dsh", adapter_for(&spec_with(&dir, "dsh", flags)))
+            .with_state(store.clone());
+        let (outcome, events) = run_turn(&runner, "turn_1", "hi", None).await;
+        assert_eq!(outcome.outcome, "failed", "{flags:?}");
+        assert!(
+            outcome
+                .error
+                .as_deref()
+                .unwrap_or_default()
+                .contains(expected),
+            "{flags:?}: {:?}",
+            outcome.error
+        );
+        let calls = read_jsonl(&dir.join("rpc.jsonl"));
+        let methods = methods_of(&calls);
+        assert!(
+            !methods.contains(&"session/new") && !methods.contains(&"session/prompt"),
+            "{flags:?}: nothing was sent: {methods:?}"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|ev| ev.payload.type_name() == "error.occurred"),
+            "the failure is said in the session"
+        );
+        // The id the hub keeps is not replaced by what the agent said.
+        assert_eq!(
+            store.load("sess-dsh").unwrap().native_session_id.as_deref(),
+            Some("native-before")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[tokio::test]
+async fn an_agent_that_cannot_resume_is_still_run_on_a_fresh_session_unless_it_is_dsh() {
+    // The other ACP flavors keep the lenient way: a resume that fails falls
+    // back to a fresh session.
+    let dir = temp_dir("acp-lenient");
+    let store = Arc::new(StateStore::open(dir.join("state")));
+    store
+        .save(&SessionState {
+            native_session_id: Some("native-before".into()),
+            agent: Some("acp".into()),
+            ..SessionState::new("sess-acp")
+        })
+        .unwrap();
+    let runner = TurnRunner::new(
+        "sess-acp",
+        adapter_for(&spec_with(&dir, "acp", "--resume --fail-resume")),
+    )
+    .with_state(store.clone());
+    let (outcome, _) = run_turn(&runner, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    let calls = read_jsonl(&dir.join("rpc.jsonl"));
+    let methods = methods_of(&calls);
+    assert!(
+        methods.iter().position(|m| *m == "session/resume")
+            < methods.iter().position(|m| *m == "session/new"),
+        "{methods:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A hub the runner can hand ids up to: it notes each one, and whether the
+/// agent had already been sent the session's message when it was asked.
+#[derive(Default)]
+struct NotingHub {
+    handed_up: Mutex<Vec<String>>,
+    prompt_seen_when_asked: Mutex<Vec<bool>>,
+}
+
+fn noting_binder(
+    hub: Arc<NotingHub>,
+    marker: PathBuf,
+    answer: Result<(), String>,
+) -> berry_runner::adapter::NativeSessionBinder {
+    berry_runner::adapter::NativeSessionBinder::new(move |native: String| {
+        let hub = hub.clone();
+        let answer = answer.clone();
+        let seen = std::fs::read_to_string(&marker)
+            .map(|raw| raw.contains("\"session/prompt\""))
+            .unwrap_or(false);
+        hub.handed_up.lock().unwrap().push(native);
+        hub.prompt_seen_when_asked.lock().unwrap().push(seen);
+        Box::pin(async move { answer })
+    })
+}
+
+#[tokio::test]
+async fn the_native_id_is_handed_up_before_the_sessions_first_message() {
+    let dir = temp_dir("acp-bind");
+    let store = Arc::new(StateStore::open(dir.join("state")));
+    let spec = spec_with(&dir, "acp", "--resume");
+    let hub = Arc::new(NotingHub::default());
+
+    // The hub keeps none for this session yet: the id is handed up before
+    // the message goes, and the hub's answer is waited for.
+    let runner = TurnRunner::new("sess-acp", adapter_for(&spec))
+        .with_state(store.clone())
+        .with_native_session_binder(noting_binder(hub.clone(), dir.join("rpc.jsonl"), Ok(())));
+    let (outcome, _) = run_turn(&runner, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    assert_eq!(
+        *hub.handed_up.lock().unwrap(),
+        vec!["mock-session-1".to_string()]
+    );
+    assert_eq!(*hub.prompt_seen_when_asked.lock().unwrap(), vec![false]);
+    assert!(runner.native_session_bound());
+    // Asked once: the hub keeps it now, the next turn need not hand it up.
+    let (outcome, _) = run_turn(&runner, "turn_2", "again", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    assert_eq!(hub.handed_up.lock().unwrap().len(), 1);
+    // What the hub states with a prompt is what it keeps: another id is
+    // resumed, and nothing is handed up for it.
+    runner.state_native_session(Some("stated-by-hub"));
+    assert!(runner.native_session_bound());
+    assert_eq!(runner.native_session_id().as_deref(), Some("stated-by-hub"));
+
+    // The hub cannot record the id: nothing is sent on the session.
+    let dir2 = temp_dir("acp-bind-refused");
+    let hub2 = Arc::new(NotingHub::default());
+    let runner = TurnRunner::new(
+        "sess-acp",
+        adapter_for(&spec_with(&dir2, "acp", "--resume")),
+    )
+    .with_native_session_binder(noting_binder(
+        hub2.clone(),
+        dir2.join("rpc.jsonl"),
+        Err("store_error: disk full".to_string()),
+    ));
+    let (outcome, _) = run_turn(&runner, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "failed");
+    assert!(
+        outcome
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("could not be recorded with the hub"),
+        "{:?}",
+        outcome.error
+    );
+    let calls = read_jsonl(&dir2.join("rpc.jsonl"));
+    let methods = methods_of(&calls);
+    assert!(!methods.contains(&"session/prompt"), "{methods:?}");
+    assert_eq!(
+        methods.last(),
+        Some(&"session/close"),
+        "the session is released"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir2);
+}
+
+// ---------------------------------------------------------------------------
 // Claude: --resume <native id>, fresh fallback when resume fails
 // ---------------------------------------------------------------------------
 

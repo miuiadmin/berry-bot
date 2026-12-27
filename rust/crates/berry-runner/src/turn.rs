@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -14,7 +14,9 @@ use berry_protocol::{
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::adapter::{AdapterEvent, AdapterOutcome, AgentAdapter, TurnContext, default_channel};
+use crate::adapter::{
+    AdapterEvent, AdapterOutcome, AgentAdapter, NativeSessionBinder, TurnContext, default_channel,
+};
 use crate::commands::{
     PlanApplyOutcome, SessionConfigState, SessionRuntimeState, TrackedGoal, ValidatedGoalCommand,
     ValidatedPlanResponse, prompt_with_plan_feedback,
@@ -27,10 +29,6 @@ use crate::util::lock_or_recover;
 
 /// Default maximum number of turn-stall notices emitted per turn.
 pub const DEFAULT_STALL_MAX_NOTICES: usize = 3;
-
-/// Hook invoked when a native agent session id is discovered (ws layer sends
-/// a reserved `runner.session.state` notification).
-pub type NativeSessionHook = Arc<dyn Fn(&str, Option<&str>) + Send + Sync>;
 
 /// Wall-clock milliseconds since the Unix epoch.
 pub fn now_ms() -> i64 {
@@ -75,8 +73,14 @@ pub struct TurnRunner {
     stall_max_notices: usize,
     /// H-16: child process tracker.
     processes: Option<Arc<ProcessTracker>>,
-    /// H-08: callback when a new native session id is learned.
-    native_session_hook: Option<NativeSessionHook>,
+    /// H-08: how a native session id is handed up to the hub, which keeps it
+    /// for the session and answers (`runner.session.state`).
+    native_session_binder: Option<NativeSessionBinder>,
+    /// H-08: whether the hub keeps this session's native id — it said so with
+    /// the last prompt, or a hand-up was answered.
+    native_bound: Arc<AtomicBool>,
+    /// H-08: whether a hand-up is under way (one at a time).
+    native_handing_up: Arc<AtomicBool>,
 }
 
 impl TurnRunner {
@@ -99,7 +103,9 @@ impl TurnRunner {
             turn_stall: None,
             stall_max_notices: DEFAULT_STALL_MAX_NOTICES,
             processes: None,
-            native_session_hook: None,
+            native_session_binder: None,
+            native_bound: Arc::new(AtomicBool::new(false)),
+            native_handing_up: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -193,11 +199,90 @@ impl TurnRunner {
         self
     }
 
-    /// Called with `(session_id, native_session_id)` when a native id is
-    /// discovered.
-    pub fn with_native_session_hook(mut self, hook: NativeSessionHook) -> Self {
-        self.native_session_hook = Some(hook);
+    /// Hand native session ids up to the hub through `binder` (H-08): the
+    /// hub keeps the id for the session, so that any runner of the machine
+    /// resumes it.
+    pub fn with_native_session_binder(mut self, binder: NativeSessionBinder) -> Self {
+        self.native_session_binder = Some(binder);
         self
+    }
+
+    /// What the hub said about the session's native id with a prompt: the id
+    /// it keeps is the one to resume on, and it need not be handed up again;
+    /// when it keeps none, what this runner kept is tried and has to be
+    /// handed up before the session's message is sent.
+    pub fn state_native_session(&self, native: Option<&str>) {
+        let native = native.map(str::trim).filter(|native| !native.is_empty());
+        match native {
+            Some(native) => {
+                let mut cached = lock_or_recover(&self.native_session_id);
+                if cached.as_deref() != Some(native) {
+                    tracing::info!(
+                        session_id = %self.session_id,
+                        native_session_id = native,
+                        "the hub keeps another native session id for this session; resuming that one"
+                    );
+                    *cached = Some(native.to_string());
+                }
+                self.native_bound.store(true, Ordering::SeqCst);
+            }
+            None => {
+                self.native_bound.store(false, Ordering::SeqCst);
+            }
+        }
+    }
+
+    /// Whether the hub keeps this session's native id.
+    pub fn native_session_bound(&self) -> bool {
+        self.native_bound.load(Ordering::SeqCst)
+    }
+
+    /// What the adapter of this turn needs to hand a native id up before it
+    /// sends the session's message: nothing when the hub already keeps the id
+    /// or when there is no one to ask.
+    fn binder_for_turn(&self) -> Option<NativeSessionBinder> {
+        if self.native_session_bound() {
+            return None;
+        }
+        let binder = self.native_session_binder.clone()?;
+        let bound = self.native_bound.clone();
+        let handing_up = self.native_handing_up.clone();
+        Some(NativeSessionBinder::new(move |native| {
+            let binder = binder.clone();
+            let bound = bound.clone();
+            let handing_up = handing_up.clone();
+            Box::pin(async move {
+                if bound.load(Ordering::SeqCst) {
+                    return Ok(());
+                }
+                if handing_up.swap(true, Ordering::SeqCst) {
+                    return Err("the session's id is already being handed up".to_string());
+                }
+                let result = binder.bind(native).await;
+                handing_up.store(false, Ordering::SeqCst);
+                if result.is_ok() {
+                    bound.store(true, Ordering::SeqCst);
+                }
+                result
+            })
+        }))
+    }
+
+    /// An adapter that learns the id only once the message is on its way
+    /// cannot wait for the hub's answer: the id is handed up in the
+    /// background, and the next turn finds it on record or hands it up again.
+    fn hand_up_in_background(&self, native: &str) {
+        if let Some(binder) = self.binder_for_turn() {
+            let native = native.to_string();
+            tokio::spawn(async move {
+                if let Err(reason) = binder.bind(native).await {
+                    tracing::warn!(
+                        reason = %reason,
+                        "the session's native id could not be handed up to the hub; it is kept on this runner and handed up again next turn"
+                    );
+                }
+            });
+        }
     }
 
     pub fn native_session_id(&self) -> Option<String> {
@@ -313,10 +398,9 @@ impl TurnRunner {
                 "native agent session id recorded"
             );
             self.persist_state(None);
-            if let Some(hook) = &self.native_session_hook {
-                hook(&self.session_id, Some(native));
-            }
         }
+        // The hub keeps it too, unless it already does (H-08).
+        self.hand_up_in_background(native);
     }
 
     /// Attach the shared permission broker handed to adapters via
@@ -641,13 +725,14 @@ impl TurnRunner {
             }
         }
 
-        let (session_config, goal, model_launch, relay) = {
+        let (session_config, goal, model_launch, relay, bind_native_session) = {
             let runtime = lock_or_recover(&self.runtime);
             (
                 runtime.config.clone(),
                 runtime.goal.clone(),
                 runtime.model_launch.clone(),
                 runtime.relay.clone(),
+                self.binder_for_turn(),
             )
         };
         let adapter_cancel = cancel.child_token();
@@ -665,6 +750,7 @@ impl TurnRunner {
             reasoning_effort: self.effective_reasoning_effort(),
             model_launch,
             relay,
+            bind_native_session,
             processes: self.processes.clone(),
         };
         let (tx, mut rx) = mpsc::unbounded_channel::<AdapterEvent>();

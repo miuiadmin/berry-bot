@@ -2469,7 +2469,20 @@ pub(crate) async fn prompt_session_info(
         reasoning_effort,
         model_launch: None,
         relay: None,
+        native_session_id: None,
     };
+    // The agent's own session id the hub keeps for this session (H-08), as a
+    // runner handed it up: stated so that the runner resumes it — whichever
+    // runner of the machine this is — and need not bind it again.
+    stated.native_session_id = non_blank(
+        metadata
+            .and_then(|metadata| {
+                metadata.get(berry_protocol::native_session_metadata_key(
+                    session.agent.as_deref().unwrap_or_default(),
+                ))
+            })
+            .and_then(Value::as_str),
+    );
     // How the agent reaches the session's model this turn (the catalog's
     // plan), and the session's grant for the gateways the plan reaches
     // through the hub. A plan that needs the relay and cannot have a token

@@ -21,6 +21,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -35,12 +36,13 @@ use berry_protocol::{
 use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
 use serde_json::{Value, json};
-use tokio::sync::{Semaphore, mpsc};
+use tokio::sync::{Semaphore, mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_util::sync::CancellationToken;
 
+use crate::adapter::NativeSessionBinder;
 use crate::commands::{
     MAX_COMMAND_ID_CHARS, SessionConfigState, session_config_warnings, validate_command_id,
     validate_goal_command, validate_plan_response, validate_session_config, validate_session_id,
@@ -84,6 +86,49 @@ struct Shared {
     permissions: Arc<PermissionBroker>,
     questions: Arc<QuestionBroker>,
     terminals: Arc<TerminalManager>,
+    /// What this runner asked of the hub (H-08: a native session id handed
+    /// up), waiting for its answer by request id.
+    asks: Mutex<HashMap<String, oneshot::Sender<AnyFrame>>>,
+    next_ask_id: AtomicU64,
+}
+
+/// How long the hub has to say it keeps a native session id.
+const NATIVE_BIND_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Ask the hub something and wait for its answer. `Err` says why there is
+/// none: the connection is down, ended before the answer, or `timeout`
+/// passed — in which case a late answer is dropped.
+async fn ask_hub(
+    shared: &Arc<Shared>,
+    method: &str,
+    params: Value,
+    timeout: Duration,
+) -> Result<AnyFrame, String> {
+    let id = format!(
+        "ask-{}",
+        shared.next_ask_id.fetch_add(1, Ordering::SeqCst) + 1
+    );
+    let (tx, rx) = oneshot::channel();
+    lock_or_recover(&shared.asks).insert(id.clone(), tx);
+    let request = json!({"id": id, "method": method, "params": params});
+    let text = serde_json::to_string(&request).map_err(|err| err.to_string())?;
+    if !shared.outbox.send_raw(text).await {
+        lock_or_recover(&shared.asks).remove(&id);
+        return Err("the hub connection is down".to_string());
+    }
+    match tokio::time::timeout(timeout, rx).await {
+        Ok(Ok(frame)) => Ok(frame),
+        Ok(Err(_)) => Err("the hub connection ended before it answered".to_string()),
+        Err(_) => {
+            lock_or_recover(&shared.asks).remove(&id);
+            Err("the hub did not answer in time".to_string())
+        }
+    }
+}
+
+/// Answer every ask still waiting with "the connection ended" (it did).
+fn fail_asks(shared: &Arc<Shared>) {
+    lock_or_recover(&shared.asks).clear();
 }
 
 /// Serialize and enqueue one outbound non-event frame on the live connection.
@@ -370,6 +415,8 @@ async fn run_once_inner(
         permissions: Arc::new(PermissionBroker::new()),
         questions: Arc::new(QuestionBroker::new()),
         terminals,
+        asks: Mutex::new(HashMap::new()),
+        next_ask_id: AtomicU64::new(0),
     });
 
     let result = event_loop(
@@ -385,6 +432,7 @@ async fn run_once_inner(
     // Detach first so late events from cancelled turns are spooled instead of
     // being dropped into a dead outbound queue.
     outbox.detach();
+    fail_asks(&shared);
     // Kill any PTYs spawned for this hub connection: they belong to the
     // connection lifetime and are not reattached on reconnect.
     shared.terminals.close_all();
@@ -635,9 +683,14 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
             return;
         }
     };
-    let method = match frame.method {
-        Some(method) => method,
-        None => return,
+    let Some(method) = frame.method else {
+        // The answer to something this runner asked (H-08).
+        if let Some(id) = frame.id.as_ref()
+            && let Some(tx) = lock_or_recover(&shared.asks).remove(id)
+        {
+            let _ = tx.send(frame);
+        }
+        return;
     };
     match method.as_str() {
         methods::HUB_COMMAND_PROMPT => {
@@ -1304,23 +1357,28 @@ fn session_runner(
             DEFAULT_STALL_MAX_NOTICES,
         );
     }
-    let hook_outbox = shared.outbox.clone();
-    runner = runner.with_native_session_hook(Arc::new(move |session_id, native| {
-        let outbox = hook_outbox.clone();
-        let session_id = session_id.to_string();
-        let native = native.map(String::from);
-        let notif = RpcNotification {
-            method: methods::RUNNER_SESSION_STATE.to_string(),
-            params: Some(json!({
-                "sessionId": session_id,
-                "nativeSessionId": native,
-            })),
-        };
-        tokio::spawn(async move {
-            if let Ok(text) = serde_json::to_string(&notif) {
-                outbox.send_raw(text).await;
+    // H-08: the agent's own session id is handed up to the hub, which keeps
+    // it for the session and answers — a session's first message waits for
+    // that answer when the adapter can (ACP), so that no message is ever
+    // sent on a native session nobody could record.
+    let binder_shared = shared.clone();
+    let binder_session_id = session_id.to_string();
+    runner = runner.with_native_session_binder(NativeSessionBinder::new(move |native| {
+        let shared = binder_shared.clone();
+        let session_id = binder_session_id.clone();
+        Box::pin(async move {
+            let answer = ask_hub(
+                &shared,
+                methods::RUNNER_SESSION_STATE,
+                json!({"sessionId": session_id, "nativeSessionId": native}),
+                NATIVE_BIND_TIMEOUT,
+            )
+            .await?;
+            if let Some(err) = answer.error {
+                return Err(format!("{}: {}", err.code, err.message));
             }
-        });
+            Ok(())
+        })
     }));
     let runner = Arc::new(runner);
     sessions.insert(session_id.to_string(), runner.clone());
@@ -1332,6 +1390,11 @@ fn session_runner(
 /// on a connection that never saw the commands that set them. Only what is
 /// stated is applied; a mode this agent does not have is left out with a note.
 fn apply_prompt_session(runner: &TurnRunner, session_id: &str, session: &PromptSession) {
+    // H-08: the native session id the hub keeps for this session is the one
+    // to resume on, whichever runner of the machine this is; when the hub
+    // keeps none, what this runner kept is tried and handed up before the
+    // session's message goes.
+    runner.state_native_session(session.native_session_id.as_deref());
     if session.permission_mode.is_some() || session.interaction_mode.is_some() {
         let params = SessionConfigCommandParams {
             command_id: String::new(),

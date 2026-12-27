@@ -531,12 +531,11 @@ JSON
         .iter()
         .position(|arg| arg == "--settings")
         .expect("--settings");
-    assert_eq!(
+    assert!(
         args.iter()
             .position(|arg| arg == "--effort")
             .expect("--effort")
             < settings_pos,
-        true,
         "{args:?}"
     );
 

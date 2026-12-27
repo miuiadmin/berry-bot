@@ -521,3 +521,82 @@ async fn messages_same_id_are_scoped_per_session() {
         "A must be untouched by B upsert"
     );
 }
+
+#[tokio::test]
+async fn a_metadata_key_is_kept_beside_the_rest_without_moving_the_session() {
+    // A native session id handed up by a runner (H-08): one key of the
+    // metadata, the others as they were, and not a change anyone made to the
+    // session — `updated_at` stays, so the session does not jump in the lists.
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let store = &db.store;
+    let row = store
+        .create_session(NewSession {
+            tag: Some("metadata-key".to_string()),
+            agent: Some("dsh".into()),
+            metadata: Some(json!({"kept": "as it was", "dshSessionId": "from the old hub"})),
+            ..Default::default()
+        })
+        .await
+        .expect("create session");
+    let before = store.get_session(&row.id).await.unwrap().unwrap();
+
+    let metadata = store
+        .set_session_metadata_key(&row.id, "dshSessionId", Some("native-1"))
+        .await
+        .unwrap()
+        .expect("the session");
+    assert_eq!(
+        metadata,
+        json!({"kept": "as it was", "dshSessionId": "native-1"})
+    );
+    let after = store.get_session(&row.id).await.unwrap().unwrap();
+    assert_eq!(after.metadata, Some(metadata));
+    assert_eq!(
+        after.updated_at, before.updated_at,
+        "not a change to the session"
+    );
+
+    // Handed up again: replaced, not doubled.
+    let metadata = store
+        .set_session_metadata_key(&row.id, "dshSessionId", Some("native-2"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(metadata["dshSessionId"], "native-2");
+    assert_eq!(metadata.as_object().unwrap().len(), 2);
+
+    // Cleared, the rest stays.
+    let metadata = store
+        .set_session_metadata_key(&row.id, "dshSessionId", None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(metadata, json!({"kept": "as it was"}));
+
+    // A session without metadata gets an object for it; a blank clears.
+    let bare = make_session(store, "bare").await;
+    let metadata = store
+        .set_session_metadata_key(&bare, "claudeSessionId", Some("c-1"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(metadata, json!({"claudeSessionId": "c-1"}));
+    let metadata = store
+        .set_session_metadata_key(&bare, "claudeSessionId", Some("   "))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(metadata, json!({}));
+
+    // No such session: said so, nothing written.
+    assert_eq!(
+        store
+            .set_session_metadata_key("sess-nobody", "anySessionId", Some("v"))
+            .await
+            .unwrap(),
+        None
+    );
+}

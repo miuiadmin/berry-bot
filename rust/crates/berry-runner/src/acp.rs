@@ -26,7 +26,7 @@
 
 use std::collections::HashMap;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -331,6 +331,9 @@ struct ReaderCtx {
     /// Adapter/flavor name (`acp`, `dsh`, `cursor`, ...) used as subagent
     /// driver attribution.
     agent_name: &'static str,
+    /// Set while the agent is resuming a session it had: what it replays of
+    /// the transcript then is history, not this turn's doing.
+    receiving_history: Arc<AtomicBool>,
 }
 
 async fn handle_frame(frame: Value, ctx: &ReaderCtx) {
@@ -347,6 +350,10 @@ async fn handle_frame(frame: Value, ctx: &ReaderCtx) {
             if method == "session/update"
                 && let Some(params) = frame.get("params")
             {
+                if ctx.receiving_history.load(Ordering::SeqCst) {
+                    tracing::debug!(target: "berry_runner::acp", "session/update replayed while resuming, not this turn's");
+                    return;
+                }
                 handle_session_update(params, ctx);
             }
         }
@@ -1961,6 +1968,7 @@ impl AgentAdapter for AcpAdapter {
         // the brokers.
         let permission_cancel = ctx.cancel.child_token();
         let question_cancel = ctx.cancel.child_token();
+        let receiving_history = Arc::new(AtomicBool::new(false));
         let reader_ctx = ReaderCtx {
             conn: conn.clone(),
             events: events.clone(),
@@ -1974,6 +1982,7 @@ impl AgentAdapter for AcpAdapter {
             question_timeout: self.question_timeout,
             question_cancel: question_cancel.clone(),
             agent_name: self.name,
+            receiving_history: receiving_history.clone(),
         };
         let reader_handle = spawn_reader(stdout, reader_ctx);
 
@@ -2007,70 +2016,149 @@ impl AgentAdapter for AcpAdapter {
                 return AdapterOutcome::failed(message);
             }
         };
+        // What the agent can do with a session it had before (H-08): the
+        // newer `session/resume` (dsh 0.2.x offers it and not `session/load`),
+        // the older `session/load`, and `session/close`, which releases a
+        // durable session for the next process to resume it.
+        let session_caps = init_value
+            .pointer("/agentCapabilities/sessionCapabilities")
+            .and_then(Value::as_object);
+        let offers =
+            |capability: &str| session_caps.is_some_and(|caps| caps.contains_key(capability));
+        let resume_supported = offers("resume");
+        let close_supported = offers("close");
         let load_supported = init_value
             .get("agentCapabilities")
             .and_then(|c| c.get("loadSession").or_else(|| c.get("load_session")))
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-
-        // 2. session/load (H-08 resume) when the agent supports it and a
-        // native session id was persisted; on any failure fall back to
-        // session/new (a warning only; the turn still runs).
+        // dsh is held to its session: a turn never runs on a fresh session
+        // behind the id the hub keeps, and never on another one.
+        let held = self.flavor == Some("dsh");
         let cwd = ctx
             .cwd
             .as_ref()
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_else(|| ".".to_string());
-        let mut session_id: Option<String> = None;
+        // Ends the turn when the session could not be had: nothing is sent.
+        macro_rules! no_session {
+            ($message:expr) => {{
+                let message: String = $message.into();
+                emit_error(&events, &ctx.turn_id, &message);
+                permission_cancel.cancel();
+                question_cancel.cancel();
+                ctx.unregister_child(child_pid);
+                finish_child(&mut child, reader_handle).await;
+                return AdapterOutcome::failed(message);
+            }};
+        }
         let mut new_value = serde_json::Value::Null;
+        let mut session_id: Option<String> = None;
         if let Some(native) = ctx
             .native_session_id
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            if load_supported {
-                let load_params = json!({"sessionId": native, "cwd": cwd, "mcpServers": []});
-                match tokio::time::timeout(
-                    Duration::from_secs(30),
-                    conn.request("session/load", load_params),
-                )
-                .await
-                {
-                    Ok(Ok(value)) => {
-                        new_value = value.clone();
-                        let returned = value
-                            .get("sessionId")
-                            .or_else(|| value.get("session_id"))
-                            .and_then(|s| s.as_str())
-                            .map(String::from);
-                        let id = returned.unwrap_or_else(|| native.to_string());
-                        tracing::info!(
-                            session_id = %ctx.session_id,
-                            native_session_id = %id,
-                            "acp session/load resumed native session"
-                        );
-                        session_id = Some(id);
+            let params = json!({"sessionId": native, "cwd": cwd, "mcpServers": []});
+            // Long: an agent may replay a whole transcript before it answers.
+            // What it replays is history, not this turn.
+            receiving_history.store(true, Ordering::SeqCst);
+            let resumed = match (resume_supported, load_supported) {
+                (true, _) => Some((
+                    "session/resume",
+                    tokio::time::timeout(
+                        RESUME_TIMEOUT,
+                        conn.request("session/resume", params.clone()),
+                    )
+                    .await,
+                )),
+                (false, true) => Some((
+                    "session/load",
+                    tokio::time::timeout(RESUME_TIMEOUT, conn.request("session/load", params))
+                        .await,
+                )),
+                (false, false) => None,
+            };
+            receiving_history.store(false, Ordering::SeqCst);
+            session_id = match resumed {
+                Some((method, Ok(Ok(value)))) => {
+                    new_value = value.clone();
+                    let returned = value
+                        .get("sessionId")
+                        .or_else(|| value.get("session_id"))
+                        .and_then(|s| s.as_str());
+                    match returned {
+                        // `session/resume` answers without the id: the session
+                        // resumed is the one asked for.
+                        Some(other) if other != native => {
+                            if held {
+                                no_session!(format!(
+                                    "the agent resumed another session ({other}) than the one this session runs on ({native}); nothing was sent"
+                                ));
+                            }
+                            tracing::warn!(
+                                session_id = %ctx.session_id,
+                                native_session_id = native,
+                                returned = other,
+                                "acp agent resumed another native session; adopting it"
+                            );
+                            Some(other.to_string())
+                        }
+                        _ => {
+                            tracing::info!(
+                                session_id = %ctx.session_id,
+                                native_session_id = native,
+                                method,
+                                "acp native session resumed"
+                            );
+                            Some(native.to_string())
+                        }
                     }
-                    Ok(Err(err)) => tracing::warn!(
-                        session_id = %ctx.session_id,
-                        native_session_id = native,
-                        error = %err,
-                        "acp session/load failed; falling back to a fresh session/new"
-                    ),
-                    Err(_) => tracing::warn!(
-                        session_id = %ctx.session_id,
-                        native_session_id = native,
-                        "acp session/load timed out; falling back to a fresh session/new"
-                    ),
                 }
-            } else {
-                tracing::warn!(
-                    session_id = %ctx.session_id,
-                    native_session_id = native,
-                    "acp agent does not advertise loadSession; starting a fresh session/new"
-                );
-            }
+                Some((method, Ok(Err(err)))) => {
+                    if held {
+                        no_session!(format!(
+                            "the agent could not resume the session this session runs on ({method}: {err}); nothing was sent"
+                        ));
+                    }
+                    tracing::warn!(
+                        session_id = %ctx.session_id,
+                        native_session_id = native,
+                        method,
+                        error = %err,
+                        "acp session resume failed; starting a fresh session/new"
+                    );
+                    None
+                }
+                Some((method, Err(_))) => {
+                    if held {
+                        no_session!(format!(
+                            "the agent did not finish resuming the session this session runs on ({method}) in time; nothing was sent"
+                        ));
+                    }
+                    tracing::warn!(
+                        session_id = %ctx.session_id,
+                        native_session_id = native,
+                        method,
+                        "acp session resume timed out; starting a fresh session/new"
+                    );
+                    None
+                }
+                None => {
+                    if held {
+                        no_session!(
+                            "the agent offers neither session/resume nor session/load, so the session this session runs on cannot be resumed; nothing was sent"
+                        );
+                    }
+                    tracing::warn!(
+                        session_id = %ctx.session_id,
+                        native_session_id = native,
+                        "acp agent advertises neither resume nor loadSession; starting a fresh session/new"
+                    );
+                    None
+                }
+            };
         }
         if session_id.is_none() {
             let new_params = json!({"cwd": cwd, "mcpServers": []});
@@ -2086,14 +2174,7 @@ impl AgentAdapter for AcpAdapter {
             };
             new_value = match new_res {
                 Ok(v) => v,
-                Err(message) => {
-                    emit_error(&events, &ctx.turn_id, &message);
-                    permission_cancel.cancel();
-                    question_cancel.cancel();
-                    ctx.unregister_child(child_pid);
-                    finish_child(&mut child, reader_handle).await;
-                    return AdapterOutcome::failed(message);
-                }
+                Err(message) => no_session!(message),
             };
             match new_value
                 .get("sessionId")
@@ -2102,18 +2183,21 @@ impl AgentAdapter for AcpAdapter {
                 .map(String::from)
             {
                 Some(s) => session_id = Some(s),
-                None => {
-                    let message = "session/new returned no sessionId".to_string();
-                    emit_error(&events, &ctx.turn_id, &message);
-                    permission_cancel.cancel();
-                    question_cancel.cancel();
-                    ctx.unregister_child(child_pid);
-                    finish_child(&mut child, reader_handle).await;
-                    return AdapterOutcome::failed(message);
-                }
+                None => no_session!("session/new returned no sessionId".to_string()),
             }
         }
         let session_id = session_id.expect("session id resolved above");
+        // H-08: the hub keeps the agent's own session id before the session's
+        // message goes. An id it could not record is a session the next turn
+        // could not resume — so nothing is sent on it.
+        if let Some(binder) = &ctx.bind_native_session
+            && let Err(reason) = binder.bind(session_id.clone()).await
+        {
+            close_session(&conn, &session_id, close_supported).await;
+            no_session!(format!(
+                "the session could not be recorded with the hub, so nothing was sent: {reason}"
+            ));
+        }
         // H-08: every subsequent event carries the native session id.
         events.set_native_session_id(session_id.clone());
 
@@ -2257,8 +2341,45 @@ impl AgentAdapter for AcpAdapter {
         };
 
         ctx.unregister_child(child_pid);
+        // A durable session is released for the next process (dsh would else
+        // answer the next resume with "already active").
+        close_session(&conn, &session_id, close_supported).await;
         finish_child(&mut child, reader_handle).await;
         outcome
+    }
+}
+
+/// How long an agent has to resume a session it had: it may replay a whole
+/// transcript before it answers.
+const RESUME_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Release a durable session for the next process: `session/close` where the
+/// agent offers it (dsh drains what it still runs and releases the session).
+async fn close_session(conn: &Connection, session_id: &str, close_supported: bool) {
+    if !close_supported {
+        return;
+    }
+    match tokio::time::timeout(
+        Duration::from_secs(15),
+        conn.request("session/close", json!({"sessionId": session_id})),
+    )
+    .await
+    {
+        Ok(Ok(_)) => tracing::debug!(
+            target: "berry_runner::acp",
+            native_session_id = session_id,
+            "acp session/close"
+        ),
+        Ok(Err(err)) => tracing::debug!(
+            target: "berry_runner::acp",
+            native_session_id = session_id,
+            error = %err,
+            "acp session/close was refused"
+        ),
+        Err(_) => tracing::warn!(
+            native_session_id = session_id,
+            "acp session/close timed out"
+        ),
     }
 }
 

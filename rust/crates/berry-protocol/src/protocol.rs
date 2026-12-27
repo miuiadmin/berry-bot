@@ -622,6 +622,53 @@ pub struct PromptSession {
     pub model_launch: Option<crate::model_launch::ModelLaunchPlan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay: Option<crate::model_launch::RelayGrant>,
+    /// The agent's own session id the hub keeps for this session (H-08), as a
+    /// runner handed it up ([`RunnerSessionStateParams`]). Stated so that any
+    /// runner of the machine resumes the session where it left off, and so
+    /// that the runner need not bind it again. Absent when the hub keeps none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_session_id: Option<String>,
+}
+
+/// The key a session's native session id is kept under in its metadata: the
+/// one the old hub wrote for `agent` (`dshSessionId`, `claudeSessionId`, …),
+/// so that a session brought over from it resumes; `nativeSessionId` for an
+/// agent whose name is not a plain word.
+pub fn native_session_metadata_key(agent: &str) -> String {
+    let agent = agent.trim();
+    if !agent.is_empty()
+        && agent.len() <= 32
+        && agent
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        format!("{agent}SessionId")
+    } else {
+        "nativeSessionId".to_string()
+    }
+}
+
+/// `runner.session.state`: a runner hands up the agent's own session id it
+/// runs a session on. The hub keeps it in the session's metadata and answers;
+/// a runner that asked with an id waits for that answer before it sends the
+/// session's first message (H-08: a message is never sent on a native session
+/// the hub could not record). `nativeSessionId: null` clears it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerSessionStateParams {
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_session_id: Option<String>,
+}
+
+/// The hub's answer to [`RunnerSessionStateParams`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerSessionStateResponse {
+    pub ok: bool,
+    /// The key the id was kept under, so the runner can say what it bound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -2332,6 +2379,7 @@ mod tests {
                 reasoning_effort: Some("max".into()),
                 model_launch: None,
                 relay: None,
+                native_session_id: None,
             }),
             ..params
         };
