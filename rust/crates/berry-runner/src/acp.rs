@@ -195,6 +195,10 @@ struct AcpTurnState {
     background: crate::background::BackgroundState,
     compaction_count: u32,
     diag: crate::diag::DiagState,
+    /// dsh says each text cumulatively — in what its stream bridge shows and
+    /// in the chunk it commits — so what it says is reconciled with what the
+    /// stream said already. The other agents' chunks are said as they come.
+    cumulative: bool,
     /// dsh's live stream for the turn (the assistant-stream bridge).
     live: LiveStream,
     /// When each kind of stream notice was said last.
@@ -202,7 +206,7 @@ struct AcpTurnState {
 }
 
 impl AcpTurnState {
-    fn new(session_id: String, turn_id: String) -> Self {
+    fn new(session_id: String, turn_id: String, cumulative: bool) -> Self {
         Self {
             session_id,
             turn_id,
@@ -218,6 +222,7 @@ impl AcpTurnState {
             background: crate::background::BackgroundState::new(),
             compaction_count: 0,
             diag: crate::diag::DiagState::new(),
+            cumulative,
             live: LiveStream::default(),
             said_at: HashMap::new(),
         }
@@ -242,51 +247,60 @@ impl AcpTurnState {
         }
     }
 
-    /// Text the agent committed, on the ACP wire. Of the attempt the live
-    /// stream showed, only what was not said of it yet is new — whichever of
-    /// the two channels spoke first (dsh writes its committed chunks before
-    /// its bridge reports the attempt's end).
+    /// Text the agent committed, on the ACP wire. dsh's is the same text its
+    /// live stream showed, at its end: only what the stream did not say yet
+    /// is new, whichever channel spoke first (recorded from dsh 0.3.0-rc.5:
+    /// the wire first, the bridge's final snapshot and the attempt's end a
+    /// moment after).
     fn push_text(&mut self, text: &str, events: &crate::adapter::EventSink) {
-        let text = self
-            .live
-            .committed(false, text)
-            .unwrap_or_else(|| text.to_string());
-        self.say_text(&text, events);
+        let offset = self.text.len() as u64;
+        let delta = if self.cumulative {
+            self.live.text_committed = true;
+            reconcile(self.live.shown(false), text)
+        } else {
+            text.to_string()
+        };
+        self.say_text(offset, &delta, events);
+        self.live.settle_committed();
     }
 
     fn push_thinking(&mut self, text: &str, events: &crate::adapter::EventSink) {
-        let text = self
-            .live
-            .committed(true, text)
-            .unwrap_or_else(|| text.to_string());
-        self.say_thinking(&text, events);
+        let offset = self.thinking.len() as u64;
+        let delta = if self.cumulative {
+            self.live.thinking_committed = true;
+            reconcile(self.live.shown(true), text)
+        } else {
+            text.to_string()
+        };
+        self.say_thinking(offset, &delta, events);
+        self.live.settle_committed();
     }
 
-    /// Say what is new of the answer, on the stream open now.
-    fn say_text(&mut self, text: &str, events: &crate::adapter::EventSink) {
-        if text.is_empty() {
+    /// Say `delta` of the answer after what the stream said (`offset`).
+    fn say_text(&mut self, offset: u64, delta: &str, events: &crate::adapter::EventSink) {
+        if delta.is_empty() {
             return;
         }
-        let offset = self.text.len() as u64;
-        self.text.push_str(text);
+        debug_assert_eq!(offset, self.text.len() as u64);
+        self.text.push_str(delta);
         let _ = events.send(AdapterEvent::new(BerryEventPayload::MessageDelta {
             stream: self.text_stream(),
             offset,
-            delta: text.to_string(),
+            delta: delta.to_string(),
             revision: Some(1),
         }));
     }
 
-    fn say_thinking(&mut self, text: &str, events: &crate::adapter::EventSink) {
-        if text.is_empty() {
+    fn say_thinking(&mut self, offset: u64, delta: &str, events: &crate::adapter::EventSink) {
+        if delta.is_empty() {
             return;
         }
-        let offset = self.thinking.len() as u64;
-        self.thinking.push_str(text);
+        debug_assert_eq!(offset, self.thinking.len() as u64);
+        self.thinking.push_str(delta);
         let _ = events.send(AdapterEvent::new(BerryEventPayload::ThinkingDelta {
             stream: self.thinking_stream(),
             offset,
-            delta: text.to_string(),
+            delta: delta.to_string(),
             revision: Some(1),
         }));
     }
@@ -323,7 +337,7 @@ impl AcpTurnState {
                 // A visible answer makes an earlier retry or tool notice stale.
                 self.said_at.remove("model-retry");
                 self.said_at.remove("tool-preparing");
-                if self.live.closed.contains(&attempt_id) {
+                if self.live.over || self.live.closed.contains(&attempt_id) {
                     return;
                 }
                 if self
@@ -333,33 +347,50 @@ impl AcpTurnState {
                     .is_some_and(|attempt| attempt.id != attempt_id)
                 {
                     // Another attempt, while the one on hand ended committed
-                    // and its committed chunks are not on hand yet: those are
+                    // and its committed text is not on hand yet: those are
                     // awaited a moment, and this snapshot with them — a
                     // settled stream must not be paired with the wrong
                     // attempt.
                     if self.live.holding(now) {
                         return;
                     }
-                    // Left without its end, or waited for long enough: what
-                    // the one on hand showed is final, and what comes after
-                    // is another stream.
-                    self.abandon_live_attempt(events);
+                    // Left without its end, or waited for long enough. What
+                    // it showed is final and what comes after is another
+                    // stream — unless the wire committed a text since, which
+                    // is not this attempt's half-sentence to close.
+                    if self.live.text_committed {
+                        self.live.settle();
+                    } else {
+                        self.abandon_live_attempt(events);
+                    }
                 }
                 if self.live.attempt.is_none() {
+                    // The wire may have committed this attempt's text already,
+                    // before the bridge showed any of it: what the stream said
+                    // is what was shown of it.
                     self.live.attempt = Some(LiveAttempt {
                         id: attempt_id,
-                        ..Default::default()
+                        text_shown: if self.live.text_committed {
+                            self.text.clone()
+                        } else {
+                            String::new()
+                        },
+                        thinking_shown: if self.live.thinking_committed {
+                            self.thinking.clone()
+                        } else {
+                            String::new()
+                        },
                     });
                 }
-                let live = self.live.attempt.as_mut().expect("the attempt on hand");
-                let thinking =
-                    reasoning.map(|snapshot| extend_shown(&mut live.thinking_shown, &snapshot));
-                let text = text.map(|snapshot| extend_shown(&mut live.text_shown, &snapshot));
-                if let Some(delta) = thinking {
-                    self.say_thinking(&delta, events);
+                if let Some(snapshot) = reasoning {
+                    let delta = reconcile(self.live.shown(true), &snapshot);
+                    let offset = self.thinking.len() as u64;
+                    self.say_thinking(offset, &delta, events);
                 }
-                if let Some(delta) = text {
-                    self.say_text(&delta, events);
+                if let Some(snapshot) = text {
+                    let delta = reconcile(self.live.shown(false), &snapshot);
+                    let offset = self.text.len() as u64;
+                    self.say_text(offset, &delta, events);
                 }
             }
             StreamEvent::End {
@@ -372,7 +403,7 @@ impl AcpTurnState {
                     .attempt
                     .as_ref()
                     .is_some_and(|attempt| attempt.id == attempt_id);
-                if !on_hand {
+                if self.live.over || !on_hand {
                     return;
                 }
                 if committed {
@@ -380,19 +411,12 @@ impl AcpTurnState {
                     // usually said already; if not, snapshots of other
                     // attempts wait for them (see [`LiveStream::holding`]).
                     self.live.end_at = Some(now);
-                    if self
-                        .live
-                        .attempt
-                        .as_ref()
-                        .is_some_and(|attempt| attempt.text_committed)
-                    {
-                        self.live.settle();
-                    }
-                } else {
+                } else if !self.live.text_committed {
                     // Failed or cancelled, and never on the ACP wire: what it
                     // showed is final, and what comes after is another stream.
                     self.abandon_live_attempt(events);
                 }
+                self.live.settle_committed();
             }
         }
     }
@@ -434,6 +458,10 @@ impl AcpTurnState {
             self.thinking.clear();
             self.text_settled = false;
             self.thinking_settled = false;
+            self.live.text_committed = false;
+            self.live.thinking_committed = false;
+            self.live.said_text.clear();
+            self.live.said_thinking.clear();
         }
         // A boundary — a tool call, a plan, the turn's end — ends an attempt
         // that committed but whose chunks never came.
@@ -441,27 +469,47 @@ impl AcpTurnState {
             self.live.settle();
         }
     }
+
+    /// The turn is over: close what is open, and hear no more of the bridge —
+    /// its frames trail the wire, and what they preview was said or never
+    /// will be.
+    fn finish_streams(&mut self, events: &crate::adapter::EventSink) {
+        self.live.over = true;
+        self.flush_streams(events);
+    }
 }
 
 /// dsh's live stream for a turn. The assistant-stream bridge shows an
 /// attempt's text and reasoning before dsh commits them, and the committed
-/// chunks that follow on the ACP wire must not say them twice. Which channel
-/// speaks first is not fixed (recorded from dsh 0.3.0-rc.5: the wire first,
-/// the bridge's final snapshot and the attempt's end a moment after), so what
-/// was said of an attempt is kept in one place and both only add to it. An
-/// attempt that fails is not allowed to leave its half-sentence in the answer.
+/// chunks on the ACP wire must not say them twice. Which channel speaks first
+/// is not fixed — the wire is ahead by a moment or by a whole step (recorded
+/// from dsh 0.3.0-rc.5: the committed chunks first, the bridge's final
+/// snapshot and the attempt's end after them; after a tool call, the first
+/// step's end too) — so what was shown of an attempt is kept with it, and a
+/// chunk or a snapshot only adds to that. An attempt that fails is not
+/// allowed to leave its half-sentence in the answer.
 #[derive(Default)]
 struct LiveStream {
-    /// The attempt whose text is being said now, and what was said of it so
-    /// far — by its snapshots and by its committed chunks alike.
+    /// The attempt whose snapshots feed the stream open now, and what they
+    /// showed.
     attempt: Option<LiveAttempt>,
+    /// What was said of the stream's text (reasoning) while no attempt is on
+    /// hand.
+    said_text: String,
+    said_thinking: String,
     /// When the attempt on hand ended committed: its committed chunks are on
     /// the ACP wire, and snapshots of other attempts wait for them (see
     /// [`LiveStream::holding`]) — a settled stream must not be paired with
     /// the wrong attempt.
     end_at: Option<std::time::Instant>,
+    /// Whether the wire committed a text (its reasoning) in the stream open
+    /// now.
+    text_committed: bool,
+    thinking_committed: bool,
     /// Attempts that are over; a late snapshot of theirs is dropped.
     closed: Vec<String>,
+    /// The turn is over: the bridge's late frames say nothing.
+    over: bool,
     /// How many streams before this one closed within the turn.
     segment: u32,
 }
@@ -469,12 +517,10 @@ struct LiveStream {
 #[derive(Default)]
 struct LiveAttempt {
     id: String,
-    /// What was said of the attempt, cumulative.
+    /// What was said of the attempt, cumulative — by its snapshots and by its
+    /// committed chunks alike.
     text_shown: String,
     thinking_shown: String,
-    /// Whether the attempt's committed text came — the last of its chunks on
-    /// the wire.
-    text_committed: bool,
 }
 
 /// How long snapshots of other attempts wait for the on-hand attempt's
@@ -489,10 +535,7 @@ impl LiveStream {
     fn holding(&self, now: std::time::Instant) -> bool {
         self.end_at
             .is_some_and(|since| now.duration_since(since) < COMMIT_WAIT)
-            && self
-                .attempt
-                .as_ref()
-                .is_some_and(|attempt| !attempt.text_committed)
+            && !self.text_committed
     }
 
     /// The attempt on hand is over: nothing more of it is live.
@@ -502,52 +545,60 @@ impl LiveStream {
         self.end_at = None;
     }
 
-    /// A committed chunk of the attempt on hand — its reasoning, or its text:
-    /// what it says beyond what was said of the attempt already. `None` when
-    /// no attempt is on hand: the chunk is said as it is.
-    fn committed(&mut self, reasoning: bool, chunk: &str) -> Option<String> {
-        let attempt = self.attempt.as_mut()?;
-        if !reasoning {
-            attempt.text_committed = true;
+    /// What was said of the stream's text (`reasoning`) so far — with the
+    /// attempt on hand when there is one, so that it outlives a boundary;
+    /// else of the stream open now.
+    fn shown(&mut self, reasoning: bool) -> &mut String {
+        match self.attempt.as_mut() {
+            Some(attempt) => {
+                if reasoning {
+                    &mut attempt.thinking_shown
+                } else {
+                    &mut attempt.text_shown
+                }
+            }
+            None => {
+                if reasoning {
+                    &mut self.said_thinking
+                } else {
+                    &mut self.said_text
+                }
+            }
         }
-        let shown = if reasoning {
-            &mut attempt.thinking_shown
-        } else {
-            &mut attempt.text_shown
-        };
-        let rest = extend_shown(shown, chunk);
-        // The wire says a step's reasoning before its text: with the text on
-        // hand the attempt has given all it had to commit — once its end came
-        // too.
-        if self.end_at.is_some()
-            && self
-                .attempt
-                .as_ref()
-                .is_some_and(|attempt| attempt.text_committed)
-        {
+    }
+
+    /// After a committed text, or after the end of the attempt on hand: the
+    /// attempt has given all it had once both came (reasoning comes before
+    /// text on the wire, so the text is the last), and the stream's committed
+    /// text was its own.
+    fn settle_committed(&mut self) {
+        if self.end_at.is_some() && self.text_committed {
             self.settle();
+            self.text_committed = false;
+            self.thinking_committed = false;
         }
-        Some(rest)
     }
 }
 
-/// What a cumulative text — a live snapshot of an attempt, or the chunk dsh
-/// committed for it — says beyond what was shown of it already. One no longer
-/// than what was shown is a stale one overtaken on the wire, and says nothing.
-fn extend_shown(shown: &mut String, snapshot: &str) -> String {
-    if snapshot.len() <= shown.len() {
+/// What a cumulative text says beyond what was said already. The reference
+/// and the incoming text are one text at two moments — what the live stream
+/// showed and what dsh committed, or two snapshots — so the longer is the
+/// later: one that extends what was said says its end; one within it is a
+/// preview overtaken on the wire and says nothing. Two that are not one text
+/// say the boundary they share once, at most.
+fn reconcile(said: &mut String, text: &str) -> String {
+    if let Some(rest) = text.strip_prefix(said.as_str()) {
+        said.push_str(rest);
+        return rest.to_string();
+    }
+    if said.as_str().starts_with(text) {
         return String::new();
     }
-    let delta = match snapshot.strip_prefix(shown.as_str()) {
-        Some(delta) => delta.to_string(),
-        // Not a plain extension: only what does not repeat the shown tail.
-        None => snapshot
-            .chars()
-            .skip(suffix_prefix_overlap(shown, snapshot))
-            .collect(),
-    };
-    *shown = snapshot.to_string();
-    delta
+    // Not one text at two moments: only what does not repeat the said tail.
+    let overlap = suffix_prefix_overlap(said, text);
+    let rest: String = text.chars().skip(overlap).collect();
+    said.push_str(&rest);
+    rest
 }
 
 /// The longest suffix of `base` that is a prefix of `next`, in characters.
@@ -2247,6 +2298,7 @@ impl AgentAdapter for AcpAdapter {
         let state = Arc::new(Mutex::new(AcpTurnState::new(
             ctx.session_id.clone(),
             ctx.turn_id.clone(),
+            self.flavor.as_deref() == Some("dsh"),
         )));
         // A child token of the turn cancel token: cancelling it when the turn
         // ends wakes the question waiters still parked on the broker, the
@@ -2903,7 +2955,7 @@ impl AgentAdapter for AcpAdapter {
         // before the per-turn child process exits).
         {
             let mut st = lock_or_recover(&state);
-            st.flush_streams(&events);
+            st.finish_streams(&events);
             let projection_events = flush_acp_turn(&mut st);
             drop(st);
             for event in projection_events {
@@ -3158,10 +3210,15 @@ mod tests {
     }
 
     impl StreamProbe {
+        /// A dsh turn: its texts are cumulative and its bridge rides it.
         fn new() -> Self {
+            Self::with(true)
+        }
+
+        fn with(cumulative: bool) -> Self {
             let (tx, rx) = mpsc::unbounded_channel();
             Self {
-                state: AcpTurnState::new("sess-1".into(), "turn_1".into()),
+                state: AcpTurnState::new("sess-1".into(), "turn_1".into(), cumulative),
                 sink: crate::adapter::EventSink::new(tx),
                 rx,
             }
@@ -3198,9 +3255,14 @@ mod tests {
             self.state.push_text(text, &self.sink);
         }
 
-        /// A boundary — a tool call, a plan, the turn's end.
+        /// A boundary — a tool call, a plan.
         fn flush(&mut self) {
             self.state.flush_streams(&self.sink);
+        }
+
+        /// The turn's end.
+        fn finish(&mut self) {
+            self.state.finish_streams(&self.sink);
         }
 
         fn said(&mut self) -> Said {
@@ -3408,14 +3470,67 @@ mod tests {
     }
 
     #[test]
-    fn text_after_a_tool_call_is_another_stream_and_is_settled_too() {
+    fn a_step_after_a_tool_call_is_said_once_though_the_bridge_trails_the_wire() {
+        // Recorded from a real turn (2026-12-27): the wire committed the
+        // second step's text before the bridge had shown any of it, and the
+        // first step's end came only after the turn was over.
         let mut probe = StreamProbe::new();
+        probe.snapshot("a1", Some("Think"), None);
+        probe.thought("Think.");
+        // The tool call's boundary.
+        probe.flush();
+        probe.message("TOOL-OK-1");
+        probe.finish();
+        probe.end("a1", false);
+        probe.snapshot("a2", None, Some("TOOL-OK-1"));
+        probe.end("a2", true);
+        let said = probe.said();
+        assert!(said.coherent());
+        assert_eq!(Said::streamed(&said.text), "TOOL-OK-1");
+        assert_eq!(Said::streamed(&said.thinking), "Think.");
+        assert_eq!(
+            Said::settled(&said.text),
+            [("msg-turn_1-1".to_string(), "TOOL-OK-1".to_string())]
+        );
+        assert_eq!(
+            Said::settled(&said.thinking),
+            [("think-turn_1".to_string(), "Think.".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_preview_of_what_the_wire_said_already_says_nothing() {
+        // The same turn with the bridge ahead of the turn's end: the first
+        // step's end must not close the second step's stream, and the second
+        // step's snapshot repeats what was said.
+        let mut probe = StreamProbe::new();
+        probe.snapshot("a1", Some("Think"), None);
+        probe.thought("Think.");
+        probe.flush();
+        probe.message("TOOL-OK-1");
+        probe.end("a1", false);
+        probe.snapshot("a2", None, Some("TOOL-OK-1"));
+        probe.end("a2", true);
+        probe.finish();
+        let said = probe.said();
+        assert!(said.coherent());
+        assert_eq!(Said::streamed(&said.text), "TOOL-OK-1");
+        assert_eq!(
+            Said::settled(&said.text),
+            [("msg-turn_1-1".to_string(), "TOOL-OK-1".to_string())]
+        );
+    }
+
+    #[test]
+    fn text_after_a_tool_call_is_another_stream_and_is_settled_too() {
+        // An agent whose chunks are said as they come.
+        let mut probe = StreamProbe::with(false);
         probe.thought("thinking...");
         probe.message("Hello ");
         // The tool call's boundary.
         probe.flush();
         probe.message("Next");
-        probe.flush();
+        probe.finish();
         let said = probe.said();
         assert!(said.coherent());
         assert_eq!(Said::streamed(&said.text), "Hello Next");

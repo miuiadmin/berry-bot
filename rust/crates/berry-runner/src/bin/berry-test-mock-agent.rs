@@ -182,6 +182,11 @@ struct MockAgentOptions {
     /// and the attempt's end after them — where plain `--stream-bridge` has
     /// the end come first.
     stream_bridge_wire_first: bool,
+    /// A turn with a tool call, as recorded from dsh: the first step's
+    /// reasoning and its tool call, the second step's answer on the wire, the
+    /// prompt answered — and only then the bridge's report of the first
+    /// step's end and of the second step. The default updates are not sent.
+    stream_bridge_tool_turn: bool,
     /// While a prompt runs, ask dsh's question bridge as its plugin does
     /// (`BERRY_DSH_QUESTIONS_URL`), then say the answer chosen.
     ask_bridge: bool,
@@ -284,6 +289,7 @@ fn parse_args() -> MockAgentOptions {
         launch_marker: None,
         stream_bridge: false,
         stream_bridge_wire_first: false,
+        stream_bridge_tool_turn: false,
         ask_bridge: false,
         stop_reason: None,
     };
@@ -315,6 +321,10 @@ fn parse_args() -> MockAgentOptions {
             "--stream-bridge-wire-first" => {
                 options.stream_bridge = true;
                 options.stream_bridge_wire_first = true;
+            }
+            "--stream-bridge-tool-turn" => {
+                options.stream_bridge = true;
+                options.stream_bridge_tool_turn = true;
             }
             "--ask-bridge" => options.ask_bridge = true,
             "--stop-reason" => options.stop_reason = args.next(),
@@ -452,6 +462,7 @@ async fn main() {
     let rpc_marker = options.rpc_marker.clone();
     let stream_bridge = options.stream_bridge;
     let stream_bridge_wire_first = options.stream_bridge_wire_first;
+    let stream_bridge_tool_turn = options.stream_bridge_tool_turn;
     let ask_bridge = options.ask_bridge;
     let stop_reason = options.stop_reason.clone();
     let writer: Writer = Arc::new(AsyncMutex::new(tokio::io::BufWriter::new(
@@ -641,7 +652,61 @@ async fn main() {
                 tokio::spawn(async move {
                     // dsh's sidecar bridges, used as the plugins written for
                     // it use them.
-                    if stream_bridge_wire_first
+                    if stream_bridge_tool_turn
+                        && let (Ok(url), Ok(token)) = (
+                            std::env::var("BERRY_DSH_STREAM_URL"),
+                            std::env::var("BERRY_DSH_STREAM_TOKEN"),
+                        )
+                    {
+                        post_bridge(
+                            &url,
+                            &token,
+                            &json!({"type": "snapshot", "sessionId": session_id, "attemptId": "a1", "reasoning": "Think"}),
+                        )
+                        .await;
+                        notify(
+                            &writer,
+                            &session_id,
+                            json!({
+                                "sessionUpdate": "agent_thought_chunk",
+                                "content": {"type": "text", "text": "Think."}
+                            }),
+                        )
+                        .await;
+                        for update in [
+                            json!({"sessionUpdate": "tool_call", "toolCallId": "call-1", "title": "bash", "kind": "execute", "status": "pending", "rawInput": {"command": "echo TOOL-OK-1"}}),
+                            json!({"sessionUpdate": "tool_call_update", "toolCallId": "call-1", "status": "in_progress"}),
+                            json!({"sessionUpdate": "tool_call_update", "toolCallId": "call-1", "status": "completed", "rawOutput": "TOOL-OK-1"}),
+                            json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "TOOL-OK-1"}}),
+                        ] {
+                            notify(&writer, &session_id, update).await;
+                        }
+                        respond(
+                            &writer,
+                            &prompt_id,
+                            json!({"stopReason": stop_reason.unwrap_or_else(|| "end_turn".to_string())}),
+                        )
+                        .await;
+                        {
+                            let mut guard = active.lock().unwrap();
+                            if guard
+                                .get(&session_id)
+                                .map(|a| a.request_id == prompt_id)
+                                .unwrap_or(false)
+                            {
+                                guard.remove(&session_id);
+                            }
+                        }
+                        // The bridge, a moment (or a turn) behind the wire.
+                        for frame in [
+                            json!({"type": "end", "sessionId": session_id, "attemptId": "a1", "outcome": "abandoned"}),
+                            json!({"type": "snapshot", "sessionId": session_id, "attemptId": "a2", "text": "TOOL-OK-1"}),
+                            json!({"type": "end", "sessionId": session_id, "attemptId": "a2", "outcome": "committed"}),
+                        ] {
+                            post_bridge(&url, &token, &frame).await;
+                        }
+                        return;
+                    } else if stream_bridge_wire_first
                         && let (Ok(url), Ok(token)) = (
                             std::env::var("BERRY_DSH_STREAM_URL"),
                             std::env::var("BERRY_DSH_STREAM_TOKEN"),

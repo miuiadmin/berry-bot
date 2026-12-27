@@ -1014,6 +1014,36 @@ async fn dshs_committed_chunks_are_not_said_twice_when_they_come_before_the_stre
 }
 
 #[tokio::test]
+async fn a_dsh_turn_with_a_tool_call_says_its_answer_once_though_the_bridge_trails_the_turn() {
+    // Recorded from a real turn (2026-12-27): the wire committed the second
+    // step's answer, the turn ended, and only then did the bridge report the
+    // first step's end and show the second step.
+    let runner = TurnRunner::new(
+        "sess-dsh",
+        dsh_adapter_with_bridges("--resume --stream-bridge-tool-turn"),
+    );
+    let (outcome, events) = run_turn(&runner, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "completed");
+
+    let text = stream_words(&events, false);
+    let thinking = stream_words(&events, true);
+    assert_eq!(deltas(&text), ["TOOL-OK-1"]);
+    assert_eq!(deltas(&thinking), ["Think", "."]);
+    assert_eq!(
+        settled(&text),
+        [("msg-turn_1-1".to_string(), "TOOL-OK-1".to_string())]
+    );
+    assert_eq!(
+        settled(&thinking),
+        [("think-turn_1".to_string(), "Think.".to_string())]
+    );
+    streams_are_coherent(&text, "text");
+    streams_are_coherent(&thinking, "reasoning");
+    let types = event_types(&events);
+    assert!(types.contains(&"tool.started") && types.contains(&"tool.completed"));
+}
+
+#[tokio::test]
 async fn a_question_dsh_asks_is_answered_through_the_hub_and_comes_back_in_its_shape() {
     use berry_runner::question::QuestionBroker;
     let broker = Arc::new(QuestionBroker::new());
