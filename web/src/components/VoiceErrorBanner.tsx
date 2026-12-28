@@ -1,8 +1,29 @@
 import { useEffect } from 'react'
 import { StatusStrip } from '@/components/StatusStrip'
 import { useVoiceOptional } from '@/lib/voice-context'
+import { useTranslation } from '@/lib/use-translation'
 
 const VOICE_ERROR_BANNER_MS = 3000
+
+/**
+ * The locale key for a raw voice error. The realtime session reports plain
+ * English sentences (some from the provider SDK itself); the banner shows
+ * the localized line for the ones we know and a generic localized line for
+ * the rest, so a Chinese page never shows an English failure sentence.
+ */
+export function voiceErrorKey(message: string): string {
+    const text = message.trim()
+    if (text.startsWith('Voice backend did not load')) return 'voice.error.backendLoad'
+    if (text.startsWith('Failed to start voice session')) return 'voice.error.startFailed'
+    if (text === 'Voice session not initialized' || text === 'Realtime voice session not initialized') {
+        return 'voice.error.notInitialized'
+    }
+    if (text === 'Microphone permission denied') return 'voice.error.micPermission'
+    if (text === 'Network error') return 'voice.error.network'
+    if (text === 'Connection error') return 'voice.error.connection'
+    if (text.startsWith('Voice not allowed')) return 'voice.error.notAllowed'
+    return 'voice.error.generic'
+}
 
 /**
  * A failed voice turn, said in the status column instead of over the page.
@@ -15,6 +36,7 @@ const VOICE_ERROR_BANNER_MS = 3000
  */
 export function VoiceErrorBanner() {
     const voice = useVoiceOptional()
+    const { t } = useTranslation()
 
     const shouldShow = voice && voice.status === 'error' && voice.errorMessage
 
@@ -34,7 +56,7 @@ export function VoiceErrorBanner() {
 
     return (
         <StatusStrip testId="voice-error-banner" role="alert" tone="error">
-            {voice.errorMessage}
+            {t(voiceErrorKey(voice.errorMessage ?? ''))}
         </StatusStrip>
     )
 }

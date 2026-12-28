@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
+import { I18nProvider } from '@/lib/i18n-context'
 import { CompactSummaryCard, formatTokenDelta } from './SystemMessage'
 
 vi.mock('./MessageTimestamp', () => ({
@@ -14,7 +15,7 @@ vi.mock('@/components/MarkdownRenderer', () => ({
 
 describe('CompactSummaryCard', () => {
     it('renders the header with token delta collapsed by default', () => {
-        render(<CompactSummaryCard delta="34,492 → 2,082 tokens" text="the summary body" />)
+        render(<I18nProvider><CompactSummaryCard delta="34,492 → 2,082 tokens" text="the summary body" /></I18nProvider>)
 
         expect(screen.getByText('Context compacted')).toBeTruthy()
         expect(screen.getByText(/34,492/)).toBeTruthy()
@@ -22,7 +23,7 @@ describe('CompactSummaryCard', () => {
     })
 
     it('shows the summary body when expanded', () => {
-        render(<CompactSummaryCard delta={null} text="the summary body" />)
+        render(<I18nProvider><CompactSummaryCard delta={null} text="the summary body" /></I18nProvider>)
 
         const toggle = screen.getByRole('button')
         expect(screen.queryByTestId('compact-summary-body')).toBeNull()
@@ -35,7 +36,7 @@ describe('CompactSummaryCard', () => {
     })
 
     it('reflects the expanded state on aria-expanded', () => {
-        render(<CompactSummaryCard delta={null} text="summary" />)
+        render(<I18nProvider><CompactSummaryCard delta={null} text="summary" /></I18nProvider>)
 
         const toggle = screen.getByRole('button')
         expect(toggle.getAttribute('aria-expanded')).toBe('false')
@@ -46,7 +47,7 @@ describe('CompactSummaryCard', () => {
 
 describe('compaction facts and empty outcomes', () => {
     it.each(['', '  \n '])('uses the ordinary status-line style when no information is available (%j)', text => {
-        const { container } = render(<CompactSummaryCard delta={null} text={text} />)
+        const { container } = render(<I18nProvider><CompactSummaryCard delta={null} text={text} /></I18nProvider>)
         expect(screen.getByText('Context compacted')).toBeTruthy()
         expect(screen.getByTestId('timestamp')).toBeTruthy()
         expect(screen.queryByRole('button')).toBeNull()
@@ -54,7 +55,7 @@ describe('compaction facts and empty outcomes', () => {
         expect(container.querySelector('.opacity-80')).not.toBeNull()
     })
     it('shows token information without an empty disclosure', () => {
-        render(<CompactSummaryCard delta="~18,335 tokens after (estimated)" text="" />)
+        render(<I18nProvider><CompactSummaryCard delta="~18,335 tokens after (estimated)" text="" /></I18nProvider>)
         expect(screen.getByText(/18,335/)).toBeTruthy()
         expect(screen.queryByRole('button')).toBeNull()
         expect(screen.queryByTestId('compact-summary-body')).toBeNull()

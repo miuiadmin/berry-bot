@@ -43,9 +43,10 @@ function SystemStatusLine({ icon, text }: { icon: string | null; text: string })
 // non-persistent — revisiting a session collapses the card again.
 export function CompactSummaryCard({ delta, text }: { delta: string | null; text: string }) {
     const [expanded, setExpanded] = useState(false)
+    const { t } = useTranslation()
     const hasSummary = text.trim().length > 0
     const Header = hasSummary ? 'button' : 'div'
-    if (!hasSummary && !delta) return <SystemStatusLine icon="📦" text="Context compacted" />
+    if (!hasSummary && !delta) return <SystemStatusLine icon="📦" text={t('system.contextCompacted')} />
     return (
         <div className="mx-auto max-w-[92%] rounded-lg border border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-3 py-2">
             <Header
@@ -55,7 +56,7 @@ export function CompactSummaryCard({ delta, text }: { delta: string | null; text
                 className="flex w-full items-center gap-1.5 text-left text-xs text-[var(--app-hint)]"
             >
                 <span aria-hidden="true">📦</span>
-                <span className="font-medium">Context compacted</span>
+                <span className="font-medium">{t('system.contextCompacted')}</span>
                 {delta ? <span className="font-normal">· {delta}</span> : null}
                 <MessageTimestamp className="text-[10px]" />
                 {hasSummary ? <svg

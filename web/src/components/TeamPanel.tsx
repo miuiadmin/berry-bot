@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { TeamState } from '@berry/protocol/types'
+import { useTranslation } from '@/lib/use-translation'
 
 function memberStatusDot(status?: string): string {
     if (status === 'active') return 'bg-emerald-500'
@@ -23,6 +24,7 @@ function taskStatusIcon(status?: string): string {
 
 export function TeamPanel(props: { teamState: TeamState }) {
     const [expanded, setExpanded] = useState(false)
+    const { t } = useTranslation()
     const { teamState } = props
     const members = teamState.members ?? []
     const tasks = teamState.tasks ?? []
@@ -45,12 +47,14 @@ export function TeamPanel(props: { teamState: TeamState }) {
                     <path d="M16 3.13a4 4 0 0 1 0 7.75" />
                 </svg>
                 <span className="font-medium text-[var(--app-fg)]">
-                    Team: {teamState.teamName}
+                    {t('team.title', { name: teamState.teamName })}
                 </span>
                 <span className="text-xs text-[var(--app-hint)]">
-                    {members.length} member{members.length !== 1 ? 's' : ''}
-                    {activeMembers > 0 ? ` (${activeMembers} active)` : ''}
-                    {tasks.length > 0 ? ` \u00b7 ${completedTasks}/{tasks.length} tasks` : ''}
+                    {[
+                        members.length === 1 ? t('team.memberOne') : t('team.memberCount', { count: members.length }),
+                        ...(activeMembers > 0 ? [t('team.activeCount', { count: activeMembers })] : []),
+                        ...(tasks.length > 0 ? [t('team.taskProgress', { done: completedTasks, total: tasks.length })] : [])
+                    ].join(' · ')}
                 </span>
                 <svg
                     className={`ml-auto h-3 w-3 shrink-0 text-[var(--app-hint)] transition-transform ${expanded ? 'rotate-180' : ''}`}
@@ -74,7 +78,7 @@ export function TeamPanel(props: { teamState: TeamState }) {
                     {/* Members */}
                     {members.length > 0 && (
                         <div className="mb-2">
-                            <div className="mb-1 text-xs font-medium text-[var(--app-hint)]">Members</div>
+                            <div className="mb-1 text-xs font-medium text-[var(--app-hint)]">{t('team.members')}</div>
                             <div className="flex flex-wrap gap-2">
                                 {members.map((member) => (
                                     <div
@@ -95,7 +99,7 @@ export function TeamPanel(props: { teamState: TeamState }) {
                     {/* Tasks */}
                     {tasks.length > 0 && (
                         <div className="mb-2">
-                            <div className="mb-1 text-xs font-medium text-[var(--app-hint)]">Tasks</div>
+                            <div className="mb-1 text-xs font-medium text-[var(--app-hint)]">{t('team.tasks')}</div>
                             <div className="flex flex-col gap-0.5">
                                 {tasks.map((task, idx) => (
                                     <div key={task.id ?? String(idx)} className={`text-xs ${taskStatusColor(task.status)}`}>
@@ -114,7 +118,7 @@ export function TeamPanel(props: { teamState: TeamState }) {
                     {/* Recent Messages */}
                     {messages.length > 0 && (
                         <div>
-                            <div className="mb-1 text-xs font-medium text-[var(--app-hint)]">Recent Messages</div>
+                            <div className="mb-1 text-xs font-medium text-[var(--app-hint)]">{t('team.recentMessages')}</div>
                             <div className="flex flex-col gap-0.5">
                                 {messages.slice(-5).map((msg, idx) => (
                                     <div key={idx} className="text-xs text-[var(--app-hint)]">

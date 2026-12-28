@@ -1,4 +1,5 @@
 import { CodeBlock } from '@/components/CodeBlock'
+import { useTranslation } from '@/lib/use-translation'
 import { checklistIcon, checklistTone, type ChecklistItem } from '@/components/ToolCard/checklist'
 import {
     parseWorkflowInput,
@@ -106,18 +107,20 @@ export function WorkflowOutcomeView(props: { outcome: WorkflowOutcome }) {
 }
 
 function ReturnValueSection(props: { returnValue: string }) {
+    const { t } = useTranslation()
     return (
         <details className="min-w-0 text-xs text-[var(--app-hint)]" data-workflow-return-value>
-            <summary className="cursor-pointer py-1">Return value</summary>
+            <summary className="cursor-pointer py-1">{t('tool.workflow.returnValue')}</summary>
             <CodeBlock code={props.returnValue} language="json" />
         </details>
     )
 }
 
 function ScriptSection(props: { script: string }) {
+    const { t } = useTranslation()
     return (
         <details className="min-w-0 text-xs text-[var(--app-hint)]" data-workflow-script>
-            <summary className="cursor-pointer py-1">Script</summary>
+            <summary className="cursor-pointer py-1">{t('tool.workflow.script')}</summary>
             <CodeBlock code={props.script} language="javascript" />
         </details>
     )
