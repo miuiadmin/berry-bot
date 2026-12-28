@@ -722,7 +722,7 @@ async fn settle(state: &AppState, task: &SessionTaskRow, now: i64) -> Result<Ste
                     _ => {
                         // First look since the send (or since a restart): a
                         // turn the runner already reported is on this prompt.
-                        let started = active.as_ref().is_some_and(|turn| turn.turn_id.is_some());
+                        let started = active.as_ref().is_some_and(|turn| turn.started);
                         rt.in_flight.insert(
                             session_id.clone(),
                             InFlight {
@@ -741,9 +741,7 @@ async fn settle(state: &AppState, task: &SessionTaskRow, now: i64) -> Result<Ste
             // prompt has been out a minute.
             let since = task.pending_since.unwrap_or(now);
             let waited = now.saturating_sub(since) >= NOT_TAKEN_SURFACE_MS;
-            let idle = active
-                .as_ref()
-                .is_none_or(|turn| turn.turn_id.is_none() && waited);
+            let idle = active.as_ref().is_none_or(|turn| !turn.started && waited);
             if !started && idle && waited {
                 return not_taken(state, task, &session, &local_id, active, now).await;
             }
@@ -875,7 +873,7 @@ async fn not_taken(
     // Offer it again: a placeholder the runner never answered is dropped,
     // then the ordinary prompt path (the same message id, so nothing is
     // projected twice).
-    if active.is_some_and(|turn| turn.turn_id.is_none()) {
+    if active.is_some_and(|turn| !turn.started) {
         drop_placeholder(state, &session.id).await;
     }
     match dispatch_prompt(
@@ -1016,16 +1014,16 @@ fn remember_flight(state: &AppState, session_id: &str, local_id: &str, started: 
 }
 
 /// Drop the session's active-turn placeholder when the runner never answered
-/// it (no turn id): the session counts as idle again.
+/// it (no `turn.started` observed): the session counts as idle again.
 async fn drop_placeholder(state: &AppState, session_id: &str) {
     let _gate = state.queue_gate.lock().await;
-    let mut guard = state.active_turns.write().await;
-    if guard
-        .get(session_id)
-        .is_some_and(|turn| turn.turn_id.is_none())
     {
-        guard.remove(session_id);
+        let mut guard = state.active_turns.write().await;
+        if guard.get(session_id).is_some_and(|turn| !turn.started) {
+            guard.remove(session_id);
+        }
     }
+    crate::queue::sync_active_turn(state, session_id).await;
 }
 
 /// Take the task's prompt back uncounted, so it is sent again when the task
@@ -1122,7 +1120,7 @@ pub async fn pull_back_prompt(
         _ => match (started, crate::queue::active_turn(state, session_id).await) {
             // The runner started a turn on it, or reports one.
             (Some(true), _) => "taken",
-            (_, Some(turn)) if turn.turn_id.is_some() => "taken",
+            (_, Some(turn)) if turn.started => "taken",
             // Handed over, and the hub knows the runner never started on it.
             (Some(false), _) => {
                 drop_placeholder(state, session_id).await;

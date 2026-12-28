@@ -38,6 +38,37 @@ pub async fn active_turn(state: &AppState, session_id: &str) -> Option<ActiveTur
     state.active_turns.read().await.get(session_id).cloned()
 }
 
+/// Mirror the in-memory active turn of `session_id` onto its session row
+/// (migration 0022). The row is the authority across a hub restart; the map
+/// is the read cache. Failures are logged and do not fail the dispatch — the
+/// turn's own `turn.started` / `turn.ended` transaction rewrites the row when
+/// it arrives.
+pub async fn sync_active_turn(state: &AppState, session_id: &str) {
+    let active = active_turn(state, session_id).await;
+    let res = match active {
+        Some(turn) => {
+            state
+                .store
+                .set_session_active_turn(
+                    session_id,
+                    turn.turn_id.as_deref(),
+                    if turn.started {
+                        Some(turn.started_at_ms)
+                    } else {
+                        None
+                    },
+                    turn.command_id.as_deref(),
+                    turn.prompt_message_id.as_deref(),
+                )
+                .await
+        }
+        None => state.store.clear_session_active_turn(session_id).await,
+    };
+    if let Err(err) = res {
+        tracing::warn!(error = %err, session_id, "failed to persist the active turn on the session row");
+    }
+}
+
 /// Enqueue a prompt for a session that currently has an active turn.
 ///
 /// Caller must hold `state.queue_gate`. Returns 202-equivalent
@@ -401,6 +432,7 @@ pub async fn steer_queued_prompt(
                 started_at_ms: now,
                 command_id: Some(item.command_id.clone()),
                 prompt_message_id: Some(item.client_message_id.clone()),
+                started: false,
             },
         );
     }
@@ -408,6 +440,7 @@ pub async fn steer_queued_prompt(
         let mut stale = state.stale_turns.write().await;
         stale.entry(session_id.clone()).or_default().push(old_id);
     }
+    sync_active_turn(state, session_id).await;
 
     // 1. Cancel the currently running turn (reason `steer`).
     if let Some(frame) = &cancel_frame
@@ -649,9 +682,11 @@ async fn dispatch_next_queued_locked(state: &AppState, session_id: &str) {
                     started_at_ms: now,
                     command_id: Some(item.command_id.clone()),
                     prompt_message_id: Some(item.client_message_id.clone()),
+                    started: false,
                 },
             );
         }
+        sync_active_turn(state, session_id).await;
 
         // `prompt.consumed` is appended before the prompt frame so its seq
         // precedes any `turn.started` emitted for this prompt.
@@ -686,14 +721,14 @@ async fn dispatch_next_queued_locked(state: &AppState, session_id: &str) {
                 let ours = guard
                     .get(session_id)
                     .map(|a| {
-                        a.turn_id.is_none()
-                            && a.command_id.as_deref() == Some(item.command_id.as_str())
+                        !a.started && a.command_id.as_deref() == Some(item.command_id.as_str())
                     })
                     .unwrap_or(false);
                 if ours {
                     guard.remove(session_id);
                 }
             }
+            sync_active_turn(state, session_id).await;
             if let Err(state_err) = state
                 .store
                 .set_message_delivery_state(session_id, &item.client_message_id, "queued")
@@ -1210,22 +1245,38 @@ pub async fn dispatch_queue_for_machine(
         if !session_ids.iter().any(|id| id == &turn.session_id) {
             continue;
         }
+        let started_at_ms = if turn.started_at_ms > 0 && turn.started_at_ms <= now {
+            turn.started_at_ms
+        } else {
+            now
+        };
         state.active_turns.write().await.insert(
             turn.session_id.clone(),
             ActiveTurn {
                 turn_id: Some(turn.turn_id.clone()),
                 // The runner's clock, taken at its word unless it is ahead.
-                started_at_ms: if turn.started_at_ms > 0 && turn.started_at_ms <= now {
-                    turn.started_at_ms
-                } else {
-                    now
-                },
+                started_at_ms,
                 command_id: None,
                 // The message it runs, so a `turn.started` the hub hears
                 // only now still notes when the agent took it.
                 prompt_message_id: turn.prompt_message_id.clone(),
+                started: true,
             },
         );
+        // The runner says it still runs this turn: the row says so too.
+        if let Err(err) = state
+            .store
+            .set_session_active_turn(
+                &turn.session_id,
+                Some(&turn.turn_id),
+                Some(started_at_ms),
+                None,
+                turn.prompt_message_id.as_deref(),
+            )
+            .await
+        {
+            tracing::warn!(error = %err, session_id = %turn.session_id, "failed to persist the turn the runner reported");
+        }
     }
     for session_id in &session_ids {
         dispatch_next_queued_locked(state, session_id).await;
@@ -1278,9 +1329,11 @@ async fn observe_turn_event(state: &AppState, session_id: &str, event: &BerryEve
                     started_at_ms: started,
                     command_id: None,
                     prompt_message_id: None,
+                    started: false,
                 });
             entry.turn_id = turn_id;
             entry.started_at_ms = started;
+            entry.started = true;
             let prompt_message_id = entry.prompt_message_id.take();
             drop(guard);
             // The agent took the prompt, and `invoked_at` is that fact (the old
@@ -1472,13 +1525,16 @@ async fn restore_active(
             }
         }
     }
-    let mut guard = state.active_turns.write().await;
-    match active_before {
-        Some(active) => {
-            guard.insert(session_id.to_string(), active);
-        }
-        None => {
-            guard.remove(session_id);
+    {
+        let mut guard = state.active_turns.write().await;
+        match active_before {
+            Some(active) => {
+                guard.insert(session_id.to_string(), active);
+            }
+            None => {
+                guard.remove(session_id);
+            }
         }
     }
+    sync_active_turn(state, session_id).await;
 }

@@ -984,3 +984,84 @@ async fn a_turn_a_restarted_runner_left_is_ended_and_its_prompt_taken_back() {
     );
     assert_eq!(waiting.prompt_message_id.as_deref(), Some("cm-b"));
 }
+
+#[tokio::test]
+async fn a_hub_that_starts_again_keeps_the_live_turn_on_the_sessions_row() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        "/api/v1/sessions",
+        json!({"machineId": "m1"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "create session: {body}");
+    let session_id = body["session"]["id"].as_str().unwrap().to_string();
+    let mut runner = connect_runner(&hub, "m1").await;
+    let (status, body) = send_prompt(&client, &hub, &session_id, "cm-live").await;
+    assert_eq!((status, body["state"].clone()), (202, json!("dispatched")));
+    let cmd = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("the prompt reaches the runner");
+    let turn_id = cmd["params"]["turnId"]
+        .as_str()
+        .expect("the hub assigned the prompt its turn id")
+        .to_string();
+
+    // The hub goes away with the turn running; its row still holds the turn.
+    hub.abort();
+    let again = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    // Before any runner says a word, the sessions row says the session is
+    // running the turn: the list shows it thinking, not idle.
+    let active = berry_hub::queue::active_turn(&again.state, &session_id)
+        .await
+        .expect("the live turn is hydrated from the sessions row");
+    assert_eq!(active.turn_id.as_deref(), Some(turn_id.as_str()));
+    assert!(!active.started, "no turn.started was heard yet");
+    let resp = client
+        .get(again.url(&format!("/api/v1/sessions/{session_id}")))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .expect("GET session");
+    let status = resp.status().as_u16();
+    let detail: Value = resp.json().await.expect("session JSON");
+    assert_eq!(status, 200, "session detail: {detail}");
+    assert_eq!(detail["session"]["thinking"], true, "{detail}");
+    assert_eq!(detail["session"]["activeTurnId"], turn_id, "{detail}");
+
+    // The runner reconnects saying it still runs the turn; a prompt posted
+    // now queues behind it instead of superseding it.
+    let (mut runner, seen) = connect_runner_running(
+        &again,
+        "m1",
+        &session_id,
+        json!([{"sessionId": session_id, "turnId": turn_id, "startedAtMs": T1}]),
+        true,
+    )
+    .await;
+    assert_eq!(seen, json!(turn_id));
+    let (status, body) = send_prompt(&client, &again, &session_id, "cm-live-2").await;
+    assert_eq!(status, 202, "second prompt: {body}");
+    assert_eq!(body["state"], "queued", "a busy session queues the prompt");
+
+    // The turn ends: the queued prompt goes out under a fresh turn identity.
+    runner_send_event(
+        &mut runner,
+        "e-end-live",
+        vec![turn_ended("evt-end-live", &session_id, &turn_id)],
+    )
+    .await;
+    let next = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("the queued prompt dispatches after the turn ends");
+    assert_eq!(next["params"]["clientMessageId"], "cm-live-2", "{next}");
+    assert_ne!(next["params"]["turnId"].as_str(), Some(turn_id.as_str()));
+    db.cleanup().await;
+}

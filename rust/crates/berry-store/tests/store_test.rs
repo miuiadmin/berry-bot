@@ -600,3 +600,131 @@ async fn a_metadata_key_is_kept_beside_the_rest_without_moving_the_session() {
         None
     );
 }
+
+#[tokio::test]
+async fn session_row_holds_the_live_turn_with_the_turn_events() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let store = &db.store;
+    let sid = make_session(store, "live-turn").await;
+    let ts = 1_700_000_100_000_i64;
+
+    // Dispatch writes the turn it assigned before the runner says a word.
+    store
+        .set_session_active_turn(&sid, Some("turn_7"), None, Some("cmd-7"), Some("msg-7"))
+        .await
+        .unwrap();
+    let rows = store.list_sessions_with_active_turn().await.unwrap();
+    let row = rows
+        .iter()
+        .find(|row| row.session_id == sid)
+        .expect("the session row holds the live turn");
+    assert_eq!(row.active_turn_id, "turn_7");
+    assert_eq!(row.active_turn_started_at, None);
+    assert_eq!(row.dispatched_command_id.as_deref(), Some("cmd-7"));
+    assert_eq!(row.active_prompt_message_id.as_deref(), Some("msg-7"));
+
+    // The turn's own `turn.started`, in its own transaction, says it began
+    // and takes the prompt behind it.
+    let mut started = BerryEvent::new(
+        "evt-live-start",
+        sid.as_str(),
+        Channel::State,
+        BerryEventPayload::TurnStarted {
+            trigger: None,
+            started_modes: None,
+            model: None,
+            attempt: None,
+        },
+    );
+    started.turn_id = Some("turn_7".into());
+    started.timestamp = ts;
+    store.append_event(&sid, started).await.unwrap();
+    let rows = store.list_sessions_with_active_turn().await.unwrap();
+    let row = rows.iter().find(|row| row.session_id == sid).unwrap();
+    assert_eq!(row.active_turn_id, "turn_7");
+    assert_eq!(row.active_turn_started_at, Some(ts));
+    assert_eq!(row.dispatched_command_id, None);
+    assert_eq!(row.active_prompt_message_id, None);
+
+    // A superseded turn's late end must not clear the newer turn.
+    let mut stale_end = BerryEvent::new(
+        "evt-live-stale-end",
+        sid.as_str(),
+        Channel::State,
+        BerryEventPayload::TurnEnded {
+            outcome: "cancelled".into(),
+            stop_reason: Some("steer".into()),
+            num_turns: None,
+            duration_ms: None,
+            error: None,
+        },
+    );
+    stale_end.turn_id = Some("turn_6".into());
+    stale_end.timestamp = ts + 1;
+    store.append_event(&sid, stale_end).await.unwrap();
+    let rows = store.list_sessions_with_active_turn().await.unwrap();
+    let row = rows.iter().find(|row| row.session_id == sid).unwrap();
+    assert_eq!(
+        row.active_turn_id, "turn_7",
+        "a stale end cleared the live turn"
+    );
+
+    // The runner accepted the command: no longer waiting for a receipt.
+    store
+        .set_session_active_turn(&sid, Some("turn_8"), None, Some("cmd-8"), Some("msg-8"))
+        .await
+        .unwrap();
+    assert_eq!(store.clear_dispatched_command("cmd-8").await.unwrap(), 1);
+    let rows = store.list_sessions_with_active_turn().await.unwrap();
+    let row = rows.iter().find(|row| row.session_id == sid).unwrap();
+    assert_eq!(row.dispatched_command_id, None);
+    assert_eq!(row.active_turn_id, "turn_8");
+
+    // The turn's own end clears it, in the same transaction as the event.
+    let mut ended = BerryEvent::new(
+        "evt-live-end",
+        sid.as_str(),
+        Channel::State,
+        BerryEventPayload::TurnEnded {
+            outcome: "completed".into(),
+            stop_reason: Some("end_turn".into()),
+            num_turns: Some(1),
+            duration_ms: Some(10),
+            error: None,
+        },
+    );
+    ended.turn_id = Some("turn_8".into());
+    ended.timestamp = ts + 10;
+    store.append_event(&sid, ended).await.unwrap();
+    let rows = store.list_sessions_with_active_turn().await.unwrap();
+    assert!(
+        !rows.iter().any(|row| row.session_id == sid),
+        "the ended turn stayed on the row"
+    );
+    // A row the hub wrote with no turn id is cleared by an end that names none.
+    store
+        .set_session_active_turn(&sid, Some("turn_9"), Some(ts), None, None)
+        .await
+        .unwrap();
+    let mut unnamed = BerryEvent::new(
+        "evt-live-end-none",
+        sid.as_str(),
+        Channel::State,
+        BerryEventPayload::TurnEnded {
+            outcome: "failed".into(),
+            stop_reason: Some("runner_restarted".into()),
+            num_turns: None,
+            duration_ms: None,
+            error: Some("runner_restarted".into()),
+        },
+    );
+    unnamed.timestamp = ts + 20;
+    store.append_event(&sid, unnamed).await.unwrap();
+    let rows = store.list_sessions_with_active_turn().await.unwrap();
+    assert!(!rows.iter().any(|row| row.session_id == sid));
+
+    db.cleanup().await;
+}

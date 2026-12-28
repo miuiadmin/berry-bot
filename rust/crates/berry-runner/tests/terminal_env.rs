@@ -236,7 +236,7 @@ impl FakeHub {
                     let receipt: RunnerCommandReceipt =
                         serde_json::from_value(frame.params.unwrap_or(Value::Null))
                             .expect("RunnerCommandReceipt");
-                    if receipt.command_id == command_id {
+                    if receipt.command_id == command_id && receipt.state != "accepted" {
                         return (events, receipt);
                     }
                 }

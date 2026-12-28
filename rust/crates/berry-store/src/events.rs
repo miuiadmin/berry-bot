@@ -265,6 +265,65 @@ async fn append_events_in_tx(
             event.event_id.clone(),
             (epoch, seq, now, event_type.clone(), payload_json.clone()),
         );
+        // The session's live turn lives on its row (migration 0022), written in
+        // the same transaction as the event that says it: a hub that starts
+        // again knows what the session is running before any runner hello.
+        match &event.payload {
+            BerryEventPayload::TurnStarted { .. } => {
+                let turn_id = event
+                    .turn_id
+                    .as_deref()
+                    .or_else(|| event.source.native_turn_id.as_deref())
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty());
+                if let Some(turn_id) = turn_id {
+                    sqlx::query(
+                        "UPDATE sessions SET active_turn_id = ?, active_turn_started_at = ?, \
+                         dispatched_command_id = NULL, active_prompt_message_id = NULL \
+                         WHERE id = ?",
+                    )
+                    .bind(turn_id)
+                    .bind(event.timestamp)
+                    .bind(session_id)
+                    .execute(&mut **tx)
+                    .await?;
+                }
+            }
+            BerryEventPayload::TurnEnded { .. } => {
+                let ended = event
+                    .turn_id
+                    .as_deref()
+                    .or_else(|| event.source.native_turn_id.as_deref())
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty());
+                // A superseded turn's late end must not clear the newer one:
+                // the row is cleared only when the ended id is still the one
+                // it holds (or it holds none).
+                match ended {
+                    Some(ended) => {
+                        sqlx::query(
+                            "UPDATE sessions SET active_turn_id = NULL, active_turn_started_at = NULL, \
+                             dispatched_command_id = NULL, active_prompt_message_id = NULL \
+                             WHERE id = ? AND (active_turn_id IS NULL OR active_turn_id = ?)",
+                        )
+                        .bind(session_id)
+                        .bind(ended)
+                        .execute(&mut **tx)
+                        .await?;
+                    }
+                    None => {
+                        sqlx::query(
+                            "UPDATE sessions SET active_turn_id = NULL, active_turn_started_at = NULL, \
+                             dispatched_command_id = NULL, active_prompt_message_id = NULL WHERE id = ?",
+                        )
+                        .bind(session_id)
+                        .execute(&mut **tx)
+                        .await?;
+                    }
+                }
+            }
+            _ => {}
+        }
         last_new_seq = Some(seq);
         if is_content_event_type(&event_type) {
             last_content_seq = Some(seq);

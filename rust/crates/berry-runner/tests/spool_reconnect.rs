@@ -149,7 +149,9 @@ async fn a_running_turn_outlives_the_connection_and_the_hub_hears_of_it() {
                 told.insert(ev.event_id.clone(), ev);
             }
         }
-        if let Some((command_id, state, _)) = support::receipt_state(&frame) {
+        if let Some((command_id, state, _)) = support::receipt_state(&frame)
+            && state != "accepted"
+        {
             receipts.insert(command_id, state);
         }
     }
@@ -203,7 +205,9 @@ async fn a_running_turn_outlives_the_connection_and_the_hub_hears_of_it() {
             assert!(frame.id.is_none(), "live events are notifications");
             live_events.extend(events);
         }
-        if let Some((command_id, state, _)) = support::receipt_state(&frame) {
+        if let Some((command_id, state, _)) = support::receipt_state(&frame)
+            && state != "accepted"
+        {
             receipts.insert(command_id, state);
         }
     }
@@ -497,7 +501,9 @@ async fn drive_to_receipt(
         {
             events.extend(batch);
         }
-        if let Some((command_id, state, _)) = support::receipt_state(&frame) {
+        if let Some((command_id, state, _)) = support::receipt_state(&frame)
+            && state != "accepted"
+        {
             receipts.insert(command_id, state);
         }
     }

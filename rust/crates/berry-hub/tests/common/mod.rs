@@ -243,6 +243,7 @@ impl Hub {
 
     pub async fn start_with_config(store: Store, config: Config) -> Result<Self, String> {
         let state = AppState::new(store, config).map_err(|err| err.to_string())?;
+        state.hydrate_active_turns().await;
         state
             .load_model_catalog()
             .await

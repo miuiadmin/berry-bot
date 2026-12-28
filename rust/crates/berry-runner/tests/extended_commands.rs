@@ -216,7 +216,9 @@ impl TestHub {
                 Some(m) if m == methods::RUNNER_COMMAND_RECEIPT => {
                     let receipt: RunnerCommandReceipt =
                         serde_json::from_value(params).expect("RunnerCommandReceipt");
-                    self.receipts.push(receipt);
+                    if receipt.state != "accepted" {
+                        self.receipts.push(receipt);
+                    }
                 }
                 // H-08: before a session's first message the runner asks the
                 // hub to keep the native session id; a hub that answers it
@@ -237,7 +239,7 @@ impl TestHub {
         .await;
         self.receipts
             .iter()
-            .find(|r| r.command_id == command_id)
+            .find(|r| r.command_id == command_id && r.state != "accepted")
             .cloned()
             .expect("receipt present")
     }

@@ -16,6 +16,10 @@
 //!   `runner.command.receipt` (`applied`, or `rejected` with an `RpcError` for
 //!   invalid params / invalid state transitions).
 //!
+//! A prompt first gets `accepted` when the runner took the command (before
+//! the turn starts), then `applied` for cancelled turns (outcome `cancelled`,
+//! error `null`) or `failed` with an `RpcError` for a failed one.
+//!
 //! "applied" is also used for cancelled turns (outcome `cancelled`, error
 //! `null`); failed turns send receipt state `failed` with an `RpcError`.
 
@@ -954,6 +958,10 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
             match serde_json::from_value::<PromptCommandParams>(params) {
                 Ok(params) => {
                     tracing::info!(command_id = %params.command_id, session_id = %params.session_id, "hub.command.prompt received");
+                    // The hub's receipt of the hand-over: sent before the turn
+                    // starts, so the hub can tell a prompt its runner took
+                    // from one that died on the way.
+                    send_receipt(&shared.outbox, &params.command_id, "accepted", None).await;
                     spawn_prompt(shared.clone(), params);
                 }
                 Err(err) => tracing::warn!(error = %err, "invalid hub.command.prompt params"),

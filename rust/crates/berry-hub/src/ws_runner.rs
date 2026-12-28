@@ -1240,6 +1240,20 @@ async fn handle_command_receipt(
             "receipt for a command sent before this hub started"
         );
     }
+    // A prompt's `accepted` receipt says the runner received the command; the
+    // session row stops waiting for a receipt (migration 0022).
+    if receipt.state == "accepted"
+        && let Err(err) = state
+            .store
+            .clear_dispatched_command(&receipt.command_id)
+            .await
+    {
+        tracing::warn!(
+            error = %err,
+            command_id = %receipt.command_id,
+            "failed to clear the dispatched command when its receipt arrived"
+        );
+    }
     let error_json = receipt
         .error
         .as_ref()

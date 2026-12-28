@@ -75,6 +75,8 @@ struct HubResult {
     hello: Option<RunnerHello>,
     events: Vec<BerryEvent>,
     receipts: Vec<RunnerCommandReceipt>,
+    /// Receipts the runner sent on taking a command, before the turn ran.
+    accepted_receipts: Vec<RunnerCommandReceipt>,
     heartbeats: Vec<Value>,
     /// Every native session id the runner handed up (`runner.session.state`).
     session_states: Vec<RunnerSessionStateParams>,
@@ -315,6 +317,10 @@ async fn fake_hub(listener: TcpListener, behavior: HubBehavior) -> HubResult {
                 m if m == methods::RUNNER_COMMAND_RECEIPT => {
                     let receipt: RunnerCommandReceipt =
                         serde_json::from_value(received.params).expect("RunnerCommandReceipt");
+                    if receipt.state == "accepted" {
+                        result.accepted_receipts.push(receipt);
+                        continue;
+                    }
                     let done = receipt.command_id == "cmd-1";
                     result.receipts.push(receipt);
                     if done {
@@ -509,6 +515,11 @@ async fn runner_prompt_roundtrip_with_fake_hub() {
     assert_eq!(receipt.command_id, "cmd-1");
     assert_eq!(receipt.state, "applied");
     assert_eq!(receipt.error, None);
+    // The runner said `accepted` as it took the command, before the turn ran.
+    assert_eq!(hub.accepted_receipts.len(), 1);
+    assert_eq!(hub.accepted_receipts[0].command_id, "cmd-1");
+    assert_eq!(hub.accepted_receipts[0].state, "accepted");
+    assert!(hub.accepted_receipts[0].error.is_none());
 }
 
 #[tokio::test]
@@ -1641,6 +1652,9 @@ async fn fake_hub_session_mismatch(listener: TcpListener, kind: MismatchKind) ->
                 m if m == methods::RUNNER_COMMAND_RECEIPT => {
                     let receipt: RunnerCommandReceipt =
                         serde_json::from_value(received.params).expect("RunnerCommandReceipt");
+                    if receipt.state == "accepted" {
+                        continue;
+                    }
                     let done = receipt.command_id == "cmd-1";
                     result.receipts.push(receipt);
                     if done {
@@ -1986,9 +2000,12 @@ async fn prompts_hub(
                     result.events.extend(batch.events);
                 }
                 Some(m) if m == methods::RUNNER_COMMAND_RECEIPT => {
-                    result
-                        .receipts
-                        .push(serde_json::from_value(params).expect("RunnerCommandReceipt"));
+                    let receipt: RunnerCommandReceipt =
+                        serde_json::from_value(params).expect("RunnerCommandReceipt");
+                    if receipt.state == "accepted" {
+                        continue;
+                    }
+                    result.receipts.push(receipt);
                     if sequential && sent < prompts.len() && result.receipts.len() == sent {
                         send_prompt!(&prompts[sent]);
                         sent += 1;
@@ -2196,7 +2213,7 @@ fn receipt_state(result: &HubResult, command_id: &str) -> String {
     result
         .receipts
         .iter()
-        .find(|receipt| receipt.command_id == command_id)
+        .find(|receipt| receipt.command_id == command_id && receipt.state != "accepted")
         .unwrap_or_else(|| panic!("receipt for {command_id}"))
         .state
         .clone()
@@ -2308,6 +2325,9 @@ async fn collecting_hub(listener: TcpListener, prompt: PromptCommandParams) -> (
                 m if m == methods::RUNNER_COMMAND_RECEIPT => {
                     let receipt: RunnerCommandReceipt =
                         serde_json::from_value(params).expect("RunnerCommandReceipt");
+                    if receipt.state == "accepted" {
+                        continue;
+                    }
                     let done = receipt.command_id == "cmd-1";
                     result.receipts.push(receipt);
                     if done {

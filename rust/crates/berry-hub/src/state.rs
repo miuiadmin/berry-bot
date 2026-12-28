@@ -96,12 +96,13 @@ pub struct CommandMeta {
     pub kind: String,
 }
 
-/// In-memory tracking of a session's currently active turn (or a dispatched
-/// prompt whose `turn.started` has not arrived yet: `turn_id = None`).
+/// In-memory read cache of a session's currently active turn. The row of
+/// record is the session's (`sessions.active_turn_id` and friends, migration
+/// 0022); this map mirrors it and is hydrated from the store at hub start.
 #[derive(Debug, Clone, Default)]
 pub struct ActiveTurn {
-    /// Runner turn id once `turn.started` observed (`None` = placeholder set at
-    /// dispatch time).
+    /// The turn's identity: the hub-assigned id from dispatch time on, or
+    /// the runner's own when a turn arrived without one.
     pub turn_id: Option<String>,
     /// Wall-clock ms when the turn started (or when the prompt was dispatched).
     pub started_at_ms: i64,
@@ -111,6 +112,10 @@ pub struct ActiveTurn {
     /// The prompt's own message row, for the turn's `turn.started` to note
     /// that the agent took it. Cleared once noted.
     pub prompt_message_id: Option<String>,
+    /// True once `turn.started` was observed (or a reconnecting runner
+    /// reported the turn as running); false for the placeholder installed at
+    /// dispatch while the runner has not said it began.
+    pub started: bool,
 }
 
 /// A turn whose runner's connection went away while it ran, and when.
@@ -328,6 +333,32 @@ impl AppState {
     /// secret cannot open). Call once before serving.
     pub async fn load_model_catalog(&self) -> Result<(), ModelCatalogError> {
         self.model_catalog.load_from_store().await
+    }
+
+    /// Put the sessions that hold a live turn back into the in-memory cache.
+    /// The row is the authority (migration 0022): a hub that starts again
+    /// knows what each session is running before any runner hello arrives,
+    /// so a prompt posted meanwhile queues behind the turn instead of being
+    /// handed to a runner that would supersede it. Call once before serving.
+    pub async fn hydrate_active_turns(&self) {
+        match self.store.list_sessions_with_active_turn().await {
+            Ok(rows) => {
+                let mut guard = self.active_turns.write().await;
+                for row in rows {
+                    let started = row.active_turn_started_at.is_some();
+                    guard.entry(row.session_id).or_insert(ActiveTurn {
+                        turn_id: Some(row.active_turn_id),
+                        started_at_ms: row.active_turn_started_at.unwrap_or(row.updated_at),
+                        command_id: row.dispatched_command_id,
+                        prompt_message_id: row.active_prompt_message_id,
+                        started,
+                    });
+                }
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "failed to hydrate active turns from the sessions rows");
+            }
+        }
     }
 
     pub fn next_sub_id(&self) -> u64 {

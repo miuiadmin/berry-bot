@@ -52,6 +52,7 @@ async fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    state.hydrate_active_turns().await;
     if let Err(err) = state.load_model_catalog().await {
         eprintln!("berry-hub: model catalog error: {err}");
         tracing::error!(error = %err, "failed to load the model catalog");

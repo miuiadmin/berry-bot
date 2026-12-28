@@ -89,7 +89,9 @@ async fn send_prompts_and_collect(
                 support::answer_session_state(ws, &frame).await;
             }
             Some("runner.command.receipt") => {
-                if let Some(r) = support::receipt_state(&frame) {
+                if let Some(r) = support::receipt_state(&frame)
+                    && r.1 != "accepted"
+                {
                     receipts.push(r);
                 }
             }
@@ -422,7 +424,9 @@ async fn new_prompt_for_same_session_cancels_previous_turn() {
         if frame.method.as_deref() == Some("runner.event") {
             events.extend(events_from_frame(&frame));
         }
-        if let Some((command_id, state, _)) = support::receipt_state(&frame) {
+        if let Some((command_id, state, _)) = support::receipt_state(&frame)
+            && state != "accepted"
+        {
             receipts.insert(command_id, state);
         }
     }
@@ -540,6 +544,7 @@ async fn session_config_model_extension_and_native_session_state_notification() 
         }
         if let Some((command_id, state, _)) = support::receipt_state(&frame)
             && command_id == "cmd-1"
+            && state != "accepted"
         {
             assert_eq!(state, "applied");
             got_receipt = true;

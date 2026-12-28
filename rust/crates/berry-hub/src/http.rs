@@ -3394,9 +3394,13 @@ pub async fn dispatch_prompt(
                     started_at_ms: now,
                     command_id: Some(command_id.clone()),
                     prompt_message_id: Some(msg_id.clone()),
+                    started: false,
                 },
             );
         }
+        // The session row holds the live turn (migration 0022): a hub that
+        // starts again sees it busy before any runner hello.
+        crate::queue::sync_active_turn(&state, session_id).await;
         // Project the user message BEFORE handing the prompt to the runner:
         // `insert_message_next_seq` assigns the session's next monotonic seq,
         // and committing the row first guarantees a fast response's assistant
@@ -3436,14 +3440,13 @@ pub async fn dispatch_prompt(
                 let mut guard = state.active_turns.write().await;
                 let ours = guard
                     .get(session_id)
-                    .map(|a| {
-                        a.turn_id.is_none() && a.command_id.as_deref() == Some(command_id.as_str())
-                    })
+                    .map(|a| !a.started && a.command_id.as_deref() == Some(command_id.as_str()))
                     .unwrap_or(false);
                 if ours {
                     guard.remove(session_id);
                 }
             }
+            crate::queue::sync_active_turn(&state, session_id).await;
             // Roll back the projection so a rejected prompt leaves no message
             // row behind (matching the pre-projection failure behavior).
             if projected

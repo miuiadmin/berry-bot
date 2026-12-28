@@ -4,7 +4,9 @@ use serde_json::Value;
 use sqlx::Row;
 use sqlx::mysql::MySqlRow;
 
-use crate::models::{NewSession, SessionArchiveFilter, SessionListFilter, SessionRow};
+use crate::models::{
+    NewSession, SessionActiveTurnRow, SessionArchiveFilter, SessionListFilter, SessionRow,
+};
 use crate::store::{gen_id, now_ms};
 use crate::{Result, Store, StoreError};
 
@@ -450,5 +452,72 @@ impl Store {
         .execute(&self.pool)
         .await?;
         Ok(res.rows_affected() > 0)
+    }
+
+    /// Put the session row's live-turn state (migration 0022) to exactly these
+    /// values; `active_turn_id` None clears the four columns.
+    pub async fn set_session_active_turn(
+        &self,
+        session_id: &str,
+        active_turn_id: Option<&str>,
+        started_at: Option<i64>,
+        command_id: Option<&str>,
+        prompt_message_id: Option<&str>,
+    ) -> Result<()> {
+        let live = active_turn_id.is_some();
+        sqlx::query(
+            "UPDATE sessions SET active_turn_id = ?, active_turn_started_at = ?, \
+             dispatched_command_id = ?, active_prompt_message_id = ? WHERE id = ?",
+        )
+        .bind(active_turn_id)
+        .bind(if live { started_at } else { None })
+        .bind(if live { command_id } else { None })
+        .bind(if live { prompt_message_id } else { None })
+        .bind(session_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Clear every session row's live-turn state without touching the table
+    /// structure (used when a placeholder is dropped without a turn event).
+    pub async fn clear_session_active_turn(&self, session_id: &str) -> Result<()> {
+        self.set_session_active_turn(session_id, None, None, None, None)
+            .await
+    }
+
+    /// The runner accepted the prompt command: it no longer waits for a
+    /// receipt. Returns how many rows carried it.
+    pub async fn clear_dispatched_command(&self, command_id: &str) -> Result<u64> {
+        let res = sqlx::query(
+            "UPDATE sessions SET dispatched_command_id = NULL WHERE dispatched_command_id = ?",
+        )
+        .bind(command_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(res.rows_affected())
+    }
+
+    /// Rows whose live turn is set, for the hub to hydrate its cache at start.
+    pub async fn list_sessions_with_active_turn(&self) -> Result<Vec<SessionActiveTurnRow>> {
+        let rows = sqlx::query(
+            "SELECT id, active_turn_id, active_turn_started_at, dispatched_command_id, \
+                    active_prompt_message_id, updated_at FROM sessions \
+             WHERE active_turn_id IS NOT NULL AND active_turn_id <> ''",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            out.push(SessionActiveTurnRow {
+                session_id: row.try_get("id")?,
+                active_turn_id: row.try_get("active_turn_id")?,
+                active_turn_started_at: row.try_get("active_turn_started_at")?,
+                dispatched_command_id: row.try_get("dispatched_command_id")?,
+                active_prompt_message_id: row.try_get("active_prompt_message_id")?,
+                updated_at: row.try_get("updated_at")?,
+            });
+        }
+        Ok(out)
     }
 }

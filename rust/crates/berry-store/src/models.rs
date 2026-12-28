@@ -38,6 +38,18 @@ pub struct SessionRow {
     pub updated_at: i64,
 }
 
+/// One session row's live-turn columns (migration 0022), read by the hub at
+/// startup to restore its active-turn cache.
+#[derive(Debug, Clone)]
+pub struct SessionActiveTurnRow {
+    pub session_id: String,
+    pub active_turn_id: String,
+    pub active_turn_started_at: Option<i64>,
+    pub dispatched_command_id: Option<String>,
+    pub active_prompt_message_id: Option<String>,
+    pub updated_at: i64,
+}
+
 impl SessionRow {
     pub fn to_dto(&self) -> SessionDto {
         SessionDto {
