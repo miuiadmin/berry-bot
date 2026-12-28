@@ -1039,10 +1039,16 @@ async fn dshs_live_stream_shows_what_the_model_writes_as_it_writes_it_and_never_
     streams_are_coherent(&text, "text");
     streams_are_coherent(&thinking, "reasoning");
 
+    // Passing words only: the turn ended on its tool call, which is said
+    // once as a line of the conversation (`turn.ended_without_reply`).
     let notices: Vec<String> = events
         .iter()
         .filter_map(|event| match &event.payload {
-            BerryEventPayload::Notice { message, .. } => message.clone(),
+            BerryEventPayload::Notice { message, code, .. }
+                if code.as_deref() != Some("turn.ended_without_reply") =>
+            {
+                message.clone()
+            }
             _ => None,
         })
         .collect();

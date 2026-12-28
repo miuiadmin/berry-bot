@@ -179,6 +179,15 @@ impl PermissionBroker {
     pub async fn pending_count(&self) -> usize {
         self.pending.lock().await.len()
     }
+
+    /// Whether a permission of this session is waiting for the person.
+    pub async fn waiting_on(&self, session_id: &str) -> bool {
+        self.pending
+            .lock()
+            .await
+            .keys()
+            .any(|(owner, _)| owner == session_id)
+    }
 }
 
 #[cfg(test)]

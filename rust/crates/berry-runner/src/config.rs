@@ -160,7 +160,8 @@ pub struct RunArgs {
     #[arg(long = "turn-timeout-ms")]
     pub turn_timeout_ms: Option<u64>,
     /// Turn stall notice threshold in milliseconds (0 = disabled; env
-    /// `BERRY_RUNNER_TURN_STALL_MS`).
+    /// `BERRY_RUNNER_TURN_STALL_MS`). Unset: three minutes, then every five,
+    /// six times at most ([`crate::turn_notices`]).
     #[arg(long = "turn-stall-ms")]
     pub turn_stall_ms: Option<u64>,
     /// Maximum concurrent turns across sessions (default 4, 0 = unlimited;
@@ -289,7 +290,8 @@ pub struct RunnerConfig {
     pub state_ttl_ms: i64,
     /// Per-turn timeout in ms (`0` = disabled).
     pub turn_timeout_ms: u64,
-    /// Turn stall notice threshold in ms (`0` = disabled).
+    /// Turn stall notice threshold in ms (`0` = disabled; unset
+    /// [`DEFAULT_TURN_STALL_MS`]).
     pub turn_stall_ms: u64,
     /// Global concurrent-turn limit (`0` = unlimited).
     pub max_concurrent_turns: usize,
@@ -314,7 +316,7 @@ impl Default for RunnerConfig {
             spool_max_bytes: crate::spool::DEFAULT_SPOOL_MAX_BYTES,
             state_ttl_ms: crate::state::DEFAULT_STATE_TTL_MS,
             turn_timeout_ms: 0,
-            turn_stall_ms: 0,
+            turn_stall_ms: DEFAULT_TURN_STALL_MS,
             max_concurrent_turns: DEFAULT_MAX_CONCURRENT_TURNS,
         }
     }
@@ -442,7 +444,7 @@ impl RunnerConfig {
             Some(ms) => ms,
             None => match env_nonempty(TURN_STALL_MS_ENV) {
                 Some(raw) => env_u64_opt(TURN_STALL_MS_ENV, &raw)?,
-                None => 0,
+                None => DEFAULT_TURN_STALL_MS,
             },
         };
         let max_concurrent_turns = match args.max_concurrent_turns {
@@ -482,6 +484,8 @@ impl RunnerConfig {
 pub const TURN_TIMEOUT_MS_ENV: &str = "BERRY_RUNNER_TURN_TIMEOUT_MS";
 /// Env override for the turn stall notice threshold (ms; 0 = disabled).
 pub const TURN_STALL_MS_ENV: &str = "BERRY_RUNNER_TURN_STALL_MS";
+/// The first stall notice of a turn, when nothing is configured.
+pub const DEFAULT_TURN_STALL_MS: u64 = 180_000;
 /// Env override for the global concurrent-turn limit (0 = unlimited).
 pub const MAX_CONCURRENT_TURNS_ENV: &str = "BERRY_RUNNER_MAX_CONCURRENT_TURNS";
 /// Env override for the default model.

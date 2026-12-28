@@ -21,7 +21,7 @@ Server-side env vars (never derived from hub/client command parameters):
 | `BERRY_RUNNER_SPOOL_MAX_BYTES` | `67108864` (64 MiB) | Approximate byte cap of the spool (oldest dropped first). |
 | `BERRY_RUNNER_MAX_CONCURRENT_TURNS` (`--max-concurrent-turns`) | `4` | **H-16 global concurrent turn limit** across sessions. Over-limit prompts queue FIFO for a permit; `0` = unlimited. |
 | `BERRY_RUNNER_TURN_TIMEOUT_MS` (`--turn-timeout-ms`) | `0` (disabled) | Per-turn timeout watchdog: cancels the adapter child, emits `error.occurred{kind:"timeout",code:"turn_timeout"}`, `turn.ended{outcome:"failed",stopReason:"timeout"}` and a `failed` receipt with `error.code = "turn_timeout"`. |
-| `BERRY_RUNNER_TURN_STALL_MS` (`--turn-stall-ms`) | `0` (disabled) | Turn stall watchdog: when the adapter emits no event for this long, emits up to 3 `notice` events (`severity:"warning"`, `title:"agent silent"`); never cancels the turn. |
+| `BERRY_RUNNER_TURN_STALL_MS` (`--turn-stall-ms`) | `180000` (on) | Turn stall watch: when the adapter emits no event for this long, a line is kept in the conversation (`notice{code:"turn.stalled", inTranscript:true}`), then one every five minutes, six times at most; `0` turns it off. A turn waiting on the person (a permission, a question) is not silent. It never cancels the turn. |
 | `BERRY_RUNNER_REAP_ORPHAN_CHILDREN` | unset = enabled | `0`/`false` disables terminating live agent children left by a dead runner on startup (dead records are still removed). |
 | `BERRY_RUNNER_MODEL` (`--model`) | unset | **H-12 default model override** for turns; a per-session override in state or `session_config` wins. |
 | `BERRY_IMPORTER_BIN` | unset | `berry-runner import` target binary (also `--importer-bin`, sibling `berry-importer`, or `PATH`). |
@@ -418,10 +418,21 @@ spool before the next reconnect.
   `turn.ended{outcome:"failed", stopReason:"timeout"}` and returns a `failed`
   receipt (`error.code = "turn_timeout"`). If the adapter does not stop within
   5s after the cancel, its task is aborted.
-- **Turn stall** (`BERRY_RUNNER_TURN_STALL_MS`, default 0 = disabled, max 3
-  notices per turn): emits `notice{severity:"warning", title:"agent silent",
-  message:"agent silent for Ns while the turn is still open"}` when no adapter
-  event arrives for the interval. It never cancels the turn.
+- **Turn stall** (`BERRY_RUNNER_TURN_STALL_MS`, on by default — three minutes,
+  then every five, six times at most): keeps a line in the conversation when no
+  adapter event arrives for the interval, `notice{severity:"warning",
+  code:"turn.stalled", inTranscript:true, message:"<Agent> has sent nothing for
+  N minutes and the turn is still open. …"}` — the old cli `TurnStallWatch`'s
+  words. A permission or a question of the session pending means the turn waits
+  on the person: nothing is said, and the silence is counted from their answer.
+  It never cancels the turn (`turn_notices.rs`).
+- **Turn end** (always on): a turn that ended on anything but a text reply —
+  its last output a thinking block or a tool call — is said to have ended, and
+  on what, as a line kept before `turn.ended`
+  (`notice{severity:"info", code:"turn.ended_without_reply", inTranscript:true}`).
+  Nothing is said when a text reply ended it, the agent produced nothing, the
+  runner itself spoke after the agent's last output, the person stopped the
+  turn, it failed, or it ended on a tool that waits for the person.
 - **Child tracking / orphan reap**: every spawned agent child is recorded in
   `<state_dir>/children/<pid>.json` (`pid`, `sessionId`, `agent`, `turnId`,
   `runnerPid`, `startedAt`, `startMarker` from `ps -o lstart=`) and removed

@@ -44,6 +44,7 @@ pub mod subagent;
 pub mod tasks;
 pub mod terminal;
 pub mod turn;
+pub mod turn_notices;
 pub mod upgrade;
 pub mod usage;
 pub mod util;

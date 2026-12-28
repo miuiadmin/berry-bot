@@ -78,6 +78,7 @@ EOF
             "tool.completed",
             "usage.updated",
             "usage.round_summary",
+            "notice",
             "turn.ended",
         ]
     );
@@ -149,7 +150,8 @@ EOF
         }
         other => panic!("expected message.settled, got {other:?}"),
     }
-    match &events[8].payload {
+    // The turn ended on its tool call: the line that says so sits before its end.
+    match &events[9].payload {
         BerryEventPayload::TurnEnded {
             outcome,
             stop_reason,

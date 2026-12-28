@@ -105,6 +105,7 @@ async fn acp_adapter_emits_expected_event_sequence() {
             "tool.updated",
             "tool.completed",
             "plan.updated",
+            "notice",
             "turn.ended",
         ]
     );
@@ -268,7 +269,8 @@ async fn acp_adapter_emits_expected_event_sequence() {
     }
 
     // Turn end.
-    match &events[10].payload {
+    // The turn ended on its tool call: the line that says so sits before its end.
+    match &events[11].payload {
         BerryEventPayload::TurnEnded {
             outcome,
             stop_reason,

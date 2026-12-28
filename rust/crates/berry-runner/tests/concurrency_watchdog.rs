@@ -210,7 +210,7 @@ async fn turn_timeout_cancels_adapter_and_emits_error_then_failed_receipt() {
 }
 
 // ---------------------------------------------------------------------------
-// Turn stall watchdog (TurnRunner-level): bounded notice events
+// Turn stall watchdog (TurnRunner-level): bounded notices kept in the conversation
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -220,8 +220,11 @@ async fn turn_stall_emits_bounded_notices_without_cancelling() {
         berry_runner::PermissionMode::Defer,
     )
     .unwrap();
-    let runner = TurnRunner::new("sess-stall", Arc::from(adapter))
-        .with_turn_stall(Some(Duration::from_millis(40)), 2);
+    let runner = TurnRunner::new("sess-stall", Arc::from(adapter)).with_stall_pacing(
+        Duration::from_millis(40),
+        Duration::from_millis(40),
+        2,
+    );
     let events = Arc::new(Mutex::new(Vec::new()));
     let sink = events.clone();
     let outcome = runner
@@ -235,26 +238,196 @@ async fn turn_stall_emits_bounded_notices_without_cancelling() {
         .await;
     assert_eq!(outcome.outcome, "completed");
     let events = events.lock().unwrap().clone();
-    let notices: Vec<&BerryEvent> = events
+    let stalls: Vec<&BerryEvent> = events
         .iter()
-        .filter(|e| matches!(e.payload, BerryEventPayload::Notice { .. }))
+        .filter(|e| {
+            matches!(
+                &e.payload,
+                BerryEventPayload::Notice { code: Some(code), .. } if code == "turn.stalled"
+            )
+        })
         .collect();
-    assert_eq!(notices.len(), 2, "stall notices capped at max_notices");
-    for notice in notices {
+    assert_eq!(stalls.len(), 2, "stall notices capped at max_notices");
+    let mut said = Vec::new();
+    for notice in stalls {
         match &notice.payload {
             BerryEventPayload::Notice {
-                severity, message, ..
+                severity,
+                message,
+                in_transcript,
+                ..
             } => {
                 assert_eq!(severity.as_deref(), Some("warning"));
-                assert!(
-                    message.as_deref().unwrap_or("").contains("agent silent"),
-                    "{message:?}"
-                );
+                assert_eq!(in_transcript, &Some(true), "a line of the conversation");
+                said.push(message.clone().unwrap_or_default());
             }
             _ => unreachable!(),
         }
     }
+    assert!(
+        said[0].starts_with("acp has sent nothing for 1 minute and the turn is still open."),
+        "{said:?}"
+    );
+    assert!(!said[0].contains("last time"), "{said:?}");
+    assert!(
+        said[1].contains("This is the last time it is said"),
+        "{said:?}"
+    );
     assert_eq!(events.last().unwrap().payload.type_name(), "turn.ended");
+}
+
+/// A turn waiting on the person is not the agent gone quiet: nothing is said
+/// while a permission of the session is pending, and the silence is counted
+/// from the moment the person answers.
+#[tokio::test]
+async fn a_turn_waiting_on_the_person_is_not_called_silent() {
+    let broker = Arc::new(berry_runner::PermissionBroker::new());
+    let adapter = berry_runner::adapters_from_spec_with_permissions(
+        &format!("acp:{} --permission", support::mock_agent_path()),
+        berry_runner::PermissionMode::Defer,
+    )
+    .unwrap();
+    let runner = TurnRunner::new("sess-wait", Arc::from(adapter))
+        .with_permissions(broker.clone())
+        .with_stall_pacing(Duration::from_millis(150), Duration::from_millis(150), 6);
+    let events = Arc::new(Mutex::new(Vec::<BerryEvent>::new()));
+    let sink = events.clone();
+    let handle = tokio::spawn(async move {
+        runner
+            .run_prompt(
+                "turn_1".to_string(),
+                "hi".to_string(),
+                None,
+                CancellationToken::new(),
+                move |ev| sink.lock().unwrap().push(ev),
+            )
+            .await
+    });
+    // The permission comes up; the person takes their time.
+    let requested = wait_for_type(&events, "permission.requested", Duration::from_secs(5)).await;
+    let request_id = match &events.lock().unwrap()[requested].payload {
+        BerryEventPayload::PermissionRequested { request } => request.request_id.clone(),
+        other => panic!("expected permission.requested, got {other:?}"),
+    };
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(
+        stall_notices(&events).is_empty(),
+        "nothing is said while somebody reads"
+    );
+    assert!(
+        broker
+            .resolve("sess-wait", &request_id, Some("allow".into()), None)
+            .await
+    );
+    let outcome = tokio::time::timeout(Duration::from_secs(10), handle)
+        .await
+        .expect("the turn ends")
+        .expect("the task joins");
+    assert_eq!(outcome.outcome, "completed");
+    assert!(
+        stall_notices(&events).is_empty(),
+        "{:?}",
+        stall_notices(&events)
+    );
+}
+
+/// A turn that ends on a tool call says so — what the last output was, that
+/// the turn is over, what to do — as a line kept in the conversation, before
+/// the turn's end.
+#[tokio::test]
+async fn a_turn_that_ends_without_a_text_reply_says_what_it_ended_on() {
+    let adapter = berry_runner::adapters_from_spec_with_permissions(
+        &format!("acp:{}", support::mock_agent_path()),
+        berry_runner::PermissionMode::Defer,
+    )
+    .unwrap();
+    let runner = TurnRunner::new("sess-end", Arc::from(adapter));
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink = events.clone();
+    let outcome = runner
+        .run_prompt(
+            "turn_1".into(),
+            "hi".into(),
+            None,
+            CancellationToken::new(),
+            move |ev| sink.lock().unwrap().push(ev),
+        )
+        .await;
+    assert_eq!(outcome.outcome, "completed");
+    let events = events.lock().unwrap().clone();
+    let (at, line) = events
+        .iter()
+        .enumerate()
+        .find_map(|(at, e)| match &e.payload {
+            BerryEventPayload::Notice {
+                code: Some(code),
+                message,
+                severity,
+                in_transcript,
+                ..
+            } if code == "turn.ended_without_reply" => Some((
+                at,
+                (
+                    message.clone().unwrap_or_default(),
+                    severity.clone(),
+                    *in_transcript,
+                ),
+            )),
+            _ => None,
+        })
+        .expect("the end is said");
+    let (message, severity, in_transcript) = line;
+    assert_eq!(
+        message,
+        "acp ended this turn without a text reply. Its last output was the tool call read_file. \
+         Send a message to continue."
+    );
+    assert_eq!(severity.as_deref(), Some("info"));
+    assert_eq!(in_transcript, Some(true));
+    assert_eq!(
+        events.get(at + 1).map(|e| e.payload.type_name()),
+        Some("turn.ended"),
+        "said before the turn's end"
+    );
+}
+
+async fn wait_for_type(
+    events: &Arc<Mutex<Vec<BerryEvent>>>,
+    type_name: &str,
+    limit: Duration,
+) -> usize {
+    let deadline = tokio::time::Instant::now() + limit;
+    loop {
+        if let Some(at) = events
+            .lock()
+            .unwrap()
+            .iter()
+            .position(|e| e.payload.type_name() == type_name)
+        {
+            return at;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no {type_name} within {limit:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+fn stall_notices(events: &Arc<Mutex<Vec<BerryEvent>>>) -> Vec<String> {
+    events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match &e.payload {
+            BerryEventPayload::Notice {
+                code: Some(code),
+                message,
+                ..
+            } if code == "turn.stalled" => message.clone(),
+            _ => None,
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------

@@ -1171,6 +1171,7 @@ async fn event_ids_are_stable_and_unique_across_identical_runs() {
             "tool.started",
             "tool.completed",
             "usage.updated",
+            "notice",
             "turn.ended",
         ]
     );

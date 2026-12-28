@@ -30,7 +30,27 @@ use crate::state::{PersistedGoal, SessionState, StateStore};
 use crate::util::lock_or_recover;
 
 /// Default maximum number of turn-stall notices emitted per turn.
-pub const DEFAULT_STALL_MAX_NOTICES: usize = 3;
+pub const DEFAULT_STALL_MAX_NOTICES: usize = crate::turn_notices::STALL_MAX_NOTICES;
+
+/// The silence worth a notice after `said` notices of this turn: the first
+/// notice's threshold, then the repeat's — never shorter than the first.
+fn stall_gap(first: Option<Duration>, repeat: Duration, said: usize) -> Option<Duration> {
+    first.map(|first| if said > 0 { repeat.max(first) } else { first })
+}
+
+/// A line the runner says itself, kept in the conversation ([`crate::turn_notices`]).
+fn said_line(code: &'static str, severity: &'static str, message: String) -> AdapterEvent {
+    AdapterEvent::new(BerryEventPayload::Notice {
+        severity: Some(severity.into()),
+        title: None,
+        description: None,
+        message: Some(message),
+        code: Some(code.into()),
+        source: Some("runner".into()),
+        data: None,
+        in_transcript: Some(true),
+    })
+}
 
 /// Wall-clock milliseconds since the Unix epoch.
 pub fn now_ms() -> i64 {
@@ -106,8 +126,10 @@ pub struct TurnRunner {
     default_model: Option<String>,
     /// H-16: per-turn timeout (`None` = disabled).
     turn_timeout: Option<Duration>,
-    /// H-16: turn-stall notice threshold (`None` = disabled).
+    /// H-16: turn-stall notice threshold (`None` = disabled); on by default.
     turn_stall: Option<Duration>,
+    /// How often a silence is said again after its first notice.
+    stall_repeat: Duration,
     stall_max_notices: usize,
     /// H-16: child process tracker.
     processes: Option<Arc<ProcessTracker>>,
@@ -253,7 +275,8 @@ impl TurnRunner {
             state: None,
             default_model: None,
             turn_timeout: None,
-            turn_stall: None,
+            turn_stall: Some(crate::turn_notices::STALL_FIRST),
+            stall_repeat: crate::turn_notices::STALL_REPEAT,
             stall_max_notices: DEFAULT_STALL_MAX_NOTICES,
             processes: None,
             native_session_binder: None,
@@ -339,9 +362,27 @@ impl TurnRunner {
         self
     }
 
-    /// Turn stall notice watchdog (H-16).
+    /// Turn stall notice watchdog (H-16). On by default (three minutes, then
+    /// every five, six times); `None` turns it off, an interval moves the first
+    /// notice (the repeat never grows shorter than five minutes), and the
+    /// number caps the notices of one turn.
     pub fn with_turn_stall(mut self, stall: Option<Duration>, max_notices: usize) -> Self {
         self.turn_stall = stall.filter(|d| !d.is_zero());
+        self.stall_repeat = self.stall_repeat.max(self.turn_stall.unwrap_or_default());
+        self.stall_max_notices = max_notices.max(1);
+        self
+    }
+
+    /// The stall watch's whole cadence: the first notice's threshold, the
+    /// repeat, and the cap.
+    pub fn with_stall_pacing(
+        mut self,
+        first: Duration,
+        repeat: Duration,
+        max_notices: usize,
+    ) -> Self {
+        self.turn_stall = (!first.is_zero()).then_some(first);
+        self.stall_repeat = repeat;
         self.stall_max_notices = max_notices.max(1);
         self
     }
@@ -885,9 +926,12 @@ impl TurnRunner {
     /// - per-turn timeout (`with_turn_timeout`): cancels the adapter child
     ///   token, emits `error.occurred` (kind `timeout`, code `turn_timeout`)
     ///   then `turn.ended` with outcome `failed` + `stopReason: "timeout"`;
-    /// - turn stall (`with_turn_stall`): when the adapter emits no event for
-    ///   the configured interval, emits at most `stall_max_notices` `notice`
-    ///   events (`severity: "warning"`); it never cancels the turn.
+    /// - turn stall (`with_turn_stall`, on by default): when the adapter
+    ///   emits no event for three minutes — then every five — emits at most
+    ///   `stall_max_notices` notices kept in the conversation
+    ///   ([`crate::turn_notices`]); a turn waiting on the person is not
+    ///   silent, and it never cancels the turn. A turn that ends on anything
+    ///   but a text reply is said to have ended, and on what.
     pub async fn run_prompt_with_emitter<F, Fut>(
         &self,
         turn_id: String,
@@ -998,10 +1042,14 @@ impl TurnRunner {
         let timeout_deadline = self.turn_timeout.map(|d| tokio::time::Instant::now() + d);
         let mut timed_out = false;
         let mut hard_deadline: Option<tokio::time::Instant> = None;
-        let stall_interval = self.turn_stall;
+        let stall_first = self.turn_stall;
+        let stall_repeat = self.stall_repeat;
         let mut stall_notices = 0usize;
         let mut last_activity = tokio::time::Instant::now();
-        let mut next_stall = stall_interval.map(|d| last_activity + d);
+        let mut next_stall = stall_gap(stall_first, stall_repeat, 0).map(|d| last_activity + d);
+        // A question or a permission is on screen: the turn waits on the person.
+        let mut waiting_held = false;
+        let mut reading = crate::turn_notices::TurnEndReading::Nothing;
         let mut first_live_ms: Option<i64> = None;
 
         let outcome = loop {
@@ -1032,29 +1080,39 @@ impl TurnRunner {
                     adapter_cancel.cancel();
                 }
                 _ = tokio::time::sleep_until(next_stall.unwrap_or_else(tokio::time::Instant::now)), if stall_fired => {
-                    stall_notices += 1;
-                    let silent_ms = last_activity.elapsed().as_millis() as u64;
-                    let notice = self.build_event(
-                        &turn_id,
-                        AdapterEvent::new(BerryEventPayload::Notice {
-                            severity: Some("warning".into()),
-                            title: Some("agent silent".into()),
-                            description: None,
-                            message: Some(format!(
-                                "agent silent for {}s while the turn is still open",
-                                silent_ms / 1000
-                            )),
-                            code: None,
-                            source: None,
-                            data: None,
-                        }),
-                    );
-                    emit(notice).await;
-                    next_stall = if stall_notices < self.stall_max_notices {
-                        Some(tokio::time::Instant::now() + stall_interval.unwrap_or(Duration::from_secs(180)))
+                    let now = tokio::time::Instant::now();
+                    if self.waits_on_person().await {
+                        // Silence while somebody reads is not the agent stuck;
+                        // it is counted again from the moment they answer.
+                        waiting_held = true;
+                        next_stall = Some(now + crate::turn_notices::STALL_RECHECK);
                     } else {
-                        None
-                    };
+                        if waiting_held {
+                            waiting_held = false;
+                            last_activity = now;
+                        } else {
+                            stall_notices += 1;
+                            let silent_ms = last_activity.elapsed().as_millis() as u64;
+                            let last = stall_notices >= self.stall_max_notices;
+                            let agent = crate::turn_notices::agent_label(&self.agent);
+                            let notice = self.build_event(
+                                &turn_id,
+                                said_line(
+                                    crate::turn_notices::STALL_CODE,
+                                    "warning",
+                                    crate::turn_notices::stall_notice(&agent, silent_ms, last),
+                                ),
+                            );
+                            // The runner has spoken in this turn: its end is not news.
+                            reading = crate::turn_notices::TurnEndReading::Spoke;
+                            emit(notice).await;
+                        }
+                        next_stall = if stall_notices >= self.stall_max_notices {
+                            None
+                        } else {
+                            stall_gap(stall_first, stall_repeat, stall_notices).map(|gap| now + gap)
+                        };
+                    }
                 }
                 maybe = rx.recv() => match maybe {
                     Some(ev) => {
@@ -1078,12 +1136,12 @@ impl TurnRunner {
                             );
                         }
                         last_activity = tokio::time::Instant::now();
-                        if let Some(interval) = stall_interval {
-                            next_stall = Some(last_activity + interval);
-                            if stall_notices < self.stall_max_notices {
-                                // Keep the notice cadence pinned to the interval.
-                            }
-                        }
+                        waiting_held = false;
+                        // Once one notice has been said in this turn, the next
+                        // silence is worth a repeat, not a first.
+                        next_stall = stall_gap(stall_first, stall_repeat, stall_notices)
+                            .map(|gap| last_activity + gap);
+                        reading.observe(&ev.payload);
                         let event = self.build_event(&turn_id, ev);
                         emit(event).await;
                     }
@@ -1096,6 +1154,7 @@ impl TurnRunner {
                 },
                 res = &mut handle => {
                     while let Ok(ev) = rx.try_recv() {
+                        reading.observe(&ev.payload);
                         let event = self.build_event(&turn_id, ev);
                         emit(event).await;
                     }
@@ -1135,6 +1194,23 @@ impl TurnRunner {
                 error: Some(message),
             };
         }
+        // A turn that ended on anything but a text reply says so, unless the
+        // person stopped it or it failed (that is on screen already).
+        if !timed_out
+            && !cancel.is_cancelled()
+            && outcome.outcome == "completed"
+            && outcome.error.is_none()
+            && let Some(line) = crate::turn_notices::turn_end_notice(
+                &crate::turn_notices::agent_label(&self.agent),
+                &reading,
+            )
+        {
+            let notice = self.build_event(
+                &turn_id,
+                said_line(crate::turn_notices::TURN_END_CODE, "info", line),
+            );
+            emit(notice).await;
+        }
         let duration_ms = started_at.elapsed().as_millis() as i64;
         let ended = self.build_event(
             &turn_id,
@@ -1149,6 +1225,20 @@ impl TurnRunner {
         emit(ended).await;
         self.persist_state(cwd.as_deref());
         outcome
+    }
+
+    /// Whether the agent is waiting on the person — a permission or a question
+    /// of this session is pending — which is no silence of the agent's.
+    async fn waits_on_person(&self) -> bool {
+        let permission = match &self.permissions {
+            Some(broker) => broker.waiting_on(&self.session_id).await,
+            None => false,
+        };
+        permission
+            || match &self.questions {
+                Some(broker) => broker.waiting_on(&self.session_id).await,
+                None => false,
+            }
     }
 
     /// Report a turn that cannot be started — no agent on this machine runs
