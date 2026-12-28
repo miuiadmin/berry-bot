@@ -51,10 +51,20 @@ hub_ssh_close() {
   HUB_SSH_TMP=
 }
 
-# hub_tar_to <本地目录> <远端目录>：把一个目录原样传过去（去掉 macOS 的 xattr，免得 GNU tar 报警）
+# hub_tar_to <本地目录> <远端目录>：把一个目录原样传过去（去掉 macOS 的 xattr，免得 GNU tar 报警）。
+# 经跳板的链路会掉（2026-12-28 一次 47 MB 的上传在 1.3 MB 处断开，ssh 回 255）：整个目录重传是幂等的，
+# 所以最多试三次。
 hub_tar_to() {
-  COPYFILE_DISABLE=1 tar --no-xattrs -C "$1" -cf - . 2>/dev/null \
-    | "${HUB_SSH[@]}" "mkdir -p '$2' && tar -C '$2' -xf - 2>&1 | grep -v 'Ignoring unknown extended header'; true"
+  local attempt rc
+  for attempt in 1 2 3; do
+    rc=0
+    COPYFILE_DISABLE=1 tar --no-xattrs -C "$1" -cf - . 2>/dev/null \
+      | "${HUB_SSH[@]}" "mkdir -p '$2' && tar -C '$2' -xf - 2>&1 | { grep -v 'Ignoring unknown extended header' || true; }" || rc=$?
+    [ "$rc" = 0 ] && return 0
+    echo "  上传没完成（第 $attempt 次，退出码 $rc），重新上传…" >&2
+    sleep 5
+  done
+  return 1
 }
 
 # hub_tip <仓库目录>：分支 tip 的完整哈希（rust-rewrite）
