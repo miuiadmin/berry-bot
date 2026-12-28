@@ -1118,6 +1118,29 @@ describe('status + composite view projection', () => {
         expect(projectSessionSummary({ ...dto, epoch: 1, lastSeq: 2 }, { ...view, epoch: 2, lastSeq: 9 }).contentRevision).toBe(9)
     })
 
+    it('lets whichever of the DTO and the view read further say whether a turn is open', () => {
+        // A list row read just before a prompt was dispatched says no turn; the
+        // view has since applied the turn's start. The spinner must come on and stay on.
+        const beforeDispatch = { ...dto, thinking: false, lastSeq: 9 }
+        expect(projectSessionStatus(beforeDispatch, { ...view, lastSeq: 10 })).toMatchObject({ thinking: true, activeTurnId: 'turn1' })
+        expect(projectSessionSummary(beforeDispatch, { ...view, lastSeq: 10 }).thinking).toBe(true)
+
+        // A row that still shows a turn the view has seen the end of: the spinner goes off.
+        const endedInView = { ...view, lastSeq: 12, activeTurn: null, state: 'idle', streams: [] }
+        expect(projectSessionStatus({ ...dto, thinking: true, activeTurnId: 'turn1', lastSeq: 11 }, endedInView)).toMatchObject({ thinking: false, activeTurnId: null })
+        expect(projectSessionSummary({ ...dto, thinking: true, activeTurnId: 'turn1', lastSeq: 11 }, endedInView).thinking).toBe(false)
+
+        // A dispatched prompt whose turn has not started is kept, whatever the view read since.
+        const dispatched = { ...dto, thinking: true, activeTurnId: undefined, activeTurnStartedAt: 1300, lastSeq: 9 }
+        expect(projectSessionStatus(dispatched, { ...view, lastSeq: 10, activeTurn: null })).toMatchObject({ thinking: true, activeTurnStatus: 'running' })
+
+        // A row that is not behind the view still decides, as before: an explicit `thinking: false`
+        // beats a view that shows a turn and has read no further than the row.
+        expect(projectSessionStatus({ ...dto, thinking: false }, view).thinking).toBe(false)
+        // And another epoch's positions are not compared.
+        expect(projectSessionStatus({ ...dto, thinking: false, epoch: 1 }, { ...view, epoch: 2 }).thinking).toBe(false)
+    })
+
     it('projectSessionView returns summary/session/messages/tools/permissions/questions/status', () => {
         const composite = projectSessionView(view, dto, ctx)
         expect(composite).not.toBeNull()

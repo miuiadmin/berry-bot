@@ -1417,8 +1417,20 @@ function computePromptWait(dto: NormalizedSessionDto, view: NormalizedSessionVie
 /** The hub's list/detail DTO carries the live turn so a session can show its
  *  working spinner without loading its snapshot. Explicit `thinking: false`
  *  wins over a stale cached view; an absent field (older hub) falls back to the
- *  view. */
+ *  view.
+ *
+ *  Whichever read further says whether a turn is open. A view that applied
+ *  events past the DTO's `lastSeq` (same epoch) knows of a `turn.started` or
+ *  `turn.ended` the DTO predates: a list row read just before a prompt was
+ *  dispatched must not turn the spinner off again the moment the turn begins.
+ *  A dispatched prompt whose turn has not started yet (`thinking: true`, no
+ *  turn id) is kept whatever the view read since — its `turn.started` is the
+ *  very next event. */
 function resolveActiveTurn(dto: NormalizedSessionDto, view: NormalizedSessionView | null): TurnStateLike | null {
+    const dispatchedNotStarted = dto.thinking === true && !dto.activeTurnId
+    if (view && !dispatchedNotStarted && view.epoch === dto.epoch && view.lastSeq > dto.lastSeq) {
+        return view.activeTurn ?? null
+    }
     if (dto.thinking === false) return null
     if (dto.thinking === true) {
         return view?.activeTurn ?? {

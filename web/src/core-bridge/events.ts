@@ -1860,13 +1860,17 @@ function releaseHub(bridge: BerryCoreBridge, shared: SharedHub): void {
 
 /** What makes a session in the list worth re-announcing: its row as the old
  *  shell shows it. `availability` is in it because a runner connecting or
- *  going changes whether the session is online, and nothing else in the row. */
+ *  going changes whether the session is online, and nothing else in the row.
+ *  The live turn is in it for the same reason: the hub puts a turn back when
+ *  its runner reconnects (after a hub restart), and nothing else in the row
+ *  moves then. */
 function dtoFingerprint(dto: NormalizedSessionDto): string {
     return JSON.stringify([
         dto.updatedAt, dto.lastSeq, dto.title, dto.titleLocked, dto.pinned,
         dto.status, dto.unreadCount, dto.lastReadSeq, dto.permissionMode,
         dto.interactionMode, dto.lastEventAt, dto.lastUserMessageAt ?? null, dto.model, dto.agent,
-        dto.availability?.state, dto.availability?.reason, dto.transcriptSeq ?? null
+        dto.availability?.state, dto.availability?.reason, dto.transcriptSeq ?? null,
+        dto.thinking ?? null, dto.activeTurnId ?? null, dto.activeTurnStatus ?? null
     ])
 }
 
