@@ -1314,6 +1314,7 @@ export default {
   'syncing.message': 'データを同期しています。',
   'reconnecting.message': '再接続中...',
   'session.opening': 'セッションを開いています…',
+  'session.pageError.title': 'セッションを開けません',
   'session.pageAnnounce': '{title} — 会話',
   'session.files.resize': 'ファイルパネルの幅を変更',
   'session.notFoundReturning': 'セッションが見つかりません。セッション一覧に戻ります…',

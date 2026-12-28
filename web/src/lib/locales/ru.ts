@@ -1411,6 +1411,7 @@ export default {
   'syncing.message': 'Ваши данные синхронизируются.',
   'reconnecting.message': 'Переподключение...',
   'session.opening': 'Открываем сессию…',
+  'session.pageError.title': 'Сессия недоступна',
   'session.pageAnnounce': '{title} — разговор',
   'session.files.resize': 'Ширина панели файлов',
   'session.notFoundReturning': 'Сессия не найдена. Возвращаемся к списку сессий…',

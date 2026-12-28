@@ -680,7 +680,7 @@ export default function SessionPage() {
         if (sessionError) {
             return (
                 <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center">
-                    <div className="text-sm font-medium text-[var(--app-fg)]">Session unavailable</div>
+                    <div className="text-sm font-medium text-[var(--app-fg)]">{t('session.pageError.title')}</div>
                     <div className="max-w-md text-xs text-[var(--app-hint)]">{sessionError}</div>
                     <div className="flex gap-2">
                         <button
@@ -688,14 +688,14 @@ export default function SessionPage() {
                             onClick={() => navigate({ to: '/sessions', replace: true })}
                             className="rounded-md border border-[var(--app-border)] px-3 py-1.5 text-sm text-[var(--app-fg)] hover:bg-[var(--app-secondary-bg)]"
                         >
-                            Back to sessions
+                            {t('share.backToSessions')}
                         </button>
                         <button
                             type="button"
                             onClick={() => { void refetchSession() }}
                             className="rounded-md bg-[var(--app-button)] px-3 py-1.5 text-sm text-[var(--app-button-text)]"
                         >
-                            Retry
+                            {t('button.retry')}
                         </button>
                     </div>
                 </div>
@@ -703,7 +703,7 @@ export default function SessionPage() {
         }
         return (
             <div className="flex-1 flex items-center justify-center p-4">
-                <LoadingState label="Loading session…" className="text-sm" />
+                <LoadingState label={t('loading.session')} className="text-sm" />
             </div>
         )
     }

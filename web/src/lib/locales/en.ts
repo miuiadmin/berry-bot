@@ -1413,6 +1413,7 @@ export default {
   'syncing.message': 'Your data is being synchronized.',
   'reconnecting.message': 'Reconnecting...',
   'session.opening': 'Opening session…',
+  'session.pageError.title': 'Session unavailable',
   'session.pageAnnounce': '{title} — conversation',
   'session.files.resize': 'Resize the file panel',
   'session.notFoundReturning': 'Session not found. Returning to sessions…',

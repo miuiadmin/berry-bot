@@ -1417,6 +1417,7 @@ export default {
   'syncing.message': '正在同步您的数据。',
   'reconnecting.message': '正在重新连接...',
   'session.opening': '正在打开会话…',
+  'session.pageError.title': '会话暂时无法打开',
   'session.pageAnnounce': '{title} —— 会话页面',
   'session.files.resize': '调整文件面板宽度',
   'session.notFoundReturning': '会话不存在，正在返回会话列表…',
