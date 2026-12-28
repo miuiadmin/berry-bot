@@ -233,8 +233,9 @@ berry-importer catalog --settings /root/.berry-bot/settings.json --mysql "$MYSQL
 ### 2.4 迁移失败 / 切流后回滚
 
 - **导入阶段失败**：旧 SQLite 只读、未被修改；新 MySQL 可保留脏数据重跑（导入幂等：会话/消息按 id upsert、事件按确定性 `eventId` 去重），或删库重建后重来。先看 `import-report-*.json` 与 `migrate.sh` 输出定位。
-- **切流后回滚**（新栈异常）：停新栈（`systemctl stop berry-runner berry-hub`；若曾启用原型 `berry-web` 也一并停；或 `quickstart.sh stop`）→ 旧 TS 服务原样拉回（旧 SQLite 仍在原处，直接启动即可；若旧库被误动，用 `backups/legacy-<ts>-berry.db` 恢复并一并处理 `-wal`/`-shm`）→ runner 的 `BERRY_HUB_URL`、nginx/旧 Web、客户端入口指回旧 hub → 观察旧服务 `/health` 与日志。
-- **新库可保留不删**：新 MySQL / blobs / 导入报告留在原处，供排查与再次切流（幂等可重跑，不产生重复）；确认放弃新栈后再归档清理。旧 SQLite 备份不要随回滚删除。
+- **切流后回退到旧中枢（已不是常规手段）**：2026-12-27 02:32 切流后两套库各自增长、没有双向同步，旧中枢已于 2026-12-28 09:50 停用。回退到旧中枢等于丢掉切流后写进新库的全部数据——自 2026-12-27 12:54 起这一步在数据上不可逆。只有新中枢彻底起不来、又没有任何更新的可用构建时才考虑，动手前先把新库 `mysqldump` 一份留档。步骤：停新栈 → 旧 TS 服务拉回（旧 SQLite 在原处；若被误动用 `backups/legacy-<ts>-berry.db` 恢复并处理 `-wal`/`-shm`）→ runner 的 `BERRY_HUB_URL`、nginx、客户端入口指回旧 hub。
+- **Rust 栈内部的回滚才是常规手段**：换回上一个构建，不碰数据库——`deploy-hub.sh` 的健康门禁不过会自动退回；手工步骤与带迁移时的注意事项见 §3.5。
+- **新库保留不删**：新 MySQL / blobs / 导入报告留在原处，供排查与再次切流（导入幂等，可重跑，不产生重复）；确认放弃新栈后再归档清理。旧 SQLite 备份不要随回退删除。
 
 ---
 
@@ -330,14 +331,16 @@ cron 示例：`17 4 * * * /opt/berry/scripts/backup.sh --mysql ... --backup-dir 
 
 ### 3.5 升级与回滚
 
-- 升级：`build-release.sh --no-web` 出新包 → 停服务 → 备份（见上）→ 覆盖 `/opt/berry/bin` → 启动 →
-  `/health` 与 `smoke.sh` 验收。MySQL 迁移由新 hub 启动时自动、幂等执行（只增列/增表/增索引）。旧 Web 静态不在本套件发布路径（W4 由同一份 `web/` 构建产物替换）。
-- 回滚：停服务 → 放回上一版二进制（保留 `berry-hub.prev` 习惯）→ 若新版本已改动 schema 且不兼容，按备份恢复 MySQL 与 blobs → 启动。
-  因此**每次升级前必须先备份**。
+- 升级：只用 `bash rust/deploy/scripts/deploy-hub.sh`（从 `rust-rewrite` 的 tip 构建 → 迁移预检 → 备份 → 换装 → 健康门禁 → 台账；细则见 [`../deploy/README.md`](../deploy/README.md)）。不要手工 `install`/`mv` 中枢二进制。MySQL 迁移由新 hub 启动时自动执行，必须「只增不改、让上一个构建还能跑」（只加表、加可空列）。
+- 回滚：**常规是只换二进制、不碰数据库。** `deploy-hub.sh` 门禁不过会自动退回上一个构建；手工时停服务 → 放回 `berry-hub.prev-<label>` → 启动 → `/health` 与 `smoke.sh` 验收。对 98437059 之后的构建，中枢启动时容忍库里多出的迁移，所以带「只增」迁移的版本回滚不需要动 `_sqlx_migrations`——**也不要删它的行**：库里的结构已经变了，让旧构建对着新结构起来只会静默写错。
+  - 新版本带了不兼容的迁移（删列、改名、改类型、改约束）时，旧构建会起不来（日志 `migration … previously applied but is missing / has been modified`，主机的自愈会把 last-good 换回去）。此时先往前修：出一个不带该迁移的新构建。
+  - **按备份恢复 MySQL 与 blobs 是最后手段**：会丢掉备份之后的所有数据。只有确认可以接受时才做，做之前先把当前库 `mysqldump` 一份留档。每次升级前必须先有当天的备份（`deploy-hub.sh` 换装前会做）。
 
 ---
 
 ## 4. M4 切流演练清单（从旧 TS / 旧部署切到 Berry Rust）
+
+> 2026-12-28 注：本清单已于 12-27 02:32 执行（共存切流；当时 W2/W3 未完成）。第 5 条的「切换前停旧 hub 做最终 delta 导入」没有照做，实际是在线一致快照加分次增量导入；第 7 条「回滚到旧中枢」自此不再是可用手段（见 §2.4）——现在说的回滚是 Rust 栈内部换回上一个构建（§3.5）。
 
 1. **先演练（隔离环境）**：`bash rust/deploy/scripts/rehearse-legacy-import.sh --evidence-dir /tmp/berry-m4-evidence` 全绿（自动起 `berry-mysql-rehearsal:33309` 与临时 hub、自动清理；不碰运行栈）。拿到真实旧库副本后再 `--fixture /path/berry.db.copy --search-term <词>` 演练一遍；有失败先查 `--evidence-dir` 与上面 §2.4。
 2. 旧服务保持在线；先起新 hub + 一个 runner（不同端口/临时域名）；**前端仍为旧 Web（W4 后同一份 `web/` 构建产物经 Rust Core 接新 hub）**；不要以 web-next 原型作为切流/交付前端。
