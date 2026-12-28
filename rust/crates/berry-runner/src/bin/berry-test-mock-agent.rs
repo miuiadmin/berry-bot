@@ -170,6 +170,10 @@ fn scenario_updates(flag: &str) -> Vec<Value> {
 struct MockAgentOptions {
     delay_ms: u64,
     permission: bool,
+    /// `--permission-path`: the file the permission request edits (`x.txt` by default).
+    permission_path: Option<String>,
+    /// `--permission-allow-always`: the request's allow option means "always" (`allow_always`).
+    permission_allow_always: bool,
     question: bool,
     extras: Vec<Value>,
     /// Native session id returned by `session/new` and `session/load`
@@ -299,6 +303,8 @@ fn parse_args() -> MockAgentOptions {
     let mut options = MockAgentOptions {
         delay_ms: 0,
         permission: false,
+        permission_path: None,
+        permission_allow_always: false,
         question: false,
         extras: Vec::new(),
         session_id: "mock-session-1".to_string(),
@@ -326,6 +332,12 @@ fn parse_args() -> MockAgentOptions {
                 }
             }
             "--permission" => options.permission = true,
+            "--permission-path" => {
+                if let Some(v) = args.next() {
+                    options.permission_path = Some(v);
+                }
+            }
+            "--permission-allow-always" => options.permission_allow_always = true,
             "--question" => options.question = true,
             "--session-id" => {
                 if let Some(v) = args.next() {
@@ -488,6 +500,11 @@ async fn main() {
     }
     let delay_ms = options.delay_ms;
     let permission = options.permission;
+    let permission_path = options
+        .permission_path
+        .clone()
+        .unwrap_or_else(|| "x.txt".to_string());
+    let permission_allow_always = options.permission_allow_always;
     let question = options.question;
     let extras = options.extras;
     let mock_session_id = options.session_id.clone();
@@ -681,6 +698,7 @@ async fn main() {
                 let pending_responses = pending_responses.clone();
                 let prompt_id = id.clone();
                 let stop_reason = stop_reason.clone();
+                let permission_path = permission_path.clone();
                 tokio::spawn(async move {
                     // dsh's sidecar bridges, used as the plugins written for
                     // it use them.
@@ -880,11 +898,11 @@ async fn main() {
                                         "toolCallId": "tool-1",
                                         "title": "write_file",
                                         "kind": "edit",
-                                        "rawInput": {"path": "x.txt"}
+                                        "rawInput": {"path": permission_path}
                                     },
                                     "options": [
                                         {"optionId": "reject", "name": "Reject", "kind": "reject_once"},
-                                        {"optionId": "allow", "name": "Allow", "kind": "allow_once"}
+                                        {"optionId": "allow", "name": "Allow", "kind": if permission_allow_always { "allow_always" } else { "allow_once" }}
                                     ]
                                 }
                             }),

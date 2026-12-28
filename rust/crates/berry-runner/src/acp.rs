@@ -1718,8 +1718,47 @@ async fn handle_permission(id: Value, params: Option<&Value>, ctx: &ReaderCtx) {
         options.clone(),
     );
 
+    // What the request was about, for the rule an "always allow" leaves behind.
+    let requested = (record.title.clone(), record.input.clone());
+    // An "always allow" the person gave this session earlier answers the
+    // request, unless the sensitive-path valve guards it. The valve is also
+    // what `auto` mode still asks: everything else it answers itself.
+    let rule_allows = ctx.permissions.as_ref().is_some_and(|broker| {
+        broker.rule_allows(
+            &broker_session_id,
+            record.title.as_deref(),
+            record.input.as_ref(),
+        )
+    });
+    let guarded =
+        crate::permission_rules::subject_of(record.title.as_deref(), record.input.as_ref())
+            .sensitive();
+    if rule_allows {
+        let chosen = options
+            .iter()
+            .find(|o| o.kind == "allow_once" || o.kind == "allow_always")
+            .or_else(|| options.first())
+            .map(|o| o.option_id.clone())
+            .unwrap_or_default();
+        ctx.conn.send_value(json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {"outcome": {"outcome": "selected", "optionId": chosen}}
+        }));
+        let _ = ctx.events.send(
+            AdapterEvent::new(BerryEventPayload::PermissionResolved {
+                request_id,
+                option_id: Some(chosen),
+                outcome: "selected".into(),
+                resolved_by: Some("rule".into()),
+            })
+            .with_channel(Channel::Control),
+        );
+        return;
+    }
+
     match ctx.permission_mode {
-        PermissionMode::Auto => {
+        PermissionMode::Auto if !guarded => {
             let chosen = options
                 .iter()
                 .find(|o| o.kind == "allow_once" || o.kind == "allow_always")
@@ -1749,7 +1788,7 @@ async fn handle_permission(id: Value, params: Option<&Value>, ctx: &ReaderCtx) {
                 .with_channel(Channel::Control),
             );
         }
-        PermissionMode::Defer => {
+        PermissionMode::Auto | PermissionMode::Defer => {
             let Some(broker) = ctx.permissions.clone() else {
                 // No broker wired (e.g. a bare TurnRunner without a hub):
                 // cancel the request instead of hanging the agent.
@@ -1802,6 +1841,17 @@ async fn handle_permission(id: Value, params: Option<&Value>, ctx: &ReaderCtx) {
                 let (chosen, cancel_reason): (Option<String>, Option<String>) = match outcome {
                     WaitOutcome::Decision(Ok(decision)) => match decision.option_id {
                         Some(option) if options.iter().any(|o| o.option_id == option) => {
+                            // "Always" is the runner's to keep: the agent's grant dies with its process.
+                            if options
+                                .iter()
+                                .any(|o| o.option_id == option && o.kind == "allow_always")
+                            {
+                                broker.record_rule(
+                                    &session_id_task,
+                                    requested.0.as_deref(),
+                                    requested.1.as_ref(),
+                                );
+                            }
                             (Some(option), None)
                         }
                         Some(_) => (None, Some("invalid_option".to_string())),

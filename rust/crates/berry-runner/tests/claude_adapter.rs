@@ -698,3 +698,133 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"num_turns"
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn an_always_allow_answers_the_later_turns_of_the_session_unless_the_valve_guards_them() {
+    use berry_runner::PermissionBroker;
+
+    // One fake CLI per turn (a process per turn is how Claude runs): each asks
+    // permission for one command and writes the answer it got back.
+    let turn = |tag: &'static str, command: &'static str| {
+        let script = format!(
+            r#"#!/bin/sh
+read -r first_line
+printf '%s\n' '{{"type":"system","subtype":"init","session_id":"rules-1"}}'
+printf '%s\n' '{{"type":"control_request","request_id":"{tag}","request":{{"subtype":"can_use_tool","tool_name":"Bash","input":{{"command":"{command}"}},"tool_use_id":"tu_{tag}","decision_reason":"needs permission"}}}}'
+read -r response
+printf '%s\n' "$response" > "$(dirname "$0")/control-response.txt"
+printf '%s\n' '{{"type":"assistant","message":{{"id":"m1","content":[{{"type":"tool_use","id":"tu_{tag}","name":"Bash","input":{{"command":"{command}"}}}}]}}}}'
+printf '%s\n' '{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"tu_{tag}","content":"done"}}]}}}}'
+printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"num_turns":1}}'
+"#
+        );
+        write_fake_claude(&script)
+    };
+
+    let broker = Arc::new(PermissionBroker::new());
+    let run = |broker: Arc<PermissionBroker>,
+               path: std::path::PathBuf,
+               answer: Option<&'static str>| {
+        async move {
+            let adapter = ClaudeAdapter::from_spec(&format!("claude:{}", path.display()));
+            let runner =
+                TurnRunner::new("sess-rules", Arc::new(adapter)).with_permissions(broker.clone());
+            let events = Arc::new(Mutex::new(Vec::<BerryEvent>::new()));
+            let sink = events.clone();
+            let emit_broker = broker.clone();
+            let outcome = runner
+                .run_prompt(
+                    "turn_1".to_string(),
+                    "hi".to_string(),
+                    None,
+                    CancellationToken::new(),
+                    move |ev| {
+                        if let BerryEventPayload::PermissionRequested { request } = &ev.payload {
+                            let broker = emit_broker.clone();
+                            let session = ev.session_id.clone();
+                            let request_id = request.request_id.clone();
+                            let answer = answer.map(str::to_string);
+                            tokio::spawn(async move {
+                                let _ = broker.resolve(&session, &request_id, answer, None).await;
+                            });
+                        }
+                        sink.lock().unwrap().push(ev);
+                    },
+                )
+                .await;
+            assert_eq!(outcome.outcome, "completed");
+            let events = events.lock().unwrap().clone();
+            let requested = events
+                .iter()
+                .filter(|e| e.payload.type_name() == "permission.requested")
+                .count();
+            let resolved = events.iter().find_map(|e| match &e.payload {
+                BerryEventPayload::PermissionResolved {
+                    option_id,
+                    resolved_by,
+                    ..
+                } => Some((option_id.clone(), resolved_by.clone())),
+                _ => None,
+            });
+            let response: serde_json::Value = serde_json::from_str(
+                std::fs::read_to_string(path.parent().unwrap().join("control-response.txt"))
+                    .unwrap()
+                    .trim(),
+            )
+            .unwrap();
+            (
+                requested,
+                resolved,
+                response["response"]["response"]["behavior"].clone(),
+            )
+        }
+    };
+
+    // The first time it is asked, and the person says always.
+    let path = turn("t1", "git commit -m a");
+    let (requested, resolved, behavior) =
+        run(broker.clone(), path.clone(), Some("allow_always")).await;
+    assert_eq!(
+        (requested, resolved, behavior.clone()),
+        (
+            1,
+            Some((Some("allow_always".into()), Some("client".into()))),
+            serde_json::json!("allow")
+        )
+    );
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+
+    // A later turn of the session, another process: not asked, answered by the rule.
+    let path = turn("t2", "git commit -m b");
+    let (requested, resolved, behavior) = run(broker.clone(), path.clone(), None).await;
+    assert_eq!(requested, 0, "a later turn is not asked again");
+    assert_eq!(
+        resolved,
+        Some((Some("allow_once".into()), Some("rule".into())))
+    );
+    assert_eq!(behavior, serde_json::json!("allow"));
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+
+    // Another subcommand is not what was allowed: asked.
+    let path = turn("t3", "git push");
+    let (requested, _, _) = run(broker.clone(), path.clone(), Some("reject_once")).await;
+    assert_eq!(requested, 1);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+
+    // The valve: a credential is asked every time, whatever was allowed before.
+    let path = turn("t4", "git commit -m a && cat ~/.ssh/id_rsa");
+    let (requested, _, _) = run(broker.clone(), path.clone(), Some("reject_once")).await;
+    assert_eq!(requested, 1);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    let path = turn("t5", "cat ~/.ssh/id_rsa");
+    let (requested, _, _) = run(broker.clone(), path.clone(), Some("allow_always")).await;
+    assert_eq!(
+        requested, 1,
+        "a guarded request is asked even after an always"
+    );
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    let path = turn("t6", "cat ~/.ssh/id_rsa");
+    let (requested, _, _) = run(broker.clone(), path.clone(), Some("reject_once")).await;
+    assert_eq!(requested, 1, "and the always left nothing behind for it");
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}

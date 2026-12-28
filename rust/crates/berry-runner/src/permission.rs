@@ -10,10 +10,13 @@
 //! waiter even when the `request_id` collides.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value;
 use tokio::sync::{Mutex, oneshot};
+
+use crate::permission_rules::{PermissionRules, Subject, subject_of};
 
 /// Key identifying a pending waiter: `(session_id, request_id)`.
 type BrokerKey = (String, String);
@@ -46,16 +49,67 @@ struct PendingPermission {
     tx: oneshot::Sender<PermissionDecision>,
 }
 
-/// Shared pending-permission table.
+/// Shared pending-permission table, and the rules the sessions' "always
+/// allow" answers left behind ([`crate::permission_rules`]).
 #[derive(Debug, Default)]
 pub struct PermissionBroker {
     pending: Mutex<HashMap<BrokerKey, PendingPermission>>,
     next_generation: AtomicU64,
+    rules: PermissionRules,
 }
 
 impl PermissionBroker {
+    /// A broker whose rules outlive the process: kept under `state_dir`
+    /// (`permission-rules.json`); [`PermissionBroker::new`] keeps them for
+    /// this process only.
+    pub fn with_state_dir(state_dir: Option<PathBuf>) -> Self {
+        Self {
+            rules: PermissionRules::open(state_dir),
+            ..Self::default()
+        }
+    }
+
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// What a request is about, as its record says.
+    pub fn subject<'a>(&self, title: Option<&'a str>, input: Option<&'a Value>) -> Subject<'a> {
+        subject_of(title, input)
+    }
+
+    /// Whether the sensitive-path valve guards a request: it is put to the
+    /// person every time, whatever rule or mode would answer it otherwise.
+    pub fn guarded(&self, title: Option<&str>, input: Option<&Value>) -> bool {
+        subject_of(title, input).sensitive()
+    }
+
+    /// Whether an "always allow" the person gave this session earlier answers
+    /// the request — and the valve does not guard it.
+    pub fn rule_allows(
+        &self,
+        session_id: &str,
+        title: Option<&str>,
+        input: Option<&Value>,
+    ) -> bool {
+        !self.guarded(title, input) && self.rules.allows(session_id, &subject_of(title, input))
+    }
+
+    /// Record what an "always allow" for the request leaves behind for the
+    /// session; `false` when it leaves nothing (a guarded request, or nothing
+    /// to go on), and the answer counted for this one time only.
+    pub fn record_rule(
+        &self,
+        session_id: &str,
+        title: Option<&str>,
+        input: Option<&Value>,
+    ) -> bool {
+        self.rules.record(session_id, &subject_of(title, input))
+    }
+
+    /// The rules a session has been given.
+    pub fn rules_of(&self, session_id: &str) -> Vec<crate::permission_rules::Rule> {
+        self.rules.rules_of(session_id)
     }
 
     /// Register a waiter for `(session_id, request_id)`. Await
@@ -267,6 +321,29 @@ mod tests {
         );
         let decision_b = b.receiver.await.expect("sess-b decision");
         assert_eq!(decision_b.option_id.as_deref(), Some("allow"));
+    }
+
+    #[test]
+    fn an_always_allow_answers_later_turns_unless_the_valve_guards_them() {
+        let broker = PermissionBroker::new();
+        let bash = |command: &str| {
+            (
+                Some("Bash"),
+                Some(serde_json::json!({ "command": command })),
+            )
+        };
+        let (title, input) = bash("git commit -m \"a\"");
+        assert!(!broker.rule_allows("s1", title, input.as_ref()));
+        assert!(broker.record_rule("s1", title, input.as_ref()));
+        let (title, input) = bash("git commit -m \"later turn\"");
+        assert!(broker.rule_allows("s1", title, input.as_ref()));
+        assert!(!broker.rule_allows("s2", title, input.as_ref()));
+        // Guarded: asked every time, whatever was allowed before.
+        let (title, input) = bash("cat ~/.ssh/id_rsa");
+        assert!(broker.guarded(title, input.as_ref()));
+        assert!(!broker.rule_allows("s1", title, input.as_ref()));
+        assert!(!broker.record_rule("s1", title, input.as_ref()));
+        assert_eq!(broker.rules_of("s1").len(), 1);
     }
 
     #[tokio::test]

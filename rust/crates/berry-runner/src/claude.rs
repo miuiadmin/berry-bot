@@ -694,6 +694,28 @@ fn spawn_claude_permission(
             write_claude_control_response(&stdin, &native_request_id, deny_result).await;
             return;
         };
+        // An "always allow" the person gave this session earlier answers it,
+        // unless the sensitive-path valve guards it: said as resolved by the
+        // rule, and not asked at all.
+        if broker.rule_allows(&session_id, Some(&request.tool_name), Some(&request.input)) {
+            let _ = events.send(
+                AdapterEvent::new(BerryEventPayload::PermissionResolved {
+                    request_id: internal_id,
+                    option_id: Some("allow_once".to_string()),
+                    outcome: "selected".to_string(),
+                    resolved_by: Some("rule".to_string()),
+                })
+                .with_channel(Channel::Control)
+                .with_native_type("control_request/can_use_tool"),
+            );
+            write_claude_control_response(
+                &stdin,
+                &native_request_id,
+                claude_allow_response(&input, None),
+            )
+            .await;
+            return;
+        }
         let registration = broker
             .register(session_id.clone(), internal_id.clone())
             .await;
@@ -719,6 +741,13 @@ fn spawn_claude_permission(
                     "allow_once" | "allow_always" | "allow" | "accept"
                 ) {
                     let result = if option == "allow_always" {
+                        // Claude forgets its rules with the process (one per
+                        // turn); the runner keeps what "always" meant.
+                        broker.record_rule(
+                            &session_id,
+                            Some(&request.tool_name),
+                            Some(&request.input),
+                        );
                         claude_allow_response(&input, suggestions.as_ref())
                     } else {
                         claude_allow_response(&input, None)

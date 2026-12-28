@@ -4121,6 +4121,44 @@ async fn handle_codex_approval(
         }));
         return;
     };
+    // An "always allow" the person gave this session earlier answers it,
+    // unless the sensitive-path valve guards it: answered as the once-option
+    // Codex knows, said as resolved by the rule, and not asked at all.
+    if broker.rule_allows(
+        &ctx.session_id,
+        record.title.as_deref(),
+        record.input.as_ref(),
+    ) {
+        let once = record
+            .options
+            .iter()
+            .find(|option| option.kind == "allow_once")
+            .map(|option| option.option_id.clone())
+            .unwrap_or_else(|| "accept".to_string());
+        let _ = ctx.events.send(
+            AdapterEvent::new(BerryEventPayload::PermissionResolved {
+                request_id: request_id.clone(),
+                option_id: Some(once.clone()),
+                outcome: "selected".to_string(),
+                resolved_by: Some("rule".to_string()),
+            })
+            .with_channel(Channel::Control)
+            .with_native_type("server_request/approval"),
+        );
+        ctx.conn.send_value(json!({
+            "id": id,
+            "result": codex_approval_response(method, Some(&once), &params)
+        }));
+        return;
+    }
+    // What the request was about, and which of its options mean "always".
+    let requested = (record.title.clone(), record.input.clone());
+    let always: Vec<String> = record
+        .options
+        .iter()
+        .filter(|option| option.kind == "allow_always")
+        .map(|option| option.option_id.clone())
+        .collect();
     let registration = broker
         .register(ctx.session_id.clone(), request_id.clone())
         .await;
@@ -4143,6 +4181,14 @@ async fn handle_codex_approval(
         match outcome {
             ApprovalWait::Decision(Ok(decision)) => {
                 if let Some(option_id) = decision.option_id.clone() {
+                    // "Always" is the runner's to keep: Codex's session grant dies with its process.
+                    if always.contains(&option_id) {
+                        broker.record_rule(
+                            &session_id_task,
+                            requested.0.as_deref(),
+                            requested.1.as_ref(),
+                        );
+                    }
                     let _ = events.send(codex_permission_resolved_event(
                         request_id_task,
                         Some(option_id.clone()),

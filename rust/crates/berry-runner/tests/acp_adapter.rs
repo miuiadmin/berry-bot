@@ -1129,3 +1129,136 @@ async fn acp_adapter_defer_question_cancels_when_turn_cancelled() {
     assert_eq!(event_types.last(), Some(&"turn.ended"));
     assert_eq!(broker.pending_count().await, 0);
 }
+
+#[tokio::test]
+async fn acp_adapter_an_always_allow_answers_later_turns_and_the_valve_is_what_auto_still_asks() {
+    // One turn of the mock agent asking to edit `path`; `answer` is what the
+    // client decides when asked; answers what was asked and how it was resolved.
+    let run = |mode: PermissionMode,
+               path: &'static str,
+               always: bool,
+               answer: Option<&'static str>| {
+        let broker = broker_clone();
+        let mut args = vec![
+            mock_agent_path(),
+            "--permission".to_string(),
+            "--permission-path".to_string(),
+            path.to_string(),
+        ];
+        if always {
+            args.push("--permission-allow-always".to_string());
+        }
+        let adapter = AcpAdapter::with_permission_mode(args, mode);
+        let runner =
+            TurnRunner::new("sess-rules-acp", Arc::new(adapter)).with_permissions(broker.clone());
+        let events = Arc::new(Mutex::new(Vec::<BerryEvent>::new()));
+        let sink = events.clone();
+        async move {
+            let outcome = runner
+                .run_prompt(
+                    "turn_1".to_string(),
+                    "hi".to_string(),
+                    None,
+                    CancellationToken::new(),
+                    move |ev| {
+                        if let BerryEventPayload::PermissionRequested { request } = &ev.payload {
+                            let broker = broker.clone();
+                            let session = ev.session_id.clone();
+                            let request_id = request.request_id.clone();
+                            let answer = answer.map(str::to_string);
+                            tokio::spawn(async move {
+                                let _ = broker.resolve(&session, &request_id, answer, None).await;
+                            });
+                        }
+                        sink.lock().unwrap().push(ev);
+                    },
+                )
+                .await;
+            let events = events.lock().unwrap().clone();
+            let requested = events
+                .iter()
+                .filter(|e| e.payload.type_name() == "permission.requested")
+                .count();
+            let resolved_by = events.iter().find_map(|e| match &e.payload {
+                BerryEventPayload::PermissionResolved { resolved_by, .. } => resolved_by.clone(),
+                _ => None,
+            });
+            (outcome.outcome, requested, resolved_by)
+        }
+    };
+    // The broker is one for the whole session: its rules outlive each turn.
+    static BROKER: std::sync::OnceLock<Arc<PermissionBroker>> = std::sync::OnceLock::new();
+    fn broker_clone() -> Arc<PermissionBroker> {
+        BROKER
+            .get_or_init(|| Arc::new(PermissionBroker::new()))
+            .clone()
+    }
+
+    // Asked, and the person says always.
+    let (outcome, requested, resolved_by) = run(
+        PermissionMode::Defer,
+        "~/code/app/src/a.rs",
+        true,
+        Some("allow"),
+    )
+    .await;
+    assert_eq!(
+        (outcome.as_str(), requested, resolved_by.as_deref()),
+        ("completed", 1, Some("client"))
+    );
+
+    // A later turn of the session, another file in that directory: not asked, answered by the rule.
+    let (outcome, requested, resolved_by) = run(
+        PermissionMode::Defer,
+        "~/code/app/src/deep/b.rs",
+        false,
+        None,
+    )
+    .await;
+    assert_eq!(
+        (outcome.as_str(), requested, resolved_by.as_deref()),
+        ("completed", 0, Some("rule"))
+    );
+
+    // Another directory is not what was allowed: asked.
+    let (outcome, requested, _) = run(
+        PermissionMode::Defer,
+        "~/code/other/c.rs",
+        false,
+        Some("reject"),
+    )
+    .await;
+    assert_eq!((outcome.as_str(), requested), ("completed", 1));
+
+    // The valve: an edit to a credential is asked every time, "always" leaves nothing behind for it.
+    let (_, requested, _) = run(
+        PermissionMode::Defer,
+        "~/.aws/credentials",
+        true,
+        Some("allow"),
+    )
+    .await;
+    assert_eq!(requested, 1);
+    let (_, requested, _) = run(
+        PermissionMode::Defer,
+        "~/.aws/credentials",
+        false,
+        Some("reject"),
+    )
+    .await;
+    assert_eq!(
+        requested, 1,
+        "asked again: nothing was recorded for a guarded request"
+    );
+
+    // `auto` mode answers itself what is not guarded, and asks what is.
+    let (_, requested, resolved_by) =
+        run(PermissionMode::Auto, "~/code/app/d.md", false, None).await;
+    assert_eq!(
+        (requested, resolved_by.as_deref()),
+        (1, Some("runner_auto"))
+    );
+    let (_, requested, resolved_by) =
+        run(PermissionMode::Auto, "~/.ssh/config", false, Some("reject")).await;
+    assert_eq!((requested, resolved_by.as_deref()), (1, Some("client")));
+}

@@ -787,3 +787,20 @@
 - **`messages/queued-state` 的答案来自任务列表**：行 id 或 `clientLocalId` 命中一个仍在等时间的任务 → `queuedLocalIds`；任务没了（别处取消）→ 什么都不报，旧壳的 connect 对账（`reconcileQueuedStateAfterConnect`）就把这行丢掉；任务已发（`runCount 1`）→ 走那一行自己的状态。此前按 id 形状直接答「在队列里」，被取消的任务在页面里留下幽灵行——2026-12-29 02:10 线上复现，三行。
 - **任务列表不把定时发送列两遍**：旧 `GET /api/sessions/{id}/tasks` 不列出 active 的一次性任务（它是 定时发送 分区的那一行，不是「循环 · 每分钟 · 已发送 0/1」）；暂停的一次性任务照列（只有那里能恢复或删它）。中枢的 `session_task_summaries`（会话列表的 `activeTaskCount` / `nextTaskRunAt`）同样不计带 `client_local_id` 的任务。
 - **别处取消、当场撤行**：数据层记住每个会话上次被 served 的定时行 id（`ServedSchedules`，存浏览器 `localStorage`，刷新后仍知道）；之后的任务列表 / 最新页里少了的 id，向 `POST …/messages/states` 问一次——没有行、或行是 `cancelled` → 发 `message-cancelled`，旧壳按自己的词丢掉每一份；有一行在路上（已发）→ 不说，等那一行原位替换。states 读不到时不答、下次再问。之所以不靠旧壳的 connect 对账（`reconcileQueuedStateAfterConnect`）：02:35 线上复现，打开页面 8 秒内它一次都没跑，幽灵行照样在。
+
+## 23. 「总是允许」跨轮 + 敏感路径阀（2026-12-29 凌晨，runner）
+
+旧栈里 Claude / Codex 的「总是允许」只管当轮：Berry 每轮起一个新进程，agent 自己记的规则随进程消失；ACP agent 的「本会话允许」也一样。现在由 runner 记（`berry-runner/src/permission_rules.rs`，文件 `permission-rules.json` 在 runner 状态目录下，跨进程重启），三个适配器（Claude `can_use_tool`、ACP `session/request_permission`、Codex approval）都走同一套：
+
+- **请求是什么**（`subject_of`，读统一记录的 title + input）：有 `command`/`cmd` → 命令；有 `path`/`file_path`/`filePath`/`notebook_path`/`filename`/`file`/`uri`/`grantRoot` → 文件；否则按工具名。
+- **规则**（`Rule {scope, prefix}`）：命令 → 首词，`git`/`npm`/`cargo`/`docker`/`kubectl`… 这类带子命令的取两词（`git commit`、`npm run`、`cargo test`）；复合命令（`&&`、`||`、`|`、`;`、换行分隔）**每一段都要有规则**才自动放行，记的时候也按段各记一条；文件 → 所在目录（其下都算）；其余 → 工具名。匹配是前缀相等，不是 `starts_with`。
+- **答「总是允许」时记规则**：选项 `kind == "allow_always"`（Claude 的 `allow_always`、Codex 的 `accept_for_session`/`accept_session`、ACP agent 自己的 allow_always）。当次照旧放行（Claude 仍带 `updatedPermissions`），同时 runner 记下。
+- **后来的请求先查规则**：命中且不在阀内 → 不问，直接答允许，只发 `permission.resolved {resolvedBy: "rule", optionId: 当次的 allow_once}`，**不发** `permission.requested`（不推送、不打扰）。
+- **敏感路径阀**（`sensitive_paths.rs`，问的人每次都问，规则记不下、也匹配不上）：
+  - 目录段 `.ssh`、`.aws`、`.gnupg`、`.kube`、`.docker`、`.berry-bot`、`.berry-runner`、`.config/gcloud`、`.config/gh`、`Library/Keychains`、`Library/LaunchAgents`、`Library/LaunchDaemons`；`.git` 目录本身及其 `config`/`HEAD`/`index`/`hooks`（`.git/objects` 不算，git 命令天天碰）。
+  - 文件名：`id_rsa*`/`id_ed25519*`/`id_sk*`…、`.env*`、`.netrc`、`.git-credentials`、`credentials(.json/.yaml/.yml)`、`.gitconfig`、`.npmrc`、`.pypirc`、`.zshrc`/`.bashrc`/`.bash_profile`/`.profile`、`.claude.json`、`hub.env`、`alert.env`、`authorized_keys`、`known_hosts`；后缀 `.pem`/`.key`/`.p12`/`.pfx`/`.keystore`；`.claude/`、`.berry*`、`.dsh/`、`.codex/`、`.cursor/`、`.config/` 下的 `settings.json`/`config.json`。
+  - **家目录之外**（知道 `$HOME` 时，不在家目录下的绝对路径都算）——**临时目录除外**：`/tmp`、`/private/tmp`、`/var/folders`、`/dev/shm`、`$TMPDIR`（agent 整天在里面干活）。不知道家目录时按系统目录表（`/etc`、`/System`、`/usr`、`/var`、`/Library`、`/bin`、`/sbin`、`/boot`、`/proc`、`/sys`、`/dev`、`/root`、`/opt`、`/Applications`…）。
+  - 命令按文本判：按空白切词，每个像路径的词和每个词的文件名都过一遍（`cat ~/.ssh/id_rsa`、`cp .env .env.backup`、`echo x >> /etc/hosts` 都算）；带 `sudo` 的命令一律算。
+- **ACP `auto` 模式也过阀**：不在阀内的照旧自动放行（`resolvedBy: "runner_auto"`），阀内的改为问人。
+- 每个会话最多 300 条规则（旧的先去）；`PermissionBroker::with_state_dir` 才落盘（线上 runner 的 ws 路径），`new()` 只在内存里（测试、裸 TurnRunner）。
+- 规则跟着机器走：会话在哪台机器跑，规则就在哪台机器的 runner 里；换机器（交接）不带走。
