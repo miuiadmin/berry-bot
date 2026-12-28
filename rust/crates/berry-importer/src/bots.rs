@@ -4,8 +4,9 @@
 //! A bot keeps its id and name; its home chat is the session of the same id
 //! on the new hub. A bot still being made when the old hub stopped is
 //! failed, as the new hub fails its own; a bot whose home chat did not come
-//! over is failed too, and says so. A receipt comes over only while
-//! something still waits on it — the new hub looks at it at its start.
+//! over is failed too, and says so — unless its owner had archived it: it
+//! stays archived. A receipt comes over only while something still waits on
+//! it — the new hub looks at it at its start.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -77,6 +78,13 @@ pub async fn import_legacy_bots_async(
                     None,
                 )
             }
+            // An archived bot stays as its owner left it. Its home chat may
+            // not have come over (an older machine's); that is no fault of it.
+            (Some("archived"), _) => (
+                "archived".to_string(),
+                text(bot, "last_error"),
+                home.filter(|_| home_known),
+            ),
             (_, false) if home.is_some() => {
                 home_chats_missing += 1;
                 (
