@@ -206,11 +206,10 @@ mod tests {
 // ---------------------------------------------------------------------------
 
 use berry_protocol::session_list::{
-    SessionListRow, bucket_running_session_ids, deduplicate_session_ids,
-    group_session_machines,
-    filter_session_ids_for_list_status, filter_working_session_ids, is_sidebar_empty_session_stub,
-    SessionGroup, SessionGroupRow, prepare_sidebar_session_ids, session_dedup_key,
-    should_show_session_in_sidebar, group_session_rows,
+    SessionGroup, SessionGroupRow, SessionListRow, bucket_running_session_ids,
+    deduplicate_session_ids, filter_session_ids_for_list_status, filter_working_session_ids,
+    group_session_machines, group_session_rows, is_sidebar_empty_session_stub,
+    prepare_sidebar_session_ids, session_dedup_key, should_show_session_in_sidebar,
 };
 
 fn list_row(row_json: &str) -> Result<SessionListRow, String> {
@@ -352,8 +351,8 @@ pub fn group_sessions_json(
 
 /// `groupByMachine`: machine groups (in order) from directory groups as JSON.
 pub fn group_session_machines_json(groups_json: &str) -> Result<String, String> {
-    let groups: Vec<SessionGroup> = serde_json::from_str(groups_json)
-        .map_err(|err| format!("session groups: {err}"))?;
+    let groups: Vec<SessionGroup> =
+        serde_json::from_str(groups_json).map_err(|err| format!("session groups: {err}"))?;
     let machines = group_session_machines(&groups);
     serde_json::to_string(&machines).map_err(|err| err.to_string())
 }

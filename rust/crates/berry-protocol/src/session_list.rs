@@ -371,7 +371,11 @@ pub struct SessionMachineGroup {
     pub latest_order_at: i64,
 }
 
-fn group_order_fields(row: &SessionGroupRow, archiving: bool, reopening: bool) -> SessionOrderFields {
+fn group_order_fields(
+    row: &SessionGroupRow,
+    archiving: bool,
+    reopening: bool,
+) -> SessionOrderFields {
     SessionOrderFields {
         id: row.id.clone(),
         created_at: Some(row.created_at),
@@ -391,7 +395,11 @@ fn group_order_fields(row: &SessionGroupRow, archiving: bool, reopening: bool) -
     }
 }
 
-fn with_archived(row: &SessionGroupRow, archiving: &HashSet<String>, reopening: &HashSet<String>) -> bool {
+fn with_archived(
+    row: &SessionGroupRow,
+    archiving: &HashSet<String>,
+    reopening: &HashSet<String>,
+) -> bool {
     if archiving.contains(&row.id) {
         false
     } else {
@@ -400,7 +408,12 @@ fn with_archived(row: &SessionGroupRow, archiving: &HashSet<String>, reopening: 
 }
 
 /// Descending `order`, ascending `key` as the tiebreak.
-pub fn compare_desc_with_key_tiebreak(a_order: i64, a_key: &str, b_order: i64, b_key: &str) -> Ordering {
+pub fn compare_desc_with_key_tiebreak(
+    a_order: i64,
+    a_key: &str,
+    b_order: i64,
+    b_key: &str,
+) -> Ordering {
     match b_order.cmp(&a_order) {
         Ordering::Equal => a_key.cmp(b_key),
         other => other,
@@ -463,17 +476,24 @@ pub fn group_session_rows(
                 )
             };
             ranked.sort_by(|a, b| {
-                compare_session_rows(&order_fields(a), &order_fields(b), sort, active_first)
-                    .cmp(&0)
+                compare_session_rows(&order_fields(a), &order_fields(b), sort, active_first).cmp(&0)
             });
             ranked.sort_by(|a, b| {
                 if a.pinned != b.pinned {
-                    return if a.pinned { Ordering::Less } else { Ordering::Greater };
+                    return if a.pinned {
+                        Ordering::Less
+                    } else {
+                        Ordering::Greater
+                    };
                 }
                 let archived_a = with_archived(a, archiving, reopening);
                 let archived_b = with_archived(b, archiving, reopening);
                 if archived_a != archived_b {
-                    return if archived_a { Ordering::Greater } else { Ordering::Less };
+                    return if archived_a {
+                        Ordering::Greater
+                    } else {
+                        Ordering::Less
+                    };
                 }
                 Ordering::Equal
             });
@@ -526,12 +546,7 @@ pub fn group_session_rows(
                 Ordering::Greater
             };
         }
-        compare_desc_with_key_tiebreak(
-            a.latest_order_at,
-            &a.key,
-            b.latest_order_at,
-            &b.key,
-        )
+        compare_desc_with_key_tiebreak(a.latest_order_at, &a.key, b.latest_order_at, &b.key)
     });
     groups
 }
@@ -749,7 +764,11 @@ mod tests {
             let mut unique = machine_keys.clone();
             unique.sort();
             unique.dedup();
-            assert_eq!(unique.len(), machine_keys.len(), "{name}: one machine group each");
+            assert_eq!(
+                unique.len(),
+                machine_keys.len(),
+                "{name}: one machine group each"
+            );
         }
     }
 }

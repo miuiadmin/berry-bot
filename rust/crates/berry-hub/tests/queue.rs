@@ -1282,7 +1282,10 @@ async fn the_first_live_delta_of_a_turn_is_noted_once_without_message_text() {
     let payload = &items[0]["payload"];
     assert_eq!(payload["turnId"], "turn_1");
     assert_eq!(payload["kind"], "message.delta");
-    assert!(payload["firstLiveMs"].as_i64().unwrap_or(-1) >= 0, "{payload}");
+    assert!(
+        payload["firstLiveMs"].as_i64().unwrap_or(-1) >= 0,
+        "{payload}"
+    );
     assert!(
         payload["sinceTurnStartedMs"].as_i64().unwrap_or(-1) >= 0,
         "{payload}"

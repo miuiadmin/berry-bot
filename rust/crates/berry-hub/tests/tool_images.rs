@@ -231,7 +231,11 @@ async fn an_assistant_image_is_a_file_the_page_is_told_of() {
     assert_eq!(payload["source"]["media_type"], "image/png");
     assert_eq!(payload["imageId"], file_id);
     assert_eq!(payload["mimeType"], "image/png");
-    assert!(payload["fileName"].as_str().is_some_and(|name| name.ends_with(".png")));
+    assert!(
+        payload["fileName"]
+            .as_str()
+            .is_some_and(|name| name.ends_with(".png"))
+    );
     assert!(
         payload.to_string().len() < 1024,
         "no inline bytes in the forwarded event: {payload}"

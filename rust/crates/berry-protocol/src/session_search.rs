@@ -127,9 +127,7 @@ pub fn search_field_includes_query(value: &str, query: &str) -> bool {
     if query.is_empty() {
         return true;
     }
-    value
-        .to_lowercase()
-        .contains(&query.to_lowercase())
+    value.to_lowercase().contains(&query.to_lowercase())
 }
 
 /// True when the query sits on an alphanumeric boundary (`home` matches
@@ -159,7 +157,11 @@ pub fn search_field_has_boundary_match(value: &str, query: &str) -> bool {
             return true;
         }
         // An overlapping match may start before this one ends; step by one char.
-        let step = haystack[index..].chars().next().map(char::len_utf8).unwrap_or(1);
+        let step = haystack[index..]
+            .chars()
+            .next()
+            .map(char::len_utf8)
+            .unwrap_or(1);
         from = index + step;
         if from >= haystack.len() {
             break;
@@ -179,7 +181,10 @@ fn field_values<'a>(row: &'a SessionSearchRow, field: &str) -> Vec<&'a str> {
         "id" => vec![row.id.as_str()],
         _ => Vec::new(),
     };
-    values.into_iter().filter(|value| !value.is_empty()).collect()
+    values
+        .into_iter()
+        .filter(|value| !value.is_empty())
+        .collect()
 }
 
 fn all_values(row: &SessionSearchRow) -> Vec<&str> {
@@ -208,11 +213,7 @@ fn field_values_have_boundary(values: &[&str], term: &str) -> bool {
         .any(|value| search_field_has_boundary_match(value, term))
 }
 
-fn best_weighted_hit_for_term(
-    row: &SessionSearchRow,
-    term: &str,
-    wildcard: bool,
-) -> (f64, bool) {
+fn best_weighted_hit_for_term(row: &SessionSearchRow, term: &str, wildcard: bool) -> (f64, bool) {
     let mut best_weight = 0.0f64;
     let mut best_boundary = false;
     let mut best_contribution = 0.0f64;
@@ -330,9 +331,11 @@ pub fn session_matches_query(row: &SessionSearchRow, query: &str) -> bool {
     if terms.is_empty() {
         return true;
     }
-    terms
-        .iter()
-        .all(|term| values.iter().any(|value| search_field_includes_query(value, term)))
+    terms.iter().all(|term| {
+        values
+            .iter()
+            .any(|value| search_field_includes_query(value, term))
+    })
 }
 
 #[cfg(test)]
@@ -433,10 +436,17 @@ mod tests {
     fn exact_title_outranks_a_phrase_and_matches_are_substring() {
         let rows = vec![row("e", "Status"), row("ph", "Status report")];
         let index = build_session_search_index(&rows, "status");
-        assert_eq!(index.scores[0].score, 10.0 * BOUNDARY_BONUS + EXACT_TITLE_BONUS);
+        assert_eq!(
+            index.scores[0].score,
+            10.0 * BOUNDARY_BONUS + EXACT_TITLE_BONUS
+        );
         assert_eq!(index.scores[1].score, 10.0 * BOUNDARY_BONUS);
         assert!(session_matches_query(&rows[0], "tat"));
         assert!(session_matches_query(&rows[0], "  "));
-        assert!(build_session_search_index(&rows, "   ").matched_ids.is_empty());
+        assert!(
+            build_session_search_index(&rows, "   ")
+                .matched_ids
+                .is_empty()
+        );
     }
 }

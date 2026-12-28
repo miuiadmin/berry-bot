@@ -44,7 +44,9 @@ pub fn event_holds_images(event: &BerryEvent) -> bool {
         BerryEventPayload::ToolCompleted { tool } | BerryEventPayload::ToolFailed { tool } => {
             output_holds_images(tool.output.as_ref())
         }
-        BerryEventPayload::ArtifactImage { source, .. } => source.as_ref().is_some_and(is_inline_source),
+        BerryEventPayload::ArtifactImage { source, .. } => {
+            source.as_ref().is_some_and(is_inline_source)
+        }
         _ => false,
     }
 }
@@ -269,7 +271,8 @@ async fn keep_block(
         "toolName": tool_name,
     });
     let label = tool_name.unwrap_or("image");
-    let Some(kept) = store_image(state, namespace, session_id, label, &bytes, &mime, metadata).await
+    let Some(kept) =
+        store_image(state, namespace, session_id, label, &bytes, &mime, metadata).await
     else {
         return false;
     };
@@ -305,7 +308,10 @@ async fn keep_artifact_image(
         "kind": "artifact-image",
         "sourceImageId": image_id,
     });
-    let Some(kept) = store_image(state, namespace, session_id, "image", &bytes, &mime, metadata).await
+    let Some(kept) = store_image(
+        state, namespace, session_id, "image", &bytes, &mime, metadata,
+    )
+    .await
     else {
         return false;
     };
@@ -378,13 +384,7 @@ pub async fn keep_for_event(
             ..
         } => {
             if keep_artifact_image(
-                state,
-                namespace,
-                session_id,
-                image_id,
-                file_name,
-                mime_type,
-                source,
+                state, namespace, session_id, image_id, file_name, mime_type, source,
             )
             .await
             {
@@ -429,14 +429,13 @@ mod tests {
         let bytes = source_bytes(&json!({ "type": "base64", "data": PNG })).expect("bytes");
         assert_eq!(sniff_mime(&bytes.0), Some("image/png"));
         assert!(bytes.1.is_none());
-        let url = source_bytes(&json!({ "type": "url", "url": format!("data:image/png;base64,{PNG}") }))
-            .expect("bytes from a data url");
+        let url =
+            source_bytes(&json!({ "type": "url", "url": format!("data:image/png;base64,{PNG}") }))
+                .expect("bytes from a data url");
         assert_eq!(url.1.as_deref(), Some("image/png"));
         // Not an image to keep.
         assert!(source_bytes(&json!({ "type": "file", "file_id": "file_img1" })).is_none());
-        assert!(
-            source_bytes(&json!({ "type": "base64", "data": "%%%not base64%%%" })).is_none()
-        );
+        assert!(source_bytes(&json!({ "type": "base64", "data": "%%%not base64%%%" })).is_none());
         // An assistant image with inline bytes is one to keep; a file id or
         // a path description is not.
         let payload: BerryEventPayload = serde_json::from_value(json!({
@@ -445,14 +444,24 @@ mod tests {
             "source": { "type": "base64", "data": PNG }
         }))
         .expect("payload");
-        assert!(event_holds_images(&BerryEvent::new("e2", "s1", berry_protocol::Channel::default(), payload)));
+        assert!(event_holds_images(&BerryEvent::new(
+            "e2",
+            "s1",
+            berry_protocol::Channel::default(),
+            payload
+        )));
         let payload: BerryEventPayload = serde_json::from_value(json!({
             "type": "artifact.image",
             "imageId": "img_2",
             "source": { "type": "file", "file_id": "file_img1" }
         }))
         .expect("payload");
-        assert!(!event_holds_images(&BerryEvent::new("e3", "s1", berry_protocol::Channel::default(), payload)));
+        assert!(!event_holds_images(&BerryEvent::new(
+            "e3",
+            "s1",
+            berry_protocol::Channel::default(),
+            payload
+        )));
     }
 
     #[test]

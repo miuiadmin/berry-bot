@@ -11,9 +11,9 @@ pub mod protocol;
 pub mod records;
 pub mod schema;
 pub mod session_attention;
-pub mod session_search;
 pub mod session_list;
 pub mod session_order;
+pub mod session_search;
 
 pub use event::*;
 pub use event_id::*;
