@@ -476,6 +476,34 @@ impl Store {
         Ok(out)
     }
 
+    /// Rename a session as its agent asked to (`SessionTitleChanged`, B-07):
+    /// the event is kept and the title applied while the title is not the
+    /// user's; nothing is written and [`StoreError::TitleLocked`] is returned
+    /// when it is — a lock taken while the call was on its way included — so
+    /// no event ever says a title the row does not have.
+    pub async fn append_agent_rename(
+        &self,
+        session_id: &str,
+        event: BerryEvent,
+    ) -> Result<AppendOutcome> {
+        let mut tx = self.pool.begin().await?;
+        let locked: Option<i8> =
+            sqlx::query_scalar("SELECT title_locked FROM sessions WHERE id = ? FOR UPDATE")
+                .bind(session_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        match locked {
+            None => return Err(StoreError::SessionNotFound(session_id.to_string())),
+            Some(0) => {}
+            Some(_) => return Err(StoreError::TitleLocked),
+        }
+        let mut outcomes = append_events_in_tx(&mut tx, session_id, vec![event]).await?;
+        tx.commit().await?;
+        outcomes
+            .pop()
+            .ok_or_else(|| StoreError::InvalidEvent("append produced no outcome".to_string()))
+    }
+
     /// List events after an optional cursor. Cursor on a different epoch or
     /// past the current max seq yields `snapshot_required`.
     pub async fn list_events(

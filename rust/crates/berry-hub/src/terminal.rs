@@ -241,8 +241,12 @@ pub async fn terminal_ws_handler(
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
     });
+    // The token of a session's tools opens no terminal.
     let caller = match resolve_caller(&state, token.as_deref()).await {
-        Ok(caller) => caller,
+        Ok(caller) => match crate::auth::refuse_session_tools(caller) {
+            Ok(caller) => caller,
+            Err(err) => return err.into_response(),
+        },
         Err(err) => return err.into_response(),
     };
     let conn_id = state.next_conn_id();

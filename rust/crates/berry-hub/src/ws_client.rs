@@ -56,8 +56,12 @@ pub async fn client_ws_handler(
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
     });
+    // The token of a session's tools opens no socket.
     let caller = match resolve_caller(&state, token.as_deref()).await {
-        Ok(caller) => caller,
+        Ok(caller) => match crate::auth::refuse_session_tools(caller) {
+            Ok(caller) => caller,
+            Err(err) => return err.into_response(),
+        },
         Err(err) => return err.into_response(),
     };
     with_ws_limits(ws).on_upgrade(move |socket| handle_client_socket(state, caller, socket))

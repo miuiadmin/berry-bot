@@ -25470,6 +25470,17 @@
                   "type": "null"
                 }
               ]
+            },
+            "tools": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SessionTools"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The session's own tools (B-07): what an agent that has no title of its\nown — Claude — is given through the runner's MCP bridge (`change_title`),\nand the token they call the hub with. Absent for a bot's home chat (its\ntoken in `bot` serves) and for an agent that renames itself."
             }
           },
           "type": "object"
@@ -25501,6 +25512,24 @@
             "token",
             "sources",
             "expiresAt"
+          ],
+          "type": "object"
+        },
+        "SessionTools": {
+          "description": "What a runner needs to give an ordinary session its tools.",
+          "properties": {
+            "titlePerTurn": {
+              "description": "Whether the agent is to rename the session at the end of every turn\n(`BERRY_HUB_AUTO_TITLE_PER_TURN`, on by default), or only when the\ngoal changes substantially.",
+              "type": "boolean"
+            },
+            "toolToken": {
+              "description": "A token of the session itself (`auth_tokens` subject kind `session`,\nscopes `session-tools`): with it the hub lets a session rename itself\nand nothing else. It ends with the session.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "toolToken",
+            "titlePerTurn"
           ],
           "type": "object"
         }

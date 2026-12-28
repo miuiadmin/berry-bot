@@ -140,7 +140,7 @@ pub(crate) async fn bot_launch(
     if bot.home_chat_session_id.as_deref() != Some(session.id.as_str()) || bot.state == "archived" {
         return Ok(None);
     }
-    let tool_token = tool_token(state, session).await?;
+    let tool_token = tool_token(state, session, crate::auth::SESSION_TOKEN_SCOPES).await?;
     Ok(Some(berry_protocol::BotLaunch {
         id: bot.id,
         name: bot.name,
@@ -148,14 +148,20 @@ pub(crate) async fn bot_launch(
     }))
 }
 
-/// The token a bot's home chat calls the hub with for this turn: the one it
-/// has while that has time left, else a new one (the old rows are revoked).
-async fn tool_token(
+/// The token a session's tools call the hub with for this turn, with the
+/// scopes they are for (`bot-tools` for a bot's home chat, `session-tools`
+/// for an ordinary session): the one it has while that has time left, else a
+/// new one (the old rows are revoked).
+pub(crate) async fn tool_token(
     state: &AppState,
     session: &berry_store::SessionRow,
+    scopes: &'static str,
 ) -> Result<String, ApiError> {
     let now = crate::state::now_ms();
-    if let Some((token, until)) = state.session_tokens.lock().await.get(&session.id)
+    // Kept by scope too: a session that stopped being a bot's home chat must
+    // not be handed the token it had as one.
+    let key = format!("{scopes}:{}", session.id);
+    if let Some((token, until)) = state.session_tokens.lock().await.get(&key)
         && *until > now + 60_000
     {
         return Ok(token.clone());
@@ -174,7 +180,7 @@ async fn tool_token(
             &session.id,
             Some(&session.namespace),
             &hash,
-            crate::auth::SESSION_TOKEN_SCOPES,
+            scopes,
             Some(now + TOOL_TOKEN_TTL_MS),
         )
         .await
@@ -183,7 +189,7 @@ async fn tool_token(
         .session_tokens
         .lock()
         .await
-        .insert(session.id.clone(), (token.clone(), now + TOOL_TOKEN_TTL_MS));
+        .insert(key, (token.clone(), now + TOOL_TOKEN_TTL_MS));
     Ok(token)
 }
 

@@ -205,6 +205,29 @@ impl AuthRateLimiter {
 /// What a bot's session token may be taken for: the scopes of an `auth_tokens`
 /// row whose subject is a session (see [`Caller::session_id`]).
 pub const SESSION_TOKEN_SCOPES: &str = "bot-tools";
+/// What the token of an ordinary session's tools may be taken for: to rename
+/// the session it is, on the one route that serves it (`session_tools`) —
+/// every other way in refuses it ([`refuse_session_tools`]).
+pub const SESSION_TOOLS_SCOPES: &str = "session-tools";
+
+/// Whether a caller's scopes are those of a session calling for itself, with
+/// either kind of token.
+fn is_session_scopes(scopes: &str) -> bool {
+    scopes == SESSION_TOKEN_SCOPES || scopes == SESSION_TOOLS_SCOPES
+}
+
+/// Refuse the token of a session's tools everywhere but its own route: it is
+/// no credential for anything else, as if none had been sent.
+pub fn refuse_session_tools(caller: Caller) -> Result<Caller, ApiError> {
+    if caller.is_session_tools() {
+        Err(ApiError::forbidden(
+            "session_tools_only",
+            "this token is for the session's own tools only",
+        ))
+    } else {
+        Ok(caller)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Caller {
@@ -262,18 +285,30 @@ impl Caller {
         }
     }
 
-    /// The session this caller is: a bot's home chat calling with its own
-    /// token (a token of subject kind `session`, scopes `bot-tools`) — the
-    /// hub's way of telling the bot's writes from its owner's.
+    /// The session this caller is: a session calling with its own token (a
+    /// token of subject kind `session`, scopes `bot-tools` or
+    /// `session-tools`) — the hub's way of telling what a session wrote from
+    /// what its owner did.
     pub fn session_id(&self) -> Option<&str> {
         match self {
             Caller::Admin => None,
             Caller::User {
                 user_id, scopes, ..
-            } => (scopes == SESSION_TOKEN_SCOPES)
+            } => is_session_scopes(scopes)
                 .then(|| user_id.strip_prefix("session:"))
                 .flatten(),
         }
+    }
+
+    /// A caller with the token of an ordinary session's tools: it may rename
+    /// itself and nothing more.
+    pub fn is_session_tools(&self) -> bool {
+        self.scopes() == SESSION_TOOLS_SCOPES
+    }
+
+    /// A caller with a bot's token: the home chat's tools are its own.
+    pub fn is_bot_tools(&self) -> bool {
+        self.scopes() == SESSION_TOKEN_SCOPES
     }
 
     pub fn can_access_session(&self, session: &SessionRow) -> bool {
@@ -425,10 +460,18 @@ pub async fn resolve_caller(state: &AppState, token: Option<&str>) -> Result<Cal
                 return Err(ApiError::internal("internal store error"));
             }
         };
+        // The scopes are the token row's own: a bot's token (`bot-tools`) or
+        // an ordinary session's (`session-tools`); a row that says neither is
+        // a bot's, as every such row was made one.
+        let scopes = if row.scopes == SESSION_TOOLS_SCOPES {
+            SESSION_TOOLS_SCOPES
+        } else {
+            SESSION_TOKEN_SCOPES
+        };
         return Ok(Caller::User {
             user_id: format!("session:{}", session.id),
             namespace: session.namespace,
-            scopes: SESSION_TOKEN_SCOPES.to_string(),
+            scopes: scopes.to_string(),
             token_id: row.id,
         });
     }

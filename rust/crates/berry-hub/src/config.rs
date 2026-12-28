@@ -54,6 +54,10 @@ pub const DEFAULT_RUNNER_UPGRADE_TICK_MS: u64 = 120_000;
 /// Twice a runner's own three minutes: a runner that speaks of a silent turn
 /// has done so by then (`turn_notices.rs`).
 pub const DEFAULT_HUB_TURN_STALL_MS: u64 = 360_000;
+/// The agent renames the session at the end of every turn unless the hub is
+/// told otherwise (`BERRY_HUB_AUTO_TITLE_PER_TURN`): what the old hub ran
+/// with, and what keeps a list saying what each conversation is about now.
+pub const DEFAULT_AUTO_TITLE_PER_TURN: bool = true;
 /// Default soak of the canary rule (30 min): a platform's newest build goes
 /// to one runner of that platform first and to the rest only after that
 /// runner has been on it this long; `0` sends it to every runner at once.
@@ -233,6 +237,11 @@ pub struct Config {
     /// times at most; a turn waiting on the person is not silent. `0` disables
     /// it (`turn_notices.rs`).
     pub hub_turn_stall_ms: u64,
+    /// `BERRY_HUB_AUTO_TITLE_PER_TURN` (default on): an agent that renames
+    /// through a tool (Claude) is told to rewrite the session title at the end
+    /// of every turn; off, only when the goal changes substantially
+    /// (`session_tools.rs`).
+    pub auto_title_per_turn: bool,
     /// `BERRY_RUNNER_UPGRADE_SOAK_MS` (default 1800000): the canary rule of
     /// that look. A platform's newest build is sent to one runner of the
     /// platform first and to the others only after that runner has been on
@@ -350,6 +359,7 @@ impl fmt::Debug for Config {
             .field("session_tasks_tick_ms", &self.session_tasks_tick_ms)
             .field("runner_upgrade_tick_ms", &self.runner_upgrade_tick_ms)
             .field("hub_turn_stall_ms", &self.hub_turn_stall_ms)
+            .field("auto_title_per_turn", &self.auto_title_per_turn)
             .field("runner_upgrade_soak_ms", &self.runner_upgrade_soak_ms)
             .field("runner_canary_machines", &self.runner_canary_machines)
             .field("allowed_origins", &self.allowed_origins)
@@ -485,6 +495,10 @@ impl Config {
             env_non_empty("BERRY_HUB_TURN_STALL_MS"),
             DEFAULT_HUB_TURN_STALL_MS,
         );
+        let auto_title_per_turn = parse_on_off(
+            env_non_empty("BERRY_HUB_AUTO_TITLE_PER_TURN"),
+            DEFAULT_AUTO_TITLE_PER_TURN,
+        );
         let runner_upgrade_soak_ms = parse_non_negative_u64(
             env_non_empty("BERRY_RUNNER_UPGRADE_SOAK_MS"),
             DEFAULT_RUNNER_UPGRADE_SOAK_MS,
@@ -573,6 +587,7 @@ impl Config {
             session_tasks_tick_ms,
             runner_upgrade_tick_ms,
             hub_turn_stall_ms,
+            auto_title_per_turn,
             runner_upgrade_soak_ms,
             runner_canary_machines,
             allowed_origins,
@@ -645,6 +660,19 @@ fn parse_machine_list(raw: Option<String>) -> Vec<String> {
 fn parse_non_negative_u64(raw: Option<String>, default: u64) -> u64 {
     raw.and_then(|value| value.trim().parse::<u64>().ok())
         .unwrap_or(default)
+}
+
+/// An on/off variable as the old cli read `BERRY_AUTO_TITLE_PER_TURN`: `0`,
+/// `false`, `off` and `no` (any case) are off, anything else is on, and no
+/// value leaves the default.
+fn parse_on_off(raw: Option<String>, default: bool) -> bool {
+    match raw {
+        None => default,
+        Some(value) => !matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "0" | "false" | "off" | "no"
+        ),
+    }
 }
 
 /// Parse `BERRY_ALLOWED_ORIGINS`: comma-separated origins, trimmed, lowercased
@@ -787,6 +815,7 @@ mod tests {
             session_tasks_tick_ms: DEFAULT_SESSION_TASKS_TICK_MS,
             runner_upgrade_tick_ms: DEFAULT_RUNNER_UPGRADE_TICK_MS,
             hub_turn_stall_ms: DEFAULT_HUB_TURN_STALL_MS,
+            auto_title_per_turn: DEFAULT_AUTO_TITLE_PER_TURN,
             runner_upgrade_soak_ms: DEFAULT_RUNNER_UPGRADE_SOAK_MS,
             runner_canary_machines: Vec::new(),
             allowed_origins: Vec::new(),

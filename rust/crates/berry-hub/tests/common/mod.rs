@@ -192,6 +192,7 @@ pub fn test_config(model_catalog_file: Option<PathBuf>) -> Config {
         // Nothing is upgraded by the clock in the tests.
         runner_upgrade_tick_ms: 0,
         hub_turn_stall_ms: 0,
+        auto_title_per_turn: true,
         runner_upgrade_soak_ms: 0,
         runner_canary_machines: Vec::new(),
         allowed_origins: Vec::new(),

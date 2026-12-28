@@ -802,6 +802,36 @@ pub struct PromptSession {
     /// the token they call the hub with. Absent for every other session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot: Option<BotLaunch>,
+    /// The session's own tools (B-07): what an agent that has no title of its
+    /// own — Claude — is given through the runner's MCP bridge (`change_title`),
+    /// and the token they call the hub with. Absent for a bot's home chat (its
+    /// token in `bot` serves) and for an agent that renames itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<SessionTools>,
+}
+
+/// What a runner needs to give an ordinary session its tools.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTools {
+    /// A token of the session itself (`auth_tokens` subject kind `session`,
+    /// scopes `session-tools`): with it the hub lets a session rename itself
+    /// and nothing else. It ends with the session.
+    pub tool_token: String,
+    /// Whether the agent is to rename the session at the end of every turn
+    /// (`BERRY_HUB_AUTO_TITLE_PER_TURN`, on by default), or only when the
+    /// goal changes substantially.
+    pub title_per_turn: bool,
+}
+
+/// The token is never printed.
+impl std::fmt::Debug for SessionTools {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionTools")
+            .field("tool_token", &"<redacted>")
+            .field("title_per_turn", &self.title_per_turn)
+            .finish()
+    }
 }
 
 /// What a runner needs to give a bot's home chat its powers.
@@ -3667,6 +3697,7 @@ mod tests {
                 native_session_id: None,
                 history: None,
                 bot: None,
+                tools: None,
             }),
             ..params
         };

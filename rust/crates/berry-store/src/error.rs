@@ -28,6 +28,11 @@ pub enum StoreError {
     #[error("conflict: {0}")]
     Conflict(String),
 
+    /// The session's title is the user's: they renamed it, and nothing
+    /// automatic writes over it until they release it.
+    #[error("the session title is locked by the user")]
+    TitleLocked,
+
     /// A fork would copy more events than the configured limit (M-10).
     #[error("fork too large: {0}")]
     ForkTooLarge(String),

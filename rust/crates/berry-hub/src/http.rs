@@ -40,8 +40,8 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::auth::{
-    Caller, bearer_from_headers, generate_token, hash_password, resolve_caller, sha256_hex,
-    token_matches, verify_password_with_dummy,
+    Caller, bearer_from_headers, generate_token, hash_password, refuse_session_tools,
+    resolve_caller, sha256_hex, token_matches, verify_password_with_dummy,
 };
 use crate::catalog::filter_models_for_agent;
 use crate::error::ApiError;
@@ -178,6 +178,8 @@ pub fn router(state: AppState) -> Router {
         // skills, slash commands, directories, files, Git.
         .merge(crate::machine_local::router())
         .merge(crate::bots::router())
+        // What a session's own tools may do: rename it (`session_tools`).
+        .merge(crate::session_tools::router())
         .merge(crate::receipts::router())
         .merge(crate::drafts::router())
         .merge(crate::session_restarts::router())
@@ -279,12 +281,13 @@ fn files_router() -> Router<AppState> {
 }
 
 /// Resolve the request's client credentials to a [`Caller`]. Accepts the
-/// static admin token or a valid user token from `auth_tokens`.
+/// static admin token or a valid user token from `auth_tokens` — not the
+/// token of a session's tools, which opens only its own route.
 pub(crate) async fn require_client(
     state: &AppState,
     headers: &HeaderMap,
 ) -> Result<Caller, ApiError> {
-    resolve_caller(state, bearer_from_headers(headers).as_deref()).await
+    refuse_session_tools(resolve_caller(state, bearer_from_headers(headers).as_deref()).await?)
 }
 
 /// Client auth for transports that cannot set an `Authorization` header on
@@ -300,7 +303,7 @@ async fn require_client_or_query(
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
     });
-    resolve_caller(state, token.as_deref()).await
+    refuse_session_tools(resolve_caller(state, token.as_deref()).await?)
 }
 
 /// List filters: users are pinned to their own namespace; admins use the
@@ -1076,7 +1079,7 @@ async fn get_session(
 }
 
 /// Maximum characters accepted for a manual session title (`PATCH`).
-const MAX_SESSION_TITLE_CHARS: usize = 200;
+pub(crate) const MAX_SESSION_TITLE_CHARS: usize = 200;
 /// Maximum characters for an automatically suggested title (B-07).
 const AUTO_TITLE_MAX_CHARS: usize = 60;
 
@@ -3162,10 +3165,16 @@ pub(crate) async fn prompt_session_info(
         native_session_id: None,
         history: None,
         bot: None,
+        tools: None,
     };
     // A bot's home chat gets the bot's powers: its tools, and the token they
     // call the hub with (G-05).
     stated.bot = crate::bots::bot_launch(state, session).await?;
+    // An ordinary session of an agent without a title of its own gets its
+    // own tools, with a token that renames it and does nothing more (B-07).
+    if stated.bot.is_none() {
+        stated.tools = crate::session_tools::session_tools(state, session).await?;
+    }
     // The agent's own session id the hub keeps for this session (H-08), as a
     // runner handed it up: stated so that the runner resumes it — whichever
     // runner of the machine this is — and need not bind it again.

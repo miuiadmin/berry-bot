@@ -94,6 +94,10 @@ impl ApiError {
             }
             StoreError::UploadConflict(message) => Self::conflict("upload_conflict", message),
             StoreError::Conflict(message) => Self::conflict("conflict", message),
+            StoreError::TitleLocked => Self::conflict(
+                "title_locked",
+                "Session title is locked by the user. Only the user can unlock it.",
+            ),
             other => {
                 tracing::error!(error = %other, "berry-store error");
                 Self::internal("internal store error")
