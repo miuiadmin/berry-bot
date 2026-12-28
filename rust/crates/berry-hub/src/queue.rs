@@ -1565,6 +1565,17 @@ async fn observe_turn_event(state: &AppState, session_id: &str, event: &BerryEve
                 {
                     tracing::warn!(error = %err, session_id = %session_id, "failed to note the taken prompt");
                 }
+                // A turn starting says the prompt was taken, whatever its
+                // delivery state still said: a runner that accepted a prompt
+                // whose receipt was lost to a hub restart would otherwise
+                // leave the message `sent` for good.
+                if let Err(err) = state
+                    .store
+                    .set_message_delivery_state(session_id, &message_id, "dispatched")
+                    .await
+                {
+                    tracing::warn!(error = %err, session_id = %session_id, "failed to mark a taken prompt dispatched");
+                }
                 // The prompt's place on the (epoch, seq) timeline is this
                 // turn.started event (a prompt dispatched from the queue had
                 // been placed at its enqueue event; it moves forward here,
