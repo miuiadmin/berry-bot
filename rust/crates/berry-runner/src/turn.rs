@@ -56,6 +56,28 @@ pub(crate) fn incarnation() -> &'static str {
 }
 
 /// Owns one session's adapter and monotonic counters.
+/// Default `correlationId` for payload families tied to a native entity.
+pub fn default_correlation(payload: &BerryEventPayload) -> Option<String> {
+    use BerryEventPayload::*;
+    match payload {
+        ToolStarted { tool }
+        | ToolUpdated { tool }
+        | ToolOutput { tool }
+        | ToolDiff { tool }
+        | ToolCompleted { tool }
+        | ToolFailed { tool }
+        | ToolCancelled { tool } => Some(tool.call_id.clone()),
+        PermissionRequested { request } => request.tool_call_id.clone(),
+        QuestionRequested { question } => question.tool_call_id.clone(),
+        SubagentStarted { subagent }
+        | SubagentUpdated { subagent }
+        | SubagentCompleted { subagent }
+        | SubagentFailed { subagent }
+        | SubagentCancelled { subagent } => subagent.tool_call_id.clone(),
+        _ => None,
+    }
+}
+
 pub struct TurnRunner {
     session_id: String,
     adapter: Arc<dyn AgentAdapter>,
@@ -712,6 +734,7 @@ impl TurnRunner {
     ) -> BerryEvent {
         let seq = self.source_seq.fetch_add(1, Ordering::SeqCst) + 1;
         let agent = self.adapter.name();
+        let backend = self.adapter.backend();
         let native_session_id = self.native_session_id();
         let event_id = derive_event_id(&EventIdInput {
             session_id: &self.session_id,
@@ -737,7 +760,7 @@ impl TurnRunner {
             source: EventSource {
                 kind: SourceKind::Agent,
                 agent: Some(agent.to_string()),
-                backend: Some(agent.to_string()),
+                backend: Some(backend.to_string()),
                 native_session_id,
                 native_item_id: native_item_id.map(String::from),
                 ..Default::default()
@@ -754,6 +777,7 @@ impl TurnRunner {
     pub(crate) fn build_event(&self, turn_id: &str, ev: AdapterEvent) -> BerryEvent {
         let seq = self.source_seq.fetch_add(1, Ordering::SeqCst) + 1;
         let agent = self.adapter.name();
+        let backend = self.adapter.backend();
         if let Some(native) = ev.native_session_id.as_deref() {
             self.observe_native_session_id(native);
         }
@@ -784,7 +808,10 @@ impl TurnRunner {
             revision: Some(seq),
         });
         let channel = ev.channel.unwrap_or_else(|| default_channel(&ev.payload));
-        let timestamp = now_ms();
+        let timestamp = ev.timestamp.unwrap_or_else(now_ms);
+        let correlation_id = ev
+            .correlation_id
+            .or_else(|| default_correlation(&ev.payload));
         {
             let mut runtime = lock_or_recover(&self.runtime);
             runtime.observe_payload(&ev.payload, timestamp);
@@ -802,16 +829,20 @@ impl TurnRunner {
             source: EventSource {
                 kind: SourceKind::Agent,
                 agent: Some(agent.to_string()),
-                backend: Some(agent.to_string()),
+                backend: Some(backend.to_string()),
                 native_session_id,
                 native_turn_id: Some(native_turn_id),
                 native_item_id: ev.native_item_id,
                 agent_id: ev.agent_id,
                 parent_agent_id: ev.parent_agent_id,
+                native_type: ev.native_type,
+                model: ev.model,
+                provider: ev.provider,
+                phase: ev.phase,
                 ..Default::default()
             },
-            parent_event_id: None,
-            correlation_id: None,
+            parent_event_id: ev.parent_event_id,
+            correlation_id,
             channel,
             origin: Some(Origin::Live),
             payload: ev.payload,
@@ -1013,6 +1044,9 @@ impl TurnRunner {
                                 "agent silent for {}s while the turn is still open",
                                 silent_ms / 1000
                             )),
+                            code: None,
+                            source: None,
+                            data: None,
                         }),
                     );
                     emit(notice).await;

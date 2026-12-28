@@ -919,10 +919,9 @@ async fn codex_applies_session_config_and_tracked_goal_on_next_turn() {
     assert_eq!(thread_resumes.len(), 2);
     for entry in thread_starts.iter().chain(thread_resumes.iter()) {
         assert_eq!(entry["params"]["sandbox"], "danger-full-access");
-        assert_eq!(
-            entry["params"]["approvalPolicy"]["granular"]["mcp_elicitations"],
-            true
-        );
+        // yolo maps to Codex's `never` approval policy (the permission bridge
+        // answers approvals for interactive modes; yolo never asks).
+        assert_eq!(entry["params"]["approvalPolicy"], "never");
     }
     for entry in &thread_resumes {
         assert_eq!(entry["params"]["threadId"], "mock-thread-1");

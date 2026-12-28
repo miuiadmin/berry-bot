@@ -2868,6 +2868,7 @@ async fn goal_command(
                 last_check: None,
                 created_at: Some(now),
                 updated_at: Some(now),
+                ..Default::default()
             };
             BerryEventPayload::GoalUpdated { goal }
         }

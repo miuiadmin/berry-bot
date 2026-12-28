@@ -1074,6 +1074,7 @@ fn build_usage_record(
         context_tokens: Some(context_tokens),
         context_window: None,
         model: message_model(message_data).or_else(|| session_model.map(str::to_string)),
+        ..Default::default()
     })
 }
 
@@ -1676,6 +1677,7 @@ impl OpencodeBuilder {
                     BerryEventPayload::CompactionStarted {
                         compaction_id: Some(row_id.to_string()),
                         trigger: reason,
+                        tokens_before: None,
                     },
                     None,
                 );
@@ -3344,6 +3346,7 @@ mod tests {
             BerryEventPayload::CompactionStarted {
                 compaction_id,
                 trigger,
+                ..
             } => {
                 assert_eq!(compaction_id.as_deref(), Some("v2-m5"));
                 assert_eq!(trigger.as_deref(), Some("auto"));

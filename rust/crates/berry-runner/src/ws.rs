@@ -2108,6 +2108,9 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
                         title: None,
                         description: None,
                         message: Some(format!("attachment {missed}")),
+                        code: None,
+                        source: None,
+                        data: None,
                     }),
                 ))
                 .await;

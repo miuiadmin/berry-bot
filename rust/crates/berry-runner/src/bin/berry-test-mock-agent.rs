@@ -138,6 +138,31 @@ fn scenario_updates(flag: &str) -> Vec<Value> {
         "--rate-limit" => vec![
             json!({"sessionUpdate": "rate_limit", "info": {"status": "rejected", "resetsAt": 1234}}),
         ],
+        "--polish" => vec![
+            json!({"sessionUpdate": "config_option_update", "configOptions": [
+                {"id": "model", "category": "model", "currentValue": "m1", "options": [{"value": "m1", "name": "M1"}]}
+            ]}),
+            json!({"sessionUpdate": "available_commands_update", "availableCommands": [
+                {"name": "compact", "description": "Compact context"},
+                {"name": "plan", "description": "Plan the work"}
+            ]}),
+            json!({"sessionUpdate": "session_info_update", "title": "Polished title", "updatedAt": 123}),
+            json!({"sessionUpdate": "usage_update", "used": 100, "size": 1000, "cost": 0.01}),
+            json!({"sessionUpdate": "compaction_start", "compactionId": "cmp-p", "trigger": "manual"}),
+            json!({"sessionUpdate": "compaction_summary_chunk", "compactionId": "cmp-p", "summary": "short summary"}),
+            json!({"sessionUpdate": "compaction_end", "compactionId": "cmp-p"}),
+            json!({"sessionUpdate": "plan_update", "entries": [
+                {"content": "step A", "status": "in_progress"}
+            ]}),
+            json!({"sessionUpdate": "tool_call", "toolCallId": "read-1", "title": "read_file", "kind": "other", "status": "in_progress", "rawInput": {"path": "a.txt"}}),
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "read-1", "status": "completed", "content": [
+                {"type": "content", "content": {"type": "text", "text": "file body"}}
+            ]}),
+            json!({"sessionUpdate": "tool_call", "toolCallId": "ask-1", "title": "ask_user_question", "kind": "other", "status": "in_progress", "rawInput": {"question": "?"}}),
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "ask-1", "status": "completed", "rawOutput": "answer"}),
+            json!({"sessionUpdate": "tool_call", "toolCallId": "bash-1", "title": "bash", "kind": "other", "status": "in_progress", "rawInput": {"command": "echo hi"}}),
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "bash-1", "status": "completed", "rawOutput": "hi"}),
+        ],
         _ => vec![],
     }
 }

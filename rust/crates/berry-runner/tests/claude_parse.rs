@@ -315,3 +315,293 @@ fn stream_offsets_count_characters() {
         ]
     );
 }
+
+#[test]
+fn init_emits_config_mode_and_catalog() {
+    let mut state = ClaudeTurnState::new("turn_init");
+    let events = parse_lines(
+        &[
+            r#"{"type":"system","subtype":"init","session_id":"s-init","model":"glm-5.4","permissionMode":"acceptEdits","cwd":"/tmp","claude_code_version":"2.1.358","tools":["Read","Bash"],"skills":["pdf"],"slash_commands":["compact","plan"],"mcp_servers":[{"name":"berry"}]}"#,
+        ],
+        &mut state,
+    );
+    let config = events
+        .iter()
+        .find_map(|p| match p {
+            BerryEventPayload::SessionConfigChanged { config } => Some(config.clone()),
+            _ => None,
+        })
+        .expect("config event");
+    assert_eq!(config.model.as_deref(), Some("glm-5.4"));
+    assert_eq!(config.permission_mode.as_deref(), Some("acceptEdits"));
+    assert_eq!(config.cwd.as_deref(), Some("/tmp"));
+    assert_eq!(config.native_version.as_deref(), Some("2.1.358"));
+    assert_eq!(config.reason.as_deref(), Some("init"));
+    assert!(events.iter().any(|p| matches!(
+        p,
+        BerryEventPayload::SessionModeChanged { permission_mode: Some(mode), .. } if mode == "acceptEdits"
+    )));
+    let catalog = events
+        .iter()
+        .find_map(|p| match p {
+            BerryEventPayload::SessionCommandsChanged { catalog } => Some(catalog.clone()),
+            _ => None,
+        })
+        .expect("catalog event");
+    assert_eq!(catalog.tools, vec!["Read", "Bash"]);
+    assert_eq!(catalog.skills, vec!["pdf"]);
+    assert_eq!(catalog.agents.len(), 0);
+    assert_eq!(catalog.commands.len(), 2);
+    assert_eq!(catalog.commands[0].name, "compact");
+    assert_eq!(catalog.commands[0].kind.as_deref(), Some("slash_command"));
+    assert_eq!(catalog.mcp_servers.len(), 1);
+}
+
+#[test]
+fn per_message_streams_and_settled_rows() {
+    let mut state = ClaudeTurnState::new("turn_multi");
+    let events = parse_lines(
+        &[
+            r#"{"type":"stream_event","event":{"type":"message_start","message":{"id":"m1","model":"glm-5.4","usage":{"input_tokens":10}}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hello"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"message_stop"}}"#,
+            r#"{"type":"assistant","message":{"id":"m1","model":"glm-5.4","content":[{"type":"text","text":"Hello"}]}}"#,
+            r#"{"type":"stream_event","event":{"type":"message_start","message":{"id":"m2","model":"glm-5.4"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Second"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":" answer"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"message_stop"}}"#,
+            r#"{"type":"assistant","message":{"id":"m2","model":"glm-5.4","content":[{"type":"text","text":"Second answer"}]}}"#,
+        ],
+        &mut state,
+    );
+    let deltas: Vec<(String, String)> = events
+        .iter()
+        .filter_map(|p| match p {
+            BerryEventPayload::MessageDelta { stream, delta, .. } => {
+                Some((stream.stream_id.clone(), delta.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        deltas,
+        vec![
+            ("msg-turn_multi".to_string(), "Hello".to_string()),
+            ("msg-turn_multi-2".to_string(), "Second".to_string()),
+            ("msg-turn_multi-2".to_string(), " answer".to_string()),
+        ]
+    );
+    let settled: Vec<(String, String)> = events
+        .iter()
+        .filter_map(|p| match p {
+            BerryEventPayload::MessageSettled {
+                stream, final_text, ..
+            } => Some((stream.stream_id.clone(), final_text.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        settled,
+        vec![
+            ("msg-turn_multi".to_string(), "Hello".to_string()),
+            ("msg-turn_multi-2".to_string(), "Second answer".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn result_cost_model_usage_and_round_summary() {
+    let mut state = ClaudeTurnState::new("turn_cost");
+    let events = parse_lines(
+        &[
+            r#"{"type":"stream_event","event":{"type":"message_start","message":{"id":"m1","model":"glm-5.4","usage":{"input_tokens":100,"cache_read_input_tokens":900}}}}"#,
+            r#"{"type":"assistant","message":{"id":"m1","model":"glm-5.4","content":[{"type":"text","text":"ok"}]}}"#,
+            r#"{"type":"result","subtype":"success","is_error":false,"num_turns":2,"duration_ms":1234,"duration_api_ms":1000,"stop_reason":"end_turn","terminal_reason":"completed","model":"glm-5.4","total_cost_usd":0.25,"usage":{"input_tokens":110,"output_tokens":5,"cache_read_input_tokens":903,"cache_creation_input_tokens":2,"output_tokens_details":{"thinking_tokens":7}},"modelUsage":{"glm-5.4":{"inputTokens":110,"outputTokens":5,"cacheReadInputTokens":903,"cacheCreationInputTokens":2,"thinkingTokens":7,"costUSD":0.25,"contextWindow":1000000,"maxOutputTokens":32000,"webSearchRequests":1,"provider":"firstParty"}},"permission_denials":[{"tool_name":"Bash","tool_use_id":"tu_1"}]}"#,
+        ],
+        &mut state,
+    );
+    let usage = events
+        .iter()
+        .find_map(|p| match p {
+            BerryEventPayload::UsageUpdated { usage } => Some(usage.clone()),
+            _ => None,
+        })
+        .expect("usage.updated");
+    assert_eq!(usage.thought_tokens, Some(7));
+    assert_eq!(usage.cost_usd, Some(0.25));
+    assert_eq!(usage.duration_api_ms, Some(1000));
+    assert_eq!(usage.basis.as_deref(), Some("turn"));
+    let model_usage = usage.model_usage.as_ref().expect("model usage");
+    assert_eq!(model_usage.len(), 1);
+    assert_eq!(model_usage[0].model, "glm-5.4");
+    assert_eq!(model_usage[0].context_window, Some(1_000_000));
+    assert_eq!(model_usage[0].web_search_requests, Some(1));
+    assert_eq!(model_usage[0].provider.as_deref(), Some("firstParty"));
+
+    let summary = events
+        .iter()
+        .find_map(|p| match p {
+            BerryEventPayload::UsageRoundSummary { summary } => Some(summary.clone()),
+            _ => None,
+        })
+        .expect("usage.round_summary");
+    assert_eq!(summary["total_cost_usd"], 0.25);
+    assert_eq!(summary["api_duration_ms"], 1000);
+    assert_eq!(summary["terminal_reason"], "completed");
+    assert_eq!(summary["modelUsage"]["glm-5.4"]["contextWindow"], 1_000_000);
+    assert_eq!(summary["permission_denials"].as_array().unwrap().len(), 1);
+
+    let denial = events.iter().find_map(|p| match p {
+        BerryEventPayload::Notice {
+            code: Some(code),
+            source: Some(source),
+            ..
+        } if code == "permission_denied" && source == "claude" => Some(()),
+        _ => None,
+    });
+    assert!(denial.is_some());
+}
+
+#[test]
+fn api_retry_thinking_tokens_and_assistant_error() {
+    let mut state = ClaudeTurnState::new("turn_retry");
+    let events = parse_lines(
+        &[
+            r#"{"type":"system","subtype":"api_retry","attempt":2,"max_retries":5,"retry_delay_ms":1500,"error_status":"529","error":"overloaded"}"#,
+            r#"{"type":"system","subtype":"thinking_tokens","estimated_tokens":42,"estimated_tokens_delta":5}"#,
+            r#"{"type":"assistant","error":{"message":"Prompt is too long","type":"invalid_request_error"}}"#,
+        ],
+        &mut state,
+    );
+    let retry = events
+        .iter()
+        .find_map(|p| match p {
+            BerryEventPayload::ErrorRetry {
+                attempt,
+                max_attempts,
+                retry_after_ms,
+                error,
+            } => Some((*attempt, *max_attempts, *retry_after_ms, error.clone())),
+            _ => None,
+        })
+        .expect("error.retry");
+    assert_eq!(retry.0, Some(2));
+    assert_eq!(retry.1, Some(5));
+    assert_eq!(retry.2, Some(1500));
+    assert_eq!(retry.3.unwrap().code.as_deref(), Some("529"));
+    assert!(events.iter().any(|p| matches!(
+        p,
+        BerryEventPayload::UsageThinking {
+            tokens: 42,
+            delta: Some(5),
+            ..
+        }
+    )));
+    assert!(events.iter().any(|p| matches!(
+        p,
+        BerryEventPayload::ErrorOccurred { error }
+            if error.message == "Prompt is too long" && error.source.as_deref() == Some("claude")
+    )));
+}
+
+#[test]
+fn system_task_frames_mirror_background_and_subagent() {
+    let mut state = ClaudeTurnState::new("turn_task");
+    state.session_id = Some("s-task".into());
+    let events = parse_lines(
+        &[
+            r#"{"type":"system","subtype":"task_started","task_id":"t1","task_type":"local_agent","description":"Explore repo","prompt":"look around","tool_use_id":"tu_9"}"#,
+            r#"{"type":"system","subtype":"task_progress","task_id":"t1","last_tool_name":"Read","usage":{"total_tokens":50,"tool_uses":1,"duration_ms":100}}"#,
+            r#"{"type":"system","subtype":"task_updated","task_id":"t1","patch":{"status":"in_progress"}}"#,
+            r#"{"type":"system","subtype":"task_notification","task_id":"t1","status":"completed","summary":"done"}"#,
+        ],
+        &mut state,
+    );
+    let types: Vec<&str> = events.iter().map(|p| p.type_name()).collect();
+    assert!(types.contains(&"background.started"));
+    assert!(types.contains(&"subagent.started"));
+    assert!(types.contains(&"background.updated"));
+    assert!(types.contains(&"subagent.updated"));
+    assert!(types.contains(&"background.finished"));
+    assert!(types.contains(&"subagent.completed"));
+    let sub = events.iter().find_map(|p| match p {
+        BerryEventPayload::SubagentCompleted { subagent } => Some(subagent.clone()),
+        _ => None,
+    });
+    assert_eq!(sub.unwrap().agent_id, "t1");
+    let finished = events.iter().find_map(|p| match p {
+        BerryEventPayload::BackgroundFinished { task } => Some(task.clone()),
+        _ => None,
+    });
+    assert_eq!(finished.unwrap().status, "completed");
+}
+
+#[test]
+fn thinking_block_fallback_tool_progress_and_summary() {
+    let mut state = ClaudeTurnState::new("turn_fallback");
+    let events = parse_lines(
+        &[
+            r#"{"type":"assistant","message":{"id":"m1","content":[{"type":"thinking","thinking":"deep thought"},{"type":"text","text":"answer"},{"type":"tool_use","id":"tu_1","name":"Bash","input":{"command":"sleep 1"}}]}}"#,
+            r#"{"type":"tool_progress","tool_use_id":"tu_1","elapsed_time_seconds":12}"#,
+            r#"{"type":"tool_use_summary","summary":"Ran 1 tool","preceding_tool_use_ids":["tu_1"]}"#,
+        ],
+        &mut state,
+    );
+    assert!(events.iter().any(|p| matches!(
+        p,
+        BerryEventPayload::ThinkingDelta { delta, .. } if delta == "deep thought"
+    )));
+    assert!(events.iter().any(|p| matches!(
+        p,
+        BerryEventPayload::ToolUpdated { tool }
+            if tool.call_id == "tu_1"
+                && tool.progress.as_ref().and_then(|p| p.get("elapsedSeconds")).and_then(|v| v.as_f64()) == Some(12.0)
+    )));
+    assert!(events.iter().any(|p| matches!(
+        p,
+        BerryEventPayload::Notice { code: Some(code), .. } if code == "tool_summary"
+    )));
+}
+
+#[test]
+fn real_claude_2_1_358_stream_sample_parses_into_unified_events() {
+    // Captured from `claude -p ... --output-format stream-json --verbose
+    // --include-partial-messages` (Claude Code 2.1.358): init, status,
+    // thinking_tokens, stream_event blocks, assistant thinking/text, result.
+    let sample = include_str!("fixtures/claude-2.1.358-sample.jsonl");
+    let mut state = ClaudeTurnState::new("turn_real");
+    let mut events = Vec::new();
+    for line in sample.lines() {
+        events.extend(parse_claude_line(line, &mut state));
+    }
+    let types: Vec<&str> = events.iter().map(|e| e.payload.type_name()).collect();
+    assert!(types.contains(&"session.config.changed"));
+    assert!(types.contains(&"session.commands.changed"));
+    assert!(types.contains(&"thinking.delta"));
+    assert!(types.contains(&"message.delta"));
+    assert!(types.contains(&"message.settled"));
+    assert!(types.contains(&"usage.thinking"));
+    assert!(types.contains(&"usage.updated"));
+    assert!(types.contains(&"usage.round_summary"));
+    let summary = events
+        .iter()
+        .find_map(|e| match &e.payload {
+            BerryEventPayload::UsageRoundSummary { summary } => Some(summary.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(summary["total_cost_usd"].as_f64().is_some());
+    assert_eq!(summary["modelUsage"]["glm-5.4"]["contextWindow"], 1_000_000);
+    let usage = events
+        .iter()
+        .find_map(|e| match &e.payload {
+            BerryEventPayload::UsageUpdated { usage } if usage.basis.as_deref() == Some("turn") => {
+                Some(usage.clone())
+            }
+            _ => None,
+        })
+        .expect("turn usage");
+    assert_eq!(usage.context_window, Some(1_000_000));
+    assert!(usage.cost_usd.is_some());
+    assert!(usage.model_usage.is_some());
+}

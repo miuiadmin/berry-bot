@@ -803,6 +803,7 @@ fn build_usage_record(
         context_tokens,
         context_window,
         model,
+        ..Default::default()
     })
 }
 

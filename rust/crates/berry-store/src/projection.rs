@@ -19,9 +19,9 @@
 //! (`Store::append_event*`), so persisted state can never drift from the log.
 
 use berry_protocol::{
-    BackgroundTaskRecord, BerryEvent, BerryEventPayload, ErrorRecord, GoalRecord,
-    PermissionRequestRecord, PlanRecord, QuestionRecord, SubagentRecord, ToolCallRecord,
-    ToolStatus, UsageRecord, WorkflowRecord,
+    BackgroundTaskRecord, BerryEvent, BerryEventPayload, CommandRunRecord, ErrorRecord, GoalRecord,
+    PermissionRequestRecord, PlanRecord, QuestionRecord, SessionCatalogRecord, SessionConfigRecord,
+    SubagentRecord, ToolCallRecord, ToolStatus, UsageRecord, WorkflowRecord,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -35,6 +35,7 @@ pub const MAX_PROJECTED_USAGE_ROUND_SUMMARIES: usize = 100;
 pub const MAX_PROJECTED_TURNS: usize = 100;
 pub const MAX_PROJECTED_THREADS: usize = 200;
 pub const MAX_PROJECTED_ARTIFACTS: usize = 100;
+pub const MAX_PROJECTED_COMMANDS: usize = 100;
 
 fn ts_opt(timestamp: i64) -> Option<i64> {
     if timestamp == 0 {
@@ -160,6 +161,12 @@ pub struct NoticeEntry {
     #[serde(default)]
     pub message: Option<String>,
     #[serde(default)]
+    pub code: Option<String>,
+    #[serde(default)]
+    pub source: Option<String>,
+    #[serde(default)]
+    pub data: Option<Value>,
+    #[serde(default)]
     pub timestamp: Option<i64>,
     #[serde(default)]
     pub turn_id: Option<String>,
@@ -190,6 +197,8 @@ pub struct CompactionEntry {
     pub started_at: Option<i64>,
     #[serde(default)]
     pub completed_at: Option<i64>,
+    #[serde(default)]
+    pub duration_ms: Option<i64>,
     #[serde(default)]
     pub timestamp: Option<i64>,
     #[serde(default)]
@@ -279,6 +288,10 @@ pub struct ImageEntry {
     #[serde(default)]
     pub source: Option<Value>,
     #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
     pub timestamp: Option<i64>,
     #[serde(default)]
     pub turn_id: Option<String>,
@@ -311,6 +324,12 @@ pub struct SessionStateProjection {
     pub state: Option<String>,
     #[serde(default)]
     pub mode: Option<SessionModeState>,
+    #[serde(default)]
+    pub config: Option<SessionConfigRecord>,
+    #[serde(default)]
+    pub catalog: Option<SessionCatalogRecord>,
+    #[serde(default)]
+    pub commands: Vec<CommandRunRecord>,
     #[serde(default)]
     pub goal: Option<GoalRecord>,
     #[serde(default)]
@@ -376,6 +395,18 @@ pub fn projection_affected(payload: &BerryEventPayload) -> bool {
     )
 }
 
+fn upsert_command(commands: &mut Vec<CommandRunRecord>, record: CommandRunRecord) {
+    if let Some(existing) = commands
+        .iter_mut()
+        .find(|item| item.command_id == record.command_id)
+    {
+        *existing = record;
+    } else {
+        commands.push(record);
+    }
+    truncate_front(commands, MAX_PROJECTED_COMMANDS);
+}
+
 impl SessionStateProjection {
     /// Fold the events of a session's current epoch (ascending `seq` order).
     pub fn rebuild_from_events<'a>(events: impl IntoIterator<Item = &'a BerryEvent>) -> Self {
@@ -405,6 +436,79 @@ impl SessionStateProjection {
                     permission_mode.as_ref(),
                     interaction_mode.as_ref(),
                 );
+            }
+            SessionConfigChanged { config } => {
+                let snapshot = self.config.get_or_insert_default();
+                snapshot.merge_from(config);
+                let info = self.mode.get_or_insert_with(SessionModeState::default);
+                if let Some(permission) = config.permission_mode.as_ref() {
+                    info.permission_mode = Some(permission.clone());
+                }
+                if let Some(interaction) = config.interaction_mode.as_ref() {
+                    info.interaction_mode = Some(interaction.clone());
+                }
+                if let Some(model) = config.model.as_ref() {
+                    if let Some(turn) = self.active_turn.as_mut() {
+                        if turn.model.is_none() {
+                            turn.model = Some(model.clone());
+                        }
+                    }
+                }
+            }
+            SessionCommandsChanged { catalog } => {
+                self.catalog = Some(catalog.clone());
+            }
+            CommandStarted {
+                command_id,
+                name,
+                args,
+                source,
+            } => {
+                upsert_command(
+                    &mut self.commands,
+                    CommandRunRecord {
+                        command_id: command_id.clone(),
+                        name: Some(name.clone()),
+                        args: args.clone(),
+                        source: source.clone(),
+                        outcome: Some("running".to_string()),
+                        started_at: ts_opt(event.timestamp),
+                        timestamp: ts_opt(event.timestamp),
+                        seq: event.seq,
+                        ..Default::default()
+                    },
+                );
+            }
+            CommandCompleted {
+                command_id,
+                name,
+                outcome,
+                output,
+                source_event_seq,
+            } => {
+                let mut record = self
+                    .commands
+                    .iter()
+                    .find(|item| item.command_id == *command_id)
+                    .cloned()
+                    .unwrap_or_else(|| CommandRunRecord {
+                        command_id: command_id.clone(),
+                        ..Default::default()
+                    });
+                if record.name.is_none() {
+                    record.name = name.clone();
+                }
+                record.outcome = Some(outcome.clone());
+                if output.is_some() {
+                    record.output = output.clone();
+                }
+                if source_event_seq.is_some() {
+                    record.source_event_seq = *source_event_seq;
+                }
+                record.completed_at = ts_opt(event.timestamp);
+                record.timestamp = ts_opt(event.timestamp);
+                record.seq = event.seq;
+                upsert_command(&mut self.commands, record);
             }
             TurnStarted {
                 trigger,
@@ -629,6 +733,17 @@ impl SessionStateProjection {
             UsageUpdated { usage } => {
                 self.usage = Some(usage.clone());
             }
+            UsageThinking {
+                tokens,
+                delta: _,
+                model,
+            } => {
+                let usage = self.usage.get_or_insert_with(UsageRecord::default);
+                usage.thought_tokens = Some(*tokens);
+                if usage.model.is_none() && model.is_some() {
+                    usage.model = model.clone();
+                }
+            }
             UsageRoundSummary { summary } => {
                 self.usage_round_summaries.push(summary.clone());
                 truncate_front(
@@ -677,6 +792,9 @@ impl SessionStateProjection {
                 title,
                 description,
                 message,
+                code,
+                source,
+                data,
             } => {
                 self.push_notice(NoticeEntry {
                     id: event.event_id.clone(),
@@ -684,6 +802,9 @@ impl SessionStateProjection {
                     title: title.clone(),
                     description: description.clone(),
                     message: message.clone(),
+                    code: code.clone(),
+                    source: source.clone(),
+                    data: data.clone(),
                     timestamp: ts_opt(event.timestamp),
                     turn_id: event.turn_id.clone(),
                     seq: event.seq,
@@ -694,6 +815,7 @@ impl SessionStateProjection {
             CompactionStarted {
                 compaction_id,
                 trigger,
+                tokens_before,
             } => {
                 let idx = self.compaction_slot(compaction_id.as_deref(), event);
                 let item = &mut self.compactions[idx];
@@ -703,6 +825,9 @@ impl SessionStateProjection {
                 item.status = "started".to_string();
                 if trigger.is_some() {
                     item.trigger = trigger.clone();
+                }
+                if tokens_before.is_some() {
+                    item.tokens_before = *tokens_before;
                 }
                 if item.started_at.is_none() {
                     item.started_at = ts_opt(event.timestamp);
@@ -730,6 +855,8 @@ impl SessionStateProjection {
                 compaction_id,
                 tokens_before,
                 tokens_after,
+                trigger,
+                duration_ms,
             } => {
                 let idx = self.compaction_slot(compaction_id.as_deref(), event);
                 let item = &mut self.compactions[idx];
@@ -742,6 +869,12 @@ impl SessionStateProjection {
                 }
                 if tokens_after.is_some() {
                     item.tokens_after = *tokens_after;
+                }
+                if trigger.is_some() {
+                    item.trigger = trigger.clone();
+                }
+                if duration_ms.is_some() {
+                    item.duration_ms = *duration_ms;
                 }
                 if item.completed_at.is_none() {
                     item.completed_at = ts_opt(event.timestamp);
@@ -772,12 +905,16 @@ impl SessionStateProjection {
                 file_name,
                 mime_type,
                 source,
+                path,
+                status,
             } => {
                 self.images.push(ImageEntry {
                     image_id: image_id.clone(),
                     file_name: file_name.clone(),
                     mime_type: mime_type.clone(),
                     source: source.clone(),
+                    path: path.clone(),
+                    status: status.clone(),
                     timestamp: ts_opt(event.timestamp),
                     turn_id: event.turn_id.clone(),
                 });

@@ -34,8 +34,9 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use berry_protocol::{
-    BackgroundTaskRecord, BerryEvent, BerryEventPayload, ErrorRecord, EventCursor, GoalRecord,
-    GoalStatus, Origin, PermissionRequestRecord, PlanRecord, QuestionRecord, StreamKind, StreamRef,
+    BackgroundTaskRecord, BerryEvent, BerryEventPayload, CommandRunRecord, ErrorRecord,
+    EventCursor, GoalRecord, GoalStatus, Origin, PermissionRequestRecord, PlanRecord,
+    QuestionRecord, SessionCatalogRecord, SessionConfigRecord, StreamKind, StreamRef,
     SubagentRecord, ToolCallRecord, ToolKind, ToolStatus, UsageRecord, WorkflowRecord,
 };
 use serde::{Deserialize, Serialize};
@@ -415,6 +416,12 @@ pub struct NoticeItem {
     #[serde(default)]
     pub message: Option<String>,
     #[serde(default)]
+    pub code: Option<String>,
+    #[serde(default)]
+    pub source: Option<String>,
+    #[serde(default)]
+    pub data: Option<Value>,
+    #[serde(default)]
     pub timestamp: Option<i64>,
     #[serde(default)]
     pub turn_id: Option<String>,
@@ -479,6 +486,8 @@ pub struct CompactionItem {
     #[serde(default)]
     pub completed_at: Option<i64>,
     #[serde(default)]
+    pub duration_ms: Option<i64>,
+    #[serde(default)]
     pub timestamp: Option<i64>,
     #[serde(default)]
     pub seq: Option<i64>,
@@ -508,6 +517,10 @@ pub struct ImageArtifact {
     pub mime_type: Option<String>,
     #[serde(default)]
     pub source: Option<Value>,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
     #[serde(default)]
     pub timestamp: Option<i64>,
     #[serde(default)]
@@ -642,6 +655,12 @@ pub struct SessionState {
     pub state: Option<String>,
     #[serde(default)]
     pub mode: Option<SessionModeInfo>,
+    #[serde(default)]
+    pub config: Option<SessionConfigRecord>,
+    #[serde(default)]
+    pub catalog: Option<SessionCatalogRecord>,
+    #[serde(default)]
+    pub commands: Vec<CommandRunRecord>,
 
     // turns
     #[serde(default)]
@@ -777,6 +796,7 @@ impl SessionState {
         self.images.clear();
         self.diffs.clear();
         self.prompts.clear();
+        self.commands.clear();
         self.waiting = None;
     }
 
@@ -916,6 +936,87 @@ impl SessionState {
                     mode: mode.clone(),
                     permission_mode: permission_mode.clone(),
                     interaction_mode: interaction_mode.clone(),
+                });
+            }
+            SessionConfigChanged { config } => {
+                let snapshot = self.config.get_or_insert_default();
+                snapshot.merge_from(config);
+                let info = self.mode.get_or_insert_with(SessionModeInfo::default);
+                if let Some(permission) = config.permission_mode.as_ref() {
+                    info.permission_mode = Some(permission.clone());
+                }
+                if let Some(interaction) = config.interaction_mode.as_ref() {
+                    info.interaction_mode = Some(interaction.clone());
+                }
+                changes.push(StateChange::SessionConfigChanged {
+                    session_id: self.session_id.clone(),
+                    config: config.clone(),
+                });
+            }
+            SessionCommandsChanged { catalog } => {
+                self.catalog = Some(catalog.clone());
+                changes.push(StateChange::SessionCommandsChanged {
+                    session_id: self.session_id.clone(),
+                });
+            }
+            CommandStarted {
+                command_id,
+                name,
+                args,
+                source,
+            } => {
+                upsert_command_run(
+                    &mut self.commands,
+                    CommandRunRecord {
+                        command_id: command_id.clone(),
+                        name: Some(name.clone()),
+                        args: args.clone(),
+                        source: source.clone(),
+                        outcome: Some("running".to_string()),
+                        started_at: ts_opt(event.timestamp),
+                        timestamp: ts_opt(event.timestamp),
+                        seq: event.seq,
+                        ..Default::default()
+                    },
+                );
+                changes.push(StateChange::CommandUpdated {
+                    session_id: self.session_id.clone(),
+                    command_id: command_id.clone(),
+                });
+            }
+            CommandCompleted {
+                command_id,
+                name,
+                outcome,
+                output,
+                source_event_seq,
+            } => {
+                let mut record = self
+                    .commands
+                    .iter()
+                    .find(|item| item.command_id == *command_id)
+                    .cloned()
+                    .unwrap_or_else(|| CommandRunRecord {
+                        command_id: command_id.clone(),
+                        ..Default::default()
+                    });
+                if record.name.is_none() {
+                    record.name = name.clone();
+                }
+                record.outcome = Some(outcome.clone());
+                if output.is_some() {
+                    record.output = output.clone();
+                }
+                if source_event_seq.is_some() {
+                    record.source_event_seq = *source_event_seq;
+                }
+                record.completed_at = ts_opt(event.timestamp);
+                record.timestamp = ts_opt(event.timestamp);
+                record.seq = event.seq;
+                upsert_command_run(&mut self.commands, record);
+                changes.push(StateChange::CommandUpdated {
+                    session_id: self.session_id.clone(),
+                    command_id: command_id.clone(),
                 });
             }
             SessionTitleChanged { title } => {
@@ -1265,6 +1366,20 @@ impl SessionState {
                     session_id: self.session_id.clone(),
                 });
             }
+            UsageThinking {
+                tokens,
+                delta: _,
+                model,
+            } => {
+                let usage = self.usage.get_or_insert_with(UsageRecord::default);
+                usage.thought_tokens = Some(*tokens);
+                if usage.model.is_none() && model.is_some() {
+                    usage.model = model.clone();
+                }
+                changes.push(StateChange::UsageChanged {
+                    session_id: self.session_id.clone(),
+                });
+            }
             UsageRoundSummary { summary } => {
                 self.usage_round_summaries.push(summary.clone());
                 changes.push(StateChange::UsageRoundSummary {
@@ -1331,6 +1446,9 @@ impl SessionState {
                 title,
                 description,
                 message,
+                code,
+                source,
+                data,
             } => {
                 let item = NoticeItem {
                     id: event.event_id.clone(),
@@ -1338,6 +1456,9 @@ impl SessionState {
                     title: title.clone(),
                     description: description.clone(),
                     message: message.clone(),
+                    code: code.clone(),
+                    source: source.clone(),
+                    data: data.clone(),
                     timestamp: ts_opt(event.timestamp),
                     turn_id: event.turn_id.clone(),
                     seq: event.seq,
@@ -1353,6 +1474,7 @@ impl SessionState {
             CompactionStarted {
                 compaction_id,
                 trigger,
+                tokens_before,
             } => {
                 let idx = self.compaction_slot(compaction_id.as_deref(), event);
                 let item = &mut self.compactions[idx];
@@ -1362,6 +1484,9 @@ impl SessionState {
                 item.status = "started".to_string();
                 if trigger.is_some() {
                     item.trigger = trigger.clone();
+                }
+                if tokens_before.is_some() {
+                    item.tokens_before = *tokens_before;
                 }
                 if item.started_at.is_none() {
                     item.started_at = ts_opt(event.timestamp);
@@ -1401,6 +1526,8 @@ impl SessionState {
                 compaction_id,
                 tokens_before,
                 tokens_after,
+                trigger,
+                duration_ms,
             } => {
                 let idx = self.compaction_slot(compaction_id.as_deref(), event);
                 let item = &mut self.compactions[idx];
@@ -1413,6 +1540,12 @@ impl SessionState {
                 }
                 if tokens_after.is_some() {
                     item.tokens_after = *tokens_after;
+                }
+                if trigger.is_some() {
+                    item.trigger = trigger.clone();
+                }
+                if duration_ms.is_some() {
+                    item.duration_ms = *duration_ms;
                 }
                 if item.completed_at.is_none() {
                     item.completed_at = ts_opt(event.timestamp);
@@ -1458,12 +1591,16 @@ impl SessionState {
                 file_name,
                 mime_type,
                 source,
+                path,
+                status,
             } => {
                 self.images.push(ImageArtifact {
                     image_id: image_id.clone(),
                     file_name: file_name.clone(),
                     mime_type: mime_type.clone(),
                     source: source.clone(),
+                    path: path.clone(),
+                    status: status.clone(),
                     timestamp: ts_opt(event.timestamp),
                     turn_id: event.turn_id.clone(),
                 });
@@ -2466,6 +2603,7 @@ impl SessionState {
                     error: None,
                     started_at: None,
                     completed_at: None,
+                    duration_ms: None,
                     timestamp: None,
                     seq: None,
                 });
@@ -2557,6 +2695,21 @@ impl SessionState {
     }
 }
 
+fn upsert_command_run(commands: &mut Vec<CommandRunRecord>, record: CommandRunRecord) {
+    if let Some(existing) = commands
+        .iter_mut()
+        .find(|item| item.command_id == record.command_id)
+    {
+        *existing = record;
+    } else {
+        commands.push(record);
+    }
+    if commands.len() > 100 {
+        let excess = commands.len() - 100;
+        commands.drain(0..excess);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // StateChange
 // ---------------------------------------------------------------------------
@@ -2591,6 +2744,17 @@ pub enum StateChange {
         mode: Option<String>,
         permission_mode: Option<String>,
         interaction_mode: Option<String>,
+    },
+    SessionConfigChanged {
+        session_id: String,
+        config: SessionConfigRecord,
+    },
+    SessionCommandsChanged {
+        session_id: String,
+    },
+    CommandUpdated {
+        session_id: String,
+        command_id: String,
     },
     StreamSnapshot {
         session_id: String,

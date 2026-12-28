@@ -64,6 +64,7 @@ pub fn is_subagent_tool_name(name: &str) -> bool {
         "task"
             | "agent"
             | "subagent"
+            | "subagent_fork"
             | "invoke_subagent"
             | "spawn_agent"
             | "subagent_spawn"
@@ -122,6 +123,7 @@ pub fn subagent_record_from_tool(
         result: None,
         error: None,
         tokens: None,
+        ..Default::default()
     }
 }
 
@@ -330,6 +332,7 @@ impl SubagentState {
                     .then(|| message.map(String::from))
                     .flatten(),
                 tokens: None,
+                ..Default::default()
             }
         };
 
@@ -573,6 +576,7 @@ impl SubagentState {
                         result: agent.result.clone(),
                         error: agent.error.clone(),
                         tokens: agent.tokens,
+                        ..Default::default()
                     };
                     if status == "running" {
                         self.active.insert(agent_id.clone(), record.clone());

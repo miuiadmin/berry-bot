@@ -847,16 +847,21 @@ pub fn codex_sandbox_for_permission_mode(mode: &str) -> Option<CodexSandbox> {
     }
 }
 
-/// Build Codex `thread/start` params. The approval policy stays the
-/// MCP-elicitation-only granular policy: the runner has no Codex permission
-/// bridge, so command/sandbox approvals are auto-declined while elicitations
-/// still reach the question bridge (legacy used `on-request` / `never` with a
-/// permission bridge; the `never` variants are replaced by the same granular
-/// policy here).
+/// Build Codex `thread/start` params.
+///
+/// With the runner's permission bridge in place, an explicit session
+/// permission mode selects the native policy: `on-request` for the
+/// interactive modes (approvals reach the hub through `permission.*`),
+/// `never` for `yolo`/`bypassPermissions`. Without a session mode the
+/// legacy MCP-elicitation-only granular policy is kept so unattended
+/// sessions never block on an approval nobody asked for.
 pub fn codex_thread_start_params(cwd: &str, permission_mode: Option<&str>) -> Value {
-    let mut params = json!({
-        "cwd": cwd,
-        "approvalPolicy": {
+    let approval_policy = match permission_mode {
+        Some("yolo") | Some("bypassPermissions") | Some("danger-full-access") => json!("never"),
+        Some(
+            "default" | "acceptEdits" | "ask" | "plan" | "autoReview" | "safe-yolo" | "read-only",
+        ) => json!("on-request"),
+        _ => json!({
             "granular": {
                 "sandbox_approval": false,
                 "rules": false,
@@ -864,7 +869,11 @@ pub fn codex_thread_start_params(cwd: &str, permission_mode: Option<&str>) -> Va
                 "request_permissions": false,
                 "mcp_elicitations": true,
             }
-        },
+        }),
+    };
+    let mut params = json!({
+        "cwd": cwd,
+        "approvalPolicy": approval_policy,
     });
     if let Some(mode) = permission_mode
         && let Some(config) = codex_sandbox_for_permission_mode(mode)
@@ -1333,7 +1342,9 @@ mod tests {
     fn codex_mode_and_goal_mappings() {
         let params = codex_thread_start_params("/tmp/w", Some("yolo"));
         assert_eq!(params["sandbox"], "danger-full-access");
-        assert!(params["approvalPolicy"]["granular"]["mcp_elicitations"] == true);
+        assert_eq!(params["approvalPolicy"], "never");
+        let interactive = codex_thread_start_params("/tmp/w", Some("default"));
+        assert_eq!(interactive["approvalPolicy"], "on-request");
         assert_eq!(
             codex_thread_start_params("/tmp/w", Some("read-only"))["sandbox"],
             "read-only"
@@ -1342,11 +1353,9 @@ mod tests {
             codex_thread_start_params("/tmp/w", Some("default"))["sandbox"],
             "workspace-write"
         );
-        assert!(
-            codex_thread_start_params("/tmp/w", None)
-                .get("sandbox")
-                .is_none()
-        );
+        let unspecified = codex_thread_start_params("/tmp/w", None);
+        assert!(unspecified.get("sandbox").is_none());
+        assert!(unspecified["approvalPolicy"]["granular"]["mcp_elicitations"] == true);
         assert_eq!(
             codex_turn_sandbox_policy("yolo"),
             Some(json!({"type": "dangerFullAccess"}))

@@ -624,10 +624,7 @@ fn parse_claude_background_result(trimmed: &str) -> Option<WorkflowResult> {
     let marker = "task id:";
     let idx = lower.find(marker)?;
     let rest = trimmed[idx + marker.len()..].trim_start();
-    let task_id: String = rest
-        .chars()
-        .take_while(|c| !c.is_whitespace())
-        .collect();
+    let task_id: String = rest.chars().take_while(|c| !c.is_whitespace()).collect();
     if task_id.is_empty() {
         return None;
     }
@@ -814,6 +811,7 @@ impl WorkflowState {
             script_path,
             started_at: Some(now_ms),
             updated_at: Some(now_ms),
+            ..Default::default()
         };
         let mut out = self.emit(
             call_id,
@@ -1205,18 +1203,33 @@ mod tests {
             BerryEventPayload::WorkflowBackgrounded { workflow }
                 if workflow.job_id.as_deref() == Some("wd123") && workflow.status == "backgrounded"
         ));
-        assert!(state.on_background_task_finished("wd-other", "completed", None, 250).is_empty());
+        // An unrelated task ending leaves the workflow alone.
+        assert!(
+            state
+                .on_background_task_finished("wd-other", "completed", None, 250)
+                .is_empty()
+        );
         let done = state.on_background_task_finished("wd123", "completed", None, 300);
         assert_eq!(done.len(), 1);
         match &done[0].payload {
             BerryEventPayload::WorkflowCompleted { workflow } => {
                 assert_eq!(workflow.status, "completed");
                 assert_eq!(workflow.job_id.as_deref(), Some("wd123"));
-                assert!(workflow.phases.iter().all(|p| p.status.as_deref() == Some("completed")));
+                assert!(
+                    workflow
+                        .phases
+                        .iter()
+                        .all(|p| p.status.as_deref() == Some("completed"))
+                );
             }
             other => panic!("expected workflow.completed, got {other:?}"),
         }
-        assert!(state.on_background_task_finished("wd123", "failed", None, 400).is_empty());
+        // A second terminal notification is a no-op.
+        assert!(
+            state
+                .on_background_task_finished("wd123", "failed", None, 400)
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1342,7 +1355,11 @@ mod tests {
         );
         // Claude Code 2.1.358's background result: a launched workflow is
         // backgrounded, not completed, and its task id is its job id.
-        let claude_bg = "Workflow launched in background. Task ID: wd0370bvx\nSummary: Deep research audit\nTranscript dir: /tmp/workflows/wf_0170\nRun ID: wf_0170\n\nYou will be notified when it completes. Use /workflows to watch live progress.";
+        let claude_bg = "Workflow launched in background. Task ID: wd0370bvx\n\
+Summary: Deep research audit\n\
+Transcript dir: /tmp/workflows/wf_0170\n\
+Run ID: wf_0170\n\n\
+You will be notified when it completes. Use /workflows to watch live progress.";
         assert_eq!(
             parse_workflow_result(&json!(claude_bg)),
             Some(WorkflowResult::Background {

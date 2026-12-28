@@ -90,6 +90,21 @@ pub struct EventSource {
     pub producer_kind: Option<String>,
     #[serde(default)]
     pub attempt: Option<u32>,
+    /// Native frame/event name that produced this event (e.g. `system/init`,
+    /// `item/completed`, `session/update:tool_call`). Diagnostic + provenance;
+    /// never required to interpret the payload.
+    #[serde(default)]
+    pub native_type: Option<String>,
+    /// Model the event ran with, when the native frame names one.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Upstream provider/gateway label when known.
+    #[serde(default)]
+    pub provider: Option<String>,
+    /// Sub-kind phase carried by the native item (Codex agentMessage
+    /// `commentary` / `final_answer` / `partial_answer`, ...).
+    #[serde(default)]
+    pub phase: Option<String>,
 }
 
 /// The unified event envelope. `epoch` / `seq` / `ingestedAt` are assigned by
@@ -207,8 +222,39 @@ pub enum BerryEventPayload {
         #[serde(default)]
         interaction_mode: Option<String>,
     },
+    /// Configuration changed: model, reasoning effort, permission/interaction
+    /// mode, cwd, provider, ... A partial snapshot; absent fields are unchanged.
+    #[serde(rename = "session.config.changed")]
+    SessionConfigChanged { config: SessionConfigRecord },
+    /// The agent's currently available commands, tools, skills, subagents,
+    /// MCP servers and models.
+    #[serde(rename = "session.commands.changed")]
+    SessionCommandsChanged { catalog: SessionCatalogRecord },
     #[serde(rename = "session.title.changed")]
     SessionTitleChanged { title: String },
+    /// A slash/host command started running (`/compact`, `/plan`, DSH
+    /// `command/run`, Claude local command, ...).
+    #[serde(rename = "command.started")]
+    CommandStarted {
+        command_id: String,
+        name: String,
+        #[serde(default)]
+        args: Option<String>,
+        #[serde(default)]
+        source: Option<String>,
+    },
+    #[serde(rename = "command.completed")]
+    CommandCompleted {
+        command_id: String,
+        #[serde(default)]
+        name: Option<String>,
+        /// `success` | `error` | `cancelled`
+        outcome: String,
+        #[serde(default)]
+        output: Option<String>,
+        #[serde(default)]
+        source_event_seq: Option<i64>,
+    },
 
     // ---- messages / thinking --------------------------------------------
     #[serde(rename = "message.snapshot")]
@@ -395,6 +441,16 @@ pub enum BerryEventPayload {
     UsageRoundSummary { summary: Value },
     #[serde(rename = "usage.rate_limit")]
     UsageRateLimit { info: Value },
+    /// Live estimate of thought tokens produced so far (Claude
+    /// `system/thinking_tokens`). Updates only `usage.thoughtTokens`.
+    #[serde(rename = "usage.thinking")]
+    UsageThinking {
+        tokens: i64,
+        #[serde(default)]
+        delta: Option<i64>,
+        #[serde(default)]
+        model: Option<String>,
+    },
 
     // ---- errors / notices ------------------------------------------------
     #[serde(rename = "error.occurred")]
@@ -425,6 +481,15 @@ pub enum BerryEventPayload {
         description: Option<String>,
         #[serde(default)]
         message: Option<String>,
+        /// Stable machine-readable reason (`config_warning`,
+        /// `deprecation`, `model_rerouted`, `tool_summary`, ...).
+        #[serde(default)]
+        code: Option<String>,
+        /// Source subsystem (`claude`, `codex`, `dsh`, `hub`, ...).
+        #[serde(default)]
+        source: Option<String>,
+        #[serde(default)]
+        data: Option<Value>,
     },
 
     // ---- context compaction ---------------------------------------------
@@ -434,6 +499,8 @@ pub enum BerryEventPayload {
         compaction_id: Option<String>,
         #[serde(default)]
         trigger: Option<String>,
+        #[serde(default)]
+        tokens_before: Option<i64>,
     },
     #[serde(rename = "context.compaction.summary")]
     CompactionSummary {
@@ -449,6 +516,10 @@ pub enum BerryEventPayload {
         tokens_before: Option<i64>,
         #[serde(default)]
         tokens_after: Option<i64>,
+        #[serde(default)]
+        trigger: Option<String>,
+        #[serde(default)]
+        duration_ms: Option<i64>,
     },
     #[serde(rename = "context.compaction.failed")]
     CompactionFailed {
@@ -467,6 +538,10 @@ pub enum BerryEventPayload {
         mime_type: Option<String>,
         #[serde(default)]
         source: Option<Value>,
+        #[serde(default)]
+        path: Option<String>,
+        #[serde(default)]
+        status: Option<String>,
     },
     #[serde(rename = "artifact.diff")]
     ArtifactDiff {
@@ -580,7 +655,11 @@ impl BerryEventPayload {
             TurnEnded { .. } => "turn.ended",
             SessionStateChanged { .. } => "session.state.changed",
             SessionModeChanged { .. } => "session.mode.changed",
+            SessionConfigChanged { .. } => "session.config.changed",
+            SessionCommandsChanged { .. } => "session.commands.changed",
             SessionTitleChanged { .. } => "session.title.changed",
+            CommandStarted { .. } => "command.started",
+            CommandCompleted { .. } => "command.completed",
             MessageSnapshot { .. } => "message.snapshot",
             MessageDelta { .. } => "message.delta",
             MessageSettled { .. } => "message.settled",
@@ -626,6 +705,7 @@ impl BerryEventPayload {
             UsageUpdated { .. } => "usage.updated",
             UsageRoundSummary { .. } => "usage.round_summary",
             UsageRateLimit { .. } => "usage.rate_limit",
+            UsageThinking { .. } => "usage.thinking",
             ErrorOccurred { .. } => "error.occurred",
             ErrorRetry { .. } => "error.retry",
             ErrorResolved { .. } => "error.resolved",
@@ -646,6 +726,226 @@ impl BerryEventPayload {
             SessionTasksChanged { .. } => "session.tasks.changed",
             PromptWaitChanged { .. } => "prompt.wait_changed",
             Unknown => "unknown",
+        }
+    }
+}
+
+impl BerryEventPayload {
+    /// Default transport channel for this payload. Producers may override
+    /// with an explicit `channel`, but every consumer uses this as the
+    /// canonical classification when none is given.
+    pub fn default_channel(&self) -> Channel {
+        use BerryEventPayload::*;
+        match self {
+            MessageSnapshot { .. }
+            | MessageDelta { .. }
+            | MessageSettled { .. }
+            | ThinkingSnapshot { .. }
+            | ThinkingDelta { .. }
+            | ThinkingSettled { .. }
+            | ToolStarted { .. }
+            | ToolUpdated { .. }
+            | ToolOutput { .. }
+            | ToolDiff { .. }
+            | ToolCompleted { .. }
+            | ToolFailed { .. }
+            | ToolCancelled { .. }
+            | PlanUpdated { .. }
+            | PlanRemoved { .. }
+            | UsageUpdated { .. }
+            | UsageRoundSummary { .. }
+            | UsageRateLimit { .. }
+            | UsageThinking { .. }
+            | WorkflowStarted { .. }
+            | WorkflowUpdated { .. }
+            | WorkflowBackgrounded { .. }
+            | WorkflowCompleted { .. }
+            | WorkflowFailed { .. }
+            | WorkflowCancelled { .. }
+            | WorkflowRemoved { .. }
+            | BackgroundStarted { .. }
+            | BackgroundUpdated { .. }
+            | BackgroundFinished { .. }
+            | BackgroundAttention { .. }
+            | SubagentStarted { .. }
+            | SubagentUpdated { .. }
+            | SubagentCompleted { .. }
+            | SubagentFailed { .. }
+            | SubagentCancelled { .. }
+            | CompactionStarted { .. }
+            | CompactionSummary { .. }
+            | CompactionCompleted { .. }
+            | CompactionFailed { .. }
+            | ErrorOccurred { .. }
+            | ErrorRetry { .. }
+            | ErrorResolved { .. }
+            | Notice { .. } => Channel::Transcript,
+
+            TurnStarted { .. }
+            | TurnUpdated { .. }
+            | TurnEnded { .. }
+            | SessionStateChanged { .. }
+            | SessionModeChanged { .. }
+            | SessionConfigChanged { .. }
+            | SessionCommandsChanged { .. }
+            | SessionTitleChanged { .. }
+            | CommandStarted { .. }
+            | CommandCompleted { .. }
+            | GoalUpdated { .. }
+            | GoalCleared { .. }
+            | BackgroundSnapshot { .. }
+            | BackgroundLost { .. } => Channel::State,
+
+            PermissionRequested { .. }
+            | PermissionResolved { .. }
+            | PermissionCancelled { .. }
+            | QuestionRequested { .. }
+            | QuestionResolved { .. }
+            | QuestionCancelled { .. }
+            | GoalCommand { .. } => Channel::Control,
+
+            ArtifactImage { .. }
+            | ArtifactDiff { .. }
+            | PromptQueued { .. }
+            | PromptConsumed { .. }
+            | PromptSteered { .. }
+            | PromptCancelled { .. }
+            | PromptRequeued { .. }
+            | PromptIndeterminate { .. }
+            | PromptDeliveryVerified { .. }
+            | SessionTasksChanged { .. }
+            | PromptWaitChanged { .. }
+            | Unknown => Channel::State,
+        }
+    }
+
+    /// Whether a warm/idle agent may hold this event until the next turn
+    /// starts (durable status, never a live answer delta or tool frame).
+    pub fn durable_while_idle(&self) -> bool {
+        let kind = self.type_name();
+        matches!(self, BerryEventPayload::Notice { .. })
+            || kind.starts_with("background.")
+            || kind.starts_with("context.compaction.")
+            || kind.starts_with("subagent.")
+            || kind.starts_with("workflow.")
+            || kind.starts_with("goal.")
+            || kind.starts_with("question.")
+            || kind.starts_with("permission.")
+    }
+
+    /// Whether this event belongs to the visible transcript and advances a
+    /// session's `transcriptSeq` / unread watermark.
+    pub fn affects_transcript(&self) -> bool {
+        let kind = self.type_name();
+        matches!(
+            self,
+            BerryEventPayload::MessageSettled { .. } | BerryEventPayload::Notice { .. }
+        ) || kind.starts_with("artifact.")
+            || kind.starts_with("error.")
+            || kind.starts_with("context.compaction.")
+            || kind.starts_with("plan.")
+            || kind.starts_with("goal.")
+            || (kind.starts_with("background.") && kind != "background.snapshot")
+            || kind.starts_with("subagent.")
+            || kind.starts_with("workflow.")
+            || kind.starts_with("permission.")
+            || kind.starts_with("question.")
+            || kind == "command.completed"
+    }
+
+    /// Stable native entity identity carried by this payload, when it has
+    /// one (a tool call, request, plan, goal, task, stream, ...). Used for
+    /// correlation and for clients to merge records uniformly.
+    pub fn entity_id(&self) -> Option<&str> {
+        use BerryEventPayload::*;
+        match self {
+            MessageSnapshot { stream, .. }
+            | MessageDelta { stream, .. }
+            | MessageSettled { stream, .. }
+            | ThinkingSnapshot { stream, .. }
+            | ThinkingDelta { stream, .. }
+            | ThinkingSettled { stream, .. } => Some(stream.stream_id.as_str()),
+            ToolStarted { tool }
+            | ToolUpdated { tool }
+            | ToolOutput { tool }
+            | ToolDiff { tool }
+            | ToolCompleted { tool }
+            | ToolFailed { tool }
+            | ToolCancelled { tool } => Some(tool.call_id.as_str()),
+            PermissionRequested { request } => Some(request.request_id.as_str()),
+            PermissionResolved { request_id, .. } | PermissionCancelled { request_id, .. } => {
+                Some(request_id.as_str())
+            }
+            QuestionRequested { question } => Some(question.request_id.as_str()),
+            QuestionResolved { request_id, .. } | QuestionCancelled { request_id, .. } => {
+                Some(request_id.as_str())
+            }
+            PlanUpdated { plan } => Some(plan.plan_id.as_str()),
+            PlanRemoved { plan_id } => Some(plan_id.as_str()),
+            GoalUpdated { goal } => Some(goal.goal_id.as_str()),
+            GoalCleared { goal_id, .. } => goal_id.as_deref(),
+            SubagentStarted { subagent }
+            | SubagentUpdated { subagent }
+            | SubagentCompleted { subagent }
+            | SubagentFailed { subagent }
+            | SubagentCancelled { subagent } => Some(subagent.agent_id.as_str()),
+            WorkflowStarted { workflow }
+            | WorkflowUpdated { workflow }
+            | WorkflowBackgrounded { workflow }
+            | WorkflowCompleted { workflow }
+            | WorkflowFailed { workflow }
+            | WorkflowCancelled { workflow } => Some(workflow.workflow_id.as_str()),
+            WorkflowRemoved { workflow_id } => Some(workflow_id.as_str()),
+            BackgroundStarted { task }
+            | BackgroundUpdated { task }
+            | BackgroundFinished { task }
+            | BackgroundAttention { task } => Some(task.task_id.as_str()),
+            BackgroundLost { task_id, .. } => Some(task_id.as_str()),
+            CompactionStarted { compaction_id, .. }
+            | CompactionSummary { compaction_id, .. }
+            | CompactionCompleted { compaction_id, .. }
+            | CompactionFailed { compaction_id, .. } => compaction_id.as_deref(),
+            CommandStarted { command_id, .. } | CommandCompleted { command_id, .. } => {
+                Some(command_id.as_str())
+            }
+            ArtifactImage { image_id, .. } => Some(image_id.as_str()),
+            ArtifactDiff { call_id, .. } => call_id.as_deref(),
+            PromptQueued {
+                client_message_id,
+                local_id,
+                ..
+            }
+            | PromptConsumed {
+                client_message_id,
+                local_id,
+                ..
+            }
+            | PromptSteered {
+                client_message_id,
+                local_id,
+                ..
+            }
+            | PromptCancelled {
+                client_message_id,
+                local_id,
+                ..
+            }
+            | PromptRequeued {
+                client_message_id,
+                local_id,
+                ..
+            }
+            | PromptIndeterminate {
+                client_message_id,
+                local_id,
+                ..
+            }
+            | PromptDeliveryVerified {
+                client_message_id,
+                local_id,
+                ..
+            } => client_message_id.as_deref().or(local_id.as_deref()),
+            _ => None,
         }
     }
 }
@@ -783,5 +1083,150 @@ mod tests {
         assert_eq!(v["origin"], "live");
         assert_eq!(v["payload"]["itemId"], "m1");
         assert_eq!(v["payload"]["finalText"], "done");
+    }
+
+    #[test]
+    fn legacy_events_without_new_fields_still_decode() {
+        // An event stored before the polished fields existed must keep
+        // decoding (missing optional fields default, unknown extra ignored).
+        let raw = r#"{
+            "schemaVersion": 1,
+            "eventId": "evt_old",
+            "sessionId": "sess_old",
+            "timestamp": 5,
+            "source": {"kind": "agent", "agent": "claude"},
+            "channel": "transcript",
+            "payload": {"type": "message.settled", "stream": {"streamId":"s1","kind":"text"}, "finalText": "hi"}
+        }"#;
+        let event: BerryEvent = serde_json::from_str(raw).unwrap();
+        assert_eq!(event.event_type(), "message.settled");
+        assert!(event.source.native_type.is_none());
+        assert!(event.source.phase.is_none());
+    }
+
+    #[test]
+    fn new_source_fields_and_events_roundtrip() {
+        let mut event = BerryEvent::new(
+            "evt_cfg",
+            "s1",
+            Channel::State,
+            BerryEventPayload::SessionConfigChanged {
+                config: SessionConfigRecord {
+                    model: Some("glm-5.4".into()),
+                    reasoning_effort: Some("high".into()),
+                    reason: Some("init".into()),
+                    ..Default::default()
+                },
+            },
+        );
+        event.source.native_type = Some("system/init".into());
+        event.source.model = Some("glm-5.4".into());
+        event.source.provider = Some("relay".into());
+        event.source.phase = Some("final_answer".into());
+        let json = serde_json::to_string(&event).unwrap();
+        let back: BerryEvent = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.event_type(), "session.config.changed");
+        assert_eq!(back.source.native_type.as_deref(), Some("system/init"));
+        assert_eq!(back.source.model.as_deref(), Some("glm-5.4"));
+        assert_eq!(back.source.provider.as_deref(), Some("relay"));
+        assert_eq!(back.source.phase.as_deref(), Some("final_answer"));
+
+        let payloads = vec![
+            BerryEventPayload::SessionCommandsChanged {
+                catalog: SessionCatalogRecord {
+                    commands: vec![SessionCommandRecord {
+                        name: "compact".into(),
+                        ..Default::default()
+                    }],
+                    tools: vec!["Bash".into()],
+                    ..Default::default()
+                },
+            },
+            BerryEventPayload::UsageThinking {
+                tokens: 42,
+                delta: Some(3),
+                model: Some("glm-5.4".into()),
+            },
+            BerryEventPayload::CommandStarted {
+                command_id: "c1".into(),
+                name: "compact".into(),
+                args: None,
+                source: Some("slash".into()),
+            },
+            BerryEventPayload::CommandCompleted {
+                command_id: "c1".into(),
+                name: Some("compact".into()),
+                outcome: "success".into(),
+                output: None,
+                source_event_seq: Some(7),
+            },
+        ];
+        for payload in payloads {
+            let expected = payload.type_name().to_string();
+            let ev = BerryEvent::new("evt_p", "s", Channel::State, payload);
+            let back: BerryEvent =
+                serde_json::from_str(&serde_json::to_string(&ev).unwrap()).unwrap();
+            assert_eq!(back.event_type(), expected);
+        }
+    }
+
+    #[test]
+    fn payload_helpers_classify_new_families() {
+        let cfg = BerryEventPayload::SessionConfigChanged {
+            config: SessionConfigRecord::default(),
+        };
+        assert_eq!(cfg.default_channel(), Channel::State);
+        assert!(!cfg.affects_transcript());
+        let cmd = BerryEventPayload::CommandCompleted {
+            command_id: "c1".into(),
+            name: None,
+            outcome: "success".into(),
+            output: None,
+            source_event_seq: None,
+        };
+        assert!(cmd.affects_transcript());
+        assert_eq!(cmd.entity_id(), Some("c1"));
+        let permission = BerryEventPayload::PermissionRequested {
+            request: PermissionRequestRecord {
+                request_id: "perm-1".into(),
+                tool_call_id: Some("call-1".into()),
+                ..Default::default()
+            },
+        };
+        assert!(permission.durable_while_idle());
+        assert_eq!(permission.default_channel(), Channel::Control);
+        assert_eq!(permission.entity_id(), Some("perm-1"));
+        let tool = BerryEventPayload::ToolCompleted {
+            tool: ToolCallRecord {
+                call_id: "call-1".into(),
+                ..Default::default()
+            },
+        };
+        assert_eq!(tool.default_channel(), Channel::Transcript);
+        assert_eq!(tool.entity_id(), Some("call-1"));
+        assert!(!tool.durable_while_idle());
+        let usage = BerryEventPayload::UsageThinking {
+            tokens: 1,
+            delta: None,
+            model: None,
+        };
+        assert_eq!(usage.default_channel(), Channel::Transcript);
+        assert_eq!(usage.entity_id(), None);
+    }
+
+    #[test]
+    fn records_tolerate_extra_fields_and_keep_unknowns() {
+        let mut extra = serde_json::Map::new();
+        extra.insert("vendorFlag".into(), serde_json::json!(true));
+        let config = SessionConfigRecord {
+            model: Some("m".into()),
+            extra,
+            ..Default::default()
+        };
+        let value = serde_json::to_value(&config).unwrap();
+        assert_eq!(value["vendorFlag"], true);
+        let back: SessionConfigRecord = serde_json::from_value(value).unwrap();
+        assert_eq!(back.model.as_deref(), Some("m"));
+        assert_eq!(back.extra.get("vendorFlag"), Some(&serde_json::json!(true)));
     }
 }

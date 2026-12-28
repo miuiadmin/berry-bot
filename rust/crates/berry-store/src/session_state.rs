@@ -14,7 +14,7 @@ use crate::{Result, Store, StoreError};
 
 const STATE_COLUMNS: &str = "`goal`, `plan`, `background`, `subagents`, `usage`, `pending_permissions`, \
     `workflows`, `questions`, `goal_commands`, `errors`, `notices`, `compactions`, `prompts`, `waiting`, \
-    `mode`, `turns`, `active_turn`, `usage_round_summaries`, `rate_limit`, `state`, `tools`, `images`, `diffs`";
+    `mode`, `turns`, `active_turn`, `usage_round_summaries`, `rate_limit`, `state`, `tools`, `images`, `diffs`,     `config`, `catalog`, `commands`";
 
 fn parse_opt<T: DeserializeOwned>(row: &MySqlRow, name: &str) -> Result<Option<T>> {
     let raw: Option<String> = row.try_get(name)?;
@@ -32,6 +32,9 @@ fn row_to_projection(row: &MySqlRow) -> Result<SessionStateProjection> {
     Ok(SessionStateProjection {
         state: parse_opt::<String>(row, "state")?,
         mode: parse_opt(row, "mode")?,
+        config: parse_opt(row, "config")?,
+        catalog: parse_opt(row, "catalog")?,
+        commands: parse_vec(row, "commands")?,
         goal: parse_opt(row, "goal")?,
         goal_commands: parse_vec(row, "goal_commands")?,
         plan: parse_opt(row, "plan")?,
@@ -117,13 +120,17 @@ pub(crate) async fn save_projection_in_tx(
     let tools = vec_json(&projection.tools)?;
     let images = vec_json(&projection.images)?;
     let diffs = vec_json(&projection.diffs)?;
+    let config = opt_json(&projection.config)?;
+    let catalog = opt_json(&projection.catalog)?;
+    let commands = vec_json(&projection.commands)?;
 
     sqlx::query(
         "INSERT INTO session_state \
          (`session_id`, `goal`, `plan`, `background`, `subagents`, `usage`, `pending_permissions`, \
           `workflows`, `questions`, `goal_commands`, `errors`, `notices`, `compactions`, `prompts`, `waiting`, \
-          `mode`, `turns`, `active_turn`, `usage_round_summaries`, `rate_limit`, `state`, `tools`, `images`, `diffs`, `updated_at`) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+          `mode`, `turns`, `active_turn`, `usage_round_summaries`, `rate_limit`, `state`, `tools`, `images`, `diffs`, \
+          `config`, `catalog`, `commands`, `updated_at`) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
          ON DUPLICATE KEY UPDATE \
           `goal` = VALUES(`goal`), `plan` = VALUES(`plan`), `background` = VALUES(`background`), \
           `subagents` = VALUES(`subagents`), `usage` = VALUES(`usage`), \
@@ -134,7 +141,9 @@ pub(crate) async fn save_projection_in_tx(
           `waiting` = VALUES(`waiting`), `mode` = VALUES(`mode`), `turns` = VALUES(`turns`), \
           `active_turn` = VALUES(`active_turn`), `usage_round_summaries` = VALUES(`usage_round_summaries`), \
           `rate_limit` = VALUES(`rate_limit`), `state` = VALUES(`state`), `tools` = VALUES(`tools`), \
-          `images` = VALUES(`images`), `diffs` = VALUES(`diffs`), `updated_at` = VALUES(`updated_at`)",
+          `images` = VALUES(`images`), `diffs` = VALUES(`diffs`), \
+          `config` = VALUES(`config`), `catalog` = VALUES(`catalog`), `commands` = VALUES(`commands`), \
+          `updated_at` = VALUES(`updated_at`)",
     )
     .bind(session_id)
     .bind(goal)
@@ -160,6 +169,9 @@ pub(crate) async fn save_projection_in_tx(
     .bind(tools)
     .bind(images)
     .bind(diffs)
+    .bind(config)
+    .bind(catalog)
+    .bind(commands)
     .bind(updated_at)
     .execute(&mut **tx)
     .await?;

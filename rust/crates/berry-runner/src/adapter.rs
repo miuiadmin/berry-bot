@@ -174,6 +174,20 @@ pub struct AdapterEvent {
     /// H-08: native agent session id learned for this turn, stamped onto
     /// `BerryEvent.source.nativeSessionId` and persisted by the runner.
     pub native_session_id: Option<String>,
+    /// Native frame/event name that produced this event (`system/init`,
+    /// `item/completed`, `session/update:tool_call`, ...).
+    pub native_type: Option<String>,
+    /// Native event time (epoch ms) when the frame carries one; the runner
+    /// otherwise stamps `now_ms()`.
+    pub timestamp: Option<i64>,
+    /// Native sub-kind phase (Codex agentMessage `commentary`/`final_answer`).
+    pub phase: Option<String>,
+    /// Native relationship to another event (`parentEventId`), e.g. a tool
+    /// result's call, a permission's tool call.
+    pub parent_event_id: Option<String>,
+    pub correlation_id: Option<String>,
+    pub model: Option<String>,
+    pub provider: Option<String>,
 }
 
 impl AdapterEvent {
@@ -186,6 +200,13 @@ impl AdapterEvent {
             agent_id: None,
             parent_agent_id: None,
             native_session_id: None,
+            native_type: None,
+            timestamp: None,
+            phase: None,
+            parent_event_id: None,
+            correlation_id: None,
+            model: None,
+            provider: None,
         }
     }
 
@@ -208,6 +229,33 @@ impl AdapterEvent {
 
     pub fn with_native_session_id(mut self, native_session_id: Option<String>) -> Self {
         self.native_session_id = native_session_id;
+        self
+    }
+
+    /// Native frame/event name for provenance (`system/init`, ...).
+    pub fn with_native_type(mut self, native_type: impl Into<String>) -> Self {
+        self.native_type = Some(native_type.into());
+        self
+    }
+
+    /// Native event timestamp (epoch ms).
+    pub fn with_timestamp(mut self, timestamp: i64) -> Self {
+        self.timestamp = Some(timestamp);
+        self
+    }
+
+    pub fn with_phase(mut self, phase: impl Into<String>) -> Self {
+        self.phase = Some(phase.into());
+        self
+    }
+
+    pub fn with_correlation(mut self, correlation_id: impl Into<String>) -> Self {
+        self.correlation_id = Some(correlation_id.into());
+        self
+    }
+
+    pub fn with_model(mut self, model: impl Into<String>) -> Self {
+        self.model = Some(model.into());
         self
     }
 }
@@ -262,13 +310,7 @@ impl EventRedirect {
 /// Whether an event said while a warm process is idle should wait for the
 /// next turn: durable status, never a live answer delta or tool frame.
 fn keep_while_idle(payload: &BerryEventPayload) -> bool {
-    let kind = payload.type_name();
-    kind == "notice"
-        || kind.starts_with("background.")
-        || kind.starts_with("context.compaction.")
-        || kind.starts_with("subagent.")
-        || kind.starts_with("workflow.")
-        || kind.starts_with("goal.")
+    payload.durable_while_idle()
 }
 
 impl EventSink {
@@ -371,6 +413,11 @@ impl AdapterOutcome {
 #[async_trait]
 pub trait AgentAdapter: Send + Sync {
     fn name(&self) -> &'static str;
+    /// Concrete backend identity for `source.backend` (`claude-stream-json`,
+    /// `codex-app-server`, `dsh-acp`, `pi-rpc`, ...). Defaults to `name`.
+    fn backend(&self) -> &'static str {
+        self.name()
+    }
     /// Forget anything cached for a session the hub dropped.
     fn forget_session(&self, _session_id: &str) {}
     /// Put a prompt into the running turn's next step (DSH's `agent.steer`).
@@ -393,72 +440,7 @@ pub trait AgentAdapter: Send + Sync {
 /// - turn.* / goal (except `goal.command`) / session.mode -> `State`
 /// - permission / question / goal.command -> `Control`
 pub fn default_channel(payload: &BerryEventPayload) -> Channel {
-    use BerryEventPayload::*;
-    match payload {
-        MessageSnapshot { .. }
-        | MessageDelta { .. }
-        | MessageSettled { .. }
-        | ThinkingSnapshot { .. }
-        | ThinkingDelta { .. }
-        | ThinkingSettled { .. }
-        | ToolStarted { .. }
-        | ToolUpdated { .. }
-        | ToolOutput { .. }
-        | ToolDiff { .. }
-        | ToolCompleted { .. }
-        | ToolFailed { .. }
-        | ToolCancelled { .. }
-        | PlanUpdated { .. }
-        | PlanRemoved { .. }
-        | UsageUpdated { .. }
-        | UsageRoundSummary { .. }
-        | UsageRateLimit { .. }
-        | WorkflowStarted { .. }
-        | WorkflowUpdated { .. }
-        | WorkflowBackgrounded { .. }
-        | WorkflowCompleted { .. }
-        | WorkflowFailed { .. }
-        | WorkflowCancelled { .. }
-        | WorkflowRemoved { .. }
-        | BackgroundStarted { .. }
-        | BackgroundUpdated { .. }
-        | BackgroundFinished { .. }
-        | BackgroundAttention { .. }
-        | SubagentStarted { .. }
-        | SubagentUpdated { .. }
-        | SubagentCompleted { .. }
-        | SubagentFailed { .. }
-        | SubagentCancelled { .. }
-        | CompactionStarted { .. }
-        | CompactionSummary { .. }
-        | CompactionCompleted { .. }
-        | CompactionFailed { .. }
-        | ErrorOccurred { .. }
-        | ErrorRetry { .. }
-        | ErrorResolved { .. }
-        | Notice { .. } => Channel::Transcript,
-
-        TurnStarted { .. }
-        | TurnUpdated { .. }
-        | TurnEnded { .. }
-        | SessionStateChanged { .. }
-        | SessionModeChanged { .. }
-        | SessionTitleChanged { .. }
-        | GoalUpdated { .. }
-        | GoalCleared { .. }
-        | BackgroundSnapshot { .. }
-        | BackgroundLost { .. } => Channel::State,
-
-        PermissionRequested { .. }
-        | PermissionResolved { .. }
-        | PermissionCancelled { .. }
-        | QuestionRequested { .. }
-        | QuestionResolved { .. }
-        | QuestionCancelled { .. }
-        | GoalCommand { .. } => Channel::Control,
-
-        _ => Channel::State,
-    }
+    payload.default_channel()
 }
 
 /// Parse an agent spec into a boxed adapter using the default permission

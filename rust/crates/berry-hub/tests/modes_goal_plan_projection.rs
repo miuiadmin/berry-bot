@@ -818,6 +818,7 @@ async fn plan_approval_decisions_project_and_route() {
                     }]),
                     markdown: Some("# Plan".into()),
                     source: Some("codex".into()),
+                    ..Default::default()
                 },
             },
         )],
@@ -894,6 +895,7 @@ async fn plan_approval_decisions_project_and_route() {
                     entries: None,
                     markdown: Some("# Plan 2".into()),
                     source: None,
+                    ..Default::default()
                 },
             },
         )],
@@ -1147,6 +1149,7 @@ async fn snapshot_state_projects_domain_events_and_matches_rebuild() {
             BerryEventPayload::CompactionStarted {
                 compaction_id: Some("c-1".into()),
                 trigger: Some("auto".into()),
+                tokens_before: None,
             },
         ),
         BerryEvent::new(
@@ -1157,6 +1160,8 @@ async fn snapshot_state_projects_domain_events_and_matches_rebuild() {
                 compaction_id: Some("c-1".into()),
                 tokens_before: Some(1000),
                 tokens_after: Some(300),
+                trigger: None,
+                duration_ms: None,
             },
         ),
         BerryEvent::new(
@@ -1307,6 +1312,9 @@ async fn error_and_notice_folding_is_visible_in_snapshot() {
                 title: Some("Retrying".into()),
                 description: Some("will retry".into()),
                 message: None,
+                code: None,
+                source: None,
+                data: None,
             },
         ));
     }

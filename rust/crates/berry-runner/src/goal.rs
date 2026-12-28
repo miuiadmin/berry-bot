@@ -283,6 +283,7 @@ pub fn goal_record_from_snapshot(
                 .map(normalize_timestamp_ms)
                 .unwrap_or(now_ms),
         ),
+        ..Default::default()
     }
 }
 

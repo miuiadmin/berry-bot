@@ -24,9 +24,9 @@
 use std::fmt;
 
 use berry_protocol::{
-    BackgroundTaskRecord, BerryEvent, BerryEventPayload, EventCursor, GoalRecord,
-    PermissionRequestRecord, PlanRecord, QuestionRecord, SessionDto, StreamKind, SubagentRecord,
-    ToolCallRecord, UsageRecord, WorkflowRecord,
+    BackgroundTaskRecord, BerryEvent, BerryEventPayload, CommandRunRecord, EventCursor, GoalRecord,
+    PermissionRequestRecord, PlanRecord, QuestionRecord, SessionCatalogRecord, SessionConfigRecord,
+    SessionDto, StreamKind, SubagentRecord, ToolCallRecord, UsageRecord, WorkflowRecord,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -283,6 +283,12 @@ pub struct SnapshotState {
     #[serde(default)]
     pub mode: Option<SessionModeInfo>,
     #[serde(default)]
+    pub config: Option<SessionConfigRecord>,
+    #[serde(default)]
+    pub catalog: Option<SessionCatalogRecord>,
+    #[serde(default)]
+    pub commands: Vec<CommandRunRecord>,
+    #[serde(default)]
     pub goal: Option<GoalRecord>,
     #[serde(default)]
     pub goal_commands: Vec<GoalCommandInfo>,
@@ -348,6 +354,9 @@ impl SessionState {
         if let Some(mode) = &snapshot.mode {
             self.mode = normalized_mode(mode);
         }
+        self.config = snapshot.config.clone();
+        self.catalog = snapshot.catalog.clone();
+        self.commands = snapshot.commands.clone();
         self.goal = snapshot.goal.clone();
         self.goal_commands = snapshot.goal_commands.clone();
         self.plan = snapshot.plan.clone();

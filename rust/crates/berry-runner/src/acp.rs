@@ -225,6 +225,19 @@ struct AcpTurnState {
     /// dsh's compaction in progress, as its notice said of it — for the
     /// canonical compaction events every reader shows as one.
     dsh_compaction: Option<String>,
+    /// Latest `configOptions` value from `session/new|resume|load` or a
+    /// `config_option_update`, in the response shape
+    /// (`{"configOptions": [...]}`).
+    config_options: Option<Value>,
+    /// dsh's exact `turn/end` reason (see `dsh_bridges::Notice::TurnEnd`).
+    turn_end_kind: Option<String>,
+    turn_end_code: Option<String>,
+    turn_end_message: Option<String>,
+    turn_end_abort: Option<String>,
+    // Latest ACP `usage_update` context figures, kept when provider usage
+    // arrives so one payload version does not wipe the other.
+    context_tokens: Option<i64>,
+    context_window: Option<i64>,
 }
 
 impl AcpTurnState {
@@ -248,6 +261,13 @@ impl AcpTurnState {
             live: LiveStream::default(),
             said_at: HashMap::new(),
             dsh_compaction: None,
+            config_options: None,
+            turn_end_kind: None,
+            turn_end_code: None,
+            turn_end_message: None,
+            turn_end_abort: None,
+            context_tokens: None,
+            context_window: None,
         }
     }
 
@@ -354,31 +374,87 @@ impl AcpTurnState {
                 // A successful end is only the canonical completed event: the
                 // failure notice is for an actual error.
                 let notice_text = match &notice {
-                    crate::dsh_bridges::Notice::CompactionStart => {
-                        let id = format!(
-                            "dsh-compaction-{}",
-                            std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map(|since| since.as_millis())
-                                .unwrap_or(0)
-                        );
+                    crate::dsh_bridges::Notice::ModelRetry {
+                        retry,
+                        max_retries,
+                        delay_ms,
+                        code,
+                        message,
+                        retry_id,
+                        provider,
+                        retryable,
+                        status_code,
+                    } => {
+                        let error_message = message
+                            .clone()
+                            .or_else(|| code.clone())
+                            .unwrap_or_else(|| "DSH model request failed".to_string());
+                        let kind =
+                            crate::diag::classify_error_kind(&error_message, code.as_deref());
+                        let error_id = match retry_id {
+                            Some(id) => format!("dsh-retry-{id}"),
+                            None => format!("dsh-retry-{}", self.turn_id),
+                        };
+                        let error = berry_protocol::ErrorRecord {
+                            id: error_id,
+                            kind: kind.to_string(),
+                            message: error_message,
+                            code: code.clone(),
+                            retryable: Some(retryable.unwrap_or(true)),
+                            attempt: Some(*retry as u32),
+                            max_attempts: Some(*max_retries as u32),
+                            source: Some("dsh".to_string()),
+                            http_status_code: *status_code,
+                            origin: provider.clone(),
+                            ..Default::default()
+                        };
+                        let _ = events.send(AdapterEvent::new(BerryEventPayload::ErrorRetry {
+                            error: Some(error),
+                            attempt: Some(*retry as u32),
+                            max_attempts: Some(*max_retries as u32),
+                            retry_after_ms: Some(*delay_ms as i64),
+                        }));
+                        Some(notice_message(&notice))
+                    }
+                    crate::dsh_bridges::Notice::CompactionStart {
+                        compaction_id,
+                        manual,
+                    } => {
+                        let id = compaction_id.clone().unwrap_or_else(|| {
+                            format!(
+                                "dsh-compaction-{}",
+                                std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|since| since.as_millis())
+                                    .unwrap_or(0)
+                            )
+                        });
                         self.dsh_compaction = Some(id.clone());
                         let _ = events.send(
                             AdapterEvent::new(BerryEventPayload::CompactionStarted {
                                 compaction_id: Some(id.clone()),
-                                trigger: Some("auto".to_string()),
+                                trigger: Some(if *manual { "manual" } else { "auto" }.to_string()),
+                                tokens_before: None,
                             })
                             .with_item(format!("{id}-start")),
                         );
                         Some(notice_message(&notice))
                     }
-                    crate::dsh_bridges::Notice::CompactionEnd { error } => {
-                        let id = self.dsh_compaction.take();
+                    crate::dsh_bridges::Notice::CompactionEnd {
+                        error,
+                        compaction_id,
+                    } => {
+                        let id = compaction_id.clone().or_else(|| self.dsh_compaction.take());
+                        if compaction_id.is_some() {
+                            self.dsh_compaction = None;
+                        }
                         let ended = if error.is_empty() {
                             BerryEventPayload::CompactionCompleted {
                                 compaction_id: id.clone(),
                                 tokens_before: None,
                                 tokens_after: None,
+                                trigger: None,
+                                duration_ms: None,
                             }
                         } else {
                             BerryEventPayload::CompactionFailed {
@@ -391,6 +467,235 @@ impl AcpTurnState {
                                 .with_item(format!("{}-end", id.unwrap_or_default())),
                         );
                         (!error.is_empty()).then(|| notice_message(&notice))
+                    }
+                    crate::dsh_bridges::Notice::CompactionSummary {
+                        compaction_id,
+                        summary,
+                        tokens_before,
+                        model,
+                        provider,
+                    } => {
+                        let id = compaction_id
+                            .clone()
+                            .or_else(|| self.dsh_compaction.clone())
+                            .unwrap_or_else(|| format!("dsh-compaction-{}", self.turn_id));
+                        let _ = tokens_before;
+                        let _ = model;
+                        let _ = provider;
+                        let _ = events.send(
+                            AdapterEvent::new(BerryEventPayload::CompactionSummary {
+                                compaction_id: Some(id.clone()),
+                                summary: summary.clone(),
+                            })
+                            .with_item(id),
+                        );
+                        None
+                    }
+                    crate::dsh_bridges::Notice::Usage {
+                        input_tokens,
+                        output_tokens,
+                        total_tokens,
+                        cache_read_tokens,
+                        cache_write_tokens,
+                        reasoning_tokens,
+                        turn,
+                        step,
+                        model,
+                    } => {
+                        let input = input_tokens.unwrap_or(0);
+                        let output = output_tokens.unwrap_or(0);
+                        let record = UsageRecord {
+                            input_tokens: input,
+                            output_tokens: output,
+                            total_tokens: total_tokens.or(Some(input + output)),
+                            thought_tokens: *reasoning_tokens,
+                            cache_read_tokens: *cache_read_tokens,
+                            cache_creation_tokens: *cache_write_tokens,
+                            context_tokens: self.context_tokens,
+                            context_window: self.context_window,
+                            model: model.clone(),
+                            basis: Some("last_call".to_string()),
+                            step: *step,
+                            ..Default::default()
+                        };
+                        let _ = turn;
+                        let _ = events.send(AdapterEvent::new(BerryEventPayload::UsageUpdated {
+                            usage: record,
+                        }));
+                        None
+                    }
+                    crate::dsh_bridges::Notice::RetryStarted { retry_id, .. } => {
+                        let _ = events.send(AdapterEvent::new(BerryEventPayload::ErrorResolved {
+                            error_id: Some(format!("dsh-retry-{retry_id}")),
+                        }));
+                        None
+                    }
+                    crate::dsh_bridges::Notice::SubagentStart {
+                        child_id,
+                        label,
+                        mode,
+                        name,
+                    } => {
+                        let record = berry_protocol::SubagentRecord {
+                            agent_id: child_id.clone(),
+                            parent_agent_id: None,
+                            session_id: Some(self.session_id.clone()),
+                            turn_id: Some(self.turn_id.clone()),
+                            origin: Some("provider_native".to_string()),
+                            driver: Some("dsh".to_string()),
+                            title: label
+                                .clone()
+                                .or_else(|| name.clone())
+                                .or_else(|| Some("Subagent".to_string())),
+                            agent_type: name.clone(),
+                            model: None,
+                            status: "running".to_string(),
+                            mode: mode.clone(),
+                            started_at: Some(
+                                std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|since| since.as_millis() as i64)
+                                    .unwrap_or(0),
+                            ),
+                            provenance: Some("provider_event".to_string()),
+                            confidence: Some("strong".to_string()),
+                            ..Default::default()
+                        };
+                        for event in self.subagents.start_record(record) {
+                            let _ = events.send(event);
+                        }
+                        None
+                    }
+                    crate::dsh_bridges::Notice::SubagentEnd {
+                        child_id,
+                        label,
+                        text,
+                        outcome,
+                    } => {
+                        if !self.subagents.active.contains_key(child_id) {
+                            // The catalog notice was missed for this child:
+                            // record it then close it so it is visible.
+                            let record = berry_protocol::SubagentRecord {
+                                agent_id: child_id.clone(),
+                                session_id: Some(self.session_id.clone()),
+                                turn_id: Some(self.turn_id.clone()),
+                                origin: Some("provider_native".to_string()),
+                                driver: Some("dsh".to_string()),
+                                title: label.clone().or_else(|| Some("Subagent".to_string())),
+                                status: "running".to_string(),
+                                ..Default::default()
+                            };
+                            for event in self.subagents.start_record(record) {
+                                let _ = events.send(event);
+                            }
+                        }
+                        let failed = matches!(
+                            outcome.as_deref().map(|o| o.to_ascii_lowercase()),
+                            Some(ref o) if o == "failed" || o == "error" || o == "error"
+                        );
+                        for event in self
+                            .subagents
+                            .finish_by_id(child_id, text.as_deref(), failed)
+                        {
+                            let _ = events.send(event);
+                        }
+                        None
+                    }
+                    crate::dsh_bridges::Notice::InjectedMessage {
+                        source_kind,
+                        text,
+                        turn,
+                    } => {
+                        let _ = events.send(AdapterEvent::new(BerryEventPayload::Notice {
+                            severity: Some("info".to_string()),
+                            title: Some(format!("Injected message ({source_kind})")),
+                            description: None,
+                            message: Some(text.clone()),
+                            code: Some("injected_message".to_string()),
+                            source: Some("dsh".to_string()),
+                            data: Some(json!({ "sourceKind": source_kind, "turn": turn })),
+                        }));
+                        None
+                    }
+                    crate::dsh_bridges::Notice::ToolResultMeta {
+                        call_id,
+                        meta,
+                        error_name,
+                        error_code,
+                        error_reason,
+                    } => {
+                        let _ = error_name;
+                        if let Some(mut record) = self.tools.get(call_id).cloned() {
+                            if let Some(meta) = meta {
+                                record.meta = Some(meta.clone());
+                                if record.structured_output.is_none() {
+                                    record.structured_output = Some(meta.clone());
+                                }
+                            }
+                            if let Some(code) = error_code {
+                                record.status_detail = Some(code.clone());
+                                if record.status != ToolStatus::Cancelled {
+                                    record.status = ToolStatus::Failed;
+                                }
+                                record.error =
+                                    Some(error_reason.clone().unwrap_or_else(|| code.clone()));
+                            } else if let Some(reason) = error_reason {
+                                record.error = Some(reason.clone());
+                            }
+                            self.tools.insert(call_id.clone(), record.clone());
+                            let payload = if record.status == ToolStatus::Failed {
+                                BerryEventPayload::ToolFailed { tool: record }
+                            } else {
+                                BerryEventPayload::ToolUpdated { tool: record }
+                            };
+                            let _ = events.send(
+                                AdapterEvent::new(payload)
+                                    .with_item(call_id.clone())
+                                    .with_native_type("tool/result-meta"),
+                            );
+                        }
+                        None
+                    }
+                    crate::dsh_bridges::Notice::TurnEnd {
+                        reason_kind,
+                        reason_code,
+                        reason_message,
+                        abort_reason,
+                        turn,
+                    } => {
+                        self.turn_end_kind = Some(reason_kind.clone());
+                        self.turn_end_code = reason_code.clone();
+                        self.turn_end_message = reason_message.clone();
+                        self.turn_end_abort = abort_reason.clone();
+                        let _ = turn;
+                        None
+                    }
+                    crate::dsh_bridges::Notice::CommandStart {
+                        command_id,
+                        name,
+                        args,
+                        source,
+                    } => {
+                        let _ = events.send(AdapterEvent::new(BerryEventPayload::CommandStarted {
+                            command_id: command_id.clone(),
+                            name: name.clone(),
+                            args: args.clone(),
+                            source: source.clone(),
+                        }));
+                        None
+                    }
+                    crate::dsh_bridges::Notice::PlanMode { active } => {
+                        let _ =
+                            events.send(AdapterEvent::new(BerryEventPayload::SessionModeChanged {
+                                mode: None,
+                                permission_mode: None,
+                                interaction_mode: Some(if *active {
+                                    "plan".to_string()
+                                } else {
+                                    "default".to_string()
+                                }),
+                            }));
+                        None
                     }
                     // DSH's todo list is the canonical plan axis: emit it as
                     // plan.updated / plan.removed (the same shape Claude's
@@ -440,6 +745,7 @@ impl AcpTurnState {
                                         entries: Some(entries),
                                         markdown: None,
                                         source: Some("dsh".into()),
+                                        ..Default::default()
                                     },
                                 })
                                 .with_item(plan_id),
@@ -447,7 +753,6 @@ impl AcpTurnState {
                         }
                         None
                     }
-                    crate::dsh_bridges::Notice::PlanMode { .. } => Some(notice_message(&notice)),
                     crate::dsh_bridges::Notice::SessionTitle { title } => {
                         let _ = events.send(AdapterEvent::new(
                             BerryEventPayload::SessionTitleChanged {
@@ -466,10 +771,13 @@ impl AcpTurnState {
                         label,
                         started_at_ms,
                         tool_call_id,
+                        root_call_id,
+                        owner,
                     } => {
                         let raw_kind = kind.as_deref().unwrap_or("background_task");
                         let kind = match raw_kind.to_ascii_lowercase().as_str() {
-                            "bash" | "command" | "shell" | "exec" => "command",
+                            "bash" | "command" | "shell" | "exec" | "pwsh" | "pty-send"
+                            | "pty_send" => "command",
                             "subagent" => "subagent",
                             "workflow" => "workflow",
                             "monitor" => "monitor",
@@ -480,11 +788,14 @@ impl AcpTurnState {
                             session_id: Some(self.session_id.clone()),
                             turn_id: Some(self.turn_id.clone()),
                             kind: kind.to_string(),
+                            native_kind: Some(kind.to_string()),
                             label: label.clone(),
                             status: "running".to_string(),
                             awaited: Some(false),
                             needs_user_action: Some(false),
-                            tool_call_id: tool_call_id.clone(),
+                            tool_call_id: tool_call_id.clone().or_else(|| root_call_id.clone()),
+                            native_item_id: root_call_id.clone(),
+                            run_id: owner.clone(),
                             started_at: *started_at_ms,
                             ..Default::default()
                         };
@@ -499,6 +810,9 @@ impl AcpTurnState {
                         detail,
                         exit_code,
                         finished_at_ms,
+                        cause,
+                        producer_reported,
+                        result,
                     } => {
                         let mapped = match status.as_str() {
                             "completed" => "completed",
@@ -511,11 +825,16 @@ impl AcpTurnState {
                                 .map(|since| since.as_millis() as i64)
                                 .unwrap_or(0)
                         });
+                        let _ = producer_reported;
+                        if let Some(task) = self.background.tasks.get_mut(job_id) {
+                            task.cause = cause.clone();
+                            task.result = result.clone();
+                        }
                         for event in self.background.finished(
                             job_id,
                             mapped,
                             *exit_code,
-                            detail.as_deref(),
+                            detail.as_deref().or(result.as_deref()),
                             settled_at,
                         ) {
                             let _ = events.send(event);
@@ -528,8 +847,13 @@ impl AcpTurnState {
                         goal_id,
                         objective,
                         phase,
-                        revision: _,
+                        revision,
                         blocked_message,
+                        max_goal_rounds,
+                        rounds_started,
+                        created_at,
+                        updated_at,
+                        blocked_code,
                     } => {
                         if operation == "clear" {
                             let _ =
@@ -559,17 +883,82 @@ impl AcpTurnState {
                                 token_budget: None,
                                 tokens_used: None,
                                 time_used_seconds: None,
-                                iterations: None,
+                                iterations: *rounds_started,
                                 last_reason: blocked_message.clone(),
                                 checks: None,
                                 last_check: None,
-                                created_at: None,
-                                updated_at: Some(now_ms),
+                                created_at: *created_at,
+                                updated_at: Some(updated_at.unwrap_or(now_ms)),
+                                max_rounds: *max_goal_rounds,
+                                rounds_started: *rounds_started,
+                                revision: *revision,
+                                blocked_code: blocked_code.clone(),
+                                ..Default::default()
                             };
                             let _ = events
                                 .send(AdapterEvent::new(BerryEventPayload::GoalUpdated { goal }));
                         }
                         None
+                    }
+                    crate::dsh_bridges::Notice::SubagentProgress {
+                        child_id,
+                        label,
+                        text,
+                        final_msg,
+                        elapsed_ms,
+                    } => {
+                        if !self.subagents.active.contains_key(child_id) {
+                            let record = berry_protocol::SubagentRecord {
+                                agent_id: child_id.clone(),
+                                parent_agent_id: None,
+                                session_id: Some(self.session_id.clone()),
+                                turn_id: Some(self.turn_id.clone()),
+                                origin: Some("provider_native".to_string()),
+                                driver: Some("dsh".to_string()),
+                                title: label.clone().or_else(|| Some("Subagent".to_string())),
+                                status: "running".to_string(),
+                                started_at: elapsed_ms.map(|ms| {
+                                    std::time::SystemTime::now()
+                                        .duration_since(std::time::UNIX_EPOCH)
+                                        .map(|since| since.as_millis() as i64 - ms as i64)
+                                        .unwrap_or(0)
+                                }),
+                                ..Default::default()
+                            };
+                            for event in self.subagents.start_record(record) {
+                                let _ = events.send(event);
+                            }
+                        }
+                        if let Some(mut record) = self.subagents.active.get(child_id).cloned() {
+                            record.progress = Some(text.clone());
+                            record.elapsed_ms = elapsed_ms.map(|v| v as i64);
+                            if *final_msg {
+                                record.result = (!text.is_empty()).then(|| text.clone());
+                            }
+                            for event in self.subagents.updated(record) {
+                                let _ = events.send(event);
+                            }
+                        }
+                        None
+                    }
+                    crate::dsh_bridges::Notice::CommandDone {
+                        command_id,
+                        name,
+                        outcome,
+                        text,
+                        source_event_seq,
+                    } => {
+                        let _ =
+                            events.send(AdapterEvent::new(BerryEventPayload::CommandCompleted {
+                                command_id: command_id
+                                    .clone()
+                                    .unwrap_or_else(|| format!("dsh-cmd-{name}")),
+                                name: Some(name.clone()),
+                                outcome: outcome.clone(),
+                                output: text.clone(),
+                                source_event_seq: *source_event_seq,
+                            }));
+                        Some(notice_message(&notice))
                     }
                     _ => Some(notice_message(&notice)),
                 };
@@ -1077,6 +1466,9 @@ fn emit_notice(events: &crate::adapter::EventSink, message: &str) {
         title: None,
         description: None,
         message: Some(message.to_string()),
+        code: None,
+        source: None,
+        data: None,
     }));
 }
 
@@ -1247,6 +1639,7 @@ fn build_permission_record(
         input,
         options,
         outlives_turn: None,
+        ..Default::default()
     }
 }
 
@@ -1285,6 +1678,10 @@ async fn handle_permission(id: Value, params: Option<&Value>, ctx: &ReaderCtx) {
                         .and_then(|v| v.as_str())
                         .unwrap_or("")
                         .to_string(),
+                    description: o
+                        .get("description")
+                        .and_then(|v| v.as_str())
+                        .map(String::from),
                 })
                 .collect()
         })
@@ -1536,6 +1933,7 @@ fn build_question_record(
                 tool_call_id,
                 prompt: Some(prompt.to_string()),
                 fields,
+                ..Default::default()
             }
         }
         QuestionMethod::CursorAskQuestion => {
@@ -1560,6 +1958,7 @@ fn build_question_record(
                 tool_call_id,
                 prompt: Some(prompt),
                 fields,
+                ..Default::default()
             }
         }
     }
@@ -1825,6 +2224,105 @@ fn content_text(content: Option<&Value>) -> Option<String> {
 /// them as `{type:'content', content:{type:'image', data}}` (or a bare
 /// `{type:'image', data}`) inside tool-result content arrays. Other blocks
 /// are left as they are. Returns whether any image block was found.
+/// Unwrap ACP/DSH `{type:"content", content:{...}}` blocks into standard
+/// `{type:"text"|"image"|...}` blocks, then normalize images. This keeps
+/// every downstream text/JSON extractor (goal, workflow, subagent) working on
+/// one block shape.
+fn parse_acp_locations(value: Option<&Value>) -> Option<Vec<berry_protocol::ToolLocation>> {
+    let items = value?.as_array()?;
+    let locations: Vec<berry_protocol::ToolLocation> = items
+        .iter()
+        .filter_map(|item| {
+            let path = item
+                .get("path")
+                .or_else(|| item.get("file"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|path| !path.is_empty())?;
+            Some(berry_protocol::ToolLocation {
+                path: path.to_string(),
+                line: item.get("line").and_then(Value::as_i64),
+                column: item.get("column").and_then(Value::as_i64),
+            })
+        })
+        .collect();
+    (!locations.is_empty()).then_some(locations)
+}
+
+fn normalize_acp_content(content: &mut Value) -> bool {
+    let mut changed = false;
+    fn unwrap_blocks(value: &mut Value, changed: &mut bool) {
+        if let Value::Array(blocks) = value {
+            for block in blocks.iter_mut() {
+                let unwrap = block.as_object().and_then(|obj| {
+                    (obj.get("type").and_then(Value::as_str) == Some("content"))
+                        .then(|| obj.get("content").cloned())
+                        .flatten()
+                });
+                if let Some(inner) = unwrap {
+                    *block = inner;
+                    *changed = true;
+                }
+                if let Some(nested) = block.get_mut("content") {
+                    unwrap_blocks(nested, changed);
+                }
+            }
+        }
+    }
+    unwrap_blocks(content, &mut changed);
+    if normalize_content_images(content) {
+        changed = true;
+    }
+    changed
+}
+
+/// Map a canonical/native tool name to a `ToolKind` when the ACP `kind` field
+/// does not carry useful information (DSH sends `kind: "other"` for every
+/// tool).
+fn map_tool_name_kind(name: &str) -> ToolKind {
+    let lower = name.to_ascii_lowercase();
+    let bare = lower.strip_prefix("functions.").unwrap_or(&lower);
+    if bare.starts_with("mcp__") || rare_prefix_mcp(bare) {
+        return ToolKind::Mcp;
+    }
+    match bare {
+        "read" | "read_file" | "view_file" | "view_image" | "read_image" | "notebookread" => {
+            ToolKind::Read
+        }
+        "write" | "write_file" | "create_file" | "new_file" => ToolKind::Write,
+        "edit" | "edit_file" | "apply_patch" | "patch" | "str_replace" | "str_replace_editor"
+        | "multi_edit" | "multiedit" | "notebookedit" | "delete_file" | "remove_file" => {
+            ToolKind::Edit
+        }
+        "delete" | "remove" | "rm" => ToolKind::Delete,
+        "move" | "rename" | "move_file" => ToolKind::Move,
+        "bash" | "shell" | "sh" | "zsh" | "powershell" | "pwsh" | "bashoutput" | "killbash"
+        | "killshell" | "kill_shell" | "kill_command" | "run_command" | "command" | "exec"
+        | "exec_command" | "pty_send" | "pty_send_keys" | "background_shell" => ToolKind::Execute,
+        "grep" | "glob" | "ls" | "list_dir" | "list_files" | "find" | "find_files" | "search"
+        | "search_files" | "ripgrep" | "fd" => ToolKind::Search,
+        "webfetch" | "web_fetch" | "websearch" | "web_search" | "fetch" | "fetch_url" | "http" => {
+            ToolKind::Fetch
+        }
+        "task" | "agent" | "subagent" | "subagent_fork" | "invoke_subagent" | "run_subagent"
+        | "spawn_agent" | "cursor/task" => ToolKind::Subagent,
+        "exitplanmode" | "exit_plan_mode" | "enter_plan_mode" | "plan_mode" | "set_mode" => {
+            ToolKind::SwitchMode
+        }
+        "ask_user_question" | "ask_question" | "user_question" | "askuserquestion" => {
+            ToolKind::Question
+        }
+        "create_goal" | "get_goal" | "update_goal" | "todo_write" | "todowrite" | "todoread"
+        | "job_output" | "job_list" | "job_kill" | "workflow" => ToolKind::Other,
+        other if other.starts_with("mcp.") || other.starts_with("mcp_") => ToolKind::Mcp,
+        _ => ToolKind::Other,
+    }
+}
+
+fn rare_prefix_mcp(bare: &str) -> bool {
+    bare.contains("__")
+}
+
 fn normalize_content_images(content: &mut Value) -> bool {
     let mut found = false;
     if let Value::Array(blocks) = content {
@@ -2055,7 +2553,7 @@ fn acp_tool_start_events(
         ));
         out.extend(wf_events);
     }
-    if crate::subagent::is_subagent_tool_name(semantic) {
+    if crate::subagent::is_subagent_tool_name(semantic) && driver != "dsh" {
         out.extend(state.subagents.on_tool_start(
             call_id,
             semantic,
@@ -2135,7 +2633,7 @@ fn acp_tool_terminal_events(
             out.extend(workflow_events);
         }
     }
-    if crate::subagent::is_subagent_tool_name(semantic) {
+    if crate::subagent::is_subagent_tool_name(semantic) && driver != "dsh" {
         if status == ToolStatus::Cancelled {
             out.extend(state.subagents.on_cancelled(call_id, Some("cancelled")));
         } else {
@@ -2171,6 +2669,10 @@ fn handle_session_update(params: &Value, ctx: &ReaderCtx) {
             if let Some(text) = content_text(update.get("content")) {
                 let mut state = lock_or_recover(&ctx.state);
                 state.push_text(&text, &ctx.events);
+            } else if let Some(content) = update.get("content")
+                && let Some(event) = content_image_artifact(content)
+            {
+                let _ = ctx.events.send(event);
             }
         }
         "agent_thought_chunk" => {
@@ -2206,7 +2708,44 @@ fn handle_session_update(params: &Value, ctx: &ReaderCtx) {
                 let _ = ctx.events.send(event);
             }
         }
-        "compaction_start" | "context_compaction_started" | "compaction_started" => {
+        "compaction_start"
+        | "context_compaction_started"
+        | "compaction_started"
+        | "compaction_update" => {
+            if update_type == "compaction_update"
+                && update
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| {
+                        !matches!(
+                            s.to_ascii_lowercase().as_str(),
+                            "started" | "in_progress" | "running"
+                        )
+                    })
+            {
+                let id = update
+                    .get("compactionId")
+                    .or_else(|| update.get("compaction_id"))
+                    .or_else(|| update.get("id"))
+                    .and_then(Value::as_str)
+                    .map(String::from)
+                    .unwrap_or_else(|| {
+                        let state = lock_or_recover(&ctx.state);
+                        format!("acp-compaction-{}", state.turn_id)
+                    });
+                let failed = update
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| matches!(s.to_ascii_lowercase().as_str(), "failed" | "error"))
+                    || update.get("error").is_some_and(|v| !v.is_null());
+                let error = update.get("error").and_then(Value::as_str);
+                for event in
+                    crate::compaction::codex_compaction_end_events(&id, update, failed, error)
+                {
+                    let _ = ctx.events.send(event);
+                }
+                return;
+            }
             let mut state = lock_or_recover(&ctx.state);
             state.compaction_count += 1;
             let id = update
@@ -2230,6 +2769,7 @@ fn handle_session_update(params: &Value, ctx: &ReaderCtx) {
                 AdapterEvent::new(BerryEventPayload::CompactionStarted {
                     compaction_id: Some(id.clone()),
                     trigger,
+                    tokens_before: None,
                 })
                 .with_item(id),
             );
@@ -2336,8 +2876,189 @@ fn handle_session_update(params: &Value, ctx: &ReaderCtx) {
                     }));
             }
         }
+        "config_option_update" => {
+            let options = update
+                .get("configOptions")
+                .or_else(|| update.get("config_options"))
+                .cloned();
+            if let Some(options) = options {
+                {
+                    let mut state = lock_or_recover(&ctx.state);
+                    state.config_options = Some(json!({ "configOptions": options.clone() }));
+                }
+                let mut extra = serde_json::Map::new();
+                extra.insert("configOptions".into(), options);
+                let config = berry_protocol::SessionConfigRecord {
+                    reason: Some("config_option_update".to_string()),
+                    extra,
+                    ..Default::default()
+                };
+                let _ =
+                    ctx.events
+                        .send(AdapterEvent::new(BerryEventPayload::SessionConfigChanged {
+                            config,
+                        }));
+            }
+        }
+        "plan_update" => {
+            handle_plan(update, ctx);
+        }
+        "plan_removed" => {
+            let state = lock_or_recover(&ctx.state);
+            let plan_id = update
+                .get("planId")
+                .or_else(|| update.get("plan_id"))
+                .and_then(Value::as_str)
+                .map(String::from)
+                .unwrap_or_else(|| format!("acp-plan-{}", state.session_id));
+            let _ = ctx.events.send(
+                AdapterEvent::new(BerryEventPayload::PlanRemoved {
+                    plan_id: plan_id.clone(),
+                })
+                .with_item(plan_id),
+            );
+        }
+        "compaction_summary_chunk" | "compaction_summary" => {
+            let state = lock_or_recover(&ctx.state);
+            let id = update
+                .get("compactionId")
+                .or_else(|| update.get("compaction_id"))
+                .and_then(Value::as_str)
+                .map(String::from)
+                .or_else(|| state.dsh_compaction.clone())
+                .or_else(|| Some(format!("acp-compaction-{}", state.turn_id)));
+            let summary = update
+                .get("summary")
+                .or_else(|| update.get("text"))
+                .or_else(|| update.get("delta"))
+                .and_then(Value::as_str)
+                .map(String::from);
+            if let (Some(id), Some(summary)) = (id, summary) {
+                if !summary.is_empty() {
+                    let _ = ctx.events.send(
+                        AdapterEvent::new(BerryEventPayload::CompactionSummary {
+                            compaction_id: Some(id.clone()),
+                            summary,
+                        })
+                        .with_item(id),
+                    );
+                }
+            }
+        }
+        "session_info_update" => {
+            if let Some(title) = update
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|title| !title.is_empty())
+            {
+                let _ =
+                    ctx.events
+                        .send(AdapterEvent::new(BerryEventPayload::SessionTitleChanged {
+                            title: title.to_string(),
+                        }));
+            }
+            if let Some(updated_at) = update.get("updatedAt").and_then(Value::as_i64) {
+                let _ = updated_at;
+            }
+        }
+        "available_commands_update" => {
+            let commands: Vec<berry_protocol::SessionCommandRecord> = update
+                .get("availableCommands")
+                .or_else(|| update.get("available_commands"))
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| {
+                            let name = item
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|name| !name.is_empty())?;
+                            Some(berry_protocol::SessionCommandRecord {
+                                name: name.to_string(),
+                                description: item
+                                    .get("description")
+                                    .and_then(Value::as_str)
+                                    .map(String::from),
+                                kind: Some("slash_command".to_string()),
+                                argument_hint: item
+                                    .get("input")
+                                    .and_then(|input| input.get("hint"))
+                                    .and_then(Value::as_str)
+                                    .map(String::from),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !commands.is_empty() {
+                let catalog = berry_protocol::SessionCatalogRecord {
+                    commands,
+                    ..Default::default()
+                };
+                let _ = ctx.events.send(AdapterEvent::new(
+                    BerryEventPayload::SessionCommandsChanged { catalog },
+                ));
+            }
+        }
+        "user_message_chunk" => {}
         _ => {}
     }
+}
+
+fn content_image_artifact(content: &Value) -> Option<AdapterEvent> {
+    let block = content
+        .get("content")
+        .filter(|v| v.is_object())
+        .unwrap_or(content);
+    if block.get("type").and_then(Value::as_str) != Some("image")
+        && block.get("type").and_then(Value::as_str) != Some("content")
+    {
+        return None;
+    }
+    let inner = block
+        .get("content")
+        .filter(|v| v.is_object())
+        .unwrap_or(block);
+    if inner.get("type").and_then(Value::as_str) != Some("image") {
+        return None;
+    }
+    let data = inner
+        .get("data")
+        .or_else(|| inner.get("source").and_then(|s| s.get("data")))
+        .and_then(Value::as_str)?;
+    if data.len() > 6 * 1024 * 1024 {
+        return None;
+    }
+    let mime_type = inner
+        .get("mimeType")
+        .or_else(|| inner.get("mime_type"))
+        .or_else(|| inner.get("source").and_then(|s| s.get("media_type")))
+        .and_then(Value::as_str)
+        .map(String::from);
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    data.hash(&mut hasher);
+    let image_id = format!("img_{:016x}", hasher.finish());
+    let mut source = serde_json::Map::new();
+    source.insert("type".into(), json!("base64"));
+    source.insert("data".into(), json!(data));
+    if let Some(mime) = &mime_type {
+        source.insert("media_type".into(), json!(mime));
+    }
+    Some(
+        AdapterEvent::new(BerryEventPayload::ArtifactImage {
+            image_id,
+            file_name: None,
+            mime_type,
+            source: Some(Value::Object(source)),
+            path: None,
+            status: Some("inline".to_string()),
+        })
+        .with_native_type("session/update:agent_message_chunk"),
+    )
 }
 
 fn handle_tool_call(update: &Value, ctx: &ReaderCtx) {
@@ -2352,11 +3073,20 @@ fn handle_tool_call(update: &Value, ctx: &ReaderCtx) {
     let kind = map_kind(update.get("kind").and_then(|v| v.as_str()));
     let status = map_status(update.get("status").and_then(|v| v.as_str()));
     let raw_input = update.get("rawInput").filter(|v| !v.is_null()).cloned();
-    let raw_output = update.get("rawOutput").filter(|v| !v.is_null()).cloned();
+    let mut raw_output = update.get("rawOutput").filter(|v| !v.is_null()).cloned();
+    if let Some(output) = raw_output.as_mut() {
+        normalize_acp_content(output);
+    }
     let semantic = acp_canonical_tool(
         &acp_semantic_tool_name(update, title.as_deref()),
         title.as_deref(),
     );
+    let kind = if kind == ToolKind::Other && !semantic.is_empty() {
+        map_tool_name_kind(&semantic)
+    } else {
+        kind
+    };
+    let locations = parse_acp_locations(update.get("locations"));
 
     let mut state = lock_or_recover(&ctx.state);
     // A tool call is an item boundary: settle open text/thinking streams first.
@@ -2365,13 +3095,22 @@ fn handle_tool_call(update: &Value, ctx: &ReaderCtx) {
     let record = ToolCallRecord {
         call_id: call_id.clone(),
         native_call_id: Some(call_id.clone()),
-        name: title.clone(),
-        native_name: title.clone(),
+        name: if semantic.is_empty() {
+            title.clone()
+        } else {
+            Some(semantic.clone())
+        },
+        native_name: if semantic.is_empty() {
+            title.clone()
+        } else {
+            Some(semantic.clone())
+        },
         title,
         kind,
         status,
         input: raw_input.clone(),
         output: raw_output,
+        locations,
         ..Default::default()
     };
     state.tools.insert(call_id.clone(), record.clone());
@@ -2465,6 +3204,9 @@ fn handle_tool_call_update(update: &Value, ctx: &ReaderCtx) {
     if let Some(kind) = update.get("kind").and_then(|v| v.as_str()) {
         record.kind = map_kind(Some(kind));
     }
+    if let Some(locations) = parse_acp_locations(update.get("locations")) {
+        record.locations = Some(locations);
+    }
     if let Some(status) = update.get("status").and_then(|v| v.as_str()) {
         record.status = map_status(Some(status));
     }
@@ -2476,7 +3218,7 @@ fn handle_tool_call_update(update: &Value, ctx: &ReaderCtx) {
     // the old Web shows them by file id (tool_images::keep_for_event).
     let mut tool_content: Option<Value> = None;
     if let Some(mut content) = update.get("content").filter(|v| !v.is_null()).cloned() {
-        normalize_content_images(&mut content);
+        normalize_acp_content(&mut content);
         let keep = match &content {
             Value::Array(blocks) => !blocks.is_empty(),
             Value::Null => false,
@@ -2490,7 +3232,8 @@ fn handle_tool_call_update(update: &Value, ctx: &ReaderCtx) {
         .get("rawOutput")
         .and_then(Value::as_object)
         .is_some_and(|obj| obj.len() == 1 && obj.contains_key("metadata"));
-    if let Some(output) = update.get("rawOutput").filter(|v| !v.is_null()) {
+    if let Some(mut output) = update.get("rawOutput").filter(|v| !v.is_null()).cloned() {
+        let _ = normalize_acp_content(&mut output);
         if metadata_only_raw && tool_content.is_some() {
             if let Some(content) = tool_content.clone() {
                 let mut obj = match content {
@@ -2507,7 +3250,7 @@ fn handle_tool_call_update(update: &Value, ctx: &ReaderCtx) {
                 record.output = Some(Value::Object(obj));
             }
         } else {
-            record.output = Some(output.clone());
+            record.output = Some(output);
         }
     } else if let Some(content) = tool_content
         && record.output.is_none()
@@ -2683,6 +3426,7 @@ fn handle_plan(update: &Value, ctx: &ReaderCtx) {
             },
             markdown,
             source: None,
+            ..Default::default()
         },
     };
     let _ = ctx
@@ -2711,17 +3455,36 @@ fn handle_usage_update(update: &Value, ctx: &ReaderCtx) {
         .get("cacheCreationTokens")
         .or_else(|| update.get("cachedWriteTokens"))
         .and_then(|v| v.as_i64());
+    let cost_usd = update.get("cost").and_then(Value::as_f64);
+    let provider_usage = input_tokens > 0 || output_tokens > 0 || cache_read.is_some();
     let usage = UsageRecord {
         input_tokens,
         output_tokens,
-        total_tokens: None,
+        total_tokens: (input_tokens > 0 || output_tokens > 0)
+            .then_some(input_tokens + output_tokens),
         thought_tokens: None,
         cache_read_tokens: cache_read,
         cache_creation_tokens: cache_creation,
         context_tokens: used,
         context_window: size,
-        model: None,
+        model: update
+            .get("model")
+            .and_then(Value::as_str)
+            .map(String::from),
+        cost_usd,
+        basis: Some(if provider_usage {
+            "last_call".to_string()
+        } else {
+            "context".to_string()
+        }),
+        estimated: Some(!provider_usage),
+        ..Default::default()
     };
+    {
+        let mut state = lock_or_recover(&ctx.state);
+        state.context_tokens = used;
+        state.context_window = size;
+    }
     let _ = ctx
         .events
         .send(AdapterEvent::new(BerryEventPayload::UsageUpdated { usage }));
@@ -3025,6 +3788,10 @@ impl AcpAdapter {
             "acp warm session reused"
         );
         let events = warm.events.clone();
+        let effective_new = lock_or_recover(&warm.state)
+            .config_options
+            .clone()
+            .unwrap_or_else(|| warm.new_value.clone());
         let (outcome, clean) = drive_acp_prompt(
             self.flavor,
             &ctx,
@@ -3034,7 +3801,7 @@ impl AcpAdapter {
             &warm.conn,
             &warm.native_session_id,
             &warm.init_value,
-            &warm.new_value,
+            &effective_new,
         )
         .await;
         let keep = clean && matches!(warm.child.try_wait(), Ok(None));
@@ -3076,6 +3843,21 @@ impl AcpAdapter {
 impl AgentAdapter for AcpAdapter {
     fn name(&self) -> &'static str {
         self.name
+    }
+
+    fn backend(&self) -> &'static str {
+        match self.flavor {
+            Some("dsh") => "dsh-acp",
+            Some("cursor") => "cursor-acp",
+            Some("opencode") => "opencode-acp",
+            Some("kimi") => "kimi-acp",
+            Some("hermes") => "hermes-acp",
+            Some("grok") => "grok-acp",
+            Some("zcode") => "zcode-acp",
+            Some("copilot") => "copilot-acp",
+            Some("agy") => "agy-acp",
+            _ => "acp",
+        }
     }
 
     fn forget_session(&self, session_id: &str) {
@@ -3751,6 +4533,9 @@ async fn drive_acp_prompt(
     // their reasoning efforts among the config options — from the
     // session's answer, and afresh from the answer to every set.
     let mut config = crate::acp_options::ConfigOptions::capture(new_value);
+    if config.is_some() {
+        lock_or_recover(state).config_options = Some(new_value.clone());
+    }
     let set_config_option = |config_id: &str, value: &str| {
         conn.request(
             "session/set_config_option",
@@ -3788,6 +4573,10 @@ async fn drive_acp_prompt(
             {
                 Ok(Ok(answer)) => {
                     if let Some(fresh) = crate::acp_options::ConfigOptions::capture(&answer) {
+                        if let Some(options) = answer.get("configOptions") {
+                            lock_or_recover(state).config_options =
+                                Some(json!({ "configOptions": options.clone() }));
+                        }
                         config = Some(fresh);
                     }
                     tracing::info!(
@@ -3989,6 +4778,15 @@ async fn drive_acp_prompt(
     }
 
     let clean_cancel = cancelled && prompt_result.is_ok();
+    let (turn_end_kind, turn_end_code, turn_end_message, turn_end_abort) = {
+        let st = lock_or_recover(state);
+        (
+            st.turn_end_kind.clone(),
+            st.turn_end_code.clone(),
+            st.turn_end_message.clone(),
+            st.turn_end_abort.clone(),
+        )
+    };
     let outcome = if cancelled {
         AdapterOutcome::cancelled(Some("cancelled".into()))
     } else {
@@ -3999,18 +4797,70 @@ async fn drive_acp_prompt(
                     .or_else(|| result.get("stop_reason"))
                     .and_then(|v| v.as_str())
                     .map(String::from);
-                if stop_reason.as_deref() == Some("max_tokens") {
+                if stop_reason.as_deref() == Some("max_tokens")
+                    || turn_end_kind.as_deref() == Some("max-tokens")
+                {
                     emit_notice(
                         events,
                         "Turn truncated: the model hit its output limit before finishing (max_tokens).",
                     );
                 }
-                if stop_reason.as_deref() == Some("cancelled")
-                    || stop_reason.as_deref() == Some("canceled")
-                {
-                    AdapterOutcome::cancelled(stop_reason)
-                } else {
-                    AdapterOutcome::completed(stop_reason)
+                match turn_end_kind.as_deref() {
+                    Some("error") => {
+                        let message = turn_end_message
+                            .clone()
+                            .unwrap_or_else(|| "turn failed".to_string());
+                        let mut error = berry_protocol::ErrorRecord {
+                            id: format!("dsh-turn-error-{}", ctx.turn_id),
+                            kind: crate::diag::classify_error_kind(
+                                &message,
+                                turn_end_code.as_deref(),
+                            )
+                            .to_string(),
+                            message: message.clone(),
+                            code: turn_end_code.clone(),
+                            retryable: Some(false),
+                            source: Some("dsh".to_string()),
+                            ..Default::default()
+                        };
+                        error.origin = turn_end_code.clone();
+                        let _ = events.send(AdapterEvent::new(BerryEventPayload::ErrorOccurred {
+                            error,
+                        }));
+                        AdapterOutcome {
+                            outcome: "failed".into(),
+                            stop_reason: turn_end_code
+                                .clone()
+                                .or(stop_reason)
+                                .or(Some("error".into())),
+                            num_turns: None,
+                            error: Some(message),
+                        }
+                    }
+                    Some("blocked") => AdapterOutcome {
+                        outcome: "failed".into(),
+                        stop_reason: Some("blocked".into()),
+                        num_turns: None,
+                        error: Some("turn blocked".to_string()),
+                    },
+                    Some("interrupted") => AdapterOutcome::cancelled(Some("interrupted".into())),
+                    Some("aborted") => {
+                        let reason = turn_end_abort
+                            .clone()
+                            .map(|r| format!("aborted:{r}"))
+                            .unwrap_or_else(|| "aborted".to_string());
+                        AdapterOutcome::cancelled(Some(reason))
+                    }
+                    Some("max-tokens") => AdapterOutcome::completed(Some("max_tokens".into())),
+                    _ => {
+                        if stop_reason.as_deref() == Some("cancelled")
+                            || stop_reason.as_deref() == Some("canceled")
+                        {
+                            AdapterOutcome::cancelled(stop_reason)
+                        } else {
+                            AdapterOutcome::completed(stop_reason)
+                        }
+                    }
                 }
             }
             Err(message) => {

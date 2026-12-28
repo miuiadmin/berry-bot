@@ -219,6 +219,7 @@ fn permission_event(session_id: &str) -> BerryEvent {
                     option_id: "allow_once".into(),
                     name: "Allow once".into(),
                     kind: "allow_once".into(),
+                    description: None,
                 }],
                 ..Default::default()
             },

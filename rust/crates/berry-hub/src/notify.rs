@@ -1276,11 +1276,13 @@ mod tests {
                             option_id: "allow_once".into(),
                             name: "Allow once".into(),
                             kind: "allow_once".into(),
+                            description: None,
                         },
                         PermissionOption {
                             option_id: "reject_once".into(),
                             name: "Reject once".into(),
                             kind: "reject_once".into(),
+                            description: None,
                         },
                     ],
                     ..Default::default()

@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use berry_protocol::{
     BackgroundTaskRecord, BerryEventPayload, ToolCallRecord, ToolKind, ToolStatus,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::adapter::AdapterEvent;
 
@@ -119,6 +119,22 @@ pub fn parse_claude_background_tasks(value: &Value) -> Option<Vec<BackgroundTask
         let raw_kind = get_str(task, &["task_type", "taskType", "type"]).unwrap_or_default();
         let description = get_str(task, &["description", "label", "title"]);
         let label = get_str(task, &["label"]).or_else(|| description.clone());
+        let status = get_str(task, &["status", "state"])
+            .map(|s| s.to_ascii_lowercase().replace([' ', '-'], "_"))
+            .filter(|s| {
+                matches!(
+                    s.as_str(),
+                    "running"
+                        | "monitoring"
+                        | "waiting"
+                        | "blocked"
+                        | "completed"
+                        | "failed"
+                        | "cancelled"
+                        | "lost"
+                )
+            })
+            .unwrap_or_else(|| "running".to_string());
         out.push(BackgroundTaskRecord {
             task_id,
             session_id: None,
@@ -127,7 +143,9 @@ pub fn parse_claude_background_tasks(value: &Value) -> Option<Vec<BackgroundTask
             label,
             description,
             command: get_str(task, &["command", "cmd"]),
-            status: "running".to_string(),
+            status,
+            run_id: get_str(task, &["run_id", "runId"]),
+            native_kind: Some(raw_kind.clone()).filter(|k| !k.is_empty()),
             awaited: Some(get_bool(task, &["awaited", "awaited_by_agent"]).unwrap_or(false)),
             needs_user_action: Some(
                 get_bool(task, &["needsUserAction", "needs_user_action"]).unwrap_or(false),
@@ -142,6 +160,7 @@ pub fn parse_claude_background_tasks(value: &Value) -> Option<Vec<BackgroundTask
             settled_at: None,
             provenance: Some("provider_snapshot".to_string()),
             confidence: Some("strong".to_string()),
+            ..Default::default()
         });
     }
     Some(out)
@@ -168,7 +187,24 @@ fn record_from_event(
         label: get_str(event, &["label"]).or_else(|| description.clone()),
         description,
         command: get_str(event, &["command", "cmd"]),
-        status: "running".to_string(),
+        status: get_str(event, &["status", "state"])
+            .map(|s| s.to_ascii_lowercase().replace([' ', '-'], "_"))
+            .filter(|s| {
+                matches!(
+                    s.as_str(),
+                    "running"
+                        | "monitoring"
+                        | "waiting"
+                        | "blocked"
+                        | "completed"
+                        | "failed"
+                        | "cancelled"
+                        | "lost"
+                )
+            })
+            .unwrap_or_else(|| "running".to_string()),
+        run_id: get_str(event, &["run_id", "runId"]),
+        native_kind: Some(raw_kind.clone()).filter(|k| !k.is_empty()),
         awaited: Some(awaited),
         needs_user_action: Some(
             get_bool(event, &["needsUserAction", "needs_user_action"]).unwrap_or(false),
@@ -183,6 +219,7 @@ fn record_from_event(
         settled_at: None,
         provenance: Some(provenance.to_string()),
         confidence: Some(confidence.to_string()),
+        ..Default::default()
     }
 }
 
@@ -226,6 +263,7 @@ pub fn record_for_background_tool(
         settled_at: None,
         provenance: Some("tool_result".to_string()),
         confidence: Some("strong".to_string()),
+        ..Default::default()
     }
 }
 
@@ -437,7 +475,7 @@ impl BackgroundState {
                     self.started(task)
                 }
             }
-            "task_progress" => {
+            "task_progress" | "task_updated" => {
                 if !self.tasks.contains_key(&task_id) {
                     let mut task =
                         record_from_event(event, "background_task", "provider_event", "strong");
@@ -445,20 +483,47 @@ impl BackgroundState {
                     return self.started(task);
                 }
                 let mut task = self.tasks.get(&task_id).cloned().unwrap_or_default();
-                task.task_id = task_id;
-                if let Some(desc) = get_str(event, &["description", "summary", "label", "title"]) {
+                task.task_id = task_id.clone();
+                let patch = event.get("patch").filter(|v| v.is_object());
+                let source = patch.unwrap_or(event);
+                if let Some(desc) = get_str(source, &["description", "summary", "label", "title"]) {
                     task.description = Some(desc);
                 }
-                if let Some(progress) = event
-                    .get("progress")
-                    .or_else(|| event.get("status"))
-                    .filter(|v| v.is_string())
-                    .and_then(Value::as_str)
+                if let Some(status) = get_str(source, &["status", "state"])
+                    .map(|s| s.to_ascii_lowercase().replace([' ', '-'], "_"))
+                    .filter(|s| {
+                        matches!(
+                            s.as_str(),
+                            "running"
+                                | "monitoring"
+                                | "waiting"
+                                | "blocked"
+                                | "completed"
+                                | "failed"
+                                | "cancelled"
+                                | "lost"
+                        )
+                    })
                 {
-                    // Keep status vocabulary bounded; progress text is not a
-                    // lifecycle state.
-                    let _ = progress;
+                    task.status = status;
                 }
+                if let Some(progress_text) = get_str(event, &["summary", "message"]) {
+                    task.progress = Some(json!({ "message": progress_text }));
+                } else if let Some(last_tool) = get_str(event, &["last_tool_name", "lastToolName"])
+                {
+                    task.progress = Some(json!({ "lastToolName": last_tool }));
+                }
+                if let Some(usage) = event.get("usage").filter(|v| v.is_object()) {
+                    task.progress = Some(json!({ "usage": usage }));
+                }
+                if let Some(output) = get_str(source, &["output_file", "outputFile", "output_path"])
+                {
+                    task.output_path = Some(output);
+                }
+                if let Some(exit) = get_i64(source, &["exit_code", "exitCode"]) {
+                    task.exit_code = Some(exit);
+                }
+                task.last_output_at = Some(now_ms);
                 self.updated(task)
             }
             "task_notification" => {
@@ -694,6 +759,7 @@ impl BackgroundState {
                     settled_at: None,
                     provenance: Some("tool_result".to_string()),
                     confidence: Some("weak".to_string()),
+                    ..Default::default()
                 };
                 if self.tasks.get(job_id).is_some_and(|existing| {
                     existing.status == record.status

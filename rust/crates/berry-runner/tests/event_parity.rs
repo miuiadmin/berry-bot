@@ -582,10 +582,8 @@ fn claude_error_retry_rate_limit_notice_and_result_error() {
             .into_iter()
             .map(AdapterEventWrapper::from),
     );
-    assert_eq!(
-        types(&events),
-        vec!["error.retry", "usage.rate_limit", "error.resolved"]
-    );
+    // A turn that ends without a successful result does not resolve the retry.
+    assert_eq!(types(&events), vec!["error.retry", "usage.rate_limit"]);
 
     // Successful result resolves the folded retry.
     let mut ok_state = ClaudeTurnState::new("turn_e2");
@@ -633,7 +631,7 @@ fn claude_error_retry_rate_limit_notice_and_result_error() {
     match &err_events[0].payload {
         BerryEventPayload::ErrorOccurred { error } => {
             assert_eq!(error.message, "boom");
-            assert_eq!(error.kind, "provider_error");
+            assert_eq!(error.kind, "execution_error");
             assert_eq!(error.code.as_deref(), Some("error_during_execution"));
         }
         other => panic!("expected error.occurred, got {other:?}"),
@@ -1194,6 +1192,9 @@ fn default_channels_for_new_event_families() {
         title: None,
         description: None,
         message: None,
+        code: None,
+        source: None,
+        data: None,
     };
     assert_eq!(default_channel(&notice), Channel::Transcript);
     let started = BerryEventPayload::WorkflowStarted {
@@ -1207,6 +1208,7 @@ fn default_channels_for_new_event_families() {
     let comp = BerryEventPayload::CompactionStarted {
         compaction_id: None,
         trigger: None,
+        tokens_before: None,
     };
     assert_eq!(default_channel(&comp), Channel::Transcript);
     let err = BerryEventPayload::ErrorRetry {

@@ -815,6 +815,7 @@ fn compaction_start_end_legacy_alias_and_evidence_gate() {
         BerryEventPayload::CompactionStarted {
             compaction_id,
             trigger,
+            ..
         } => {
             assert_eq!(compaction_id.as_deref(), Some("pi-compaction-turn_14-1"));
             assert_eq!(trigger.as_deref(), Some("threshold"));
@@ -846,6 +847,7 @@ fn compaction_start_end_legacy_alias_and_evidence_gate() {
             compaction_id,
             tokens_before,
             tokens_after,
+            ..
         } => {
             assert_eq!(compaction_id.as_deref(), Some("pi-compaction-turn_14-1"));
             assert_eq!(*tokens_before, None);
@@ -863,6 +865,7 @@ fn compaction_start_end_legacy_alias_and_evidence_gate() {
         BerryEventPayload::CompactionStarted {
             compaction_id,
             trigger,
+            ..
         } => {
             assert_eq!(compaction_id.as_deref(), Some("pi-compaction-turn_14-2"));
             assert_eq!(trigger.as_deref(), Some("threshold"));
@@ -879,6 +882,7 @@ fn compaction_start_end_legacy_alias_and_evidence_gate() {
             compaction_id,
             tokens_before,
             tokens_after,
+            ..
         } => {
             assert_eq!(compaction_id.as_deref(), Some("pi-compaction-turn_14-2"));
             assert_eq!(*tokens_before, None);
@@ -933,6 +937,7 @@ fn plan_update_maps_to_plan_updated() {
                 entries: None,
                 markdown: None,
                 source: Some("pi".into()),
+                ..Default::default()
             };
             assert_eq!(plan.plan_id, expected.plan_id);
             assert_eq!(plan.kind, expected.kind);

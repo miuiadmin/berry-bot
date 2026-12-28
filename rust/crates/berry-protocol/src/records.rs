@@ -86,6 +86,8 @@ pub enum ToolKind {
     Think,
     SwitchMode,
     Subagent,
+    Question,
+    Mcp,
     #[default]
     Other,
 }
@@ -116,6 +118,27 @@ pub struct FileChange {
     pub new_text: Option<String>,
     #[serde(default)]
     pub diff: Option<String>,
+    /// Destination path when the change is a move/rename.
+    #[serde(default)]
+    pub move_path: Option<String>,
+    /// Structured native change kind (`add` / `delete` / `update`, ...).
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Native apply status (`completed` / `failed` / `declined`, ...).
+    #[serde(default)]
+    pub apply_status: Option<String>,
+}
+
+/// A file/line position touched by a tool call (ACP `locations`, Claude
+/// `file_path`+offset, Codex `commandActions` paths, ...).
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolLocation {
+    pub path: String,
+    #[serde(default)]
+    pub line: Option<i64>,
+    #[serde(default)]
+    pub column: Option<i64>,
 }
 
 /// The single canonical tool-call record. All `tool.*` events carry one of
@@ -150,6 +173,63 @@ pub struct ToolCallRecord {
     pub exit_code: Option<i64>,
     #[serde(default)]
     pub error: Option<String>,
+    /// Raw native status when it carries meaning beyond the canonical
+    /// `status` (Codex `declined`, ACP `interrupted`, ...).
+    #[serde(default)]
+    pub status_detail: Option<String>,
+    /// Files/lines the call touched, when the agent reports them.
+    #[serde(default)]
+    pub locations: Option<Vec<ToolLocation>>,
+    /// Native parent item id (a subagent/nested item, a plan item, ...).
+    #[serde(default)]
+    pub parent_item_id: Option<String>,
+    /// Subagent id this tool call belongs to (`source.agentId` mirror).
+    #[serde(default)]
+    pub agent_id: Option<String>,
+    /// Position inside a batch of parallel tool calls, when the native
+    /// protocol carries one.
+    #[serde(default)]
+    pub ordinal: Option<u32>,
+    /// OS process id for executed commands (Codex `commandExecution`).
+    #[serde(default)]
+    pub process_id: Option<String>,
+    #[serde(default)]
+    pub duration_ms: Option<i64>,
+    #[serde(default)]
+    pub started_at: Option<i64>,
+    #[serde(default)]
+    pub completed_at: Option<i64>,
+    /// Structured command actions (Codex `CommandAction[]`).
+    #[serde(default)]
+    pub command_actions: Option<Value>,
+    /// Native command source (`agent` / `userShell` / `compact` / ...).
+    #[serde(default)]
+    pub source: Option<String>,
+    #[serde(default)]
+    pub plugin_id: Option<String>,
+    #[serde(default)]
+    pub script_path: Option<String>,
+    /// MCP server / tool name when the call is an MCP tool.
+    #[serde(default)]
+    pub server: Option<String>,
+    #[serde(default)]
+    pub environment_id: Option<String>,
+    /// Dynamic-tool namespace (Codex `dynamicToolCall`, `functionCallOutput`).
+    #[serde(default)]
+    pub namespace: Option<String>,
+    #[serde(default)]
+    pub read_only_hint: Option<bool>,
+    /// Offset (characters) of streamed tool output already accumulated in
+    /// `output`; lets clients append `tool.output` deltas uniformly.
+    #[serde(default)]
+    pub output_offset: Option<u64>,
+    /// Structured result alongside the textual `output` (Claude
+    /// `toolUseResult`, Codex MCP `structuredContent`, ACP `rawOutput`).
+    #[serde(default)]
+    pub structured_output: Option<Value>,
+    /// Native tool metadata (DSH `tool/result.meta`, ACP `_meta`, ...).
+    #[serde(default)]
+    pub meta: Option<Value>,
 }
 
 // ---------------------------------------------------------------------------
@@ -186,6 +266,16 @@ pub struct PlanRecord {
     pub markdown: Option<String>,
     #[serde(default)]
     pub source: Option<String>,
+    /// Human-readable explanation attached to the plan (Codex
+    /// `turn/plan/updated.explanation`).
+    #[serde(default)]
+    pub explanation: Option<String>,
+    #[serde(default)]
+    pub native_item_id: Option<String>,
+    #[serde(default)]
+    pub turn_id: Option<String>,
+    #[serde(default)]
+    pub updated_at: Option<i64>,
 }
 
 // ---------------------------------------------------------------------------
@@ -241,6 +331,18 @@ pub struct GoalRecord {
     pub created_at: Option<i64>,
     #[serde(default)]
     pub updated_at: Option<i64>,
+    /// Opaque native reference (`driver` + native id), when the goal came
+    /// from a provider-native state machine.
+    #[serde(default)]
+    pub native_ref: Option<Value>,
+    #[serde(default)]
+    pub rounds_started: Option<i64>,
+    #[serde(default)]
+    pub max_rounds: Option<i64>,
+    #[serde(default)]
+    pub revision: Option<i64>,
+    #[serde(default)]
+    pub blocked_code: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -323,6 +425,17 @@ pub struct WorkflowRecord {
     pub started_at: Option<i64>,
     #[serde(default)]
     pub updated_at: Option<i64>,
+    #[serde(default)]
+    pub completed_at: Option<i64>,
+    /// Where the record came from (`provider_native` / `tool_result` /
+    /// `hub_projection`).
+    #[serde(default)]
+    pub provenance: Option<String>,
+    /// `strong` | `weak` | `none`.
+    #[serde(default)]
+    pub confidence: Option<String>,
+    #[serde(default)]
+    pub script_truncated: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
@@ -357,6 +470,36 @@ pub struct SubagentRecord {
     pub error: Option<String>,
     #[serde(default)]
     pub tokens: Option<i64>,
+    #[serde(default)]
+    pub tool_call_id: Option<String>,
+    #[serde(default)]
+    pub child_thread_id: Option<String>,
+    #[serde(default)]
+    pub native_task_ref: Option<String>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+    #[serde(default)]
+    pub agent_path: Option<String>,
+    #[serde(default)]
+    pub started_at: Option<i64>,
+    #[serde(default)]
+    pub completed_at: Option<i64>,
+    #[serde(default)]
+    pub provenance: Option<String>,
+    #[serde(default)]
+    pub confidence: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub stop_reason: Option<String>,
+    #[serde(default)]
+    pub structured: Option<Value>,
+    #[serde(default)]
+    pub elapsed_ms: Option<i64>,
+    #[serde(default)]
+    pub progress: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -407,6 +550,20 @@ pub struct BackgroundTaskRecord {
     pub provenance: Option<String>,
     #[serde(default)]
     pub confidence: Option<String>,
+    #[serde(default)]
+    pub run_id: Option<String>,
+    #[serde(default)]
+    pub tokens: Option<i64>,
+    #[serde(default)]
+    pub last_output_at: Option<i64>,
+    #[serde(default)]
+    pub native_kind: Option<String>,
+    #[serde(default)]
+    pub progress: Option<Value>,
+    #[serde(default)]
+    pub result: Option<String>,
+    #[serde(default)]
+    pub cause: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -422,6 +579,8 @@ pub struct PermissionOption {
     /// `allow_once` | `allow_always` | `reject_once` | `reject_always`
     #[serde(default)]
     pub kind: String,
+    #[serde(default)]
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
@@ -448,6 +607,26 @@ pub struct PermissionRequestRecord {
     pub options: Vec<PermissionOption>,
     #[serde(default)]
     pub outlives_turn: Option<bool>,
+    /// Native approval id (Codex `approvalId`, ACP request id alias).
+    #[serde(default)]
+    pub approval_id: Option<String>,
+    #[serde(default)]
+    pub environment_id: Option<String>,
+    #[serde(default)]
+    pub command_actions: Option<Value>,
+    #[serde(default)]
+    pub network_approval_context: Option<Value>,
+    #[serde(default)]
+    pub proposed_policy_amendments: Option<Value>,
+    /// Requested permission overlay + grant scope (Codex
+    /// `item/permissions/requestApproval`).
+    #[serde(default)]
+    pub permissions: Option<Value>,
+    #[serde(default)]
+    pub grant_scope: Option<String>,
+    /// Opaque native request reference for diagnostics.
+    #[serde(default)]
+    pub native_request_ref: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
@@ -464,6 +643,18 @@ pub struct QuestionRecord {
     pub prompt: Option<String>,
     #[serde(default)]
     pub fields: Option<Value>,
+    /// Display title (`AskUserQuestion` header, MCP elicitation message, ...).
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Native question mode (`form` / `url` / `ask_question`, ...).
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub server_name: Option<String>,
+    #[serde(default)]
+    pub elicitation_id: Option<String>,
+    #[serde(default)]
+    pub is_blocking: Option<bool>,
 }
 
 // ---------------------------------------------------------------------------
@@ -491,6 +682,114 @@ pub struct UsageRecord {
     pub context_window: Option<i64>,
     #[serde(default)]
     pub model: Option<String>,
+    #[serde(default)]
+    pub cost_usd: Option<f64>,
+    #[serde(default)]
+    pub duration_api_ms: Option<i64>,
+    /// What the numbers measure: `last_call` | `turn` | `session` |
+    /// `context` | `estimate` | a provider-specific label.
+    #[serde(default)]
+    pub basis: Option<String>,
+    /// Per-model breakdown when the provider reports more than one model
+    /// (`modelUsage`).
+    #[serde(default)]
+    pub model_usage: Option<Vec<ModelUsageRecord>>,
+    /// Cumulative totals when the provider reports both the last call and
+    /// the running total (Codex `thread/tokenUsage/updated`).
+    #[serde(default)]
+    pub cumulative: Option<UsageBreakdownRecord>,
+    /// True when the numbers are an estimate (context pressure heuristic),
+    /// not billed provider usage.
+    #[serde(default)]
+    pub estimated: Option<bool>,
+    #[serde(default)]
+    pub provider: Option<String>,
+    /// Native message/step the usage belongs to, when known.
+    #[serde(default)]
+    pub message_id: Option<String>,
+    #[serde(default)]
+    pub step: Option<i64>,
+}
+
+/// One model's slice of a turn's usage.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelUsageRecord {
+    pub model: String,
+    #[serde(default)]
+    pub input_tokens: i64,
+    #[serde(default)]
+    pub output_tokens: i64,
+    #[serde(default)]
+    pub thought_tokens: Option<i64>,
+    #[serde(default)]
+    pub cache_read_tokens: Option<i64>,
+    #[serde(default)]
+    pub cache_creation_tokens: Option<i64>,
+    #[serde(default)]
+    pub cost_usd: Option<f64>,
+    #[serde(default)]
+    pub context_window: Option<i64>,
+    #[serde(default)]
+    pub max_output_tokens: Option<i64>,
+    #[serde(default)]
+    pub web_search_requests: Option<i64>,
+    #[serde(default)]
+    pub provider: Option<String>,
+}
+
+/// A cumulative usage breakdown (Codex `TokenUsage.total`, Claude
+/// `result.usage`).
+#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageBreakdownRecord {
+    #[serde(default)]
+    pub input_tokens: i64,
+    #[serde(default)]
+    pub cached_input_tokens: Option<i64>,
+    #[serde(default)]
+    pub cache_write_input_tokens: Option<i64>,
+    #[serde(default)]
+    pub output_tokens: i64,
+    #[serde(default)]
+    pub reasoning_output_tokens: Option<i64>,
+    #[serde(default)]
+    pub total_tokens: Option<i64>,
+}
+
+/// Typed summary of one completed round/turn (`usage.round_summary`).
+/// Unknown provider fields are preserved in `extra`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageRoundSummaryRecord {
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub model_usage: Option<Vec<ModelUsageRecord>>,
+    #[serde(default)]
+    pub total_cost_usd: Option<f64>,
+    #[serde(default)]
+    pub num_turns: Option<u32>,
+    #[serde(default)]
+    pub duration_ms: Option<i64>,
+    #[serde(default)]
+    pub api_duration_ms: Option<i64>,
+    #[serde(default)]
+    pub generation_ms: Option<i64>,
+    #[serde(default)]
+    pub generation_output_tokens: Option<i64>,
+    #[serde(default)]
+    pub stop_reason: Option<String>,
+    #[serde(default)]
+    pub terminal_reason: Option<String>,
+    #[serde(default)]
+    pub is_error: Option<bool>,
+    #[serde(default)]
+    pub turn_id: Option<String>,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
@@ -498,7 +797,9 @@ pub struct UsageRecord {
 pub struct ErrorRecord {
     #[serde(default)]
     pub id: String,
-    /// `usage_limit` | `rate_limit` | `provider_error` | `transport_error` | ...
+    /// `usage_limit` | `rate_limit` | `provider_error` | `transport_error` |
+    /// `max_turns` | `max_budget` | `structured_output` | `execution_error` |
+    /// `permission_denied` | `auth` | `timeout` | `validation_error` | ...
     #[serde(default)]
     pub kind: String,
     #[serde(default)]
@@ -513,6 +814,138 @@ pub struct ErrorRecord {
     pub max_attempts: Option<u32>,
     #[serde(default)]
     pub source: Option<String>,
+    /// HTTP status when the provider reported one.
+    #[serde(default)]
+    pub http_status_code: Option<i64>,
+    /// Native error origin/category (`origin`, `api_error_type`, ...).
+    #[serde(default)]
+    pub origin: Option<String>,
+    #[serde(default)]
+    pub additional_details: Option<String>,
+    /// Native structured error info (Codex `codexErrorInfo`, Claude
+    /// `api_error` fields, ...).
+    #[serde(default)]
+    pub native_info: Option<Value>,
+    #[serde(default)]
+    pub will_retry: Option<bool>,
+    #[serde(default)]
+    pub misalignment: Option<Value>,
+}
+
+/// Typed rate-limit snapshot (`usage.rate_limit`). Unknown provider fields
+/// are preserved in `extra` so existing consumers keep working.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RateLimitRecord {
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub limit_type: Option<String>,
+    #[serde(default)]
+    pub utilization: Option<f64>,
+    /// Reset time in epoch milliseconds (normalized from seconds when the
+    /// provider reports seconds).
+    #[serde(default)]
+    pub resets_at: Option<i64>,
+    #[serde(default)]
+    pub allowed: Option<bool>,
+    #[serde(default)]
+    pub account_key: Option<String>,
+    #[serde(default)]
+    pub overage_status: Option<String>,
+    #[serde(default)]
+    pub overage_resets_at: Option<i64>,
+    #[serde(default)]
+    pub is_using_overage: Option<bool>,
+    #[serde(default)]
+    pub surpassed_threshold: Option<bool>,
+    #[serde(default)]
+    pub plan_type: Option<String>,
+    #[serde(default)]
+    pub primary: Option<Value>,
+    #[serde(default)]
+    pub secondary: Option<Value>,
+    #[serde(default)]
+    pub credits: Option<Value>,
+    #[serde(default)]
+    pub spend_control_reached: Option<bool>,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+/// Session configuration snapshot/changes (`session.config.changed`).
+/// Every field is optional: a provider may report only what changed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionConfigRecord {
+    #[serde(default)]
+    pub agent: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub previous_model: Option<String>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+    #[serde(default)]
+    pub permission_mode: Option<String>,
+    #[serde(default)]
+    pub interaction_mode: Option<String>,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub output_style: Option<String>,
+    #[serde(default)]
+    pub native_version: Option<String>,
+    #[serde(default)]
+    pub api_key_source: Option<String>,
+    #[serde(default)]
+    pub fast_mode_state: Option<String>,
+    #[serde(default)]
+    pub context_window: Option<i64>,
+    #[serde(default)]
+    pub sandbox_mode: Option<String>,
+    #[serde(default)]
+    pub approval_policy: Option<String>,
+    /// Why the configuration changed (`init` / `rerouted` / `settings` /
+    /// `config_option` / ...).
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+/// One command / skill / slash entry available in a session.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionCommandRecord {
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub argument_hint: Option<String>,
+}
+
+/// Session catalog snapshot (`session.commands.changed`): the tools, skills,
+/// slash commands, subagents and MCP servers the agent currently offers.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionCatalogRecord {
+    #[serde(default)]
+    pub commands: Vec<SessionCommandRecord>,
+    #[serde(default)]
+    pub tools: Vec<String>,
+    #[serde(default)]
+    pub skills: Vec<String>,
+    #[serde(default)]
+    pub agents: Vec<String>,
+    #[serde(default)]
+    pub mcp_servers: Vec<Value>,
+    #[serde(default)]
+    pub models: Vec<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -813,4 +1246,66 @@ impl SessionAvailability {
     pub fn is_ready(&self) -> bool {
         self.state == Self::READY
     }
+}
+
+impl SessionConfigRecord {
+    /// Merge a partial configuration update into this snapshot; `Some` fields
+    /// win, `None` leaves the existing value.
+    pub fn merge_from(&mut self, other: &SessionConfigRecord) {
+        macro_rules! merge {
+            ($($field:ident),+ $(,)?) => {
+                $(if other.$field.is_some() { self.$field = other.$field.clone(); })+
+            };
+        }
+        merge!(
+            agent,
+            model,
+            previous_model,
+            reasoning_effort,
+            permission_mode,
+            interaction_mode,
+            provider,
+            cwd,
+            output_style,
+            native_version,
+            api_key_source,
+            fast_mode_state,
+            context_window,
+            sandbox_mode,
+            approval_policy,
+            reason,
+        );
+        for (key, value) in &other.extra {
+            self.extra.insert(key.clone(), value.clone());
+        }
+    }
+}
+
+/// One slash/host command run (`command.started` / `command.completed`),
+/// shared by the hub projection and the client core.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandRunRecord {
+    pub command_id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub args: Option<String>,
+    #[serde(default)]
+    pub source: Option<String>,
+    /// `running` | `success` | `error` | `cancelled`
+    #[serde(default)]
+    pub outcome: Option<String>,
+    #[serde(default)]
+    pub output: Option<String>,
+    #[serde(default)]
+    pub source_event_seq: Option<i64>,
+    #[serde(default)]
+    pub started_at: Option<i64>,
+    #[serde(default)]
+    pub completed_at: Option<i64>,
+    #[serde(default)]
+    pub timestamp: Option<i64>,
+    #[serde(default)]
+    pub seq: Option<i64>,
 }

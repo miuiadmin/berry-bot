@@ -39,6 +39,9 @@ fn notice(event_id: &str, session_id: &str, text: &str) -> BerryEvent {
             title: None,
             description: None,
             message: Some(text.to_string()),
+            code: None,
+            source: None,
+            data: None,
         },
     )
 }

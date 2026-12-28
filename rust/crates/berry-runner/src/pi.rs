@@ -521,6 +521,7 @@ fn parse_pi_usage(usage: &Value, model: Option<&str>) -> Option<UsageRecord> {
         context_tokens,
         context_window,
         model: model.map(String::from),
+        ..Default::default()
     })
 }
 
@@ -929,6 +930,7 @@ fn handle_compaction_start(event: &Value, state: &mut PiTurnState) -> Vec<Adapte
         AdapterEvent::new(BerryEventPayload::CompactionStarted {
             compaction_id: Some(id.clone()),
             trigger: Some(reason),
+            tokens_before: None,
         })
         .with_item(id),
     ]
@@ -996,6 +998,7 @@ fn handle_plan_update(event: &Value, state: &PiTurnState) -> Vec<AdapterEvent> {
                 entries: Some(entries),
                 markdown: None,
                 source: Some("pi".into()),
+                ..Default::default()
             },
         })
         .with_item(plan_id),
@@ -1495,6 +1498,10 @@ impl AgentAdapter for PiAdapter {
         "pi"
     }
 
+    fn backend(&self) -> &'static str {
+        "pi-rpc"
+    }
+
     async fn run_turn(
         &self,
         ctx: TurnContext,
@@ -1784,6 +1791,9 @@ impl PiAdapter {
                         title: None,
                         description: None,
                         message: Some("Pi compacted the conversation context.".to_string()),
+                        code: None,
+                        source: None,
+                        data: None,
                     }));
                     AdapterOutcome::completed(Some("compact".to_string()))
                 }

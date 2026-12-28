@@ -79,8 +79,10 @@ pub(crate) const CONTENT_EVENT_TYPES_SQL: &str = "'message.settled','notice','ar
 /// card, background/subagent/workflow update, image/diff). Streaming deltas,
 /// tool ticks and usage updates are not new reading.
 pub(crate) fn is_content_event_type(event_type: &str) -> bool {
-    matches!(event_type, "message.settled" | "notice")
-        || event_type.starts_with("artifact.")
+    matches!(
+        event_type,
+        "message.settled" | "notice" | "command.completed"
+    ) || event_type.starts_with("artifact.")
         || event_type.starts_with("error.")
         || event_type.starts_with("context.compaction.")
         || event_type.starts_with("plan.")
@@ -169,6 +171,7 @@ async fn append_events_in_tx(
     let mut mode_permission: Option<String> = None;
     let mut mode_interaction: Option<String> = None;
     let mut title: Option<String> = None;
+    let mut model: Option<String> = None;
 
     for mut event in events {
         if let Some((stored_epoch, stored_seq, stored_ingested, stored_type, stored_payload)) =
@@ -341,6 +344,30 @@ async fn append_events_in_tx(
                 mode_interaction = Some(im.to_string());
             }
         }
+        if let BerryEventPayload::SessionConfigChanged { config } = &event.payload {
+            if let Some(pm) = config
+                .permission_mode
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+            {
+                mode_permission = Some(pm.to_string());
+            }
+            if let Some(im) = config
+                .interaction_mode
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+            {
+                mode_interaction = Some(im.to_string());
+            }
+            if let Some(m) = config
+                .model
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                model = Some(m.to_string());
+            }
+        }
         if let BerryEventPayload::SessionTitleChanged { title: new_title } = &event.payload {
             let trimmed = new_title.trim();
             if title_locked == 0 && !trimmed.is_empty() {
@@ -398,13 +425,15 @@ async fn append_events_in_tx(
             .execute(&mut **tx)
             .await?;
     }
-    if mode_permission.is_some() || mode_interaction.is_some() {
+    if mode_permission.is_some() || mode_interaction.is_some() || model.is_some() {
         sqlx::query(
             "UPDATE sessions SET permission_mode = COALESCE(?, permission_mode), \
-             interaction_mode = COALESCE(?, interaction_mode), updated_at = ? WHERE id = ?",
+             interaction_mode = COALESCE(?, interaction_mode), \
+             model = COALESCE(?, model), updated_at = ? WHERE id = ?",
         )
         .bind(mode_permission)
         .bind(mode_interaction)
+        .bind(model)
         .bind(now)
         .bind(session_id)
         .execute(&mut **tx)

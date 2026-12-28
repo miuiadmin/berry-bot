@@ -126,6 +126,7 @@ impl CompactionState {
                         AdapterEvent::new(BerryEventPayload::CompactionStarted {
                             compaction_id: Some(id.clone()),
                             trigger: Some(trigger),
+                            tokens_before: None,
                         })
                         .with_item(id),
                     ];
@@ -186,6 +187,7 @@ impl CompactionState {
                                 trigger: Some(
                                     trigger.clone().unwrap_or_else(|| "auto".to_string()),
                                 ),
+                                tokens_before: None,
                             })
                             .with_item(id.clone()),
                         );
@@ -206,6 +208,8 @@ impl CompactionState {
                         compaction_id: Some(id.clone()),
                         tokens_before: pre,
                         tokens_after: post,
+                        trigger: trigger.clone(),
+                        duration_ms: None,
                     })
                     .with_item(id),
                 );
@@ -270,6 +274,8 @@ pub fn codex_compaction_end_events(
             compaction_id: Some(item_id.to_string()),
             tokens_before: before,
             tokens_after: after,
+            trigger: None,
+            duration_ms: None,
         })
         .with_item(item_id.to_string()),
     );
@@ -312,6 +318,8 @@ pub fn pi_compaction_end_events(compaction_id: &str, event: &Value) -> Vec<Adapt
             compaction_id: Some(compaction_id.to_string()),
             tokens_before: before,
             tokens_after: after,
+            trigger: None,
+            duration_ms: None,
         })
         .with_item(compaction_id.to_string()),
     );
@@ -334,7 +342,7 @@ mod tests {
         assert_eq!(started.len(), 1);
         assert!(matches!(
             &started[0].payload,
-            BerryEventPayload::CompactionStarted { compaction_id: Some(id), trigger: Some(t) }
+            BerryEventPayload::CompactionStarted { compaction_id: Some(id), trigger: Some(t), .. }
                 if id == "claude-compaction-turn_1-1" && t == "threshold"
         ));
         // Duplicate compacting status ignored.
@@ -361,6 +369,7 @@ mod tests {
                 compaction_id,
                 tokens_before,
                 tokens_after,
+                ..
             } => {
                 assert_eq!(compaction_id.as_deref(), Some("claude-compaction-turn_1-1"));
                 assert_eq!(*tokens_before, Some(1200));

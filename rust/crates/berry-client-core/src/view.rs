@@ -3,8 +3,9 @@
 //! the live state).
 
 use berry_protocol::{
-    BackgroundTaskRecord, EventCursor, GoalRecord, PermissionRequestRecord, PlanRecord,
-    QuestionRecord, SubagentRecord, ToolCallRecord, UsageRecord, WorkflowRecord,
+    BackgroundTaskRecord, CommandRunRecord, EventCursor, GoalRecord, PermissionRequestRecord,
+    PlanRecord, QuestionRecord, SessionCatalogRecord, SessionConfigRecord, SubagentRecord,
+    ToolCallRecord, UsageRecord, WorkflowRecord,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -35,6 +36,12 @@ pub struct SessionView {
     pub state: Option<String>,
     #[serde(default)]
     pub mode: Option<SessionModeInfo>,
+    #[serde(default)]
+    pub config: Option<SessionConfigRecord>,
+    #[serde(default)]
+    pub catalog: Option<SessionCatalogRecord>,
+    #[serde(default)]
+    pub commands: Vec<CommandRunRecord>,
     #[serde(default)]
     pub needs_resync: bool,
     #[serde(default)]
@@ -160,6 +167,9 @@ impl SessionState {
             title: self.title.clone(),
             state: self.state.clone(),
             mode: self.mode.clone(),
+            config: self.config.clone(),
+            catalog: self.catalog.clone(),
+            commands: self.commands.clone(),
             needs_resync: self.needs_resync,
             resync_reason: self.resync_reason.clone(),
             messages: self.messages.clone(),

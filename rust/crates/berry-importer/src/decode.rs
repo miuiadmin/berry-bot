@@ -741,6 +741,7 @@ fn decode_codex_payload(data: &Value, ctx: &Ctx, allow_text_events: bool, draft:
                             entries: Some(entries),
                             markdown: None,
                             source: Some(LEGACY_BACKEND.to_string()),
+                            ..Default::default()
                         };
                         let payload = BerryEventPayload::PlanUpdated { plan };
                         draft.events.push(make_event(

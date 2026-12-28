@@ -397,6 +397,17 @@ export function apply(ctx) {
                 if (item) {
                     if (child) {
                         emitSubagentProgress(item, child, true)
+                        enqueue({
+                            type: 'notice',
+                            sessionId: child.parentSessionId,
+                            notice: {
+                                kind: 'subagent-end',
+                                childId: item.sessionId,
+                                label: child.label || '',
+                                text: clip(subagentText(item)).slice(-2000),
+                                elapsedMs: Math.max(0, Date.now() - item.startedAt),
+                            },
+                        })
                     } else {
                         emitSnapshot(item)
                     }
@@ -469,6 +480,36 @@ export function apply(ctx) {
         return typeof value === 'string' ? value.slice(0, max) : undefined
     }
 
+    function boundedJson(value, maxChars) {
+        if (value === undefined || value === null) return undefined
+        try {
+            const text = JSON.stringify(value)
+            if (typeof text !== 'string' || text.length > maxChars) return undefined
+            return value
+        } catch {
+            return undefined
+        }
+    }
+
+    function contentText(value) {
+        if (typeof value === 'string') return value
+        if (Array.isArray(value)) {
+            return value.map((block) => {
+                if (typeof block === 'string') return block
+                if (block && typeof block === 'object') {
+                    if (typeof block.text === 'string') return block.text
+                    if (block.content) return contentText(block.content)
+                }
+                return ''
+            }).join('')
+        }
+        if (value && typeof value === 'object') {
+            if (typeof value.text === 'string') return value.text
+            if (value.content) return contentText(value.content)
+        }
+        return ''
+    }
+
     ctx.on('session/event', (session, event) => {
         try {
             const sessionId = String(session && session.id ? session.id : '')
@@ -476,12 +517,77 @@ export function apply(ctx) {
             if (!mainSessionId) mainSessionId = sessionId
             if (sessionId === mainSessionId) announceSteer(mainSessionId)
             const data = event.data && typeof event.data === 'object' ? event.data : {}
-            if (event.type === 'subagent/catalog' || event.type === 'tool-workflow/agent-start') {
+            if (event.type === 'assistant/message') {
+                const usage = data.usage && typeof data.usage === 'object' ? data.usage : null
+                if (usage) {
+                    enqueue({
+                        type: 'notice',
+                        sessionId,
+                        notice: {
+                            kind: 'usage',
+                            inputTokens: finite(usage.inputTokens, 1e12),
+                            outputTokens: finite(usage.outputTokens, 1e12),
+                            totalTokens: finite(usage.totalTokens, 1e12),
+                            cacheReadTokens: finite(usage.cacheReadTokens, 1e12),
+                            cacheWriteTokens: finite(usage.cacheWriteTokens, 1e12),
+                            reasoningTokens: finite(usage.reasoningTokens, 1e12),
+                            turn: finite(data.turn, 1e9),
+                            step: finite(data.step, 1e9),
+                            model: shortText(data.model, 200) || shortText(data.message && data.message.model, 200),
+                        },
+                    })
+                }
+            } else if (event.type === 'subagent/catalog' || event.type === 'tool-workflow/agent-start') {
                 const childId = typeof data.childId === 'string' ? data.childId : String(data.childId || '')
                 if (childId) {
                     const label = shortText(data.label, 200) || shortText(data.name, 200) || childId.slice(0, 8)
                     if (subagentChildren.size > 256) subagentChildren.delete(subagentChildren.keys().next().value)
                     subagentChildren.set(childId, { parentSessionId: sessionId, label })
+                    enqueue({
+                        type: 'notice',
+                        sessionId,
+                        notice: {
+                            kind: 'subagent-start',
+                            childId,
+                            label,
+                            mode: shortText(data.mode, 64),
+                            name: shortText(data.name, 200),
+                            elapsedMs: 0,
+                        },
+                    })
+                }
+            } else if (event.type === 'subagent/end') {
+                const childId = typeof data.childId === 'string' ? data.childId : String(data.childId || data.runId || '')
+                if (childId) {
+                    const result = data.result && typeof data.result === 'object' ? data.result : data
+                    enqueue({
+                        type: 'notice',
+                        sessionId,
+                        notice: {
+                            kind: 'subagent-end',
+                            childId,
+                            label: shortText(data.label, 200),
+                            text: shortText(contentText(result.output !== undefined ? result.output : result.result), 2000),
+                            outcome: shortText(result.stopReason, 64) || shortText(data.outcome, 64),
+                        },
+                    })
+                }
+            } else if (event.type === 'user/message') {
+                const sourceKind = data.source && typeof data.source.kind === 'string' ? data.source.kind : ''
+                if (sourceKind && sourceKind !== 'user') {
+                    const text = shortText(contentText(data.content), 2000)
+                    if (text) {
+                        enqueue({
+                            type: 'notice',
+                            sessionId,
+                            notice: {
+                                kind: 'injected-message',
+                                sourceKind: shortText(sourceKind, 64),
+                                text,
+                                turn: finite(data.turn, 1e9),
+                            },
+                        })
+                    }
                 }
             } else if (event.type === 'tool/call') {
                 const callId = callIdOf(data)
@@ -499,6 +605,22 @@ export function apply(ctx) {
             } else if (event.type === 'tool/result') {
                 const callId = callIdOf(data)
                 if (callId) {
+                    const meta = boundedJson(data.meta, 4000)
+                    const err = data.error && typeof data.error === 'object' ? data.error : null
+                    if (meta !== undefined || err) {
+                        enqueue({
+                            type: 'notice',
+                            sessionId,
+                            notice: {
+                                kind: 'tool-result-meta',
+                                callId,
+                                meta,
+                                errorName: shortText(err && err.name, 120),
+                                errorCode: shortText(err && err.code, 120),
+                                errorReason: shortText(err && err.reason, 400),
+                            },
+                        })
+                    }
                     clearRunningTool(sessionId + '\n' + callId)
                     // The call returned while its job is still registered: the
                     // command outlives the tool call (background / promoted).
@@ -513,6 +635,20 @@ export function apply(ctx) {
                 for (const tool of [...runningTools.values()]) {
                     if (tool.key.startsWith(sessionId + '\n')) clearRunningTool(tool.key)
                 }
+                const reason = data.reason && typeof data.reason === 'object' ? data.reason : {}
+                const failure = reason.error && typeof reason.error === 'object' ? reason.error : {}
+                enqueue({
+                    type: 'notice',
+                    sessionId,
+                    notice: {
+                        kind: 'turn-end',
+                        reasonKind: shortText(reason.kind, 32) || 'completed',
+                        reasonCode: shortText(failure.code, 120),
+                        reasonMessage: shortText(failure.message, 400),
+                        abortReason: shortText(reason.reason && reason.reason.kind, 64),
+                        turn: finite(data.turn, 1e9),
+                    },
+                })
             } else if (event.type === 'llm/retry') {
                 const notice = {
                     kind: 'model-retry',
@@ -525,16 +661,71 @@ export function apply(ctx) {
                 const message = shortText(failure.message, 400)
                 if (code) notice.code = code
                 if (message) notice.message = message
+                const retryId = shortText(data.retryId, 128)
+                if (retryId) notice.retryId = retryId
+                const provider = shortText(data.provider, 128)
+                if (provider) notice.provider = provider
+                const mode = shortText(data.mode, 32)
+                if (mode) notice.mode = mode
+                const retryable = failure.retryable
+                if (typeof retryable === 'boolean') notice.retryable = retryable
+                const statusCode = finite(failure.statusCode, 1e6)
+                if (statusCode !== undefined) notice.statusCode = statusCode
                 enqueue({ type: 'notice', sessionId, notice })
+            } else if (event.type === 'llm/retry-started') {
+                const retryId = shortText(data.retryId, 128)
+                if (retryId) {
+                    enqueue({
+                        type: 'notice',
+                        sessionId,
+                        notice: { kind: 'retry-started', retryId, retry: finite(data.retry, 1e6) },
+                    })
+                }
             } else if (event.type === 'compaction/start') {
-                enqueue({ type: 'notice', sessionId, notice: { kind: 'compaction-start' } })
+                const compactionId = shortText(data.compactionId, 128)
+                enqueue({
+                    type: 'notice',
+                    sessionId,
+                    notice: {
+                        kind: 'compaction-start',
+                        compactionId,
+                        turn: data.turn === null || data.turn === undefined ? null : finite(data.turn, 1e9),
+                        sourceCommandId: shortText(data.sourceCommandId, 128),
+                    },
+                })
+            } else if (event.type === 'compaction/summary') {
+                const compactionId = shortText(data.compactionId, 128)
+                const summary = shortText(contentText(data.summary), 8000)
+                if (summary) {
+                    enqueue({
+                        type: 'notice',
+                        sessionId,
+                        notice: {
+                            kind: 'compaction-summary',
+                            compactionId,
+                            summary,
+                            tokensBefore: finite(data.shadowedTokenCount, 1e12),
+                            model: shortText(data.model, 200),
+                            provider: shortText(data.provider, 200),
+                        },
+                    })
+                }
             } else if (event.type === 'compaction/end') {
                 const error = data.error === undefined || data.error === null
                     ? ''
                     : String(data.error && data.error.message ? data.error.message : data.error).slice(0, 400)
                 // Always said: an empty error means the compaction finished
                 // (the runner turns it into context.compaction.completed).
-                enqueue({ type: 'notice', sessionId, notice: { kind: 'compaction-end', error } })
+                enqueue({
+                    type: 'notice',
+                    sessionId,
+                    notice: {
+                        kind: 'compaction-end',
+                        error,
+                        compactionId: shortText(data.compactionId, 128),
+                        turn: data.turn === null || data.turn === undefined ? null : finite(data.turn, 1e9),
+                    },
+                })
             } else if (event.type === 'goal/change') {
                 const operation = shortText(data.operation, 32)
                 if (operation === 'clear') {
@@ -560,6 +751,9 @@ export function apply(ctx) {
                             phase: shortText(goal.phase, 32),
                             revision: finite(goal.revision, 1e9),
                             maxGoalRounds: finite(goal.maxGoalRounds, 1e6),
+                            roundsStarted: finite(goal.roundsStarted, 1e6),
+                            goalCreatedAt: finite(goal.createdAt, 4102444800000),
+                            goalUpdatedAt: finite(goal.updatedAt, 4102444800000),
                         }
                         const blocked = goal.blockedReason && typeof goal.blockedReason === 'object'
                             ? goal.blockedReason : null
@@ -575,8 +769,18 @@ export function apply(ctx) {
             } else if (event.type === 'command/run') {
                 const commandId = String(data.commandId || '')
                 if (commandId) {
-                    commands.set(sessionId + '\n' + commandId, {
-                        name: shortText(data.name, 80) || 'command',
+                    const name = shortText(data.name, 80) || 'command'
+                    commands.set(sessionId + '\n' + commandId, { name })
+                    enqueue({
+                        type: 'notice',
+                        sessionId,
+                        notice: {
+                            kind: 'command-start',
+                            commandId,
+                            name,
+                            args: shortText(data.args, 1000),
+                            source: shortText(data.source, 64),
+                        },
                     })
                 }
             } else if (event.type === 'command/done') {
@@ -589,9 +793,11 @@ export function apply(ctx) {
                     sessionId,
                     notice: {
                         kind: 'command-done',
+                        commandId,
                         name: (info && info.name) || 'command',
                         outcome: data.kind === 'success' ? 'success' : 'error',
                         text: shortText(data.text, 400),
+                        sourceEventSeq: finite(data.sourceEventSeq, 1e15),
                     },
                 })
             } else if (event.type === 'session/title') {
@@ -625,6 +831,8 @@ export function apply(ctx) {
                         label: shortText(data.label, 200),
                         startedAtMs: finite(data.startedAt, 4102444800000),
                         toolCallId: shortText(toolCall.callId, 128),
+                        rootCallId: shortText(toolCall.rootCallId, 128),
+                        owner: shortText(data.owner, 128),
                     }
                     if (jobs.size > 512) {
                         for (const [key, job] of jobs) {
@@ -656,6 +864,9 @@ export function apply(ctx) {
                             detail: shortText(data.detail, 400),
                             exitCode: finite(data.exitCode, 1e6),
                             finishedAtMs: finite(data.finishedAt, 4102444800000),
+                            cause: shortText(data.cause, 64),
+                            producerReported: typeof data.producerReported === 'boolean' ? data.producerReported : undefined,
+                            result: shortText(contentText(data.result), 400),
                         }
                         enqueue({ type: 'notice', sessionId, notice })
                     }

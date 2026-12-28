@@ -109,7 +109,7 @@ async fn pi_adapter_runs_mock_end_to_end() {
         assert_eq!(ev.turn_id.as_deref(), Some("turn_1"));
         assert_eq!(ev.source.kind, SourceKind::Agent);
         assert_eq!(ev.source.agent.as_deref(), Some("pi"));
-        assert_eq!(ev.source.backend.as_deref(), Some("pi"));
+        assert_eq!(ev.source.backend.as_deref(), Some("pi-rpc"));
         assert_eq!(ev.origin, Some(Origin::Live));
         assert_eq!(ev.epoch, None);
         assert_eq!(ev.seq, None);

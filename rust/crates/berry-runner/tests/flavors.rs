@@ -310,10 +310,11 @@ async fn every_flavor_override_runs_generic_acp_turn() {
                 "{}: source.agent should be the flavor key",
                 flavor.key
             );
+            let expected_backend = format!("{}-acp", flavor.key);
             assert_eq!(
                 ev.source.backend.as_deref(),
-                Some(flavor.key),
-                "{}: source.backend should be the flavor key",
+                Some(expected_backend.as_str()),
+                "{}: source.backend should name the ACP flavor backend",
                 flavor.key
             );
             assert_eq!(ev.session_id, session_id);

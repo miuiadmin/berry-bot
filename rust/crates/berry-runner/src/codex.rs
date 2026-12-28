@@ -25,6 +25,7 @@
 //! tests can exercise concrete notification shapes without a Codex binary.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -32,8 +33,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use berry_protocol::{
-    BerryEventPayload, Channel, ErrorRecord, FileChange, PlanEntry, PlanRecord, QuestionRecord,
-    StreamRef, ToolCallRecord, ToolKind, ToolStatus, UsageRecord,
+    BerryEventPayload, Channel, ErrorRecord, FileChange, PermissionOption, PermissionRequestRecord,
+    PlanEntry, PlanRecord, QuestionRecord, StreamRef, ToolCallRecord, ToolKind, ToolStatus,
+    UsageRecord,
 };
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -43,6 +45,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::acp::{DEFAULT_QUESTION_TIMEOUT, QUESTION_TIMEOUT_ENV};
 use crate::adapter::{AdapterEvent, AdapterOutcome, AgentAdapter, TurnContext};
+use crate::permission::{PermissionBroker, PermissionDecision};
 use crate::question::{QuestionBroker, QuestionDecision};
 use crate::util::lock_or_recover;
 
@@ -157,6 +160,9 @@ pub struct CodexTurnState {
     pub command_output: HashMap<String, String>,
     pub last_command_delta: HashMap<String, String>,
     pub started_compactions: HashSet<String>,
+    /// Running a bare `/compact`: wait for the compaction item/notification to
+    /// mark the turn terminal instead of stopping at the RPC response.
+    pub compacting: bool,
     /// `completed` | `failed` | `cancelled`
     pub outcome: Option<String>,
     pub stop_reason: Option<String>,
@@ -318,20 +324,16 @@ fn extract_item_text(item: &Value) -> Option<String> {
         .or_else(|| item.get("content").and_then(extract_text_from_content))
 }
 
-fn extract_reasoning_text(item: &Value) -> Option<String> {
-    if let Some(direct) = extract_item_text(item) {
-        return Some(direct);
-    }
-    let summary = item.get("summary_text").or_else(|| item.get("summaryText"));
-    match summary {
-        Some(Value::Array(entries)) => {
+fn join_reasoning_blocks(value: Option<&Value>) -> Option<String> {
+    match value? {
+        Value::Array(entries) => {
             let chunks: Vec<String> = entries
                 .iter()
                 .filter_map(|e| {
                     e.as_str()
                         .filter(|s| !s.is_empty())
                         .map(String::from)
-                        .or_else(|| get_str(e, &["text"]))
+                        .or_else(|| get_str(e, &["text", "message"]))
                 })
                 .collect();
             if chunks.is_empty() {
@@ -340,9 +342,21 @@ fn extract_reasoning_text(item: &Value) -> Option<String> {
                 Some(chunks.join("\n"))
             }
         }
-        Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
+        Value::String(s) if !s.is_empty() => Some(s.clone()),
         _ => None,
     }
+}
+
+fn extract_reasoning_text(item: &Value) -> Option<String> {
+    if let Some(direct) = extract_item_text(item) {
+        return Some(direct);
+    }
+    // v2 `reasoning` items carry `summary: string[]` and `content: string[]`.
+    join_reasoning_blocks(item.get("summary"))
+        .or_else(|| join_reasoning_blocks(item.get("content")))
+        .or_else(|| {
+            join_reasoning_blocks(item.get("summary_text").or_else(|| item.get("summaryText")))
+        })
 }
 
 fn extract_command(value: &Value) -> Option<String> {
@@ -390,7 +404,39 @@ fn codex_error_info(params: &Value, error_obj: Option<&Value>) -> Option<String>
         })?;
     match value {
         Value::String(s) if !s.is_empty() => Some(s.clone()),
-        Value::Object(_) => get_str(value, &["type", "kind"]),
+        // Externally-tagged enum variants (`{ httpConnectionFailed: {...} }`)
+        // carry no `type`/`kind` field: the variant name is the only key.
+        Value::Object(map) => get_str(value, &["type", "kind"]).or_else(|| {
+            map.keys()
+                .find(|key| !matches!(key.as_str(), "httpStatusCode" | "http_status_code"))
+                .cloned()
+        }),
+        _ => None,
+    }
+}
+
+fn codex_error_raw_info<'a>(params: &'a Value, error_obj: Option<&'a Value>) -> Option<&'a Value> {
+    params
+        .get("codexErrorInfo")
+        .or_else(|| params.get("codex_error_info"))
+        .or_else(|| {
+            error_obj.and_then(|e| {
+                e.get("codexErrorInfo")
+                    .or_else(|| e.get("codex_error_info"))
+            })
+        })
+}
+
+fn codex_error_http_status(info: Option<&Value>) -> Option<i64> {
+    let info = info?;
+    match info {
+        Value::Object(map) => map.values().find_map(|inner| {
+            inner
+                .get("httpStatusCode")
+                .or_else(|| inner.get("http_status_code"))
+                .and_then(Value::as_i64)
+                .or_else(|| inner.as_i64())
+        }),
         _ => None,
     }
 }
@@ -461,14 +507,41 @@ fn provider_error_record(
     code: Option<String>,
     retryable: Option<bool>,
 ) -> ErrorRecord {
+    let message = message.into();
+    let kind = crate::diag::classify_error_kind(&message, code.as_deref()).to_string();
     ErrorRecord {
         id: format!("err-{}", state.turn_id),
-        kind: "provider_error".into(),
-        message: message.into(),
+        kind,
+        message,
         code,
         retryable,
+        source: Some("codex".to_string()),
         ..Default::default()
     }
+}
+
+fn codex_error_record(
+    state: &CodexTurnState,
+    params: &Value,
+    error_obj: Option<&Value>,
+    message: impl Into<String>,
+    code: Option<String>,
+    retryable: Option<bool>,
+) -> ErrorRecord {
+    let mut record = provider_error_record(state, message, code, retryable);
+    let info = codex_error_raw_info(params, error_obj);
+    record.http_status_code = codex_error_http_status(info);
+    record.origin = codex_error_info(params, error_obj);
+    record.additional_details = error_obj
+        .and_then(|e| get_str(e, &["additionalDetails", "additional_details"]))
+        .or_else(|| get_str(params, &["additionalDetails", "additional_details"]));
+    record.misalignment = error_obj
+        .and_then(|e| e.get("misalignment").cloned())
+        .or_else(|| params.get("misalignment").cloned());
+    record.will_retry = get_bool(params, &["willRetry", "will_retry"])
+        .or_else(|| error_obj.and_then(|e| get_bool(e, &["willRetry", "will_retry"])));
+    record.native_info = info.cloned();
+    record
 }
 
 // ---------------------------------------------------------------------------
@@ -554,7 +627,8 @@ fn handle_agent_message_completed(
         stream.last_delta = None;
     }
     state.completed_messages.insert(item_id.clone());
-    vec![make_event(
+    let phase = get_str(item, &["phase"]).or_else(|| get_str(params, &["phase"]));
+    let mut event = make_event(
         state,
         BerryEventPayload::MessageSettled {
             stream: stream_ref.clone(),
@@ -563,7 +637,11 @@ fn handle_agent_message_completed(
             supersedes_stream_id: None,
         },
         Some(&item_id),
-    )]
+    );
+    if let Some(phase) = phase {
+        event = event.with_phase(phase);
+    }
+    vec![event]
 }
 
 fn handle_reasoning_delta(params: &Value, state: &mut CodexTurnState) -> Vec<AdapterEvent> {
@@ -751,6 +829,16 @@ fn handle_command_started(
     record.kind = ToolKind::Execute;
     record.status = ToolStatus::InProgress;
     record.input = input;
+    record.process_id = get_str(item, &["processId", "process_id"]);
+    record.source = get_str(item, &["source"]);
+    record.command_actions = item
+        .get("commandActions")
+        .or_else(|| item.get("command_actions"))
+        .cloned();
+    record.plugin_id = get_str(item, &["pluginId", "plugin_id"]);
+    record.script_path = get_str(item, &["scriptPath", "script_path"]);
+    record.started_at = get_i64(item, &["startedAtMs", "started_at_ms"]);
+    record.environment_id = get_str(item, &["environmentId", "environment_id"]);
     state.tools.insert(item_id.to_string(), record.clone());
     vec![make_event(
         state,
@@ -787,6 +875,7 @@ fn handle_command_output_delta(params: &Value, state: &mut CodexTurnState) -> Ve
     if record.native_call_id.is_none() {
         record.native_call_id = Some(item_id.clone());
     }
+    record.output_offset = Some(output.chars().count() as u64);
     record.output = Some(Value::String(output));
     state.tools.insert(item_id.clone(), record.clone());
     vec![make_event(
@@ -846,14 +935,34 @@ fn handle_command_completed(
     let status = get_str(item, &["status", "state"]);
     let error = extract_error_text(item.get("error"));
     record.exit_code = exit_code;
+    record.process_id = get_str(item, &["processId", "process_id"]).or(record.process_id);
+    record.source = get_str(item, &["source"]).or(record.source);
+    record.command_actions = item
+        .get("commandActions")
+        .or_else(|| item.get("command_actions"))
+        .cloned()
+        .or(record.command_actions);
+    record.duration_ms = get_i64(item, &["durationMs", "duration_ms"]);
+    record.started_at = get_i64(item, &["startedAtMs", "started_at_ms"]).or(record.started_at);
+    record.completed_at = get_i64(item, &["completedAtMs", "completed_at_ms"]);
+    record.status_detail = status.clone();
+    let status_lower = status
+        .as_deref()
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
     let failed = error.is_some()
         || exit_code.is_some_and(|c| c != 0)
         || status.as_deref().is_some_and(is_failed_status);
-    record.status = if failed {
-        ToolStatus::Failed
-    } else {
-        ToolStatus::Completed
+    record.status = match status_lower.as_str() {
+        "declined" | "cancelled" | "canceled" => ToolStatus::Cancelled,
+        "interrupted" => ToolStatus::Interrupted,
+        _ if failed => ToolStatus::Failed,
+        _ => ToolStatus::Completed,
     };
+    let failed = matches!(
+        record.status,
+        ToolStatus::Failed | ToolStatus::Cancelled | ToolStatus::Interrupted
+    );
     if failed {
         record.error = Some(error.unwrap_or_else(|| {
             match exit_code {
@@ -920,6 +1029,12 @@ fn parse_change_entry(entry: &Value) -> Option<FileChange> {
         old_text: get_str(entry, &["old_text", "oldText", "old"]),
         new_text: get_str(entry, &["new_text", "newText", "new"]),
         diff,
+        move_path: get_str(entry, &["move_path", "movePath"]).or_else(|| {
+            obj.get("kind")
+                .and_then(|kind| get_str(kind, &["move_path", "movePath"]))
+        }),
+        kind: get_str(entry, &["kind", "type"]),
+        apply_status: get_str(entry, &["status", "applyStatus"]),
     })
 }
 
@@ -931,6 +1046,7 @@ fn parse_change_map_entry(path: &str, value: &Value) -> Option<FileChange> {
             old_text: None,
             new_text: None,
             diff: Some(diff.to_string()),
+            ..Default::default()
         });
     }
     let obj = value.as_object()?;
@@ -949,6 +1065,12 @@ fn parse_change_map_entry(path: &str, value: &Value) -> Option<FileChange> {
         old_text: get_str(value, &["old_text", "oldText", "old"]),
         new_text: get_str(value, &["new_text", "newText", "new"]),
         diff,
+        move_path: get_str(value, &["move_path", "movePath"]).or_else(|| {
+            obj.get("kind")
+                .and_then(|kind| get_str(kind, &["move_path", "movePath"]))
+        }),
+        kind: get_str(value, &["kind", "type"]),
+        apply_status: get_str(value, &["status", "applyStatus"]),
     })
 }
 
@@ -969,6 +1091,7 @@ fn parse_file_changes(item: &Value) -> Vec<FileChange> {
             old_text: None,
             new_text: None,
             diff: Some(diff.clone()),
+            ..Default::default()
         }],
         _ => vec![],
     }
@@ -1001,6 +1124,8 @@ fn handle_file_change_started(
     record.title = Some(file_change_title(&changes));
     record.kind = ToolKind::Edit;
     record.status = ToolStatus::InProgress;
+    record.started_at = get_i64(item, &["startedAtMs", "started_at_ms"]);
+    record.environment_id = get_str(item, &["environmentId", "environment_id"]);
     if !changes.is_empty() {
         record.changes = Some(changes);
     }
@@ -1035,16 +1160,36 @@ fn handle_file_change_completed(
         record.title = Some(file_change_title(record.changes.as_deref().unwrap_or(&[])));
     }
     let status = get_str(item, &["status", "state"]);
+    record.status_detail = status.clone();
+    record.completed_at = get_i64(item, &["completedAtMs", "completed_at_ms"]);
+    record.started_at = get_i64(item, &["startedAtMs", "started_at_ms"]).or(record.started_at);
+    record.duration_ms = get_i64(item, &["durationMs", "duration_ms"]);
+    if let Some(changes) = record.changes.as_mut() {
+        for change in changes.iter_mut() {
+            if change.apply_status.is_none() {
+                change.apply_status = status.clone();
+            }
+        }
+    }
     let error = extract_error_text(item.get("error"));
     let success = get_bool(item, &["success", "ok", "applied"]);
+    let status_lower = status
+        .as_deref()
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
     let failed = success == Some(false)
         || error.is_some()
         || status.as_deref().is_some_and(is_failed_status);
-    record.status = if failed {
-        ToolStatus::Failed
-    } else {
-        ToolStatus::Completed
+    record.status = match status_lower.as_str() {
+        "declined" => ToolStatus::Cancelled,
+        "interrupted" => ToolStatus::Interrupted,
+        _ if failed => ToolStatus::Failed,
+        _ => ToolStatus::Completed,
     };
+    let failed = matches!(
+        record.status,
+        ToolStatus::Failed | ToolStatus::Cancelled | ToolStatus::Interrupted
+    );
     let mut output = Map::new();
     output.insert("success".into(), Value::Bool(!failed));
     if let Some(stdout) = get_str(item, &["stdout", "output"]) {
@@ -1108,6 +1253,11 @@ fn handle_mcp_started(
     record.kind = ToolKind::Other;
     record.status = ToolStatus::InProgress;
     record.input = Some(arguments);
+    record.server = server;
+    record.environment_id = get_str(item, &["environmentId", "environment_id"]);
+    record.plugin_id = get_str(item, &["pluginId", "plugin_id"]);
+    record.read_only_hint = get_bool(item, &["readOnlyHint", "read_only_hint"]);
+    record.started_at = get_i64(item, &["startedAtMs", "started_at_ms"]);
     state.tools.insert(item_id.to_string(), record.clone());
     vec![make_event(
         state,
@@ -1133,21 +1283,42 @@ fn handle_mcp_completed(
     }
     record.kind = ToolKind::Other;
     let status = get_str(item, &["status", "state"]);
-    let own_error = extract_error_text(item.get("error").filter(|v| !v.is_null()));
+    record.status_detail = status.clone();
+    record.environment_id =
+        get_str(item, &["environmentId", "environment_id"]).or(record.environment_id);
+    record.duration_ms = get_i64(item, &["durationMs", "duration_ms"]);
+    record.started_at = get_i64(item, &["startedAtMs", "started_at_ms"]).or(record.started_at);
+    record.completed_at = get_i64(item, &["completedAtMs", "completed_at_ms"]);
+    let own_error = extract_error_text(item.get("error").filter(|v| !v.is_null())).or_else(|| {
+        item.get("error")
+            .and_then(|err| get_str(err, &["message", "reason"]))
+    });
     let result = item.get("result");
-    let (mut failed, mut error, output) = if let Some(err) = own_error {
-        (true, Some(err.clone()), Some(Value::String(err)))
+    let (mut failed, mut error, output, structured) = if let Some(err) = own_error {
+        (true, Some(err.clone()), Some(Value::String(err)), None)
     } else if let Some(result) = result {
         if let Some(err) = result.get("Err") {
             let text = extract_error_text(Some(err)).unwrap_or_else(|| err.to_string());
-            (true, Some(text.clone()), Some(Value::String(text)))
+            (true, Some(text.clone()), Some(Value::String(text)), None)
         } else if let Some(ok) = result.get("Ok") {
-            (false, None, Some(ok.clone()))
+            let structured = ok.get("structuredContent").cloned();
+            let is_error = ok.get("isError").and_then(Value::as_bool).unwrap_or(false)
+                || ok
+                    .get("_meta")
+                    .and_then(|m| m.get("isError"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+            (is_error, None, Some(ok.clone()), structured)
         } else {
-            (false, None, Some(result.clone()))
+            let structured = result.get("structuredContent").cloned();
+            let is_error = result
+                .get("isError")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            (is_error, None, Some(result.clone()), structured)
         }
     } else {
-        (false, None, None)
+        (false, None, None, None)
     };
     if status.as_deref().is_some_and(is_failed_status) {
         failed = true;
@@ -1159,12 +1330,18 @@ fn handle_mcp_completed(
             );
         }
     }
-    record.status = if failed {
-        ToolStatus::Failed
-    } else {
-        ToolStatus::Completed
+    let status_lower = status
+        .as_deref()
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    record.status = match status_lower.as_str() {
+        "declined" | "cancelled" | "canceled" => ToolStatus::Cancelled,
+        "interrupted" => ToolStatus::Interrupted,
+        _ if failed => ToolStatus::Failed,
+        _ => ToolStatus::Completed,
     };
     record.output = output;
+    record.structured_output = structured;
     record.error = error;
     state.tools.insert(item_id.to_string(), record.clone());
     let payload = if failed {
@@ -1237,6 +1414,7 @@ fn plan_updated_event(
     kind: &str,
     entries: Option<Vec<PlanEntry>>,
     markdown: Option<String>,
+    explanation: Option<String>,
 ) -> AdapterEvent {
     make_event(
         state,
@@ -1248,6 +1426,9 @@ fn plan_updated_event(
                 entries,
                 markdown,
                 source: Some("codex".into()),
+                explanation,
+                native_item_id: Some(plan_id.clone()),
+                ..Default::default()
             },
         },
         Some(&plan_id),
@@ -1281,12 +1462,14 @@ fn handle_plan_update(params: &Value, state: &mut CodexTurnState) -> Vec<Adapter
         }
         return vec![];
     }
+    let explanation = get_str(params, &["explanation"]);
     vec![plan_updated_event(
         state,
         plan_id,
         "todo_list",
         Some(entries),
         None,
+        explanation,
     )]
 }
 
@@ -1314,10 +1497,12 @@ fn handle_plan_item_completed(item: &Value, state: &mut CodexTurnState) -> Vec<A
             "todo_list",
             Some(entries),
             None,
+            None,
         )];
     }
     if let Some(markdown) = text {
-        let mut event = plan_updated_event(state, plan_id, "proposed_plan", None, Some(markdown));
+        let mut event =
+            plan_updated_event(state, plan_id, "proposed_plan", None, Some(markdown), None);
         if let AdapterEvent {
             payload: BerryEventPayload::PlanUpdated { plan },
             ..
@@ -1381,13 +1566,36 @@ fn handle_turn_completed(params: &Value, state: &mut CodexTurnState) -> Vec<Adap
                 .map(String::from)
         })
         .or_else(|| error_obj.and_then(|e| get_str(e, &["message", "reason"])));
+    if matches!(status.as_deref(), Some("inprogress") | Some("in_progress")) {
+        return vec![];
+    }
     state.terminal = true;
-    let mut out = match status.as_deref() {
+    let duration_ms = get_i64(params, &["durationMs", "duration_ms"])
+        .or_else(|| turn.and_then(|t| get_i64(t, &["durationMs", "duration_ms"])));
+    let started_at = turn.and_then(|t| get_i64(t, &["startedAt", "started_at", "startedAtMs"]));
+    let completed_at =
+        turn.and_then(|t| get_i64(t, &["completedAt", "completed_at", "completedAtMs"]));
+    let mut out = Vec::new();
+    if duration_ms.is_some() || started_at.is_some() || completed_at.is_some() {
+        out.push(make_event(
+            state,
+            BerryEventPayload::TurnUpdated {
+                status: status.clone(),
+                data: Some(json!({
+                    "durationMs": duration_ms,
+                    "startedAt": started_at,
+                    "completedAt": completed_at,
+                    "status": status,
+                })),
+            },
+            None,
+        ));
+    }
+    match status.as_deref() {
         Some("interrupted") | Some("cancelled") | Some("canceled") => {
             state.outcome = Some("cancelled".into());
             state.stop_reason = Some("cancelled".into());
             state.error = None;
-            vec![]
         }
         Some("failed") | Some("error") => {
             let message = error_message.unwrap_or_else(|| "codex turn failed".into());
@@ -1395,13 +1603,13 @@ fn handle_turn_completed(params: &Value, state: &mut CodexTurnState) -> Vec<Adap
             state.stop_reason = Some("failed".into());
             state.error = Some(message.clone());
             let code = codex_error_info(params, error_obj);
-            vec![make_event(
+            out.push(make_event(
                 state,
                 BerryEventPayload::ErrorOccurred {
-                    error: provider_error_record(state, message, code, None),
+                    error: codex_error_record(state, params, error_obj, message, code, Some(false)),
                 },
                 None,
-            )]
+            ));
         }
         other => {
             state.outcome = Some("completed".into());
@@ -1412,9 +1620,10 @@ fn handle_turn_completed(params: &Value, state: &mut CodexTurnState) -> Vec<Adap
                     .to_string(),
             );
             state.error = None;
-            state.diag.resolve()
+            out.extend(state.diag.resolve());
         }
-    };
+    }
+    let mut out = out;
     // Adapter handoff: command executions still open when the turn reaches a
     // terminal state become background tasks (Codex has no background terminal
     // inventory in this adapter yet).
@@ -1463,7 +1672,7 @@ fn handle_error_notification(params: &Value, state: &mut CodexTurnState) -> Vec<
     vec![make_event(
         state,
         BerryEventPayload::ErrorOccurred {
-            error: provider_error_record(state, message, code, Some(false)),
+            error: codex_error_record(state, params, error_obj, message, code, Some(false)),
         },
         None,
     )]
@@ -1534,6 +1743,42 @@ fn usage_from_params(params: &Value, state_model: Option<&str>) -> Option<UsageR
     let model = get_str(params, &["model"])
         .or_else(|| get_str(usage, &["model"]))
         .or_else(|| state_model.map(String::from));
+    // `total` runs beside `last` in `thread/tokenUsage/updated`.
+    let cumulative = usage
+        .get("total")
+        .or_else(|| usage.get("totalTokenUsage"))
+        .or_else(|| usage.get("total_token_usage"))
+        .filter(|v| v.is_object())
+        .map(|total| berry_protocol::UsageBreakdownRecord {
+            input_tokens: get_i64(total, &["input_tokens", "inputTokens"]).unwrap_or(0),
+            cached_input_tokens: get_i64(
+                total,
+                &[
+                    "cached_input_tokens",
+                    "cachedInputTokens",
+                    "cacheReadTokens",
+                ],
+            ),
+            cache_write_input_tokens: get_i64(
+                total,
+                &[
+                    "cache_write_input_tokens",
+                    "cacheWriteInputTokens",
+                    "cacheCreationTokens",
+                ],
+            ),
+            output_tokens: get_i64(total, &["output_tokens", "outputTokens"]).unwrap_or(0),
+            reasoning_output_tokens: get_i64(
+                total,
+                &["reasoning_output_tokens", "reasoningOutputTokens"],
+            ),
+            total_tokens: get_i64(total, &["total_tokens", "totalTokens"]),
+        });
+    let used_last = usage
+        .get("last")
+        .or_else(|| usage.get("lastTokenUsage"))
+        .or_else(|| usage.get("last_token_usage"))
+        .is_some_and(|v| v.is_object());
     Some(UsageRecord {
         input_tokens,
         output_tokens,
@@ -1544,7 +1789,65 @@ fn usage_from_params(params: &Value, state_model: Option<&str>) -> Option<UsageR
         context_tokens,
         context_window,
         model,
+        basis: Some(if used_last { "last_call" } else { "cumulative" }.to_string()),
+        cumulative,
+        estimated: Some(false),
+        ..Default::default()
     })
+}
+
+/// Normalize Codex `account/rateLimits/updated` into the typed rate-limit
+/// shape while preserving the raw payload under `extra` for older consumers.
+fn codex_rate_limit_info(params: &Value) -> Value {
+    let snapshot = params
+        .get("rateLimits")
+        .or_else(|| params.get("rateLimitsSnapshot"))
+        .filter(|v| v.is_object())
+        .unwrap_or(params);
+    let window = |key: &str| snapshot.get(key).filter(|v| v.is_object()).cloned();
+    let primary = window("primary");
+    let secondary = window("secondary");
+    let used_percent = primary
+        .as_ref()
+        .and_then(|p| p.get("usedPercent").and_then(Value::as_f64));
+    let resets_at = primary
+        .as_ref()
+        .and_then(|p| p.get("resetsAt").and_then(Value::as_i64))
+        .map(|value| {
+            if value > 0 && value < 10_000_000_000 {
+                value * 1000
+            } else {
+                value
+            }
+        });
+    let mut extra = Map::new();
+    if let Some(obj) = params.as_object() {
+        for (key, value) in obj {
+            extra.insert(key.clone(), value.clone());
+        }
+    }
+    let record = berry_protocol::RateLimitRecord {
+        status: None,
+        limit_type: get_str(snapshot, &["limitId", "limit_id"]),
+        utilization: used_percent.map(|percent| percent / 100.0),
+        resets_at,
+        allowed: None,
+        account_key: None,
+        overage_status: None,
+        overage_resets_at: None,
+        is_using_overage: None,
+        surpassed_threshold: None,
+        plan_type: get_str(snapshot, &["planType", "plan_type"]),
+        primary,
+        secondary,
+        credits: snapshot.get("credits").filter(|v| !v.is_null()).cloned(),
+        spend_control_reached: get_bool(
+            snapshot,
+            &["spendControlReached", "spend_control_reached"],
+        ),
+        extra,
+    };
+    serde_json::to_value(record).unwrap_or_else(|_| params.clone())
 }
 
 fn handle_token_usage(params: &Value, state: &mut CodexTurnState) -> Vec<AdapterEvent> {
@@ -1562,6 +1865,318 @@ fn handle_token_usage(params: &Value, state: &mut CodexTurnState) -> Vec<Adapter
 // ---------------------------------------------------------------------------
 // item/started + item/completed dispatch
 // ---------------------------------------------------------------------------
+
+fn tool_status_from_item(item: &Value) -> (ToolStatus, Option<String>) {
+    let status = get_str(item, &["status", "state"]);
+    let lower = status
+        .as_deref()
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let failed = get_bool(item, &["success"]).map(|ok| !ok).unwrap_or(false)
+        || item.get("error").is_some_and(|v| !v.is_null());
+    let status = match lower.as_str() {
+        "completed" | "complete" | "succeeded" | "success" => ToolStatus::Completed,
+        "failed" | "error" => ToolStatus::Failed,
+        "cancelled" | "canceled" | "declined" => ToolStatus::Cancelled,
+        "interrupted" => ToolStatus::Interrupted,
+        "inprogress" | "in_progress" | "running" => ToolStatus::InProgress,
+        "pending" | "queued" => ToolStatus::Pending,
+        _ if failed => ToolStatus::Failed,
+        _ if lower.is_empty() => ToolStatus::InProgress,
+        _ => ToolStatus::Completed,
+    };
+    (status, status_detail(&lower))
+}
+
+fn status_detail(lower: &str) -> Option<String> {
+    (!lower.is_empty()).then(|| lower.to_string())
+}
+
+fn tool_payload_for(status: ToolStatus, started: bool, tool: ToolCallRecord) -> BerryEventPayload {
+    match status {
+        ToolStatus::Failed => BerryEventPayload::ToolFailed { tool },
+        ToolStatus::Cancelled | ToolStatus::Interrupted => {
+            BerryEventPayload::ToolCancelled { tool }
+        }
+        ToolStatus::Completed if !started => BerryEventPayload::ToolCompleted { tool },
+        _ if started => BerryEventPayload::ToolStarted { tool },
+        _ => BerryEventPayload::ToolUpdated { tool },
+    }
+}
+
+fn handle_dynamic_tool_item(
+    item_id: &str,
+    item: &Value,
+    state: &mut CodexTurnState,
+    started: bool,
+) -> Vec<AdapterEvent> {
+    let namespace = get_str(item, &["namespace"]);
+    let tool = get_str(item, &["tool", "toolName", "tool_name", "name"])
+        .unwrap_or_else(|| "dynamic_tool".to_string());
+    let name = match namespace.as_deref() {
+        Some(namespace) => format!("{namespace}.{tool}"),
+        None => tool.clone(),
+    };
+    let mut record = state.tools.get(item_id).cloned().unwrap_or_default();
+    record.call_id = item_id.to_string();
+    record.native_call_id = Some(item_id.to_string());
+    record.name = Some(name.clone());
+    record.native_name = Some(tool);
+    record.title = get_str(item, &["title"]).or(Some(name));
+    record.kind = ToolKind::Other;
+    record.namespace = namespace;
+    record.input = Some(
+        item.get("arguments")
+            .or_else(|| item.get("input"))
+            .cloned()
+            .unwrap_or_else(|| json!({})),
+    );
+    record.started_at = get_i64(item, &["startedAtMs", "started_at_ms"]).or(record.started_at);
+    let (mut status, detail) = tool_status_from_item(item);
+    if started {
+        status = ToolStatus::InProgress;
+    } else if status == ToolStatus::InProgress {
+        status = ToolStatus::Completed;
+    }
+    record.status = status;
+    record.status_detail = detail;
+    record.completed_at = get_i64(item, &["completedAtMs", "completed_at_ms"]);
+    record.duration_ms = get_i64(item, &["durationMs", "duration_ms"]);
+    if item.get("contentItems").is_some() || item.get("success").is_some() {
+        record.output = Some(json!({
+            "contentItems": item.get("contentItems").cloned().unwrap_or(Value::Null),
+            "success": item.get("success").cloned().unwrap_or(Value::Null),
+        }));
+    }
+    if let Some(err) = extract_error_text(item.get("error")) {
+        record.error = Some(err);
+    }
+    state.tools.insert(item_id.to_string(), record.clone());
+    vec![
+        make_event(
+            state,
+            tool_payload_for(status, started, record),
+            Some(item_id),
+        )
+        .with_native_type("threadItem/dynamicToolCall"),
+    ]
+}
+
+fn handle_web_search_item(
+    item_id: &str,
+    item: &Value,
+    state: &mut CodexTurnState,
+    started: bool,
+) -> Vec<AdapterEvent> {
+    let action = item.get("action").cloned();
+    let action_type = action
+        .as_ref()
+        .and_then(|a| get_str(a, &["type"]))
+        .unwrap_or_default();
+    let is_fetch = action_type.to_ascii_lowercase().contains("open")
+        || action_type.to_ascii_lowercase().contains("page")
+        || action_type.to_ascii_lowercase().contains("fetch");
+    let mut record = state.tools.get(item_id).cloned().unwrap_or_default();
+    record.call_id = item_id.to_string();
+    record.native_call_id = Some(item_id.to_string());
+    record.name = Some("web_search".to_string());
+    record.native_name = Some("webSearch".to_string());
+    record.title = get_str(item, &["query"])
+        .map(|q| format!("web search: {q}"))
+        .or_else(|| Some("web search".to_string()));
+    record.kind = if is_fetch {
+        ToolKind::Fetch
+    } else {
+        ToolKind::Search
+    };
+    record.input = Some(json!({
+        "query": item.get("query").cloned().unwrap_or(Value::Null),
+        "action": action.unwrap_or(Value::Null),
+    }));
+    record.started_at = get_i64(item, &["startedAtMs", "started_at_ms"]).or(record.started_at);
+    let (mut status, detail) = tool_status_from_item(item);
+    if started {
+        status = ToolStatus::InProgress;
+    } else if status == ToolStatus::InProgress {
+        status = ToolStatus::Completed;
+    }
+    record.status = status;
+    record.status_detail = detail;
+    record.completed_at = get_i64(item, &["completedAtMs", "completed_at_ms"]);
+    if let Some(results) = item.get("results").filter(|v| !v.is_null()) {
+        record.output = Some(results.clone());
+    }
+    state.tools.insert(item_id.to_string(), record.clone());
+    vec![
+        make_event(
+            state,
+            tool_payload_for(status, started, record),
+            Some(item_id),
+        )
+        .with_native_type("threadItem/webSearch"),
+    ]
+}
+
+fn handle_image_view_item(
+    item_id: &str,
+    item: &Value,
+    state: &mut CodexTurnState,
+) -> Vec<AdapterEvent> {
+    let path = get_str(item, &["path", "filePath", "file_path"]);
+    let file_name = path
+        .as_deref()
+        .and_then(|p| Path::new(p).file_name())
+        .map(|name| name.to_string_lossy().to_string());
+    vec![
+        make_event(
+            state,
+            BerryEventPayload::ArtifactImage {
+                image_id: item_id.to_string(),
+                file_name,
+                mime_type: None,
+                source: Some(json!({
+                    "kind": "viewed",
+                    "path": path,
+                })),
+                path,
+                status: Some("viewed".to_string()),
+            },
+            Some(item_id),
+        )
+        .with_native_type("threadItem/imageView"),
+    ]
+}
+
+fn handle_image_generation_item(
+    item_id: &str,
+    item: &Value,
+    state: &mut CodexTurnState,
+) -> Vec<AdapterEvent> {
+    let path = get_str(item, &["savedPath", "saved_path"]);
+    let file_name = path
+        .as_deref()
+        .and_then(|p| Path::new(p).file_name())
+        .map(|name| name.to_string_lossy().to_string());
+    let status = get_str(item, &["status"]).unwrap_or_else(|| "completed".to_string());
+    let failure = item.get("failure").filter(|v| !v.is_null()).cloned();
+    let mime_type = file_name
+        .as_deref()
+        .and_then(|name| {
+            let lower = name.to_ascii_lowercase();
+            if lower.ends_with(".png") {
+                Some("image/png")
+            } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+                Some("image/jpeg")
+            } else if lower.ends_with(".webp") {
+                Some("image/webp")
+            } else if lower.ends_with(".gif") {
+                Some("image/gif")
+            } else {
+                None
+            }
+        })
+        .map(String::from);
+    let mut out = vec![make_event(
+        state,
+        BerryEventPayload::ArtifactImage {
+            image_id: get_str(item, &["fileId", "file_id"]).unwrap_or_else(|| item_id.to_string()),
+            file_name,
+            mime_type,
+            source: Some(json!({
+                "kind": "generated",
+                "generationId": item.get("generationId").or_else(|| item.get("generation_id")).cloned().unwrap_or(Value::Null),
+                "revisedPrompt": item.get("revisedPrompt").or_else(|| item.get("revised_prompt")).cloned().unwrap_or(Value::Null),
+                "failure": failure,
+            })),
+            path,
+            status: Some(status.clone()),
+        },
+        Some(item_id),
+    )
+    .with_native_type("threadItem/imageGeneration")];
+    if matches!(status.to_ascii_lowercase().as_str(), "failed" | "error") {
+        out.push(make_event(
+            state,
+            BerryEventPayload::Notice {
+                severity: Some("warning".to_string()),
+                title: Some("Image generation failed".to_string()),
+                description: None,
+                message: get_str(item, &["failure", "error"])
+                    .or_else(|| failure.as_ref().map(|v| v.to_string())),
+                code: Some("image_generation_failed".to_string()),
+                source: Some("codex".to_string()),
+                data: Some(item.clone()),
+            },
+            Some(item_id),
+        ));
+    }
+    out
+}
+
+fn handle_subagent_activity_item(
+    item_id: &str,
+    item: &Value,
+    state: &mut CodexTurnState,
+    started: bool,
+) -> Vec<AdapterEvent> {
+    let agent_id = get_str(
+        item,
+        &[
+            "agentThreadId",
+            "agent_thread_id",
+            "agentId",
+            "agent_id",
+            "threadId",
+        ],
+    )
+    .unwrap_or_else(|| item_id.to_string());
+    let kind = get_str(item, &["kind"])
+        .or_else(|| (!started).then(|| "completed".to_string()))
+        .unwrap_or_else(|| "started".to_string())
+        .to_ascii_lowercase();
+    let status = match kind.as_str() {
+        "started" | "start" => "running",
+        "interacted" | "interaction" => "running",
+        "interrupted" | "interrupt" => "cancelled",
+        "completed" | "complete" => "completed",
+        "failed" | "error" => "failed",
+        _ => "running",
+    };
+    if status == "running" {
+        if let Some(mut record) = state.subagents.active.get(&agent_id).cloned() {
+            record.status = "running".to_string();
+            record.progress = get_str(item, &["summary", "message", "text"]);
+            return state.subagents.updated(record);
+        }
+        let record = berry_protocol::SubagentRecord {
+            agent_id: agent_id.clone(),
+            parent_agent_id: get_str(item, &["parentAgentId", "parent_agent_id"])
+                .or_else(|| state.thread_id.clone()),
+            session_id: state.session_id.clone(),
+            turn_id: Some(state.turn_id.clone()),
+            origin: Some("provider_native".to_string()),
+            driver: Some("codex".to_string()),
+            title: get_str(item, &["title", "name"]).or_else(|| Some("Agent".to_string())),
+            agent_type: get_str(item, &["agent_type", "agentType"]),
+            status: "running".to_string(),
+            agent_path: get_str(item, &["agentPath", "agent_path"]),
+            started_at: get_i64(item, &["startedAtMs", "started_at_ms"])
+                .or_else(|| Some(crate::turn::now_ms())),
+            progress: get_str(item, &["summary", "message", "text"]),
+            provenance: Some("provider_event".to_string()),
+            confidence: Some("strong".to_string()),
+            ..Default::default()
+        };
+        state.subagents.start_record(record)
+    } else if status == "cancelled" {
+        state.subagents.on_cancelled(&agent_id, Some(&kind))
+    } else {
+        let result = get_str(item, &["summary", "message", "text", "result"]);
+        state
+            .subagents
+            .finish_by_id(&agent_id, result.as_deref(), status == "failed")
+    }
+}
 
 fn handle_item_event(
     method: &str,
@@ -1662,6 +2277,7 @@ fn handle_item_event(
                         BerryEventPayload::CompactionStarted {
                             compaction_id: Some(item_id.clone()),
                             trigger: None,
+                            tokens_before: None,
                         },
                         Some(&item_id),
                     )]
@@ -1679,6 +2295,9 @@ fn handle_item_event(
                     failed,
                     error.as_deref(),
                 );
+                if state.compacting {
+                    state.terminal = true;
+                }
                 stamp_codex_events(state, out)
             }
         }
@@ -1689,14 +2308,123 @@ fn handle_item_event(
                 .clone()
                 .or_else(|| state.thread_id.clone())
                 .unwrap_or_default();
-            let out = state.subagents.codex_collab_item(
+            let mut out = state.subagents.codex_collab_item(
                 item,
                 started,
                 &turn_id,
                 &session_id,
                 crate::turn::now_ms(),
             );
+            // Keep the collab tool call visible as a tool card too.
+            let tool = crate::subagent::codex_collab_tool_name(item);
+            if let Some(tool_name) = tool {
+                let mut record = state.tools.get(&item_id).cloned().unwrap_or_default();
+                record.call_id = item_id.clone();
+                record.native_call_id = Some(item_id.clone());
+                record.name = Some(tool_name.clone());
+                record.native_name = Some(tool_name.clone());
+                record.title = Some(tool_name.clone());
+                record.kind = ToolKind::Subagent;
+                record.input = Some(json!({
+                    "tool": tool_name,
+                    "prompt": item.get("prompt").cloned().unwrap_or(Value::Null),
+                    "model": item.get("model").cloned().unwrap_or(Value::Null),
+                    "reasoningEffort": item.get("reasoningEffort").cloned().unwrap_or(Value::Null),
+                    "receiverThreadIds": item.get("receiverThreadIds").cloned().unwrap_or(Value::Null),
+                }));
+                let status = get_str(item, &["status"])
+                    .map(|s| match s.to_ascii_lowercase().as_str() {
+                        "failed" => ToolStatus::Failed,
+                        "cancelled" | "canceled" => ToolStatus::Cancelled,
+                        "completed" => ToolStatus::Completed,
+                        _ => ToolStatus::InProgress,
+                    })
+                    .unwrap_or(ToolStatus::InProgress);
+                let status = if started && status == ToolStatus::Completed {
+                    ToolStatus::InProgress
+                } else {
+                    status
+                };
+                record.status = status;
+                if let Some(states) = item.get("agentsStates") {
+                    record.output = Some(json!({ "agentsStates": states }));
+                }
+                state.tools.insert(item_id.clone(), record.clone());
+                out.push(
+                    make_event(
+                        state,
+                        tool_payload_for(status, started, record.clone()),
+                        Some(&item_id),
+                    )
+                    .with_native_type("threadItem/collabAgentToolCall"),
+                );
+            }
             stamp_codex_events(state, out)
+        }
+        "dynamictoolcall" => handle_dynamic_tool_item(&item_id, item, state, started),
+        "websearch" => handle_web_search_item(&item_id, item, state, started),
+        "imageview" => {
+            if started {
+                vec![]
+            } else {
+                handle_image_view_item(&item_id, item, state)
+            }
+        }
+        "imagegeneration" => {
+            if started {
+                vec![]
+            } else {
+                handle_image_generation_item(&item_id, item, state)
+            }
+        }
+        "subagentactivity" => handle_subagent_activity_item(&item_id, item, state, started),
+        "enteredreviewmode" | "exitedreviewmode" => {
+            if started {
+                vec![
+                    make_event(
+                        state,
+                        BerryEventPayload::Notice {
+                            severity: Some("info".to_string()),
+                            title: Some(if item_type == "enteredreviewmode" {
+                                "Review mode started".to_string()
+                            } else {
+                                "Review mode ended".to_string()
+                            }),
+                            description: None,
+                            message: None,
+                            code: Some("review_mode".to_string()),
+                            source: Some("codex".to_string()),
+                            data: item.get("review").cloned(),
+                        },
+                        Some(&item_id),
+                    )
+                    .with_native_type("threadItem/reviewMode"),
+                ]
+            } else {
+                vec![]
+            }
+        }
+        "hookprompt" => {
+            if started {
+                vec![
+                    make_event(
+                        state,
+                        BerryEventPayload::Notice {
+                            severity: Some("info".to_string()),
+                            title: Some("Hook prompt".to_string()),
+                            description: None,
+                            message: None,
+                            code: Some("hook_prompt".to_string()),
+                            source: Some("codex".to_string()),
+                            data: Some(item.clone()),
+                        },
+                        Some(&item_id),
+                    )
+                    .with_native_type("threadItem/hookPrompt"),
+                ]
+            } else {
+                vec![]
+            }
         }
         _ => {
             tracing::debug!(
@@ -1816,7 +2544,7 @@ fn parse_wrapped_codex_event(
             vec![make_event(
                 state,
                 BerryEventPayload::ErrorOccurred {
-                    error: provider_error_record(state, message, code, None),
+                    error: codex_error_record(state, msg, error_obj, message, code, None),
                 },
                 None,
             )]
@@ -1841,6 +2569,7 @@ fn parse_wrapped_codex_event(
                 "todo_list",
                 Some(entries),
                 None,
+                get_str(msg, &["explanation"]),
             )]
         }
         "task_started" => {
@@ -2023,6 +2752,7 @@ fn handle_raw_response_item(params: &Value, state: &mut CodexTurnState) -> Vec<A
                 result: None,
                 error: None,
                 tokens: None,
+                ..Default::default()
             };
             let out = state.subagents.start_record(record);
             stamp_codex_events(state, out)
@@ -2075,6 +2805,7 @@ fn handle_raw_response_item(params: &Value, state: &mut CodexTurnState) -> Vec<A
                     result: None,
                     error: None,
                     tokens: None,
+                    ..Default::default()
                 };
                 let out = state.subagents.start_record(record);
                 stamp_codex_events(state, out)
@@ -2094,6 +2825,20 @@ fn handle_raw_response_item(params: &Value, state: &mut CodexTurnState) -> Vec<A
 /// `state` (stream buffers, tool records, turn outcome). Unknown methods are
 /// ignored (logged at debug level) and never panic.
 pub fn parse_codex_notification(
+    method: &str,
+    params: &Value,
+    state: &mut CodexTurnState,
+) -> Vec<AdapterEvent> {
+    let mut events = parse_codex_notification_inner(method, params, state);
+    for event in &mut events {
+        if event.native_type.is_none() {
+            event.native_type = Some(method.to_string());
+        }
+    }
+    events
+}
+
+fn parse_codex_notification_inner(
     method: &str,
     params: &Value,
     state: &mut CodexTurnState,
@@ -2157,7 +2902,7 @@ pub fn parse_codex_notification(
             vec![make_event(
                 state,
                 BerryEventPayload::UsageRateLimit {
-                    info: params.clone(),
+                    info: codex_rate_limit_info(params),
                 },
                 None,
             )]
@@ -2187,16 +2932,122 @@ pub fn parse_codex_notification(
         "thread/compacted" => {
             apply_scope(state, params);
             let thread_id = extract_thread_id(params).or_else(|| state.thread_id.clone());
+            let turn_id = extract_turn_id(params);
             match thread_id {
-                Some(id) => {
-                    let out =
-                        crate::compaction::codex_compaction_end_events(&id, params, false, None);
+                Some(thread_id) => {
+                    let compaction_id = match turn_id {
+                        Some(turn) => format!("{thread_id}:{turn}"),
+                        None => format!("{thread_id}:compacted"),
+                    };
+                    let mut out = Vec::new();
+                    if state.started_compactions.insert(compaction_id.clone()) {
+                        out.push(make_event(
+                            state,
+                            BerryEventPayload::CompactionStarted {
+                                compaction_id: Some(compaction_id.clone()),
+                                trigger: None,
+                                tokens_before: None,
+                            },
+                            Some(&compaction_id),
+                        ));
+                    }
+                    out.extend(crate::compaction::codex_compaction_end_events(
+                        &compaction_id,
+                        params,
+                        false,
+                        None,
+                    ));
+                    if state.compacting {
+                        state.terminal = true;
+                    }
                     stamp_codex_events(state, out)
                 }
                 None => vec![],
             }
         }
         "rawResponseItem/completed" => handle_raw_response_item(params, state),
+        "error" => {
+            let out = handle_error_notification(params, state);
+            stamp_codex_events(state, out)
+        }
+        "item/fileChange/patchUpdated" => {
+            apply_scope(state, params);
+            handle_file_change_patch_updated(params, state)
+        }
+        "item/mcpToolCall/progress" => {
+            apply_scope(state, params);
+            handle_mcp_progress(params, state)
+        }
+        "item/commandExecution/terminalInteraction" => {
+            apply_scope(state, params);
+            handle_terminal_interaction(params, state)
+        }
+        "thread/name/updated" => {
+            apply_scope(state, params);
+            get_str(params, &["threadName", "name", "title"])
+                .filter(|title| !title.trim().is_empty())
+                .map(|title| {
+                    vec![make_event(
+                        state,
+                        BerryEventPayload::SessionTitleChanged { title },
+                        None,
+                    )]
+                })
+                .unwrap_or_default()
+        }
+        "thread/settings/updated" => {
+            apply_scope(state, params);
+            let settings = params
+                .get("threadSettings")
+                .filter(|v| v.is_object())
+                .unwrap_or(params);
+            let mut config = berry_protocol::SessionConfigRecord {
+                reason: Some("settings".to_string()),
+                ..Default::default()
+            };
+            if let Some(model) = get_str(settings, &["model"]) {
+                config.model = Some(model);
+            }
+            if let Some(effort) = get_str(settings, &["effort", "reasoningEffort"]) {
+                config.reasoning_effort = Some(effort);
+            }
+            if let Some(provider) = get_str(settings, &["modelProvider", "provider"]) {
+                config.provider = Some(provider);
+            }
+            if let Some(cwd) = get_str(settings, &["cwd"]) {
+                config.cwd = Some(cwd);
+            }
+            if let Some(mode) = get_str(settings, &["collaborationMode", "collaboration_mode"]) {
+                config.interaction_mode = Some(mode);
+            }
+            if let Some(policy) = get_str(settings, &["approvalPolicy", "approval_policy"]) {
+                config.approval_policy = Some(policy);
+            }
+            if let Some(sandbox) = settings
+                .get("sandboxPolicy")
+                .or_else(|| settings.get("sandbox_policy"))
+            {
+                config.sandbox_mode = sandbox
+                    .as_str()
+                    .map(String::from)
+                    .or_else(|| get_str(sandbox, &["type"]));
+            }
+            if config.model.is_some()
+                || config.reasoning_effort.is_some()
+                || config.provider.is_some()
+                || config.interaction_mode.is_some()
+                || config.approval_policy.is_some()
+                || config.sandbox_mode.is_some()
+            {
+                vec![make_event(
+                    state,
+                    BerryEventPayload::SessionConfigChanged { config },
+                    None,
+                )]
+            } else {
+                vec![]
+            }
+        }
         "thread/status/changed" => {
             apply_scope(state, params);
             let status = params
@@ -2219,12 +3070,108 @@ pub fn parse_codex_notification(
                     None,
                 )]
             } else {
-                vec![]
+                let flags: Vec<String> = status
+                    .and_then(|s| s.get("activeFlags").or_else(|| s.get("active_flags")))
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(|item| item.as_str().map(String::from))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let waiting = flags.iter().any(|flag| {
+                    matches!(
+                        flag.as_str(),
+                        "waitingOnApproval" | "waitingOnUserInput" | "waiting_on_approval"
+                    )
+                });
+                let state_name = if waiting {
+                    Some("waiting")
+                } else {
+                    match status_type.as_deref() {
+                        Some("active") => Some("running"),
+                        Some("idle") => Some("idle"),
+                        _ => None,
+                    }
+                };
+                state_name
+                    .map(|name| {
+                        vec![make_event(
+                            state,
+                            BerryEventPayload::SessionStateChanged {
+                                state: name.to_string(),
+                            },
+                            None,
+                        )]
+                    })
+                    .unwrap_or_default()
             }
         }
-        "error" => {
-            let out = handle_error_notification(params, state);
-            stamp_codex_events(state, out)
+        "warning"
+        | "guardianWarning"
+        | "configWarning"
+        | "deprecationNotice"
+        | "model/verification"
+        | "model/safetyBuffering/updated"
+        | "modelProvider/authRecoveryStarted"
+        | "modelProvider/authRecoveryCompleted"
+        | "turn/moderationMetadata"
+        | "hook/started"
+        | "hook/completed"
+        | "skills/changed"
+        | "subagent/started"
+        | "subagent/completed" => codex_lifecycle_notice(method, params, state),
+        "model/rerouted" => {
+            apply_scope(state, params);
+            let from_model = get_str(params, &["fromModel", "from_model"]);
+            let to_model = get_str(params, &["toModel", "to_model"]);
+            if let Some(to) = to_model.as_ref() {
+                state.model = Some(to.clone());
+            }
+            let config = berry_protocol::SessionConfigRecord {
+                model: to_model.clone(),
+                previous_model: from_model.clone(),
+                reason: Some("rerouted".to_string()),
+                ..Default::default()
+            };
+            let mut out = vec![make_event(
+                state,
+                BerryEventPayload::SessionConfigChanged { config },
+                None,
+            )];
+            out.push(make_event(
+                state,
+                BerryEventPayload::Notice {
+                    severity: Some("info".to_string()),
+                    title: Some("Model rerouted".to_string()),
+                    description: None,
+                    message: get_str(params, &["reason"]),
+                    code: Some("model_rerouted".to_string()),
+                    source: Some("codex".to_string()),
+                    data: Some(params.clone()),
+                },
+                None,
+            ));
+            out
+        }
+        "thread/archived" | "thread/unarchived" | "thread/deleted" | "thread/closed"
+        | "thread/reverted" => {
+            apply_scope(state, params);
+            let state_name = match method {
+                "thread/archived" => "archived",
+                "thread/unarchived" => "active",
+                "thread/deleted" => "deleted",
+                "thread/closed" => "closed",
+                _ => "reverted",
+            };
+            vec![make_event(
+                state,
+                BerryEventPayload::SessionStateChanged {
+                    state: state_name.to_string(),
+                },
+                None,
+            )]
         }
         _ => {
             tracing::debug!(
@@ -2235,6 +3182,160 @@ pub fn parse_codex_notification(
             vec![]
         }
     }
+}
+
+fn codex_lifecycle_notice(
+    method: &str,
+    params: &Value,
+    state: &CodexTurnState,
+) -> Vec<AdapterEvent> {
+    let (severity, code, title, message) = match method {
+        "warning" | "guardianWarning" => (
+            "warning",
+            method.replace('/', "_"),
+            "Codex warning",
+            get_str(params, &["message", "summary"]),
+        ),
+        "configWarning" => (
+            "warning",
+            "config_warning".to_string(),
+            "Codex config warning",
+            get_str(params, &["summary", "message"]),
+        ),
+        "deprecationNotice" => (
+            "warning",
+            "deprecation_notice".to_string(),
+            "Deprecation notice",
+            get_str(params, &["summary", "message"]),
+        ),
+        "model/verification" => (
+            "info",
+            "model_verification".to_string(),
+            "Model verification",
+            None,
+        ),
+        "model/safetyBuffering/updated" => (
+            "info",
+            "safety_buffering".to_string(),
+            "Safety buffering updated",
+            None,
+        ),
+        "modelProvider/authRecoveryStarted" => (
+            "warning",
+            "auth_recovery_started".to_string(),
+            "Provider auth recovery started",
+            get_str(params, &["message"]),
+        ),
+        "modelProvider/authRecoveryCompleted" => (
+            "info",
+            "auth_recovery_completed".to_string(),
+            "Provider auth recovery completed",
+            get_str(params, &["message"]),
+        ),
+        "turn/moderationMetadata" => (
+            "info",
+            "moderation_metadata".to_string(),
+            "Moderation metadata",
+            None,
+        ),
+        "hook/started" => ("info", "hook_started".to_string(), "Hook started", None),
+        "hook/completed" => ("info", "hook_completed".to_string(), "Hook completed", None),
+        "skills/changed" => ("info", "skills_changed".to_string(), "Skills changed", None),
+        "subagent/started" => (
+            "info",
+            "subagent_started".to_string(),
+            "Subagent started",
+            None,
+        ),
+        "subagent/completed" => (
+            "info",
+            "subagent_completed".to_string(),
+            "Subagent completed",
+            None,
+        ),
+        _ => ("info", method.replace('/', "_"), "Codex notice", None),
+    };
+    vec![make_event(
+        state,
+        BerryEventPayload::Notice {
+            severity: Some(severity.to_string()),
+            title: Some(title.to_string()),
+            description: get_str(params, &["details"])
+                .or_else(|| get_str(params, &["run"]).or_else(|| get_str(params, &["summary"]))),
+            message,
+            code: Some(code),
+            source: Some("codex".to_string()),
+            data: Some(params.clone()),
+        },
+        None,
+    )]
+}
+
+fn handle_file_change_patch_updated(
+    params: &Value,
+    state: &mut CodexTurnState,
+) -> Vec<AdapterEvent> {
+    let Some(item_id) = extract_item_id(params) else {
+        return vec![];
+    };
+    let Some(mut record) = state.tools.get(&item_id).cloned() else {
+        return vec![];
+    };
+    let changes = parse_file_changes(params);
+    if !changes.is_empty() {
+        record.title = Some(file_change_title(&changes));
+        record.changes = Some(changes);
+    }
+    record.completed_at = None;
+    state.tools.insert(item_id.clone(), record.clone());
+    vec![make_event(
+        state,
+        BerryEventPayload::ToolDiff { tool: record },
+        Some(&item_id),
+    )]
+}
+
+fn handle_mcp_progress(params: &Value, state: &mut CodexTurnState) -> Vec<AdapterEvent> {
+    let Some(item_id) = extract_item_id(params) else {
+        return vec![];
+    };
+    let Some(mut record) = state.tools.get(&item_id).cloned() else {
+        return vec![];
+    };
+    if let Some(message) = get_str(params, &["message", "progress"]) {
+        record.progress = Some(json!({ "message": message }));
+    }
+    state.tools.insert(item_id.clone(), record.clone());
+    vec![make_event(
+        state,
+        BerryEventPayload::ToolUpdated { tool: record },
+        Some(&item_id),
+    )]
+}
+
+fn handle_terminal_interaction(params: &Value, state: &mut CodexTurnState) -> Vec<AdapterEvent> {
+    let Some(item_id) = extract_item_id(params) else {
+        return vec![];
+    };
+    let Some(mut record) = state.tools.get(&item_id).cloned() else {
+        return vec![];
+    };
+    if let Some(process_id) = get_str(params, &["processId", "process_id"]) {
+        record.process_id = Some(process_id);
+    }
+    if let Some(stdin) = get_str(params, &["stdin"]) {
+        let mut progress = record.progress.take().unwrap_or_else(|| json!({}));
+        if let Some(obj) = progress.as_object_mut() {
+            obj.insert("stdin".into(), Value::String(stdin));
+        }
+        record.progress = Some(progress);
+    }
+    state.tools.insert(item_id.clone(), record.clone());
+    vec![make_event(
+        state,
+        BerryEventPayload::ToolUpdated { tool: record },
+        Some(&item_id),
+    )]
 }
 
 /// Terminalize projections at turn end (dangling subagents / background
@@ -2448,6 +3549,7 @@ pub fn build_codex_question_record(
                 tool_call_id,
                 prompt: Some(prompt),
                 fields,
+                ..Default::default()
             }
         }
         CodexQuestionMethod::McpElicitation => {
@@ -2495,6 +3597,7 @@ pub fn build_codex_question_record(
                 tool_call_id,
                 prompt: Some(prompt),
                 fields,
+                ..Default::default()
             }
         }
     }
@@ -2695,6 +3798,418 @@ pub fn codex_question_cancel_response(method: CodexQuestionMethod, outcome: &str
 }
 
 // ---------------------------------------------------------------------------
+// Reverse-request approval bridge
+// ---------------------------------------------------------------------------
+
+/// Codex server→client approval requests handled through the shared
+/// [`PermissionBroker`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodexApprovalMethod {
+    CommandExecution,
+    FileChange,
+    Permissions,
+}
+
+pub fn codex_approval_method(method: &str) -> Option<CodexApprovalMethod> {
+    match method {
+        "item/commandExecution/requestApproval" => Some(CodexApprovalMethod::CommandExecution),
+        "item/fileChange/requestApproval" => Some(CodexApprovalMethod::FileChange),
+        "item/permissions/requestApproval" => Some(CodexApprovalMethod::Permissions),
+        _ => None,
+    }
+}
+
+/// How a deferred approval wait ended.
+enum ApprovalWait {
+    Decision(Result<PermissionDecision, oneshot::error::RecvError>),
+    Cancelled,
+    Timeout,
+}
+
+fn approval_option(option_id: &str, name: &str, kind: &str) -> PermissionOption {
+    PermissionOption {
+        option_id: option_id.to_string(),
+        name: name.to_string(),
+        kind: kind.to_string(),
+        description: None,
+    }
+}
+
+/// Build the unified `permission.requested` record for a Codex approval
+/// request. Option ids are stable, protocol-neutral names mapped back to the
+/// Codex decision union by [`codex_approval_response`].
+pub fn build_codex_permission_record(
+    method: CodexApprovalMethod,
+    request_id: String,
+    session_id: String,
+    turn_id: String,
+    params: &Value,
+) -> PermissionRequestRecord {
+    let item_id = get_str(params, &["itemId", "item_id"]);
+    let reason = get_str(params, &["reason"]);
+    match method {
+        CodexApprovalMethod::CommandExecution => {
+            let command = get_str(params, &["command"]);
+            let cwd = get_str(params, &["cwd"]);
+            let approval_id = get_str(params, &["approvalId", "approval_id"]);
+            let command_actions = params
+                .get("commandActions")
+                .or_else(|| params.get("command_actions"))
+                .cloned();
+            let network_approval_context = params
+                .get("networkApprovalContext")
+                .or_else(|| params.get("network_approval_context"))
+                .cloned();
+            let mut options = vec![
+                approval_option("accept", "Allow once", "allow_once"),
+                approval_option(
+                    "accept_for_session",
+                    "Allow for this session",
+                    "allow_always",
+                ),
+                approval_option("decline", "Deny", "reject_once"),
+                approval_option("cancel", "Cancel", "reject_always"),
+            ];
+            if params
+                .get("proposedExecpolicyAmendment")
+                .or_else(|| params.get("proposed_execpolicy_amendment"))
+                .is_some_and(|v| !v.is_null())
+            {
+                options.insert(
+                    1,
+                    approval_option(
+                        "accept_with_execpolicy_amendment",
+                        "Allow similar commands",
+                        "allow_always",
+                    ),
+                );
+            }
+            if params
+                .get("proposedNetworkPolicyAmendments")
+                .or_else(|| params.get("proposed_network_policy_amendments"))
+                .is_some_and(|v| !v.is_null())
+            {
+                options.insert(
+                    1,
+                    approval_option(
+                        "apply_network_policy_amendment",
+                        "Allow network access",
+                        "allow_always",
+                    ),
+                );
+            }
+            let title = match get_str(params, &["kind"]).as_deref() {
+                Some("writeStdin") => "Send input to running command".to_string(),
+                Some("humanCommand") => "Run command".to_string(),
+                _ => "Run command".to_string(),
+            };
+            PermissionRequestRecord {
+                request_id,
+                session_id: Some(session_id),
+                turn_id: Some(turn_id),
+                tool_call_id: item_id,
+                kind: Some("approval".to_string()),
+                title: Some(title),
+                description: reason.clone(),
+                input: Some(json!({
+                    "kind": params.get("kind").cloned().unwrap_or(Value::Null),
+                    "command": command,
+                    "cwd": cwd,
+                    "reason": reason,
+                    "commandActions": command_actions,
+                    "networkApprovalContext": network_approval_context,
+                    "proposedExecpolicyAmendment": params
+                        .get("proposedExecpolicyAmendment")
+                        .or_else(|| params.get("proposed_execpolicy_amendment"))
+                        .cloned()
+                        .unwrap_or(Value::Null),
+                    "proposedNetworkPolicyAmendments": params
+                        .get("proposedNetworkPolicyAmendments")
+                        .or_else(|| params.get("proposed_network_policy_amendments"))
+                        .cloned()
+                        .unwrap_or(Value::Null),
+                    "startedAtMs": params.get("startedAtMs").or_else(|| params.get("started_at_ms")).cloned().unwrap_or(Value::Null),
+                })),
+                options,
+                approval_id,
+                environment_id: get_str(params, &["environmentId", "environment_id"]),
+                command_actions,
+                network_approval_context,
+                proposed_policy_amendments: Some(json!({
+                    "execpolicyAmendment": params.get("proposedExecpolicyAmendment").cloned().unwrap_or(Value::Null),
+                    "networkPolicyAmendments": params.get("proposedNetworkPolicyAmendments").cloned().unwrap_or(Value::Null),
+                })),
+                native_request_ref: Some("item/commandExecution/requestApproval".to_string()),
+                ..Default::default()
+            }
+        }
+        CodexApprovalMethod::FileChange => PermissionRequestRecord {
+            request_id,
+            session_id: Some(session_id),
+            turn_id: Some(turn_id),
+            tool_call_id: item_id,
+            kind: Some("approval".to_string()),
+            title: Some("Apply file changes".to_string()),
+            description: reason.clone(),
+            input: Some(json!({
+                "reason": reason,
+                "grantRoot": params.get("grantRoot").or_else(|| params.get("grant_root")).cloned().unwrap_or(Value::Null),
+                "startedAtMs": params.get("startedAtMs").or_else(|| params.get("started_at_ms")).cloned().unwrap_or(Value::Null),
+            })),
+            options: vec![
+                approval_option("accept", "Apply once", "allow_once"),
+                approval_option(
+                    "accept_for_session",
+                    "Apply for this session",
+                    "allow_always",
+                ),
+                approval_option("decline", "Deny", "reject_once"),
+                approval_option("cancel", "Cancel", "reject_always"),
+            ],
+            native_request_ref: Some("item/fileChange/requestApproval".to_string()),
+            ..Default::default()
+        },
+        CodexApprovalMethod::Permissions => {
+            let permissions = params
+                .get("permissions")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            PermissionRequestRecord {
+                request_id,
+                session_id: Some(session_id),
+                turn_id: Some(turn_id),
+                tool_call_id: item_id,
+                kind: Some("approval".to_string()),
+                title: Some("Grant permissions".to_string()),
+                description: reason.clone(),
+                input: Some(json!({
+                    "permissions": permissions,
+                    "cwd": params.get("cwd").cloned().unwrap_or(Value::Null),
+                    "reason": reason,
+                    "startedAtMs": params.get("startedAtMs").or_else(|| params.get("started_at_ms")).cloned().unwrap_or(Value::Null),
+                })),
+                options: vec![
+                    approval_option("accept_turn", "Allow for this turn", "allow_once"),
+                    approval_option("accept_session", "Allow for this session", "allow_always"),
+                    approval_option("decline", "Deny", "reject_once"),
+                    approval_option("cancel", "Cancel", "reject_always"),
+                ],
+                environment_id: get_str(params, &["environmentId", "environment_id"]),
+                permissions: Some(permissions),
+                native_request_ref: Some("item/permissions/requestApproval".to_string()),
+                ..Default::default()
+            }
+        }
+    }
+}
+
+/// Map a chosen option id back to the Codex JSON-RPC `result` payload.
+/// `None` (cancelled/timeout) maps to the protocol's cancel decision.
+pub fn codex_approval_response(
+    method: CodexApprovalMethod,
+    option_id: Option<&str>,
+    params: &Value,
+) -> Value {
+    let chosen = option_id.unwrap_or("cancel");
+    match method {
+        CodexApprovalMethod::CommandExecution => {
+            let decision = match chosen {
+                "accept" => json!("accept"),
+                "accept_for_session" => json!("acceptForSession"),
+                "accept_with_execpolicy_amendment" => {
+                    let amendment = params
+                        .get("proposedExecpolicyAmendment")
+                        .or_else(|| params.get("proposed_execpolicy_amendment"))
+                        .cloned()
+                        .unwrap_or(Value::Null);
+                    json!({"acceptWithExecpolicyAmendment": {"execpolicy_amendment": amendment}})
+                }
+                "apply_network_policy_amendment" => {
+                    let amendments = params
+                        .get("proposedNetworkPolicyAmendments")
+                        .or_else(|| params.get("proposed_network_policy_amendments"))
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    let first = amendments.first().cloned().unwrap_or(Value::Null);
+                    json!({"applyNetworkPolicyAmendment": {"network_policy_amendment": first}})
+                }
+                "decline" => json!("decline"),
+                _ => json!("cancel"),
+            };
+            json!({"decision": decision})
+        }
+        CodexApprovalMethod::FileChange => {
+            let decision = match chosen {
+                "accept" => "accept",
+                "accept_for_session" => "acceptForSession",
+                "decline" => "decline",
+                _ => "cancel",
+            };
+            json!({"decision": decision})
+        }
+        CodexApprovalMethod::Permissions => {
+            let requested = params
+                .get("permissions")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            match chosen {
+                "accept_turn" => {
+                    json!({"permissions": requested, "scope": "turn"})
+                }
+                "accept_session" => {
+                    json!({"permissions": requested, "scope": "session"})
+                }
+                _ => json!({"permissions": {}, "scope": "turn"}),
+            }
+        }
+    }
+}
+
+fn codex_permission_requested_event(record: PermissionRequestRecord) -> AdapterEvent {
+    let item = record.request_id.clone();
+    AdapterEvent::new(BerryEventPayload::PermissionRequested { request: record })
+        .with_item(item)
+        .with_channel(Channel::Control)
+        .with_native_type("server_request/approval")
+}
+
+fn codex_permission_resolved_event(
+    request_id: String,
+    option_id: Option<String>,
+    outcome: &str,
+) -> AdapterEvent {
+    AdapterEvent::new(BerryEventPayload::PermissionResolved {
+        request_id,
+        option_id,
+        outcome: outcome.to_string(),
+        resolved_by: Some("client".to_string()),
+    })
+    .with_channel(Channel::Control)
+}
+
+fn codex_permission_cancelled_event(request_id: String, reason: &str) -> AdapterEvent {
+    AdapterEvent::new(BerryEventPayload::PermissionCancelled {
+        request_id,
+        reason: Some(reason.to_string()),
+    })
+    .with_channel(Channel::Control)
+}
+
+async fn handle_codex_approval(
+    method: CodexApprovalMethod,
+    id: Value,
+    params: Value,
+    ctx: &ReaderCtx,
+) {
+    let request_id = format!("perm-{}", id_key(&id));
+    let record = build_codex_permission_record(
+        method,
+        request_id.clone(),
+        ctx.session_id.clone(),
+        ctx.turn_id.clone(),
+        &params,
+    );
+    let Some(broker) = ctx.permissions.clone() else {
+        let _ = ctx.events.send(codex_permission_requested_event(record));
+        let _ = ctx
+            .events
+            .send(codex_permission_cancelled_event(request_id, "unavailable"));
+        ctx.conn.send_value(json!({
+            "id": id,
+            "result": codex_approval_response(method, None, &params)
+        }));
+        return;
+    };
+    let registration = broker
+        .register(ctx.session_id.clone(), request_id.clone())
+        .await;
+    let _ = ctx.events.send(codex_permission_requested_event(record));
+
+    let conn = ctx.conn.clone();
+    let events = ctx.events.clone();
+    let cancel = ctx.question_cancel.clone();
+    let timeout = ctx.question_timeout;
+    let request_id_task = request_id.clone();
+    let session_id_task = ctx.session_id.clone();
+    let rpc_id = id;
+    let handle = tokio::spawn(async move {
+        let outcome: ApprovalWait = tokio::select! {
+            biased;
+            res = registration.receiver => ApprovalWait::Decision(res),
+            _ = cancel.cancelled() => ApprovalWait::Cancelled,
+            _ = tokio::time::sleep(timeout) => ApprovalWait::Timeout,
+        };
+        match outcome {
+            ApprovalWait::Decision(Ok(decision)) => {
+                if let Some(option_id) = decision.option_id.clone() {
+                    let _ = events.send(codex_permission_resolved_event(
+                        request_id_task,
+                        Some(option_id.clone()),
+                        "selected",
+                    ));
+                    conn.send_value(json!({
+                        "id": rpc_id,
+                        "result": codex_approval_response(method, Some(&option_id), &params)
+                    }));
+                } else {
+                    let _ = events.send(codex_permission_cancelled_event(
+                        request_id_task,
+                        "cancelled",
+                    ));
+                    conn.send_value(json!({
+                        "id": rpc_id,
+                        "result": codex_approval_response(method, None, &params)
+                    }));
+                }
+            }
+            ApprovalWait::Decision(Err(_)) => {
+                let _ = events.send(codex_permission_cancelled_event(
+                    request_id_task,
+                    "cancelled",
+                ));
+                conn.send_value(json!({
+                    "id": rpc_id,
+                    "result": codex_approval_response(method, None, &params)
+                }));
+            }
+            ApprovalWait::Cancelled => {
+                broker
+                    .cancel_registration(
+                        &session_id_task,
+                        &request_id_task,
+                        registration.generation,
+                    )
+                    .await;
+                let _ = events.send(codex_permission_cancelled_event(
+                    request_id_task,
+                    "cancelled",
+                ));
+                conn.send_value(json!({
+                    "id": rpc_id,
+                    "result": codex_approval_response(method, None, &params)
+                }));
+            }
+            ApprovalWait::Timeout => {
+                broker
+                    .cancel_registration(
+                        &session_id_task,
+                        &request_id_task,
+                        registration.generation,
+                    )
+                    .await;
+                let _ = events.send(codex_permission_cancelled_event(request_id_task, "timeout"));
+                conn.send_value(json!({
+                    "id": rpc_id,
+                    "result": codex_approval_response(method, None, &params)
+                }));
+            }
+        }
+    });
+    lock_or_recover(&ctx.question_tasks).push(handle);
+}
+
+// ---------------------------------------------------------------------------
 // JSON-RPC connection plumbing
 // ---------------------------------------------------------------------------
 
@@ -2772,6 +4287,7 @@ struct ReaderCtx {
     /// Runner turn id (`TurnContext.turn_id`) stamped on questions.
     turn_id: String,
     questions: Option<Arc<QuestionBroker>>,
+    permissions: Option<Arc<PermissionBroker>>,
     question_timeout: Duration,
     /// Child of the turn cancel token: wakes pending question waiters when the
     /// turn ends or is cancelled.
@@ -2912,9 +4428,12 @@ async fn handle_frame(frame: Value, ctx: &ReaderCtx) {
             // Server -> client request. Question/elicitation requests go
             // through the shared QuestionBroker; every other reverse request
             // (approvals, ...) still gets JSON-RPC error -32601.
-            if let Some(kind) = codex_question_method(&method) {
+            if let Some(method_kind) = codex_question_method(&method) {
                 let params = frame.get("params").cloned().unwrap_or(Value::Null);
-                handle_codex_question(kind, id, params, ctx).await;
+                handle_codex_question(method_kind, id, params, ctx).await;
+            } else if let Some(approval) = codex_approval_method(&method) {
+                let params = frame.get("params").cloned().unwrap_or(Value::Null);
+                handle_codex_approval(approval, id, params, ctx).await;
             } else {
                 ctx.conn.send_value(json!({
                     "id": id,
@@ -3057,6 +4576,10 @@ impl AgentAdapter for CodexAdapter {
         "codex"
     }
 
+    fn backend(&self) -> &'static str {
+        "codex-app-server"
+    }
+
     async fn run_turn(
         &self,
         ctx: TurnContext,
@@ -3163,6 +4686,7 @@ impl AgentAdapter for CodexAdapter {
             session_id: ctx.session_id.clone(),
             turn_id: ctx.turn_id.clone(),
             questions: ctx.questions.clone(),
+            permissions: ctx.permissions.clone(),
             question_timeout: self.question_timeout,
             question_cancel: question_cancel.clone(),
             question_tasks: question_tasks.clone(),
@@ -3418,6 +4942,10 @@ impl AgentAdapter for CodexAdapter {
         // prompt (as the old Web's Codex ran it): `thread/compact/start`, over
         // when it answers — `thread/compacted` has said what it came to.
         let compacting = bare == "/compact" && ctx.attachments.is_empty();
+        if compacting {
+            lock_or_recover(&state).compacting = true;
+        }
+        let mut compact_deadline: Option<tokio::time::Instant> = None;
         let mut turn_fut = Box::pin(if compacting {
             conn.request("thread/compact/start", json!({ "threadId": thread_id }))
         } else {
@@ -3443,7 +4971,13 @@ impl AgentAdapter for CodexAdapter {
                                 }
                             }
                             if compacting {
-                                lock_or_recover(&state).terminal = true;
+                                // `thread/compact/start` answers before the
+                                // `contextCompaction` item / `thread/compacted`
+                                // notification: wait for that terminal signal
+                                // (bounded so a silent server cannot hang us).
+                                compact_deadline = Some(
+                                    tokio::time::Instant::now() + Duration::from_secs(300),
+                                );
                             }
                             if lock_or_recover(&state).terminal {
                                 break;
@@ -3462,6 +4996,20 @@ impl AgentAdapter for CodexAdapter {
                             return AdapterOutcome::failed(message);
                         }
                     }
+                }
+                _ = tokio::time::sleep_until(
+                    compact_deadline.unwrap_or_else(tokio::time::Instant::now)
+                ), if compact_deadline.is_some() => {
+                    if lock_or_recover(&state).terminal {
+                        break;
+                    }
+                    let message =
+                        "codex compact produced no completion notification in 300s".to_string();
+                    emit_error(&events, &ctx.turn_id, &message);
+                    shutdown_questions(&question_cancel, &question_tasks).await;
+                    ctx.unregister_child(child_pid);
+                    finish_child(&mut child, reader_handle).await;
+                    return AdapterOutcome::failed(message);
                 }
                 signal = signal_rx.recv() => {
                     match signal {

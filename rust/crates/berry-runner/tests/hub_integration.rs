@@ -1391,7 +1391,7 @@ async fn runner_flavor_override_roundtrip_with_fake_hub() {
     );
     for ev in &hub.events {
         assert_eq!(ev.source.agent.as_deref(), Some("dsh"));
-        assert_eq!(ev.source.backend.as_deref(), Some("dsh"));
+        assert_eq!(ev.source.backend.as_deref(), Some("dsh-acp"));
     }
     let settled = hub.events.iter().find_map(|e| match &e.payload {
         BerryEventPayload::MessageSettled { final_text, .. } => Some(final_text.clone()),

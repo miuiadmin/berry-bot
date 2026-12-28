@@ -916,10 +916,43 @@ pub enum Notice {
         delay_ms: f64,
         code: Option<String>,
         message: Option<String>,
+        retry_id: Option<String>,
+        provider: Option<String>,
+        retryable: Option<bool>,
+        status_code: Option<i64>,
     },
-    CompactionStart,
+    /// DSH finished waiting and started the retried model call.
+    RetryStarted {
+        retry_id: String,
+        retry: Option<i64>,
+    },
+    CompactionStart {
+        compaction_id: Option<String>,
+        manual: bool,
+    },
     CompactionEnd {
         error: String,
+        compaction_id: Option<String>,
+    },
+    /// DSH's compaction summary (`compaction/summary`).
+    CompactionSummary {
+        compaction_id: Option<String>,
+        summary: String,
+        tokens_before: Option<i64>,
+        model: Option<String>,
+        provider: Option<String>,
+    },
+    /// DSH provider token accounting (`assistant/message.usage`).
+    Usage {
+        input_tokens: Option<i64>,
+        output_tokens: Option<i64>,
+        total_tokens: Option<i64>,
+        cache_read_tokens: Option<i64>,
+        cache_write_tokens: Option<i64>,
+        reasoning_tokens: Option<i64>,
+        turn: Option<i64>,
+        step: Option<i64>,
+        model: Option<String>,
     },
     ToolCallPreparing {
         name: Option<String>,
@@ -940,17 +973,11 @@ pub enum Notice {
         elapsed_ms: Option<f64>,
     },
     /// DSH generated or received a session title (`session/title`).
-    SessionTitle {
-        title: String,
-    },
+    SessionTitle { title: String },
     /// DSH's whole todo list (`todo/write`, replaced wholesale on each write).
-    TodoList {
-        todos: Vec<TodoListItem>,
-    },
+    TodoList { todos: Vec<TodoListItem> },
     /// DSH entered or left plan mode (`plan/mode`).
-    PlanMode {
-        active: bool,
-    },
+    PlanMode { active: bool },
     /// A DSH job (background command / subagent / workflow) registered.
     JobStarted {
         job_id: String,
@@ -958,6 +985,8 @@ pub enum Notice {
         label: Option<String>,
         started_at_ms: Option<i64>,
         tool_call_id: Option<String>,
+        root_call_id: Option<String>,
+        owner: Option<String>,
     },
     /// A DSH job settled (completed / killed / failed).
     JobSettled {
@@ -966,12 +995,17 @@ pub enum Notice {
         detail: Option<String>,
         exit_code: Option<i64>,
         finished_at_ms: Option<i64>,
+        cause: Option<String>,
+        producer_reported: Option<bool>,
+        result: Option<String>,
     },
     /// A DSH command (`command/run` → `command/done`) finished.
     CommandDone {
+        command_id: Option<String>,
         name: String,
         outcome: String,
         text: Option<String>,
+        source_event_seq: Option<i64>,
     },
     /// DSH's durable goal axis (`goal/change`: create/edit/pause/resume/
     /// block/complete/clear).
@@ -982,6 +1016,55 @@ pub enum Notice {
         phase: Option<String>,
         revision: Option<i64>,
         blocked_message: Option<String>,
+        max_goal_rounds: Option<i64>,
+        rounds_started: Option<i64>,
+        created_at: Option<i64>,
+        updated_at: Option<i64>,
+        blocked_code: Option<String>,
+    },
+    /// A DSH subagent child started (`subagent/catalog`).
+    SubagentStart {
+        child_id: String,
+        label: Option<String>,
+        mode: Option<String>,
+        name: Option<String>,
+    },
+    /// A DSH subagent child ended (`subagent/end` or the child stream end).
+    SubagentEnd {
+        child_id: String,
+        label: Option<String>,
+        text: Option<String>,
+        outcome: Option<String>,
+    },
+    /// A non-user message injected into the transcript (`user/message` with
+    /// a non-`user` source: goal rounds, cron, subagent completion, ...).
+    InjectedMessage {
+        source_kind: String,
+        text: String,
+        turn: Option<i64>,
+    },
+    /// Structured `tool/result.meta` / error facts the ACP wire does not carry.
+    ToolResultMeta {
+        call_id: String,
+        meta: Option<Value>,
+        error_name: Option<String>,
+        error_code: Option<String>,
+        error_reason: Option<String>,
+    },
+    /// DSH's exact turn-end reason (`turn/end`).
+    TurnEnd {
+        reason_kind: String,
+        reason_code: Option<String>,
+        reason_message: Option<String>,
+        abort_reason: Option<String>,
+        turn: Option<i64>,
+    },
+    /// A DSH slash/host command started (`command/run`).
+    CommandStart {
+        command_id: String,
+        name: String,
+        args: Option<String>,
+        source: Option<String>,
     },
 }
 
@@ -1079,9 +1162,74 @@ fn optional_short(value: Option<&Value>, max: usize) -> Option<Option<String>> {
 
 fn parse_notice(raw: &Value) -> Option<Notice> {
     Some(match raw.get("kind")?.as_str()? {
-        "compaction-start" => Notice::CompactionStart,
+        "compaction-start" => Notice::CompactionStart {
+            compaction_id: optional_short(raw.get("compactionId"), 128)?,
+            manual: raw.get("turn").is_some_and(Value::is_null)
+                || raw.get("manual").and_then(Value::as_bool).unwrap_or(false),
+        },
         "compaction-end" => Notice::CompactionEnd {
             error: optional_bounded(Some(raw.get("error")?), 400)?.unwrap_or_default(),
+            compaction_id: optional_short(raw.get("compactionId"), 128)?,
+        },
+        "compaction-summary" => Notice::CompactionSummary {
+            compaction_id: optional_short(raw.get("compactionId"), 128)?,
+            summary: optional_bounded(raw.get("summary"), 8000)?.unwrap_or_default(),
+            tokens_before: finite_in_range(raw.get("tokensBefore"), 1e15).map(|v| v as i64),
+            model: optional_short(raw.get("model"), 200)?,
+            provider: optional_short(raw.get("provider"), 200)?,
+        },
+        "usage" => Notice::Usage {
+            input_tokens: finite_in_range(raw.get("inputTokens"), 1e15).map(|v| v as i64),
+            output_tokens: finite_in_range(raw.get("outputTokens"), 1e15).map(|v| v as i64),
+            total_tokens: finite_in_range(raw.get("totalTokens"), 1e15).map(|v| v as i64),
+            cache_read_tokens: finite_in_range(raw.get("cacheReadTokens"), 1e15).map(|v| v as i64),
+            cache_write_tokens: finite_in_range(raw.get("cacheWriteTokens"), 1e15)
+                .map(|v| v as i64),
+            reasoning_tokens: finite_in_range(raw.get("reasoningTokens"), 1e15).map(|v| v as i64),
+            turn: finite_in_range(raw.get("turn"), 1e9).map(|v| v as i64),
+            step: finite_in_range(raw.get("step"), 1e9).map(|v| v as i64),
+            model: optional_short(raw.get("model"), 200)?,
+        },
+        "retry-started" => Notice::RetryStarted {
+            retry_id: bounded(raw.get("retryId")?, 128)?,
+            retry: finite_in_range(raw.get("retry"), 1e6).map(|v| v as i64),
+        },
+        "subagent-start" => Notice::SubagentStart {
+            child_id: bounded(raw.get("childId")?, 128)?,
+            label: optional_short(raw.get("label"), 200)?,
+            mode: optional_short(raw.get("mode"), 64)?,
+            name: optional_short(raw.get("name"), 200)?,
+        },
+        "subagent-end" => Notice::SubagentEnd {
+            child_id: bounded(raw.get("childId")?, 128)?,
+            label: optional_short(raw.get("label"), 200)?,
+            text: optional_short(raw.get("text"), 2000)?,
+            outcome: optional_short(raw.get("outcome"), 64)?,
+        },
+        "injected-message" => Notice::InjectedMessage {
+            source_kind: bounded(raw.get("sourceKind")?, 64)?,
+            text: bounded(raw.get("text")?, 2000)?,
+            turn: finite_in_range(raw.get("turn"), 1e9).map(|v| v as i64),
+        },
+        "tool-result-meta" => Notice::ToolResultMeta {
+            call_id: bounded(raw.get("callId")?, 128)?,
+            meta: raw.get("meta").cloned(),
+            error_name: optional_short(raw.get("errorName"), 120)?,
+            error_code: optional_short(raw.get("errorCode"), 120)?,
+            error_reason: optional_short(raw.get("errorReason"), 400)?,
+        },
+        "turn-end" => Notice::TurnEnd {
+            reason_kind: bounded(raw.get("reasonKind")?, 32)?,
+            reason_code: optional_short(raw.get("reasonCode"), 120)?,
+            reason_message: optional_short(raw.get("reasonMessage"), 400)?,
+            abort_reason: optional_short(raw.get("abortReason"), 64)?,
+            turn: finite_in_range(raw.get("turn"), 1e9).map(|v| v as i64),
+        },
+        "command-start" => Notice::CommandStart {
+            command_id: bounded(raw.get("commandId")?, 128)?,
+            name: bounded(raw.get("name")?, 80)?,
+            args: optional_short(raw.get("args"), 1000)?,
+            source: optional_short(raw.get("source"), 64)?,
         },
         "tool-call-preparing" => Notice::ToolCallPreparing {
             chars: finite_in_range(raw.get("chars"), 100_000_000.0)?,
@@ -1108,6 +1256,10 @@ fn parse_notice(raw: &Value) -> Option<Notice> {
             delay_ms: finite_in_range(raw.get("delayMs"), 3_600_000.0)?,
             code: optional_short(raw.get("code"), 120)?,
             message: optional_short(raw.get("message"), 400)?,
+            retry_id: optional_short(raw.get("retryId"), 128)?,
+            provider: optional_short(raw.get("provider"), 128)?,
+            retryable: raw.get("retryable").and_then(Value::as_bool),
+            status_code: finite_in_range(raw.get("statusCode"), 1e6).map(|v| v as i64),
         },
         "todo-list" => {
             let todos = raw
@@ -1143,6 +1295,8 @@ fn parse_notice(raw: &Value) -> Option<Notice> {
             started_at_ms: finite_in_range(raw.get("startedAtMs"), 4_102_444_800_000.0)
                 .map(|value| value as i64),
             tool_call_id: optional_short(raw.get("toolCallId"), 128)?,
+            root_call_id: optional_short(raw.get("rootCallId"), 128)?,
+            owner: optional_short(raw.get("owner"), 128)?,
         },
         "job-settled" => Notice::JobSettled {
             job_id: bounded(raw.get("jobId")?, 128)?,
@@ -1151,11 +1305,16 @@ fn parse_notice(raw: &Value) -> Option<Notice> {
             exit_code: finite_in_range(raw.get("exitCode"), 1_000_000.0).map(|value| value as i64),
             finished_at_ms: finite_in_range(raw.get("finishedAtMs"), 4_102_444_800_000.0)
                 .map(|value| value as i64),
+            cause: optional_short(raw.get("cause"), 64)?,
+            producer_reported: raw.get("producerReported").and_then(Value::as_bool),
+            result: optional_short(raw.get("result"), 400)?,
         },
         "command-done" => Notice::CommandDone {
+            command_id: optional_short(raw.get("commandId"), 128)?,
             name: bounded(raw.get("name")?, 80)?,
             outcome: bounded(raw.get("outcome")?, 32)?,
             text: optional_short(raw.get("text"), 400)?,
+            source_event_seq: finite_in_range(raw.get("sourceEventSeq"), 1e15).map(|v| v as i64),
         },
         "goal-change" => Notice::GoalChange {
             operation: bounded(raw.get("operation")?, 32)?,
@@ -1165,6 +1324,15 @@ fn parse_notice(raw: &Value) -> Option<Notice> {
             revision: finite_in_range(raw.get("revision"), 1_000_000_000.0)
                 .map(|value| value as i64),
             blocked_message: optional_short(raw.get("blockedMessage"), 400)?,
+            max_goal_rounds: finite_in_range(raw.get("maxGoalRounds"), 1_000_000.0)
+                .map(|value| value as i64),
+            rounds_started: finite_in_range(raw.get("roundsStarted"), 1_000_000.0)
+                .map(|value| value as i64),
+            created_at: finite_in_range(raw.get("goalCreatedAt"), 4_102_444_800_000.0)
+                .map(|value| value as i64),
+            updated_at: finite_in_range(raw.get("goalUpdatedAt"), 4_102_444_800_000.0)
+                .map(|value| value as i64),
+            blocked_code: optional_short(raw.get("blockedCode"), 64)?,
         },
         _ => return None,
     })
@@ -1175,8 +1343,17 @@ fn parse_notice(raw: &Value) -> Option<Notice> {
 fn pacing(notice: &Notice) -> (&'static str, Duration) {
     match notice {
         Notice::ModelRetry { .. } => ("model-retry", Duration::from_secs(4)),
-        Notice::CompactionStart => ("compaction", Duration::from_secs(10)),
+        Notice::RetryStarted { .. } => ("retry-started", Duration::ZERO),
+        Notice::CompactionStart { .. } => ("compaction", Duration::from_secs(10)),
         Notice::CompactionEnd { .. } => ("compaction-error", Duration::from_secs(10)),
+        Notice::CompactionSummary { .. } => ("compaction-summary", Duration::ZERO),
+        Notice::Usage { .. } => ("usage", Duration::ZERO),
+        Notice::SubagentStart { .. } => ("subagent-start", Duration::ZERO),
+        Notice::SubagentEnd { .. } => ("subagent-end", Duration::ZERO),
+        Notice::InjectedMessage { .. } => ("injected-message", Duration::ZERO),
+        Notice::ToolResultMeta { .. } => ("tool-result-meta", Duration::ZERO),
+        Notice::TurnEnd { .. } => ("turn-end", Duration::ZERO),
+        Notice::CommandStart { .. } => ("command-start", Duration::ZERO),
         Notice::ToolCallPreparing { .. } => ("tool-preparing", Duration::from_secs(5)),
         Notice::ToolRunning { .. } => ("tool-running", Duration::from_secs(5)),
         // State snapshots, not repeated chatter: each write is the new state.
@@ -1277,6 +1454,7 @@ pub fn notice_message(notice: &Notice) -> String {
             delay_ms,
             code,
             message,
+            ..
         } => {
             let attempt = if *max_retries > 0.0 {
                 format!("{retry}/{max_retries}")
@@ -1303,16 +1481,44 @@ pub fn notice_message(notice: &Notice) -> String {
             };
             format!("DSH model request failed{detail}; retrying {attempt}{wait}.")
         }
-        Notice::CompactionStart => {
+        Notice::RetryStarted { .. } => "DSH retrying the model request.".to_string(),
+        Notice::CompactionStart { .. } => {
             "DSH is compacting the conversation context; replies will resume after it finishes."
                 .to_string()
         }
-        Notice::CompactionEnd { error } => {
+        Notice::CompactionEnd { error, .. } => {
             format!(
                 "DSH context compaction failed: {}",
                 clean_error_detail(error)
             )
         }
+        Notice::CompactionSummary { summary, .. } => {
+            format!(
+                "DSH compaction summary: {}",
+                clean_detail_limit(summary, 400)
+            )
+        }
+        Notice::Usage { .. } => "DSH usage update.".to_string(),
+        Notice::SubagentStart { label, .. } => format!(
+            "DSH subagent ({}) started.",
+            label.as_deref().unwrap_or("subagent")
+        ),
+        Notice::SubagentEnd { label, text, .. } => format!(
+            "DSH subagent ({}) finished: {}",
+            label.as_deref().unwrap_or("subagent"),
+            clean_detail_limit(text.as_deref().unwrap_or(""), 400)
+        ),
+        Notice::InjectedMessage {
+            source_kind, text, ..
+        } => {
+            format!(
+                "DSH injected ({source_kind}): {}",
+                clean_detail_limit(text, 400)
+            )
+        }
+        Notice::ToolResultMeta { .. } => "DSH tool result metadata.".to_string(),
+        Notice::TurnEnd { reason_kind, .. } => format!("DSH turn ended: {reason_kind}"),
+        Notice::CommandStart { name, .. } => format!("DSH running command {name}."),
         Notice::ToolRunning { name, elapsed_ms } => format!(
             "DSH is still running a tool{}: {}s so far without returning.",
             name.as_deref()
@@ -1391,6 +1597,7 @@ pub fn notice_message(notice: &Notice) -> String {
             name,
             outcome,
             text,
+            ..
         } => {
             if outcome == "success" {
                 format!("DSH ran command {name}.")
@@ -1624,6 +1831,7 @@ mod tests {
                 session_id: "s1".into(),
                 notice: Notice::CompactionEnd {
                     error: String::new(),
+                    compaction_id: None,
                 },
             }),
             "a compaction that finished is reported with an empty error"
@@ -1640,9 +1848,78 @@ mod tests {
                     delay_ms: 5000.0,
                     code: Some("ECONNRESET".into()),
                     message: Some(" socket hang up ".into()),
+                    retry_id: None,
+                    provider: None,
+                    retryable: None,
+                    status_code: None,
                 },
             })
         );
+    }
+
+    #[test]
+    fn new_structured_notices_parse_from_the_plugin_wire() {
+        let parse = |notice: Value| {
+            parse_stream_event(&json!({"type": "notice", "sessionId": "s1", "notice": notice}))
+        };
+        assert!(matches!(
+            parse(json!({"kind": "usage", "inputTokens": 10, "outputTokens": 4, "cacheReadTokens": 2, "reasoningTokens": 1, "step": 3, "model": "m"})),
+            Some(StreamEvent::Notice { notice: Notice::Usage { input_tokens: Some(10), output_tokens: Some(4), cache_read_tokens: Some(2), reasoning_tokens: Some(1), step: Some(3), model: Some(ref model), .. }, .. }) if model == "m"
+        ));
+        assert!(matches!(
+            parse(json!({"kind": "compaction-start", "compactionId": "c-1", "turn": null})),
+            Some(StreamEvent::Notice { notice: Notice::CompactionStart { compaction_id: Some(ref id), manual: true }, .. }) if id == "c-1"
+        ));
+        assert!(matches!(
+            parse(json!({"kind": "compaction-summary", "compactionId": "c-1", "summary": "kept", "tokensBefore": 900})),
+            Some(StreamEvent::Notice { notice: Notice::CompactionSummary { compaction_id: Some(ref id), ref summary, tokens_before: Some(900), .. }, .. })
+                if id == "c-1" && summary == "kept"
+        ));
+        assert!(matches!(
+            parse(json!({"kind": "compaction-end", "error": "", "compactionId": "c-1"})),
+            Some(StreamEvent::Notice { notice: Notice::CompactionEnd { compaction_id: Some(ref id), ref error }, .. })
+                if id == "c-1" && error.is_empty()
+        ));
+        assert!(matches!(
+            parse(json!({"kind": "subagent-start", "childId": "ch-1", "label": "worker", "mode": "continuable"})),
+            Some(StreamEvent::Notice { notice: Notice::SubagentStart { ref child_id, ref label, ref mode, .. }, .. })
+                if child_id == "ch-1" && label.as_deref() == Some("worker") && mode.as_deref() == Some("continuable")
+        ));
+        assert!(matches!(
+            parse(json!({"kind": "subagent-end", "childId": "ch-1", "label": "worker", "text": "result", "outcome": "completed"})),
+            Some(StreamEvent::Notice { notice: Notice::SubagentEnd { ref child_id, ref text, .. }, .. })
+                if child_id == "ch-1" && text.as_deref() == Some("result")
+        ));
+        assert!(matches!(
+            parse(json!({"kind": "turn-end", "reasonKind": "error", "reasonCode": "RATE_LIMITED", "reasonMessage": "slow down"})),
+            Some(StreamEvent::Notice { notice: Notice::TurnEnd { ref reason_kind, ref reason_code, .. }, .. })
+                if reason_kind == "error" && reason_code.as_deref() == Some("RATE_LIMITED")
+        ));
+        assert!(matches!(
+            parse(json!({"kind": "tool-result-meta", "callId": "call-1", "meta": {"diff": "x"}, "errorCode": "E1", "errorReason": "bad"})),
+            Some(StreamEvent::Notice { notice: Notice::ToolResultMeta { ref call_id, meta: Some(ref meta), ref error_code, .. }, .. })
+                if call_id == "call-1" && meta["diff"] == "x" && error_code.as_deref() == Some("E1")
+        ));
+        assert!(matches!(
+            parse(json!({"kind": "command-start", "commandId": "cmd-1", "name": "compact", "args": "", "source": "slash"})),
+            Some(StreamEvent::Notice { notice: Notice::CommandStart { ref command_id, ref name, .. }, .. })
+                if command_id == "cmd-1" && name == "compact"
+        ));
+        assert!(matches!(
+            parse(json!({"kind": "injected-message", "sourceKind": "goal", "text": "round 2", "turn": 4})),
+            Some(StreamEvent::Notice { notice: Notice::InjectedMessage { ref source_kind, ref text, .. }, .. })
+                if source_kind == "goal" && text == "round 2"
+        ));
+        assert!(matches!(
+            parse(json!({"kind": "job-settled", "jobId": "j-1", "status": "completed", "exitCode": 0, "cause": "exit", "result": "done"})),
+            Some(StreamEvent::Notice { notice: Notice::JobSettled { ref job_id, ref cause, ref result, .. }, .. })
+                if job_id == "j-1" && cause.as_deref() == Some("exit") && result.as_deref() == Some("done")
+        ));
+        assert!(matches!(
+            parse(json!({"kind": "goal-change", "operation": "update", "goalId": "g-1", "objective": "ship", "phase": "active", "revision": 3, "maxGoalRounds": 5, "roundsStarted": 2, "blockedCode": "X"})),
+            Some(StreamEvent::Notice { notice: Notice::GoalChange { ref goal_id, revision: Some(3), max_goal_rounds: Some(5), rounds_started: Some(2), ref blocked_code, .. }, .. })
+                if goal_id == "g-1" && blocked_code.as_deref() == Some("X")
+        ));
     }
 
     #[test]
@@ -1714,6 +1991,10 @@ mod tests {
             delay_ms: 5000.0,
             code: Some("ECONNRESET".into()),
             message: Some(" socket hang up ".into()),
+            retry_id: None,
+            provider: None,
+            retryable: None,
+            status_code: None,
         };
         assert_eq!(
             notice_message(&retry),
@@ -1729,18 +2010,26 @@ mod tests {
             delay_ms: 0.0,
             code: None,
             message: None,
+            retry_id: None,
+            provider: None,
+            retryable: None,
+            status_code: None,
         };
         assert_eq!(
             notice_message(&bare),
             "DSH model request failed; retrying 4."
         );
         assert_eq!(
-            notice_message(&Notice::CompactionStart),
+            notice_message(&Notice::CompactionStart {
+                compaction_id: None,
+                manual: false
+            }),
             "DSH is compacting the conversation context; replies will resume after it finishes."
         );
         assert_eq!(
             notice_message(&Notice::CompactionEnd {
-                error: "disk full".into()
+                error: "disk full".into(),
+                compaction_id: None,
             }),
             "DSH context compaction failed: disk full"
         );
@@ -1754,6 +2043,10 @@ mod tests {
                     "502 <html>\r\n<head><title>502 Bad Gateway</title></head><body>nginx</body></html>"
                         .into()
                 ),
+                retry_id: None,
+                provider: None,
+                retryable: None,
+                status_code: None,
             }),
             "DSH model request failed (SERVER: 502 502 Bad Gateway nginx); retrying 1/5 in 1s."
         );
@@ -1768,6 +2061,10 @@ mod tests {
                     r#"{"error":{"message":"Rate limit exceeded for model gateway key k_123","type":"rate_limit"}}"#
                         .into()
                 ),
+                retry_id: None,
+                provider: None,
+                retryable: None,
+                status_code: None,
             }),
             "DSH model request failed (429: Rate limit exceeded for model gateway key k_123); retrying 1/5 in 2s."
         );
@@ -1779,10 +2076,18 @@ mod tests {
             }),
             "DSH is still composing a tool call (write_file): 1,234,567 characters of arguments streamed over 8s without committing yet."
         );
-        assert_eq!(notice_pacing(&Notice::CompactionStart).0, "compaction");
+        assert_eq!(
+            notice_pacing(&Notice::CompactionStart {
+                compaction_id: None,
+                manual: false
+            })
+            .0,
+            "compaction"
+        );
         assert_eq!(
             notice_pacing(&Notice::CompactionEnd {
-                error: String::new()
+                error: String::new(),
+                compaction_id: None,
             })
             .0,
             "compaction-error"

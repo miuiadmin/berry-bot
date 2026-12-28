@@ -151,6 +151,7 @@ async fn session_state_projects_full_event_stream() {
                 }]),
                 markdown: Some("# plan".into()),
                 source: Some("codex".into()),
+                ..Default::default()
             },
         },
     )
@@ -380,6 +381,9 @@ async fn session_state_projects_full_event_stream() {
             title: Some("Heads up".into()),
             description: None,
             message: Some("hello".into()),
+            code: None,
+            source: None,
+            data: None,
         },
     )
     .await;
@@ -392,6 +396,7 @@ async fn session_state_projects_full_event_stream() {
         BerryEventPayload::CompactionStarted {
             compaction_id: Some("c-1".into()),
             trigger: Some("manual".into()),
+            tokens_before: None,
         },
     )
     .await;
@@ -413,6 +418,8 @@ async fn session_state_projects_full_event_stream() {
             compaction_id: Some("c-1".into()),
             tokens_before: Some(9000),
             tokens_after: Some(2000),
+            trigger: None,
+            duration_ms: None,
         },
     )
     .await;
@@ -459,6 +466,8 @@ async fn session_state_projects_full_event_stream() {
             file_name: Some("a.png".into()),
             mime_type: Some("image/png".into()),
             source: None,
+            path: None,
+            status: None,
         },
     )
     .await;
@@ -685,6 +694,9 @@ async fn error_and_notice_folding_is_bounded_and_dedupes() {
                 title: Some("Retrying".into()),
                 description: Some("attempt".into()),
                 message: Some("still retrying".into()),
+                code: None,
+                source: None,
+                data: None,
             },
         )
         .await;
@@ -703,6 +715,9 @@ async fn error_and_notice_folding_is_bounded_and_dedupes() {
                 title: Some(format!("notice {i}")),
                 description: None,
                 message: None,
+                code: None,
+                source: None,
+                data: None,
             },
         )
         .await;

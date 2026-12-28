@@ -74,9 +74,10 @@ EOF
             "message.delta",
             "message.delta",
             "tool.started",
+            "message.settled",
             "tool.completed",
             "usage.updated",
-            "message.settled",
+            "usage.round_summary",
             "turn.ended",
         ]
     );
@@ -90,7 +91,7 @@ EOF
         assert_eq!(ev.session_id, "sess-claude");
         assert_eq!(ev.source.kind, SourceKind::Agent);
         assert_eq!(ev.source.agent.as_deref(), Some("claude"));
-        assert_eq!(ev.source.backend.as_deref(), Some("claude"));
+        assert_eq!(ev.source.backend.as_deref(), Some("claude-stream-json"));
     }
     match &events[1].payload {
         BerryEventPayload::MessageDelta {
@@ -119,14 +120,14 @@ EOF
         }
         other => panic!("expected tool.started, got {other:?}"),
     }
-    match &events[4].payload {
+    match &events[5].payload {
         BerryEventPayload::ToolCompleted { tool } => {
             assert_eq!(tool.call_id, "tu_1");
             assert_eq!(tool.output, Some(serde_json::json!("body")));
         }
         other => panic!("expected tool.completed, got {other:?}"),
     }
-    match &events[5].payload {
+    match &events[6].payload {
         BerryEventPayload::UsageUpdated { usage } => {
             assert_eq!(usage.input_tokens, 7);
             assert_eq!(usage.output_tokens, 3);
@@ -135,7 +136,7 @@ EOF
         }
         other => panic!("expected usage.updated, got {other:?}"),
     }
-    match &events[6].payload {
+    match &events[4].payload {
         BerryEventPayload::MessageSettled {
             stream,
             item_id,
@@ -148,7 +149,7 @@ EOF
         }
         other => panic!("expected message.settled, got {other:?}"),
     }
-    match &events[7].payload {
+    match &events[8].payload {
         BerryEventPayload::TurnEnded {
             outcome,
             stop_reason,
@@ -541,5 +542,159 @@ JSON
         "{args:?}"
     );
 
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn claude_control_protocol_permission_request_roundtrips_via_broker() {
+    use berry_runner::PermissionBroker;
+    use berry_runner::claude::{build_claude_permission_record, parse_claude_tool_permission};
+
+    // Pure parser / record shape.
+    let frame = serde_json::json!({
+        "type": "control_request",
+        "request_id": "req-9",
+        "request": {
+            "subtype": "can_use_tool",
+            "tool_name": "Bash",
+            "input": {"command": "ls"},
+            "tool_use_id": "tu_9",
+            "permission_suggestions": [{"type": "addRules", "rules": [{"toolName": "Bash"}], "behavior": "allow", "destination": "session"}],
+            "decision_reason": "Bash needs permission"
+        }
+    });
+    let parsed = parse_claude_tool_permission(&frame).expect("control_request parses");
+    assert_eq!(parsed.request_id, "req-9");
+    assert_eq!(parsed.tool_name, "Bash");
+    assert_eq!(parsed.tool_use_id.as_deref(), Some("tu_9"));
+    assert_eq!(
+        parsed.decision_reason.as_deref(),
+        Some("Bash needs permission")
+    );
+    assert!(parsed.permission_suggestions.is_some());
+    assert!(parse_claude_tool_permission(&serde_json::json!({"type": "assistant"})).is_none());
+    let record = build_claude_permission_record("perm-req-9", "s", "t", &parsed);
+    assert_eq!(record.tool_call_id.as_deref(), Some("tu_9"));
+    assert_eq!(record.kind.as_deref(), Some("approval"));
+    assert_eq!(record.description.as_deref(), Some("Bash needs permission"));
+    let ids: Vec<&str> = record
+        .options
+        .iter()
+        .map(|o| o.option_id.as_str())
+        .collect();
+    assert_eq!(ids, vec!["allow_once", "allow_always", "reject_once"]);
+
+    // End-to-end: the fake CLI asks for permission over the control channel
+    // and reads our answer from stdin.
+    let script = r#"#!/bin/sh
+printf '%s\n' "$@" > "$(dirname "$0")/args.txt"
+read -r first_line
+printf '%s\n' "$first_line" > "$(dirname "$0")/first-stdin.txt"
+printf '%s\n' '{"type":"system","subtype":"init","session_id":"ctrl-1"}'
+printf '%s\n' '{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"},"tool_use_id":"tu_1","decision_reason":"needs permission","permission_suggestions":[{"type":"addRules","rules":[{"toolName":"Bash"}],"behavior":"allow","destination":"session"}]}}'
+read -r response
+printf '%s\n' "$response" > "$(dirname "$0")/control-response.txt"
+printf '%s\n' '{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"tu_1","name":"Bash","input":{"command":"ls"}}]}}'
+printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_1","content":"listed"}]}}'
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"num_turns":1}'
+"#;
+    let path = write_fake_claude(script);
+    let dir = path.parent().unwrap().to_path_buf();
+    let adapter = ClaudeAdapter::from_spec(&format!("claude:{}", path.display()));
+    let broker = Arc::new(PermissionBroker::new());
+    let runner =
+        TurnRunner::new("sess-claude-ctrl", Arc::new(adapter)).with_permissions(broker.clone());
+    let events = Arc::new(Mutex::new(Vec::<BerryEvent>::new()));
+    let sink = events.clone();
+    let emit_broker = broker.clone();
+    let outcome = runner
+        .run_prompt(
+            "turn_1".to_string(),
+            "hi".to_string(),
+            None,
+            CancellationToken::new(),
+            move |ev| {
+                if let BerryEventPayload::PermissionRequested { request } = &ev.payload {
+                    let broker = emit_broker.clone();
+                    let session = ev.session_id.clone();
+                    let request_id = request.request_id.clone();
+                    tokio::spawn(async move {
+                        let _ = broker
+                            .resolve(&session, &request_id, Some("allow_always".into()), None)
+                            .await;
+                    });
+                }
+                sink.lock().unwrap().push(ev);
+            },
+        )
+        .await;
+    assert_eq!(outcome.outcome, "completed");
+    let events = events.lock().unwrap().clone();
+    let types: Vec<&str> = events.iter().map(|e| e.payload.type_name()).collect();
+    assert!(types.contains(&"permission.requested"), "{types:?}");
+    assert!(types.contains(&"permission.resolved"), "{types:?}");
+    let requested = events
+        .iter()
+        .find_map(|e| match &e.payload {
+            BerryEventPayload::PermissionRequested { request } => Some(request.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(requested.request_id, "perm-r1");
+    assert_eq!(requested.tool_call_id.as_deref(), Some("tu_1"));
+    let resolved = events
+        .iter()
+        .find_map(|e| match &e.payload {
+            BerryEventPayload::PermissionResolved {
+                request_id,
+                option_id,
+                outcome,
+                ..
+            } => Some((request_id.clone(), option_id.clone(), outcome.clone())),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(resolved.0, "perm-r1");
+    assert_eq!(resolved.1.as_deref(), Some("allow_always"));
+    assert_eq!(resolved.2, "selected");
+
+    let args = std::fs::read_to_string(dir.join("args.txt")).unwrap();
+    let args: Vec<&str> = args.lines().collect();
+    assert!(args.contains(&"--input-format"), "{args:?}");
+    assert!(args.iter().position(|a| *a == "stream-json").is_some());
+    assert!(args.contains(&"--permission-prompt-tool"), "{args:?}");
+    assert!(args.contains(&"stdio"), "{args:?}");
+    assert!(
+        !args.contains(&"hi"),
+        "the prompt travels over stdin, not argv: {args:?}"
+    );
+    let first: serde_json::Value = serde_json::from_str(
+        std::fs::read_to_string(dir.join("first-stdin.txt"))
+            .unwrap()
+            .trim(),
+    )
+    .unwrap();
+    assert_eq!(first["type"], "user");
+    assert_eq!(first["message"]["role"], "user");
+    assert_eq!(first["message"]["content"], "hi");
+
+    let response: serde_json::Value = serde_json::from_str(
+        std::fs::read_to_string(dir.join("control-response.txt"))
+            .unwrap()
+            .trim(),
+    )
+    .unwrap();
+    assert_eq!(response["type"], "control_response");
+    assert_eq!(response["response"]["subtype"], "success");
+    assert_eq!(response["response"]["request_id"], "r1");
+    assert_eq!(response["response"]["response"]["behavior"], "allow");
+    assert_eq!(
+        response["response"]["response"]["updatedInput"],
+        serde_json::json!({"command": "ls"})
+    );
+    assert_eq!(
+        response["response"]["response"]["updatedPermissions"][0]["type"],
+        "addRules"
+    );
     let _ = std::fs::remove_dir_all(dir);
 }

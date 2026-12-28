@@ -591,6 +591,7 @@ fn build_usage_record(usage: &Map<String, Value>, model: Option<&str>) -> Option
         context_tokens: Some(context_tokens),
         context_window: None,
         model: model.map(str::to_string),
+        ..Default::default()
     })
 }
 

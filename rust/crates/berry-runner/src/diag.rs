@@ -143,6 +143,9 @@ impl DiagState {
             title: title.clone(),
             description: description.clone(),
             message: message.clone(),
+            code: None,
+            source: None,
+            data: None,
         };
         let key = serde_json::to_string(&payload).unwrap_or_default();
         if self.last_notice_key.as_deref() == Some(key.as_str()) {
@@ -209,6 +212,7 @@ impl DiagState {
             attempt,
             max_attempts,
             source: Some("claude".to_string()),
+            ..Default::default()
         };
         let key = format!("{kind}|{:?}|{:?}|{message}", attempt, max_attempts);
         if !self.dedupe_retry(key) {
@@ -230,6 +234,49 @@ impl DiagState {
                 error,
             })]
         }
+    }
+
+    /// Handle a Claude `system/api_retry` frame: the CLI is about to retry a
+    /// failed API request.
+    pub fn claude_api_retry(&mut self, frame: &Value, turn_id: &str) -> Vec<AdapterEvent> {
+        let attempt = get_u32(frame, &["attempt"]);
+        let max_attempts = get_u32(frame, &["max_retries", "maxRetries", "max_attempts"]);
+        let retry_after_ms = get_i64(frame, &["retry_delay_ms", "retryDelayMs", "retryAfterMs"]);
+        let error_status = frame
+            .get("error_status")
+            .or_else(|| frame.get("errorStatus"))
+            .and_then(|v| {
+                v.as_i64()
+                    .map(|n| n.to_string())
+                    .or_else(|| v.as_str().map(String::from))
+            });
+        let message = get_str(frame, &["error", "message", "errorKind"])
+            .unwrap_or_else(|| "Claude API request failed; retrying".to_string());
+        let kind = classify_error_kind(&message, error_status.as_deref());
+        let error = ErrorRecord {
+            id: format!("claude-api-retry-{turn_id}"),
+            kind: kind.to_string(),
+            message,
+            code: error_status.clone(),
+            retryable: Some(true),
+            attempt,
+            max_attempts,
+            source: Some("claude".to_string()),
+            http_status_code: error_status.and_then(|s| s.parse::<i64>().ok()),
+            ..Default::default()
+        };
+        let key = format!("retry|{kind}|{attempt:?}|{max_attempts:?}");
+        if !self.dedupe_retry(key) {
+            return vec![];
+        }
+        self.last_notice_key = None;
+        self.active_error_id = Some(error.id.clone());
+        vec![AdapterEvent::new(BerryEventPayload::ErrorRetry {
+            error: Some(error),
+            attempt,
+            max_attempts,
+            retry_after_ms,
+        })]
     }
 
     /// Handle a Claude `rate_limit_event` frame. `allowed` status events are
@@ -304,6 +351,7 @@ impl DiagState {
             attempt,
             max_attempts,
             source: Some("codex".to_string()),
+            ..Default::default()
         };
         let key = format!("{kind}|{:?}|{:?}|{message}", attempt, max_attempts);
         if !self.dedupe_retry(key) {
@@ -336,6 +384,7 @@ impl DiagState {
             attempt: Some(attempt),
             max_attempts,
             source: Some("pi".to_string()),
+            ..Default::default()
         };
         let key = format!("{kind}|{attempt}|{max_attempts:?}|{message}");
         if !self.dedupe_retry(key) {

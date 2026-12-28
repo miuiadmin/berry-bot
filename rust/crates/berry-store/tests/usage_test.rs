@@ -160,6 +160,7 @@ async fn usage_aggregates_filters_models_and_windows() {
             context_tokens: Some(99),
             context_window: Some(200_000),
             model: Some("glm-5.4".to_string()),
+            ..Default::default()
         },
     )
     .await;
