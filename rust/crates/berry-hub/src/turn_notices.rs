@@ -18,7 +18,7 @@
 use std::time::Duration;
 
 use berry_protocol::turn_notices::{
-    STALL_CODE, STALL_MAX_NOTICES, STALL_REPEAT, agent_label, stall_notice,
+    STALL_CODE, STALL_MAX_NOTICES, STALL_REPEAT, agent_label, stall_due, stall_notice,
 };
 use berry_protocol::{BerryEventPayload, Channel};
 use std::collections::HashMap;
@@ -64,9 +64,8 @@ pub struct Quiet<'a> {
 /// Whether the hub speaks of this turn now — and how long it has heard
 /// nothing — under a first notice after `first_ms` and a repeat every
 /// `repeat_ms`, given what was said already: `said` lines, the last at
-/// `last_said_at_ms`. The first waits from whatever came last (the turn's
-/// start or an event); a repeat waits a repeat's worth from whatever came
-/// last — a line said before, or an event after it.
+/// `last_said_at_ms`. The rule is [`stall_due`]'s, shared with the runner;
+/// this only reads the turn's clock.
 pub fn due(
     now_ms: i64,
     turn: &Quiet<'_>,
@@ -75,25 +74,26 @@ pub fn due(
     first_ms: u64,
     repeat_ms: u64,
 ) -> Option<u64> {
-    if !turn.started || turn.waiting_on_person || said >= STALL_MAX_NOTICES {
+    if !turn.started {
         return None;
     }
     let activity = turn
         .last_event_at_ms
         .unwrap_or(turn.turn_started_at_ms)
         .max(turn.turn_started_at_ms);
-    let silent_ms = now_ms.saturating_sub(activity);
-    if silent_ms < 0 {
+    let silent = now_ms.saturating_sub(activity);
+    if silent < 0 {
         return None;
     }
-    let due_at = if said == 0 {
-        activity.saturating_add(first_ms as i64)
-    } else {
-        last_said_at_ms?
-            .max(activity)
-            .saturating_add(repeat_ms as i64)
-    };
-    (now_ms >= due_at).then_some(silent_ms as u64)
+    let since_line = last_said_at_ms.map(|at| now_ms.saturating_sub(at).max(0) as u64);
+    stall_due(
+        silent as u64,
+        since_line,
+        said,
+        turn.waiting_on_person,
+        Duration::from_millis(first_ms),
+        Duration::from_millis(repeat_ms),
+    )
 }
 
 /// One look: for every turn a connected runner holds open, say it if it has
@@ -149,7 +149,7 @@ async fn say_if_quiet(
         .turn_stall_notices(session_id, turn_id)
         .await
         .unwrap_or((0, None));
-    let waiting_on_person = !crate::bots::pending_requests(state, session_id)
+    let waiting_on_person = !crate::queue::pending_requests(state, session_id)
         .await
         .is_empty();
     let quiet = Quiet {

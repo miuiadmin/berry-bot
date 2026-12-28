@@ -12,7 +12,7 @@ use berry_protocol::{BerryEventPayload, ToolKind};
 
 pub use berry_protocol::turn_notices::{
     STALL_CODE, STALL_FIRST, STALL_MAX_NOTICES, STALL_RECHECK, STALL_REPEAT, agent_label,
-    stall_notice,
+    stall_due, stall_notice, stall_wait,
 };
 
 /// The `code` of the notice that says how a turn ended without a text reply.

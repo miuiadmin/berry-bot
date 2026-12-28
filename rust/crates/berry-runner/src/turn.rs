@@ -27,16 +27,11 @@ use crate::permission::PermissionBroker;
 use crate::process::ProcessTracker;
 use crate::question::QuestionBroker;
 use crate::state::{PersistedGoal, SessionState, StateStore};
+use crate::turn_notices::{stall_due, stall_wait};
 use crate::util::lock_or_recover;
 
 /// Default maximum number of turn-stall notices emitted per turn.
 pub const DEFAULT_STALL_MAX_NOTICES: usize = crate::turn_notices::STALL_MAX_NOTICES;
-
-/// The silence worth a notice after `said` notices of this turn: the first
-/// notice's threshold, then the repeat's — never shorter than the first.
-fn stall_gap(first: Option<Duration>, repeat: Duration, said: usize) -> Option<Duration> {
-    first.map(|first| if said > 0 { repeat.max(first) } else { first })
-}
 
 /// A line the runner says itself, kept in the conversation ([`crate::turn_notices`]).
 fn said_line(code: &'static str, severity: &'static str, message: String) -> AdapterEvent {
@@ -1046,7 +1041,10 @@ impl TurnRunner {
         let stall_repeat = self.stall_repeat;
         let mut stall_notices = 0usize;
         let mut last_activity = tokio::time::Instant::now();
-        let mut next_stall = stall_gap(stall_first, stall_repeat, 0).map(|d| last_activity + d);
+        // Armed by the shared rule; when it fires, the rule is asked again.
+        let mut next_stall =
+            stall_first.map(|first| last_activity + stall_wait(0, first, stall_repeat));
+        let mut last_said: Option<tokio::time::Instant> = None;
         // A question or a permission is on screen: the turn waits on the person.
         let mut waiting_held = false;
         let mut reading = crate::turn_notices::TurnEndReading::Nothing;
@@ -1090,27 +1088,45 @@ impl TurnRunner {
                         if waiting_held {
                             waiting_held = false;
                             last_activity = now;
-                        } else {
-                            stall_notices += 1;
+                        } else if let Some(first) = stall_first {
+                            // The rule both watches go by, asked with this
+                            // turn's clock.
                             let silent_ms = last_activity.elapsed().as_millis() as u64;
-                            let last = stall_notices >= self.stall_max_notices;
-                            let agent = crate::turn_notices::agent_label(&self.agent);
-                            let notice = self.build_event(
-                                &turn_id,
-                                said_line(
-                                    crate::turn_notices::STALL_CODE,
-                                    "warning",
-                                    crate::turn_notices::stall_notice(&agent, silent_ms, last),
-                                ),
-                            );
-                            // The runner has spoken in this turn: its end is not news.
-                            reading = crate::turn_notices::TurnEndReading::Spoke;
-                            emit(notice).await;
+                            let since_line_ms =
+                                last_said.map(|at| at.elapsed().as_millis() as u64);
+                            if stall_due(
+                                silent_ms,
+                                since_line_ms,
+                                stall_notices,
+                                false,
+                                first,
+                                stall_repeat,
+                            )
+                            .is_some()
+                            {
+                                stall_notices += 1;
+                                last_said = Some(now);
+                                let last = stall_notices >= self.stall_max_notices;
+                                let agent = crate::turn_notices::agent_label(&self.agent);
+                                let notice = self.build_event(
+                                    &turn_id,
+                                    said_line(
+                                        crate::turn_notices::STALL_CODE,
+                                        "warning",
+                                        crate::turn_notices::stall_notice(&agent, silent_ms, last),
+                                    ),
+                                );
+                                // The runner has spoken in this turn: its end is not news.
+                                reading = crate::turn_notices::TurnEndReading::Spoke;
+                                emit(notice).await;
+                            }
                         }
                         next_stall = if stall_notices >= self.stall_max_notices {
                             None
                         } else {
-                            stall_gap(stall_first, stall_repeat, stall_notices).map(|gap| now + gap)
+                            stall_first.map(|first| {
+                                now + stall_wait(stall_notices, first, stall_repeat)
+                            })
                         };
                     }
                 }
@@ -1137,10 +1153,11 @@ impl TurnRunner {
                         }
                         last_activity = tokio::time::Instant::now();
                         waiting_held = false;
-                        // Once one notice has been said in this turn, the next
+                        // Once one line has been said in this turn, the next
                         // silence is worth a repeat, not a first.
-                        next_stall = stall_gap(stall_first, stall_repeat, stall_notices)
-                            .map(|gap| last_activity + gap);
+                        next_stall = stall_first.map(|first| {
+                            last_activity + stall_wait(stall_notices, first, stall_repeat)
+                        });
                         reading.observe(&ev.payload);
                         let event = self.build_event(&turn_id, ev);
                         emit(event).await;

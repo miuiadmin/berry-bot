@@ -36,6 +36,42 @@ pub const STALL_RECHECK: Duration = Duration::from_secs(15);
 /// The `code` of the notice that says a turn is still open and silent.
 pub const STALL_CODE: &str = "turn.stalled";
 
+/// The silence worth a line after `said` lines of this turn: the first
+/// line's threshold, then a repeat's worth. A watch arms its clock with it.
+pub fn stall_wait(said: usize, first: Duration, repeat: Duration) -> Duration {
+    if said == 0 { first } else { repeat }
+}
+
+/// Whether a silence is worth a line now, and how long it has lasted — the
+/// one rule both watches go by.
+///
+/// `silent_ms` is counted from whatever the agent did last (the turn's start
+/// or an event of it); `since_line_ms` from the last line said of this
+/// silence, by whichever side, if any. The first line waits for `first`; a
+/// repeat waits a repeat's worth from whatever came last — the line before,
+/// or an event after it. A turn waiting on the person is never silent,
+/// however long; one silence is told [`STALL_MAX_NOTICES`] times at most.
+pub fn stall_due(
+    silent_ms: u64,
+    since_line_ms: Option<u64>,
+    said: usize,
+    waiting_on_person: bool,
+    first: Duration,
+    repeat: Duration,
+) -> Option<u64> {
+    if waiting_on_person || said >= STALL_MAX_NOTICES {
+        return None;
+    }
+    let waited = if said == 0 {
+        silent_ms >= first.as_millis() as u64
+    } else {
+        since_line_ms
+            .map(|since| since.min(silent_ms))
+            .is_some_and(|waited| waited >= repeat.as_millis() as u64)
+    };
+    waited.then_some(silent_ms)
+}
+
 /// The agent's own name, as the rest of the system says it (the old
 /// `getFlavorLabel`); an agent it does not know is named as the hub names it.
 pub fn agent_label(agent: &str) -> String {
@@ -82,6 +118,69 @@ pub fn stall_notice(agent: &str, silent_ms: u64, last: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const MIN: u64 = 60_000;
+
+    #[test]
+    fn the_first_line_waits_three_minutes_and_a_repeat_five_from_whatever_came_last() {
+        let first = Duration::from_secs(3 * 60);
+        let repeat = Duration::from_secs(5 * 60);
+        assert_eq!(stall_wait(0, first, repeat), first);
+        assert_eq!(stall_wait(1, first, repeat), repeat);
+        // Nothing yet; then the first line with the silence so far.
+        assert_eq!(stall_due(3 * MIN - 1, None, 0, false, first, repeat), None);
+        assert_eq!(
+            stall_due(3 * MIN, None, 0, false, first, repeat),
+            Some(3 * MIN)
+        );
+        // A repeat waits five minutes from the line — or from an event after it.
+        assert_eq!(
+            stall_due(9 * MIN, Some(5 * MIN - 1), 1, false, first, repeat),
+            None
+        );
+        assert_eq!(
+            stall_due(9 * MIN, Some(5 * MIN), 1, false, first, repeat),
+            Some(9 * MIN)
+        );
+        assert_eq!(
+            stall_due(4 * MIN, Some(6 * MIN), 1, false, first, repeat),
+            None,
+            "an event came after the line"
+        );
+        assert_eq!(
+            stall_due(5 * MIN, Some(7 * MIN), 1, false, first, repeat),
+            Some(5 * MIN)
+        );
+        assert_eq!(
+            stall_due(60 * MIN, None, 1, false, first, repeat),
+            None,
+            "no line was said: nothing to repeat from"
+        );
+        // A person reading is never a silent agent; six lines and no more.
+        assert_eq!(stall_due(90 * MIN, None, 0, true, first, repeat), None);
+        assert_eq!(
+            stall_due(
+                90 * MIN,
+                Some(90 * MIN),
+                STALL_MAX_NOTICES,
+                false,
+                first,
+                repeat
+            ),
+            None
+        );
+        assert_eq!(
+            stall_due(
+                90 * MIN,
+                Some(90 * MIN),
+                STALL_MAX_NOTICES - 1,
+                false,
+                first,
+                repeat
+            ),
+            Some(90 * MIN)
+        );
+    }
 
     #[test]
     fn the_silence_is_said_in_the_agents_own_name_and_the_last_time_says_so() {

@@ -43,6 +43,7 @@ use serde_json::{Value, json};
 use crate::auth::Caller;
 use crate::error::ApiError;
 use crate::http::{dispatch_prompt, require_client};
+use crate::queue::pending_requests;
 use crate::state::{AppState, RunnerHandle};
 
 /// A bot's name, at most.
@@ -297,44 +298,6 @@ async fn worker_sessions(state: &AppState, bot: &BotRow) -> Result<Vec<String>, 
         sessions.insert(receipt.child_session_id);
     }
     Ok(sessions.into_iter().collect())
-}
-
-/// Pending permission and question requests of a session: `(request id, what it is about)`.
-pub(crate) async fn pending_requests(
-    state: &AppState,
-    session_id: &str,
-) -> Vec<(String, String, Option<i64>)> {
-    let Ok(projection) = state.store.get_session_state(session_id).await else {
-        return Vec::new();
-    };
-    let projection = projection.unwrap_or_default();
-    let mut out: Vec<(String, String, Option<i64>)> = projection
-        .pending_permissions
-        .iter()
-        .map(|request| {
-            (
-                request.request_id.clone(),
-                request
-                    .title
-                    .clone()
-                    .filter(|title| !title.trim().is_empty())
-                    .unwrap_or_else(|| {
-                        request
-                            .kind
-                            .clone()
-                            .unwrap_or_else(|| "request".to_string())
-                    }),
-                None,
-            )
-        })
-        .collect();
-    out.extend(
-        projection
-            .questions
-            .iter()
-            .map(|question| (question.request_id.clone(), "question".to_string(), None)),
-    );
-    out
 }
 
 /// A bot with what the page's list shows beside it.
