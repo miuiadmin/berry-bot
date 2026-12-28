@@ -1055,12 +1055,7 @@ async fn rewind_rejects_active_turn() {
     let resp = send_runner_events(
         &mut runner,
         "e-busy-end",
-        vec![turn_ended_event(
-            "evt-end",
-            "sess-busy",
-            &turn_id,
-            T + 1000,
-        )],
+        vec![turn_ended_event("evt-end", "sess-busy", &turn_id, T + 1000)],
     )
     .await;
     assert_eq!(resp["result"]["accepted"], 1);

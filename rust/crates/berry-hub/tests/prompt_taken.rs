@@ -868,7 +868,8 @@ async fn a_turn_a_restarted_runner_left_is_ended_and_its_prompt_taken_back() {
     // Another life of the runner comes back and reports no turn. Prompt B was
     // handed out long before and never taken; prompt C is on its way to this
     // very connection, made after it arrived.
-    let (mut runner, active) = connect_runner_running(&hub, "m1", &session_id, json!([]), false).await;
+    let (mut runner, active) =
+        connect_runner_running(&hub, "m1", &session_id, json!([]), false).await;
     assert!(active.is_null(), "a turn is still tracked: {active}");
     // Both were handed out a minute ago, before the runner came: only a
     // prompt less than a day old is handed out again.

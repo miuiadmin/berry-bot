@@ -530,7 +530,9 @@ async fn cancel_queued_prompt_and_errors() {
         .to_string();
     assert_eq!(
         cmd_d["params"]["turnNumber"].as_u64(),
-        d_turn.strip_prefix("turn_").and_then(|n| n.parse::<u64>().ok()),
+        d_turn
+            .strip_prefix("turn_")
+            .and_then(|n| n.parse::<u64>().ok()),
         "the dispatch number and identity are one"
     );
     let msgs = get_messages(&client, &hub, &session_id).await;

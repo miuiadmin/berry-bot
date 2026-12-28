@@ -600,13 +600,18 @@ impl TurnRunner {
         if let Some(id) = hub_turn_id.map(str::trim).filter(|id| {
             !id.is_empty()
                 && id.chars().count() <= 128
-                && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                && id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
         }) {
             lock_or_recover(&self.hub_turns).insert(id.to_string());
             // A hub `turn_<n>` also moves the runner's own count past n, so
             // a later prompt without a hub id cannot land on a number the
             // session's log already holds.
-            if let Some(n) = id.strip_prefix("turn_").and_then(|rest| rest.parse::<u64>().ok()) {
+            if let Some(n) = id
+                .strip_prefix("turn_")
+                .and_then(|rest| rest.parse::<u64>().ok())
+            {
                 let _ = self.turn_id_for(Some(n));
             }
             return id.to_string();
@@ -1570,10 +1575,7 @@ mod event_id_tests {
         // The hub's id wins over the runner's own count, even below it.
         let below = TurnRunner::new("sess-1", Arc::new(Idle));
         assert_eq!(below.turn_id_for(None), "turn_1");
-        assert_eq!(
-            below.turn_id_for_params(Some("turn_3"), Some(3)),
-            "turn_3"
-        );
+        assert_eq!(below.turn_id_for_params(Some("turn_3"), Some(3)), "turn_3");
         assert_eq!(below.turn_id_for(None), "turn_4");
         // An id the hub would not send is not taken; the runner's own stands.
         assert_eq!(
