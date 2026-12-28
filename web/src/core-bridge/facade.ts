@@ -1497,41 +1497,30 @@ function positionOfMessage(message: Record<string, unknown>): { at: number; seq:
 }
 
 // ---------------------------------------------------------------------------
-// Transcript rows: the tool calls and thinking blocks between a page's rows
+// Messages page from the hub's (epoch, seq) timeline (M7.4)
 // ---------------------------------------------------------------------------
-
-/** One tool call of a transcript read: the call as the hub folded it from the log, and when it began and ended. */
-interface TranscriptTool {
-    callId: string
-    startedAt: number
-    completedAt: number | null
-    tool: unknown
-}
-
-/** One reasoning block of a transcript read. `id` is the stream's id, told apart from an earlier turn's when a restarted runner gave the same one. */
-interface TranscriptReasoning {
-    id: string
-    streamId: string
-    itemId: string | null
-    startedAt: number
-    settledAt: number
-    text: string
-}
-
-interface TranscriptPage {
-    tools: TranscriptTool[]
-    reasoning: TranscriptReasoning[]
-    toolsTruncated: boolean
-    oldestToolAt: number | null
-}
 
 type PageRow = Record<string, unknown> & { id: string; createdAt: number }
 
-/** How long a page waits for its transcript read before it is answered with its messages alone. */
-const TRANSCRIPT_READ_TIMEOUT_MS = 5_000
+/** The seq part of an `epoch:seq` timeline cursor (`null` when absent). */
+function timelineCursorSeq(value: unknown): number | null {
+    const text = asString(value)
+    if (!text) return null
+    const colon = text.lastIndexOf(':')
+    const seq = Number(colon >= 0 ? text.slice(colon + 1) : text)
+    return Number.isFinite(seq) ? seq : null
+}
 
-function rowCreatedAt(row: Record<string, unknown>): number | null {
-    return typeof row.createdAt === 'number' && Number.isFinite(row.createdAt) ? row.createdAt : null
+/** The hub's head: the newest message row's `(at, seq)` in the timeline. */
+function timelineHead(hub: Record<string, unknown>): { at: number; seq: number } | null {
+    const head = isRecord(hub.head) ? hub.head : null
+    const at = head ? asFiniteNumber(head.at) : null
+    const seq = head ? asFiniteNumber(head.seq) : null
+    return at !== null && seq !== null ? { at, seq } : null
+}
+
+function timelineAt(row: PageRow): number {
+    return typeof row.createdAt === 'number' && Number.isFinite(row.createdAt) ? row.createdAt : 0
 }
 
 /** The page's rows by the old window's own order: the moment, then the seq of rows that have one, then the id. */
@@ -1544,163 +1533,98 @@ function byTimelinePosition(left: PageRow, right: PageRow): number {
 }
 
 /**
- * How many tool calls a page brings, by what the page is for. The old window
- * keeps 400 rows of a conversation in view and reads older ones as the person
- * scrolls; a call is two rows, its call and its result. A page an open is
- * painted from brings the newest 130 calls of its stretch — some five turns of
- * a session that calls a hundred tools a turn — so the page is what the window
- * holds and nothing of it is fetched to be trimmed away; an older page, read
- * into an 800-row window, brings 240. A catch-up page is merged into rows
- * already shown and is cut by the window that asked for it, so it is read wide.
+ * Turn the hub's timeline rows into the old shell's rows: message rows pass
+ * through unchanged, a tool call becomes its `tool-call:` row, its result the
+ * `tool-result:` row and any `image:` rows, and a thinking block the
+ * `live-stream:` reasoning row — the same rows (and ids) the live event stream
+ * gives them, so the window merges the two as one. Hashes are computed over
+ * the rows that were read, so a repeated poll keeps the same row objects.
  */
-function transcriptToolBudget(direction: 'latest' | 'before' | 'after', limit: number): number {
-    if (direction === 'after') return 600
-    return direction === 'latest' && limit <= FIRST_PAINT_PAGE_LIMIT ? 130 : 240
-}
-
-function transcriptReasoningBudget(direction: 'latest' | 'before' | 'after', limit: number): number {
-    if (direction === 'after') return 600
-    return direction === 'latest' && limit <= FIRST_PAINT_PAGE_LIMIT ? 80 : 160
-}
-
-/**
- * The most rows a page read before a cursor may bring back at once, calls and
- * thinking blocks counted with the messages. The old window keeps 800 rows:
- * a page larger than that (a stretch with 240 calls is up to 480 call/result
- * rows plus 160 thinking rows on top of its 200 messages) was trimmed down to
- * its oldest rows when it landed, which dropped the rows the reader was
- * looking at — the row the scroll restore names — and left the restore to
- * fall back on the height difference, landing the reader deep in old history.
- * A bounded page leaves the window room to keep the reader's rows and prepend
- * the older ones above them; what lies before the page's newest older rows is
- * the next page's to bring, by the cursor those rows leave.
- */
-const OLDER_PAGE_ROW_BUDGET = 300
-
-/**
- * The seq part of a cursor placed at a transcript row's moment: no message
- * seq is lower, so a page read from it includes every message at that moment
- * (the window merges repeated rows by id). It stays within JS's exact
- * integers and below i64's maximum.
- */
-const BEFORE_ANY_SEQ = 9_007_199_254_740_991
-
-/**
- * The transcript of a stretch of the session: from `since` on, and before
- * `until` when the page stops there. `null` when the hub has no such read
- * (one from before it existed): the page is then its messages alone, as it
- * was. A read that fails or is too slow is not answered as a page without
- * its calls and thinking — a reconcile would replace rows the window shows
- * with that page and they would be gone — it is the error it is, and the
- * window keeps what it has and asks again.
- */
-async function fetchTranscript(
-    ctx: RouteContext,
-    sessionId: string,
-    window: { since: number; until: number | null; maxTools: number; maxReasoning: number }
-): Promise<TranscriptPage | null> {
-    try {
-        const raw = await coreRequest(ctx, 'GET', `/api/v1/sessions/${encodeURIComponent(sessionId)}/transcript`, {
-            // An open does not wait on this read for long: one that is slow
-            // is dropped, and the page's next reconcile brings its rows.
-            timeoutMs: TRANSCRIPT_READ_TIMEOUT_MS,
-            query: {
-                since: window.since,
-                ...(window.until !== null ? { until: window.until } : {}),
-                maxTools: window.maxTools,
-                maxReasoning: window.maxReasoning
-            }
-        })
-        if (!isRecord(raw)) return null
-        const tools: TranscriptTool[] = []
-        for (const entry of Array.isArray(raw.tools) ? raw.tools : []) {
-            if (!isRecord(entry)) continue
-            const callId = asString(entry.callId)
-            const startedAt = asFiniteNumber(entry.startedAt)
+function legacyRowsFromTimeline(rows: unknown[]): {
+    messageRows: Array<Record<string, unknown>>
+    extraRows: PageRow[]
+    rowHashes: Map<string, string>
+} {
+    const messageRows: Array<Record<string, unknown>> = []
+    const extraRows: PageRow[] = []
+    const rowHashes = new Map<string, string>()
+    for (const item of rows) {
+        if (!isRecord(item)) continue
+        const kind = asString(item.kind)
+        if (kind === 'message') {
+            const id = asString(item.id)
+            if (!id) continue
+            const { kind: _kind, ...row } = item
+            messageRows.push(row)
+            rowHashes.set(id, hashString(JSON.stringify(item)))
+            continue
+        }
+        if (kind === 'toolCall') {
+            const startedAt = asFiniteNumber(item.startedAt)
+            const callId = asString(item.callId) ?? asString(isRecord(item.tool) ? item.tool.callId : undefined)
             if (!callId || startedAt === null) continue
-            const completedAt = asFiniteNumber(entry.completedAt)
-            tools.push({ callId, startedAt, completedAt, tool: entry.tool })
+            const row = projectToolCallMessage(item.tool, startedAt) as unknown as PageRow | null
+            if (!row) continue
+            extraRows.push(row)
+            rowHashes.set(row.id, hashString(JSON.stringify(row)))
+            continue
         }
-        const reasoning: TranscriptReasoning[] = []
-        for (const entry of Array.isArray(raw.reasoning) ? raw.reasoning : []) {
-            if (!isRecord(entry)) continue
-            const id = asString(entry.id) ?? asString(entry.streamId)
-            const streamId = asString(entry.streamId)
-            const startedAt = asFiniteNumber(entry.startedAt)
-            const settledAt = asFiniteNumber(entry.settledAt) ?? startedAt
-            if (!id || !streamId || startedAt === null || settledAt === null) continue
-            reasoning.push({
-                id,
-                streamId,
-                itemId: asString(entry.itemId),
-                startedAt: Math.min(startedAt, settledAt),
-                settledAt,
-                text: asString(entry.text) ?? ''
-            })
+        if (kind === 'toolResult') {
+            const completedAt = asFiniteNumber(item.completedAt)
+            if (completedAt === null) continue
+            const result = projectToolResultMessage(item.tool, completedAt) as unknown as PageRow | null
+            if (result) {
+                const row = { ...result, invokedAt: null }
+                extraRows.push(row)
+                rowHashes.set(row.id, hashString(JSON.stringify(row)))
+            }
+            for (const image of projectToolImages(item.tool, completedAt, AGENT_MESSAGE_PAYLOAD_TYPE)) {
+                const row = image as unknown as PageRow
+                extraRows.push(row)
+                rowHashes.set(row.id, hashString(JSON.stringify(row)))
+            }
+            continue
         }
-        return {
-            tools,
-            reasoning,
-            toolsTruncated: raw.toolsTruncated === true,
-            oldestToolAt: asFiniteNumber(raw.oldestToolAt)
+        if (kind === 'reasoning') {
+            const id = asString(item.id)
+            const startedAt = asFiniteNumber(item.startedAt)
+            if (!id || startedAt === null) continue
+            const row: PageRow = {
+                id: `live-stream:${id}`,
+                seq: null,
+                localId: null,
+                createdAt: startedAt,
+                content: {
+                    role: 'agent',
+                    content: {
+                        type: AGENT_MESSAGE_PAYLOAD_TYPE,
+                        data: { type: 'reasoning', id, message: asString(item.text) ?? '' }
+                    },
+                    meta: { sentFrom: 'cli' }
+                },
+                invokedAt: null,
+                role: 'assistant',
+                text: null
+            } as unknown as PageRow
+            extraRows.push(row)
+            rowHashes.set(row.id, hashString(JSON.stringify(row)))
         }
-    } catch (error) {
-        if (error instanceof CoreBridgeError && error.status === 404) return null
-        throw error
     }
+    return { messageRows, extraRows, rowHashes }
 }
 
-/**
- * The rows a transcript read adds to a page: a call row where the call began,
- * its result row where it ended, and one row per thinking block where the
- * block began to show — the same rows, under the same ids, that the live
- * event stream gives them (`tool-call:<id>`, `tool-result:<id>`,
- * `live-stream:<stream>`), so the window merges the two as one row. A
- * thinking row is the stream's settled line: it carries no `live` mark, and
- * a late delta of the stream does not write over it.
- *
- * A call whose `started` event is before `cut`, and a block that settled
- * before it, are left out: they belong to an older page.
- */
-function transcriptRows(page: TranscriptPage, cut: number | null): PageRow[] {
-    const rows: PageRow[] = []
-    for (const call of page.tools) {
-        if (cut !== null && call.startedAt < cut) continue
-        const toolRow = projectToolCallMessage(call.tool, call.startedAt)
-        if (toolRow) rows.push(toolRow as unknown as PageRow)
-        if (call.completedAt !== null) {
-            const resultRow = projectToolResultMessage(call.tool, call.completedAt)
-            if (resultRow) rows.push({ ...(resultRow as unknown as PageRow), invokedAt: null })
-            // An image the tool returned follows its result row (`image:<call>:<image>`).
-            for (const image of projectToolImages(call.tool, call.completedAt, AGENT_MESSAGE_PAYLOAD_TYPE)) {
-                rows.push(image as unknown as PageRow)
-            }
-        }
+function emptyMessagesPage(
+    direction: 'latest' | 'before' | 'after',
+    limit: number,
+    epoch: number
+): Record<string, unknown> {
+    return {
+        direction, limit, epoch, reset: false,
+        nextBeforeSeq: null, nextBeforeAt: null,
+        nextAfterSeq: null, nextAfterAt: null,
+        snapshotHeadSeq: null, snapshotHeadAt: null,
+        hasMore: false
     }
-    for (const block of page.reasoning) {
-        // A block belongs to the page whose stretch it settled in, though its
-        // thinking began before — a Claude turn thinks, then calls tools for
-        // an hour, and settles the block at its end.
-        if (cut !== null && block.settledAt < cut) continue
-        rows.push({
-            id: `live-stream:${block.id}`,
-            seq: null,
-            localId: null,
-            createdAt: block.startedAt,
-            content: {
-                role: 'agent',
-                content: {
-                    type: AGENT_MESSAGE_PAYLOAD_TYPE,
-                    data: { type: 'reasoning', id: block.id, message: block.text }
-                },
-                meta: { sentFrom: 'cli' }
-            },
-            invokedAt: null,
-            role: 'assistant',
-            text: null
-        })
-    }
-    return rows
 }
 
 async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
@@ -1713,7 +1637,6 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
     const afterSeq = numericParam(query.get('afterSeq'))
     const afterAt = numericParam(query.get('afterAt'))
     const untilSeq = numericParam(query.get('untilSeq'))
-    const untilAt = numericParam(query.get('untilAt'))
     const direction: 'latest' | 'before' | 'after' =
         beforeSeq !== null || beforeAt !== null
             ? 'before'
@@ -1728,236 +1651,119 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
     const vm = viewFor(bridge, sessionId)
     const epoch = dto.epoch || vm?.raw.epoch || 0
     const now = ctx.facade.now()
-    const fetchLimit = limit + 1
 
-    let hubQuery: Record<string, string | number | null | undefined>
-    if (direction === 'before') {
-        if (beforeAt !== null) {
-            // The old Web pages by timeline position `(createdAt, seq)`.
-            hubQuery = {
-                order: 'position',
-                limit: fetchLimit,
-                beforeAt,
-                before: beforeSeq !== null ? beforeSeq : '9223372036854775807'
-            }
-        } else if (beforeSeq !== null) {
-            // A bare seq cursor keeps the hub's seq-order page.
-            hubQuery = { limit: fetchLimit, before: beforeSeq }
-        } else {
-            ctx.facade.diagnostics.messagesAfterFallback += 1
-            return {
-                body: {
-                    messages: [],
-                    page: {
-                        direction: 'before',
-                        limit,
-                        epoch,
-                        reset: false,
-                        nextBeforeSeq: null,
-                        nextBeforeAt: null,
-                        nextAfterSeq: null,
-                        nextAfterAt: null,
-                        snapshotHeadSeq: null,
-                        snapshotHeadAt: null,
-                        hasMore: false
-                    }
-                }
-            }
-        }
-    } else if (direction === 'after') {
-        if (afterAt !== null) {
-            hubQuery = {
-                order: 'position',
-                limit: fetchLimit,
-                afterAt,
-                after: afterSeq !== null ? afterSeq : 0
-            }
-            if (untilAt !== null) {
-                hubQuery.untilAt = untilAt
-                hubQuery.until = untilSeq !== null ? untilSeq : '9223372036854775807'
-            }
-        } else if (afterSeq !== null) {
-            hubQuery = { limit: fetchLimit, after: afterSeq }
-        } else {
-            hubQuery = { order: 'position', limit: fetchLimit }
-        }
-    } else {
-        hubQuery = { order: 'position', limit: fetchLimit }
+    // A position-only cursor from before the timeline (or a caller without a
+    // seq) names no journal position: there is no page to read.
+    if (direction === 'before' && beforeSeq === null) {
+        ctx.facade.diagnostics.messagesAfterFallback += 1
+        return { body: { messages: [], page: emptyMessagesPage('before', limit, epoch) } }
     }
 
-    // The page an open is painted from (the old window's first page: twenty rows,
-    // a cold open's or a cached re-entry's) waits for the session's view. The
-    // view publishes its rows — the recent tool cards, the current usage — as
-    // its snapshot applies; answered ahead of it, the page painted a tail that
-    // then changed under the reader, which on a slow device read as the chat
-    // flashing between older and newer rows. The wait is bounded and never
-    // applies to the larger pages a reset or a recovery reads.
+    const hubQuery: Record<string, string | number | null | undefined> = { limit }
+    if (direction === 'before') {
+        hubQuery.before = `${epoch}:${beforeSeq}`
+    } else if (direction === 'after') {
+        hubQuery.after = `${epoch}:${afterSeq ?? 0}`
+        // The old after-range `until` was inclusive; the timeline cursor is
+        // an exclusive upper bound, so ask for `untilSeq + 1` (and drop the
+        // extra seq below, which the hub never returns as it is < bound).
+        if (untilSeq !== null) hubQuery.before = `${epoch}:${untilSeq + 1}`
+    }
+
+    // The page an open is painted from (the old window's first page: twenty
+    // rows, a cold open's or a cached re-entry's) waits for the session's
+    // view. The view publishes its rows — the recent tool cards, the current
+    // usage — as its snapshot applies; answered ahead of it, the page painted
+    // a tail that then changed under the reader, which on a slow device read
+    // as the chat flashing between older and newer rows.
     const viewSettled = direction === 'latest' && limit <= FIRST_PAINT_PAGE_LIMIT
         ? bridge.whenSnapshotApplied(sessionId).catch(() => false)
         : Promise.resolve(true)
-    const raw = await coreRequest(ctx, 'GET', `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`, { query: hubQuery })
+    const raw = await coreRequest(ctx, 'GET', `/api/v1/sessions/${encodeURIComponent(sessionId)}/timeline`, { query: hubQuery })
     await viewSettled
-    const rows = isRecord(raw) && Array.isArray(raw.messages) ? raw.messages.filter(isRecord) : []
-    let hasMore = rows.length > limit
-    let kept = direction === 'after'
-        ? (hasMore ? rows.slice(0, limit) : rows)
-        : (hasMore ? rows.slice(rows.length - limit) : rows)
-
-    // The calls and thinking blocks between the page's rows are rows of the
-    // page. The hub's `messages` are prompts and final answers; a tool card
-    // or a thinking block lived only in the session's snapshot — its last 200
-    // events, so the latest turn or two — and every reconcile dropped whatever
-    // the page had not brought before the next snapshot put a different few
-    // back: a long conversation showed only its newest calls, then other,
-    // newer ones, and lost its thinking as it went. Read for the stretch the
-    // page covers, they are complete for that stretch, at the moment each
-    // happened, and still there after a resync.
-    let transcript: PageRow[] = []
-    const createdAts = kept.map(rowCreatedAt).filter((at): at is number => at !== null)
-    if (createdAts.length > 0 && !(direction === 'before' && beforeAt === null)) {
-        const since = Math.min(...createdAts)
-        // A page read before a cursor stops there: what came after is the
-        // newer page's. The newest page runs to the end of the log.
-        const until = direction === 'before' ? beforeAt : (direction === 'after' ? untilAt : null)
-        const read = await fetchTranscript(ctx, sessionId, {
-            since,
-            until,
-            maxTools: transcriptToolBudget(direction, limit),
-            maxReasoning: transcriptReasoningBudget(direction, limit)
-        })
-        if (read) {
-            // More calls in the stretch than the page brings: these are its
-            // newest, and the page keeps the rows from where they begin —
-            // what lies before is an older page's to bring, by the page's own
-            // cursor. A catch-up page is cut by the window that asked for it
-            // and keeps its rows whole. The newest message row always stays,
-            // so a page is never left without a cursor.
-            let cut: number | null = null
-            if (read.toolsTruncated && read.oldestToolAt !== null && direction !== 'after') {
-                const from = Math.min(read.oldestToolAt, Math.max(...createdAts))
-                kept = kept.filter((row) => (rowCreatedAt(row) ?? Number.NEGATIVE_INFINITY) >= from)
-                hasMore = true
-                cut = from
-            }
-            transcript = transcriptRows(read, cut)
-        }
+    if (!isRecord(raw)) {
+        throw bridgeHttpError(502, 'core_bad_timeline', 'the hub answered the timeline with no page')
     }
-
-    // A fingerprint the old window compares to keep unchanged row objects:
-    // a poll that brings the same rows then leaves the rendered list alone.
-    const rowHashes = new Map<string, string>()
-    for (const row of kept) {
-        const id = typeof row.id === 'string' && row.id.length > 0 ? row.id : null
-        if (id) rowHashes.set(id, hashString(JSON.stringify(row)))
+    if (raw.kind === 'snapshot_required') {
+        // The session's epoch moved under a cached cursor: the window is
+        // rebuilt from a fresh first page, never patched.
+        const fresh = await fetchSessionDto(ctx, bridge, sessionId).catch(() => dto)
+        const page = { ...emptyMessagesPage(direction, limit, fresh.epoch ?? epoch), reset: true }
+        return { body: { messages: [], page } }
     }
-    const projected = projectMessages(kept, { now }) as unknown as PageRow[]
-    for (const row of transcript) {
-        rowHashes.set(row.id, hashString(JSON.stringify(row)))
+    if (raw.kind !== 'timeline') {
+        throw bridgeHttpError(502, 'core_bad_timeline', 'the hub answered the timeline with an unknown kind')
     }
-    let messages = [...projected, ...transcript].sort(byTimelinePosition)
-    const projectedRows = new Set(projected)
-    if (direction === 'before' && messages.length > OLDER_PAGE_ROW_BUDGET) {
-        // Keep the page's newest rows; the oldest ones it drops are the next
-        // older page's to bring, from the cursor those kept rows leave.
-        messages = messages.slice(messages.length - OLDER_PAGE_ROW_BUDGET)
-        hasMore = true
-    }
+    const hubRows = Array.isArray(raw.rows) ? raw.rows.filter(isRecord) : []
+    const { messageRows, extraRows, rowHashes } = legacyRowsFromTimeline(hubRows)
+    const projected = projectMessages(messageRows, { now }) as unknown as PageRow[]
+    const messages = [...projected, ...extraRows].sort(byTimelinePosition)
     for (const message of messages) {
         const hash = rowHashes.get(message.id)
         if (hash) message.rowHash = hash
     }
 
-    // The cursors move on the kept message rows; a page cut to its newest
-    // rows may hold none of the older message rows it was cut from.
-    const pageProjected = direction === 'before'
-        ? messages.filter((row) => projectedRows.has(row))
-        : projected
-    const firstPos = pageProjected.length > 0 ? positionOfMessage(pageProjected[0]!) : null
-    const lastPos = pageProjected.length > 0 ? positionOfMessage(pageProjected[pageProjected.length - 1]!) : null
+    const nextBeforeSeq = timelineCursorSeq(raw.nextBefore)
+    const nextAfterSeq = timelineCursorSeq(raw.nextAfter)
+    const firstAt = messages.length > 0 ? timelineAt(messages[0]!) : null
+    const lastAt = messages.length > 0 ? timelineAt(messages[messages.length - 1]!) : null
+    const hubHead = timelineHead(raw)
+    const lastProjected = projected.length > 0 ? projected[projected.length - 1]! : null
+    const lastProjectedPos = lastProjected ? positionOfMessage(lastProjected) : null
+    const headPos = hubHead ?? lastProjectedPos
 
     if (direction === 'latest') {
-        const page: NonNullable<MessagesResponse['page']> = {
-            direction: 'latest',
-            limit,
-            epoch,
-            reset: false,
-            nextBeforeSeq: firstPos?.seq ?? null,
-            nextBeforeAt: firstPos?.at ?? null,
-            nextAfterSeq: null,
-            nextAfterAt: null,
-            snapshotHeadSeq: lastPos?.seq ?? null,
-            snapshotHeadAt: lastPos?.at ?? null,
-            hasMore
-        }
-        // A page served at the tail is read through the head it was cut at —
-        // the old hub's rule, and the only thing that moves the read watermark
-        // on. The watermark itself is never the receipt: handed back, a session
-        // could be opened for ever and its new activity would never count as read.
-        page.readThroughRevision = Math.max(0, Math.trunc(dto.lastSeq))
-        return { body: { messages, page } }
-    }
-
-    if (direction === 'before') {
-        // The cursor stops at the oldest row of the page, calls and thinking
-        // blocks included: a page cut to its newest rows can end inside a
-        // stretch of calls whose first message row lies above them. A moment
-        // taken from a call row names no message seq, so every message at that
-        // moment stays in the older page (the window merges repeated rows).
-        let nextBeforeAt: number | null = firstPos?.at ?? null
-        let nextBeforeSeq: number | null = firstPos?.seq ?? null
-        const oldestRow = messages.length > 0 ? messages[0]! : null
-        if (oldestRow && (nextBeforeAt === null || oldestRow.createdAt < nextBeforeAt)) {
-            nextBeforeAt = oldestRow.createdAt
-            nextBeforeSeq = BEFORE_ANY_SEQ
-            if (beforeAt !== null && nextBeforeAt === beforeAt && beforeSeq !== null && nextBeforeSeq >= beforeSeq) {
-                nextBeforeSeq = beforeSeq - 1
-            }
-        }
-        const page: NonNullable<MessagesResponse['page']> = {
-            direction: 'before',
+        const page = {
+            direction: 'latest' as const,
             limit,
             epoch,
             reset: false,
             nextBeforeSeq,
-            nextBeforeAt,
+            nextBeforeAt: nextBeforeSeq !== null ? (firstAt ?? lastAt ?? 0) : null,
             nextAfterSeq: null,
             nextAfterAt: null,
-            snapshotHeadSeq: lastPos?.seq ?? null,
-            snapshotHeadAt: lastPos?.at ?? null,
-            hasMore
+            snapshotHeadSeq: headPos?.seq ?? null,
+            snapshotHeadAt: headPos?.at ?? null,
+            hasMore: raw.hasMoreBefore === true,
+            // A page served at the tail is read through the head it was cut at —
+            // the old hub's rule, and the only thing that moves the read
+            // watermark on. The watermark itself is never the receipt: handed
+            // back, a session could be opened for ever and its new activity
+            // would never count as read.
+            readThroughRevision: Math.max(0, Math.trunc(dto.lastSeq))
         }
         return { body: { messages, page } }
     }
 
-    // `after`: the catch-up page the window merges into its timeline. Its
-    // `nextAfter*` is the newest position the page reaches; `snapshotHead*`
-    // is the session's head so the old window's loop guard stays fixed while
-    // it walks pages. When this page is the tail itself they coincide.
-    let head = lastPos
-    if (hasMore) {
-        try {
-            const headRaw = await coreRequest(ctx, 'GET', `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`, {
-                query: { order: 'position', limit: 1 }
-            })
-            const headRows = isRecord(headRaw) && Array.isArray(headRaw.messages) ? headRaw.messages.filter(isRecord) : []
-            const newest = headRows.length > 0 ? positionOfMessage(headRows[headRows.length - 1]!) : null
-            if (newest) head = newest
-        } catch {
-            // Keep what this page reached; the next sync tries again.
+    if (direction === 'before') {
+        const page = {
+            direction: 'before' as const,
+            limit,
+            epoch,
+            reset: false,
+            nextBeforeSeq,
+            nextBeforeAt: nextBeforeSeq !== null ? (firstAt ?? lastAt ?? 0) : null,
+            nextAfterSeq: null,
+            nextAfterAt: null,
+            snapshotHeadSeq: lastProjectedPos?.seq ?? null,
+            snapshotHeadAt: lastProjectedPos?.at ?? null,
+            hasMore: raw.hasMoreBefore === true
         }
+        return { body: { messages, page } }
     }
-    const page: NonNullable<MessagesResponse['page']> = {
-        direction: 'after',
+
+    const page = {
+        direction: 'after' as const,
         limit,
         epoch,
         reset: false,
         nextBeforeSeq: null,
         nextBeforeAt: null,
-        nextAfterSeq: lastPos?.seq ?? null,
-        nextAfterAt: lastPos?.at ?? null,
-        snapshotHeadSeq: head?.seq ?? null,
-        snapshotHeadAt: head?.at ?? null,
-        hasMore
+        nextAfterSeq,
+        nextAfterAt: nextAfterSeq !== null ? (lastAt ?? firstAt ?? 0) : null,
+        snapshotHeadSeq: headPos?.seq ?? null,
+        snapshotHeadAt: headPos?.at ?? null,
+        hasMore: raw.hasMoreAfter === true
     }
     return { body: { messages, page } }
 }
@@ -1979,7 +1785,7 @@ let defaultFacade: CoreFacade | null | undefined
  * the window only upserts — never drops them — so they would keep crowding the
  * newest messages out of a revisit.
  */
-const WINDOW_CACHE_REV = '2026-12-28-subagent-cleanup'
+const WINDOW_CACHE_REV = '2026-12-28-timeline-single-cursor'
 function resetStaleWindowCachesOnce(): void {
     try {
         if (typeof localStorage === 'undefined') return

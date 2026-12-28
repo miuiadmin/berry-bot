@@ -212,6 +212,14 @@ function sessionHandler(overrides: { session?: Record<string, unknown>; messages
         if (req.path === '/api/v1/sessions/s1/messages' && req.method === 'GET') {
             return { body: { messages: overrides.messages ?? [] } }
         }
+        if (req.path === '/api/v1/sessions/s1/timeline' && req.method === 'GET') {
+            return {
+                body: {
+                    kind: 'timeline', epoch: 7, rows: [], nextBefore: null, nextAfter: null,
+                    hasMoreBefore: false, hasMoreAfter: false, head: null, lastSeq: 50, transcriptSeq: 0
+                }
+            }
+        }
         if (req.path === '/api/v1/sessions/s1/messages' && req.method === 'POST') {
             return { status: 202, body: { commandId: 'cmd-1', state: 'dispatched', error: null } }
         }
@@ -349,340 +357,195 @@ describe('legacy route table — read routes', () => {
     })
 })
 
-describe('legacy route table — messages pagination', () => {
-    function pageRows(count: number, startSeq: number) {
-        return Array.from({ length: count }, (_, i) => ({
-            id: `m${startSeq + i}`,
-            seq: startSeq + i,
-            role: i === 0 ? 'user' : 'assistant',
-            content: { type: 'text', text: `msg ${startSeq + i}` },
-            createdAt: 1_000 + (startSeq + i) * 10,
-            deliveryState: 'sent'
-        }))
+describe('legacy route table — messages pagination (timeline cursor)', () => {
+    const messageRow = (id: string, seq: number, createdAt: number, overrides: Record<string, unknown> = {}) => ({
+        kind: 'message',
+        seq,
+        id,
+        localId: null,
+        role: 'user',
+        content: { type: 'text', text: id },
+        createdAt,
+        invokedAt: null,
+        deliveryState: 'sent',
+        ...overrides
+    })
+
+    const timelineBody = (overrides: Record<string, unknown> = {}) => ({
+        kind: 'timeline',
+        epoch: 7,
+        rows: [],
+        nextBefore: null,
+        nextAfter: null,
+        hasMoreBefore: false,
+        hasMoreAfter: false,
+        head: null,
+        lastSeq: 50,
+        transcriptSeq: 0,
+        ...overrides
+    })
+
+    const withTimeline = (
+        body: Record<string, unknown> | ((req: { query: Record<string, string> }) => Record<string, unknown>),
+        status = 200
+    ): FakeHttpHandler => (req) => {
+        if (req.path === '/api/v1/sessions/s1/timeline') {
+            return { status, body: typeof body === 'function' ? body(req) : body }
+        }
+        return sessionHandler()(req)
     }
 
-    it('latest page asks hub for limit+1, drops the extra oldest row, and synthesizes the legacy page', async () => {
-        const rows = pageRows(21, 1)
-        // one legacy-raw row to prove pass-through
-        rows[5] = {
-            id: 'm-legacy', seq: 6, role: 'user',
-            content: { type: 'legacy', raw: { role: 'agent', content: { type: 'output', data: { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'old text' }] } } } } },
-            createdAt: 1_060, deliveryState: 'sent'
-        } as never
-        const h = createHarness(sessionHandler({ messages: rows }), { search: '?coreNamespace=all' })
+    it('latest page is one timeline read: rows pass through, cursors and head come from the hub', async () => {
+        const rows = [
+            messageRow('m1', 2, 1020, {
+                role: 'assistant',
+                deliveredState: undefined,
+                content: { type: 'legacy', raw: { role: 'agent', content: { type: 'output', data: { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'old text' }] } } } } }
+            }),
+            messageRow('m2', 3, 1030, { role: 'assistant', content: { type: 'text', text: '答案' } })
+        ]
+        const h = createHarness(withTimeline(timelineBody({
+            rows, nextBefore: '7:2', head: { seq: 3, at: 1030 }, hasMoreBefore: true
+        })))
         const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20&withRowHashes=1&minConversation=1')
-        const msgReq = h.requests.find((r) => r.path === '/api/v1/sessions/s1/messages')!
-        expect(msgReq.query).toEqual({ order: 'position', limit: '21' })
+        const req = h.requests.find((r) => r.path === '/api/v1/sessions/s1/timeline')!
+        expect(req.query).toEqual({ limit: '20' })
+        expect(h.requests.some((r) => r.path.endsWith('/transcript'))).toBe(false)
         const messages = res.json.messages as Array<Record<string, unknown>>
-        expect(messages).toHaveLength(20)
-        expect(messages.map((m) => m.seq)).toEqual(Array.from({ length: 20 }, (_, i) => i + 2))
+        expect(messages.map((m) => m.id)).toEqual(['m1', 'm2'])
+        expect(messages[0]).toMatchObject({ role: 'assistant', text: 'old text', seq: 2 })
+        expect((messages[0]!.content as Record<string, unknown>).role).toBe('agent')
+        expect(messages[1]).toMatchObject({ id: 'm2', seq: 3 })
         const page = res.json.page as Record<string, unknown>
         expect(page).toMatchObject({
             direction: 'latest', limit: 20, epoch: 7, reset: false,
-            nextBeforeSeq: 2, nextBeforeAt: 1_020, snapshotHeadSeq: 21, snapshotHeadAt: 1_210, hasMore: true
+            nextBeforeSeq: 2, nextBeforeAt: 1020, snapshotHeadSeq: 3, snapshotHeadAt: 1030,
+            hasMore: true, readThroughRevision: 50
         })
         expect(page.nextAfterSeq).toBeNull()
-        const legacy = messages.find((m) => m.id === 'm-legacy')!
-        expect((legacy.content as Record<string, unknown>).role).toBe('agent')
-        expect((legacy.content as Record<string, unknown>).content).toBeTruthy()
-        expect(legacy).toMatchObject({ role: 'assistant', text: 'old text' })
-        expect(messages[0]).toMatchObject({ role: 'assistant', text: 'msg 2' })
-        expect((messages[0]!.content as Record<string, unknown>).role).toBe('agent')
+        for (const message of messages) expect(typeof message.rowHash).toBe('string')
     })
 
-    it('a page at the tail is read through the session head, never through the watermark already read', async () => {
-        // s1: head 50, watermark 10. Handing the watermark back would leave the
-        // session unread for ever, however often it were opened.
-        const h = createHarness(sessionHandler({ messages: pageRows(3, 48) }))
-        const latest = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20')
-        expect((latest.json.page as Record<string, unknown>).readThroughRevision).toBe(50)
-        const before = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20&beforeSeq=48&beforeAt=1_480')
-        expect((before.json.page as Record<string, unknown>).readThroughRevision).toBeUndefined()
-    })
-
-    it('before page forwards before=seq and drops the oldest extra row; hasMore false when short', async () => {
-        const h = createHarness(sessionHandler({ messages: pageRows(201, 600) }))
+    it('before page maps the cursor to the journal seq and reports the hub boundary', async () => {
+        const rows = [
+            messageRow('m601', 601, 7010, { role: 'assistant' }),
+            messageRow('m602', 602, 7020, { role: 'assistant' })
+        ]
+        const h = createHarness(withTimeline(timelineBody({
+            rows, nextBefore: '7:601', hasMoreBefore: true, head: { seq: 602, at: 7020 }
+        })))
         const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=200&beforeSeq=801&beforeAt=5000')
-        const msgReq = h.requests.find((r) => r.path === '/api/v1/sessions/s1/messages')!
-        expect(msgReq.query).toEqual({ order: 'position', limit: '201', before: '801', beforeAt: '5000' })
-        const messages = res.json.messages as Array<Record<string, unknown>>
-        expect(messages).toHaveLength(200)
-        expect(messages[0]!.seq).toBe(601)
-        expect(messages[199]!.seq).toBe(800)
+        const req = h.requests.find((r) => r.path === '/api/v1/sessions/s1/timeline')!
+        expect(req.query).toEqual({ limit: '200', before: '7:801' })
+        expect((res.json.messages as Array<Record<string, unknown>>).map((m) => m.seq)).toEqual([601, 602])
         expect(res.json.page).toMatchObject({
-            direction: 'before', limit: 200, epoch: 7, hasMore: true, nextBeforeSeq: 601, nextBeforeAt: 7_010
+            direction: 'before', limit: 200, epoch: 7, reset: false,
+            nextBeforeSeq: 601, nextBeforeAt: 7010, snapshotHeadSeq: 602, snapshotHeadAt: 7020,
+            hasMore: true
         })
-
-        // short page: no extra row, hasMore false
-        const hShort = createHarness(sessionHandler({ messages: pageRows(10, 1) }))
-        const short = await call(hShort.facade, 'GET', '/api/sessions/s1/messages?limit=20')
-        expect(short.json.page).toMatchObject({ direction: 'latest', hasMore: false, nextBeforeSeq: 1, snapshotHeadSeq: 10 })
     })
 
-    it('beforeAt alone pages by timeline position (position cursor, seq is open-ended)', async () => {
-        const h = createHarness(sessionHandler({ messages: pageRows(5, 1) }))
+    it('a position-only cursor (no seq) has no timeline page and is counted', async () => {
+        const h = createHarness(withTimeline(timelineBody()))
         const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20&beforeAt=1040')
         expect(res.status).toBe(200)
-        const msgReq = h.requests.find((r) => r.path === '/api/v1/sessions/s1/messages')!
-        expect(msgReq.query).toEqual({ order: 'position', limit: '21', beforeAt: '1040', before: '9223372036854775807' })
-        expect(res.json.messages).toHaveLength(5)
-        expect(res.json.page).toMatchObject({
-            direction: 'before', limit: 20, hasMore: false, nextBeforeSeq: 1, nextBeforeAt: 1_010
-        })
+        expect(res.json.messages).toEqual([])
+        expect(res.json.page).toMatchObject({ direction: 'before', hasMore: false, nextBeforeSeq: null })
+        expect(h.requests.some((r) => r.path.endsWith('/timeline'))).toBe(false)
+        expect(h.facade.diagnostics.messagesAfterFallback).toBe(1)
     })
 
-    it('a page read before a cursor keeps at most what the window can prepend, and its cursor stops at its oldest row', async () => {
-        // Five messages near 5_000 and 320 thinking blocks whose streams began
-        // earlier: their rows sit before every message. Together 325 rows leave
-        // the 800-row window no room if brought whole, so the page keeps its
-        // newest 300 and hands the rest to the next older page.
-        const messages = pageRows(5, 1).map((row, i) => ({ ...row, createdAt: 5_000 + i * 10 }))
-        const withTranscript: FakeHttpHandler = (req) => {
-            if (req.path === '/api/v1/sessions/s1/transcript') {
-                return {
-                    body: {
-                        tools: [],
-                        reasoning: Array.from({ length: 320 }, (_, i) => ({
-                            id: `think-${i}`, streamId: `think-${i}`, itemId: null,
-                            startedAt: 1_000 + i, settledAt: 5_500, text: `t${i}`
-                        })),
-                        toolsTruncated: false, oldestToolAt: null
-                    }
-                }
-            }
-            if (req.path === '/api/v1/sessions/s1/messages') return { body: { messages } }
-            return sessionHandler()(req)
-        }
-        const h = createHarness(withTranscript)
-        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20&beforeSeq=9&beforeAt=6000')
-        const rows = res.json.messages as Array<Record<string, unknown>>
-        expect(rows).toHaveLength(300)
-        expect(rows[0]).toMatchObject({ id: 'live-stream:think-25', createdAt: 1_025 })
-        expect(rows[rows.length - 1]).toMatchObject({ id: 'm5', createdAt: 5_040 })
-        // The cursor is the oldest kept row's moment, not the oldest message's;
-        // no message seq belongs to that moment, so every message at it (and
-        // every older one) stays in the next page.
-        expect(res.json.page).toMatchObject({
-            direction: 'before', hasMore: true,
-            nextBeforeAt: 1_025,
-            nextBeforeSeq: 9_007_199_254_740_991
-        })
-    })
-
-    it('a page shows an image a tool returned right after the result row, as the generated-image row of its file', async () => {
-        const base = sessionHandler({ messages: pageRows(4, 1) })
-        const withImage: FakeHttpHandler = (req) => {
-            if (req.path === '/api/v1/sessions/s1/transcript') {
-                return {
-                    body: {
-                        tools: [{
-                            callId: 'call_img', startedAt: 1_015, completedAt: 1_016,
-                            tool: {
-                                callId: 'call_img', name: 'Read', status: 'completed',
-                                output: [
-                                    { type: 'text', text: 'the screenshot' },
-                                    { type: 'image', source: { type: 'file', file_id: 'file_imgabc', media_type: 'image/png' }, image_id: 'file_imgabc', file_name: 'Read-49779094.png' }
-                                ]
-                            }
-                        }],
-                        reasoning: [], toolsTruncated: false, oldestToolAt: null
-                    }
-                }
-            }
-            return base(req)
-        }
-        const h = createHarness(withImage)
-        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20')
-        const rows = res.json.messages as Array<Record<string, unknown>>
-        const at = rows.findIndex((row) => row.id === 'tool-result:call_img')
-        expect(at).toBeGreaterThan(-1)
-        expect(rows[at + 1]).toMatchObject({
-            id: 'image:call_img:file_imgabc',
-            createdAt: 1_017,
-            invokedAt: null,
-            role: 'assistant'
-        })
-        expect((rows[at + 1]!.content as { content: { data: Record<string, unknown> } }).content.data).toMatchObject({
-            type: 'generated-image', imageId: 'file_imgabc', fileName: 'Read-49779094.png', mimeType: 'image/png',
-            source: { ingress: 'tool_result', toolCallId: 'call_img', toolName: 'Read' }
-        })
-    })
-
-    it('a page carries the tool calls and thinking blocks of its stretch, each where it happened', async () => {
-        // Rows every 10 ms from 1_010; a call between the first two rows, a
-        // thinking block before the last answer.
-        const base = sessionHandler({ messages: pageRows(4, 1) })
-        const withTranscript: FakeHttpHandler = (req) => {
-            if (req.path === '/api/v1/sessions/s1/transcript') {
-                return {
-                    body: {
-                        tools: [
-                            {
-                                callId: 'call_a', startedAt: 1_015, completedAt: 1_017,
-                                tool: { callId: 'call_a', name: 'Bash', kind: 'execute', status: 'completed', input: { command: 'ls' }, output: 'a' }
-                            }
-                        ],
-                        reasoning: [
-                            { id: 'think-turn_2', streamId: 'think-turn_2', itemId: 'think-turn_2', startedAt: 1_034, settledAt: 1_035, text: 'thinking…' },
-                            // A restarted runner gave an earlier turn the same stream id.
-                            { id: 'think-turn_2#9', streamId: 'think-turn_2', itemId: null, startedAt: 1_012, settledAt: 1_013, text: 'earlier turn' }
-                        ],
-                        toolsTruncated: false,
-                        oldestToolAt: null
-                    }
-                }
-            }
-            return base(req)
-        }
-        const h = createHarness(withTranscript)
-        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20&withRowHashes=1&minConversation=1')
-        expect(h.requests.find((r) => r.path === '/api/v1/sessions/s1/transcript')!.query).toEqual({
-            since: '1010', maxTools: '130', maxReasoning: '80'
-        })
-        const messages = res.json.messages as Array<Record<string, unknown>>
-        expect(messages.map((m) => m.id)).toEqual([
-            'm1', 'live-stream:think-turn_2#9', 'tool-call:call_a', 'tool-result:call_a', 'm2', 'm3', 'live-stream:think-turn_2', 'm4'
-        ])
-        const callRow = messages[2]!
-        expect(callRow).toMatchObject({ seq: null, createdAt: 1_015, invokedAt: null, role: 'assistant' })
-        expect((callRow.content as { content: { data: { message: { content: Array<{ type: string; name: string }> } } } }).content.data.message.content[0]).toMatchObject({ type: 'tool_use', id: 'call_a', name: 'Bash' })
-        const resultRow = messages[3]!
-        expect(resultRow).toMatchObject({ createdAt: 1_017, invokedAt: null })
-        // Every row of the page, the transcript's included, carries the
-        // fingerprint a reconcile compares to leave the list alone.
-        for (const row of messages) expect(typeof row.rowHash).toBe('string')
-        // The thinking block is the stream's settled line: no `live` mark.
-        const block = (messages[6]!.content as { content: { data: Record<string, unknown> } }).content.data
-        expect(block).toEqual({ type: 'reasoning', id: 'think-turn_2', message: 'thinking…' })
-        // Cursors and the head are the message rows' alone.
-        expect(res.json.page).toMatchObject({
-            direction: 'latest', hasMore: false, nextBeforeSeq: 1, nextBeforeAt: 1_010, snapshotHeadSeq: 4, snapshotHeadAt: 1_040
-        })
-    })
-
-    it('a stretch with more calls than the page brings is cut where the returned calls begin', async () => {
-        const base = sessionHandler({ messages: pageRows(6, 1) })
-        const withTranscript: FakeHttpHandler = (req) => {
-            if (req.path === '/api/v1/sessions/s1/transcript') {
-                return {
-                    body: {
-                        tools: [{ callId: 'call_late', startedAt: 1_042, completedAt: 1_043, tool: { callId: 'call_late', name: 'Read', status: 'completed' } }],
-                        reasoning: [{ id: 'think-old', streamId: 'think-old', itemId: null, startedAt: 1_012, settledAt: 1_013, text: 'before the cut' }],
-                        toolsTruncated: true,
-                        oldestToolAt: 1_042
-                    }
-                }
-            }
-            return base(req)
-        }
-        const h = createHarness(withTranscript)
-        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20')
-        const messages = res.json.messages as Array<Record<string, unknown>>
-        // Rows before the oldest call returned are an older page's.
-        expect(messages.map((m) => m.id)).toEqual(['tool-call:call_late', 'tool-result:call_late', 'm5', 'm6'])
-        expect(res.json.page).toMatchObject({ hasMore: true, nextBeforeSeq: 5, nextBeforeAt: 1_050, snapshotHeadSeq: 6, snapshotHeadAt: 1_060 })
-    })
-
-    it('the newest message row stays even when every returned call came after it', async () => {
-        const base = sessionHandler({ messages: pageRows(3, 1) })
-        const withTranscript: FakeHttpHandler = (req) => {
-            if (req.path === '/api/v1/sessions/s1/transcript') {
-                return {
-                    body: {
-                        tools: [{ callId: 'c', startedAt: 2_000, completedAt: 2_001, tool: { callId: 'c', name: 'Read', status: 'completed' } }],
-                        reasoning: [], toolsTruncated: true, oldestToolAt: 2_000
-                    }
-                }
-            }
-            return base(req)
-        }
-        const h = createHarness(withTranscript)
-        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20')
-        const messages = res.json.messages as Array<Record<string, unknown>>
-        expect(messages.map((m) => m.id)).toEqual(['m3', 'tool-call:c', 'tool-result:c'])
-        expect(res.json.page).toMatchObject({ hasMore: true, nextBeforeSeq: 3, nextBeforeAt: 1_030 })
-    })
-
-    it('a transcript read that fails fails the page; a hub without the read gives the messages alone', async () => {
-        const failing: FakeHttpHandler = (req) => {
-            if (req.path === '/api/v1/sessions/s1/transcript') {
-                return { status: 503, body: { error: { code: 'unavailable', message: 'later' } } }
-            }
-            return sessionHandler({ messages: pageRows(3, 1) })(req)
-        }
-        const h = createHarness(failing)
-        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20')
-        // Not a page of three messages with the calls missing: the window
-        // would take it as the truth and drop the rows it shows.
-        expect(res.status).toBe(503)
-
-        const older: FakeHttpHandler = (req) => {
-            if (req.path === '/api/v1/sessions/s1/transcript') {
-                return { status: 404, body: { error: { code: 'not_found', message: 'no route' } } }
-            }
-            return sessionHandler({ messages: pageRows(3, 1) })(req)
-        }
-        const plain = createHarness(older)
-        const kept = await call(plain.facade, 'GET', '/api/sessions/s1/messages?limit=20')
-        expect(kept.status).toBe(200)
-        expect((kept.json.messages as unknown[]).map((m) => (m as { id: string }).id)).toEqual(['m1', 'm2', 'm3'])
-    })
-
-    it('a page read before a cursor asks for the stretch up to it, and a hub without the transcript gives the messages alone', async () => {
-        const base = sessionHandler({ messages: pageRows(3, 6) })
-        const h = createHarness(base)
-        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20&beforeSeq=6&beforeAt=1060')
-        expect(res.status).toBe(200)
-        expect((res.json.messages as unknown[]).map((m) => (m as { id: string }).id)).toEqual(['m6', 'm7', 'm8'])
-        const asked = h.requests.find((r) => r.path === '/api/v1/sessions/s1/transcript')
-        expect(asked!.query).toMatchObject({ since: '1060', until: '1060' })
-
-        const limited = createHarness(base)
-        await call(limited.facade, 'GET', '/api/sessions/s1/messages?limit=20&beforeSeq=8')
-        expect(limited.requests.some((r) => r.path === '/api/v1/sessions/s1/transcript')).toBe(false)
-    })
-
-    it('catch-up after* is an after page by timeline position, not a latest reset', async () => {
-        const h = createHarness(sessionHandler({ messages: pageRows(5, 10) }))
+    it('after page maps after/until to journal cursors and reports the session head', async () => {
+        const rows = [messageRow('m10', 10, 1100), messageRow('m11', 11, 1110)]
+        const h = createHarness(withTimeline(timelineBody({
+            rows, nextAfter: '7:11', hasMoreAfter: true, head: { seq: 99, at: 1990 }
+        })))
         const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?afterAt=100&afterSeq=2&limit=20&untilAt=99999&untilSeq=99')
-        const msgReq = h.requests.find((r) => r.path === '/api/v1/sessions/s1/messages')!
-        expect(msgReq.query).toEqual({
-            order: 'position', limit: '21', afterAt: '100', after: '2', untilAt: '99999', until: '99'
-        })
+        const req = h.requests.find((r) => r.path === '/api/v1/sessions/s1/timeline')!
+        expect(req.query).toEqual({ limit: '20', after: '7:2', before: '7:100' })
         const page = res.json.page as Record<string, unknown>
         expect(page).toMatchObject({
-            direction: 'after', epoch: 7, hasMore: false,
-            nextBeforeSeq: null, nextBeforeAt: null, nextAfterSeq: 14, nextAfterAt: 1_140,
-            snapshotHeadSeq: 14, snapshotHeadAt: 1_140
+            direction: 'after', limit: 20, epoch: 7, reset: false,
+            nextBeforeSeq: null, nextBeforeAt: null, nextAfterSeq: 11, nextAfterAt: 1110,
+            snapshotHeadSeq: 99, snapshotHeadAt: 1990, hasMore: true
         })
         expect(page.readThroughRevision).toBeUndefined()
         expect(h.facade.diagnostics.messagesAfterFallback).toBe(0)
     })
 
-    it('an after page with more rows reports the session head as the snapshot head', async () => {
+    it('maps tool calls, results with their images, and thinking blocks into the old rows', async () => {
+        const toolA = { callId: 'call_a', name: 'Bash', kind: 'execute', status: 'completed', input: { command: 'ls' }, output: 'a' }
+        const toolImg = {
+            callId: 'call_img', name: 'Read', status: 'completed',
+            output: [
+                { type: 'text', text: 'the screenshot' },
+                { type: 'image', source: { type: 'file', file_id: 'file_imgabc', media_type: 'image/png' }, image_id: 'file_imgabc', file_name: 'Read-49779094.png' }
+            ]
+        }
+        const rows = [
+            messageRow('m1', 1, 1010),
+            { kind: 'reasoning', seq: 2, id: 'think-a', streamId: 'think-a', itemId: 'think-a', startedAt: 1012, settledAt: 1013, text: 'thinking…' },
+            { kind: 'toolCall', seq: 3, callId: 'call_a', startedAt: 1015, tool: toolA },
+            { kind: 'toolResult', seq: 4, callId: 'call_a', completedAt: 1017, tool: toolA },
+            { kind: 'toolCall', seq: 5, callId: 'call_img', startedAt: 1020, tool: toolImg },
+            { kind: 'toolResult', seq: 6, callId: 'call_img', completedAt: 1022, tool: toolImg },
+            messageRow('m2', 7, 1090, { role: 'assistant', content: { type: 'text', text: 'done' } })
+        ]
+        const h = createHarness(withTimeline(timelineBody({
+            rows, nextBefore: '7:1', head: { seq: 7, at: 1090 }, hasMoreBefore: false
+        })))
+        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20&withRowHashes=1&minConversation=1')
+        const messages = res.json.messages as Array<Record<string, unknown>>
+        expect(messages.map((m) => m.id)).toEqual([
+            'm1', 'live-stream:think-a', 'tool-call:call_a', 'tool-result:call_a',
+            'tool-call:call_img', 'tool-result:call_img', 'image:call_img:file_imgabc', 'm2'
+        ])
+        const callRow = messages[2]!
+        expect(callRow).toMatchObject({ seq: null, createdAt: 1015, invokedAt: null, role: 'assistant' })
+        expect((callRow.content as { content: { data: { message: { content: Array<{ type: string; name: string }> } } } }).content.data.message.content[0]).toMatchObject({ type: 'tool_use', id: 'call_a', name: 'Bash' })
+        const resultRow = messages[3]!
+        expect(resultRow).toMatchObject({ createdAt: 1017, invokedAt: null })
+        const image = messages[6]!
+        expect(image).toMatchObject({ createdAt: 1023, invokedAt: null, role: 'assistant' })
+        expect((image.content as { content: { data: Record<string, unknown> } }).content.data).toMatchObject({
+            type: 'generated-image', imageId: 'file_imgabc', fileName: 'Read-49779094.png', mimeType: 'image/png',
+            source: { ingress: 'tool_result', toolCallId: 'call_img', toolName: 'Read' }
+        })
+        const block = (messages[1]!.content as { content: { data: Record<string, unknown> } }).content.data
+        expect(block).toEqual({ type: 'reasoning', id: 'think-a', message: 'thinking…' })
+        for (const row of messages) expect(typeof row.rowHash).toBe('string')
+    })
+
+    it('an epoch-moved cursor asks for a reset with the fresh epoch', async () => {
         const h = createHarness((req) => {
-            if (req.path === '/api/v1/sessions/s1/messages') {
-                const q = new URLSearchParams(req.query)
-                if (q.get('limit') === '1') return { body: { messages: [{ ...pageRows(1, 99)[0], createdAt: 1_990 }] } }
-                if (q.get('afterAt')) return { body: { messages: pageRows(3, 10) } }
+            if (req.path === '/api/v1/sessions/s1/timeline') {
+                return { body: { kind: 'snapshot_required', reason: 'epoch_changed', epoch: 8 } }
+            }
+            if (req.path === '/api/v1/sessions/s1' && req.method === 'GET') {
+                return { body: { session: { ...dtoOf('s1'), epoch: 8 } } }
             }
             return sessionHandler()(req)
         })
-        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?afterAt=100&afterSeq=2&limit=2')
-        expect(res.json.page).toMatchObject({
-            direction: 'after', hasMore: true, nextAfterSeq: 11, nextAfterAt: 1_110,
-            snapshotHeadSeq: 99, snapshotHeadAt: 1_990
-        })
-        expect((res.json.messages as unknown[]).length).toBe(2)
+        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20&beforeSeq=5&beforeAt=1050')
+        expect(res.status).toBe(200)
+        expect(res.json.messages).toEqual([])
+        expect(res.json.page).toMatchObject({ direction: 'before', epoch: 8, reset: true, hasMore: false })
+    })
+
+    it('a failed timeline read fails the page instead of returning rows without tools', async () => {
+        const h = createHarness(withTimeline(timelineBody(), 503))
+        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20')
+        expect(res.status).toBe(503)
     })
 
     it('rows carry a stable rowHash so an unchanged poll keeps row identity', async () => {
-        const h = createHarness(sessionHandler({ messages: pageRows(3, 1) }))
+        const rows = [messageRow('m1', 1, 1010), messageRow('m2', 2, 1020)]
+        const h = createHarness(withTimeline(timelineBody({ rows })))
         const first = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20')
         const second = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20')
         const hashes = (res: typeof first) => (res.json.messages as Array<Record<string, unknown>>).map((m) => m.rowHash)
-        expect(hashes(first)).toHaveLength(3)
-        expect(hashes(first).every((h) => typeof h === 'string' && h.length > 0)).toBe(true)
+        expect(hashes(first)).toHaveLength(2)
+        expect(hashes(first).every((hash) => typeof hash === 'string' && hash.length > 0)).toBe(true)
         expect(hashes(second)).toEqual(hashes(first))
     })
 })

@@ -248,8 +248,15 @@ describe('ApiClient + real CoreFacade (integration through the hook)', () => {
                     }
                 }
             }
-            if (req.path === '/api/v1/sessions/s1/messages') {
-                return { body: { messages: [{ id: 'm1', seq: 1, role: 'user', content: { type: 'text', text: 'hi' }, createdAt: 150, deliveryState: 'sent' }] } }
+            if (req.path === '/api/v1/sessions/s1/timeline') {
+                return {
+                    body: {
+                        kind: 'timeline', epoch: 1,
+                        rows: [{ kind: 'message', seq: 1, id: 'm1', localId: null, role: 'user', content: { type: 'text', text: 'hi' }, createdAt: 150, invokedAt: null, deliveryState: 'sent' }],
+                        nextBefore: null, nextAfter: null, hasMoreBefore: false, hasMoreAfter: false,
+                        head: { seq: 1, at: 150 }, lastSeq: 5, transcriptSeq: 0
+                    }
+                }
             }
             if (req.path === '/api/v1/sessions/s1/prompt') {
                 return { status: 202, body: { commandId: 'c1', state: 'dispatched', error: null } }
