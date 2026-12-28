@@ -17,7 +17,7 @@ Berry Bot 正在从 TypeScript 栈（`hub/`、`cli/`）迁到 Rust 栈（`rust/c
    - **部署后在后台跑一次全量**：`bash rust/scripts/check.sh`（带 `BERRY_TEST_MYSQL_URL`）与 Web 的 `vitest` + `tsc`，在单独的干净工作树里跑（私有 `CARGO_TARGET_DIR`；不要在主工作树里跑 cargo；不要同时跑两个 vitest）。红的要么修，要么当场写明原因并记进切流记录——不许当「既有失败」带着走。
    - **该有测试的地方上线前就有**：投递/队列路径、丢数据、重复执行，加上新写的 SQL 与请求结构体。带库测试必须真的带库：`BERRY_TEST_MYSQL_URL` 没设时它们静默跳过、照样显示绿色，所以 `cargo test` 要带 `--no-fail-fast`，并确认没有跳过。
    - **部署后的核对要像用户的环境**：持久 profile（带旧 Service Worker 的壳）、中文内容、一台正忙的 runner——打开旧会话、发一条带工具调用的中文、未读清掉、列表 5 秒内变、上翻一页不甩飞。`/health` 200、未登录 401、全新 profile 里的英文会话，都不算核对。
-   重构期何时结束由用户定（判据待定）；定了以后下文「Verification and Completion」的全量要求恢复。复盘与验收标准：`~/code/test/文档/技术调研/Berry-Rust迁移复盘-补丁潮根因与架构优化-2026-12-28.md` §3.4、§5。
+   重构期结束判据（2026-12-28 定，即 M7.4 里程碑）：**时间线单游标（M7.4）完成且 Web Parity 100%**。到点起下文「Verification and Completion」的全量要求恢复，部署前必须带库全量 `bash rust/scripts/check.sh`（skip=0）与 Web `vitest` + `tsc`，CI 必过。复盘与验收标准：`~/code/test/文档/技术调研/Berry-Rust迁移复盘-补丁潮根因与架构优化-2026-12-28.md` §3.4、§5。
 4. **计划和进度写进文档**：Parity 清单与 W0–W4 计划在 `~/code/test/文档/技术调研/Berry-Rust改造Parity清单-2026-12-26.md`、`…全面复盘与旧Web改造计划-2026-12-26.md`，切流与部署记录在 `~/code/test/文档/运维状态/Berry-Rust切流记录-2026-12-27.md`，Rust 栈的设计在 `rust/docs/architecture.md`、`rust/docs/protocol-v1.md`。每落地一批就更新，文档仓库只改不提交。
 5. **部署（2026-12-28 起中枢只有一个入口）**：中枢用 `bash rust/deploy/scripts/deploy-hub.sh`——从 `rust-rewrite` 的当前 tip 开干净工作树构建，换装前对生产库做迁移预检，换完过健康门禁，不过就自动回滚，并写台账。不要手工 `install`/`mv` 中枢二进制，不要从落后于 tip 的工作树出构建。中枢、本机 Runner、Web 三件按需更换；旧中枢（3006）与 nginx 不动。Web 用 `bash rust/deploy/scripts/deploy-web.sh`，同样只从 tip 构建。细则见下文「部署与迁移纪律」与 [rust/deploy/README.md](rust/deploy/README.md)。
 
