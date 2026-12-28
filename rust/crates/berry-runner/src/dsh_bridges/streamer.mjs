@@ -353,7 +353,7 @@ export function apply(ctx) {
             const sessionId = String(session && session.id ? session.id : '')
             if (!sessionId || !event || typeof event !== 'object') return
             const data = event.data && typeof event.data === 'object' ? event.data : {}
-            if (event.type === 'subagent/catalog') {
+            if (event.type === 'subagent/catalog' || event.type === 'tool-workflow/agent-start') {
                 const childId = typeof data.childId === 'string' ? data.childId : String(data.childId || '')
                 if (childId) {
                     const label = shortText(data.label, 200) || shortText(data.name, 200) || childId.slice(0, 8)
