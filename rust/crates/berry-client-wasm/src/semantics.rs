@@ -206,9 +206,9 @@ mod tests {
 // ---------------------------------------------------------------------------
 
 use berry_protocol::session_list::{
-    SessionListRow, deduplicate_session_ids, filter_session_ids_for_list_status,
-    filter_working_session_ids, is_sidebar_empty_session_stub, prepare_sidebar_session_ids,
-    session_dedup_key, should_show_session_in_sidebar,
+    SessionListRow, bucket_running_session_ids, deduplicate_session_ids,
+    filter_session_ids_for_list_status, filter_working_session_ids, is_sidebar_empty_session_stub,
+    prepare_sidebar_session_ids, session_dedup_key, should_show_session_in_sidebar,
 };
 
 fn list_row(row_json: &str) -> Result<SessionListRow, String> {
@@ -277,4 +277,23 @@ pub fn session_should_show_json(row_json: &str, selected: Option<&str>) -> Resul
 
 pub fn session_is_stub_json(row_json: &str) -> Result<bool, String> {
     Ok(is_sidebar_empty_session_stub(&list_row(row_json)?))
+}
+
+/// The In progress buckets (`jobs` / `working` / `pending`) as JSON id arrays.
+pub fn bucket_running_sessions_json(
+    rows_json: &str,
+    mode: &str,
+    now: i64,
+) -> Result<String, String> {
+    let buckets = bucket_running_session_ids(
+        &list_rows(rows_json)?,
+        PinInProgressMode::from_str(mode),
+        now,
+    );
+    serde_json::to_string(&json!({
+        "jobs": buckets.jobs,
+        "working": buckets.working,
+        "pending": buckets.pending,
+    }))
+    .map_err(|err| err.to_string())
 }

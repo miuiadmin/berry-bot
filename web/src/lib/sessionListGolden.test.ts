@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { SessionSummary } from '@/types/api'
 import {
+    bucketRunningSessions,
     deduplicateSessionsByAgentId,
     filterSessionsForListStatus,
     filterWorkingSessionsOnly,
@@ -50,6 +51,13 @@ describe('session list golden (Rust ↔ TS)', () => {
                 case 'working_filter':
                     expect(ids(filterWorkingSessionsOnly(rows(c), selected)), c.name).toEqual(c.expected)
                     break
+                case 'running_buckets': {
+                    const buckets = bucketRunningSessions(rows(c), c.mode, undefined, c.now)
+                    expect(ids(buckets.jobs), `${c.name}: jobs`).toEqual(c.expected.jobs)
+                    expect(ids(buckets.working), `${c.name}: working`).toEqual(c.expected.working)
+                    expect(ids(buckets.pending), `${c.name}: pending`).toEqual(c.expected.pending)
+                    break
+                }
                 default:
                     throw new Error(`unknown golden kind ${String(c.kind)}`)
             }

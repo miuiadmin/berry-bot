@@ -274,6 +274,27 @@ export function bucketRunningSessions(
     compare: (a: SessionSummary, b: SessionSummary) => number = compareSessionsByOrderKeyDesc,
     now = Date.now()
 ): Record<RunningBucketKey, SessionSummary[]> {
+    const wasm = getWasmSemantics()
+    if (wasm && typeof wasm.bucketRunningSessionsJson === 'function') {
+        try {
+            const out = JSON.parse(wasm.bucketRunningSessionsJson(
+                sessionRowsJson(sessions),
+                pinInProgressMode,
+                now
+            )) as { jobs?: string[]; working?: string[]; pending?: string[] }
+            if (Array.isArray(out.jobs) && Array.isArray(out.working) && Array.isArray(out.pending)) {
+                const buckets: Record<RunningBucketKey, SessionSummary[]> = {
+                    jobs: rowsFromIds(sessions, out.jobs),
+                    working: rowsFromIds(sessions, out.working),
+                    pending: rowsFromIds(sessions, out.pending)
+                }
+                for (const key of Object.keys(buckets) as RunningBucketKey[]) buckets[key].sort(compare)
+                return buckets
+            }
+        } catch {
+            /* fall back to the TS rule */
+        }
+    }
     const buckets = emptyRunningBuckets()
     if (pinInProgressMode === 'off') {
         return buckets

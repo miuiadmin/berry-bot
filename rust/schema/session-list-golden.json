@@ -1717,6 +1717,393 @@
         }
       ],
       "expected": []
+    },
+    {
+      "kind": "running_buckets",
+      "name": "buckets-quiet-connected-never-floats",
+      "mode": "all",
+      "now": 36000000,
+      "sessions": [
+        {
+          "id": "quiet",
+          "active": true,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": null,
+          "attachedJob": null
+        }
+      ],
+      "expected": {
+        "jobs": [],
+        "working": [],
+        "pending": []
+      }
+    },
+    {
+      "kind": "running_buckets",
+      "name": "buckets-archived-job-excluded",
+      "mode": "jobs",
+      "now": 36000000,
+      "sessions": [
+        {
+          "id": "arch",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/p",
+            "lifecycleState": "archived"
+          },
+          "attachedJob": {
+            "status": "running",
+            "heartbeatAt": 35940000,
+            "startedAt": 1,
+            "updatedAt": 1,
+            "key": "k",
+            "label": "L"
+          }
+        }
+      ],
+      "expected": {
+        "jobs": [],
+        "working": [],
+        "pending": []
+      }
+    },
+    {
+      "kind": "running_buckets",
+      "name": "buckets-archived-job-excluded-all",
+      "mode": "all",
+      "now": 36000000,
+      "sessions": [
+        {
+          "id": "arch",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/p",
+            "lifecycleState": "archived"
+          },
+          "attachedJob": {
+            "status": "running",
+            "heartbeatAt": 35940000,
+            "startedAt": 1,
+            "updatedAt": 1,
+            "key": "k",
+            "label": "L"
+          }
+        }
+      ],
+      "expected": {
+        "jobs": [],
+        "working": [],
+        "pending": []
+      }
+    },
+    {
+      "kind": "running_buckets",
+      "name": "buckets-stale-job-not-in-progress",
+      "mode": "jobs",
+      "now": 36000000,
+      "sessions": [
+        {
+          "id": "stale",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": null,
+          "attachedJob": {
+            "status": "running",
+            "heartbeatAt": 1,
+            "startedAt": 1,
+            "updatedAt": 1,
+            "key": "k",
+            "label": "L"
+          }
+        }
+      ],
+      "expected": {
+        "jobs": [],
+        "working": [],
+        "pending": []
+      }
+    },
+    {
+      "kind": "running_buckets",
+      "name": "buckets-fresh-sibling-keeps-job",
+      "mode": "jobs",
+      "now": 36000000,
+      "sessions": [
+        {
+          "id": "mixed",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": null,
+          "attachedJob": {
+            "status": "running",
+            "heartbeatAt": 1,
+            "startedAt": 1,
+            "updatedAt": 1,
+            "key": "k",
+            "label": "L",
+            "latestRunningHeartbeatAt": 35940000
+          }
+        }
+      ],
+      "expected": {
+        "jobs": [
+          "mixed"
+        ],
+        "working": [],
+        "pending": []
+      }
+    },
+    {
+      "kind": "running_buckets",
+      "name": "buckets-running-job-under-jobs",
+      "mode": "jobs",
+      "now": 36000000,
+      "sessions": [
+        {
+          "id": "job-1",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": null,
+          "attachedJob": {
+            "status": "running",
+            "heartbeatAt": 35940000,
+            "startedAt": 1,
+            "updatedAt": 1,
+            "key": "k",
+            "label": "L"
+          }
+        }
+      ],
+      "expected": {
+        "jobs": [
+          "job-1"
+        ],
+        "working": [],
+        "pending": []
+      }
+    },
+    {
+      "kind": "running_buckets",
+      "name": "buckets-bg-task-is-working",
+      "mode": "all",
+      "now": 36000000,
+      "sessions": [
+        {
+          "id": "bg",
+          "active": true,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 1,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": null,
+          "attachedJob": null
+        }
+      ],
+      "expected": {
+        "jobs": [],
+        "working": [
+          "bg"
+        ],
+        "pending": []
+      }
+    },
+    {
+      "kind": "running_buckets",
+      "name": "buckets-pending-request",
+      "mode": "all",
+      "now": 36000000,
+      "sessions": [
+        {
+          "id": "pend",
+          "active": true,
+          "thinking": false,
+          "pendingRequestsCount": 1,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": null,
+          "attachedJob": null
+        }
+      ],
+      "expected": {
+        "jobs": [],
+        "working": [],
+        "pending": [
+          "pend"
+        ]
+      }
+    },
+    {
+      "kind": "running_buckets",
+      "name": "buckets-pending-outranks-job",
+      "mode": "all",
+      "now": 36000000,
+      "sessions": [
+        {
+          "id": "job-1",
+          "active": true,
+          "thinking": false,
+          "pendingRequestsCount": 1,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": null,
+          "attachedJob": {
+            "status": "running",
+            "heartbeatAt": 35940000,
+            "startedAt": 1,
+            "updatedAt": 1,
+            "key": "k",
+            "label": "L"
+          }
+        }
+      ],
+      "expected": {
+        "jobs": [],
+        "working": [],
+        "pending": [
+          "job-1"
+        ]
+      }
+    },
+    {
+      "kind": "running_buckets",
+      "name": "buckets-thinking-is-working",
+      "mode": "all",
+      "now": 36000000,
+      "sessions": [
+        {
+          "id": "think",
+          "active": true,
+          "thinking": true,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": null,
+          "attachedJob": null
+        }
+      ],
+      "expected": {
+        "jobs": [],
+        "working": [
+          "think"
+        ],
+        "pending": []
+      }
+    },
+    {
+      "kind": "running_buckets",
+      "name": "buckets-pinned-rows-excluded",
+      "mode": "all",
+      "now": 36000000,
+      "sessions": [
+        {
+          "id": "pin-job",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": true,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": null,
+          "attachedJob": {
+            "status": "running",
+            "heartbeatAt": 35940000,
+            "startedAt": 1,
+            "updatedAt": 1,
+            "key": "k",
+            "label": "L"
+          }
+        },
+        {
+          "id": "offline",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": null,
+          "attachedJob": null
+        }
+      ],
+      "expected": {
+        "jobs": [],
+        "working": [],
+        "pending": []
+      }
+    },
+    {
+      "kind": "running_buckets",
+      "name": "buckets-mode-off-empty",
+      "mode": "off",
+      "now": 36000000,
+      "sessions": [
+        {
+          "id": "job-1",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": null,
+          "attachedJob": {
+            "status": "running",
+            "heartbeatAt": 35940000,
+            "startedAt": 1,
+            "updatedAt": 1,
+            "key": "k",
+            "label": "L"
+          }
+        }
+      ],
+      "expected": {
+        "jobs": [],
+        "working": [],
+        "pending": []
+      }
     }
   ]
 }

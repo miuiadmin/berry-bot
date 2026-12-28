@@ -6,6 +6,7 @@ import { classifySessionAttention, sessionIsUnread } from './sessionAttention'
 import { sessionJobState } from './attachedJob'
 import { hasInProgressJobSession, isPinnedInProgressSession } from './sessionInProgress'
 import {
+    bucketRunningSessions,
     deduplicateSessionsByAgentId,
     filterSessionsForListStatus,
     filterWorkingSessionsOnly,
@@ -60,6 +61,7 @@ const fakeWasm = () => ({
     sessionDedupKeyJson: vi.fn(() => 'wasm:key'),
     sessionShouldShowJson: vi.fn(() => true),
     sessionIsStubJson: vi.fn(() => false),
+    bucketRunningSessionsJson: vi.fn(() => JSON.stringify({ jobs: ['b'], working: [], pending: [] })),
     sessionInProgressJson: vi.fn(() => JSON.stringify({
         hasRunningJob: true,
         hasUnarchivedJob: true,
@@ -111,6 +113,8 @@ describe('shell semantics call the registered wasm exports (K1-2)', () => {
         expect(filterWorkingSessionsOnly([a, b]).map((s) => s.id)).toEqual(['a', 'b'])
         expect(shouldShowSessionInSidebar(a)).toBe(true)
         expect(isSidebarEmptySessionStub(a)).toBe(false)
+        expect(bucketRunningSessions([a, b], 'jobs', undefined, 1000).jobs.map((s) => s.id)).toEqual(['b'])
+        expect(wasm.bucketRunningSessionsJson).toHaveBeenCalledWith(expect.any(String), 'jobs', 1000)
         expect(wasm.deduplicateSessionsJson).toHaveBeenCalled()
         expect(wasm.filterSessionsStatusJson).toHaveBeenCalled()
     })

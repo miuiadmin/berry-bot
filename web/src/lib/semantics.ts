@@ -37,6 +37,7 @@ export interface WasmSemantics {
     sessionDedupKeyJson?(rowJson: string): string | null | undefined
     sessionShouldShowJson?(rowJson: string, selected?: string | null): boolean
     sessionIsStubJson?(rowJson: string): boolean
+    bucketRunningSessionsJson?(rowsJson: string, mode: string, now: number): string
 }
 
 let wasmSemantics: WasmSemantics | null = null
@@ -164,6 +165,8 @@ export function sessionListRowJson(summary: SessionSummary): string {
         pinned: summary.pinned === true,
         globalPinned: summary.globalPinned === true,
         updatedAt: summary.updatedAt ?? 0,
+        ...(raw.attachedJobState !== undefined ? { attachedJobState: raw.attachedJobState } : {}),
+        ...(raw.attachedJobLiveUntil !== undefined ? { attachedJobLiveUntil: raw.attachedJobLiveUntil } : {}),
         ...(summary.hasConversationContent !== undefined
             ? { hasConversationContent: summary.hasConversationContent === true }
             : {}),

@@ -5,7 +5,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::session_attention::AttachedJobFields;
+use crate::session_attention::{
+    AttachedJobFields, PinInProgressMode, SessionAttentionSummary, has_agent_foreground_work,
+    has_running_attached_job as has_running_job, is_pinned_in_progress_session,
+};
 
 /// Metadata keys the list rules read.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +65,10 @@ pub struct SessionListRow {
     pub metadata: Option<SessionListMetadata>,
     #[serde(default)]
     pub attached_job: Option<AttachedJobFields>,
+    #[serde(default)]
+    pub attached_job_state: Option<String>,
+    #[serde(default)]
+    pub attached_job_live_until: Option<i64>,
 }
 
 /// Agent flavors whose native session ids live in one machine's local store.
@@ -384,8 +391,100 @@ mod tests {
                         "{name}"
                     );
                 }
+                "running_buckets" => {
+                    let mode = PinInProgressMode::from_str(case["mode"].as_str().unwrap_or("off"));
+                    let buckets = bucket_running_session_ids(
+                        &rows(case),
+                        mode,
+                        case["now"].as_i64().unwrap_or(0),
+                    );
+                    assert_eq!(
+                        buckets.jobs,
+                        ids_to_strings(case["expected"].get("jobs")),
+                        "{name}: jobs"
+                    );
+                    assert_eq!(
+                        buckets.working,
+                        ids_to_strings(case["expected"].get("working")),
+                        "{name}: working"
+                    );
+                    assert_eq!(
+                        buckets.pending,
+                        ids_to_strings(case["expected"].get("pending")),
+                        "{name}: pending"
+                    );
+                }
                 other => panic!("unknown golden kind {other}"),
             }
         }
     }
+}
+
+/// Row ids the In progress section splits into its three buckets.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunningBucketIds {
+    pub jobs: Vec<String>,
+    pub working: Vec<String>,
+    pub pending: Vec<String>,
+}
+
+impl SessionListRow {
+    fn as_attention(&self) -> SessionAttentionSummary {
+        SessionAttentionSummary {
+            id: self.id.clone(),
+            active: self.active,
+            thinking: self.thinking,
+            content_revision: 0,
+            read_state: None,
+            pending_request_kinds: Vec::new(),
+            pending_requests_count: self.pending_requests_count,
+            background_task_count: self.background_task_count,
+            metadata: Some(crate::session_attention::SessionMetadataFields {
+                lifecycle_state: self
+                    .metadata
+                    .as_ref()
+                    .and_then(|meta| meta.lifecycle_state.clone()),
+            }),
+            attached_job: self.attached_job.clone(),
+            attached_job_state: self.attached_job_state.clone(),
+            attached_job_live_until: self.attached_job_live_until,
+        }
+    }
+}
+
+/// `bucketRunningSessions` classification (K1-1/K1-2): pinned rows and rows
+/// with no in-progress activity stay out; working (foreground work) →
+/// `working`; active + pending requests (without foreground work) → `pending`;
+/// an idle running attached job → `jobs`. Order within a bucket is the
+/// caller's (the shell sorts each bucket).
+pub fn bucket_running_session_ids(
+    rows: &[SessionListRow],
+    mode: PinInProgressMode,
+    now: i64,
+) -> RunningBucketIds {
+    let mut buckets = RunningBucketIds::default();
+    if mode == PinInProgressMode::Off {
+        return buckets;
+    }
+    for row in rows {
+        if row.global_pinned || row.pinned {
+            continue;
+        }
+        let attention = row.as_attention();
+        if !is_pinned_in_progress_session(&attention, mode, now) {
+            continue;
+        }
+        let agent_working = has_agent_foreground_work(&attention);
+        let agent_pending = row.active && row.pending_requests_count > 0 && !agent_working;
+        if agent_working {
+            buckets.working.push(row.id.clone());
+        } else if agent_pending {
+            // Operator action outranks the Jobs meter when both apply.
+            buckets.pending.push(row.id.clone());
+        } else if has_running_job(&attention) {
+            // Outliving job while the agent is idle — not foreground work.
+            buckets.jobs.push(row.id.clone());
+        }
+    }
+    buckets
 }
