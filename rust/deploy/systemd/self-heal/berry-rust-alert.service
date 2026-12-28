@@ -1,0 +1,6 @@
+[Unit]
+Description=Berry Rust hub — is the site reachable, the disk fine, the backup fresh; push when not
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/berry-hub-alert
