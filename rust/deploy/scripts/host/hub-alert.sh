@@ -123,7 +123,9 @@ else
 nginx=$(systemctl is-active nginx)　中枢=$(systemctl is-active berry-rust-hub)（重启 $(systemctl show berry-rust-hub -p NRestarts --value) 次）　根分区剩余 $(df -h / | awk 'NR==2{print $4}')
 Server酱：今天这台主机已发 $(serverchan_today) 条（免费档一天 5 条，这一条算下一条）
 $(journalctl -t berry-hub-rescue --no-pager -o short-iso -n 3 2>/dev/null | cut -c1-170)"
-      echo "$since 1" > "$STATE"; say "alert sent: down for $(( (now - since) / 60 )) min"
+      echo "$since 1" > "$STATE"
+      mins=$(( (now - since) / 60 ))
+      [ "$SENT" = 1 ] && say "alert pushed: down for $mins min" || say "alert NOT pushed — no channel took it, and this outage is not retried: down for $mins min"
     fi
   fi
 fi
