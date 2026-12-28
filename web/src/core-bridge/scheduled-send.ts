@@ -3,21 +3,28 @@
  *
  * A message the person asks to send at a time of their own is a session task
  * that runs once: the hub's own schedule (`POST /api/v1/sessions/{id}/tasks`
- * with `startAt` and `maxRuns: 1`), not a second scheduler in the shell. When
- * its time comes the task's prompt goes out through the ordinary prompt path,
- * so it becomes a message row like any other and the task is done; until then
- * it is projected here as the pending row the old Web shows with a clock on it.
+ * with `startAt`, `maxRuns: 1` and the page's `clientLocalId`), not a second
+ * scheduler in the shell. When its time comes the task's prompt goes out
+ * through the ordinary prompt path, so it becomes a message row like any other
+ * and the task is done; until then it is projected here as the pending row the
+ * old Web shows with a clock on it (the pending panel's 定时发送 section).
  *
- * The row's id is the id the fired row will have (`berry-task:<task>:1`), so
- * the one replaces the other in place. Its `localId` is the client id the page
- * made when it sent — only that page knows it, so it is remembered for the
- * page's life ([`ScheduledSends`]); another tab, or a reload, shows the hub's
- * own id. Cancel and edit are the old Web's own: cancel deletes the task, and
- * edit is cancel with the text put back in the composer.
+ * The row's id and `localId` are both the id the fired row will have
+ * (`berry-task:<task>:1`): the same on every page and after a reload, the one
+ * the fired row replaces in place, and the one the old Web's own reconcile
+ * asks the hub about (`messages/queued-state` — answered from the task list,
+ * so a task cancelled elsewhere or already fired takes its row away).
+ * Nothing of this lives in the page: the hub's task is the record, and the
+ * client id it was made under is what a page that lost the create's answer
+ * asks by before it would make the send again.
  */
 
+import type { SyncEvent } from '@/types/api'
+import { publishBridgeEvent } from './events'
 import { isRecord } from './index'
 import { projectMessageRow, type LegacyMessageItem } from './projections'
+import { asString, coreRequest } from './routes-helpers'
+import type { RouteContext } from './routes-helpers'
 
 /** The hub's prefix for the prompt rows a task sends (`berry-task:<task>:<run>`). */
 export const ONE_SHOT_TASK_PREFIX = 'berry-task:'
@@ -27,12 +34,6 @@ export const ONE_SHOT_RUN = 1
 export const ONE_SHOT_INTERVAL_MS = 60_000
 /** How far ahead a message may be scheduled, as the old Web allowed. */
 export const MAX_SCHEDULE_AHEAD_MS = 7 * 24 * 60 * 60 * 1000
-
-export interface ScheduledSend {
-    /** The client id the page made for the message it sent. */
-    localId: string
-    scheduledAt: number
-}
 
 /** The id of the row a one-shot task's prompt will have once it is sent. */
 export function scheduledMessageId(taskId: string): string {
@@ -72,14 +73,19 @@ export function readScheduledSend(body: Record<string, unknown>, now: number): S
     return { ok: true, scheduledAt: raw }
 }
 
-/** What the hub is asked for: a task that sends `text` once, at `scheduledAt`. */
-export function oneShotTaskBody(text: string, scheduledAt: number): Record<string, unknown> {
+/**
+ * What the hub is asked for: a task that sends `text` once, at `scheduledAt`,
+ * made under the page's `clientLocalId` — so a repeated create under that id
+ * is the same task, never a second send.
+ */
+export function oneShotTaskBody(text: string, scheduledAt: number, clientLocalId?: string): Record<string, unknown> {
     return {
         kind: 'repeat',
         text,
         intervalMs: ONE_SHOT_INTERVAL_MS,
-        maxRuns: 1,
-        startAt: scheduledAt
+        maxRuns: ONE_SHOT_RUN,
+        startAt: scheduledAt,
+        ...(clientLocalId ? { clientLocalId } : {})
     }
 }
 
@@ -89,6 +95,13 @@ export interface PendingScheduledTask {
     text: string
     createdAt: number
     scheduledAt: number
+    /** The client id the send was made under, when the page gave one. */
+    clientLocalId: string | null
+}
+
+/** A task that sends once: what the old Web makes only for a scheduled send. */
+export function isOneShotTask(task: unknown): task is Record<string, unknown> {
+    return isRecord(task) && task.kind === 'repeat' && task.maxRuns === ONE_SHOT_RUN
 }
 
 /**
@@ -97,8 +110,7 @@ export interface PendingScheduledTask {
  * prompt's own row says what became of it.
  */
 export function pendingScheduledTask(task: unknown): PendingScheduledTask | null {
-    if (!isRecord(task)) return null
-    if (task.kind !== 'repeat' || task.maxRuns !== 1 || task.state !== 'active') return null
+    if (!isOneShotTask(task) || task.state !== 'active') return null
     if ((task.runCount ?? 0) !== 0 || (task.pendingLocalId ?? null) !== null) return null
     const taskId = typeof task.id === 'string' && task.id.length > 0 ? task.id : null
     const items = Array.isArray(task.items) ? task.items : []
@@ -112,7 +124,8 @@ export function pendingScheduledTask(task: unknown): PendingScheduledTask | null
         taskId,
         text,
         createdAt: typeof task.createdAt === 'number' && Number.isFinite(task.createdAt) ? task.createdAt : scheduledAt,
-        scheduledAt
+        scheduledAt,
+        clientLocalId: typeof task.clientLocalId === 'string' && task.clientLocalId.length > 0 ? task.clientLocalId : null
     }
 }
 
@@ -128,12 +141,24 @@ export function pendingScheduledTasks(tasksRaw: unknown): PendingScheduledTask[]
 }
 
 /**
+ * The pending scheduled send a message id names: its row's id (`berry-task:
+ * <task>:1`), or the client id the page sent it under — what a page asks by
+ * when it lost the create's answer. `null` for anything else.
+ */
+export function scheduledTaskIdFor(pending: readonly PendingScheduledTask[], messageId: string | null | undefined): string | null {
+    if (!messageId) return null
+    for (const task of pending) {
+        if (scheduledMessageId(task.taskId) === messageId || task.clientLocalId === messageId) return task.taskId
+    }
+    return null
+}
+
+/**
  * The pending row of a scheduled send, in the old Web's message shape: a
  * user row not yet invoked (`invokedAt: null`, `status: 'queued'`) with its
- * time on it. `localId` is the client id the sending page made, when it is
- * known; the hub's own row id otherwise.
+ * time on it, under the id the fired row will have.
  */
-export function scheduledRow(task: PendingScheduledTask, localId: string | null): LegacyMessageItem {
+export function scheduledRow(task: PendingScheduledTask): LegacyMessageItem {
     const id = scheduledMessageId(task.taskId)
     const row = projectMessageRow({
         id,
@@ -143,43 +168,71 @@ export function scheduledRow(task: PendingScheduledTask, localId: string | null)
         createdAt: task.createdAt,
         invokedAt: null,
         deliveryState: 'queued',
-        localId: localId ?? id
+        localId: id
     })
     row.scheduledAt = task.scheduledAt
     return row
 }
 
 /**
- * What each page remembers of the scheduled sends it made: which client id
- * (`localId`) belongs to which pending row, so the row replaces the page's
- * own optimistic one and can be cancelled by that id. Nothing here outlives
- * the page — the hub's task is the record.
+ * What each session's pages were last served as scheduled rows. The old Web
+ * keeps a queued row it is no longer served (its window only upserts), so a
+ * schedule cancelled from elsewhere, or one whose prompt was pulled back,
+ * has to be taken away by word: the next task list that no longer holds a
+ * served id is checked against the hub's rows, and the row is cancelled
+ * there when the hub has nothing under it.
  */
-export class ScheduledSends {
-    private readonly sends = new Map<string, ScheduledSend>()
+export class ServedSchedules {
+    private readonly served = new Map<string, Set<string>>()
 
-    private key(sessionId: string, messageId: string): string {
-        return `${sessionId}\u0000${messageId}`
-    }
-
-    remember(sessionId: string, messageId: string, send: ScheduledSend): void {
-        this.sends.set(this.key(sessionId, messageId), send)
-    }
-
-    /** The client id the page sent this row under, when it did. */
-    localIdFor(sessionId: string, messageId: string): string | null {
-        return this.sends.get(this.key(sessionId, messageId))?.localId ?? null
-    }
-
-    /** The pending row a client id was sent under, when this page sent it. */
-    messageIdForLocalId(sessionId: string, localId: string): string | null {
-        for (const [key, send] of this.sends) {
-            if (key.startsWith(`${sessionId}\u0000`) && send.localId === localId) return key.slice(sessionId.length + 1)
+    /** Note what a page was served; answer the ids served before that this list no longer holds. */
+    note(sessionId: string, ids: readonly string[]): string[] {
+        const previous = this.served.get(sessionId)
+        const gone: string[] = []
+        if (previous) {
+            for (const id of previous) if (!ids.includes(id)) gone.push(id)
         }
-        return null
+        this.served.set(sessionId, new Set(ids))
+        return gone
     }
 
-    forget(sessionId: string, messageId: string): void {
-        this.sends.delete(this.key(sessionId, messageId))
+    forget(sessionId: string): void {
+        this.served.delete(sessionId)
+    }
+
+    /** Put an id back among the served: nothing could be said of it yet, so the next list asks again. */
+    keep(sessionId: string, id: string): void {
+        const served = this.served.get(sessionId)
+        if (served) served.add(id)
+    }
+}
+
+/**
+ * Take away the scheduled rows the hub no longer holds. Called with every
+ * task list a page is served: an id served before and not pending now is
+ * asked of the hub's rows — a task cancelled elsewhere left no row, and a
+ * prompt the hub took back is `cancelled` — and in those two cases the row
+ * is cancelled in the old Web's own word (`message-cancelled`, which drops
+ * every copy of it). A row that exists and is on its way is left alone: the
+ * fired prompt's own row replaces it in place.
+ */
+export async function settleGoneSchedules(ctx: RouteContext, sessionId: string, pending: readonly PendingScheduledTask[]): Promise<void> {
+    const gone = ctx.facade.servedSchedules.note(sessionId, pending.map((task) => scheduledMessageId(task.taskId)))
+    if (gone.length === 0) return
+    const bridge = ctx.facade.ensureBridge(ctx.token)
+    for (const id of gone) {
+        let state: Record<string, unknown> | null | undefined
+        try {
+            const raw = await coreRequest(ctx, 'POST', `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages/states`, { body: { localIds: [id] } })
+            const rows = isRecord(raw) && Array.isArray(raw.states) ? raw.states.filter(isRecord) : []
+            state = rows.find((row) => asString(row.localId) === id) ?? null
+        } catch {
+            state = undefined
+        }
+        if (state === undefined) {
+            ctx.facade.servedSchedules.keep(sessionId, id)
+        } else if (state === null || asString(state.deliveryState) === 'cancelled') {
+            publishBridgeEvent(bridge, { type: 'message-cancelled', sessionId, messageId: id } as unknown as SyncEvent)
+        }
     }
 }

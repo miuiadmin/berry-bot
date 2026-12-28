@@ -15,11 +15,23 @@
  */
 
 import { isRecord } from './index'
+import { isOneShotTask, pendingScheduledTasks, settleGoneSchedules } from './scheduled-send'
 import { coreRequest, parseBodyObject } from './routes-helpers'
 import type { RouteDef, RouteContext } from './routes-helpers'
 
 const ID = '([^/]+)'
 const enc = encodeURIComponent
+
+/**
+ * The tasks the old web lists as tasks. A scheduled send — a one-shot task,
+ * while it is active — is not one of them: it is the pending panel's 定时发送
+ * row (`./scheduled-send`), listed there once with its own ✎ and ✕, never
+ * again beside itself as a "loop" of one run. One that is paused is listed
+ * like any task, since only here can it be resumed or deleted.
+ */
+function listedTasks(tasks: readonly unknown[]): unknown[] {
+    return tasks.filter((task) => !isOneShotTask(task) || task.state !== 'active')
+}
 
 /** The hub's task in the old web's shape. Anything that is not a task is left alone. */
 function legacyTask(raw: unknown): unknown {
@@ -70,7 +82,15 @@ export const taskRoutes: RouteDef[] = [
         method: 'GET',
         pattern: new RegExp(`^/api/sessions/${ID}/tasks$`),
         name: 'listSessionTasks',
-        handler: (ctx) => pass(ctx, 'GET', sessionTasks(ctx))
+        handler: async (ctx) => {
+            const result = await coreRequest(ctx, 'GET', sessionTasks(ctx))
+            if (isRecord(result) && Array.isArray(result.tasks)) {
+                // The list is also where a scheduled row the hub no longer holds is taken away.
+                void settleGoneSchedules(ctx, ctx.params[0]!, pendingScheduledTasks(result)).catch(() => {})
+                return { body: legacyAnswer({ ...result, tasks: listedTasks(result.tasks) }) }
+            }
+            return { body: legacyAnswer(result ?? {}) }
+        }
     },
     {
         method: 'POST',

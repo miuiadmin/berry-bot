@@ -51,6 +51,18 @@ export interface CoreFacade {
             timeoutMs?: number | null
         }
     ): Promise<Response>
+    /**
+     * The scheduled rows each session's pages were last served
+     * (`./scheduled-send`, `ServedSchedules`; declared here by shape so the
+     * helper module need not be imported for it).
+     */
+    readonly servedSchedules: {
+        /** Note what a page was served; answer the ids served before that this list no longer holds. */
+        note(sessionId: string, ids: readonly string[]): string[]
+        /** Put an id back among the served, for the next list to ask of again. */
+        keep(sessionId: string, id: string): void
+        forget(sessionId: string): void
+    }
 }
 
 export interface RouteContext {

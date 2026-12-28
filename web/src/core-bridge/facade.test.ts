@@ -597,22 +597,58 @@ describe('legacy route table — writes and permissions', () => {
         ...over
     })
 
-    /** The hub's task routes over the session handler; what was deleted is kept. */
-    function withTasks(tasks: unknown[], inner: FakeHttpHandler = sessionHandler()): { handler: FakeHttpHandler; deleted: string[] } {
+    /**
+     * The hub's task routes over the session handler. `list` is the task list
+     * the hub answers (live, so a test can take one away); `rows` is what the
+     * hub knows of prompt rows, by localId — nothing unless a test says so;
+     * `deleted` is what was deleted.
+     */
+    function withTasks(list: unknown[], inner: FakeHttpHandler = sessionHandler()): { handler: FakeHttpHandler; list: unknown[]; rows: Map<string, Record<string, unknown>>; deleted: string[] } {
         const deleted: string[] = []
+        const rows = new Map<string, Record<string, unknown>>()
         const handler: FakeHttpHandler = (req) => {
-            if (req.path === '/api/v1/sessions/s1/tasks' && req.method === 'GET') return { body: { tasks } }
-            if (req.path === '/api/v1/sessions/s1/tasks' && req.method === 'POST') return { body: { task: oneShot() } }
+            if (req.path === '/api/v1/sessions/s1/tasks' && req.method === 'GET') return { body: { tasks: list } }
+            if (req.path === '/api/v1/sessions/s1/tasks' && req.method === 'POST') {
+                const clientLocalId = (req.body as Record<string, unknown> | undefined)?.clientLocalId
+                return { body: { task: oneShot(typeof clientLocalId === 'string' ? { clientLocalId } : {}) } }
+            }
             const one = /^\/api\/v1\/sessions\/s1\/tasks\/([^/]+)$/.exec(req.path)
             if (one && req.method === 'DELETE') {
                 deleted.push(decodeURIComponent(one[1]!))
                 return { body: { ok: true } }
             }
             if (req.path === '/api/v1/sessions/s1/queue' && req.method === 'GET') return { body: { items: [] } }
-            if (req.path === '/api/v1/sessions/s1/messages/states' && req.method === 'POST') return { body: { states: [] } }
+            if (req.path === '/api/v1/sessions/s1/messages/states' && req.method === 'POST') {
+                const localIds: unknown[] = Array.isArray((req.body as Record<string, unknown> | undefined)?.localIds)
+                    ? ((req.body as Record<string, unknown>).localIds as unknown[])
+                    : []
+                return { body: { states: localIds.flatMap((id) => (typeof id === 'string' && rows.has(id) ? [rows.get(id)] : [])) } }
+            }
             return inner(req)
         }
-        return { handler, deleted }
+        return { handler, list, rows, deleted }
+    }
+
+    /** An open stream to the session, as a page has: what the facade publishes lands in `events`. */
+    async function openEvents(h: ReturnType<typeof createHarness>): Promise<{ events: Array<Record<string, unknown>>; close: () => void }> {
+        const bridge = h.facade.ensureBridge('tok-test')
+        const events: Array<Record<string, unknown>> = []
+        const subscription = subscribeCoreEvents({
+            bridge,
+            scope: 'full',
+            sessionId: 's1',
+            heartbeatMs: 0,
+            onEvent: (event) => { events.push(event as unknown as Record<string, unknown>) },
+            onDisconnect: () => {}
+        })
+        await waitUntil(() => h.ws.sockets.length > 0)
+        const socket = h.ws.sockets[0]!
+        socket.open()
+        const hello = socket.framesByMethod('client.hello')[0]!
+        socket.receive({ id: hello.id, result: { hubVersion: 'hub-v1', protocolVersion: 1, apiVersion: 1 } })
+        await waitUntil(() => events.some((event) => event.type === 'connection-changed'))
+        events.length = 0
+        return { events, close: () => subscription.dispose() }
     }
 
     it('POST /api/sessions/:id/messages maps text/localId/attachments to /prompt; a scheduled one is a task that runs once', async () => {
@@ -636,7 +672,8 @@ describe('legacy route table — writes and permissions', () => {
             attachments: [{ fileId: 'file-1', filename: 'a.txt', mime: 'text/plain', size: 3 }]
         })
 
-        // A message for a time of the person's own: the hub's schedule, not a prompt now.
+        // A message for a time of the person's own: the hub's schedule, not a prompt now —
+        // made under the page's client id, so a repeated create is the same task.
         h.requests.length = 0
         const scheduled = await call(h.facade, 'POST', '/api/sessions/s1/messages', {
             body: { text: 'later', localId: 'l-later', scheduledAt: 2_000_000 }
@@ -645,7 +682,7 @@ describe('legacy route table — writes and permissions', () => {
         expect(scheduled.json).toEqual({})
         const taskReq = h.requests.find((r) => r.path === '/api/v1/sessions/s1/tasks')!
         expect(taskReq.method).toBe('POST')
-        expect(taskReq.body).toEqual({ kind: 'repeat', text: 'later', intervalMs: 60_000, maxRuns: 1, startAt: 2_000_000 })
+        expect(taskReq.body).toEqual({ kind: 'repeat', text: 'later', intervalMs: 60_000, maxRuns: 1, startAt: 2_000_000, clientLocalId: 'l-later' })
         expect(h.requests.some((r) => r.path.endsWith('/prompt'))).toBe(false)
 
         // As the old Web's schema had it: a client id, no attachments, not a steer, at most a week ahead.
@@ -665,10 +702,10 @@ describe('legacy route table — writes and permissions', () => {
     })
 
     it('a scheduled send is the pending row of the hub\'s one-shot task, and cancelling it deletes the task', async () => {
-        const tasks = withTasks([oneShot()])
+        const tasks = withTasks([oneShot({ clientLocalId: 'l-later' })])
         const h = createHarness(tasks.handler)
         makeS1View(h.views)
-        // From a page that did not send it: the hub's own id.
+        // Under the hub's own id — the one the sent row will have, the same on every page and after a reload.
         const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20')
         const messages = res.json.messages as Array<Record<string, unknown>>
         expect(messages).toHaveLength(1)
@@ -679,39 +716,92 @@ describe('legacy route table — writes and permissions', () => {
         // The page's bounds are the hub's own: a schedule moves nothing.
         expect((res.json.page as Record<string, unknown>).snapshotHeadSeq).toBe(50)
 
-        // The page that sent it: the row carries the client id it made.
-        const sent = await call(h.facade, 'POST', '/api/sessions/s1/messages', {
-            body: { text: 'later', localId: 'l-later', scheduledAt: 2_000_000 }
-        })
-        expect(sent.status).toBe(200)
-        const again = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20')
-        expect((again.json.messages as Array<Record<string, unknown>>)[0]).toMatchObject({
-            id: 'berry-task:task-1:1', localId: 'l-later'
-        })
-
         // Only a page's latest page reads the task list; a catch-up page does not grow one.
         h.requests.length = 0
         await call(h.facade, 'GET', '/api/sessions/s1/messages?afterSeq=40&limit=20')
         expect(h.requests.some((r) => r.path === '/api/v1/sessions/s1/tasks')).toBe(false)
 
-        // Cancelled by the id this page knows: the hub's task is deleted, the prompt queue is not asked.
+        // Cancelled by that id: the hub's task is deleted, the prompt queue is not asked.
         h.requests.length = 0
-        const cancelled = await call(h.facade, 'DELETE', '/api/sessions/s1/messages/l-later')
+        const cancelled = await call(h.facade, 'DELETE', '/api/sessions/s1/messages/berry-task:task-1:1')
         expect(cancelled.status).toBe(200)
-        expect(cancelled.json).toEqual({ status: 'cancelled', localId: 'l-later' })
+        expect(cancelled.json).toEqual({ status: 'cancelled', localId: 'berry-task:task-1:1' })
         expect(tasks.deleted).toEqual(['task-1'])
         expect(h.requests.some((r) => r.path.includes('/queue/'))).toBe(false)
 
-        // From another tab, by the hub's own id.
-        const other = await call(h.facade, 'DELETE', '/api/sessions/s1/messages/berry-task:task-1:1')
-        expect(other.json).toEqual({ status: 'cancelled', localId: 'berry-task:task-1:1' })
-        expect(tasks.deleted).toEqual(['task-1', 'task-1'])
-
-        // The task list says it is still waiting: so the page keeps it as queued.
-        const state = await call(h.facade, 'POST', '/api/sessions/s1/messages/queued-state', {
-            body: { localIds: ['berry-task:task-1:1'] }
+        // What the old Web asks on every connect, the task list answers — never the id's shape.
+        // Still waiting for its time: queued, by the row's id and by the client id it was made under.
+        const waiting = await call(h.facade, 'POST', '/api/sessions/s1/messages/queued-state', {
+            body: { localIds: ['berry-task:task-1:1', 'l-later'] }
         })
-        expect(state.json.queuedLocalIds).toEqual(['berry-task:task-1:1'])
+        expect(waiting.json).toEqual({
+            queuedLocalIds: ['berry-task:task-1:1', 'l-later'], indeterminateLocalIds: [], invokedLocalMessages: []
+        })
+        // The task is gone (cancelled from another tab, or its time came and went): nothing of the page's
+        // to report, so the page drops the row it kept.
+        tasks.list.length = 0
+        const gone = await call(h.facade, 'POST', '/api/sessions/s1/messages/queued-state', {
+            body: { localIds: ['berry-task:task-1:1', 'l-later'] }
+        })
+        expect(gone.json).toEqual({ queuedLocalIds: [], indeterminateLocalIds: [], invokedLocalMessages: [] })
+        // Fired: its prompt is a row like any other, and the row's own state answers.
+        tasks.list.push(oneShot({ clientLocalId: 'l-later', runCount: 1, pendingLocalId: 'berry-task:task-1:1' }))
+        tasks.rows.set('berry-task:task-1:1', { localId: 'berry-task:task-1:1', createdAt: 1_000, invokedAt: null, deliveryState: 'queued' })
+        const fired = await call(h.facade, 'POST', '/api/sessions/s1/messages/queued-state', {
+            body: { localIds: ['berry-task:task-1:1', 'l-later'] }
+        })
+        expect(fired.json).toEqual({
+            queuedLocalIds: ['berry-task:task-1:1'], indeterminateLocalIds: [], invokedLocalMessages: []
+        })
+    })
+
+    it('the page that sent it sees the hub\'s row at once; the task list names no scheduled send twice; a row the hub no longer holds is taken away', async () => {
+        const tasks = withTasks([])
+        const h = createHarness(tasks.handler)
+        makeS1View(h.views)
+        const { events, close } = await openEvents(h)
+
+        // The page's own optimistic copy goes, and the hub's pending row — under the hub's id — takes its place.
+        const sent = await call(h.facade, 'POST', '/api/sessions/s1/messages', {
+            body: { text: 'later', localId: 'l-later', scheduledAt: 2_000_000 }
+        })
+        expect(sent.json).toEqual({})
+        expect(events.map((event) => event.type)).toEqual(['message-cancelled', 'message-received'])
+        expect(events[0]).toMatchObject({ sessionId: 's1', messageId: 'l-later' })
+        expect(events[1]).toMatchObject({
+            sessionId: 's1',
+            message: { id: 'berry-task:task-1:1', localId: 'berry-task:task-1:1', status: 'queued', scheduledAt: 2_000_000 }
+        })
+
+        // The list the panel reads as its tasks: an active scheduled send is the 定时发送 row's alone,
+        // not a "loop" of one run beside it; a paused one is a task again, where it can be resumed or deleted.
+        tasks.list.push(
+            oneShot(),
+            oneShot({ id: 'task-paused', state: 'paused' }),
+            { id: 'task-loop', sessionId: 's1', kind: 'repeat', state: 'active', items: ['again'], maxRuns: null, runCount: 0 }
+        )
+        const listed = await call(h.facade, 'GET', '/api/sessions/s1/tasks')
+        expect((listed.json.tasks as Array<Record<string, unknown>>).map((task) => task.id)).toEqual(['task-paused', 'task-loop'])
+
+        // Served by a latest page; then cancelled from elsewhere, the hub left with no row under the id:
+        // the next task list says so, in the word the old Web already drops a row by.
+        await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20')
+        tasks.list.splice(0, 1)
+        events.length = 0
+        await call(h.facade, 'GET', '/api/sessions/s1/tasks')
+        await waitUntil(() => events.length > 0)
+        expect(events).toEqual([{ type: 'message-cancelled', sessionId: 's1', messageId: 'berry-task:task-1:1' }])
+
+        // Fired instead of cancelled — its prompt is a row on its way: nothing is said, the row replaces it in place.
+        tasks.list.push(oneShot({ id: 'task-2' }))
+        await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20')
+        tasks.list.splice(tasks.list.findIndex((task) => (task as Record<string, unknown>).id === 'task-2'), 1)
+        tasks.rows.set('berry-task:task-2:1', { localId: 'berry-task:task-2:1', createdAt: 1_000, invokedAt: null, deliveryState: 'queued' })
+        events.length = 0
+        await call(h.facade, 'GET', '/api/sessions/s1/tasks')
+        await new Promise((resolve) => setTimeout(resolve, 30))
+        expect(events).toEqual([])
+        close()
     })
 
     it('a task that already sent, repeats, or is no scheduled send is no pending row', async () => {
