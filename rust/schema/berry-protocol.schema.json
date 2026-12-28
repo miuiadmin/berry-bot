@@ -17815,6 +17815,7 @@
     },
     "MaintenancePruneRequest": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
       "description": "`POST /api/v1/maintenance/prune` body (all optional). `olderThanMs` is an\nage in milliseconds (`cutoff = now - olderThanMs`); `days` is an age in\ndays (`cutoff = now - days*86400000`). Supplying both is 400\n`invalid_request`; neither uses the configured default days.",
       "properties": {
         "days": {

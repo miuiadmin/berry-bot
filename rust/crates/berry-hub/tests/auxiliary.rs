@@ -1415,6 +1415,21 @@ async fn maintenance_prune_and_status() {
     assert_eq!(status, 400, "{body}");
     assert_eq!(body["error"]["code"], "invalid_request");
 
+    // A destructive request refuses fields it does not know: a typo must
+    // never silently run the default prune.
+    let (status, body) = json_response(
+        client
+            .post(hub.url("/api/v1/maintenance/prune"))
+            .bearer_auth(CLIENT_TOKEN)
+            .json(&json!({"days": 1, "dryRun": true}))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["error"]["code"], "invalid_request");
+
     // Seed data: a referenced blob (via upload), an orphan blob, a tmp file,
     // an orphan upload dir and an active chunked upload.
     let upload = client

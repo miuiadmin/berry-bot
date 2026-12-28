@@ -2553,7 +2553,7 @@ pub struct BindCodeStatusResponse {
 /// days (`cutoff = now - days*86400000`). Supplying both is 400
 /// `invalid_request`; neither uses the configured default days.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MaintenancePruneRequest {
     #[serde(default)]
     pub older_than_ms: Option<u64>,
