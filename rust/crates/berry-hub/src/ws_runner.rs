@@ -31,8 +31,11 @@ use crate::ws_util::{
 /// Maximum events accepted in one `runner.event` batch (M-11). Larger batches
 /// are rejected whole with RPC error `too_large` and nothing is persisted.
 pub const RUNNER_EVENT_MAX_BATCH: usize = 256;
-/// Maximum serialized JSON payload size for one event (256 KiB, M-11).
-pub const MAX_EVENT_PAYLOAD_BYTES: usize = 256 * 1024;
+/// Maximum serialized JSON payload size for one event (M-11; 2 MiB since a
+/// long settled answer or a large tool output is a single event). Tool
+/// results carrying inline base64 images may be larger still
+/// (`MAX_INLINE_IMAGE_PAYLOAD_BYTES`).
+pub const MAX_EVENT_PAYLOAD_BYTES: usize = 2 * 1024 * 1024;
 /// A tool result carrying inline base64 images may be much larger; the hub
 /// turns the bytes into a session file and strips them from what it forwards.
 pub const MAX_INLINE_IMAGE_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;

@@ -690,22 +690,32 @@ where
     }
     outbox.begin_replay();
     let mut total = 0usize;
+    let mut dropped = 0usize;
     let mut seq = 0u64;
+    let mut pending: std::collections::VecDeque<Vec<berry_protocol::BerryEvent>> =
+        std::collections::VecDeque::new();
     loop {
-        let batch = spool.take_pending(SPOOL_MAX_BATCH);
-        if batch.is_empty() {
-            if outbox.try_finish_replay() {
-                break;
+        if pending.is_empty() {
+            let batch = spool.take_pending(SPOOL_MAX_BATCH);
+            if batch.is_empty() {
+                if outbox.try_finish_replay() {
+                    break;
+                }
+                continue;
             }
-            continue;
+            pending.push_back(batch);
         }
+        let batch = match pending.pop_front() {
+            Some(batch) => batch,
+            None => continue,
+        };
         let ids: Vec<String> = batch.iter().map(|e| e.event_id.clone()).collect();
         seq += 1;
         let req_id = format!("spool-replay-{seq}");
         let request = RpcRequest {
             id: req_id.clone(),
             method: methods::RUNNER_EVENT.to_string(),
-            params: Some(json!(RunnerEventBatch { events: batch })),
+            params: Some(json!(RunnerEventBatch { events: batch.clone() })),
         };
         let text =
             serde_json::to_string(&request).map_err(|e| format!("serialize spool replay: {e}"))?;
@@ -714,18 +724,39 @@ where
             .map_err(|e| format!("ws send failed during spool replay: {e}"))?;
         let response = wait_for_rpc_response(sink, stream, &req_id, buffered).await?;
         if let Some(err) = response.error {
-            tracing::warn!(
-                code = %err.code,
-                message = %err.message,
-                events = ids.len(),
-                "hub rejected a spool replay batch; dropping those events"
-            );
+            if batch.len() > 1 {
+                // One oversized/invalid event must not take the whole batch
+                // with it: split and try each half so only the offending
+                // event is ever dropped.
+                let mid = batch.len() / 2;
+                let (left, right) = batch.split_at(mid);
+                pending.push_front(right.to_vec());
+                pending.push_front(left.to_vec());
+                tracing::warn!(
+                    code = %err.code,
+                    message = %err.message,
+                    events = batch.len(),
+                    "hub rejected a spool replay batch; splitting it"
+                );
+            } else {
+                let event = &batch[0];
+                tracing::warn!(
+                    code = %err.code,
+                    message = %err.message,
+                    event_id = %event.event_id,
+                    event_type = event.payload.type_name(),
+                    "hub rejected a spooled event; dropping it"
+                );
+                spool.ack_ids(&ids);
+                dropped += 1;
+            }
+            continue;
         }
         spool.ack_ids(&ids);
         total += ids.len();
     }
     spool.flush();
-    tracing::info!(replayed = total, "offline event spool replayed");
+    tracing::info!(replayed = total, dropped, "offline event spool replayed");
     Ok(total)
 }
 
