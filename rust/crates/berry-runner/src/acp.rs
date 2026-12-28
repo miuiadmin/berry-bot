@@ -2729,7 +2729,6 @@ fn flush_acp_turn(state: &mut AcpTurnState) -> Vec<AdapterEvent> {
     );
     out.extend(state.workflow.flush(now));
     out.extend(state.subagents.flush());
-    out.extend(state.background.flush_lost("process_exit"));
     out.extend(state.diag.resolve());
     out
 }
@@ -2994,7 +2993,11 @@ impl AcpAdapter {
         lock_or_recover(&warm.target).attach(turn_sink);
         {
             let mut state = lock_or_recover(&warm.state);
-            *state = AcpTurnState::new(ctx.session_id.clone(), ctx.turn_id.clone(), true);
+            let mut next = AcpTurnState::new(ctx.session_id.clone(), ctx.turn_id.clone(), true);
+            // Background jobs belong to the dsh process, not to one turn: a
+            // job the previous turn left running stays tracked here.
+            next.background.carry_running(&mut state.background);
+            *state = next;
         }
         *lock_or_recover(&warm.question_turn_id) = ctx.turn_id.clone();
         warm.events.set_native_session_id(warm.native_session_id.clone());
@@ -3016,8 +3019,18 @@ impl AcpAdapter {
             &warm.new_value,
         )
         .await;
+        let keep = clean && matches!(warm.child.try_wait(), Ok(None));
+        if !keep {
+            // The process is going away: its unfinished jobs are lost.
+            for event in lock_or_recover(&warm.state)
+                .background
+                .flush_lost("process_exit")
+            {
+                let _ = warm.events.send(event);
+            }
+        }
         lock_or_recover(&warm.target).detach();
-        if clean && matches!(warm.child.try_wait(), Ok(None)) {
+        if keep {
             warm.last_used = std::time::Instant::now();
             self.store_warm(warm);
             return outcome;
@@ -3601,6 +3614,10 @@ impl AgentAdapter for AcpAdapter {
             };
             self.store_warm(warm);
             return outcome;
+        }
+        // The process is going away: its unfinished jobs are lost.
+        for event in lock_or_recover(&state).background.flush_lost("process_exit") {
+            let _ = events.send(event);
         }
         permission_cancel.cancel();
         question_cancel.cancel();

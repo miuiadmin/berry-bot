@@ -732,6 +732,22 @@ impl BackgroundState {
         }
     }
 
+    /// A warm process keeps its jobs across turns: carry the tasks still
+    /// running into this turn's state. Finished/lost tasks are dropped (the
+    /// hub already holds their outcome); a snapshot seen before is forgotten.
+    pub fn carry_running(&mut self, previous: &mut BackgroundState) {
+        for (id, task) in previous.tasks.drain() {
+            if matches!(
+                task.status.as_str(),
+                "running" | "monitoring" | "waiting" | "blocked" | "unknown"
+            ) {
+                self.tasks.insert(id, task);
+            }
+        }
+        self.last_snapshot = None;
+        self.handed_off.clear();
+    }
+
     /// End of turn / process: every unfinished task becomes `background.lost`.
     pub fn flush_lost(&mut self, reason: &str) -> Vec<AdapterEvent> {
         let ids: Vec<String> = self
