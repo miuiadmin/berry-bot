@@ -478,8 +478,6 @@ pub async fn run_forever(config: RunnerConfig, shutdown: CancellationToken) -> R
 
 /// Serve exactly one connection and return when it ends (the runner is done).
 pub async fn run_once(config: &RunnerConfig) -> Result<(), String> {
-    // A bot's tools call the hub's REST API from this machine's bridge.
-    crate::bot_launch::set_hub_url(&config.hub_url);
     crate::machine_id::check_no_legacy_runner(&config.machine_id)?;
     startup_cleanup(config);
     let outbox = Outbox::new(open_spool(config));
@@ -500,6 +498,11 @@ async fn run_once_inner(
     shutdown: Option<&CancellationToken>,
     shared: &Arc<Shared>,
 ) -> Result<(), String> {
+    // A bot's tools, and an ordinary session's own, call the hub's REST API
+    // from this machine's bridge. Said here, where every way of running the
+    // runner passes — `run_forever` included: said only in `run_once` it was
+    // never said in production, and no bridge was ever served (2026-12-29).
+    crate::bot_launch::set_hub_url(&config.hub_url);
     let url = build_url(config);
     let mut request = url
         .as_str()
