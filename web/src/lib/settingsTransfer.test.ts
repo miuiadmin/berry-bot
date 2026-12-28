@@ -90,6 +90,7 @@ const NOT_SETTINGS_KEYS = new Set([
     'berry.sessionReadState.changed',
     'berry:codex-imported-sessions-updated',
     // Not storage keys: a real host name, and the export file format tags (the legacy one still imports)
+    'berry-settings-', // the export download's filename prefix (berry-settings-<date>.json)
     'berry-web-settings',
     'berry-web-settings',
     'berry.supertoken.lol', // a hub entry's host, classified for telemetry (lib/telemetry/device.ts)
