@@ -623,6 +623,17 @@ pub struct SessionDto {
     pub active_task_count: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_task_run_at: Option<i64>,
+    /// Whether a turn is running (or a dispatched prompt is waiting for the
+    /// runner to take it). Set on session list/detail reads so the list can
+    /// show the working spinner without opening the session.
+    #[serde(default)]
+    pub thinking: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_turn_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_turn_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_turn_started_at: Option<i64>,
 }
 
 /// A session's task, as the old hub's clients knew it (C-06, H-14): a prompt

@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use berry_protocol::protocol::methods;
 use berry_protocol::{
@@ -801,6 +801,15 @@ where
     let heartbeat = Duration::from_millis(heartbeat_ms);
     let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + heartbeat, heartbeat);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // The hub pings every 5 s. Any inbound frame proves the socket is alive;
+    // 20 s without one means the connection is half-open and must reconnect so
+    // queued prompts are handed to a live connection.
+    let mut last_rx = Instant::now();
+    let mut liveness = tokio::time::interval_at(
+        tokio::time::Instant::now() + Duration::from_secs(5),
+        Duration::from_secs(5),
+    );
+    liveness.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let shutdown_wait = async move {
         match shutdown {
             Some(token) => token.cancelled().await,
@@ -827,19 +836,24 @@ where
             // `terminal_input` / `terminal_close` / `cancel` frames.
             incoming = stream.next() => {
                 match incoming {
-                    Some(Ok(Message::Text(text))) => handle_incoming(text.as_str(), shared).await,
-                    Some(Ok(Message::Binary(bytes))) => {
-                        if let Ok(text) = std::str::from_utf8(&bytes) {
-                            handle_incoming(text, shared).await;
+                    Some(Ok(msg)) => {
+                        last_rx = Instant::now();
+                        match msg {
+                            Message::Text(text) => handle_incoming(text.as_str(), shared).await,
+                            Message::Binary(bytes) => {
+                                if let Ok(text) = std::str::from_utf8(&bytes) {
+                                    handle_incoming(text, shared).await;
+                                }
+                            }
+                            Message::Ping(payload) => {
+                                let _ = sink.send(Message::Pong(payload)).await;
+                            }
+                            Message::Close(_) => {
+                                return Err("hub closed connection".into());
+                            }
+                            _ => {}
                         }
                     }
-                    Some(Ok(Message::Ping(payload))) => {
-                        let _ = sink.send(Message::Pong(payload)).await;
-                    }
-                    Some(Ok(Message::Close(_))) => {
-                        return Err("hub closed connection".into());
-                    }
-                    Some(Ok(_)) => {}
                     Some(Err(e)) => return Err(format!("ws read error: {e}")),
                     None => return Err("hub connection ended".into()),
                 }
@@ -869,6 +883,11 @@ where
                 sink.send(Message::Text(text.into()))
                     .await
                     .map_err(|e| format!("ws heartbeat send failed: {e}"))?;
+            }
+            _ = liveness.tick() => {
+                if last_rx.elapsed() > Duration::from_secs(20) {
+                    return Err("hub silent for more than 20s; reconnecting".into());
+                }
             }
         }
     }
@@ -1219,6 +1238,7 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
                 }
             }
         }
+        methods::HUB_PING => {}
         other => {
             tracing::debug!(method = %other, "ignoring hub frame");
         }

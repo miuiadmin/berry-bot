@@ -6912,6 +6912,25 @@
                 "null"
               ]
             },
+            "activeTurnId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "activeTurnStartedAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "activeTurnStatus": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "agent": {
               "default": null,
               "type": [
@@ -7058,6 +7077,14 @@
               "default": null,
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "thinking": {
+              "default": null,
+              "description": "Whether a turn is running (or a dispatched prompt is waiting for the\nrunner to take it). Set on session list/detail reads so the list can\nshow the working spinner without opening the session.",
+              "type": [
+                "boolean",
                 "null"
               ]
             },
@@ -11184,6 +11211,25 @@
                 "null"
               ]
             },
+            "activeTurnId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "activeTurnStartedAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "activeTurnStatus": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "agent": {
               "default": null,
               "type": [
@@ -11330,6 +11376,14 @@
               "default": null,
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "thinking": {
+              "default": null,
+              "description": "Whether a turn is running (or a dispatched prompt is waiting for the\nrunner to take it). Set on session list/detail reads so the list can\nshow the working spinner without opening the session.",
+              "type": [
+                "boolean",
                 "null"
               ]
             },
@@ -18704,6 +18758,25 @@
                 "null"
               ]
             },
+            "activeTurnId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "activeTurnStartedAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "activeTurnStatus": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "agent": {
               "default": null,
               "type": [
@@ -18850,6 +18923,14 @@
               "default": null,
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "thinking": {
+              "default": null,
+              "description": "Whether a turn is running (or a dispatched prompt is waiting for the\nrunner to take it). Set on session list/detail reads so the list can\nshow the working spinner without opening the session.",
+              "type": [
+                "boolean",
                 "null"
               ]
             },
@@ -22778,6 +22859,25 @@
                 "null"
               ]
             },
+            "activeTurnId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "activeTurnStartedAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "activeTurnStatus": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "agent": {
               "default": null,
               "type": [
@@ -22927,6 +23027,14 @@
                 "null"
               ]
             },
+            "thinking": {
+              "default": null,
+              "description": "Whether a turn is running (or a dispatched prompt is waiting for the\nrunner to take it). Set on session list/detail reads so the list can\nshow the working spinner without opening the session.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "title": {
               "default": null,
               "type": [
@@ -23068,6 +23176,25 @@
           "format": "int64",
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "activeTurnId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "activeTurnStartedAt": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "activeTurnStatus": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -23220,6 +23347,14 @@
             "null"
           ]
         },
+        "thinking": {
+          "default": null,
+          "description": "Whether a turn is running (or a dispatched prompt is waiting for the\nrunner to take it). Set on session list/detail reads so the list can\nshow the working spinner without opening the session.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "title": {
           "default": null,
           "type": [
@@ -23289,6 +23424,25 @@
               "format": "int64",
               "type": [
                 "integer",
+                "null"
+              ]
+            },
+            "activeTurnId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "activeTurnStartedAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "activeTurnStatus": {
+              "type": [
+                "string",
                 "null"
               ]
             },
@@ -23438,6 +23592,14 @@
               "default": null,
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "thinking": {
+              "default": null,
+              "description": "Whether a turn is running (or a dispatched prompt is waiting for the\nrunner to take it). Set on session list/detail reads so the list can\nshow the working spinner without opening the session.",
+              "type": [
+                "boolean",
                 "null"
               ]
             },
@@ -23912,6 +24074,25 @@
                 "null"
               ]
             },
+            "activeTurnId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "activeTurnStartedAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "activeTurnStatus": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "agent": {
               "default": null,
               "type": [
@@ -24058,6 +24239,14 @@
               "default": null,
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "thinking": {
+              "default": null,
+              "description": "Whether a turn is running (or a dispatched prompt is waiting for the\nrunner to take it). Set on session list/detail reads so the list can\nshow the working spinner without opening the session.",
+              "type": [
+                "boolean",
                 "null"
               ]
             },

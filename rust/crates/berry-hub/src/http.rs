@@ -833,6 +833,7 @@ async fn list_sessions(
         .session_task_summaries()
         .await
         .unwrap_or_default();
+    let active_turns = state.active_turns.read().await.clone();
     let mut sessions = Vec::with_capacity(rows.len());
     for row in &rows {
         // A row of the list leaves out what only the session's page reads.
@@ -843,6 +844,7 @@ async fn list_sessions(
             row.epoch,
             read_states.get(&row.id),
         );
+        apply_active_turn(&mut dto, active_turns.get(&row.id));
         runners.decorate(&mut dto, row);
         if let Some(summary) = task_summaries.iter().find(|s| s.session_id == row.id) {
             dto.active_task_count = Some(summary.active_count);
@@ -927,6 +929,25 @@ fn apply_read_fields(
     dto.unread_count = Some((transcript_seq - last_read).max(0));
 }
 
+/// Whether a session has an active turn (including a dispatched prompt whose
+/// `turn.started` has not arrived yet): what the list's working spinner shows.
+fn apply_active_turn(dto: &mut SessionDto, active: Option<&crate::state::ActiveTurn>) {
+    match active {
+        Some(turn) => {
+            dto.thinking = Some(true);
+            dto.active_turn_id = turn.turn_id.clone();
+            dto.active_turn_status = Some("running".to_string());
+            dto.active_turn_started_at = Some(turn.started_at_ms);
+        }
+        None => {
+            dto.thinking = Some(false);
+            dto.active_turn_id = None;
+            dto.active_turn_status = None;
+            dto.active_turn_started_at = None;
+        }
+    }
+}
+
 pub(crate) async fn decorate_session_dto_for_caller(
     state: &AppState,
     caller: &Caller,
@@ -940,6 +961,8 @@ pub(crate) async fn decorate_session_dto_for_caller(
         .map_err(ApiError::from_store)?;
     let mut dto = crate::session_view::session_dto(row, false);
     apply_read_fields(&mut dto, row.transcript_seq, row.epoch, read.as_ref());
+    let active = state.active_turns.read().await.get(&row.id).cloned();
+    apply_active_turn(&mut dto, active.as_ref());
     crate::availability::MachineDirectory::snapshot(state)
         .await
         .decorate(&mut dto, row);
@@ -3355,6 +3378,7 @@ pub async fn dispatch_prompt(
         }
 
         record_command(state, &command_id, session_id, "prompt").await;
+        crate::list_changes::note(state, &session.namespace, session_id, "turn").await;
         CommandResponse {
             command_id,
             state: "dispatched".to_string(),

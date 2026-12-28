@@ -89,6 +89,11 @@ export interface NormalizedSessionDto {
     /** The session's active tasks and when the earliest is due (`null` when the hub stated nothing). */
     activeTaskCount: number | null
     nextTaskRunAt: number | null
+    /** Whether a turn is running (or a dispatched prompt waits for the runner). */
+    thinking?: boolean
+    activeTurnId?: string | null
+    activeTurnStatus?: string | null
+    activeTurnStartedAt?: number | null
     /** Set by the bridge, not the hub: the journal seq of the latest transcript change it has seen in the
      *  session's current epoch (`null` when it has seen none). Events that only change a session's status — a
      *  turn ending, a prompt settling — leave it alone, so they are not new reading. */
@@ -824,6 +829,10 @@ export function normalizeSessionDto(raw: unknown, fallbackView?: NormalizedSessi
         metadata: metadata ? { ...metadata } : null,
         activeTaskCount: asNumber(source.activeTaskCount),
         nextTaskRunAt: asNumber(source.nextTaskRunAt),
+        thinking: typeof source.thinking === 'boolean' ? source.thinking : undefined,
+        activeTurnId: asString(source.activeTurnId),
+        activeTurnStatus: asString(source.activeTurnStatus),
+        activeTurnStartedAt: asNumber(source.activeTurnStartedAt),
         transcriptSeq: asNumber(source.transcriptSeq)
     }
 }
@@ -924,7 +933,7 @@ function projectMetadataNormalized(dto: NormalizedSessionDto, view: NormalizedSe
     const titleLocked = dto.titleLocked
     const machineId = dto.machineId ?? (typeof base.machineId === 'string' ? base.machineId : undefined)
     const flavor = dto.agent ?? (typeof base.flavor === 'string' ? base.flavor : null)
-    const lifecycleState = dto.status === 'archived' ? 'archived' : (view?.activeTurn ? 'running' : 'idle')
+    const lifecycleState = dto.status === 'archived' ? 'archived' : (resolveActiveTurn(dto, view) ? 'running' : 'idle')
 
     const result: LegacySessionMetadata = {
         ...base,
@@ -1402,6 +1411,22 @@ function computePromptWait(dto: NormalizedSessionDto, view: NormalizedSessionVie
     return { reason, since }
 }
 
+/** The hub's list/detail DTO carries the live turn so a session can show its
+ *  working spinner without loading its snapshot. Explicit `thinking: false`
+ *  wins over a stale cached view; an absent field (older hub) falls back to the
+ *  view. */
+function resolveActiveTurn(dto: NormalizedSessionDto, view: NormalizedSessionView | null): TurnStateLike | null {
+    if (dto.thinking === false) return null
+    if (dto.thinking === true) {
+        return view?.activeTurn ?? {
+            turnId: dto.activeTurnId ?? undefined,
+            startedAt: dto.activeTurnStartedAt ?? null,
+            status: dto.activeTurnStatus ?? 'running'
+        }
+    }
+    return view?.activeTurn ?? null
+}
+
 function readStateOf(dto: NormalizedSessionDto): LegacyReadState {
     const readSeq = dto.lastReadSeq ?? 0
     const version = typeof dto.readStateVersion === 'number' && Number.isFinite(dto.readStateVersion)
@@ -1549,7 +1574,7 @@ export function projectSessionSummary(rawDto: unknown, rawView?: unknown, ctx?: 
 function projectSessionSummaryNormalized(dto: NormalizedSessionDto, view: NormalizedSessionView | null, ctx?: ProjectionContext): LegacySessionSummary {
     const pending = buildPendingProjection(dto, view, ctx)
     const pendingRequestsCount = pending.pendingRequestsCount
-    const activeTurn = view?.activeTurn ?? null
+    const activeTurn = resolveActiveTurn(dto, view)
     const activeTurnStartedAt = activeTurn ? asNumber(activeTurn.startedAt) : null
     const thinking = activeTurn !== null
     // Legacy `active` means the session is attached to a live runner, not
@@ -1623,7 +1648,7 @@ export function projectSession(rawDto: unknown, rawView?: unknown, ctx?: Project
 function projectSessionNormalized(dto: NormalizedSessionDto, view: NormalizedSessionView | null, ctx?: ProjectionContext): LegacySession {
     const pending = buildPendingProjection(dto, view, ctx)
     const pendingRequestsCount = pending.pendingRequestsCount
-    const activeTurn = view?.activeTurn ?? null
+    const activeTurn = resolveActiveTurn(dto, view)
     const activeTurnStartedAt = activeTurn ? asNumber(activeTurn.startedAt) : null
     const thinking = activeTurn !== null
     const active = legacyActive(dto, thinking, view?.waiting?.waiting === true, pendingRequestsCount, ctx)
@@ -2198,7 +2223,7 @@ export function projectSessionStatus(rawDto: unknown, rawView?: unknown, ctx?: P
 
 function projectSessionStatusNormalized(dto: NormalizedSessionDto, view: NormalizedSessionView | null, ctx?: ProjectionContext): LegacySessionStatus {
     const pending = buildPendingProjection(dto, view)
-    const activeTurn = view?.activeTurn ?? null
+    const activeTurn = resolveActiveTurn(dto, view)
     const thinking = activeTurn !== null
     const active = legacyActive(dto, thinking, view?.waiting?.waiting === true, pending.pendingRequestsCount, ctx)
     const rawPermissionMode = dto.permissionMode ?? view?.mode?.permissionMode ?? null

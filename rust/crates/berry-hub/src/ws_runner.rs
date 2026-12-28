@@ -19,6 +19,7 @@ use berry_store::{AppendOutcome, NewMachine, NewMessage as StoreNewMessage};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
+use tokio::time::{Duration, Instant, MissedTickBehavior, interval_at};
 
 use crate::auth::{bearer_from_headers, token_matches};
 use crate::error::ApiError;
@@ -161,6 +162,15 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
     let mut machine_id: Option<String> = None;
     // Namespace asserted by `runner.hello` on this connection (M-03).
     let mut namespace: Option<String> = None;
+    // A dead/half-open socket can keep accepting km-level writes while the
+    // runner receives nothing. Ping every 5 s; without any frame from the
+    // runner for 20 s the connection is dropped (machine offline; prompts are
+    // re-queued when it reconnects).
+    let mut last_rx = Instant::now();
+    let ping_period = Duration::from_secs(5);
+    let silence_limit = Duration::from_secs(20);
+    let mut ping = interval_at(Instant::now() + ping_period, ping_period);
+    ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
     loop {
         tokio::select! {
@@ -169,12 +179,22 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
                 tracing::info!(conn_id, "runner connection replaced by a newer connection");
                 break;
             }
+            _ = ping.tick() => {
+                if last_rx.elapsed() > silence_limit {
+                    tracing::warn!(conn_id, "runner connection silent for more than 20s; dropping");
+                    break;
+                }
+                if let Ok(frame) = serde_json::to_string(&notification(methods::HUB_PING, json!({}))) {
+                    let _ = out_tx.try_send(frame);
+                }
+            }
             incoming = stream.next() => {
                 let Some(incoming) = incoming else { break };
                 let msg = match incoming {
                     Ok(m) => m,
                     Err(_) => break,
                 };
+                last_rx = Instant::now();
                 match msg {
                     Message::Text(text) => {
                         let keep = handle_frame(
