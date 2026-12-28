@@ -454,7 +454,7 @@ async fn send_to(
             return Outcome::Failed;
         }
     };
-    let (parts, _body) = request.into_parts();
+    let (parts, body) = request.into_parts();
     let mut outgoing = http_client().post(parts.uri.to_string());
     for (name, value) in parts.headers.iter() {
         // reqwest states the length of the body it is given.
@@ -463,7 +463,7 @@ async fn send_to(
         }
         outgoing = outgoing.header(name.as_str(), value.as_bytes());
     }
-    let status = match outgoing.body(payload_body.clone()).send().await {
+    let status = match outgoing.body(body.clone()).send().await {
         Ok(response) => response.status().as_u16(),
         Err(err) => {
             // The hub's own network may not reach the push service (FCM is
@@ -480,12 +480,14 @@ async fn send_to(
                     headers.insert(name.as_str().to_string(), text.to_string());
                 }
             }
+            // The body is the encrypted request (`body`), never the plaintext
+            // payload: the machine forwards the request as the hub made it.
             match crate::relay::http_via_machine(
                 state,
                 "POST",
                 &parts.uri.to_string(),
                 headers,
-                payload_body.as_bytes(),
+                &body,
                 &subscription.namespace,
             )
             .await
