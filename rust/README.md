@@ -50,16 +50,18 @@ bun rust/scripts/load-smoke.ts --hub http://127.0.0.1:18899 --token ct --runner-
 ### 统一门禁：`rust/scripts/check.sh`
 
 ```bash
-bash rust/scripts/check.sh          # 全量：fmt → schema 新鲜度 → clippy → cargo test --workspace
-bash rust/scripts/check.sh --quick  # 只跑 fmt + schema + clippy（跳过测试）
+bash rust/scripts/check.sh          # 全量：密钥形状 → 迁移唯一 → fmt → schema 新鲜度 → clippy → cargo test --workspace
+bash rust/scripts/check.sh --quick  # 只跑 密钥形状 + 迁移 + fmt + schema + clippy（跳过测试）
 bash rust/scripts/check.sh --help   # 用法
 ```
 
 - 可在任意 cwd 运行（脚本内部 `cd` 到 `rust/`）。
+- **密钥形状**：`rust/scripts/check-secrets.sh`（同 `.githooks/pre-commit`）。
+- **迁移唯一**：`rust/scripts/check-migrations.sh` 查 `crates/berry-store/migrations/` 的 `NNNN_名称.sql` 编号唯一、从 1 连续、不换号不重号（2026-12-28 两个 `0020` 撞号让中枢 crash-loop 的教训）；换装前对生产库逐条比 SHA-384 的预检在 `deploy/scripts/host/hub-swap.sh`。
 - **fmt**：`cargo fmt --all -- --check`；失败提示运行 `cargo fmt --all`。
 - **schema 新鲜度**：重新运行 `berry-schema` 到临时文件并与提交的 `schema/berry-protocol.schema.json` `diff -u`；失败提示重生成命令 `cargo run -q -p berry-protocol --bin berry-schema > schema/berry-protocol.schema.json`。
 - **clippy**：`cargo clippy --workspace --all-targets`，默认**不加** `-D warnings`（既有风格 warning 不阻断，exit 0 即通过）；需要严格时设 `BERRY_CHECK_STRICT_CLIPPY=1`（追加 `-- -D warnings`）。
-- **测试**：`cargo test --workspace`。若未设 `BERRY_TEST_MYSQL_URL`，脚本探测本地默认测试 MySQL（`127.0.0.1:33307` → `33306`，`root:root` / `berry_test`）并在可用时临时设置；最终未设则照常跑（MySQL 测试自动 skip，脚本打印说明）。
+- **测试**：`cargo test --locked --workspace --no-fail-fast`。若未设 `BERRY_TEST_MYSQL_URL`，脚本探测本地默认测试 MySQL（`127.0.0.1:33307` → `33306`，`root:root` / `berry_test`）；找不到库**直接失败**（`BERRY_CHECK_ALLOW_NO_DB=1` 才允许临时冒烟）。带库时脚本设 `BERRY_TEST_REQUIRE_DB=1`：缺库的测试直接 panic，不再静默 skip 装绿。
 
 ## 环境变量（新配置体系，旧 244 个 BERRY_* 不保留）
 

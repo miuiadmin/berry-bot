@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Berry Rust workspace 统一门禁（可在任意 cwd 运行）。
 #   0. 密钥形状：已跟踪的文件里不得有 Server酱 SendKey、Telegram bot token、私钥、JWT、BERRY_* 密钥赋值
-#   1. cargo fmt --all -- --check
-#   2. schema 新鲜度（berry-schema 生成物 vs schema/berry-protocol.schema.json）
-#   3. cargo clippy --workspace --all-targets
-#   4. cargo test --workspace --no-fail-fast（必须带库：BERRY_TEST_REQUIRE_DB=1）
+#   1. 迁移目录：编号唯一、从 1 连续、不换号、不重号（2026-12-28 两个 0020 撞号停机 53 分钟的教训）
+#   2. cargo fmt --all -- --check
+#   3. schema 新鲜度（berry-schema 生成物 vs schema/berry-protocol.schema.json）
+#   4. cargo clippy --workspace --all-targets
+#   5. cargo test --workspace --no-fail-fast（必须带库：BERRY_TEST_REQUIRE_DB=1）
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -16,13 +17,15 @@ usage() {
 
 Berry Rust workspace 统一门禁（可在任意 cwd 运行，脚本内部进入 rust/）：
   0. 密钥形状（rust/scripts/check-secrets.sh；仓库是公开的，提交前钩子查的是同一套规则）
-  1. cargo fmt --all -- --check
-  2. schema 新鲜度：berry-schema 输出与 schema/berry-protocol.schema.json 逐字节 diff
-  3. cargo clippy --workspace --all-targets（默认不加 -D warnings，exit 0 即通过）
-  4. cargo test --workspace --no-fail-fast（--quick 时跳过；必须带库）
+  1. 迁移目录（rust/scripts/check-migrations.sh：编号唯一、从 1 连续、不重号不换号；换装前还有
+     deploy/scripts/host/hub-swap.sh 对生产库逐条比 SHA-384）
+  2. cargo fmt --all -- --check
+  3. schema 新鲜度：berry-schema 输出与 schema/berry-protocol.schema.json 逐字节 diff
+  4. cargo clippy --workspace --all-targets（默认不加 -D warnings，exit 0 即通过）
+  5. cargo test --workspace --no-fail-fast（--quick 时跳过；必须带库）
 
 选项：
-  --quick     只跑 fmt + schema + clippy，跳过 workspace 测试
+  --quick     只跑迁移 + fmt + schema + clippy，跳过 workspace 测试
   -h, --help  显示本帮助
 
 环境变量：
@@ -65,7 +68,7 @@ step() {
 # ---------------------------------------------------------------------------
 # 0. 密钥形状
 # ---------------------------------------------------------------------------
-step "0/5 密钥形状（rust/scripts/check-secrets.sh）"
+step "0/6 密钥形状（rust/scripts/check-secrets.sh）"
 if ! bash "$SCRIPT_DIR/check-secrets.sh"; then
     echo "" >&2
     echo "FAIL: 已跟踪的文件里有密钥形状。只删文件不够——已经提交过的密钥去服务商那边作废重发。" >&2
@@ -73,9 +76,19 @@ if ! bash "$SCRIPT_DIR/check-secrets.sh"; then
 fi
 
 # ---------------------------------------------------------------------------
-# 1. rustfmt
+# 1. 迁移目录
 # ---------------------------------------------------------------------------
-step "1/5 cargo fmt --all -- --check"
+step "1/6 迁移编号唯一（rust/scripts/check-migrations.sh）"
+if ! bash "$SCRIPT_DIR/check-migrations.sh"; then
+    echo "" >&2
+    echo "FAIL: 迁移目录不合规（重号/缺号/换号/文件名）。迁移只增不改、不换号、不删除；新迁移取 MAX+1。" >&2
+    exit 1
+fi
+
+# ---------------------------------------------------------------------------
+# 2. rustfmt
+# ---------------------------------------------------------------------------
+step "2/6 cargo fmt --all -- --check"
 if ! cargo fmt --all -- --check; then
     echo "" >&2
     echo "FAIL: 代码格式不符合 rustfmt。修复：cargo fmt --all" >&2
@@ -84,9 +97,9 @@ fi
 echo "ok: rustfmt 通过"
 
 # ---------------------------------------------------------------------------
-# 2. schema 新鲜度
+# 3. schema 新鲜度
 # ---------------------------------------------------------------------------
-step "2/5 schema 新鲜度（berry-schema vs schema/berry-protocol.schema.json）"
+step "3/6 schema 新鲜度（berry-schema vs schema/berry-protocol.schema.json）"
 if ! cargo run -q --locked -p berry-protocol --bin berry-schema > "$TMP_SCHEMA"; then
     echo "" >&2
     echo "FAIL: berry-schema 生成失败。" >&2
@@ -101,9 +114,9 @@ fi
 echo "ok: schema 与生成器一致"
 
 # ---------------------------------------------------------------------------
-# 3. clippy
+# 4. clippy
 # ---------------------------------------------------------------------------
-step "3/5 cargo clippy --workspace --all-targets"
+step "4/6 cargo clippy --workspace --all-targets"
 CLIPPY_CMD=(cargo clippy --locked --workspace --all-targets)
 case "${BERRY_CHECK_STRICT_CLIPPY:-}" in
     1|true|TRUE|yes|YES)
@@ -122,12 +135,12 @@ fi
 echo "ok: clippy 通过"
 
 # ---------------------------------------------------------------------------
-# 4. tests
+# 5. tests
 # ---------------------------------------------------------------------------
 if [ "$QUICK" -eq 1 ]; then
-    step "--quick: 跳过 4/5 cargo test --workspace"
+    step "--quick: 跳过 5/6 cargo test --workspace"
 else
-    step "4/5 cargo test --workspace --no-fail-fast"
+    step "5/6 cargo test --workspace --no-fail-fast"
 
     port_open() {
         local port="$1"
@@ -175,8 +188,8 @@ fi
 
 if [ "$QUICK" -eq 1 ]; then
     echo ""
-    echo "PASS: check.sh 通过（--quick：fmt + schema + clippy；已跳过 cargo test --workspace）"
+    echo "PASS: check.sh 通过（--quick：迁移 + fmt + schema + clippy；已跳过 cargo test --workspace）"
 else
     echo ""
-    echo "PASS: check.sh 全部通过（fmt + schema + clippy + cargo test --workspace --no-fail-fast）"
+    echo "PASS: check.sh 全部通过（迁移 + fmt + schema + clippy + cargo test --workspace --no-fail-fast）"
 fi
