@@ -403,6 +403,44 @@ describe('legacy route table — messages pagination', () => {
         })
     })
 
+    it('a page read before a cursor keeps at most what the window can prepend, and its cursor stops at its oldest row', async () => {
+        // Five messages near 5_000 and 320 thinking blocks whose streams began
+        // earlier: their rows sit before every message. Together 325 rows leave
+        // the 800-row window no room if brought whole, so the page keeps its
+        // newest 300 and hands the rest to the next older page.
+        const messages = pageRows(5, 1).map((row, i) => ({ ...row, createdAt: 5_000 + i * 10 }))
+        const withTranscript: FakeHttpHandler = (req) => {
+            if (req.path === '/api/v1/sessions/s1/transcript') {
+                return {
+                    body: {
+                        tools: [],
+                        reasoning: Array.from({ length: 320 }, (_, i) => ({
+                            id: `think-${i}`, streamId: `think-${i}`, itemId: null,
+                            startedAt: 1_000 + i, settledAt: 5_500, text: `t${i}`
+                        })),
+                        toolsTruncated: false, oldestToolAt: null
+                    }
+                }
+            }
+            if (req.path === '/api/v1/sessions/s1/messages') return { body: { messages } }
+            return sessionHandler()(req)
+        }
+        const h = createHarness(withTranscript)
+        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20&beforeSeq=9&beforeAt=6000')
+        const rows = res.json.messages as Array<Record<string, unknown>>
+        expect(rows).toHaveLength(300)
+        expect(rows[0]).toMatchObject({ id: 'live-stream:think-25', createdAt: 1_025 })
+        expect(rows[rows.length - 1]).toMatchObject({ id: 'm5', createdAt: 5_040 })
+        // The cursor is the oldest kept row's moment, not the oldest message's;
+        // no message seq belongs to that moment, so every message at it (and
+        // every older one) stays in the next page.
+        expect(res.json.page).toMatchObject({
+            direction: 'before', hasMore: true,
+            nextBeforeAt: 1_025,
+            nextBeforeSeq: 9_007_199_254_740_991
+        })
+    })
+
     it('a page carries the tool calls and thinking blocks of its stretch, each where it happened', async () => {
         // Rows every 10 ms from 1_010; a call between the first two rows, a
         // thinking block before the last answer.
@@ -851,27 +889,39 @@ describe('legacy route table — writes and permissions', () => {
         expect(req.body).toEqual({ payload: { decision: 'approved' } })
     })
 
-    it('read-state maps to POST /read, clamps to lastSeq, unread is a counted no-op', async () => {
+    it('read-state maps to PUT /read-state, clamps to lastSeq, and manual unread persists', async () => {
         const handler: FakeHttpHandler = (req) => {
-            if (req.path === '/api/v1/sessions/s1/read') return { body: { lastReadSeq: 20, unreadCount: 30 } }
+            if (req.path === '/api/v1/sessions/s1/read-state' && req.method === 'PUT') {
+                const body = req.body as { type?: string; readRevision?: number }
+                const unread = body.type === 'unread'
+                return {
+                    body: {
+                        lastReadSeq: 20,
+                        unreadCount: 30,
+                        manualUnread: unread,
+                        version: unread ? 7000000022 : 7000000021
+                    }
+                }
+            }
             return sessionHandler()(req)
         }
         const h = createHarness(handler)
         const res = await call(h.facade, 'PUT', '/api/sessions/s1/read-state', { body: { type: 'read', readRevision: 20, expectedVersion: 10 } })
-        expect(res.json).toEqual({ readState: { readRevision: 20, manualUnread: false, version: 7000000020 } })
-        const readReq = h.requests.find((r) => r.path === '/api/v1/sessions/s1/read')!
-        expect(readReq.body).toEqual({ lastReadSeq: 20 })
-        expect(h.facade.ensureBridge('tok-test').getSessionDto('s1')).toMatchObject({ lastReadSeq: 20, unreadCount: 30 })
+        expect(res.json).toEqual({ readState: { readRevision: 20, manualUnread: false, version: 7000000021 } })
+        const readReq = h.requests.find((r) => r.path === '/api/v1/sessions/s1/read-state')!
+        expect(readReq.body).toEqual({ type: 'read', readRevision: 20, expectedVersion: 10 })
+        expect(h.facade.ensureBridge('tok-test').getSessionDto('s1')).toMatchObject({ lastReadSeq: 20, unreadCount: 30, manualUnread: false })
 
         h.requests.length = 0
         await call(h.facade, 'PUT', '/api/sessions/s1/read-state', { body: { type: 'read', readRevision: 999 } })
-        expect(h.requests.find((r) => r.path === '/api/v1/sessions/s1/read')!.body).toEqual({ lastReadSeq: 50 })
+        expect(h.requests.find((r) => r.path === '/api/v1/sessions/s1/read-state')!.body).toEqual({ type: 'read', readRevision: 50 })
 
         h.requests.length = 0
         const unread = await call(h.facade, 'PUT', '/api/sessions/s1/read-state', { body: { type: 'unread' } })
-        expect(unread.status).toBe(501)
-        expect(unread.json.code).toBe('core_route_unmapped')
-        expect(h.requests.some((r) => r.path.endsWith('/read'))).toBe(false)
+        expect(unread.status).toBe(200)
+        expect(unread.json).toEqual({ readState: { readRevision: 20, manualUnread: true, version: 7000000022 } })
+        expect(h.requests.find((r) => r.path === '/api/v1/sessions/s1/read-state')!.body).toEqual({ type: 'unread' })
+        expect(h.facade.ensureBridge('tok-test').getSessionDto('s1')).toMatchObject({ manualUnread: true, readStateVersion: 7000000022 })
     })
 
     it('rename/summary/pin/archive/translate map to PATCH /sessions/:id; unsupported patch fields return 501', async () => {

@@ -627,8 +627,13 @@ impl Store {
         // transcript change look read. Keep it inside the new epoch's space;
         // clear (to_seq=0) lands it at 0.
         sqlx::query(
-            "UPDATE session_read_state SET last_read_seq = LEAST(last_read_seq, ?) WHERE session_id = ?",
+            "UPDATE session_read_state SET \
+               version = GREATEST(version + 1, ? * 1000000000 + LEAST(last_read_seq, ?) + 1), \
+               last_read_seq = LEAST(last_read_seq, ?) \
+             WHERE session_id = ?",
         )
+        .bind(new_epoch)
+        .bind(transcript_seq)
         .bind(transcript_seq)
         .bind(session_id)
         .execute(&mut *tx)

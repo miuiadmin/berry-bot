@@ -92,6 +92,23 @@ async fn post_json(
     .await
 }
 
+async fn put_json(
+    client: &Client,
+    hub: &Hub,
+    path: &str,
+    body: Value,
+    bearer: Option<&str>,
+) -> (u16, Value) {
+    request_json(
+        client,
+        reqwest::Method::PUT,
+        hub.url(path),
+        Some(body),
+        bearer,
+    )
+    .await
+}
+
 async fn patch_json(
     client: &Client,
     hub: &Hub,
@@ -792,6 +809,8 @@ async fn read_state_is_per_caller_and_unread_is_derived() {
     .await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["unreadCount"], 0);
+    assert_eq!(body["manualUnread"], false);
+    let admin_version = body["version"].as_i64().unwrap();
     let (_, alice_state) = get_json(
         &client,
         &hub,
@@ -801,6 +820,61 @@ async fn read_state_is_per_caller_and_unread_is_derived() {
     .await;
     assert_eq!(alice_state["lastReadSeq"], 5);
     assert_eq!(alice_state["unreadCount"], 1);
+
+    // Manual unread via PUT read-state keeps the watermark, sets the flag and
+    // bumps the version; a stale expectedVersion answers 409 with readState.
+    let (status, body) = put_json(
+        &client,
+        &hub,
+        "/api/v1/sessions/read-a/read-state",
+        json!({"type": "unread", "expectedVersion": admin_version}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["manualUnread"], true);
+    assert_eq!(body["lastReadSeq"], 6);
+    assert_eq!(body["version"].as_i64().unwrap(), admin_version + 1);
+    let manual_version = body["version"].as_i64().unwrap();
+    let (_, list) = get_json(
+        &client,
+        &hub,
+        "/api/v1/sessions?namespace=ns-a",
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    let row = list["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "read-a")
+        .unwrap();
+    assert_eq!(row["manualUnread"], true);
+    assert_eq!(row["readStateVersion"], manual_version);
+    let (status, body) = put_json(
+        &client,
+        &hub,
+        "/api/v1/sessions/read-a/read-state",
+        json!({"type": "unread", "expectedVersion": admin_version}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["error"]["code"], "read_state_conflict");
+    assert_eq!(body["readState"]["manualUnread"], true);
+    assert_eq!(body["readState"]["version"], manual_version);
+    // Marking read clears the flag and advances the version.
+    let (status, body) = put_json(
+        &client,
+        &hub,
+        "/api/v1/sessions/read-a/read-state",
+        json!({"type": "read", "readRevision": 6, "expectedVersion": manual_version}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["manualUnread"], false);
+    assert_eq!(body["version"].as_i64().unwrap(), manual_version + 1);
 
     hub.abort();
     db.cleanup().await;

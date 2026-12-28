@@ -52,6 +52,8 @@ impl SessionRow {
             pinned_at: self.pinned_at,
             unread_count: None,
             last_read_seq: None,
+            manual_unread: None,
+            read_state_version: None,
             permission_mode: self.permission_mode.clone(),
             interaction_mode: self.interaction_mode.clone(),
             active_task_count: None,
@@ -487,6 +489,10 @@ pub struct SessionReadStateRow {
     pub user_id: Option<String>,
     pub last_read_seq: i64,
     pub last_read_at: i64,
+    /// "Mark unread" choice: unread even when no new content arrived.
+    pub manual_unread: bool,
+    /// Monotonic version of this caller's read state (bumped by every write).
+    pub version: i64,
 }
 
 /// Outcome of removing projected message rows (B-04).

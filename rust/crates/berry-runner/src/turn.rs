@@ -455,6 +455,17 @@ impl TurnRunner {
         self.persist_state(None);
     }
 
+    /// Apply the model/effort a prompt's `PromptSession` states: the hub is
+    /// authoritative, so a missing effort clears the remembered level.
+    pub fn apply_prompt_model_config(
+        &self,
+        model: Option<String>,
+        reasoning_effort: Option<String>,
+    ) {
+        lock_or_recover(&self.runtime).apply_prompt_model_config(model, reasoning_effort);
+        self.persist_state(None);
+    }
+
     /// Persist a snapshot of the session state (no-op when persistence is
     /// disabled). Returns the snapshot.
     pub fn persist_state(&self, cwd: Option<&Path>) -> Option<SessionState> {
@@ -792,10 +803,18 @@ impl TurnRunner {
     where
         F: FnMut(BerryEvent),
     {
-        self.run_prompt_with_emitter(turn_id, prompt, Vec::new(), Vec::new(), cwd, cancel, move |event| {
-            emit(event);
-            std::future::ready(())
-        })
+        self.run_prompt_with_emitter(
+            turn_id,
+            prompt,
+            Vec::new(),
+            Vec::new(),
+            cwd,
+            cancel,
+            move |event| {
+                emit(event);
+                std::future::ready(())
+            },
+        )
         .await
     }
 

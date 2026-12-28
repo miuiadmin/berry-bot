@@ -6987,6 +6987,14 @@
                 "null"
               ]
             },
+            "manualUnread": {
+              "default": null,
+              "description": "Per-caller \"mark unread\" flag; cleared by marking read.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "metadata": {
               "default": null
             },
@@ -7024,6 +7032,15 @@
             "pinnedAt": {
               "default": null,
               "description": "Epoch ms when the session was last pinned (`null` when unpinned).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "readStateVersion": {
+              "default": null,
+              "description": "Monotonic version of the caller's read state; clients send it back as\n`expectedVersion` on legacy read-state writes.",
               "format": "int64",
               "type": [
                 "integer",
@@ -11242,6 +11259,14 @@
                 "null"
               ]
             },
+            "manualUnread": {
+              "default": null,
+              "description": "Per-caller \"mark unread\" flag; cleared by marking read.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "metadata": {
               "default": null
             },
@@ -11279,6 +11304,15 @@
             "pinnedAt": {
               "default": null,
               "description": "Epoch ms when the session was last pinned (`null` when unpinned).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "readStateVersion": {
+              "default": null,
+              "description": "Monotonic version of the caller's read state; clients send it back as\n`expectedVersion` on legacy read-state writes.",
               "format": "int64",
               "type": [
                 "integer",
@@ -18745,6 +18779,14 @@
                 "null"
               ]
             },
+            "manualUnread": {
+              "default": null,
+              "description": "Per-caller \"mark unread\" flag; cleared by marking read.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "metadata": {
               "default": null
             },
@@ -18782,6 +18824,15 @@
             "pinnedAt": {
               "default": null,
               "description": "Epoch ms when the session was last pinned (`null` when unpinned).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "readStateVersion": {
+              "default": null,
+              "description": "Monotonic version of the caller's read state; clients send it back as\n`expectedVersion` on legacy read-state writes.",
               "format": "int64",
               "type": [
                 "integer",
@@ -22802,6 +22853,14 @@
                 "null"
               ]
             },
+            "manualUnread": {
+              "default": null,
+              "description": "Per-caller \"mark unread\" flag; cleared by marking read.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "metadata": {
               "default": null
             },
@@ -22839,6 +22898,15 @@
             "pinnedAt": {
               "default": null,
               "description": "Epoch ms when the session was last pinned (`null` when unpinned).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "readStateVersion": {
+              "default": null,
+              "description": "Monotonic version of the caller's read state; clients send it back as\n`expectedVersion` on legacy read-state writes.",
               "format": "int64",
               "type": [
                 "integer",
@@ -22935,8 +23003,24 @@
             "null"
           ]
         },
+        "model": {
+          "default": null,
+          "description": "Hub -> runner model change, applied to the next turn (spawn-per-turn).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "permissionMode": {
           "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reasoningEffort": {
+          "default": null,
+          "description": "Hub -> runner reasoning effort, applied to the next turn.",
           "type": [
             "string",
             "null"
@@ -23062,6 +23146,14 @@
             "null"
           ]
         },
+        "manualUnread": {
+          "default": null,
+          "description": "Per-caller \"mark unread\" flag; cleared by marking read.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "metadata": {
           "default": null
         },
@@ -23099,6 +23191,15 @@
         "pinnedAt": {
           "default": null,
           "description": "Epoch ms when the session was last pinned (`null` when unpinned).",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "readStateVersion": {
+          "default": null,
+          "description": "Monotonic version of the caller's read state; clients send it back as\n`expectedVersion` on legacy read-state writes.",
           "format": "int64",
           "type": [
             "integer",
@@ -23266,6 +23367,14 @@
                 "null"
               ]
             },
+            "manualUnread": {
+              "default": null,
+              "description": "Per-caller \"mark unread\" flag; cleared by marking read.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "metadata": {
               "default": null
             },
@@ -23303,6 +23412,15 @@
             "pinnedAt": {
               "default": null,
               "description": "Epoch ms when the session was last pinned (`null` when unpinned).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "readStateVersion": {
+              "default": null,
+              "description": "Monotonic version of the caller's read state; clients send it back as\n`expectedVersion` on legacy read-state writes.",
               "format": "int64",
               "type": [
                 "integer",
@@ -23465,7 +23583,7 @@
     },
     "SessionReadStateResponse": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`POST /api/v1/sessions/{id}/read` and `GET /api/v1/sessions/{id}/read-state`\n200 response (B-09). `unreadCount = max(0, session.lastSeq - lastReadSeq)`.",
+      "description": "`POST /api/v1/sessions/{id}/read` and `GET/PUT /api/v1/sessions/{id}/read-state`\n200 response (B-09). `unreadCount = max(0, transcriptSeq - lastReadSeq)`.",
       "properties": {
         "lastReadAt": {
           "default": null,
@@ -23480,7 +23598,18 @@
           "format": "int64",
           "type": "integer"
         },
+        "manualUnread": {
+          "default": false,
+          "description": "\"Mark unread\" choice: the session is unread until marked read.",
+          "type": "boolean"
+        },
         "unreadCount": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "version": {
+          "default": 0,
+          "description": "Monotonic read-state version for this caller.",
           "format": "int64",
           "type": "integer"
         }
@@ -23858,6 +23987,14 @@
                 "null"
               ]
             },
+            "manualUnread": {
+              "default": null,
+              "description": "Per-caller \"mark unread\" flag; cleared by marking read.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "metadata": {
               "default": null
             },
@@ -23895,6 +24032,15 @@
             "pinnedAt": {
               "default": null,
               "description": "Epoch ms when the session was last pinned (`null` when unpinned).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "readStateVersion": {
+              "default": null,
+              "description": "Monotonic version of the caller's read state; clients send it back as\n`expectedVersion` on legacy read-state writes.",
               "format": "int64",
               "type": [
                 "integer",
@@ -24004,6 +24150,36 @@
         "commandId"
       ],
       "title": "SetSessionModeResponse",
+      "type": "object"
+    },
+    "SetSessionReadStateRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`PUT /api/v1/sessions/{id}/read-state` body: the old Web's read/unread\nchoice with optimistic concurrency. `expectedVersion` is optional; when it\ndoes not match the stored version the hub answers 409 with the current\n`readState` in the error details.",
+      "properties": {
+        "expectedVersion": {
+          "default": null,
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "readRevision": {
+          "default": null,
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "SetSessionReadStateRequest",
       "type": "object"
     },
     "SourceKind": {

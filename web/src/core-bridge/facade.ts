@@ -1051,32 +1051,44 @@ const routes: RouteDef[] = [
             const sessionId = ctx.params[0]!
             const body = parseBodyObject(ctx.req)
             const bridge = ctx.facade.ensureBridge(ctx.token)
-            // The page's revision comes from live rows and is in the journal's
-            // seq space; read the fresh head so the clamp never undercuts it.
+            const kind = body.type === 'unread' ? 'unread' : 'read'
             const cachedReadSeq = bridge.getSessionDto(sessionId)?.lastReadSeq ?? 0
             const dto = await fetchSessionDto(ctx, bridge, sessionId)
-            const versionOf = (seq: number) => (dto.epoch ?? 0) * 1_000_000_000 + seq
-            if (body.type === 'unread') {
-                // The Rust hub has no manual-unread state (G-12) and the UI
-                // hides this action in Rust mode; refuse honestly instead of
-                // pretending it was saved.
-                throw new CoreBridgeError(
-                    'HTTP 501 Not Implemented: manual unread is not supported by the Rust hub yet',
-                    { status: 501, code: 'core_route_unmapped', hubMessage: 'manual unread not supported' }
-                )
+            const hubBody: Record<string, unknown> = { type: kind }
+            if (typeof body.expectedVersion === 'number' && Number.isFinite(body.expectedVersion)) {
+                hubBody.expectedVersion = Math.trunc(body.expectedVersion)
             }
-            const wanted = typeof body.readRevision === 'number' && Number.isFinite(body.readRevision) ? Math.trunc(body.readRevision) : dto.lastSeq
-            // Reads are monotonic: a queued/stale lower revision must never
-            // pull the server watermark back below what another device read.
-            const floor = Math.max(dto.lastReadSeq ?? 0, cachedReadSeq)
-            const lastReadSeq = clampInt(Math.max(wanted, floor), 0, Math.max(0, dto.lastSeq))
-            const raw = await coreRequest(ctx, 'POST', `/api/v1/sessions/${encodeURIComponent(sessionId)}/read`, {
-                body: { lastReadSeq }
+            let requestedReadSeq: number | null = null
+            if (kind === 'read') {
+                const wanted = typeof body.readRevision === 'number' && Number.isFinite(body.readRevision)
+                    ? Math.trunc(body.readRevision)
+                    : dto.lastSeq
+                // Reads are monotonic: a queued/stale lower revision must never
+                // pull the server watermark back below another device's read.
+                const floor = Math.max(dto.lastReadSeq ?? 0, cachedReadSeq)
+                requestedReadSeq = clampInt(Math.max(wanted, floor), 0, Math.max(0, dto.lastSeq))
+                hubBody.readRevision = requestedReadSeq
+            }
+            const raw = await coreRequest(ctx, 'PUT', `/api/v1/sessions/${encodeURIComponent(sessionId)}/read-state`, {
+                body: hubBody
             })
-            const applied = isRecord(raw) && typeof raw.lastReadSeq === 'number' ? raw.lastReadSeq : lastReadSeq
+            const applied = isRecord(raw) && typeof raw.lastReadSeq === 'number'
+                ? raw.lastReadSeq
+                : (requestedReadSeq ?? dto.lastReadSeq ?? 0)
+            const manualUnread = isRecord(raw) && typeof raw.manualUnread === 'boolean'
+                ? raw.manualUnread
+                : kind === 'unread'
+            const version = isRecord(raw) && typeof raw.version === 'number'
+                ? raw.version
+                : (dto.readStateVersion ?? ((dto.epoch ?? 0) * 1_000_000_000 + applied))
             const unreadCount = isRecord(raw) && typeof raw.unreadCount === 'number' ? raw.unreadCount : null
-            bridge.patchSessionDto(sessionId, { lastReadSeq: applied, ...(unreadCount !== null ? { unreadCount } : {}) })
-            return { body: { readState: { readRevision: applied, manualUnread: false, version: versionOf(applied) } } }
+            bridge.patchSessionDto(sessionId, {
+                lastReadSeq: applied,
+                ...(unreadCount !== null ? { unreadCount } : {}),
+                manualUnread,
+                readStateVersion: version
+            })
+            return { body: { readState: { readRevision: applied, manualUnread, version } } }
         }
     },
     {
@@ -1493,6 +1505,28 @@ function transcriptReasoningBudget(direction: 'latest' | 'before' | 'after', lim
 }
 
 /**
+ * The most rows a page read before a cursor may bring back at once, calls and
+ * thinking blocks counted with the messages. The old window keeps 800 rows:
+ * a page larger than that (a stretch with 240 calls is up to 480 call/result
+ * rows plus 160 thinking rows on top of its 200 messages) was trimmed down to
+ * its oldest rows when it landed, which dropped the rows the reader was
+ * looking at — the row the scroll restore names — and left the restore to
+ * fall back on the height difference, landing the reader deep in old history.
+ * A bounded page leaves the window room to keep the reader's rows and prepend
+ * the older ones above them; what lies before the page's newest older rows is
+ * the next page's to bring, by the cursor those rows leave.
+ */
+const OLDER_PAGE_ROW_BUDGET = 300
+
+/**
+ * The seq part of a cursor placed at a transcript row's moment: no message
+ * seq is lower, so a page read from it includes every message at that moment
+ * (the window merges repeated rows by id). It stays within JS's exact
+ * integers and below i64's maximum.
+ */
+const BEFORE_ANY_SEQ = 9_007_199_254_740_991
+
+/**
  * The transcript of a stretch of the session: from `since` on, and before
  * `until` when the page stops there. `null` when the hub has no such read
  * (one from before it existed): the page is then its messages alone, as it
@@ -1757,14 +1791,26 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
     for (const row of transcript) {
         rowHashes.set(row.id, hashString(JSON.stringify(row)))
     }
-    const messages = [...projected, ...transcript].sort(byTimelinePosition)
+    let messages = [...projected, ...transcript].sort(byTimelinePosition)
+    const projectedRows = new Set(projected)
+    if (direction === 'before' && messages.length > OLDER_PAGE_ROW_BUDGET) {
+        // Keep the page's newest rows; the oldest ones it drops are the next
+        // older page's to bring, from the cursor those kept rows leave.
+        messages = messages.slice(messages.length - OLDER_PAGE_ROW_BUDGET)
+        hasMore = true
+    }
     for (const message of messages) {
         const hash = rowHashes.get(message.id)
         if (hash) message.rowHash = hash
     }
 
-    const firstPos = projected.length > 0 ? positionOfMessage(projected[0]!) : null
-    const lastPos = projected.length > 0 ? positionOfMessage(projected[projected.length - 1]!) : null
+    // The cursors move on the kept message rows; a page cut to its newest
+    // rows may hold none of the older message rows it was cut from.
+    const pageProjected = direction === 'before'
+        ? messages.filter((row) => projectedRows.has(row))
+        : projected
+    const firstPos = pageProjected.length > 0 ? positionOfMessage(pageProjected[0]!) : null
+    const lastPos = pageProjected.length > 0 ? positionOfMessage(pageProjected[pageProjected.length - 1]!) : null
 
     if (direction === 'latest') {
         const page: NonNullable<MessagesResponse['page']> = {
@@ -1789,13 +1835,28 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
     }
 
     if (direction === 'before') {
+        // The cursor stops at the oldest row of the page, calls and thinking
+        // blocks included: a page cut to its newest rows can end inside a
+        // stretch of calls whose first message row lies above them. A moment
+        // taken from a call row names no message seq, so every message at that
+        // moment stays in the older page (the window merges repeated rows).
+        let nextBeforeAt: number | null = firstPos?.at ?? null
+        let nextBeforeSeq: number | null = firstPos?.seq ?? null
+        const oldestRow = messages.length > 0 ? messages[0]! : null
+        if (oldestRow && (nextBeforeAt === null || oldestRow.createdAt < nextBeforeAt)) {
+            nextBeforeAt = oldestRow.createdAt
+            nextBeforeSeq = BEFORE_ANY_SEQ
+            if (beforeAt !== null && nextBeforeAt === beforeAt && beforeSeq !== null && nextBeforeSeq >= beforeSeq) {
+                nextBeforeSeq = beforeSeq - 1
+            }
+        }
         const page: NonNullable<MessagesResponse['page']> = {
             direction: 'before',
             limit,
             epoch,
             reset: false,
-            nextBeforeSeq: firstPos?.seq ?? null,
-            nextBeforeAt: firstPos?.at ?? null,
+            nextBeforeSeq,
+            nextBeforeAt,
             nextAfterSeq: null,
             nextAfterAt: null,
             snapshotHeadSeq: lastPos?.seq ?? null,

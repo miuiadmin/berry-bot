@@ -74,6 +74,10 @@ export interface NormalizedSessionDto {
     globalPinned?: boolean
     unreadCount: number | null
     lastReadSeq: number | null
+    /** Per-caller "mark unread" choice (cleared by marking read). */
+    manualUnread?: boolean
+    /** Monotonic read-state version from the hub. */
+    readStateVersion?: number | null
     permissionMode: string | null
     interactionMode: string | null
     epoch: number
@@ -808,6 +812,8 @@ export function normalizeSessionDto(raw: unknown, fallbackView?: NormalizedSessi
         globalPinned: metadata?.globalPinned === true,
         unreadCount: asNumber(source.unreadCount),
         lastReadSeq: asNumber(source.lastReadSeq),
+        manualUnread: asBoolean(source.manualUnread) ?? false,
+        readStateVersion: asNumber(source.readStateVersion),
         permissionMode: asString(source.permissionMode),
         interactionMode: asString(source.interactionMode),
         epoch: asNumber(source.epoch) ?? viewEpoch ?? 0,
@@ -1398,9 +1404,12 @@ function computePromptWait(dto: NormalizedSessionDto, view: NormalizedSessionVie
 
 function readStateOf(dto: NormalizedSessionDto): LegacyReadState {
     const readSeq = dto.lastReadSeq ?? 0
-    // Version higher than any old readSeq so a rewind/clear lowering the
-    // watermark is still recognized as newer by mergeReadState.
-    return { readRevision: readSeq, manualUnread: false, version: dto.epoch * 1_000_000_000 + readSeq }
+    const version = typeof dto.readStateVersion === 'number' && Number.isFinite(dto.readStateVersion)
+        ? dto.readStateVersion
+        // Fallback for fixtures/older hubs without a version: keep above old
+        // client values so a rewind/clear lowering the watermark is accepted.
+        : dto.epoch * 1_000_000_000 + readSeq
+    return { readRevision: readSeq, manualUnread: dto.manualUnread === true, version }
 }
 
 function contentRevisionOf(dto: NormalizedSessionDto, view: NormalizedSessionView | null): number {

@@ -410,6 +410,26 @@ async fn read_state_is_per_reader_and_tracks_watermark() {
         .unwrap();
     assert_eq!(row.last_read_seq, 3);
 
+    let manual = store
+        .set_manual_unread("r1", "default", "user:a", Some("a"), true, 0)
+        .await
+        .unwrap();
+    assert!(manual.manual_unread);
+    assert_eq!(manual.last_read_seq, 3, "manual unread keeps the watermark");
+    let manual_version = manual.version;
+    let cleared = store
+        .set_manual_unread("r1", "default", "user:a", Some("a"), false, 0)
+        .await
+        .unwrap();
+    assert!(!cleared.manual_unread);
+    assert!(cleared.version > manual_version);
+    let cleared_read = store
+        .set_read_state("r1", "default", "user:a", Some("a"), 3)
+        .await
+        .unwrap();
+    assert!(!cleared_read.manual_unread);
+    assert!(cleared_read.version > cleared.version);
+
     let seqs = store.read_state_seqs_for_reader("user:a").await.unwrap();
     assert_eq!(seqs.get("r1"), Some(&3));
     let b = store.read_state_seqs_for_reader("user:b").await.unwrap();

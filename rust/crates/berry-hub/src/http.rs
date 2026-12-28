@@ -26,13 +26,13 @@ use berry_protocol::{
     RespondQuestionParams, RewindSessionRequest, RewindSessionResponse, SearchResponse,
     SessionConfigCommandParams, SessionDto, SessionListResponse, SessionModeDto,
     SessionQueueResponse, SessionReadStateResponse, SetSessionModeRequest, SetSessionModeResponse,
-    SourceKind, TruncateMessagesRequest, UsageSummaryResponse, derive_event_id, methods,
-    native_session_metadata_key,
+    SetSessionReadStateRequest, SourceKind, TruncateMessagesRequest, UsageSummaryResponse,
+    derive_event_id, methods, native_session_metadata_key,
 };
 use berry_store::{
     DeviceRow, FirstUserOutcome, MachineRow, MessageRow, MessageSearchHit, NewMessage, NewSession,
-    SessionArchiveFilter, SessionListFilter, SessionRow, SessionStateProjection, StoreError,
-    UsageFilter,
+    SessionArchiveFilter, SessionListFilter, SessionReadStateRow, SessionRow,
+    SessionStateProjection, StoreError, UsageFilter,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -49,7 +49,7 @@ use crate::state::{
     ActiveTurn, AppState, CONNECTION_BUFFER, CommandMeta, RunnerHandle, SUBSCRIBER_BUFFER,
     Subscriber, now_ms, remove_subscription,
 };
-use crate::ws_util::notification;
+use crate::ws_util::{hub_event_position, notification};
 
 /// Maximum events fetched per SSE replay page (same as WS replay).
 const SSE_REPLAY_PAGE_LIMIT: i64 = 500;
@@ -108,7 +108,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/sessions/{id}/read", post(mark_session_read))
         .route(
             "/api/v1/sessions/{id}/read-state",
-            get(get_session_read_state),
+            get(get_session_read_state).put(set_session_read_state),
         )
         .route("/api/v1/search", get(search))
         .route("/api/v1/usage", get(usage_summary))
@@ -820,9 +820,9 @@ async fn list_sessions(
         .await
         .map_err(ApiError::from_store)?;
     let (reader, _) = reader_key(&caller);
-    let read_seqs = state
+    let read_states = state
         .store
-        .read_state_seqs_for_reader(&reader)
+        .read_state_rows_for_reader(&reader)
         .await
         .map_err(ApiError::from_store)?;
     // One look at the connected runners serves the whole list.
@@ -838,7 +838,8 @@ async fn list_sessions(
         apply_read_fields(
             &mut dto,
             row.transcript_seq,
-            read_seqs.get(&row.id).copied(),
+            row.epoch,
+            read_states.get(&row.id),
         );
         runners.decorate(&mut dto, row);
         if let Some(summary) = task_summaries.iter().find(|s| s.session_id == row.id) {
@@ -896,15 +897,32 @@ fn reader_key(caller: &Caller) -> (String, Option<String>) {
     }
 }
 
-/// Fill `unreadCount` / `lastReadSeq` on a `SessionDto`.
-/// `unreadCount = max(0, lastSeq - lastReadSeq)`; a caller with no record has
-/// `lastReadSeq = 0` (so every existing event counts as unread).
-fn apply_read_fields(dto: &mut SessionDto, transcript_seq: i64, last_read: Option<i64>) {
-    let read = last_read.unwrap_or(0);
-    dto.last_read_seq = Some(read);
+/// Version a caller's read state has before any stored row: above the value
+/// old clients synthesized for an unread session (`epoch * 1e9`).
+fn initial_read_version(epoch: i64) -> i64 {
+    epoch.saturating_mul(1_000_000_000).saturating_add(1)
+}
+
+/// Fill per-caller read fields on a `SessionDto`. `unreadCount` counts
+/// transcript content only (`max(0, transcriptSeq - lastReadSeq)`); a caller
+/// with no record has `lastReadSeq=0`, `manualUnread=false`, and the epoch's
+/// initial version.
+fn apply_read_fields(
+    dto: &mut SessionDto,
+    transcript_seq: i64,
+    epoch: i64,
+    read: Option<&SessionReadStateRow>,
+) {
+    let last_read = read.map(|r| r.last_read_seq).unwrap_or(0);
+    dto.last_read_seq = Some(last_read);
+    dto.manual_unread = Some(read.map(|r| r.manual_unread).unwrap_or(false));
+    dto.read_state_version = Some(
+        read.map(|r| r.version)
+            .unwrap_or_else(|| initial_read_version(epoch)),
+    );
     // Only content events move the transcript watermark (migration 0017);
     // streaming ticks must not report as unread.
-    dto.unread_count = Some((transcript_seq - read).max(0));
+    dto.unread_count = Some((transcript_seq - last_read).max(0));
 }
 
 pub(crate) async fn decorate_session_dto_for_caller(
@@ -913,14 +931,13 @@ pub(crate) async fn decorate_session_dto_for_caller(
     row: &SessionRow,
 ) -> Result<SessionDto, ApiError> {
     let (reader, _) = reader_key(caller);
-    let last_read = state
+    let read = state
         .store
         .get_read_state(&row.id, &reader)
         .await
-        .map_err(ApiError::from_store)?
-        .map(|r| r.last_read_seq);
+        .map_err(ApiError::from_store)?;
     let mut dto = row.to_dto();
-    apply_read_fields(&mut dto, row.transcript_seq, last_read);
+    apply_read_fields(&mut dto, row.transcript_seq, row.epoch, read.as_ref());
     crate::availability::MachineDirectory::snapshot(state)
         .await
         .decorate(&mut dto, row);
@@ -1735,12 +1752,13 @@ async fn mark_session_read(
     let (reader, user_id) = reader_key(&caller);
     let row = state
         .store
-        .set_read_state(
+        .set_read_state_with_epoch(
             &id,
             &session.namespace,
             &reader,
             user_id.as_deref(),
             last_read_seq,
+            session.epoch,
         )
         .await
         .map_err(ApiError::from_store)?;
@@ -1749,6 +1767,8 @@ async fn mark_session_read(
         last_read_seq: row.last_read_seq,
         last_read_at: Some(row.last_read_at),
         unread_count: (session.transcript_seq - row.last_read_seq).max(0),
+        manual_unread: row.manual_unread,
+        version: row.version,
     }))
 }
 
@@ -1773,6 +1793,113 @@ async fn get_session_read_state(
         last_read_seq,
         last_read_at: row.as_ref().map(|r| r.last_read_at),
         unread_count: (session.transcript_seq - last_read_seq).max(0),
+        manual_unread: row.as_ref().is_some_and(|r| r.manual_unread),
+        version: row
+            .as_ref()
+            .map(|r| r.version)
+            .unwrap_or_else(|| initial_read_version(session.epoch)),
+    }))
+}
+
+/// `PUT /api/v1/sessions/{id}/read-state` body
+/// `{type: "read"|"unread", readRevision?, expectedVersion?}` -> 200
+/// `SessionReadStateResponse`. This is the old Web's read-state write:
+/// "unread" sets a manual flag without moving the watermark, "read" clears it
+/// and advances monotonically. `expectedVersion` (optional) makes the write
+/// conditional: a mismatch answers 409 `read_state_conflict` with the current
+/// `readState` in the error details (top level too) so clients can merge.
+async fn set_session_read_state(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Result<Json<SetSessionReadStateRequest>, JsonRejection>,
+) -> Result<Json<SessionReadStateResponse>, ApiError> {
+    let caller = require_client(&state, &headers).await?;
+    let req = parse_json(body)?;
+    let session = fetch_session_for_caller(&state, &caller, &id).await?;
+    let kind = req.kind.trim().to_ascii_lowercase();
+    if kind != "read" && kind != "unread" {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "type must be read or unread",
+        ));
+    }
+    let (reader, user_id) = reader_key(&caller);
+    let current = state
+        .store
+        .get_read_state(&id, &reader)
+        .await
+        .map_err(ApiError::from_store)?;
+    let current_version = current
+        .as_ref()
+        .map(|r| r.version)
+        .unwrap_or_else(|| initial_read_version(session.epoch));
+    if let Some(expected) = req.expected_version
+        && expected != current_version
+    {
+        let last_read = current.as_ref().map(|r| r.last_read_seq).unwrap_or(0);
+        let manual = current.as_ref().is_some_and(|r| r.manual_unread);
+        return Err(ApiError::conflict(
+            "read_state_conflict",
+            format!("read state version is {current_version}, expected {expected}"),
+        )
+        .with_details(json!({
+            "readState": {
+                "readRevision": last_read,
+                "manualUnread": manual,
+                "version": current_version,
+            }
+        })));
+    }
+    let row = if kind == "unread" {
+        state
+            .store
+            .set_manual_unread(
+                &id,
+                &session.namespace,
+                &reader,
+                user_id.as_deref(),
+                true,
+                session.epoch,
+            )
+            .await
+            .map_err(ApiError::from_store)?
+    } else {
+        let last_read_seq = match req.read_revision {
+            Some(seq) => {
+                if seq < 0 || seq > session.last_seq {
+                    return Err(ApiError::bad_request(
+                        "invalid_request",
+                        format!(
+                            "readRevision must be between 0 and session lastSeq {}",
+                            session.last_seq
+                        ),
+                    ));
+                }
+                seq
+            }
+            None => session.last_seq,
+        };
+        state
+            .store
+            .set_read_state_with_epoch(
+                &id,
+                &session.namespace,
+                &reader,
+                user_id.as_deref(),
+                last_read_seq,
+                session.epoch,
+            )
+            .await
+            .map_err(ApiError::from_store)?
+    };
+    crate::list_changes::note(&state, &session.namespace, &id, "read").await;
+    Ok(Json(SessionReadStateResponse {
+        last_read_seq: row.last_read_seq,
+        last_read_at: Some(row.last_read_at),
+        unread_count: (session.transcript_seq - row.last_read_seq).max(0),
+        manual_unread: row.manual_unread,
+        version: row.version,
     }))
 }
 
@@ -2448,6 +2575,8 @@ async fn set_session_mode(
             session_id: id.clone(),
             permission_mode: req.permission_mode.clone(),
             interaction_mode: req.interaction_mode.clone(),
+            model: None,
+            reasoning_effort: None,
         };
         if let Ok(value) = serde_json::to_value(&params) {
             let frame = notification(methods::HUB_COMMAND_SESSION_CONFIG, value);
@@ -2861,7 +2990,7 @@ pub(crate) fn session_cwd(session: &SessionRow) -> Option<String> {
 /// The reasoning effort a session stored, whichever metadata name its agent
 /// flavor's picker writes: `modelReasoningEffort` (dsh/codex/opencode) or
 /// `effort` (Claude and the other effort-field agents).
-fn session_effort_from_metadata(metadata: Option<&Value>) -> Option<String> {
+pub(crate) fn session_effort_from_metadata(metadata: Option<&Value>) -> Option<String> {
     ["modelReasoningEffort", "effort"]
         .iter()
         .find_map(|key| metadata.and_then(|m| m.get(*key)).and_then(Value::as_str))
@@ -3415,36 +3544,41 @@ async fn stream_events(
     ))
 }
 
-/// Per-SSE-connection driver: replay -> subscribe -> forward live frames.
-/// Cleans up its subscription when the client disconnects (receiver dropped).
-async fn run_sse_connection(
-    state: AppState,
-    session_id: String,
+/// What one SSE replay-to-caught-up pass ended with.
+enum SseReplay {
+    CaughtUp(Option<EventCursor>),
+    SnapshotRequired(String),
+    Failed,
+}
+
+/// Send the session's events after `after` (exclusive), page by page, as
+/// `berry-event` SSE events. Used before registering the live subscription
+/// and, once it is registered, to catch up whatever was appended in between.
+async fn sse_replay_events(
+    state: &AppState,
+    session_id: &str,
     after: Option<EventCursor>,
-    tx: mpsc::Sender<Event>,
-) {
-    // 1. Replay from `after` page by page (identical bounds to WS replay).
+    tx: &mpsc::Sender<Event>,
+) -> SseReplay {
     let mut cursor = after;
     let mut pages = 0usize;
     loop {
         let page = match state
             .store
-            .list_events(&session_id, cursor, SSE_REPLAY_PAGE_LIMIT)
+            .list_events(session_id, cursor, SSE_REPLAY_PAGE_LIMIT)
             .await
         {
             Ok(page) => page,
             Err(err) => {
                 tracing::warn!(error = %err, session_id = %session_id, "SSE replay failed");
-                let _ = send_snapshot_required(&tx, &session_id, "store_error").await;
-                return;
+                return SseReplay::SnapshotRequired("store_error".to_string());
             }
         };
         if page.kind == EventBatchKind::SnapshotRequired {
-            let reason = page
-                .reason
-                .unwrap_or_else(|| "snapshot_required".to_string());
-            let _ = send_snapshot_required(&tx, &session_id, &reason).await;
-            return;
+            return SseReplay::SnapshotRequired(
+                page.reason
+                    .unwrap_or_else(|| "snapshot_required".to_string()),
+            );
         }
         for event in &page.events {
             let ev = match event_to_sse(event) {
@@ -3455,21 +3589,39 @@ async fn run_sse_connection(
                 }
             };
             if tx.send(ev).await.is_err() {
-                return;
+                return SseReplay::Failed;
             }
         }
         if let Some(next) = page.next_cursor {
             cursor = Some(next);
         }
         if !page.has_more {
-            break;
+            return SseReplay::CaughtUp(cursor);
         }
         pages += 1;
         if pages >= SSE_REPLAY_MAX_PAGES {
-            let _ = send_snapshot_required(&tx, &session_id, "replay_limit_exceeded").await;
-            return;
+            return SseReplay::SnapshotRequired("replay_limit_exceeded".to_string());
         }
     }
+}
+
+/// Per-SSE-connection driver: replay -> subscribe -> catch up -> forward live frames.
+/// Cleans up its subscription when the client disconnects (receiver dropped).
+async fn run_sse_connection(
+    state: AppState,
+    session_id: String,
+    after: Option<EventCursor>,
+    tx: mpsc::Sender<Event>,
+) {
+    // 1. Replay from `after` page by page (identical bounds to WS replay).
+    let mut cursor = match sse_replay_events(&state, &session_id, after, &tx).await {
+        SseReplay::CaughtUp(cursor) => cursor,
+        SseReplay::SnapshotRequired(reason) => {
+            let _ = send_snapshot_required(&tx, &session_id, &reason).await;
+            return;
+        }
+        SseReplay::Failed => return,
+    };
 
     // 2. Register the live subscription in the shared subscriber table. The
     //    event queue carries WS-shaped `hub.event` notifications (reusing
@@ -3488,6 +3640,24 @@ async fn run_sse_connection(
         );
     }
 
+    // 2b. Catch up events appended between the last replay page and the
+    //     subscription registration: they were neither replayed nor broadcast
+    //     to this subscriber. Frames the live queue already holds for them are
+    //     dropped by the cursor floor below.
+    match sse_replay_events(&state, &session_id, cursor, &tx).await {
+        SseReplay::CaughtUp(next) => cursor = next,
+        SseReplay::SnapshotRequired(reason) => {
+            remove_subscription(&state, &session_id, sub_id).await;
+            let _ = send_snapshot_required(&tx, &session_id, &reason).await;
+            return;
+        }
+        SseReplay::Failed => {
+            remove_subscription(&state, &session_id, sub_id).await;
+            return;
+        }
+    }
+    let mut floor: Option<(i64, i64)> = cursor.map(|c| (c.epoch, c.seq));
+
     // 3. Forward live frames until the client goes away or a lag notification
     //    ends the stream.
     let closed = tx.clone();
@@ -3495,14 +3665,30 @@ async fn run_sse_connection(
         tokio::select! {
             _ = closed.closed() => break,
             msg = sub_rx.recv() => match msg {
-                Some(frame) => match ws_frame_to_sse(&frame) {
-                    Some(ev) => {
-                        if tx.send(ev).await.is_err() {
-                            break;
+                Some(frame) => {
+                    let duplicate = match hub_event_position(&frame) {
+                        Some((epoch, seq)) => {
+                            let drop = floor.is_some_and(|(fe, fs)| {
+                                epoch < fe || (epoch == fe && seq <= fs)
+                            });
+                            if !drop {
+                                floor = Some((epoch, seq));
+                            }
+                            drop
+                        }
+                        None => false,
+                    };
+                    if !duplicate {
+                        match ws_frame_to_sse(&frame) {
+                            Some(ev) => {
+                                if tx.send(ev).await.is_err() {
+                                    break;
+                                }
+                            }
+                            None => tracing::debug!(session_id = %session_id, "SSE dropped unrecognized hub frame"),
                         }
                     }
-                    None => tracing::debug!(session_id = %session_id, "SSE dropped unrecognized hub frame"),
-                },
+                }
                 None => break,
             },
             ctrl = ctrl_rx.recv() => {

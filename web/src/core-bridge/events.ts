@@ -163,7 +163,7 @@ export class CoreEventHub {
     private readonly streamTexts = new Map<string, Map<string, StreamTrackerEntry>>()
     private readonly openedSessions = new Set<string>()
     private readonly seenEvents = new Map<string, Set<string>>()
-    private readonly settledStreams = new Map<string, Set<string>>()
+    private readonly settledStreams = new Map<string, Map<string, number>>()
     private readonly syntheticFingerprints = new Map<string, Map<string, string>>()
     private readonly syntheticCreatedAt = new Map<string, Map<string, number>>()
     private readonly latestError = new Map<string, { errorId: string | null; syntheticId: string }>()
@@ -358,13 +358,13 @@ export class CoreEventHub {
         return map
     }
 
-    private settledSet(sessionId: string): Set<string> {
-        let set = this.settledStreams.get(sessionId)
-        if (!set) {
-            set = new Set()
-            this.settledStreams.set(sessionId, set)
+    private settledSeqs(sessionId: string): Map<string, number> {
+        let map = this.settledStreams.get(sessionId)
+        if (!map) {
+            map = new Map()
+            this.settledStreams.set(sessionId, map)
         }
-        return set
+        return map
     }
 
     private clearSynthetic(sessionId: string): void {
@@ -633,7 +633,7 @@ export class CoreEventHub {
         const text = typeof payload.text === 'string' ? payload.text : ''
         // An explicit snapshot means this stream id is live again (a rewind or
         // retry can reuse it after a prior settlement).
-        this.settledSet(sessionId).delete(`${kind}:${streamId}`)
+        this.settledSeqs(sessionId).delete(`${kind}:${streamId}`)
         this.streamMap(sessionId).set(streamId, { kind, text, announced: true })
         this.emit({
             type: 'stream-baseline',
@@ -659,9 +659,11 @@ export class CoreEventHub {
         const kind = streamKindOf(stream.kind)
         const tracker = this.streamMap(sessionId)
         const previous = tracker.get(streamId)
-        if (!previous && this.settledSet(sessionId).has(`${kind}:${streamId}`)) {
+        const settledAt = this.settledSeqs(sessionId).get(`${kind}:${streamId}`)
+        if (!previous && settledAt !== undefined && this.eventSeq(event) <= settledAt) {
             // A late/duplicate delta for a stream that already settled must not
-            // reopen a live bubble in the old window.
+            // reopen a live bubble in the old window. A later seq for the same
+            // id is a new stream (a restarted runner numbering streams again).
             return
         }
         // What the core holds of the stream now. The core answers each frame with what it took
@@ -778,13 +780,16 @@ export class CoreEventHub {
         if (!streamId) return
         const kind: 'text' | 'reasoning' = reasoning ? 'reasoning' : 'text'
         const streamKey = `${kind}:${streamId}`
-        const settled = this.settledSet(sessionId)
-        if (settled.has(streamKey)) {
-            // Duplicate settled frame for an already-settled stream.
+        const settled = this.settledSeqs(sessionId)
+        const settledSeq = this.eventSeq(event)
+        const settledBefore = settled.get(streamKey)
+        if (settledBefore !== undefined && settledSeq <= settledBefore) {
+            // Duplicate settled frame for an already-settled stream. A later
+            // seq for the same id is a new block after a runner restart.
             this.streamMap(sessionId).delete(streamId)
             return
         }
-        settled.add(streamKey)
+        settled.set(streamKey, settledSeq)
         const finalText = typeof payload.finalText === 'string'
             ? payload.finalText
             : (typeof payload.text === 'string' ? payload.text : '')
@@ -817,7 +822,7 @@ export class CoreEventHub {
         const supersedes = nonEmptyString(payload.supersedesStreamId)
         if (supersedes && supersedes !== streamId) {
             this.streamMap(sessionId).delete(supersedes)
-            settled.add(`${kind}:${supersedes}`)
+            settled.set(`${kind}:${supersedes}`, settledSeq)
         }
         this.emit({
             type: 'stream-end',
@@ -825,6 +830,7 @@ export class CoreEventHub {
             streamId,
             kind,
             finalText,
+            seq: settledSeq > 0 ? settledSeq : undefined,
             reason: 'completed'
         } as unknown as SyncEvent)
     }
@@ -902,11 +908,12 @@ export class CoreEventHub {
         if (tracker.size === 0) return
         const vm = this.viewFor(sessionId)
         const timestamp = this.eventTimestamp(event)
-        const settled = this.settledSet(sessionId)
+        const endSeq = this.eventSeq(event)
+        const settled = this.settledSeqs(sessionId)
         const open = [...tracker.entries()]
         for (const [streamId, entry] of open) {
             const streamKey = `${entry.kind}:${streamId}`
-            settled.add(streamKey)
+            settled.set(streamKey, endSeq)
             if (entry.kind === 'text') {
                 const found = vm
                     ? [...vm.raw.messages].reverse().find((message) => message.streamId === streamId)
@@ -931,6 +938,7 @@ export class CoreEventHub {
                 streamId,
                 kind: entry.kind,
                 finalText: entry.text,
+                seq: endSeq > 0 ? endSeq : undefined,
                 reason: 'completed'
             } as unknown as SyncEvent)
         }

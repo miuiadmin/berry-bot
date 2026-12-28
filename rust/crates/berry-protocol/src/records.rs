@@ -578,6 +578,13 @@ pub struct SessionDto {
     /// Per-caller read watermark (`0` when the caller has no read record).
     #[serde(default)]
     pub last_read_seq: Option<i64>,
+    /// Per-caller "mark unread" flag; cleared by marking read.
+    #[serde(default)]
+    pub manual_unread: Option<bool>,
+    /// Monotonic version of the caller's read state; clients send it back as
+    /// `expectedVersion` on legacy read-state writes.
+    #[serde(default)]
+    pub read_state_version: Option<i64>,
     /// Session-level permission mode (DB-03). Canonical values mirror the legacy
     /// `shared/src/modes.ts` vocabulary (`default`, `acceptEdits`, `auto`,
     /// `bypassPermissions`, `plan`, `ask`, `debug`, `autoReview`, `read-only`,

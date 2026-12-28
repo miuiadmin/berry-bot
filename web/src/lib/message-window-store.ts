@@ -235,8 +235,12 @@ type ActiveDeltaStream = {
     seq: number
     text: string
     createdAt: number
+    /** Window row id when this stream must not overwrite an earlier settled block with the same id. */
+    rowId?: string
 }
 const activeStreams = new Map<string, ActiveDeltaStream>()
+/** Last settled hub seq for each session/kind/streamId (a restarted runner may reuse an id). */
+const settledStreamSeqs = new Map<string, number>()
 const inFlightFullMessages = new Map<string, Promise<DecryptedMessage | null>>()
 
 /**
@@ -433,6 +437,7 @@ onOfflineScopeInvalidated(() => {
     appliedRewindLocalIds.clear()
     messageWindowTargetLocks.clear()
     activeStreams.clear()
+    settledStreamSeqs.clear()
     inFlightFullMessages.clear()
     idbPersistedBytes.clear()
     preloadedIdbWindows.clear()
@@ -3754,26 +3759,87 @@ function clearSessionActiveStreams(sessionId: string): void {
             activeStreams.delete(key)
         }
     }
+    for (const key of [...settledStreamSeqs.keys()]) {
+        if (key.startsWith(prefix)) settledStreamSeqs.delete(key)
+    }
+}
+
+function settledStreamKey(sessionId: string, kind: string, streamId: string): string {
+    return `${sessionId}:${kind}:${streamId}`
+}
+
+/** A new stream reusing a settled id must stay on its own row until it settles. */
+function liveRowIdForReusedStream(sessionId: string, kind: string, streamId: string, seq: number): string | undefined {
+    const previous = settledStreamSeqs.get(settledStreamKey(sessionId, kind, streamId))
+    if (previous !== undefined && seq > previous) {
+        return `live-stream:${streamId}#live-${seq}`
+    }
+    return undefined
+}
+
+function rekeySettledStreamRow(sessionId: string, streamId: string, settledSeq: number): void {
+    const oldRowId = `live-stream:${streamId}`
+    updateState(sessionId, (previous) => {
+        const index = previous.messages.findIndex((msg) => msg.id === oldRowId)
+        if (index === -1) return previous
+        const old = previous.messages[index]
+        if (!old) return previous
+        const oldStreamId = `${streamId}#${settledSeq}`
+        const messages = previous.messages.slice()
+        let next: DecryptedMessage = { ...old, id: `live-stream:${oldStreamId}` }
+        const content = old.content as unknown
+        if (content && typeof content === 'object') {
+            const outer = content as Record<string, unknown>
+            const inner = outer.content
+            if (inner && typeof inner === 'object') {
+                const innerCopy: Record<string, unknown> = { ...(inner as Record<string, unknown>) }
+                const data = innerCopy.data
+                if (data && typeof data === 'object') {
+                    innerCopy.data = { ...(data as Record<string, unknown>), id: oldStreamId }
+                }
+                next = { ...next, content: { ...outer, content: innerCopy } as DecryptedMessage['content'] }
+            }
+        }
+        messages[index] = next
+        return buildState(previous, { messages, tailRevision: previous.tailRevision + 1 })
+    })
+}
+
+function removeLiveStreamRow(sessionId: string, rowId: string): void {
+    updateState(sessionId, (previous) => {
+        const index = previous.messages.findIndex((msg) => msg.id === rowId)
+        if (index === -1) return previous
+        return buildState(previous, {
+            messages: previous.messages.slice(0, index).concat(previous.messages.slice(index + 1)),
+            tailRevision: previous.tailRevision + 1
+        })
+    })
 }
 
 function buildLiveStreamMessage(entry: ActiveDeltaStream): DecryptedMessage {
+    // A temporary row for a reused stream id carries the same distinct id in
+    // its content, so snapshot dedupe (`dropSupersededSnapshots`) keeps the
+    // earlier settled block alongside it.
+    const contentId = entry.rowId?.startsWith('live-stream:')
+        ? entry.rowId.slice('live-stream:'.length)
+        : entry.streamId
     const data = entry.kind === 'text'
         ? {
             type: 'message' as const,
-            id: entry.streamId,
+            id: contentId,
             message: entry.text,
             streamSnapshot: true as const,
             live: true as const
         }
         : {
             type: 'reasoning' as const,
-            id: entry.streamId,
+            id: contentId,
             message: entry.text,
             live: true as const
         }
 
     return {
-        id: `live-stream:${entry.streamId}`,
+        id: entry.rowId ?? `live-stream:${entry.streamId}`,
         seq: null,
         localId: null,
         createdAt: entry.createdAt,
@@ -3818,7 +3884,8 @@ export function applyStreamBaseline(sessionId: string, event: StreamBaselineEven
         kind: event.kind,
         seq: event.seq,
         text: event.text,
-        createdAt: event.createdAt ?? Date.now()
+        createdAt: event.createdAt ?? Date.now(),
+        rowId: liveRowIdForReusedStream(sessionId, event.kind, event.streamId, event.seq)
     }
     activeStreams.set(streamMapKey(sessionId, event.streamId), entry)
     upsertLiveStreamMessageInPlace(sessionId, entry)
@@ -3831,12 +3898,14 @@ export function applyStreamDelta(
 ): StreamDeltaOutcome {
     const key = streamMapKey(sessionId, event.streamId)
     const state = getState(sessionId)
+    const reusedRowId = liveRowIdForReusedStream(sessionId, event.kind, event.streamId, event.seq)
     const probeMessage = buildLiveStreamMessage({
         streamId: event.streamId,
         kind: event.kind,
         seq: event.seq,
         text: '',
-        createdAt: event.createdAt ?? Date.now()
+        createdAt: event.createdAt ?? Date.now(),
+        rowId: reusedRowId
     })
     if (settledStreamHeld(state.messages, probeMessage)) {
         activeStreams.delete(key)
@@ -3862,7 +3931,8 @@ export function applyStreamDelta(
             kind: event.kind,
             seq: event.seq,
             text: event.delta,
-            createdAt: event.createdAt ?? Date.now()
+            createdAt: event.createdAt ?? Date.now(),
+            rowId: reusedRowId
         }
         activeStreams.set(key, created)
         upsertLiveStreamMessageInPlace(sessionId, created)
@@ -3901,6 +3971,17 @@ export function applyStreamEnd(
     const key = streamMapKey(sessionId, event.streamId)
     const existing = activeStreams.get(key)
     activeStreams.delete(key)
+    const seqKey = settledStreamKey(sessionId, event.kind, event.streamId)
+    const previousSettled = settledStreamSeqs.get(seqKey)
+    const settledSeq = event.seq ?? existing?.seq ?? 0
+    if (previousSettled !== undefined && settledSeq > previousSettled) {
+        // A new block reused the id: the earlier block takes the transcript's
+        // `streamId#seq` identity (and its content id) before the new bare row
+        // is written, so neither overwrites the other.
+        rekeySettledStreamRow(sessionId, event.streamId, previousSettled)
+    }
+    if (settledSeq > 0) settledStreamSeqs.set(seqKey, settledSeq)
+    if (existing?.rowId) removeLiveStreamRow(sessionId, existing.rowId)
     if (event.finalText !== undefined) {
         const finalEntry: ActiveDeltaStream = {
             streamId: event.streamId,

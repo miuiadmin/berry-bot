@@ -27,12 +27,12 @@ use std::time::Duration;
 
 use berry_protocol::protocol::methods;
 use berry_protocol::{
-    AnyFrame, BerryEvent, BerryEventPayload, CancelCommandParams, GoalCommandParams,
-    LocalRequest, LocalResponse, PlanResponseCommandParams, PromptCommandParams, PromptSession,
+    AnyFrame, BerryEvent, BerryEventPayload, CancelCommandParams, GoalCommandParams, LocalRequest,
+    LocalResponse, PlanResponseCommandParams, PromptCommandParams, PromptSession,
     RespondPermissionParams, RespondQuestionParams, RpcError, RpcNotification, RpcRequest,
-    RunnerActiveTurn, RunnerCommandReceipt, RunnerEventBatch, RunnerHello, RunnerTerminalOpenParams,
-    RunnerUpgradeParams,
-    SessionConfigCommandParams, TerminalCloseParams, TerminalInputParams, TerminalResizeParams,
+    RunnerActiveTurn, RunnerCommandReceipt, RunnerEventBatch, RunnerHello,
+    RunnerTerminalOpenParams, RunnerUpgradeParams, SessionConfigCommandParams, TerminalCloseParams,
+    TerminalInputParams, TerminalResizeParams,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
@@ -990,19 +990,21 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
             let outbox = shared.outbox.clone();
             let shared = shared.clone();
             tokio::spawn(async move {
-                let answer = tokio::task::spawn_blocking(move || -> Result<LocalResponse, RpcError> {
-                    let request: LocalRequest = serde_json::from_value(params).map_err(|err| {
-                        RpcError::new(
-                            "invalid_params",
-                            format!("hub.local params are not shaped as expected: {err}"),
-                        )
-                    })?;
-                    crate::local::handle(request, &|session_id| {
-                        lock_or_recover(&shared.sessions).remove(session_id);
+                let answer =
+                    tokio::task::spawn_blocking(move || -> Result<LocalResponse, RpcError> {
+                        let request: LocalRequest =
+                            serde_json::from_value(params).map_err(|err| {
+                                RpcError::new(
+                                    "invalid_params",
+                                    format!("hub.local params are not shaped as expected: {err}"),
+                                )
+                            })?;
+                        crate::local::handle(request, &|session_id| {
+                            lock_or_recover(&shared.sessions).remove(session_id);
+                        })
                     })
-                })
-                .await
-                .unwrap_or_else(|err| Err(RpcError::new("local_failed", err.to_string())));
+                    .await
+                    .unwrap_or_else(|err| Err(RpcError::new("local_failed", err.to_string())));
                 // `runner.restart` is answered here and then done: this
                 // process ends, and whatever runs the runner starts it again.
                 let restart = matches!(&answer, Ok(result) if result.restarted == Some(true));
@@ -1040,12 +1042,9 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
                 let idle_after = idle.clone();
                 let answer = match serde_json::from_value::<RunnerUpgradeParams>(params) {
                     Ok(params) => {
-                        match crate::upgrade::upgrade(
-                            &hub_url,
-                            &params,
-                            idle,
-                            move || crate::upgrade::watch_for_idle(idle_after),
-                        )
+                        match crate::upgrade::upgrade(&hub_url, &params, idle, move || {
+                            crate::upgrade::watch_for_idle(idle_after)
+                        })
                         .await
                         {
                             Ok(result) => Ok(json!(result)),
@@ -1754,6 +1753,8 @@ fn apply_prompt_session(runner: &TurnRunner, session_id: &str, session: &PromptS
             session_id: session_id.to_string(),
             permission_mode: session.permission_mode.clone(),
             interaction_mode: session.interaction_mode.clone(),
+            model: None,
+            reasoning_effort: None,
         };
         match validate_session_config(&params, runner.adapter_name()) {
             Ok(config) => runner.apply_session_config(config),
@@ -1765,9 +1766,7 @@ fn apply_prompt_session(runner: &TurnRunner, session_id: &str, session: &PromptS
             ),
         }
     }
-    if session.model.is_some() || session.reasoning_effort.is_some() {
-        runner.apply_model_config(session.model.clone(), session.reasoning_effort.clone());
-    }
+    runner.apply_prompt_model_config(session.model.clone(), session.reasoning_effort.clone());
     // How the agent reaches the model this turn (E-08): stated afresh with
     // every prompt, so a session that changed its model — or a hub that
     // gained a gateway's key — runs the next turn on what is true now.
@@ -1959,7 +1958,11 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
             )
             .await;
         task_shared.forget_running(&session_id, &turn_id);
-        crate::attachments::remove_turn(task_shared.config.state_dir.as_deref(), &session_id, &turn_id);
+        crate::attachments::remove_turn(
+            task_shared.config.state_dir.as_deref(),
+            &session_id,
+            &turn_id,
+        );
 
         {
             let mut active = lock_or_recover(&task_shared.active);

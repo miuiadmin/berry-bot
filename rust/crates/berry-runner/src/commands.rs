@@ -589,6 +589,21 @@ impl SessionRuntimeState {
         }
     }
 
+    /// A prompt's `PromptSession` is authoritative: a stated effort replaces
+    /// the runner's remembered level, and an absent one returns to the agent's
+    /// default (choosing Default in the picker must actually clear it). The
+    /// model is only replaced when stated, preserving the runner's default.
+    pub fn apply_prompt_model_config(
+        &mut self,
+        model: Option<String>,
+        reasoning_effort: Option<String>,
+    ) {
+        if model.is_some() {
+            self.model = model;
+        }
+        self.reasoning_effort = reasoning_effort;
+    }
+
     /// Apply one validated goal command to the local state machine. Mirrors
     /// hub conflict rules: `set` conflicts with an active/paused goal,
     /// `pause` needs active, `resume` needs paused, `clear` needs a goal.
@@ -928,6 +943,8 @@ mod tests {
             session_id: "sess-1".into(),
             permission_mode: pm.map(String::from),
             interaction_mode: im.map(String::from),
+            model: None,
+            reasoning_effort: None,
         }
     }
 

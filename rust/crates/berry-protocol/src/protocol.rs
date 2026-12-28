@@ -408,8 +408,23 @@ pub struct MarkSessionReadRequest {
     pub last_read_seq: Option<i64>,
 }
 
-/// `POST /api/v1/sessions/{id}/read` and `GET /api/v1/sessions/{id}/read-state`
-/// 200 response (B-09). `unreadCount = max(0, session.lastSeq - lastReadSeq)`.
+/// `PUT /api/v1/sessions/{id}/read-state` body: the old Web's read/unread
+/// choice with optimistic concurrency. `expectedVersion` is optional; when it
+/// does not match the stored version the hub answers 409 with the current
+/// `readState` in the error details.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SetSessionReadStateRequest {
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default, alias = "lastReadSeq")]
+    pub read_revision: Option<i64>,
+    #[serde(default)]
+    pub expected_version: Option<i64>,
+}
+
+/// `POST /api/v1/sessions/{id}/read` and `GET/PUT /api/v1/sessions/{id}/read-state`
+/// 200 response (B-09). `unreadCount = max(0, transcriptSeq - lastReadSeq)`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionReadStateResponse {
@@ -418,6 +433,12 @@ pub struct SessionReadStateResponse {
     #[serde(default)]
     pub last_read_at: Option<i64>,
     pub unread_count: i64,
+    /// "Mark unread" choice: the session is unread until marked read.
+    #[serde(default)]
+    pub manual_unread: bool,
+    /// Monotonic read-state version for this caller.
+    #[serde(default)]
+    pub version: i64,
 }
 
 /// `DELETE /api/v1/sessions/{id}/messages/{messageId}` and
@@ -574,6 +595,12 @@ pub struct SessionConfigCommandParams {
     pub permission_mode: Option<String>,
     #[serde(default)]
     pub interaction_mode: Option<String>,
+    /// Hub -> runner model change, applied to the next turn (spawn-per-turn).
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Hub -> runner reasoning effort, applied to the next turn.
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
 }
 
 /// `POST /api/v1/sessions/{id}/goal` body (D-05): `command` is one of
@@ -2871,6 +2898,8 @@ mod tests {
             session_id: "s1".into(),
             permission_mode: Some("plan".into()),
             interaction_mode: None,
+            model: None,
+            reasoning_effort: None,
         };
         let v = serde_json::to_value(&params).unwrap();
         assert_eq!(v["commandId"], "cmd-1");

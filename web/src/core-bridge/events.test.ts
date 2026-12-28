@@ -1159,22 +1159,23 @@ describe('W1.6 streams — settled fallback, late deltas, turn.ended', () => {
 
         // Same frame replayed (dedupe by epoch+seq+type) — no duplicate output.
         h.hub.handleBerryEvent('s1', settled)
-        // A different event for the same already-settled stream is also dropped.
+        // A later settled seq for the same id is a new block (a runner restart
+        // may number streams again): it is surfaced, not dropped.
         h.hub.handleBerryEvent('s1', fixtureBerryEvent({ type: 'message.settled', stream: { streamId: 'st1', kind: 'text' }, finalText: 'hi 😀' }, { seq: 3, timestamp: 1_500 }))
-        expect(emitted(h)).toHaveLength(2)
+        expect(emitted(h)).toHaveLength(4)
 
-        // Late delta after settlement must not reopen a live bubble.
+        // A late delta whose seq is not past the settlement must not reopen a live bubble.
         h.setView(rawView({ lastSeq: 4, streams: [{ streamId: 'st1', kind: 'text', text: 'hi 😀 late' }], messages: [] }))
         h.hub.handleBerryEvent('s1', fixtureBerryEvent({
             type: 'message.delta', stream: { streamId: 'st1', kind: 'text' }, offset: 5, delta: ' late'
-        }, { seq: 4, timestamp: 1_600 }))
-        expect(emitted(h)).toHaveLength(2)
+        }, { seq: 1, timestamp: 1_600 }))
+        expect(emitted(h)).toHaveLength(4)
 
         // A fresh explicit snapshot for the same stream id revives it.
         h.hub.handleBerryEvent('s1', fixtureBerryEvent({
             type: 'message.snapshot', stream: { streamId: 'st1', kind: 'text' }, offset: 0, revision: 2, text: 'new run'
         }, { seq: 5, timestamp: 1_700 }))
-        expect(emitted(h)[2]).toMatchObject({ type: 'stream-baseline', streamId: 'st1', text: 'new run' })
+        expect(emitted(h).at(-1)).toMatchObject({ type: 'stream-baseline', streamId: 'st1', text: 'new run' })
     })
 
     it('turn.ended closes open streams and surfaces the partial text', () => {

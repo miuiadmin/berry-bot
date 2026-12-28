@@ -40,7 +40,9 @@ export const StreamEndEventSchema = z.object({
     kind: SSEStreamKindSchema,
     finalText: z.string().optional(),
     localId: z.string().optional(),
-    reason: StreamEndReasonSchema.optional()
+    reason: StreamEndReasonSchema.optional(),
+    /** The settled event's hub seq (when known): distinguishes a reused stream id. */
+    seq: z.number().int().nonnegative().optional()
 })
 export type StreamEndEvent = z.infer<typeof StreamEndEventSchema>
 

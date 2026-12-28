@@ -298,6 +298,8 @@ fn config_params(
         session_id: session_id.into(),
         permission_mode: permission_mode.map(String::from),
         interaction_mode: interaction_mode.map(String::from),
+        model: None,
+        reasoning_effort: None,
     }
 }
 

@@ -4254,6 +4254,38 @@ describe('R3-08 true delta SSE stream splicing & gap self-heal', () => {
         expect((finalized?.content as { content: { data: { message: string } } }).content.data.message).toBe('Hello world!')
     })
 
+    it('keeps both blocks when a restarted runner reuses a reasoning stream id', () => {
+        const id = sessionId('delta-stream-reuse')
+        expect(applyStreamDelta(id, {
+            type: 'stream-delta', sessionId: id, streamId: 'think-1', kind: 'reasoning',
+            seq: 2, offset: 0, delta: 'old block', createdAt: 1_000
+        })).toBe('applied')
+        applyStreamEnd(id, {
+            type: 'stream-end', sessionId: id, streamId: 'think-1', kind: 'reasoning',
+            finalText: 'old block', seq: 2, reason: 'completed'
+        })
+        // A later seq on the same id is a new block: it must not overwrite the
+        // settled one while streaming, and when it settles the old row takes
+        // the transcript's `streamId#seq` identity.
+        expect(applyStreamDelta(id, {
+            type: 'stream-delta', sessionId: id, streamId: 'think-1', kind: 'reasoning',
+            seq: 5, offset: 0, delta: 'new block', createdAt: 2_000
+        })).toBe('applied')
+        let msgs = getMessageWindowState(id).messages
+        expect(msgs.some((m) => m.id === 'live-stream:think-1')).toBe(true)
+        expect(msgs.some((m) => m.id.startsWith('live-stream:think-1#live-'))).toBe(true)
+        applyStreamEnd(id, {
+            type: 'stream-end', sessionId: id, streamId: 'think-1', kind: 'reasoning',
+            finalText: 'new block', seq: 6, reason: 'completed'
+        })
+        msgs = getMessageWindowState(id).messages
+        const oldRow = msgs.find((m) => m.id === 'live-stream:think-1#2')
+        const latest = msgs.find((m) => m.id === 'live-stream:think-1')
+        expect((oldRow?.content as { content: { data: { message: string; id: string } } }).content.data).toMatchObject({ id: 'think-1#2', message: 'old block' })
+        expect((latest?.content as { content: { data: { message: string } } }).content.data.message).toBe('new block')
+        expect(msgs.some((m) => m.id.startsWith('live-stream:think-1#live-'))).toBe(false)
+    })
+
     it('detects non-contiguous offset jumps and automatically triggers tail sync self-healing', async () => {
         const id = sessionId('delta-gap-heal')
         const getMessages = vi.fn(async () => latestResponse(
