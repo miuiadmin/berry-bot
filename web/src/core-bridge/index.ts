@@ -38,7 +38,7 @@ import {
     isCoreBridgeError,
     normalizeHubBaseUrl
 } from './transport'
-import type { ClientSubscribeParams, FetchLike } from './transport'
+import type { ClientSubscribeParams, FetchLike, WebSocketLike } from './transport'
 import {
     isRecord,
     normalizeCursor,
@@ -101,17 +101,6 @@ export interface BridgeConnectionInfo {
     reconnectAttempt: number
     resyncCount: number
     lastError: string | null
-}
-
-/** Minimal WebSocket surface (structural subset of the DOM `WebSocket`). */
-export interface WebSocketLike {
-    readonly readyState: number
-    onopen: (() => void) | null
-    onmessage: ((event: { data: unknown }) => void) | null
-    onerror: (() => void) | null
-    onclose: ((event: { code?: number; reason?: string }) => void) | null
-    send(data: string): void
-    close(code?: number, reason?: string): void
 }
 
 export interface BerryCoreBridgeOptions {
@@ -2004,6 +1993,7 @@ export {
 export type {
     CoreBridgeErrorOptions,
     CoreRestListSessionsOptions,
+    WebSocketLike,
     CoreRestOptions,
     CoreRestRequestOptions,
     CoreRestSnapshotOptions,

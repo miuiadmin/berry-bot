@@ -38,7 +38,7 @@
 
 import { resolveCoreConfig } from './config'
 import { deriveClientWsUrl, normalizeHubBaseUrl } from './transport'
-import type { WebSocketLike } from './index'
+import type { WebSocketLike } from './transport'
 
 const WS_READY_CONNECTING = 0
 const WS_READY_OPEN = 1

@@ -1,15 +1,57 @@
 /**
  * Shared helpers for the W1.6 legacy route modules (`routes-*.ts`).
  *
- * Kept free of runtime imports from `./facade` (only type-only imports) so the
- * facade can import the route tables without creating a runtime cycle.
+ * The facade contract these routes are written against is declared here, not
+ * in `./facade`: the facade imports the route tables, so a route module that
+ * imported the facade would form an import cycle (RFC 001 — the architecture
+ * gate flags every `import type` cycle too). The facade class satisfies this
+ * interface structurally.
  */
 
 import { HUB_SCRATCHLIST_ATTACHMENT_PATH_PREFIX } from '@berry/protocol'
 
-import type { CoreFacade, LegacyTransportRequest } from './facade'
 import { CoreBridgeError, isRecord } from './index'
-import type { QueryValue } from './transport'
+import type { BerryCoreBridge } from './index'
+import type { CoreRest, QueryValue } from './transport'
+
+/**
+ * Legacy API request as the old `ApiClient` builds it (shared with
+ * `web/src/api/client.ts`).
+ */
+export interface LegacyTransportRequest {
+    method: string
+    /** Path + query as the old ApiClient built it, e.g. `/api/sessions/s1/messages?limit=20`. */
+    path: string
+    /** JSON body text (old ApiClient serialises JSON); null/undefined when absent. */
+    body?: string | null
+    /** Bearer token the ApiClient resolved for this request (never logged). */
+    token?: string | null
+    /** Conditional-read validators (e.g. `if-none-match`) the caller presented. */
+    headers?: Record<string, string>
+    signal?: AbortSignal
+    timeoutMs?: number | null
+    keepalive?: boolean
+}
+
+/** The facade surface the route modules call (a structural subset of `CoreFacade`). */
+export interface CoreFacade {
+    now(): number
+    namespaceForToken(token: string | null): string | null
+    ensureBridge(token?: string | null): BerryCoreBridge
+    getRestClient(token?: string | null): CoreRest
+    rawFetch(
+        method: string,
+        path: string,
+        options?: {
+            query?: Record<string, QueryValue>
+            body?: BodyInit | null
+            headers?: Record<string, string>
+            token?: string | null
+            signal?: AbortSignal
+            timeoutMs?: number | null
+        }
+    ): Promise<Response>
+}
 
 export interface RouteContext {
     facade: CoreFacade

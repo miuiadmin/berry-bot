@@ -31,6 +31,8 @@ import { clearOfflineWindows, getActiveOfflineCacheScope } from '@/lib/offlineCa
 import { UNRESOLVED_DELIVERY, projectToolCallMessage, projectToolImages, projectToolResultMessage } from './projections'
 import { degradeRoutes } from './routes-degrade'
 import { asFiniteNumber, asString, bridgeHttpError, hubFileIdOfPath } from './routes-helpers'
+import type { LegacyTransportRequest } from './routes-helpers'
+export type { LegacyTransportRequest } from './routes-helpers'
 import { catalogRoutes } from './routes-catalog'
 import { searchRoutes } from './routes-search'
 import { sessionRoutes, setSessionEffort } from './routes-sessions'
@@ -72,21 +74,6 @@ import type {
 // ---------------------------------------------------------------------------
 // Legacy transport contract (shared with web/src/api/client.ts)
 // ---------------------------------------------------------------------------
-
-export interface LegacyTransportRequest {
-    method: string
-    /** Path + query as the old ApiClient built it, e.g. `/api/sessions/s1/messages?limit=20`. */
-    path: string
-    /** JSON body text (old ApiClient serialises JSON); null/undefined when absent. */
-    body?: string | null
-    /** Bearer token the ApiClient resolved for this request (never logged). */
-    token?: string | null
-    /** Conditional-read validators (e.g. `if-none-match`) the caller presented. */
-    headers?: Record<string, string>
-    signal?: AbortSignal
-    timeoutMs?: number | null
-    keepalive?: boolean
-}
 
 export interface LegacyTransportResponse {
     status: number

@@ -29,13 +29,12 @@
 import { CREATABLE_AGENT_FLAVORS, mergePeerSpawnDefaults, STOCK_PEER_SPAWN_DEFAULTS } from '@berry/protocol'
 import type { ResolvedPeerSpawnDefaults } from '@berry/protocol/peerSpawnDefaults'
 import { isCoreBridgeError, isRecord } from './index'
-import type { CoreFacade } from './facade'
 import {
     badRequest,
     coreRequest,
     parseBodyObject
 } from './routes-helpers'
-import type { HandlerResult, RouteContext, RouteDef } from './routes-helpers'
+import type { CoreFacade, HandlerResult, RouteContext, RouteDef } from './routes-helpers'
 
 const ID = '([^/]+)'
 

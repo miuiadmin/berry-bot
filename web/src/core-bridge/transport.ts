@@ -18,6 +18,17 @@ export const DEFAULT_SNAPSHOT_EVENT_LIMIT = 200
 export const MAX_SESSION_LIST_LIMIT = 500
 export const MAX_SNAPSHOT_EVENT_LIMIT = 500
 
+/** Minimal WebSocket surface (structural subset of the DOM `WebSocket`). */
+export interface WebSocketLike {
+    readonly readyState: number
+    onopen: (() => void) | null
+    onmessage: ((event: { data: unknown }) => void) | null
+    onerror: (() => void) | null
+    onclose: ((event: { code?: number; reason?: string }) => void) | null
+    send(data: string): void
+    close(code?: number, reason?: string): void
+}
+
 export interface CoreBridgeErrorOptions {
     status?: number
     code?: string

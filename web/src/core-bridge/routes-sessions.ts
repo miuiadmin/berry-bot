@@ -28,7 +28,6 @@
 
 import { CREATABLE_AGENT_FLAVORS } from '@berry/protocol'
 import { isCoreBridgeError, isRecord } from './index'
-import type { CoreFacade } from './facade'
 import {
     badRequest,
     bridgeHttpError,
@@ -36,7 +35,7 @@ import {
     notFound,
     parseBodyObject
 } from './routes-helpers'
-import type { HandlerResult, RouteContext, RouteDef } from './routes-helpers'
+import type { CoreFacade, HandlerResult, RouteContext, RouteDef } from './routes-helpers'
 
 const ID = '([^/]+)'
 const FLAVOR_PATTERN = 'agy|berry|claude|codex|copilot|cursor|dsh|gemini|grok|hermes|kimi|opencode|pi|zcode'
