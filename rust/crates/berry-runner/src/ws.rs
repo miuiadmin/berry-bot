@@ -155,8 +155,12 @@ impl Shared {
             semaphore,
             state,
             processes,
-            // The sessions' "always allow" rules outlive the process under the state dir.
-            permissions: Arc::new(PermissionBroker::with_state_dir(config.state_dir.clone())),
+            // The sessions' "always allow" rules outlive the process: under the
+            // state dir, or — a runner run without one — the default one, as
+            // the launch plan's files are.
+            permissions: Arc::new(PermissionBroker::with_state_dir(
+                crate::state::resolve_state_dir_or_default(None),
+            )),
             questions: Arc::new(QuestionBroker::new()),
             terminals: RwLock::new(Arc::new(TerminalManager::new(
                 mpsc::channel(1).0,
