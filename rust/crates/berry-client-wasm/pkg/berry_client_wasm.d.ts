@@ -110,6 +110,11 @@ export class BerryCoreWasm {
 export function apiVersion(): number;
 
 /**
+ * `attachedJobClaim` for a bare job row.
+ */
+export function attachedJobClaimJson(job_json: string, now?: number | null): string | undefined;
+
+/**
  * Core crate version string.
  */
 export function coreVersion(): string;
@@ -119,12 +124,33 @@ export function coreVersion(): string;
  */
 export function protocolVersion(): number;
 
+/**
+ * `{unread, attention}` for one session summary (K1-1/K1-2).
+ */
+export function sessionAttentionJson(summary_json: string, last_seen_at: number, manual_unread_given: boolean, manual_unread_at: number | null | undefined, tail_followed: boolean): string;
+
+/**
+ * Every "in progress" flag of a row at `now`.
+ */
+export function sessionInProgressJson(summary_json: string, now: number): string;
+
+/**
+ * The row's job verdict (`live` / `stale` / `none` / null without a clock).
+ */
+export function sessionJobStateJson(summary_json: string, now?: number | null): string | undefined;
+
+/**
+ * Shared list ordering over a session row JSON array (K1-1/K1-2).
+ */
+export function sortSessionsJson(sessions_json: string, mode: string, active_first: boolean): string;
+
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_berrycorewasm_free: (a: number, b: number) => void;
     readonly apiVersion: () => number;
+    readonly attachedJobClaimJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly berrycorewasm_appendLocalUserMessage: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
     readonly berrycorewasm_applyEventJson: (a: number, b: number, c: number) => [number, number, number, number];
     readonly berrycorewasm_applyRemoteSnapshotJson: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
@@ -141,6 +167,10 @@ export interface InitOutput {
     readonly berrycorewasm_snapshotJson: (a: number) => [number, number];
     readonly coreVersion: () => [number, number];
     readonly protocolVersion: () => number;
+    readonly sessionAttentionJson: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
+    readonly sessionInProgressJson: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly sessionJobStateJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly sortSessionsJson: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly __wbindgen_exn_store: (a: number) => void;
     readonly __externref_table_alloc: () => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;

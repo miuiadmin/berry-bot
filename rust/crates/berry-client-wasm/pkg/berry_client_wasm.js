@@ -391,6 +391,28 @@ export function apiVersion() {
 }
 
 /**
+ * `attachedJobClaim` for a bare job row.
+ * @param {string} job_json
+ * @param {number | null} [now]
+ * @returns {string | undefined}
+ */
+export function attachedJobClaimJson(job_json, now) {
+    const val2 = +(isLikeNone(now) ? 0 : now);
+    const ptr0 = passStringToWasm0(job_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.attachedJobClaimJson(ptr0, len0, !isLikeNone(now), val2);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    let v3;
+    if (ret[0] !== 0) {
+        v3 = getStringFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    }
+    return v3;
+}
+
+/**
  * Core crate version string.
  * @returns {string}
  */
@@ -414,6 +436,128 @@ export function coreVersion() {
 export function protocolVersion() {
     const ret = wasm.protocolVersion();
     return ret;
+}
+
+/**
+ * `{unread, attention}` for one session summary (K1-1/K1-2).
+ * @param {string} summary_json
+ * @param {number} last_seen_at
+ * @param {boolean} manual_unread_given
+ * @param {number | null | undefined} manual_unread_at
+ * @param {boolean} tail_followed
+ * @returns {string}
+ */
+export function sessionAttentionJson(summary_json, last_seen_at, manual_unread_given, manual_unread_at, tail_followed) {
+    let deferred7_0;
+    let deferred7_1;
+    try {
+        const val2 = +last_seen_at;
+        const val3 = +manual_unread_given;
+        const val4 = +(isLikeNone(manual_unread_at) ? 0 : manual_unread_at);
+        const val5 = +tail_followed;
+        const ptr0 = passStringToWasm0(summary_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.sessionAttentionJson(ptr0, len0, val2, val3, !isLikeNone(manual_unread_at), val4, val5);
+        var ptr6 = ret[0];
+        var len6 = ret[1];
+        if (ret[3]) {
+            ptr6 = 0; len6 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred7_0 = ptr6;
+        deferred7_1 = len6;
+        return getStringFromWasm0(ptr6, len6);
+    } finally {
+        wasm.__wbindgen_free(deferred7_0, deferred7_1, 1);
+    }
+}
+
+/**
+ * Every "in progress" flag of a row at `now`.
+ * @param {string} summary_json
+ * @param {number} now
+ * @returns {string}
+ */
+export function sessionInProgressJson(summary_json, now) {
+    let deferred4_0;
+    let deferred4_1;
+    try {
+        const val2 = +now;
+        const ptr0 = passStringToWasm0(summary_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.sessionInProgressJson(ptr0, len0, val2);
+        var ptr3 = ret[0];
+        var len3 = ret[1];
+        if (ret[3]) {
+            ptr3 = 0; len3 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred4_0 = ptr3;
+        deferred4_1 = len3;
+        return getStringFromWasm0(ptr3, len3);
+    } finally {
+        wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
+    }
+}
+
+/**
+ * The row's job verdict (`live` / `stale` / `none` / null without a clock).
+ * @param {string} summary_json
+ * @param {number | null} [now]
+ * @returns {string | undefined}
+ */
+export function sessionJobStateJson(summary_json, now) {
+    const val2 = +(isLikeNone(now) ? 0 : now);
+    const ptr0 = passStringToWasm0(summary_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.sessionJobStateJson(ptr0, len0, !isLikeNone(now), val2);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    let v3;
+    if (ret[0] !== 0) {
+        v3 = getStringFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    }
+    return v3;
+}
+
+/**
+ * Shared list ordering over a session row JSON array (K1-1/K1-2).
+ * @param {string} sessions_json
+ * @param {string} mode
+ * @param {boolean} active_first
+ * @returns {string}
+ */
+export function sortSessionsJson(sessions_json, mode, active_first) {
+    let deferred5_0;
+    let deferred5_1;
+    try {
+        const val3 = +active_first;
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(sessions_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passStringToWasm0(mode, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.sortSessionsJson(ptr0, len0, ptr1, len1, val3);
+        var ptr4 = ret[0];
+        var len4 = ret[1];
+        if (ret[3]) {
+            ptr4 = 0; len4 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred5_0 = ptr4;
+        deferred5_1 = len4;
+        return getStringFromWasm0(ptr4, len4);
+    } finally {
+        wasm.__wbindgen_free(deferred5_0, deferred5_1, 1);
+    }
 }
 function __wbg_get_imports() {
     const import0 = {
