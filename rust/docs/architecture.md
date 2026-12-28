@@ -191,6 +191,11 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 - **能力面是窄的**（`session_tools.rs`）：Claude 会话的 prompt 带 `PromptSession.tools{toolToken, titlePerTurn}`；令牌是会话自己的（subject kind `session`，scope `session-tools`），只开一条路由 `PUT /api/v1/sessions/{id}/title`，别的入口（REST、client WS、terminal WS）默认拒绝（`auth::refuse_session_tools`）。规则在库里一个事务内成立：用户锁定的标题永远不被覆盖，锁定时连事件都不留（`Store::append_agent_rename`）。
 - **runner** 只是搬运：MCP 桥接服务 `change_title`，把中枢的回答翻成旧工具的原话；Claude 每轮带 `--mcp-config`、免确认的 `mcp__berry__change_title`、系统提示里的指引（操作者自己的系统提示优先）。协议见 `protocol-v1.md` §26。
 
+### 3.10 一个回合什么时候结束（12-29 补）
+
+- **规则**：回合的结束是 agent 自己说的，不是进程退出说的。Claude 适配器在 stdout 上读到 `result` 就关掉 CLI 的 stdin——CLI 在 `--input-format stream-json` 下打印 `result` 之后等下一条消息（SDK 长驻进程的用法），输入不关就不退出；runner 一轮只给一个进程一条 prompt，所以输入到此为止。CLI 做完后台工作（`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0` 的既定口径）后自己退出，适配器读到 EOF，回合 `completed`。Codex 以 `turn/completed` 终态通知结束，Pi 以自己的结束消息结束。
+- **为什么写下来**：12-28 22:53 到 12-29 06:52 之间，Rust runner 上每个 Claude 回合都答完不结束，用户整晚逐个手动取消；这些开着的回合又让 runner 一直「忙」，中枢驱动的升级换不上修它的构建。测试：`tests/claude_adapter.rs::a_cli_that_waits_for_more_input_after_its_result_ends_the_turn`。
+
 ## 4. 环境变量总表
 
 配置只保留必要项（连接 / 凭据 / 路径 / 端口等），旧 244 个 `BERRY_*` **不保留**（见 [`adr/0001-drop-legacy.md`](adr/0001-drop-legacy.md)）。
