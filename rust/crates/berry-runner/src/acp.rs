@@ -33,7 +33,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use base64::Engine as _;
 use berry_protocol::{
-    BackgroundTaskRecord, BerryEventPayload, Channel, PermissionOption,
+    BackgroundTaskRecord, BerryEventPayload, Channel, GoalRecord, GoalStatus, PermissionOption,
     PermissionRequestRecord, PlanEntry, PlanRecord, QuestionRecord, StreamRef, ToolCallRecord,
     ToolKind, ToolStatus, UsageRecord,
 };
@@ -496,6 +496,57 @@ impl AcpTurnState {
                             settled_at,
                         ) {
                             let _ = events.send(event);
+                        }
+                        None
+                    }
+                    // DSH's durable goal axis: one canonical GoalRecord for every driver.
+                    crate::dsh_bridges::Notice::GoalChange {
+                        operation,
+                        goal_id,
+                        objective,
+                        phase,
+                        revision: _,
+                        blocked_message,
+                    } => {
+                        if operation == "clear" {
+                            let _ = events.send(AdapterEvent::new(
+                                BerryEventPayload::GoalCleared {
+                                    goal_id: (!goal_id.is_empty()).then(|| goal_id.clone()),
+                                    reason: Some("cleared".to_string()),
+                                },
+                            ));
+                        } else if let Some(objective) = objective {
+                            let status = match phase.as_deref() {
+                                Some("paused") => GoalStatus::Paused,
+                                Some("blocked") => GoalStatus::Blocked,
+                                Some("complete") => GoalStatus::Complete,
+                                _ => GoalStatus::Active,
+                            };
+                            let now_ms = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|since| since.as_millis() as i64)
+                                .unwrap_or(0);
+                            let goal = GoalRecord {
+                                goal_id: goal_id.clone(),
+                                thread_id: None,
+                                turn_id: Some(self.turn_id.clone()),
+                                objective: objective.clone(),
+                                status,
+                                origin: Some("provider_native".to_string()),
+                                confidence: Some("strong".to_string()),
+                                token_budget: None,
+                                tokens_used: None,
+                                time_used_seconds: None,
+                                iterations: None,
+                                last_reason: blocked_message.clone(),
+                                checks: None,
+                                last_check: None,
+                                created_at: None,
+                                updated_at: Some(now_ms),
+                            };
+                            let _ = events.send(AdapterEvent::new(
+                                BerryEventPayload::GoalUpdated { goal },
+                            ));
                         }
                         None
                     }

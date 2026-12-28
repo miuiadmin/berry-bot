@@ -928,6 +928,22 @@ pub enum Notice {
         exit_code: Option<i64>,
         finished_at_ms: Option<i64>,
     },
+    /// A DSH command (`command/run` → `command/done`) finished.
+    CommandDone {
+        name: String,
+        outcome: String,
+        text: Option<String>,
+    },
+    /// DSH's durable goal axis (`goal/change`: create/edit/pause/resume/
+    /// block/complete/clear).
+    GoalChange {
+        operation: String,
+        goal_id: String,
+        objective: Option<String>,
+        phase: Option<String>,
+        revision: Option<i64>,
+        blocked_message: Option<String>,
+    },
 }
 
 /// One entry of a DSH `todo/write` whole-list snapshot.
@@ -1075,6 +1091,19 @@ fn parse_notice(raw: &Value) -> Option<Notice> {
             finished_at_ms: finite_in_range(raw.get("finishedAtMs"), 4_102_444_800_000.0)
                 .map(|value| value as i64),
         },
+        "command-done" => Notice::CommandDone {
+            name: bounded(raw.get("name")?, 80)?,
+            outcome: bounded(raw.get("outcome")?, 32)?,
+            text: optional_short(raw.get("text"), 400)?,
+        },
+        "goal-change" => Notice::GoalChange {
+            operation: bounded(raw.get("operation")?, 32)?,
+            goal_id: optional_short(raw.get("goalId"), 128)?.unwrap_or_default(),
+            objective: optional_bounded(raw.get("objective"), 2000)?,
+            phase: optional_short(raw.get("phase"), 32)?,
+            revision: finite_in_range(raw.get("revision"), 1_000_000_000.0).map(|value| value as i64),
+            blocked_message: optional_short(raw.get("blockedMessage"), 400)?,
+        },
         _ => return None,
     })
 }
@@ -1093,6 +1122,8 @@ fn pacing(notice: &Notice) -> (&'static str, Duration) {
         Notice::PlanMode { .. } => ("plan-mode", Duration::ZERO),
         Notice::JobStarted { .. } => ("job-started", Duration::ZERO),
         Notice::JobSettled { .. } => ("job-settled", Duration::ZERO),
+        Notice::CommandDone { .. } => ("command-done", Duration::ZERO),
+        Notice::GoalChange { .. } => ("goal-change", Duration::ZERO),
     }
 }
 
@@ -1224,6 +1255,42 @@ pub fn notice_message(notice: &Notice) -> String {
                 .map(|detail| format!(" — {detail}"))
                 .unwrap_or_default()
         ),
+        Notice::CommandDone {
+            name,
+            outcome,
+            text,
+        } => {
+            if outcome == "success" {
+                format!("DSH ran command {name}.")
+            } else {
+                format!(
+                    "DSH command {name} failed{}.",
+                    text.as_deref()
+                        .map(clean_error_detail)
+                        .filter(|detail| !detail.is_empty())
+                        .map(|detail| format!(": {detail}"))
+                        .unwrap_or_default()
+                )
+            }
+        }
+        Notice::GoalChange {
+            operation,
+            objective,
+            phase,
+            ..
+        } => match operation.as_str() {
+            "clear" => "DSH cleared its goal.".to_string(),
+            _ => format!(
+                "DSH goal {}: {}",
+                match phase.as_deref() {
+                    Some("complete") => "complete",
+                    Some("paused") => "paused",
+                    Some("blocked") => "blocked",
+                    _ => "updated",
+                },
+                objective.clone().unwrap_or_default()
+            ),
+        },
         Notice::ToolCallPreparing {
             name,
             chars,

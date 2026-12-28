@@ -33,6 +33,22 @@ export function apply(ctx) {
     const TOOL_RUNNING_MS = 5000
     const TOOL_RUNNING_REPEAT_MS = 30000
     const runningTools = new Map()
+    // DSH registers a job for every tool process it starts (a bash command is a
+    // job too). A job only matters to Berry as a background task when its tool
+    // call returns while the job is still running (`run_in_background`, or a
+    // foreground timeout promoted to the background); a quick foreground job
+    // settles before its tool result and is already covered by the tool card.
+    function callIdOf(data) {
+        const message = data && typeof data.message === 'object' ? data.message : null
+        const source = message && typeof message.source === 'object' ? message.source : null
+        const value = data.callId || data.call_id || data.toolCallId
+            || (message && message.toolCallId)
+            || (source && source.callId)
+        return typeof value === 'string' ? value : ''
+    }
+
+    const jobs = new Map()
+    const commands = new Map()
     const queue = []
     let sending = false
 
@@ -293,7 +309,7 @@ export function apply(ctx) {
             if (!sessionId || !event || typeof event !== 'object') return
             const data = event.data && typeof event.data === 'object' ? event.data : {}
             if (event.type === 'tool/call') {
-                const callId = String(data.callId || data.call_id || '')
+                const callId = callIdOf(data)
                 if (callId && !runningTools.has(sessionId + '\n' + callId)) {
                     const key = sessionId + '\n' + callId
                     const tool = {
@@ -306,8 +322,18 @@ export function apply(ctx) {
                     armRunningTool(sessionId, tool, TOOL_RUNNING_MS)
                 }
             } else if (event.type === 'tool/result') {
-                const callId = String(data.callId || data.call_id || '')
-                if (callId) clearRunningTool(sessionId + '\n' + callId)
+                const callId = callIdOf(data)
+                if (callId) {
+                    clearRunningTool(sessionId + '\n' + callId)
+                    // The call returned while its job is still registered: the
+                    // command outlives the tool call (background / promoted).
+                    for (const job of jobs.values()) {
+                        if (job.sessionId === sessionId && job.callId === callId && !job.settled && !job.emitted) {
+                            job.emitted = true
+                            enqueue({ type: 'notice', sessionId, notice: job.started })
+                        }
+                    }
+                }
             } else if (event.type === 'turn/end') {
                 for (const tool of [...runningTools.values()]) {
                     if (tool.key.startsWith(sessionId + '\n')) clearRunningTool(tool.key)
@@ -334,6 +360,65 @@ export function apply(ctx) {
                 // Always said: an empty error means the compaction finished
                 // (the runner turns it into context.compaction.completed).
                 enqueue({ type: 'notice', sessionId, notice: { kind: 'compaction-end', error } })
+            } else if (event.type === 'goal/change') {
+                const operation = shortText(data.operation, 32)
+                if (operation === 'clear') {
+                    const cleared = data.cleared && typeof data.cleared === 'object' ? data.cleared : {}
+                    enqueue({
+                        type: 'notice',
+                        sessionId,
+                        notice: {
+                            kind: 'goal-change',
+                            operation: 'clear',
+                            goalId: shortText(cleared.id, 128) || '',
+                            revision: finite(cleared.revision, 1e9),
+                        },
+                    })
+                } else if (operation) {
+                    const goal = data.goal && typeof data.goal === 'object' ? data.goal : null
+                    if (goal) {
+                        const notice = {
+                            kind: 'goal-change',
+                            operation,
+                            goalId: shortText(goal.id, 128) || '',
+                            objective: shortText(goal.objective, 2000),
+                            phase: shortText(goal.phase, 32),
+                            revision: finite(goal.revision, 1e9),
+                            maxGoalRounds: finite(goal.maxGoalRounds, 1e6),
+                        }
+                        const blocked = goal.blockedReason && typeof goal.blockedReason === 'object'
+                            ? goal.blockedReason : null
+                        if (blocked) {
+                            notice.blockedCode = shortText(blocked.code, 64)
+                            notice.blockedMessage = shortText(blocked.message, 400)
+                        }
+                        if (notice.goalId && notice.objective) {
+                            enqueue({ type: 'notice', sessionId, notice })
+                        }
+                    }
+                }
+            } else if (event.type === 'command/run') {
+                const commandId = String(data.commandId || '')
+                if (commandId) {
+                    commands.set(sessionId + '\n' + commandId, {
+                        name: shortText(data.name, 80) || 'command',
+                    })
+                }
+            } else if (event.type === 'command/done') {
+                const commandId = String(data.commandId || '')
+                const key = sessionId + '\n' + commandId
+                const info = commands.get(key)
+                commands.delete(key)
+                enqueue({
+                    type: 'notice',
+                    sessionId,
+                    notice: {
+                        kind: 'command-done',
+                        name: (info && info.name) || 'command',
+                        outcome: data.kind === 'success' ? 'success' : 'error',
+                        text: shortText(data.text, 400),
+                    },
+                })
             } else if (event.type === 'todo/write') {
                 const todos = Array.isArray(data.todos)
                     ? data.todos.slice(0, 200).map((entry) => ({
@@ -349,7 +434,7 @@ export function apply(ctx) {
                 const jobId = typeof data.jobId === 'string' ? data.jobId : String(data.jobId || '')
                 if (jobId) {
                     const toolCall = data.toolCall && typeof data.toolCall === 'object' ? data.toolCall : {}
-                    const notice = {
+                    const started = {
                         kind: 'job-started',
                         jobId: jobId.slice(0, 128),
                         jobKind: shortText(data.kind, 64),
@@ -357,20 +442,39 @@ export function apply(ctx) {
                         startedAtMs: finite(data.startedAt, 4102444800000),
                         toolCallId: shortText(toolCall.callId, 128),
                     }
-                    enqueue({ type: 'notice', sessionId, notice })
+                    if (jobs.size > 512) {
+                        for (const [key, job] of jobs) {
+                            if (job.settled) jobs.delete(key)
+                        }
+                        if (jobs.size > 512) jobs.delete(jobs.keys().next().value)
+                    }
+                    jobs.set(sessionId + '\n' + jobId.slice(0, 128), {
+                        sessionId,
+                        callId: started.toolCallId || '',
+                        started,
+                        settled: false,
+                        emitted: false,
+                    })
                 }
             } else if (event.type === 'job/settled') {
                 const jobId = typeof data.jobId === 'string' ? data.jobId : String(data.jobId || '')
                 if (jobId) {
-                    const notice = {
-                        kind: 'job-settled',
-                        jobId: jobId.slice(0, 128),
-                        status: shortText(data.status, 32),
-                        detail: shortText(data.detail, 400),
-                        exitCode: finite(data.exitCode, 1e6),
-                        finishedAtMs: finite(data.finishedAt, 4102444800000),
+                    const key = sessionId + '\n' + jobId.slice(0, 128)
+                    const job = jobs.get(key)
+                    jobs.delete(key)
+                    // Only a job the model saw return while running is a
+                    // background task in Berry's background axis.
+                    if (job && job.emitted) {
+                        const notice = {
+                            kind: 'job-settled',
+                            jobId: jobId.slice(0, 128),
+                            status: shortText(data.status, 32),
+                            detail: shortText(data.detail, 400),
+                            exitCode: finite(data.exitCode, 1e6),
+                            finishedAtMs: finite(data.finishedAt, 4102444800000),
+                        }
+                        enqueue({ type: 'notice', sessionId, notice })
                     }
-                    enqueue({ type: 'notice', sessionId, notice })
                 }
             }
         } catch {}
