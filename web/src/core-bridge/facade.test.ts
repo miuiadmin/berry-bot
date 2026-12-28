@@ -14,7 +14,7 @@ import {
     toFetchResponse
 } from './facade'
 import { resolveCoreConfig, type CoreConfig } from './config'
-import { projectSessionView } from './projections'
+import { noticeLineId, projectNoticeLine, projectSessionView } from './projections'
 import type { CoreSessionViewModel, NormalizedSessionDto, NormalizedSessionView } from './projections'
 import { CoreBridgeError } from './transport'
 import { isSessionRecord } from '@/lib/protocolLite'
@@ -534,6 +534,22 @@ describe('legacy route table — messages pagination (timeline cursor)', () => {
         const block = (messages[1]!.content as { content: { data: Record<string, unknown> } }).content.data
         expect(block).toEqual({ type: 'reasoning', id: 'think-a', message: 'thinking…' })
         for (const row of messages) expect(typeof row.rowHash).toBe('string')
+    })
+
+    it("maps a line the runner kept into the page at the moment it was said, under the live row's id", async () => {
+        const line = 'Claude has sent nothing for 3 minutes and the turn is still open. It may be waiting on the model.'
+        const rows = [
+            messageRow('m1', 1, 1010),
+            { kind: 'notice', seq: 2, id: 'notice:3:2', at: 1012, severity: 'warning', title: null, message: line },
+            messageRow('m2', 3, 1090, { role: 'assistant', content: { type: 'text', text: 'done' } })
+        ]
+        const h = createHarness(withTimeline(timelineBody({ rows })))
+        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20')
+        const messages = res.json.messages as Array<Record<string, unknown>>
+        expect(messages.map((m) => m.id)).toEqual(['m1', 'notice:3:2', 'm2'])
+        // The row the live event seats for the same line (`noticeLineId`): one row in the window.
+        expect(messages[1]).toMatchObject({ ...projectNoticeLine('notice:3:2', 1012, line), id: 'notice:3:2' })
+        expect(noticeLineId(3, 2, 'evt_2')).toBe('notice:3:2')
     })
 
     it('an epoch-moved cursor asks for a reset with the fresh epoch', async () => {

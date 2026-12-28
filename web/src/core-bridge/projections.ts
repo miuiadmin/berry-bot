@@ -1836,6 +1836,30 @@ export function projectToolCallMessage(rawTool: unknown, createdAt: number): Leg
     }
 }
 
+/** The row id of a line the runner kept in the conversation (a notice with `inTranscript`):
+ *  `notice:<epoch>:<seq>` — the id the hub's timeline gives the same line, so a live notice and the page
+ *  seat one row. Without a journal position the event's own id stands in. */
+export function noticeLineId(epoch: number | null, seq: number | null, eventId: unknown): string {
+    if (epoch !== null && seq !== null) return `notice:${Math.trunc(epoch)}:${Math.trunc(seq)}`
+    const own = nonEmptyString(eventId)
+    return own ? `notice:${own}` : `notice:unknown`
+}
+
+/** A line the runner said itself and kept in the conversation — a turn still open and silent, a turn that
+ *  ended without a text reply — as the row the old launchers' own lines were: an agent event line. */
+export function projectNoticeLine(id: string, createdAt: number, message: string): LegacyMessageItem {
+    return {
+        id,
+        seq: null,
+        localId: null,
+        content: { role: 'agent', content: { type: 'event', data: { type: 'message', message } } },
+        createdAt,
+        invokedAt: null,
+        role: 'assistant',
+        text: null
+    }
+}
+
 /** Synthetic legacy `tool_result` row once a ToolCallRecord reaches a terminal state. */
 export function projectToolResultMessage(rawTool: unknown, createdAt: number): LegacyMessageItem | null {
     if (!isRecord(rawTool)) return null

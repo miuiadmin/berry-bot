@@ -1467,6 +1467,27 @@ describe('W1.6 extended events — subagent / workflow / artifact / notice / set
         })
     })
 
+    it('a notice kept in the conversation is a row of the page, not a toast', () => {
+        const h = createHubHarness()
+        h.setView(rawView({ lastSeq: 1, title: 'T' }))
+        const line = 'DSH has sent nothing for 3 minutes and the turn is still open. It may be waiting on the model.'
+        h.hub.handleBerryEvent('s1', fixtureBerryEvent(
+            { type: 'notice', severity: 'warning', code: 'turn.stalled', source: 'runner', inTranscript: true, message: line },
+            { seq: 7, timestamp: 1_200 }
+        ))
+        const rows = received(h)
+        expect(rows).toHaveLength(1)
+        expect(rows[0]!.message).toMatchObject({ id: 'notice:1:7', seq: null, localId: null, createdAt: 1_200, invokedAt: null, role: 'assistant', text: null })
+        expect(rows[0]!.message!.content).toEqual({ role: 'agent', content: { type: 'event', data: { type: 'message', message: line } } })
+        expect(emitted(h).some((event) => event.type === 'toast')).toBe(false)
+        // Said again on a replay of the same journal position: still one row.
+        h.hub.handleBerryEvent('s1', fixtureBerryEvent(
+            { type: 'notice', inTranscript: true, message: line },
+            { seq: 7, timestamp: 1_200 }
+        ))
+        expect(received(h)).toHaveLength(1)
+    })
+
     it('tool.failed projects an error tool_result row', () => {
         const h = createHubHarness()
         h.setView(rawView({ lastSeq: 2, tools: [{ callId: 'call-2', name: 'Read', kind: 'read', status: 'failed', input: { file_path: '/nope' }, error: 'ENOENT: no such file' }] }))

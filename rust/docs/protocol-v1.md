@@ -744,7 +744,8 @@
   - `{kind:"message", seq, id, localId, role, content, createdAt, invokedAt, deliveryState}`；
   - `{kind:"toolCall", seq, callId, startedAt, tool:ToolCallRecord}`；
   - `{kind:"toolResult", seq, callId, completedAt, tool:ToolCallRecord}`（图片等由客户端从 `tool.output` 展开）；
-  - `{kind:"reasoning", seq, id, streamId, itemId?, startedAt, settledAt, text}`。
+  - `{kind:"reasoning", seq, id, streamId, itemId?, startedAt, settledAt, text}`；
+  - `{kind:"notice", seq, id, at, severity?, title?, message}`（2026-12-29 起 runner 留在会话里的行，见 §25；`id` 为 `notice:<epoch>:<seq>`，与客户端给同一条 live notice 的行 id 相同）。
 - **游标**：`before` / `after` 是 `epoch:seq` 字符串，**互斥边界**（不含 seq 等于该值，除非同 seq 组内按 tie 排序的语义——当前端点以整组 seq 为页边界）。两个都不给 → 最新 `limit` 行（行数，工具调用与思考块都算；整组 seq 不拆页，所以一页可能略多于 `limit`）；只给 `before` → 该 seq 之前最新 `limit` 行；只给 `after` → 该 seq 之后最早 `limit` 行；两个都给 → 开区间内最新 `limit` 行。`limit` 默认 50，clamp 1..500。
   - `nextBefore` 是所返回页最旧行的 `epoch:seq`（下次 `before=` 它读到更旧的行）；`nextAfter` 是最新行的 `epoch:seq`（下次 `after=` 它读到更新的行）；`hasMoreBefore` / `hasMoreAfter` 说该方向是否还有行。
   - `head` 是当前 epoch 最新 **message** 行的 `{seq: event_seq, at: createdAt}`（供客户端头部用）；`lastSeq` 是日志头（含 tool/thinking 行），`lastEventAt` 是其时间戳——旧壳的 `snapshotHead` 必须取 `(lastEventAt, lastSeq)`（并覆盖本页游标/行），不能只取 `head`，否则活跃回合的 tool 行会让 `nextAfter > snapshotHead` 被窗口判成越界而反复报「没能加载最新消息」。
@@ -808,3 +809,18 @@
 ## 24. 调用审计记首字节（2026-12-29 凌晨，迁移 `0029_model_call_first_byte`）
 
 `model_call_audit` 多一列 `first_byte_ms`（`ModelCallAuditRow.firstByteMs`，`GET /api/v1/model-catalog/calls` 原样带出）：从中枢转发开始，到网关回第一个 body 字节（流式就是首 token）的毫秒数；没等到任何字节的调用（拒转、没答出来就断）为空。`ms` 仍是整次调用的时长——此前分不出「网关首 token 慢」和「流本身长」。不足 1 ms 就答完的调用记 0（内部用 -1 表示「还没来」）。空的 200/404（`count_tokens` 的 optional-miss）没有字节，也为空。residual-latency-9 到此关掉。
+
+## 25. 留在会话里的行：沉默与无文本回复（2026-12-29 凌晨，runner + 中枢 + 旧壳桥接）
+
+**背景**：旧栈有两句由系统自己说的话——cli `TurnStallWatch`（回合开着但 agent 沉默：3 分钟说一次，之后每 5 分钟，最多 6 次）与中枢 `turnNotices`（回合以思考块或工具调用结束、没有文本回复时说一句「结束在哪样东西上」）。它们都是**存下来的行**，打开页面就能看到。Rust 栈上：runner 的 `with_turn_stall` 默认关着，`notice` 事件在旧壳只弹一次 toast、不落行——于是 2026-12-29 02:40 一个 Claude 回合挂在本机 TUN 的连接上 54 分钟零事件，页面上只有一个转圈的按钮。
+
+**协议**：`notice` payload 多一个可选字段 `inTranscript: bool`（schema 已更新）。`true` 表示这是**会话里的一行**：中枢把它当 timeline 行带着，客户端把它落进页面；其它 notice 照旧是「过一下的话」（旧壳弹 toast）。旧 runner 不带这个字段 → 行为与之前完全一样，两端分头升级兼容。
+
+**runner**（`berry-runner/src/turn_notices.rs`，`turn.rs` 的回合循环里）：
+- **沉默**：默认开。`BERRY_RUNNER_TURN_STALL_MS`（`--turn-stall-ms`）未设 = 3 分钟；之后每 5 分钟一次；一个回合最多 6 次，最后一次说明「这是最后一次说，直到 agent 再说话」。`0` 关掉；设了值则首次阈值用它、重复间隔不短于 5 分钟。会话有权限请求或提问在等人回答时**不算沉默**，也不计时，从人回答的那一刻重新数。`code:"turn.stalled"`，`severity:"warning"`，`source:"runner"`，`inTranscript:true`；措辞照旧：`<Agent> has sent nothing for N minutes and the turn is still open. It may be waiting on the model or running a long tool call. If this goes on for far longer than usual, stop the turn and send the message again.`（Agent 名照旧 `getFlavorLabel`：claude→Claude、codex→Codex、dsh→DeepSeek Harness、pi→Pi… 见 `turn_notices::agent_label`）。
+- **回合结束**：回合正常结束（`completed`、无 error、不是人停的、不是超时）而最后一段输出不是文本——是思考块或工具调用——就在 `turn.ended` 之前说一行：`<Agent> ended this turn without a text reply. Its last output was a thinking block (N characters).` / `…was the tool call <name>[, which failed].` + `Send a message to continue.`。`code:"turn.ended_without_reply"`，`severity:"info"`。**不说**的情况：有文本回复；agent 什么都没产出；runner 自己在最后一段输出之后说过话（notice / error / 权限 / 提问卡）；回合停在一个等人回答的工具上（`ToolKind::Question | SwitchMode`）；人停的；失败的；超时的。
+- 两句都只陈述、不决定任何事：不重发、不停止、不改动回合。
+
+**中枢**：`GET /api/v1/sessions/{id}/timeline` 多一种行 `{kind:"notice", seq, id:"notice:<epoch>:<seq>", at, severity?, title?, message}`（§20），来自 `session_events` 里 `inTranscript = true` 的 `notice`（`TranscriptKinds::Notices`）；其它 notice 不是行。`transcript_seq` / 未读的算法不变（`notice` 本来就算内容事件）。
+
+**旧壳桥接**（`web/src/core-bridge`）：timeline 的 `notice` 行 → 旧壳的 agent 事件行（`{role:'agent', content:{type:'event', data:{type:'message', message}}}`，旧壳按文本气泡渲染，与旧栈存的行同形），`projectNoticeLine`；live 的 `notice{inTranscript:true}` 走同一条投影落行（`noticeLineId(epoch, seq)` 给出同一个 id），不弹 toast。分页、重开都由 timeline 给出，所以行不会时有时无。

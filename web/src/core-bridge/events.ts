@@ -43,6 +43,7 @@ import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@berry/protocol'
 import type { SyncEvent } from '@/types/api'
 import {
     isRecord,
+    noticeLineId,
     projectArtifactImage,
     projectCoreMessage,
     projectSession,
@@ -616,7 +617,7 @@ export class CoreEventHub {
                     this.handleArtifactEvent(sessionId, payload, event)
                     return
                 case 'notice':
-                    this.handleNoticeEvent(sessionId, payload)
+                    this.handleNoticeEvent(sessionId, payload, event, epoch, seq)
                     return
                 default:
                     this.countUnmapped(type)
@@ -1391,11 +1392,33 @@ export class CoreEventHub {
         }
     }
 
-    private handleNoticeEvent(sessionId: string, payload: Record<string, unknown>): void {
+    private handleNoticeEvent(
+        sessionId: string,
+        payload: Record<string, unknown>,
+        event: Record<string, unknown>,
+        epoch: number | null,
+        seq: number | null
+    ): void {
         const severity = nonEmptyString(payload.severity)
         const title = nonEmptyString(payload.title)
             ?? (severity ? `${severity.charAt(0).toUpperCase()}${severity.slice(1)} notice` : 'Notice')
         const body = nonEmptyString(payload.message) ?? nonEmptyString(payload.description) ?? ''
+        // A line the runner keeps in the conversation (a turn still open and silent, a turn that ended
+        // without a text reply) is a row of the page, as the old launchers' own lines were — not a
+        // toast that is gone with the next one. The hub's timeline serves the same row by the same id.
+        if (payload.inTranscript === true) {
+            if (!body && !nonEmptyString(payload.title)) {
+                this.countNoop('notice')
+                return
+            }
+            this.emitSyntheticMessage(
+                sessionId,
+                noticeLineId(epoch, seq, event.eventId),
+                this.eventTimestamp(event),
+                this.legacyEventEnvelope({ type: 'message', message: body || nonEmptyString(payload.title) })
+            )
+            return
+        }
         if (!title && !body) {
             this.countNoop('notice')
             return

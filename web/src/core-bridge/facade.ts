@@ -29,7 +29,7 @@ import { isCoreModeEnabled, resolveCoreConfig } from './config'
 import type { CoreConfig, CoreConfigInput } from './config'
 import { publishBridgeEvent } from './events'
 import { clearOfflineWindows, getActiveOfflineCacheScope } from '@/lib/offlineCache'
-import { UNRESOLVED_DELIVERY, projectToolCallMessage, projectToolImages, projectToolResultMessage } from './projections'
+import { UNRESOLVED_DELIVERY, projectNoticeLine, projectToolCallMessage, projectToolImages, projectToolResultMessage } from './projections'
 import { degradeRoutes } from './routes-degrade'
 import { asFiniteNumber, asString, bridgeHttpError, hubFileIdOfPath } from './routes-helpers'
 import type { LegacyTransportRequest } from './routes-helpers'
@@ -1597,10 +1597,11 @@ function byTimelinePosition(left: PageRow, right: PageRow): number {
 /**
  * Turn the hub's timeline rows into the old shell's rows: message rows pass
  * through unchanged, a tool call becomes its `tool-call:` row, its result the
- * `tool-result:` row and any `image:` rows, and a thinking block the
- * `live-stream:` reasoning row — the same rows (and ids) the live event stream
- * gives them, so the window merges the two as one. Hashes are computed over
- * the rows that were read, so a repeated poll keeps the same row objects.
+ * `tool-result:` row and any `image:` rows, a thinking block the
+ * `live-stream:` reasoning row, and a line the runner kept a `notice:` row —
+ * the same rows (and ids) the live event stream gives them, so the window
+ * merges the two as one. Hashes are computed over the rows that were read, so
+ * a repeated poll keeps the same row objects.
  */
 function legacyRowsFromTimeline(rows: unknown[]): {
     messageRows: Array<Record<string, unknown>>
@@ -1668,6 +1669,16 @@ function legacyRowsFromTimeline(rows: unknown[]): {
                 role: 'assistant',
                 text: null
             } as unknown as PageRow
+            extraRows.push(row)
+            rowHashes.set(row.id, hashString(JSON.stringify(row)))
+            continue
+        }
+        if (kind === 'notice') {
+            const id = asString(item.id)
+            const at = asFiniteNumber(item.at)
+            const message = asString(item.message)
+            if (!id || at === null || !message) continue
+            const row = projectNoticeLine(id, at, message) as unknown as PageRow
             extraRows.push(row)
             rowHashes.set(row.id, hashString(JSON.stringify(row)))
         }
