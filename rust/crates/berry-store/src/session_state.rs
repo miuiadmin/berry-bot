@@ -179,37 +179,6 @@ pub(crate) async fn delete_projection_in_tx(
     Ok(())
 }
 
-/// Project an event into the persisted row inside the append transaction.
-/// Loads the current row (or starts empty), folds the event, and upserts.
-pub(crate) async fn project_event_in_tx(
-    tx: &mut Transaction<'_, MySql>,
-    session_id: &str,
-    event: &berry_protocol::BerryEvent,
-    session_permission_mode: Option<&str>,
-    session_interaction_mode: Option<&str>,
-    now: i64,
-) -> Result<()> {
-    // Timeline-only events (a thinking delta, a settled message, a title
-    // change, ...) do not change the projection; loading and rewriting the
-    // whole state row for each of them is pure overhead on the hot path.
-    if !crate::projection::projection_affected(&event.payload) {
-        return Ok(());
-    }
-    let mut projection = load_projection_in_tx(tx, session_id)
-        .await?
-        .unwrap_or_default();
-    // Seed the mode block from the session columns when absent.
-    let mode = projection.mode.get_or_insert_default();
-    if mode.permission_mode.is_none() {
-        mode.permission_mode = session_permission_mode.map(str::to_string);
-    }
-    if mode.interaction_mode.is_none() {
-        mode.interaction_mode = session_interaction_mode.map(str::to_string);
-    }
-    projection.apply(event);
-    save_projection_in_tx(tx, session_id, &projection, now).await
-}
-
 impl Store {
     /// Read a session's persisted projection (`None` before its first event).
     pub async fn get_session_state(

@@ -91,13 +91,21 @@ pub(crate) fn is_content_event_type(event_type: &str) -> bool {
         || event_type.starts_with("question.")
 }
 
-async fn append_event_in_tx(
+/// Append a batch of events in one transaction: one session lock, one
+/// idempotency lookup, one head allocation, one projection load/save. A
+/// runner sends many small batches (a streaming delta burst), so the fixed
+/// per-statement cost matters more than anything else on this path.
+async fn append_events_in_tx(
     tx: &mut Transaction<'_, MySql>,
     session_id: &str,
-    mut event: BerryEvent,
-) -> Result<AppendOutcome> {
-    // Lock the session row: serializes appends for one session and fixes the
-    // epoch this event belongs to.
+    events: Vec<BerryEvent>,
+) -> Result<Vec<AppendOutcome>> {
+    use std::collections::HashMap;
+    if events.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Lock the session row once: serializes appends for one session and fixes
+    // the epoch every event in this batch belongs to.
     let session = sqlx::query(
         "SELECT epoch, permission_mode, interaction_mode, title_locked FROM sessions WHERE id = ? FOR UPDATE",
     )
@@ -112,166 +120,226 @@ async fn append_event_in_tx(
     let session_interaction_mode: Option<String> = session.try_get("interaction_mode")?;
     let title_locked: i8 = session.try_get("title_locked")?;
 
-    // Idempotency: an already stored (session_id, event_id) returns its position.
-    let existing = sqlx::query(
-        "SELECT epoch, seq, ingested_at FROM session_events WHERE session_id = ? AND event_id = ?",
-    )
-    .bind(session_id)
-    .bind(&event.event_id)
-    .fetch_optional(&mut **tx)
-    .await?;
-    if let Some(row) = existing {
-        let stored_epoch: i64 = row.try_get("epoch")?;
-        let stored_seq: i64 = row.try_get("seq")?;
-        let stored_ingested: i64 = row.try_get("ingested_at")?;
+    // Idempotency: stored positions of the event ids in this batch, in one
+    // query per chunk instead of one SELECT per event.
+    let mut existing: HashMap<String, (i64, i64, i64)> = HashMap::new();
+    {
+        let mut ids: Vec<&str> = Vec::new();
+        for event in &events {
+            if !ids.contains(&event.event_id.as_str()) {
+                ids.push(event.event_id.as_str());
+            }
+        }
+        for chunk in ids.chunks(256) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "SELECT event_id, epoch, seq, ingested_at FROM session_events \
+                 WHERE session_id = ? AND event_id IN ({placeholders})"
+            );
+            let mut query = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(session_id);
+            for id in chunk {
+                query = query.bind(*id);
+            }
+            let rows = query.fetch_all(&mut **tx).await?;
+            for row in &rows {
+                let id: String = row.try_get("event_id")?;
+                existing.insert(
+                    id,
+                    (
+                        row.try_get("epoch")?,
+                        row.try_get("seq")?,
+                        row.try_get("ingested_at")?,
+                    ),
+                );
+            }
+        }
+    }
+
+    let now = now_ms();
+    let mut next_seq: Option<i64> = None;
+    let mut outcomes: Vec<AppendOutcome> = Vec::with_capacity(events.len());
+    // The projection is loaded once and saved once when a new event changes it.
+    let mut projection: Option<crate::projection::SessionStateProjection> = None;
+    let mut projection_dirty = false;
+    let mut last_new_seq: Option<i64> = None;
+    let mut last_content_seq: Option<i64> = None;
+    let mut mode_permission: Option<String> = None;
+    let mut mode_interaction: Option<String> = None;
+    let mut title: Option<String> = None;
+
+    for mut event in events {
+        if let Some((stored_epoch, stored_seq, stored_ingested)) =
+            existing.get(&event.event_id).cloned()
+        {
+            event.session_id = session_id.to_string();
+            event.epoch = Some(stored_epoch);
+            event.seq = Some(stored_seq);
+            event.ingested_at = Some(stored_ingested);
+            outcomes.push(AppendOutcome {
+                event,
+                deduplicated: true,
+            });
+            continue;
+        }
+        if next_seq.is_none() {
+            sqlx::query(
+                "INSERT INTO session_event_heads (session_id, epoch, last_seq) VALUES (?, ?, 0) \
+                 ON DUPLICATE KEY UPDATE last_seq = last_seq",
+            )
+            .bind(session_id)
+            .bind(epoch)
+            .execute(&mut **tx)
+            .await?;
+            let head = sqlx::query(
+                "SELECT last_seq FROM session_event_heads WHERE session_id = ? AND epoch = ? FOR UPDATE",
+            )
+            .bind(session_id)
+            .bind(epoch)
+            .fetch_one(&mut **tx)
+            .await?;
+            let last_seq: i64 = head.try_get("last_seq")?;
+            next_seq = Some(last_seq + 1);
+        }
+        let seq = next_seq.unwrap_or(1);
+        next_seq = Some(seq + 1);
+
+        if event.timestamp == 0 {
+            event.timestamp = now;
+        }
+        event.schema_version = BERRY_EVENT_SCHEMA_VERSION;
         event.session_id = session_id.to_string();
-        event.epoch = Some(stored_epoch);
-        event.seq = Some(stored_seq);
-        event.ingested_at = Some(stored_ingested);
-        return Ok(AppendOutcome {
+        event.epoch = Some(epoch);
+        event.seq = Some(seq);
+        event.ingested_at = Some(now);
+
+        let event_type = event.payload.type_name().to_string();
+        let channel = event.channel.as_str().to_string();
+        let origin = event
+            .origin
+            .map(|o| o.as_str().to_string())
+            .unwrap_or_else(|| Origin::Live.as_str().to_string());
+        let source_json = serde_json::to_string(&event.source)?;
+        let payload_json = serde_json::to_string(&event.payload)?;
+
+        sqlx::query(
+            "INSERT INTO session_events \
+             (session_id, epoch, seq, event_id, event_type, turn_id, channel, origin, source_seq, `timestamp`, ingested_at, source_json, parent_event_id, correlation_id, payload) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(session_id)
+        .bind(epoch)
+        .bind(seq)
+        .bind(&event.event_id)
+        .bind(&event_type)
+        .bind(&event.turn_id)
+        .bind(&channel)
+        .bind(&origin)
+        .bind(event.source_seq)
+        .bind(event.timestamp)
+        .bind(now)
+        .bind(&source_json)
+        .bind(&event.parent_event_id)
+        .bind(&event.correlation_id)
+        .bind(&payload_json)
+        .execute(&mut **tx)
+        .await?;
+        existing.insert(event.event_id.clone(), (epoch, seq, now));
+        last_new_seq = Some(seq);
+        if is_content_event_type(&event_type) {
+            last_content_seq = Some(seq);
+        }
+        if let BerryEventPayload::SessionModeChanged {
+            permission_mode,
+            interaction_mode,
+            ..
+        } = &event.payload
+        {
+            if let Some(pm) = permission_mode.as_deref().filter(|s| !s.trim().is_empty()) {
+                mode_permission = Some(pm.to_string());
+            }
+            if let Some(im) = interaction_mode.as_deref().filter(|s| !s.trim().is_empty()) {
+                mode_interaction = Some(im.to_string());
+            }
+        }
+        if let BerryEventPayload::SessionTitleChanged { title: new_title } = &event.payload {
+            let trimmed = new_title.trim();
+            if title_locked == 0 && !trimmed.is_empty() {
+                title = Some(trimmed.to_string());
+            }
+        }
+        if crate::projection::projection_affected(&event.payload) {
+            if projection.is_none() {
+                let mut loaded =
+                    crate::session_state::load_projection_in_tx(tx, session_id)
+                        .await?
+                        .unwrap_or_default();
+                let mode = loaded.mode.get_or_insert_default();
+                if mode.permission_mode.is_none() {
+                    mode.permission_mode = session_permission_mode.clone();
+                }
+                if mode.interaction_mode.is_none() {
+                    mode.interaction_mode = session_interaction_mode.clone();
+                }
+                projection = Some(loaded);
+            }
+            if let Some(projection) = projection.as_mut() {
+                projection.apply(&event);
+                projection_dirty = true;
+            }
+        }
+        outcomes.push(AppendOutcome {
             event,
-            deduplicated: true,
+            deduplicated: false,
         });
     }
 
-    // Allocate the next seq for (session, epoch) under the head-row lock.
-    sqlx::query(
-        "INSERT INTO session_event_heads (session_id, epoch, last_seq) VALUES (?, ?, 0) \
-         ON DUPLICATE KEY UPDATE last_seq = last_seq",
-    )
-    .bind(session_id)
-    .bind(epoch)
-    .execute(&mut **tx)
-    .await?;
-    let head = sqlx::query(
-        "SELECT last_seq FROM session_event_heads WHERE session_id = ? AND epoch = ? FOR UPDATE",
-    )
-    .bind(session_id)
-    .bind(epoch)
-    .fetch_one(&mut **tx)
-    .await?;
-    let last_seq: i64 = head.try_get("last_seq")?;
-    let seq = last_seq + 1;
-    sqlx::query("UPDATE session_event_heads SET last_seq = ? WHERE session_id = ? AND epoch = ?")
-        .bind(seq)
-        .bind(session_id)
-        .bind(epoch)
-        .execute(&mut **tx)
-        .await?;
-
-    let now = now_ms();
-    if event.timestamp == 0 {
-        event.timestamp = now;
+    if let Some(last_seq) = last_new_seq {
+        sqlx::query("UPDATE session_event_heads SET last_seq = ? WHERE session_id = ? AND epoch = ?")
+            .bind(last_seq)
+            .bind(session_id)
+            .bind(epoch)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("UPDATE sessions SET last_seq = ?, last_event_at = ?, updated_at = ? WHERE id = ?")
+            .bind(last_seq)
+            .bind(now)
+            .bind(now)
+            .bind(session_id)
+            .execute(&mut **tx)
+            .await?;
     }
-    event.schema_version = BERRY_EVENT_SCHEMA_VERSION;
-    event.session_id = session_id.to_string();
-    event.epoch = Some(epoch);
-    event.seq = Some(seq);
-    event.ingested_at = Some(now);
-
-    let event_type = event.payload.type_name().to_string();
-    let channel = event.channel.as_str().to_string();
-    let origin = event
-        .origin
-        .map(|o| o.as_str().to_string())
-        .unwrap_or_else(|| Origin::Live.as_str().to_string());
-    let source_json = serde_json::to_string(&event.source)?;
-    let payload_json = serde_json::to_string(&event.payload)?;
-
-    sqlx::query(
-        "INSERT INTO session_events \
-         (session_id, epoch, seq, event_id, event_type, turn_id, channel, origin, source_seq, `timestamp`, ingested_at, source_json, parent_event_id, correlation_id, payload) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    )
-    .bind(session_id)
-    .bind(epoch)
-    .bind(seq)
-    .bind(&event.event_id)
-    .bind(&event_type)
-    .bind(&event.turn_id)
-    .bind(&channel)
-    .bind(&origin)
-    .bind(event.source_seq)
-    .bind(event.timestamp)
-    .bind(now)
-    .bind(&source_json)
-    .bind(&event.parent_event_id)
-    .bind(&event.correlation_id)
-    .bind(&payload_json)
-    .execute(&mut **tx)
-    .await?;
-
-    sqlx::query("UPDATE sessions SET last_seq = ?, last_event_at = ?, updated_at = ? WHERE id = ?")
-        .bind(seq)
-        .bind(now)
-        .bind(now)
-        .bind(session_id)
-        .execute(&mut **tx)
-        .await?;
-    // The visible-transcript watermark (0017): only content events move it;
-    // streaming-only events leave it where it was so the old Web's unread
-    // mark ignores them.
-    if is_content_event_type(&event_type) {
+    if let Some(seq) = last_content_seq {
         sqlx::query("UPDATE sessions SET transcript_seq = ? WHERE id = ?")
             .bind(seq)
             .bind(session_id)
             .execute(&mut **tx)
             .await?;
     }
-
-    // Keep the session row's mode columns in sync with mode events.
-    if let BerryEventPayload::SessionModeChanged {
-        permission_mode,
-        interaction_mode,
-        ..
-    } = &event.payload
-    {
-        let pm = permission_mode.as_deref().filter(|s| !s.trim().is_empty());
-        let im = interaction_mode.as_deref().filter(|s| !s.trim().is_empty());
-        if pm.is_some() || im.is_some() {
-            sqlx::query(
-                "UPDATE sessions SET permission_mode = COALESCE(?, permission_mode), \
-                 interaction_mode = COALESCE(?, interaction_mode), updated_at = ? WHERE id = ?",
-            )
-            .bind(pm)
-            .bind(im)
-            .bind(now)
+    if mode_permission.is_some() || mode_interaction.is_some() {
+        sqlx::query(
+            "UPDATE sessions SET permission_mode = COALESCE(?, permission_mode), \
+             interaction_mode = COALESCE(?, interaction_mode), updated_at = ? WHERE id = ?",
+        )
+        .bind(mode_permission)
+        .bind(mode_interaction)
+        .bind(now)
+        .bind(session_id)
+        .execute(&mut **tx)
+        .await?;
+    }
+    if let Some(title) = title {
+        sqlx::query("UPDATE sessions SET title = ? WHERE id = ?")
+            .bind(title)
             .bind(session_id)
             .execute(&mut **tx)
             .await?;
-        }
     }
-
-    // Keep the session row's title in sync with title events unless a manual
-    // rename locked it (B-07). Hub-authored title events already wrote the
-    // title; runner/imported ones are mirrored here.
-    if let BerryEventPayload::SessionTitleChanged { title } = &event.payload {
-        let trimmed = title.trim();
-        if title_locked == 0 && !trimmed.is_empty() {
-            sqlx::query("UPDATE sessions SET title = ? WHERE id = ?")
-                .bind(trimmed)
-                .bind(session_id)
-                .execute(&mut **tx)
-                .await?;
-        }
+    if projection_dirty
+        && let Some(projection) = projection
+    {
+        crate::session_state::save_projection_in_tx(tx, session_id, &projection, now).await?;
     }
-
-    // Persist the event into the session_state projection in the same
-    // transaction (B-11 / D-04..D-12).
-    crate::session_state::project_event_in_tx(
-        tx,
-        session_id,
-        &event,
-        session_permission_mode.as_deref(),
-        session_interaction_mode.as_deref(),
-        now,
-    )
-    .await?;
-
-    Ok(AppendOutcome {
-        event,
-        deduplicated: false,
-    })
+    Ok(outcomes)
 }
 
 impl Store {
@@ -279,9 +347,11 @@ impl Store {
     /// `(session_id, event_id)`.
     pub async fn append_event(&self, session_id: &str, event: BerryEvent) -> Result<AppendOutcome> {
         let mut tx = self.pool.begin().await?;
-        let out = append_event_in_tx(&mut tx, session_id, event).await?;
+        let mut outcomes = append_events_in_tx(&mut tx, session_id, vec![event]).await?;
         tx.commit().await?;
-        Ok(out)
+        outcomes.pop().ok_or_else(|| {
+            StoreError::InvalidEvent("append produced no outcome".to_string())
+        })
     }
 
     /// Append a batch in a single transaction (same idempotency rules).
@@ -291,15 +361,12 @@ impl Store {
         events: Vec<BerryEvent>,
     ) -> Result<Vec<AppendOutcome>> {
         let mut tx = self.pool.begin().await?;
-        let mut out = Vec::with_capacity(events.len());
-        for event in events {
-            out.push(append_event_in_tx(&mut tx, session_id, event).await?);
-        }
+        let out = append_events_in_tx(&mut tx, session_id, events).await?;
         tx.commit().await?;
         Ok(out)
     }
 
-    /// List events after an optional cursor. Cursor on a different epoch or
+/// List events after an optional cursor. Cursor on a different epoch or
     /// past the current max seq yields `snapshot_required`.
     pub async fn list_events(
         &self,

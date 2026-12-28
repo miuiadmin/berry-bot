@@ -1753,6 +1753,73 @@ fn content_text(content: Option<&Value>) -> Option<String> {
     }
 }
 
+/// Normalize the inline image blocks of an ACP content value into the
+/// standard shape the hub keeps as session files:
+/// `{type:'image', source:{type:'base64', data, media_type}}`. DSH embeds
+/// them as `{type:'content', content:{type:'image', data}}` (or a bare
+/// `{type:'image', data}`) inside tool-result content arrays. Other blocks
+/// are left as they are. Returns whether any image block was found.
+fn normalize_content_images(content: &mut Value) -> bool {
+    let mut found = false;
+    if let Value::Array(blocks) = content {
+        for block in blocks.iter_mut() {
+            let inner = if block.get("type").and_then(Value::as_str) == Some("content")
+                && block
+                    .get("content")
+                    .is_some_and(|c| c.get("type").and_then(Value::as_str) == Some("image"))
+            {
+                block.get("content").cloned()
+            } else if block.get("type").and_then(Value::as_str) == Some("image") {
+                Some(block.clone())
+            } else {
+                None
+            };
+            let Some(inner) = inner else { continue };
+            let Some(data) = inner
+                .get("data")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|data| !data.is_empty())
+            else {
+                continue;
+            };
+            // Keep the runner.event payload within the hub's inline-image
+            // limit (8 MiB): a larger base64 image becomes a text note.
+            if data.len() > 6 * 1024 * 1024 {
+                *block = json!({"type": "text", "text": "[image omitted: too large]"});
+                found = true;
+                continue;
+            }
+            if inner.get("source").is_some() {
+                // Already in the standard shape.
+                if let Some(content_obj) = block.get("content") {
+                    *block = content_obj.clone();
+                }
+                found = true;
+                continue;
+            }
+            let mut source = serde_json::Map::new();
+            source.insert("type".into(), json!("base64"));
+            source.insert("data".into(), json!(data));
+            if let Some(mime) = inner
+                .get("mimeType")
+                .or_else(|| inner.get("mime_type"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|mime| mime.starts_with("image/"))
+            {
+                source.insert("media_type".into(), json!(mime));
+            }
+            *block = json!({
+                "type": "image",
+                "source": Value::Object(source),
+            });
+            found = true;
+        }
+    }
+    found
+}
+
 fn is_bare_tool_identifier(text: &str) -> bool {
     let mut chars = text.chars();
     match chars.next() {
@@ -2338,13 +2405,48 @@ fn handle_tool_call_update(update: &Value, ctx: &ReaderCtx) {
     if let Some(input) = update.get("rawInput").filter(|v| !v.is_null()) {
         record.input = Some(input.clone());
     }
-    if let Some(output) = update.get("rawOutput").filter(|v| !v.is_null()) {
-        record.output = Some(output.clone());
+    // Inline images (DSH `read_image` tool results) are normalized to the
+    // standard content-block shape: the hub keeps them as session files and
+    // the old Web shows them by file id (tool_images::keep_for_event).
+    let mut tool_content: Option<Value> = None;
+    if let Some(mut content) = update.get("content").filter(|v| !v.is_null()).cloned() {
+        normalize_content_images(&mut content);
+        let keep = match &content {
+            Value::Array(blocks) => !blocks.is_empty(),
+            Value::Null => false,
+            _ => true,
+        };
+        if keep {
+            tool_content = Some(content);
+        }
     }
-    if let Some(content) = update.get("content").filter(|v| !v.is_null())
+    let metadata_only_raw = update
+        .get("rawOutput")
+        .and_then(Value::as_object)
+        .is_some_and(|obj| obj.len() == 1 && obj.contains_key("metadata"));
+    if let Some(output) = update.get("rawOutput").filter(|v| !v.is_null()) {
+        if metadata_only_raw && tool_content.is_some() {
+            if let Some(content) = tool_content.clone() {
+                let mut obj = match content {
+                    Value::Object(map) => map,
+                    other => {
+                        let mut map = serde_json::Map::new();
+                        map.insert("output".into(), other);
+                        map
+                    }
+                };
+                if let Some(metadata) = output.get("metadata") {
+                    obj.insert("metadata".into(), metadata.clone());
+                }
+                record.output = Some(Value::Object(obj));
+            }
+        } else {
+            record.output = Some(output.clone());
+        }
+    } else if let Some(content) = tool_content
         && record.output.is_none()
     {
-        record.output = Some(content.clone());
+        record.output = Some(content);
     }
     let candidate = acp_canonical_tool(
         &acp_semantic_tool_name(update, record.title.as_deref()),

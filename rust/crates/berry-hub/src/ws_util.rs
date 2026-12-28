@@ -20,6 +20,16 @@ pub fn with_ws_limits(ws: WebSocketUpgrade) -> WebSocketUpgrade {
         .max_message_size(WS_MAX_MESSAGE_BYTES)
 }
 
+/// Runner connections are the hub's authenticated peers and carry inline
+/// tool-result images (base64, up to a few MiB); give them larger frames.
+pub const WS_RUNNER_MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
+pub const WS_RUNNER_MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
+
+pub fn with_runner_ws_limits(ws: WebSocketUpgrade) -> WebSocketUpgrade {
+    ws.max_frame_size(WS_RUNNER_MAX_FRAME_BYTES)
+        .max_message_size(WS_RUNNER_MAX_MESSAGE_BYTES)
+}
+
 /// Build a `{method, params}` notification value.
 pub fn notification(method: &str, params: Value) -> Value {
     let frame = RpcNotification {

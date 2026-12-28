@@ -24,13 +24,18 @@ use tokio::time::{Duration, Instant, MissedTickBehavior, interval_at};
 use crate::auth::{bearer_from_headers, token_matches};
 use crate::error::ApiError;
 use crate::state::{AppState, CONNECTION_BUFFER, RunnerHandle, broadcast_event, now_ms};
-use crate::ws_util::{notification, rpc_error, rpc_result, send_value, with_ws_limits};
+use crate::ws_util::{
+    notification, rpc_error, rpc_result, send_value, with_runner_ws_limits,
+};
 
 /// Maximum events accepted in one `runner.event` batch (M-11). Larger batches
 /// are rejected whole with RPC error `too_large` and nothing is persisted.
 pub const RUNNER_EVENT_MAX_BATCH: usize = 256;
 /// Maximum serialized JSON payload size for one event (256 KiB, M-11).
 pub const MAX_EVENT_PAYLOAD_BYTES: usize = 256 * 1024;
+/// A tool result carrying inline base64 images may be much larger; the hub
+/// turns the bytes into a session file and strips them from what it forwards.
+pub const MAX_INLINE_IMAGE_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
 /// Column-length limits mirroring `session_events` (M-11).
 const MAX_EVENT_ID_CHARS: usize = 128;
 const MAX_SESSION_ID_CHARS: usize = 64;
@@ -120,11 +125,33 @@ fn validate_runner_event(event: &BerryEvent) -> Result<(), (&'static str, String
             format!("payload is not serializable: {err}"),
         )
     })?;
-    if payload.len() > MAX_EVENT_PAYLOAD_BYTES {
+    let inline_image = matches!(
+        &event.payload,
+        BerryEventPayload::ToolCompleted { tool } | BerryEventPayload::ToolFailed { tool }
+            if tool.output.as_ref().is_some_and(|output| {
+                matches!(output, Value::Array(blocks) if blocks.iter().any(|block| {
+                    block.get("type").and_then(Value::as_str) == Some("image")
+                        && block
+                            .get("source")
+                            .is_some_and(|source| {
+                                matches!(
+                                    source.get("type").and_then(Value::as_str),
+                                    Some("base64") | Some("url")
+                                )
+                            })
+                }))
+            })
+    );
+    let max_payload = if inline_image {
+        MAX_INLINE_IMAGE_PAYLOAD_BYTES
+    } else {
+        MAX_EVENT_PAYLOAD_BYTES
+    };
+    if payload.len() > max_payload {
         return Err((
             "too_large",
             format!(
-                "event payload is {} bytes (max {MAX_EVENT_PAYLOAD_BYTES})",
+                "event payload is {} bytes (max {max_payload})",
                 payload.len()
             ),
         ));
@@ -142,7 +169,7 @@ pub async fn runner_ws_handler(
     if !token_matches(state.config.runner_token.as_deref(), token.as_deref()) {
         return ApiError::unauthorized("invalid or missing runner token").into_response();
     }
-    with_ws_limits(ws).on_upgrade(move |socket| handle_runner_socket(state, socket))
+    with_runner_ws_limits(ws).on_upgrade(move |socket| handle_runner_socket(state, socket))
 }
 
 async fn handle_runner_socket(state: AppState, socket: WebSocket) {
@@ -849,6 +876,20 @@ async fn handle_events(
         }
     }
 
+    // Inline tool-result images become files of the session before the event
+    // is stored: the log, the state projection and the broadcast all name the
+    // file (the bytes live in the blob store), so a transcript read is
+    // idempotent and the state row never holds a megabyte of base64.
+    for (session_id, event) in valid.iter_mut() {
+        if crate::tool_images::event_holds_images(event) {
+            let namespace = session_namespaces
+                .get(session_id)
+                .map(String::as_str)
+                .unwrap_or("default");
+            crate::tool_images::keep_for_event(state, namespace, session_id, event).await;
+        }
+    }
+
     // M-11: persist via `Store::append_events` — one transaction per session
     // group. Groups are built in first-appearance order and every event keeps
     // its original index so the observable post-persist work (broadcast,
@@ -916,28 +957,13 @@ async fn handle_events(
     // `original_order` records (original index, session_id) in batch order;
     // look outcomes up by original index.
     for (index, session_id) in original_order {
-        let Some(mut outcome) = outcomes[index].take() else {
+        let Some(outcome) = outcomes[index].take() else {
             continue;
         };
         if outcome.deduplicated {
             duplicates += 1;
         } else {
             accepted += 1;
-            // An image a tool returned is kept as a file before the event
-            // goes out, so what pages and projections see names the file.
-            if crate::tool_images::event_holds_images(&outcome.event) {
-                let namespace = session_namespaces
-                    .get(&session_id)
-                    .map(String::as_str)
-                    .unwrap_or("default");
-                crate::tool_images::keep_for_event(
-                    state,
-                    namespace,
-                    &session_id,
-                    &mut outcome.event,
-                )
-                .await;
-            }
             broadcast_event(state, &session_id, &outcome.event).await;
             project_event(state, &session_id, &outcome.event).await;
             // Outbound notifications are best-effort and detached:
