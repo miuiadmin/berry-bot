@@ -248,6 +248,7 @@ impl Hub {
             .load_model_catalog()
             .await
             .map_err(|err| err.to_string())?;
+        berry_hub::notify::restore_serverchan_budget(&state).await;
         berry_hub::state::spawn_background_tasks(&state);
         let app = router(state.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")

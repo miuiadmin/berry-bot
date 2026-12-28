@@ -516,6 +516,11 @@ pub async fn steer_queued_prompt(
     let active_before = active_turn(state, session_id).await;
     let cancel_command_id = active_before.as_ref().map(|_| state.gen_id("cmd"));
     let old_turn_id = active_before.as_ref().and_then(|a| a.turn_id.clone());
+    if cancel_command_id.is_some() {
+        // The client asked for this stop (the steer's cancel): the ending of
+        // the turn being cancelled is not told of.
+        note_client_stopped_turn(state, session_id, old_turn_id.clone());
+    }
     let now = now_ms();
     let (turn_number, turn_id) = crate::http::next_turn_identity(state, session_id).await;
 
@@ -565,6 +570,7 @@ pub async fn steer_queued_prompt(
     if let Some(frame) = &cancel_frame
         && let Err(err) = send_command_frame(&runner, frame).await
     {
+        forget_client_stopped_turn(state, session_id);
         restore_active(
             state,
             session_id,
@@ -1668,6 +1674,90 @@ async fn observe_turn_event(state: &AppState, session_id: &str, event: &BerryEve
         }
         _ => false,
     }
+}
+
+/// How long the hub remembers that a client asked to stop a turn: long
+/// enough for the runner's `turn.ended` to find it, short enough that the
+/// note can hardly outlive the turn it is about.
+const CLIENT_STOP_TTL_MS: i64 = 10 * 60 * 1000;
+/// When the hub had no id for the turn a client asked to stop, only an
+/// ending this soon after the request is taken to be that turn's.
+const CLIENT_STOP_UNNAMED_MS: i64 = 30_000;
+
+/// A client asked to stop a turn of this session — a cancel, a steer, a
+/// deliver-now. Remember which turn, so that its ending is not told of.
+pub fn note_client_stopped_turn(state: &AppState, session_id: &str, turn_id: Option<String>) {
+    let now = now_ms();
+    let mut stopped = state
+        .client_stopped_turns
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    stopped.retain(|_, (_, at)| now.saturating_sub(*at) < CLIENT_STOP_TTL_MS);
+    stopped.insert(session_id.to_string(), (turn_id, now));
+}
+
+/// The client asked to stop the session's active turn: remember that turn.
+/// With no turn running there is nothing to remember — a bare cancel must
+/// not cover a turn that starts later.
+pub async fn note_client_stopped_active_turn(state: &AppState, session_id: &str) {
+    let turn_id = {
+        let guard = state.active_turns.read().await;
+        guard.get(session_id).map(|turn| turn.turn_id.clone())
+    };
+    if let Some(turn_id) = turn_id {
+        note_client_stopped_turn(state, session_id, turn_id);
+    }
+}
+
+/// The stop the client asked for could not be sent: the turn runs on, and
+/// its ending is an ending like any other.
+pub fn forget_client_stopped_turn(state: &AppState, session_id: &str) {
+    state
+        .client_stopped_turns
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(session_id);
+}
+
+/// Whether this event is the ending — other than by completing — of a turn
+/// the client itself asked to stop. Such a turn is told of nowhere: whoever
+/// sent the cancel, the steer or the deliver-now is in the session and knows
+/// — in the first eighteen minutes of 2026-12-29 all six pushes were such
+/// endings, and the first two spent the day's ServerChan. A turn that ends
+/// without such a request —
+/// a runner upgrade, a machine going away, a hub restart — still is told of.
+/// The note is spent by the match.
+pub async fn turn_stopped_by_client(
+    state: &AppState,
+    session_id: &str,
+    event: &BerryEvent,
+) -> bool {
+    let BerryEventPayload::TurnEnded { outcome, .. } = &event.payload else {
+        return false;
+    };
+    if outcome == "completed" {
+        return false;
+    }
+    let now = now_ms();
+    let mut stopped = state
+        .client_stopped_turns
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some((stopped_turn, at)) = stopped.get(session_id) else {
+        return false;
+    };
+    let ended_turns = [
+        event.turn_id.as_deref(),
+        event.source.native_turn_id.as_deref(),
+    ];
+    let matches = match stopped_turn.as_deref() {
+        Some(stopped_id) => ended_turns.contains(&Some(stopped_id)),
+        None => now.saturating_sub(*at) < CLIENT_STOP_UNNAMED_MS,
+    };
+    if matches {
+        stopped.remove(session_id);
+    }
+    matches
 }
 
 /// The first live delta of a turn (`message.delta` / `thinking.delta`): note

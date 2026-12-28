@@ -811,3 +811,264 @@ async fn a_turn_that_did_not_complete_is_told_of_nowhere_when_turn_end_is_off() 
     hub.abort();
     db.cleanup().await;
 }
+
+fn turn_started(session_id: &str, event_id: &str, turn_id: &str) -> BerryEvent {
+    let mut event = BerryEvent::new(
+        event_id,
+        session_id,
+        Channel::State,
+        BerryEventPayload::TurnStarted {
+            trigger: None,
+            started_modes: None,
+            model: None,
+            attempt: None,
+        },
+    );
+    event.turn_id = Some(turn_id.into());
+    event
+}
+
+fn turn_cancelled(session_id: &str, event_id: &str, turn_id: &str) -> BerryEvent {
+    let mut event = BerryEvent::new(
+        event_id,
+        session_id,
+        Channel::State,
+        BerryEventPayload::TurnEnded {
+            outcome: "cancelled".into(),
+            stop_reason: None,
+            num_turns: Some(1),
+            duration_ms: Some(10),
+            error: None,
+        },
+    );
+    event.turn_id = Some(turn_id.into());
+    event
+}
+
+async fn make_session(client: &Client, hub: &Hub, id: &str, name: &str) {
+    let made = client
+        .post(hub.url("/api/v1/sessions"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({
+            "sessionId": id,
+            "machineId": "m1",
+            "agent": "claude",
+            "metadata": {"name": name}
+        }))
+        .send()
+        .await
+        .expect("create session");
+    assert_eq!(made.status(), 200);
+}
+
+/// A turn the client itself asked to stop — a cancel, what the old Web sends
+/// when a message goes into a running turn — is told of nowhere: whoever
+/// asked is in the session and knows. A turn that ends the same way without
+/// such a request (a runner upgrade, a machine going away) is told of through
+/// every sink, as before.
+#[tokio::test]
+async fn a_turn_the_client_itself_stopped_is_told_of_nowhere() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skipping: BERRY_TEST_MYSQL_URL is not set");
+        return;
+    };
+    let service = FakePushService::start().await;
+    let hub = hub_with_push_and_serverchan(&db, &service, TurnEndMode::Failed).await;
+    let client = Client::new();
+    let browser = Browser::subscribe_to(&service, "one");
+    let (status, _) = call(
+        &client,
+        &hub,
+        reqwest::Method::PUT,
+        "/api/v1/push/subscriptions",
+        Some(json!({"endpoint": browser.endpoint, "keys": browser.keys()})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    make_session(&client, &hub, "sess-stopped", "插话的会话").await;
+    let mut runner = connect_runner(&hub, "m1").await;
+
+    // The turn runs, the client cancels it, the runner says it ended.
+    send_events(
+        &mut runner,
+        "s1",
+        vec![turn_started("sess-stopped", "evt-start-1", "turn_1")],
+    )
+    .await;
+    let (status, body) = call(
+        &client,
+        &hub,
+        reqwest::Method::POST,
+        "/api/v1/sessions/sess-stopped/cancel",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, 202, "{body}");
+    send_events(
+        &mut runner,
+        "c1",
+        vec![turn_cancelled("sess-stopped", "evt-cancel-1", "turn_1")],
+    )
+    .await;
+    service.assert_quiet(0).await;
+    let (_, body) = call(
+        &client,
+        &hub,
+        reqwest::Method::GET,
+        "/api/v1/notify/status",
+        None,
+    )
+    .await;
+    assert_eq!(body["webPush"]["sent"], 0, "{body}");
+    assert_eq!(body["webPush"]["lastKind"], Value::Null, "{body}");
+    assert_eq!(body["serverChan"]["taken"], 0, "{body}");
+    assert_eq!(body["serverChan"]["held"], 0, "{body}");
+
+    // The same ending with nobody having asked for it: told of everywhere.
+    send_events(
+        &mut runner,
+        "s2",
+        vec![turn_started("sess-stopped", "evt-start-2", "turn_2")],
+    )
+    .await;
+    send_events(
+        &mut runner,
+        "c2",
+        vec![turn_cancelled("sess-stopped", "evt-cancel-2", "turn_2")],
+    )
+    .await;
+    let pushes = service.wait_for_count(2, WAIT).await;
+    let to_browser = pushes
+        .iter()
+        .find(|push| push.path == "/send/one")
+        .expect("the push to the browser");
+    let payload = browser.read(to_browser);
+    assert_eq!(payload["title"], "Turn cancelled");
+    assert_eq!(payload["body"], "Claude — 插话的会话");
+    assert!(
+        pushes.iter().any(|push| push.path == "/SCKEY.send"),
+        "ServerChan was asked too"
+    );
+    let body = status_until(&client, &hub, "/serverChan/taken", 1).await;
+    assert_eq!(body["webPush"]["sent"], 1, "{body}");
+
+    // A cancel with no turn running covers nothing that starts later.
+    let (status, body) = call(
+        &client,
+        &hub,
+        reqwest::Method::POST,
+        "/api/v1/sessions/sess-stopped/cancel",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, 202, "{body}");
+    send_events(
+        &mut runner,
+        "s3",
+        vec![turn_started("sess-stopped", "evt-start-3", "turn_3")],
+    )
+    .await;
+    send_events(
+        &mut runner,
+        "c3",
+        vec![turn_cancelled("sess-stopped", "evt-cancel-3", "turn_3")],
+    )
+    .await;
+    let pushes = service.wait_for_count(4, WAIT).await;
+    assert_eq!(
+        pushes
+            .iter()
+            .filter(|push| push.path == "/send/one")
+            .count(),
+        2,
+        "the third turn's ending was pushed too"
+    );
+
+    hub.abort();
+    db.cleanup().await;
+}
+
+/// The hub's ServerChan cap holds across a restart: the day's count is
+/// written down with every change and read back before the next process can
+/// send anything — a restart used to hand the hub its cap a second time.
+#[tokio::test]
+async fn the_days_serverchan_count_survives_a_hub_restart() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skipping: BERRY_TEST_MYSQL_URL is not set");
+        return;
+    };
+    let service = FakePushService::start().await;
+    let client = Client::new();
+    let hub = hub_with_push_and_serverchan(&db, &service, TurnEndMode::Failed).await;
+    make_session(&client, &hub, "sess-restart", "重启的会话").await;
+    let mut runner = connect_runner(&hub, "m1").await;
+    send_events(
+        &mut runner,
+        "r1",
+        vec![turn_failed("sess-restart", "evt-restart-1")],
+    )
+    .await;
+    send_events(
+        &mut runner,
+        "r2",
+        vec![turn_failed("sess-restart", "evt-restart-2")],
+    )
+    .await;
+    status_until(&client, &hub, "/serverChan/taken", 2).await;
+    // … and the count is written down.
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let row = db
+            .store
+            .get_hub_setting(berry_hub::notify::SERVERCHAN_BUDGET_SETTING_KEY)
+            .await
+            .expect("read the written-down count");
+        let written = row.and_then(|row| {
+            serde_json::from_value::<berry_hub::notify::BudgetState>(row.value).ok()
+        });
+        if written.is_some_and(|written| written.taken == 2) {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the day's count was never written down"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    hub.abort();
+
+    // The next hub process, the same database: today's cap is spent already.
+    let hub = hub_with_push_and_serverchan(&db, &service, TurnEndMode::Failed).await;
+    let (_, body) = call(
+        &client,
+        &hub,
+        reqwest::Method::GET,
+        "/api/v1/notify/status",
+        None,
+    )
+    .await;
+    assert_eq!(body["serverChan"]["takenToday"], 2, "{body}");
+    assert_eq!(body["serverChan"]["stoppedBy"], "cap", "{body}");
+    let mut runner = connect_runner(&hub, "m1").await;
+    send_events(
+        &mut runner,
+        "r3",
+        vec![turn_failed("sess-restart", "evt-restart-3")],
+    )
+    .await;
+    let body = status_until(&client, &hub, "/serverChan/held", 1).await;
+    assert_eq!(body["serverChan"]["takenToday"], 2, "{body}");
+    assert_eq!(body["serverChan"]["last"], "held", "{body}");
+    assert_eq!(
+        service
+            .pushes()
+            .iter()
+            .filter(|push| push.path == "/SCKEY.send")
+            .count(),
+        2,
+        "ServerChan was asked twice in the day, not a third time"
+    );
+
+    hub.abort();
+    db.cleanup().await;
+}

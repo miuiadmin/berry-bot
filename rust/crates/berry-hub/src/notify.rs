@@ -4,7 +4,9 @@
 //! events (permission requests, questions, and optionally `turn.ended`), and on
 //! the hub's own alerts (`alerts.rs`, to every sink but ServerChan). They are
 //! best-effort: failures are logged at `warn` and never affect event
-//! persistence or broadcasting. No protocol frame or stored state is involved.
+//! persistence or broadcasting. No protocol frame is involved, and the only
+//! stored state is the ServerChan day's count, which must outlive a hub
+//! process (`restore_serverchan_budget`, an internal `hub_settings` row).
 //!
 //! Two facts about the network and the quota shape this module (2026-12-28):
 //!
@@ -521,6 +523,23 @@ pub struct Notifier {
     tallies: Arc<Mutex<[SinkTally; 3]>>,
 }
 
+/// Where the ServerChan day's count is kept across hub restarts: a row of
+/// `hub_settings` under the `internal.` prefix, which the settings API
+/// neither lists nor validates.
+pub const SERVERCHAN_BUDGET_SETTING_KEY: &str = "internal.notify.serverchanBudget";
+
+/// A day of the ServerChan budget as it is written down — the memory of
+/// today, for the hub process that comes next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BudgetState {
+    /// The day as [`serverchan_day`] numbers it.
+    pub day: i64,
+    /// Pushes taken that day.
+    pub taken: u32,
+    /// Whether ServerChan refused the rest of that day.
+    pub refused: bool,
+}
+
 /// How many pushes the hub may send to ServerChan today.
 ///
 /// ServerChan's free tier allows five pushes a day per SendKey, and the hub
@@ -632,6 +651,38 @@ impl DailyBudget {
         *guard = (day, cause);
         true
     }
+
+    /// Today's count as it is written down for the next hub process.
+    fn state_at(&self, now_ms: i64) -> BudgetState {
+        let day = serverchan_day(now_ms);
+        let guard = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        BudgetState {
+            day,
+            taken: if guard.0 == day { guard.1 } else { 0 },
+            refused: self.refused_day.load(Ordering::Acquire) == day,
+        }
+    }
+
+    /// Take back what the last hub process wrote down — only when it is
+    /// about today; `false` when it is not. Without this every restart handed
+    /// the hub its cap a second time, and on a development day the hub is
+    /// swapped many times.
+    fn restore(&self, now_ms: i64, saved: BudgetState) -> bool {
+        if saved.day != serverchan_day(now_ms) {
+            return false;
+        }
+        *self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = (saved.day, saved.taken);
+        if saved.refused {
+            self.refused_day.store(saved.day, Ordering::Release);
+        }
+        true
+    }
 }
 
 fn serverchan_day(now_ms: i64) -> i64 {
@@ -657,7 +708,13 @@ async fn send_notification_message(
         send_telegram(client, config, hub, message),
         async {
             if serverchan {
-                send_serverchan(client, config, serverchan_budget, message).await
+                let outcome = send_serverchan(client, config, serverchan_budget, message).await;
+                // The day's count changed (or a refusal ended the day): write
+                // it down, so that the next hub process starts from it.
+                if let Some(hub) = hub {
+                    persist_serverchan_budget(hub, serverchan_budget).await;
+                }
+                outcome
             } else {
                 None
             }
@@ -724,6 +781,14 @@ impl Notifier {
             .hub
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(hub);
+    }
+
+    /// Take back the day's ServerChan count the last hub process wrote down
+    /// (the hub's start reads it, [`restore_serverchan_budget`]). `false` when
+    /// what was written down is not about today.
+    pub fn restore_serverchan_budget(&self, saved: BudgetState) -> bool {
+        self.serverchan_budget
+            .restore(crate::state::now_ms(), saved)
     }
 
     fn hub(&self) -> Option<AppState> {
@@ -1240,6 +1305,59 @@ async fn serverchan_outcome(resp: reqwest::Response) -> Result<(), ServerChanRef
             "status {}",
             status.as_u16()
         ))),
+    }
+}
+
+/// At the hub's start, before any push can be sent: read back the day's
+/// ServerChan count the last hub process wrote down. The count is what keeps
+/// the hub to its cap; a cap that a restart forgets is no cap — the hub is
+/// swapped many times on a development day, and each swap would hand it the
+/// day's pushes again, out of the share the outage alert relies on.
+pub async fn restore_serverchan_budget(state: &AppState) {
+    let Some(notifier) = state.notifier.as_ref() else {
+        return;
+    };
+    let read = match state
+        .store
+        .get_hub_setting(SERVERCHAN_BUDGET_SETTING_KEY)
+        .await
+    {
+        Ok(Some(row)) => serde_json::from_value::<BudgetState>(row.value).ok(),
+        Ok(None) => None,
+        Err(err) => {
+            tracing::warn!(
+                error = %err,
+                "the day's ServerChan count could not be read back; the hub starts it at zero"
+            );
+            None
+        }
+    };
+    if let Some(saved) = read
+        && notifier.restore_serverchan_budget(saved)
+    {
+        tracing::info!(
+            day = saved.day,
+            taken = saved.taken,
+            refused = saved.refused,
+            "the day's ServerChan count was read back"
+        );
+    }
+}
+
+/// Write the day's ServerChan count down after it changed. Best-effort like
+/// the rest of this module: a write that fails is said once in the log, and
+/// the pushes go on — the worst case is the one before this existed.
+async fn persist_serverchan_budget(hub: &AppState, budget: &DailyBudget) {
+    let saved = budget.state_at(crate::state::now_ms());
+    if let Err(err) = hub
+        .store
+        .put_internal_setting(SERVERCHAN_BUDGET_SETTING_KEY, &json!(saved))
+        .await
+    {
+        tracing::warn!(
+            error = %err,
+            "the day's ServerChan count could not be written down; a restart would start it again"
+        );
     }
 }
 
@@ -1797,6 +1915,51 @@ mod tests {
         assert!(!fresh.try_take(utc_noon + 3 * 60 * 60 * 1000));
         assert!(fresh.try_take(utc_noon + 4 * 60 * 60 * 1000 + 1));
         assert!(DailyBudget::new(0).try_take(day), "a cap of 0 is no cap");
+    }
+
+    #[test]
+    fn a_days_count_is_written_down_and_taken_back_by_the_next_process() {
+        let day = 1_700_000_000_000_i64;
+        let first = DailyBudget::new(2);
+        assert!(first.try_take(day));
+        assert!(first.try_take(day + 1));
+        let written = first.state_at(day + 2);
+        assert_eq!(
+            written,
+            BudgetState {
+                day: serverchan_day(day),
+                taken: 2,
+                refused: false,
+            }
+        );
+
+        // The next hub process starts where the last one stopped.
+        let next = DailyBudget::new(2);
+        assert!(next.try_take(day + 3), "a fresh budget knows nothing yet");
+        assert!(next.restore(day + 4, written));
+        assert!(
+            !next.try_take(day + 5),
+            "the cap stays spent across the restart"
+        );
+        assert_eq!(next.blocked_by(day + 5), Some("cap"));
+        assert_eq!(next.taken(day + 5), 2);
+        next.give_back(day + 6);
+        assert_eq!(next.taken(day + 6), 1);
+
+        // A refusal ServerChan made is the last process's to remember too.
+        let first = DailyBudget::new(2);
+        first.refuse_rest_of_day(day + 10);
+        let written = first.state_at(day + 11);
+        assert!(written.refused);
+        let next = DailyBudget::new(2);
+        assert!(next.restore(day + 12, written));
+        assert!(!next.try_take(day + 13));
+        assert_eq!(next.blocked_by(day + 13), Some("quota"));
+
+        // Yesterday's count is not today's.
+        let next = DailyBudget::new(1);
+        assert!(!next.restore(day + DAY_MS, written));
+        assert!(next.try_take(day + DAY_MS));
     }
 
     #[tokio::test]

@@ -3544,7 +3544,15 @@ pub async fn dispatch_cancel(
     let params_value = serde_json::to_value(&params)
         .map_err(|_| ApiError::internal("failed to serialize command params"))?;
     let frame = notification(methods::HUB_COMMAND_CANCEL, params_value);
-    send_command_frame(&runner, &frame).await?;
+    // Before the frame: the runner's `turn.ended` may follow it at once, and
+    // the ending of a turn the client asked to stop is not told of.
+    crate::queue::note_client_stopped_active_turn(state, session_id).await;
+    if let Err(err) = send_command_frame(&runner, &frame).await {
+        // Not sent: the turn was not stopped by anyone, and its ending is
+        // told of like any other.
+        crate::queue::forget_client_stopped_turn(state, session_id);
+        return Err(err);
+    }
 
     record_command(state, &command_id, session_id, "cancel").await;
     Ok(CommandResponse {

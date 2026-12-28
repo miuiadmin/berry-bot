@@ -757,8 +757,9 @@
 中枢告诉「人」的事情只有三类事件：权限请求、提问、没有完成的回合（`turn.ended` 且 `outcome != "completed"`），加上中枢自己起的告警（`alerts.rs`）。它们走哪些通道由配置决定，**同一个决定对所有通道一致**：
 
 - **要不要说没完成的回合**只由 `BERRY_NOTIFY_TURN_END` 决定（`failed` 默认：失败和取消都说；`all`；`off`）。决定了要说，就进每一条已配置的通道——Web Push 也在内（此前只有 Server酱 / Telegram / webhook，而 Server酱 一天只有 5 条）。
+- **客户端自己要求停下的回合不说**（2026-12-29 起）。`POST /api/v1/sessions/{id}/cancel`，以及 steer 里那次取消（`reason=steer`），都是客户端发的——发的人就在会话里，知道。中枢记下被要求停的是哪一回合（按回合 id，记 10 分钟），这一回合以取消或失败结束时，所有通道都不发；没有这条记录的取消——升级 runner、机器掉线、中枢重启打断的——照旧说。起因：2026-12-29 0 点后的 18 分钟里 6 条推送全是用户在运行中的回合里追加消息（旧壳先取消当前回合再发新的），手机响了 6 次，Server酱 一天 2 条的额度 17 分钟就没了。
 - Web Push 载荷 `data.type` 多一种 `turn-ended`：`{title:"Turn failed"|"Turn cancelled"|…, body:"<agent> — <会话>[\n<错误>]", tag:"turn-ended-<sessionId>", data:{type, sessionId, url}}`；和 `model-error` 一样页面可见时也推（这是用户明确要被告知的事）。`ready`（回合完成）不受 `turn_end` 影响。
-- Server酱：每发出一条中枢日志一行 `serverchan took the push`；到了每日上限（`BERRY_SERVERCHAN_DAILY_CAP`）或 Server酱 自己回 `code 40001`「发送次数」之后当天不再试。中枢自己的告警永远不走 Server酱。
+- Server酱：每发出一条中枢日志一行 `serverchan took the push`；到了每日上限（`BERRY_SERVERCHAN_DAILY_CAP`）或 Server酱 自己回 `code 40001`「发送次数」之后当天不再试。**当天的计数跨中枢重启**：每次变化写进库（`hub_settings` 里的内部键 `internal.notify.serverchanBudget`，`GET`/`PUT /api/v1/hub/settings` 既看不到也改不了），启动时在任何推送发出之前读回——此前计数只在内存里，每换一次装就再把上限发一遍。中枢自己的告警永远不走 Server酱。
 - Telegram：中枢主机连不上 Bot API 时，交给一台在线 runner 原样代发（和 Web Push 经机器发 FCM 同一条路），逐台试到成功为止；机器的失败原因不进日志（地址里带着 bot token）。
 - `GET /api/v1/notify/status`（Admin）是「通道到底通没通」的答案：
 
@@ -774,4 +775,4 @@
   }
   ```
 
-  `taken` = 通道收下；`refused` = 通道答了但不收（密钥错、额度用完、4xx）；`failed` = 请求本身失败；`held` = 没试（当天上限或额度）。计数自中枢启动起；`takenToday` 按北京时间日。
+  `taken` = 通道收下；`refused` = 通道答了但不收（密钥错、额度用完、4xx）；`failed` = 请求本身失败；`held` = 没试（当天上限或额度）。各通道的计数自中枢启动起；`takenToday` 按北京时间日，并且跨中枢重启——它是上一个进程写下的数。

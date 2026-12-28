@@ -84,6 +84,26 @@ impl Store {
         row.as_ref().map(row_to_setting).transpose()
     }
 
+    /// Upsert one key under `internal.` — the hub's own bookkeeping that
+    /// must outlive a process (a day's count), not a setting an administrator
+    /// edits: the settings API lists and validates its own keys and never
+    /// this one, so no audit row is written for it.
+    pub async fn put_internal_setting(&self, key: &str, value: &Value) -> Result<()> {
+        let value_json = serde_json::to_string(value)?;
+        sqlx::query(
+            "INSERT INTO hub_settings (setting_key, value_json, updated_by, updated_at) \
+             VALUES (?, ?, 'hub', ?) \
+             ON DUPLICATE KEY UPDATE value_json = VALUES(value_json), \
+             updated_by = VALUES(updated_by), updated_at = VALUES(updated_at)",
+        )
+        .bind(key)
+        .bind(&value_json)
+        .bind(now_ms())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Upsert `entries` and append an audit row in one transaction. Returns
     /// the stored rows in the order given.
     pub async fn put_hub_settings(

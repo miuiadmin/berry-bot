@@ -58,6 +58,9 @@ async fn main() -> ExitCode {
         tracing::error!(error = %err, "failed to load the model catalog");
         return ExitCode::from(2);
     }
+    // Before any push can leave: the day's ServerChan count the last process
+    // wrote down.
+    berry_hub::notify::restore_serverchan_budget(&state).await;
     berry_hub::state::spawn_background_tasks(&state);
 
     let listener = match TcpListener::bind(&config.bind).await {

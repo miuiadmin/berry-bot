@@ -216,6 +216,9 @@ pub async fn get_hub_settings(
             .await
             .map_err(ApiError::from_store)?
             .into_iter()
+            // The hub's own bookkeeping (the day's ServerChan count) is no
+            // setting of the administrator's: it does not date them.
+            .filter(|row| !row.key.starts_with("internal."))
             .map(|row| row.updated_at)
             .max();
         Ok(Json(HubSettingsResponse {

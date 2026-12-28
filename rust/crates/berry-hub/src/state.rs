@@ -187,6 +187,12 @@ pub struct AppState {
     /// The turn whose first live delta was already noted, by session: the
     /// `turn.first_live` observation is written once per turn, never per delta.
     pub turn_first_live_seen: Arc<std::sync::Mutex<HashMap<String, String>>>,
+    /// The turns a client itself asked to stop (a cancel, a steer, a
+    /// deliver-now), by session: the turn's id when the hub knew it, and when
+    /// the request came. The ending of such a turn is told of nowhere —
+    /// whoever asked is in the session and knows
+    /// ([`crate::queue::turn_stopped_by_client`]).
+    pub client_stopped_turns: Arc<std::sync::Mutex<HashMap<String, (Option<String>, i64)>>>,
     /// Grants with which runners fetch the attachments of the prompts they
     /// were sent, by the hash of the token (in memory; they live minutes).
     pub file_grants: Arc<std::sync::Mutex<HashMap<String, crate::files::FileGrant>>>,
@@ -333,6 +339,7 @@ impl AppState {
             awaiting_spool_drain: Arc::new(std::sync::Mutex::new(HashMap::new())),
             turn_prompt_at: Arc::new(std::sync::Mutex::new(HashMap::new())),
             turn_first_live_seen: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            client_stopped_turns: Arc::new(std::sync::Mutex::new(HashMap::new())),
             file_grants: Arc::new(std::sync::Mutex::new(HashMap::new())),
             build_grants: Arc::new(std::sync::Mutex::new(HashMap::new())),
             queue_gate: Arc::new(Mutex::new(())),

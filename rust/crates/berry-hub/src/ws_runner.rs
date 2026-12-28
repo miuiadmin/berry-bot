@@ -1069,13 +1069,19 @@ async fn handle_events(
             // Outbound notifications are best-effort and detached:
             // never block persistence, the runner response or the
             // active-turn transition below. Only newly accepted runner
-            // events trigger; hub-generated queue events do not.
-            if let Some(notifier) = &state.notifier {
-                notifier.notify_event_detached(&outcome.event);
+            // events trigger; hub-generated queue events do not. A turn the
+            // client itself asked to stop is told of nowhere, whichever the
+            // sink — one decision for them all.
+            let stopped_by_client =
+                crate::queue::turn_stopped_by_client(state, &session_id, &outcome.event).await;
+            if !stopped_by_client {
+                if let Some(notifier) = &state.notifier {
+                    notifier.notify_event_detached(&outcome.event);
+                }
+                // The same for the browsers to wake (Web Push): off the
+                // event's path, and only what a hidden page is not told itself.
+                crate::push::event_arrived(state, &outcome.event);
             }
-            // The same for the browsers to wake (Web Push): off the event's
-            // path, and only what a hidden page is not told itself.
-            crate::push::event_arrived(state, &outcome.event);
             // The bots' ledger is told what a worker asks for: off the
             // event's path too.
             crate::bots::event_arrived(state, &session_id, &outcome.event);
