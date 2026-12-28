@@ -112,7 +112,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 
 - **Berry Agent ↔ Berry Core**：WSS `/ws/v1/runner`。runner→hub：`runner.hello`、`runner.heartbeat`、`runner.event`（`RunnerEventBatch`）、`runner.command.receipt`、`runner.terminal_output/exit/error`；hub→runner：`hub.command.prompt|cancel|respond_permission|respond_question|terminal_open|terminal_input|terminal_resize|terminal_close`、`hub.ping`。
 - **客户端 ↔ Berry Core**：**旧前端壳**经 Rust Core 走新协议（旧 Web 不直接说旧协议；`web-next` 原型仅作调试参考，不部署）。REST `/api/v1/*`（`/health`、auth register/login/me/logout、sessions、events、snapshot、messages、search、prompt、cancel、queue、permissions、questions、models、devices、machines）；WS `/ws/v1/client`（`client.hello` / `subscribe` / `unsubscribe` / `ping` ↔ `hub.welcome` / `event` / `subscribed` / `snapshot-required` / `event-gap` / `pong` / `error`）；SSE `GET /api/v1/sessions/{id}/events/stream?after=epoch:seq`（降级通道，`event: berry-event` / `snapshot-required`，`Last-Event-ID` 续传）。
-- **终端 WS**：客户端 `GET /ws/v1/terminal`（`terminal.open|input|resize|close` ↔ `terminal.opened|output|exit|error`），hub 通过 runner WS 转发 `hub.command.terminal_*` / `runner.terminal_*`，runner 侧真实 PTY（base64 分块，≤16 KiB/帧）。
+- **终端 WS**：客户端 `GET /ws/v1/terminal`（`terminal.open|input|resize|close` ↔ `terminal.opened|output|exit|error`），hub 通过 runner WS 转发 `hub.command.terminal_*` / `runner.terminal_*`，runner 侧真实 PTY（base64 分块，≤16 KiB/帧）。终端属于调用方而非连接（E-10）：页面断线 PTY 保留并留最近 256 KiB 输出，回来时 `terminal.open{reattach:true}` 续接同一终端并回放，`BERRY_TERMINAL_DETACHED_TIMEOUT_MS` 内无人回来才关。
 - **importer**：读取旧 Berry SQLite 或第三方本地 transcript（Claude / Codex / OpenCode / Pi / Cursor）→ 写 MySQL `sessions` / `messages` / `session_events`（`origin: replay`，确定性 `eventId` 幂等）。
 
 **事件写路径（权威顺序）**

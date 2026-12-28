@@ -22,7 +22,7 @@
 //!   as the open command is queued to the runner (no runner ack is awaited);
 //!   a later `runner.terminal_error` is forwarded and cleans the registry.
 //! - `terminal.input` / `terminal.resize` / `terminal.close` only act on
-//!   terminals owned by the calling connection; anything else yields
+//!   terminals the calling connection is attached to; anything else yields
 //!   `terminal_not_found`. `terminal.close` removes the registry entry, asks
 //!   the runner to kill the PTY (best effort) and immediately answers
 //!   `terminal.exit{terminalId, exitCode:null, signal:null}`; a later
@@ -32,15 +32,23 @@
 //!   outbound queue is [`CONNECTION_BUFFER`] frames; if it is full when output
 //!   arrives the terminal is dropped (registry entry removed, runner told to
 //!   close the PTY) instead of buffering without bound.
-//! - There is deliberately no scrollback/ring buffer and no reattach/replay:
-//!   a client that reconnects must open a fresh terminal.
+//! - A terminal belongs to the caller that opened it, not to one connection
+//!   (E-10). The hub keeps what it wrote lately (a ring of
+//!   [`SCROLLBACK_MAX_BYTES`]). When the page's connection drops the PTY stays,
+//!   marked detached; `terminal.open{reattach:true}` from the same caller on
+//!   the same session comes back to it — the most recently active detached
+//!   one — answers `terminal.opened{reattached:true}` and replays the ring as
+//!   `terminal.output`. A terminal another page is attached to is never handed
+//!   out. Nothing to come back to: a new terminal, as without the flag. Ids
+//!   stay server-generated: a page never names the terminal it comes back to.
 //! - Runner disconnect: every terminal opened on that runner connection is
 //!   removed from the registry and its client receives
 //!   `terminal.exit{terminalId, exitCode:null, signal:null}`.
-//! - Client disconnect: every terminal owned by that connection is removed
-//!   from the registry and the runner receives `hub.command.terminal_close`.
+//! - Client disconnect: the connection is detached from its terminals; the
+//!   PTYs stay for a page that comes back, and are closed by the sweeper
+//!   after `BERRY_TERMINAL_DETACHED_TIMEOUT_MS` (10 minutes) if none does.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::MutexGuard;
 use std::time::Duration;
 
@@ -69,6 +77,19 @@ use crate::ws_util::{notification, rpc_error, rpc_result, send_value, with_ws_li
 pub const MAX_INPUT_BYTES: usize = 64 * 1024;
 /// Maximum base64 length accepted in one `terminal.input` frame.
 pub const MAX_INPUT_BASE64_LEN: usize = MAX_INPUT_BYTES.div_ceil(3) * 4 + 4;
+/// How much of a terminal's output the hub keeps for a page that comes back
+/// to it (a ring: the oldest bytes go first).
+pub const SCROLLBACK_MAX_BYTES: usize = 256 * 1024;
+/// Raw bytes in one replayed `terminal.output` frame (the runner sends up to
+/// 16 KiB; 12 KiB base64 is exactly 16 KiB).
+const REPLAY_CHUNK_BYTES: usize = 12 * 1024;
+
+/// A page connection attached to a terminal, with its outgoing queue.
+#[derive(Clone)]
+pub struct AttachedClient {
+    pub conn_id: u64,
+    pub tx: mpsc::Sender<String>,
+}
 
 /// Registry entry for one live terminal.
 #[derive(Clone)]
@@ -78,14 +99,18 @@ pub struct TerminalHandle {
     /// Runner connection that owns the PTY process (used to clean up exactly
     /// this connection's terminals when it disconnects or is replaced).
     pub runner_conn_id: u64,
-    /// Client connection that opened the terminal (owner of input/resize/close).
-    pub owner_conn_id: u64,
+    /// The caller that opened it ([`principal_of`]): only it comes back to it.
+    pub owner: String,
     pub cols: u16,
     pub rows: u16,
     pub shell: Option<String>,
-    /// Outgoing queue of the owning client connection.
-    pub client_tx: mpsc::Sender<String>,
+    /// The page connections attached now (any of them may write, resize, close).
+    pub attachers: Vec<AttachedClient>,
     pub running: bool,
+    /// Since when no page is attached (`None` while someone is).
+    pub detached_at_ms: Option<i64>,
+    /// What the terminal wrote lately, oldest first, for a page that comes back.
+    pub scrollback: VecDeque<u8>,
     /// Wall-clock ms of the last activity (open / input / resize / output);
     /// the idle sweeper closes terminals whose `now - last_activity_ms`
     /// reaches `BERRY_TERMINAL_IDLE_TIMEOUT_MS` (M-05).
@@ -97,6 +122,48 @@ fn lock_terminals(state: &AppState) -> MutexGuard<'_, HashMap<String, TerminalHa
         .terminals
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Who a caller is, for "the same one comes back": the admin token, or a user
+/// (any of whose tokens will do — one that was refreshed included).
+fn principal_of(caller: &Caller) -> String {
+    match caller {
+        Caller::Admin => "admin".to_string(),
+        Caller::User { user_id, .. } => format!("user:{user_id}"),
+    }
+}
+
+impl TerminalHandle {
+    fn is_attached(&self, conn_id: u64) -> bool {
+        self.attachers
+            .iter()
+            .any(|client| client.conn_id == conn_id)
+    }
+
+    /// Hand one frame to every attached page. A page whose queue is full or
+    /// gone is detached — its terminal stays for when it comes back.
+    fn fan_out(&mut self, text: &str) {
+        self.attachers
+            .retain(|client| client.tx.try_send(text.to_string()).is_ok());
+        self.note_detached();
+    }
+
+    /// Mark the terminal detached when the last page left it.
+    fn note_detached(&mut self) {
+        if self.attachers.is_empty() && self.detached_at_ms.is_none() {
+            self.detached_at_ms = Some(now_ms());
+        }
+    }
+
+    /// Keep output for a page that comes back: the ring never grows past
+    /// [`SCROLLBACK_MAX_BYTES`], the oldest bytes go first.
+    fn remember(&mut self, bytes: &[u8]) {
+        self.scrollback.extend(bytes);
+        let over = self.scrollback.len().saturating_sub(SCROLLBACK_MAX_BYTES);
+        if over > 0 {
+            self.scrollback.drain(..over);
+        }
+    }
 }
 
 fn serialize_notification<T: Serialize>(method: &str, params: T) -> Option<String> {
@@ -215,7 +282,7 @@ async fn handle_terminal_socket(state: AppState, caller: Caller, conn_id: u64, s
         }
     }
 
-    cleanup_client_terminals(&state, conn_id).await;
+    detach_client(&state, conn_id);
     drop(out_tx);
     writer.abort();
 }
@@ -336,6 +403,94 @@ async fn handle_open(
         }
     };
 
+    // E-10: the page asks for the terminal it left on this session. Only a
+    // detached one of the same caller is handed back — never one another page
+    // is using — the most recently active first; it keeps its id.
+    if p.reattach {
+        let found = {
+            let mut map = lock_terminals(state);
+            let per_conn = map.values().filter(|h| h.is_attached(conn_id)).count() as u64;
+            if per_conn >= state.config.terminal_max_per_conn {
+                None
+            } else {
+                let principal = principal_of(caller);
+                let candidate = map
+                    .iter()
+                    .filter(|(_, h)| {
+                        h.running
+                            && h.session_id == p.session_id
+                            && h.owner == principal
+                            && h.detached_at_ms.is_some()
+                    })
+                    .max_by_key(|(_, h)| h.last_activity_ms)
+                    .map(|(id, _)| id.clone());
+                candidate.and_then(|id| {
+                    let handle = map.get_mut(&id)?;
+                    handle.attachers.push(AttachedClient {
+                        conn_id,
+                        tx: out_tx.clone(),
+                    });
+                    handle.detached_at_ms = None;
+                    handle.last_activity_ms = now_ms();
+                    handle.cols = p.cols;
+                    handle.rows = p.rows;
+                    Some((id, handle.clone()))
+                })
+            }
+        };
+        if let Some((existing, mut handle)) = found {
+            tracing::info!(
+                terminal_id = %existing,
+                session_id = %p.session_id,
+                replayed = handle.scrollback.len(),
+                "terminal.open reattached"
+            );
+            let opened = TerminalOpened {
+                terminal_id: existing.clone(),
+                session_id: p.session_id.clone(),
+                cols: p.cols,
+                rows: p.rows,
+                shell: handle.shell.clone(),
+                reattached: true,
+            };
+            if !send_notification(out_tx, methods::TERMINAL_OPENED, opened).await {
+                return false;
+            }
+            // The PTY takes the page's size again.
+            if let Some(frame) = serialize_notification(
+                methods::HUB_COMMAND_TERMINAL_RESIZE,
+                TerminalResizeParams {
+                    terminal_id: existing.clone(),
+                    cols: p.cols,
+                    rows: p.rows,
+                },
+            ) {
+                let _ =
+                    send_to_runner(state, &handle.machine_id, handle.runner_conn_id, frame).await;
+            }
+            for chunk in handle
+                .scrollback
+                .make_contiguous()
+                .chunks(REPLAY_CHUNK_BYTES)
+            {
+                let out = TerminalOutput {
+                    terminal_id: existing.clone(),
+                    data: STANDARD.encode(chunk),
+                };
+                if !send_notification(out_tx, methods::TERMINAL_OUTPUT, out).await {
+                    return false;
+                }
+            }
+            return send_ack(
+                out_tx,
+                id,
+                json!({"ok": true, "terminalId": existing, "reattached": true}),
+            )
+            .await;
+        }
+        // Nothing to come back to: a new terminal, as without the flag.
+    }
+
     // H-01: server chooses the shell (optional fixed `BERRY_TERMINAL_SHELL`,
     // else `None` so the runner falls back to its own `$SHELL`/`/bin/sh`) and
     // the cwd (the session's configured cwd; client-supplied values ignored).
@@ -356,12 +511,17 @@ async fn handle_open(
         session_id: p.session_id.clone(),
         machine_id: machine_id.clone(),
         runner_conn_id: runner.conn_id,
-        owner_conn_id: conn_id,
+        owner: principal_of(caller),
         cols: p.cols,
         rows: p.rows,
         shell: shell.clone(),
-        client_tx: out_tx.clone(),
+        attachers: vec![AttachedClient {
+            conn_id,
+            tx: out_tx.clone(),
+        }],
         running: true,
+        detached_at_ms: None,
+        scrollback: VecDeque::new(),
         last_activity_ms: opened_at,
     };
     // M-05: enforce the per-connection / per-session / per-machine terminal
@@ -373,7 +533,7 @@ async fn handle_open(
         if map.contains_key(&tid) {
             Some(("terminal_exists", format!("terminal {tid} already exists")))
         } else {
-            let per_conn = map.values().filter(|h| h.owner_conn_id == conn_id).count() as u64;
+            let per_conn = map.values().filter(|h| h.is_attached(conn_id)).count() as u64;
             let per_session = map
                 .values()
                 .filter(|h| h.session_id == p.session_id)
@@ -448,6 +608,7 @@ async fn handle_open(
         cols: p.cols,
         rows: p.rows,
         shell,
+        reattached: false,
     };
     if !send_notification(out_tx, methods::TERMINAL_OPENED, opened).await {
         return false;
@@ -455,8 +616,8 @@ async fn handle_open(
     send_ack(out_tx, id, json!({"ok": true, "terminalId": tid})).await
 }
 
-/// Snapshot `(machineId, runnerConnId)` for a terminal owned by `conn_id`
-/// and bump its `last_activity_ms` (M-05 idle tracking on input / resize).
+/// Snapshot `(machineId, runnerConnId)` for a terminal `conn_id` is attached
+/// to and bump its `last_activity_ms` (M-05 idle tracking on input / resize).
 fn touch_owned_terminal(
     state: &AppState,
     conn_id: u64,
@@ -464,7 +625,7 @@ fn touch_owned_terminal(
 ) -> Option<(String, u64)> {
     let mut map = lock_terminals(state);
     let handle = map.get_mut(terminal_id)?;
-    if handle.owner_conn_id != conn_id {
+    if !handle.is_attached(conn_id) {
         return None;
     }
     handle.last_activity_ms = now_ms();
@@ -644,7 +805,7 @@ async fn handle_resize(
     {
         let mut map = lock_terminals(state);
         if let Some(handle) = map.get_mut(&p.terminal_id)
-            && handle.owner_conn_id == conn_id
+            && handle.is_attached(conn_id)
         {
             handle.cols = p.cols;
             handle.rows = p.rows;
@@ -707,11 +868,11 @@ async fn handle_close(
     }
     let removed = {
         let mut map = lock_terminals(state);
-        let owned = map
+        let attached = map
             .get(&p.terminal_id)
-            .map(|h| h.owner_conn_id == conn_id)
+            .map(|h| h.is_attached(conn_id))
             .unwrap_or(false);
-        if owned {
+        if attached {
             map.remove(&p.terminal_id)
         } else {
             None
@@ -736,6 +897,18 @@ async fn handle_close(
         },
     ) {
         let _ = send_to_runner(state, &handle.machine_id, handle.runner_conn_id, frame).await;
+    }
+    // The other pages on this terminal learn it is over too.
+    let mut closed = handle;
+    if let Some(text) = serialize_notification(
+        methods::TERMINAL_EXIT,
+        TerminalExit {
+            terminal_id: p.terminal_id.clone(),
+            exit_code: None,
+            signal: None,
+        },
+    ) {
+        closed.fan_out(&text);
     }
     let exit = TerminalExit {
         terminal_id: p.terminal_id.clone(),
@@ -810,13 +983,33 @@ pub async fn handle_runner_terminal_output(
         tracing::warn!(terminal_id = %p.terminal_id, "runner.terminal_output before runner.hello dropped");
         return ack_runner_notification(runner_out_tx, id).await;
     };
-    let client_tx = {
+    let known = {
         let mut map = lock_terminals(state);
         match map.get_mut(&p.terminal_id) {
             Some(handle) if handle.machine_id == machine_id => {
                 // Output counts as activity so active terminals are not reaped.
                 handle.last_activity_ms = now_ms();
-                Some(handle.client_tx.clone())
+                // Kept for a page that comes back, then handed to the pages
+                // attached now. A page whose queue is full is detached (its
+                // connection is stalled); the PTY is not killed for it.
+                match STANDARD.decode(p.data.as_bytes()) {
+                    Ok(bytes) => handle.remember(&bytes),
+                    Err(err) => tracing::debug!(
+                        terminal_id = %p.terminal_id,
+                        error = %err,
+                        "terminal.output that is not base64 is not kept"
+                    ),
+                }
+                if let Some(out) = serialize_notification(
+                    methods::TERMINAL_OUTPUT,
+                    TerminalOutput {
+                        terminal_id: p.terminal_id.clone(),
+                        data: p.data.clone(),
+                    },
+                ) {
+                    handle.fan_out(&out);
+                }
+                true
             }
             Some(handle) => {
                 tracing::warn!(
@@ -825,38 +1018,14 @@ pub async fn handle_runner_terminal_output(
                     sender = %machine_id,
                     "runner.terminal_output from non-owning machine dropped"
                 );
-                None
+                false
             }
-            None => None,
+            None => false,
         }
     };
-    let Some(client_tx) = client_tx else {
+    if !known {
         tracing::debug!(terminal_id = %p.terminal_id, "terminal.output for unknown terminal dropped");
         send_runner_close(runner_out_tx, &p.terminal_id);
-        return ack_runner_notification(runner_out_tx, id).await;
-    };
-    let out = TerminalOutput {
-        terminal_id: p.terminal_id.clone(),
-        data: p.data,
-    };
-    if let Some(text) = serialize_notification(methods::TERMINAL_OUTPUT, out) {
-        match client_tx.try_send(text) {
-            Ok(()) => {}
-            Err(mpsc::error::TrySendError::Full(_)) => {
-                // Backpressure policy: drop the terminal rather than growing
-                // the client queue without bound.
-                tracing::warn!(
-                    terminal_id = %p.terminal_id,
-                    "terminal.output client queue full; closing terminal"
-                );
-                remove_owned_terminal(state, &p.terminal_id, machine_id);
-                send_runner_close(runner_out_tx, &p.terminal_id);
-            }
-            Err(mpsc::error::TrySendError::Closed(_)) => {
-                remove_owned_terminal(state, &p.terminal_id, machine_id);
-                send_runner_close(runner_out_tx, &p.terminal_id);
-            }
-        }
     }
     ack_runner_notification(runner_out_tx, id).await
 }
@@ -875,7 +1044,7 @@ pub async fn handle_runner_terminal_exit(
         Err(err) => return invalid_runner_params(runner_out_tx, id, &err).await,
     };
     if let Some(machine_id) = machine_id
-        && let Some(handle) = remove_owned_terminal(state, &p.terminal_id, machine_id)
+        && let Some(mut handle) = remove_owned_terminal(state, &p.terminal_id, machine_id)
     {
         let exit = TerminalExit {
             terminal_id: p.terminal_id.clone(),
@@ -883,7 +1052,7 @@ pub async fn handle_runner_terminal_exit(
             signal: p.signal,
         };
         if let Some(text) = serialize_notification(methods::TERMINAL_EXIT, exit) {
-            let _ = handle.client_tx.try_send(text);
+            handle.fan_out(&text);
         }
     }
     ack_runner_notification(runner_out_tx, id).await
@@ -903,7 +1072,7 @@ pub async fn handle_runner_terminal_error(
         Err(err) => return invalid_runner_params(runner_out_tx, id, &err).await,
     };
     if let Some(machine_id) = machine_id
-        && let Some(handle) = remove_owned_terminal(state, &p.terminal_id, machine_id)
+        && let Some(mut handle) = remove_owned_terminal(state, &p.terminal_id, machine_id)
     {
         let err = TerminalError {
             terminal_id: Some(p.terminal_id.clone()),
@@ -911,7 +1080,7 @@ pub async fn handle_runner_terminal_error(
             message: p.message,
         };
         if let Some(text) = serialize_notification(methods::TERMINAL_ERROR, err) {
-            let _ = handle.client_tx.try_send(text);
+            handle.fan_out(&text);
         }
     }
     ack_runner_notification(runner_out_tx, id).await
@@ -931,39 +1100,26 @@ pub fn cleanup_runner_terminals(state: &AppState, runner_conn_id: u64) {
             .filter_map(|id| map.remove(&id).map(|handle| (id, handle)))
             .collect()
     };
-    for (terminal_id, handle) in removed {
+    for (terminal_id, mut handle) in removed {
         let exit = TerminalExit {
             terminal_id,
             exit_code: None,
             signal: None,
         };
         if let Some(text) = serialize_notification(methods::TERMINAL_EXIT, exit) {
-            let _ = handle.client_tx.try_send(text);
+            handle.fan_out(&text);
         }
     }
 }
 
-/// Remove all terminals owned by a disconnected client connection and ask
-/// their runners to close the PTYs.
-async fn cleanup_client_terminals(state: &AppState, conn_id: u64) {
-    let removed: Vec<(String, TerminalHandle)> = {
-        let mut map = lock_terminals(state);
-        let ids: Vec<String> = map
-            .iter()
-            .filter(|(_, handle)| handle.owner_conn_id == conn_id)
-            .map(|(id, _)| id.clone())
-            .collect();
-        ids.into_iter()
-            .filter_map(|id| map.remove(&id).map(|handle| (id, handle)))
-            .collect()
-    };
-    for (terminal_id, handle) in removed {
-        if let Some(frame) = serialize_notification(
-            methods::HUB_COMMAND_TERMINAL_CLOSE,
-            TerminalCloseParams { terminal_id },
-        ) {
-            let _ = send_to_runner(state, &handle.machine_id, handle.runner_conn_id, frame).await;
-        }
+/// A page's connection ended: it is no longer attached to its terminals. The
+/// PTYs stay — a page that comes back finds them (E-10) — until nobody has
+/// come back for `BERRY_TERMINAL_DETACHED_TIMEOUT_MS`.
+fn detach_client(state: &AppState, conn_id: u64) {
+    let mut map = lock_terminals(state);
+    for handle in map.values_mut() {
+        handle.attachers.retain(|client| client.conn_id != conn_id);
+        handle.note_detached();
     }
 }
 
@@ -991,29 +1147,40 @@ pub fn spawn_terminal_idle_sweeper(
     })
 }
 
-/// Close every terminal whose last activity is at least
-/// `BERRY_TERMINAL_IDLE_TIMEOUT_MS` ago: remove it from the registry, ask the
-/// runner to close the PTY (best effort) and send the owning client
-/// `terminal.exit{exitCode:null, signal:null}`. Returns the number closed.
+/// Close every terminal that is over: idle for at least
+/// `BERRY_TERMINAL_IDLE_TIMEOUT_MS`, or with no page attached for at least
+/// `BERRY_TERMINAL_DETACHED_TIMEOUT_MS` (E-10). Each is removed from the
+/// registry, the runner is asked to close the PTY (best effort) and the pages
+/// attached to it are told `terminal.exit{exitCode:null, signal:null}`.
+/// Returns the number closed.
 pub async fn sweep_idle_terminals(state: &AppState) -> usize {
-    let timeout_ms = state.config.terminal_idle_timeout_ms;
-    if timeout_ms == 0 {
+    let idle_ms = state.config.terminal_idle_timeout_ms.min(i64::MAX as u64) as i64;
+    let detached_ms = state
+        .config
+        .terminal_detached_timeout_ms
+        .min(i64::MAX as u64) as i64;
+    if idle_ms == 0 && detached_ms == 0 {
         return 0;
     }
-    let timeout_ms = timeout_ms.min(i64::MAX as u64) as i64;
     let now = now_ms();
-    let expired: Vec<(String, TerminalHandle)> = {
+    let mut expired: Vec<(String, TerminalHandle)> = {
         let mut map = lock_terminals(state);
         let ids: Vec<String> = map
             .iter()
-            .filter(|(_, handle)| now.saturating_sub(handle.last_activity_ms) >= timeout_ms)
+            .filter(|(_, handle)| {
+                (idle_ms > 0 && now.saturating_sub(handle.last_activity_ms) >= idle_ms)
+                    || (detached_ms > 0
+                        && handle
+                            .detached_at_ms
+                            .is_some_and(|since| now.saturating_sub(since) >= detached_ms))
+            })
             .map(|(id, _)| id.clone())
             .collect();
         ids.into_iter()
             .filter_map(|id| map.remove(&id).map(|handle| (id, handle)))
             .collect()
     };
-    for (terminal_id, handle) in &expired {
+    for (terminal_id, handle) in &mut expired {
         if let Some(frame) = serialize_notification(
             methods::HUB_COMMAND_TERMINAL_CLOSE,
             TerminalCloseParams {
@@ -1028,13 +1195,14 @@ pub async fn sweep_idle_terminals(state: &AppState) -> usize {
             signal: None,
         };
         if let Some(text) = serialize_notification(methods::TERMINAL_EXIT, exit) {
-            let _ = handle.client_tx.try_send(text);
+            handle.fan_out(&text);
         }
         tracing::info!(
             terminal_id = %terminal_id,
             session_id = %handle.session_id,
             machine_id = %handle.machine_id,
-            "terminal closed after idle timeout"
+            detached = handle.detached_at_ms.is_some(),
+            "terminal closed after timeout (idle, or no page came back)"
         );
     }
     expired.len()

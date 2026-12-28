@@ -25141,6 +25141,11 @@
             "null"
           ]
         },
+        "reattach": {
+          "default": false,
+          "description": "Come back to the terminal this caller left on the session — one no\npage is attached to now — instead of opening a new one; its recent\noutput follows `terminal.opened`. Nothing to come back to: a new one.",
+          "type": "boolean"
+        },
         "rows": {
           "format": "uint16",
           "maximum": 65535,
@@ -25182,6 +25187,11 @@
           "maximum": 65535,
           "minimum": 0,
           "type": "integer"
+        },
+        "reattached": {
+          "default": false,
+          "description": "An existing terminal was reattached; what it wrote while nobody\nwatched follows as `terminal.output`, oldest first.",
+          "type": "boolean"
         },
         "rows": {
           "format": "uint16",

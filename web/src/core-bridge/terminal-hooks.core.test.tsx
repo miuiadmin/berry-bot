@@ -57,7 +57,7 @@ describe('useTerminalSocket — core mode (/ws/v1/terminal)', () => {
             sockets[0]!.receive(opened('term_srv_1'))
         })
         expect(sockets[0]!.framesByMethod('terminal.open')).toEqual([
-            { method: 'terminal.open', params: { sessionId: 's1', cols: 80, rows: 24 } }
+            { method: 'terminal.open', params: { sessionId: 's1', cols: 80, rows: 24, reattach: true } }
         ])
         expect(result.current.state).toEqual({ status: 'connected' })
 

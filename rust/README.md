@@ -82,6 +82,7 @@ bash rust/scripts/check.sh --help   # 用法
 | `BERRY_TERMINAL_SHELL` | 可选：服务端固定终端 shell 路径（如 `/bin/bash`）。未设时 hub 下发 `shell: null`，runner 回退 `$SHELL`/`/bin/sh`；客户端传入的 `shell`/`cwd`/`terminalId` 一律被忽略（H-01） |
 | `BERRY_TERMINAL_MAX_PER_CONN` / `BERRY_TERMINAL_MAX_PER_SESSION` / `BERRY_TERMINAL_MAX_PER_MACHINE` | 终端数量上限（M-05）：每连接（默认 4）/ 每 session（默认 4）/ 每 machine（默认 16）；超限 `terminal.error{code:"too_many_terminals"}` 且不下发 runner |
 | `BERRY_TERMINAL_IDLE_TIMEOUT_MS` | 终端空闲超时（默认 900000 = 15 分钟；`0` 关闭 sweeper）。`last_activity` 由 open/input/resize/output 刷新；超时后 hub 移除终端、通知 runner close 并给客户端 `terminal.exit{exitCode:null,signal:null}` |
+| `BERRY_TERMINAL_DETACHED_TIMEOUT_MS` | 没有页面连着的终端保留多久（E-10，默认 600000 = 10 分钟；`0` = 只受 idle timeout 约束）。页面连接断开不关 PTY：同一调用方回来时续接同一终端并回放最近 256 KiB 输出；超时无人回来则关闭 |
 | `BERRY_HTTP_RATE_LIMIT_PER_MIN` / `BERRY_HTTP_RATE_LIMIT_BURST` | 全局 HTTP 限流（M-08）：每调用者每 60s 窗口请求数（默认 600；`0` 禁用）/ 每 1s 突发上限（默认 100；`0` 不设秒级上限）。携带 bearer token（`Authorization: Bearer` 或 `?token=`）按 token 的 sha256 前 16 位分桶，无 token 按 `X-Forwarded-For` 首段或 `anonymous`；超限 429 `too_many_requests` + `Retry-After`；`/health` 豁免 |
 | `BERRY_QUEUE_MAX_PER_SESSION` | 每 session 持久队列长度上限（M-10，默认 100；`0` = 不限）；满时 `POST .../prompt` 入队返回 409 `queue_full`（不插入队列行/消息/事件） |
 | `BERRY_FORK_MAX_EVENTS` | 单次 fork 最多复制事件数（M-10，默认 2000；`0` = 不限）；超过返回 400 `fork_too_large`，不写入任何数据 |

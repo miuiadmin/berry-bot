@@ -80,13 +80,13 @@ describe('CoreTerminalClient — new protocol mapping', () => {
 
         socket.open()
         expect(socket.framesByMethod('terminal.open')).toEqual([
-            { method: 'terminal.open', params: { sessionId: 's1', cols: 80, rows: 24 } }
+            { method: 'terminal.open', params: { sessionId: 's1', cols: 80, rows: 24, reattach: true } }
         ])
         expect(events).toEqual([{ type: 'opening', cols: 80, rows: 24 }])
 
         socket.receive(openedFrame('term_srv_1'))
         expect(client.terminalId).toBe('term_srv_1')
-        expect(events[1]).toEqual({ type: 'ready', terminalId: 'term_srv_1', cols: 80, rows: 24, shell: null })
+        expect(events[1]).toEqual({ type: 'ready', terminalId: 'term_srv_1', cols: 80, rows: 24, shell: null, reattached: false })
 
         // Split a 4-byte emoji across two terminal.output frames: streaming decoder.
         const emojiBytes = new TextEncoder().encode('😀')
@@ -135,7 +135,7 @@ describe('CoreTerminalClient — new protocol mapping', () => {
         expect(client.terminalId).toBeNull()
     })
 
-    it('reconnects with backoff, re-opens a fresh PTY, and uses the latest token + size', () => {
+    it('reconnects with backoff, asks to come back to its terminal, and uses the latest token + size', () => {
         vi.useFakeTimers()
         const { client, ws, events } = setupClient()
         client.open(80, 24)
@@ -158,11 +158,30 @@ describe('CoreTerminalClient — new protocol mapping', () => {
         expect(second.url).toBe('wss://hub.test/ws/v1/terminal?token=tok-2&sessionId=s1')
         second.open()
         expect(second.framesByMethod('terminal.open')).toEqual([
-            { method: 'terminal.open', params: { sessionId: 's1', cols: 100, rows: 30 } }
+            { method: 'terminal.open', params: { sessionId: 's1', cols: 100, rows: 30, reattach: true } }
         ])
         second.receive(openedFrame('term_2', 100, 30))
-        expect(events.at(-1)).toEqual({ type: 'ready', terminalId: 'term_2', cols: 100, rows: 30, shell: null })
+        expect(events.at(-1)).toEqual({ type: 'ready', terminalId: 'term_2', cols: 100, rows: 30, shell: null, reattached: false })
         expect(client.terminalId).toBe('term_2')
+    })
+
+    it('after a drop the hub hands back the same terminal: the page is told it came back, then what it missed', () => {
+        vi.useFakeTimers()
+        const { client, ws, events } = setupClient()
+        client.open(80, 24)
+        const first = ws.sockets[0]!
+        first.open()
+        first.receive(openedFrame('term_keep'))
+        first.serverClose(1006, 'network down')
+        vi.advanceTimersByTime(1_000)
+        expect(ws.sockets).toHaveLength(2)
+        ws.sockets[1]!.open()
+        // The hub kept the terminal; what it wrote meanwhile follows the ready, oldest first.
+        ws.sockets[1]!.receive({ method: 'terminal.opened', params: { terminalId: 'term_keep', sessionId: 's1', cols: 80, rows: 24, shell: null, reattached: true } })
+        expect(events.at(-1)).toEqual({ type: 'ready', terminalId: 'term_keep', cols: 80, rows: 24, shell: null, reattached: true })
+        ws.sockets[1]!.receive({ method: 'terminal.output', params: { terminalId: 'term_keep', data: encodeTerminalInput('while away\n') } })
+        expect(events.at(-1)).toEqual({ type: 'output', terminalId: 'term_keep', data: 'while away\n' })
+        expect(client.terminalId).toBe('term_keep')
     })
 
     it('reports connect-error for a failed handshake and calls the auth hook path via reconnectNow', () => {

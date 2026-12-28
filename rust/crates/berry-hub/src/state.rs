@@ -389,14 +389,20 @@ pub async fn runner_request(
     }
 }
 
-/// Spawn the hub's periodic background tasks: the terminal idle sweeper
-/// (M-05, when `terminal_idle_timeout_ms > 0`) and the data-retention sweeper
+/// Spawn the hub's periodic background tasks: the terminal sweeper (M-05
+/// idle timeout and E-10 detached timeout, when either is on) and the data-retention sweeper
 /// (M-10, when `retention_days > 0`). Must be called from inside a tokio
 /// runtime (`main` and the test hub harness call it right after building
 /// [`AppState`]).
 pub fn spawn_background_tasks(state: &AppState) {
-    if state.config.terminal_idle_timeout_ms > 0 {
-        let interval = crate::terminal::sweep_interval(state.config.terminal_idle_timeout_ms);
+    // The terminal sweeper serves both timeouts; it ticks at the pace of
+    // the shorter one that is on.
+    let terminal_timeouts = [
+        state.config.terminal_idle_timeout_ms,
+        state.config.terminal_detached_timeout_ms,
+    ];
+    if let Some(shortest) = terminal_timeouts.into_iter().filter(|ms| *ms > 0).min() {
+        let interval = crate::terminal::sweep_interval(shortest);
         crate::terminal::spawn_terminal_idle_sweeper(state.clone(), interval);
     }
     if state.config.retention_days > 0 {

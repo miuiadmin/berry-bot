@@ -23,6 +23,9 @@ pub const DEFAULT_TERMINAL_MAX_PER_SESSION: u64 = 4;
 pub const DEFAULT_TERMINAL_MAX_PER_MACHINE: u64 = 16;
 /// Default terminal idle timeout in milliseconds (15 minutes); `0` disables.
 pub const DEFAULT_TERMINAL_IDLE_TIMEOUT_MS: u64 = 900_000;
+/// Default: how long a terminal no page is attached to is kept for a page
+/// that comes back (10 minutes); `0` keeps it until the idle timeout.
+pub const DEFAULT_TERMINAL_DETACHED_TIMEOUT_MS: u64 = 600_000;
 /// Default global HTTP request budget per caller per minute (M-08); `0` disables.
 pub const DEFAULT_HTTP_RATE_LIMIT_PER_MIN: u64 = 600;
 /// Default burst budget per caller per second (M-08); `0` = no second-level cap.
@@ -113,7 +116,10 @@ impl fmt::Debug for PushConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // The private key signs every push; it is never printed.
         f.debug_struct("PushConfig")
-            .field("private_key", &self.private_key.as_ref().map(|_| "<redacted>"))
+            .field(
+                "private_key",
+                &self.private_key.as_ref().map(|_| "<redacted>"),
+            )
             .field("subject", &self.subject)
             .finish()
     }
@@ -178,6 +184,11 @@ pub struct Config {
     /// `BERRY_TERMINAL_IDLE_TIMEOUT_MS` (default 900000 = 15 min): close live
     /// terminals idle for this long; `0` disables the sweeper (M-05).
     pub terminal_idle_timeout_ms: u64,
+    /// `BERRY_TERMINAL_DETACHED_TIMEOUT_MS` (default 600000 = 10 min): a
+    /// terminal no page is attached to — the page's connection dropped, it
+    /// did not close the terminal — is kept this long for a page that comes
+    /// back, then closed; `0` keeps it until the idle timeout takes it.
+    pub terminal_detached_timeout_ms: u64,
     /// `BERRY_HTTP_RATE_LIMIT_PER_MIN` (default 600): global HTTP requests per
     /// caller per 60s window; `0` disables the global limiter (M-08).
     pub http_rate_limit_per_min: u64,
@@ -301,6 +312,10 @@ impl fmt::Debug for Config {
             .field("terminal_max_per_session", &self.terminal_max_per_session)
             .field("terminal_max_per_machine", &self.terminal_max_per_machine)
             .field("terminal_idle_timeout_ms", &self.terminal_idle_timeout_ms)
+            .field(
+                "terminal_detached_timeout_ms",
+                &self.terminal_detached_timeout_ms,
+            )
             .field("http_rate_limit_per_min", &self.http_rate_limit_per_min)
             .field("http_rate_limit_burst", &self.http_rate_limit_burst)
             .field("queue_max_per_session", &self.queue_max_per_session)
@@ -398,6 +413,10 @@ impl Config {
         let terminal_idle_timeout_ms = parse_non_negative_u64(
             env_non_empty("BERRY_TERMINAL_IDLE_TIMEOUT_MS"),
             DEFAULT_TERMINAL_IDLE_TIMEOUT_MS,
+        );
+        let terminal_detached_timeout_ms = parse_non_negative_u64(
+            env_non_empty("BERRY_TERMINAL_DETACHED_TIMEOUT_MS"),
+            DEFAULT_TERMINAL_DETACHED_TIMEOUT_MS,
         );
         let http_rate_limit_per_min = parse_non_negative_u64(
             env_non_empty("BERRY_HTTP_RATE_LIMIT_PER_MIN"),
@@ -506,6 +525,7 @@ impl Config {
             terminal_max_per_session,
             terminal_max_per_machine,
             terminal_idle_timeout_ms,
+            terminal_detached_timeout_ms,
             http_rate_limit_per_min,
             http_rate_limit_burst,
             queue_max_per_session,
@@ -704,6 +724,7 @@ mod tests {
             terminal_max_per_session: DEFAULT_TERMINAL_MAX_PER_SESSION,
             terminal_max_per_machine: DEFAULT_TERMINAL_MAX_PER_MACHINE,
             terminal_idle_timeout_ms: DEFAULT_TERMINAL_IDLE_TIMEOUT_MS,
+            terminal_detached_timeout_ms: DEFAULT_TERMINAL_DETACHED_TIMEOUT_MS,
             http_rate_limit_per_min: DEFAULT_HTTP_RATE_LIMIT_PER_MIN,
             http_rate_limit_burst: DEFAULT_HTTP_RATE_LIMIT_BURST,
             queue_max_per_session: DEFAULT_QUEUE_MAX_PER_SESSION,
@@ -800,6 +821,7 @@ mod tests {
             "BERRY_TERMINAL_MAX_PER_SESSION",
             "BERRY_TERMINAL_MAX_PER_MACHINE",
             "BERRY_TERMINAL_IDLE_TIMEOUT_MS",
+            "BERRY_TERMINAL_DETACHED_TIMEOUT_MS",
             "BERRY_HTTP_RATE_LIMIT_PER_MIN",
             "BERRY_HTTP_RATE_LIMIT_BURST",
             "BERRY_QUEUE_MAX_PER_SESSION",
@@ -848,6 +870,7 @@ mod tests {
         restore.set("BERRY_TERMINAL_MAX_PER_SESSION", "3");
         restore.set("BERRY_TERMINAL_MAX_PER_MACHINE", "5");
         restore.set("BERRY_TERMINAL_IDLE_TIMEOUT_MS", "12345");
+        restore.set("BERRY_TERMINAL_DETACHED_TIMEOUT_MS", "54321");
         restore.set("BERRY_HTTP_RATE_LIMIT_PER_MIN", "900");
         restore.set("BERRY_HTTP_RATE_LIMIT_BURST", "25");
         restore.set("BERRY_QUEUE_MAX_PER_SESSION", "12");
@@ -884,6 +907,7 @@ mod tests {
         assert_eq!(config.terminal_max_per_session, 3);
         assert_eq!(config.terminal_max_per_machine, 5);
         assert_eq!(config.terminal_idle_timeout_ms, 12345);
+        assert_eq!(config.terminal_detached_timeout_ms, 54321);
         assert_eq!(config.http_rate_limit_per_min, 900);
         assert_eq!(config.http_rate_limit_burst, 25);
         assert_eq!(config.queue_max_per_session, 12);
@@ -957,6 +981,7 @@ mod tests {
         restore.set("BERRY_TERMINAL_MAX_PER_SESSION", "nope");
         restore.set("BERRY_TERMINAL_MAX_PER_MACHINE", " ");
         restore.set("BERRY_TERMINAL_IDLE_TIMEOUT_MS", "xyz");
+        restore.set("BERRY_TERMINAL_DETACHED_TIMEOUT_MS", "xyz");
         restore.set("BERRY_HTTP_RATE_LIMIT_PER_MIN", "0");
         restore.set("BERRY_HTTP_RATE_LIMIT_BURST", "-5");
         restore.set("BERRY_QUEUE_MAX_PER_SESSION", "abc");
@@ -998,6 +1023,10 @@ mod tests {
         assert_eq!(
             config.terminal_idle_timeout_ms,
             DEFAULT_TERMINAL_IDLE_TIMEOUT_MS
+        );
+        assert_eq!(
+            config.terminal_detached_timeout_ms,
+            DEFAULT_TERMINAL_DETACHED_TIMEOUT_MS
         );
         // 0 is a valid explicit value (disables the global limiter).
         assert_eq!(config.http_rate_limit_per_min, 0);

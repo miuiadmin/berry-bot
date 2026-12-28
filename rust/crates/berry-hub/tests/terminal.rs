@@ -770,8 +770,9 @@ async fn terminal_disconnect_cleanup_for_client_and_runner() {
     .await;
     let sid = session["id"].as_str().expect("session id");
 
-    // Client 1 opens a terminal then disconnects -> runner receives
-    // terminal_close for the server-generated id.
+    // Client 1 opens a terminal and then its connection drops: that is not
+    // the page closing the terminal — the PTY stays for a page that comes
+    // back (E-10) and the runner is told nothing.
     let mut client1 = connect_terminal_client(&hub, CLIENT_TOKEN, sid).await;
     send_notification(
         &mut client1,
@@ -794,13 +795,14 @@ async fn terminal_disconnect_cleanup_for_client_and_runner() {
 
     client1.close(None).await.expect("close client1");
     drop(client1);
-    let close1 = recv_until_method(&mut runner, "hub.command.terminal_close", WAIT)
-        .await
-        .expect("client disconnect -> runner terminal_close");
-    assert_eq!(close1["params"]["terminalId"], id1.as_str());
+    assert!(
+        recv_json(&mut runner, QUIET).await.is_none(),
+        "a dropped page connection must not close the PTY"
+    );
 
-    // Client 2 opens a second terminal; then the runner disconnects -> client
-    // gets terminal.exit(null) and the registry is cleared.
+    // Client 2 opens a second terminal (it does not ask to come back, so it
+    // gets a new one); then the runner disconnects -> client gets
+    // terminal.exit(null) and the registry is cleared.
     let mut client2 = connect_terminal_client(&hub, CLIENT_TOKEN, sid).await;
     send_notification(
         &mut client2,
@@ -1041,6 +1043,288 @@ async fn open_terminal_error(
         err["params"]["code"].as_str().unwrap_or("").to_string(),
         err["params"]["message"].as_str().unwrap_or("").to_string(),
     )
+}
+
+/// What a `terminal.output` frame carried, as text.
+fn output_text(frame: &Value) -> String {
+    String::from_utf8(
+        STANDARD
+            .decode(frame["params"]["data"].as_str().expect("base64 data"))
+            .expect("decoded"),
+    )
+    .expect("utf-8 output")
+}
+
+#[tokio::test]
+async fn a_page_that_comes_back_finds_its_terminal_with_what_it_missed() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!(
+            "skipping a_page_that_comes_back_finds_its_terminal_with_what_it_missed: BERRY_TEST_MYSQL_URL is not set"
+        );
+        return;
+    };
+    let mut config = test_config(None);
+    // Only the detached timeout closes here (the idle sweeper is off).
+    config.terminal_idle_timeout_ms = 0;
+    config.terminal_detached_timeout_ms = 400;
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub with a short detached timeout");
+    let http = Client::new();
+    let mut runner = connect_runner(&hub, "m-back").await;
+    let session = create_session(
+        &http,
+        &hub,
+        json!({"sessionId": "sess-back", "machineId": "m-back"}),
+    )
+    .await;
+    let sid = session["id"].as_str().expect("session id").to_string();
+    let says = |text: &str| STANDARD.encode(text);
+
+    // A page opens a terminal, the terminal writes, and the page's connection
+    // drops without closing it.
+    let mut page1 = connect_terminal_client(&hub, CLIENT_TOKEN, &sid).await;
+    let tid = open_terminal_ok(&mut page1, &mut runner, &sid).await;
+    runner_notify(
+        &mut runner,
+        "runner.terminal_output",
+        json!({"terminalId": tid, "data": says("before the drop\n")}),
+    )
+    .await;
+    let live = recv_until_method(&mut page1, "terminal.output", WAIT)
+        .await
+        .expect("output while attached");
+    assert_eq!(output_text(&live), "before the drop\n");
+    page1.close(None).await.expect("close page1");
+    drop(page1);
+    // While nobody is attached the terminal goes on writing: kept, not lost.
+    runner_notify(
+        &mut runner,
+        "runner.terminal_output",
+        json!({"terminalId": tid, "data": says("while away\n")}),
+    )
+    .await;
+    assert!(
+        recv_json(&mut runner, QUIET).await.is_none(),
+        "the PTY is not closed while nobody is attached"
+    );
+
+    // The page comes back: the same terminal, at the size it asks for now,
+    // and what it missed, oldest first, then live again.
+    let mut page2 = connect_terminal_client(&hub, CLIENT_TOKEN, &sid).await;
+    send_notification(
+        &mut page2,
+        "terminal.open",
+        json!({"sessionId": sid, "cols": 100, "rows": 30, "reattach": true}),
+    )
+    .await;
+    let opened = recv_until_method(&mut page2, "terminal.opened", WAIT)
+        .await
+        .expect("terminal.opened");
+    assert_eq!(opened["params"]["terminalId"], tid.as_str());
+    assert_eq!(opened["params"]["reattached"], true);
+    assert_eq!(opened["params"]["cols"], 100);
+    assert_eq!(opened["params"]["rows"], 30);
+    let resize = recv_until_method(&mut runner, "hub.command.terminal_resize", WAIT)
+        .await
+        .expect("the PTY takes the page's size");
+    assert_eq!(resize["params"]["terminalId"], tid.as_str());
+    assert_eq!(resize["params"]["cols"], 100);
+    // The ring is bytes, not frames: what was missed comes back as a stream.
+    let replay = recv_until_method(&mut page2, "terminal.output", WAIT)
+        .await
+        .expect("replayed output");
+    assert_eq!(output_text(&replay), "before the drop\nwhile away\n");
+    assert!(
+        recv_json(&mut page2, QUIET)
+            .await
+            .is_none_or(|frame| frame["method"] != "terminal.output"),
+        "nothing else to replay"
+    );
+    runner_notify(
+        &mut runner,
+        "runner.terminal_output",
+        json!({"terminalId": tid, "data": says("live again\n")}),
+    )
+    .await;
+    let again = recv_until_method(&mut page2, "terminal.output", WAIT)
+        .await
+        .expect("live output after coming back");
+    assert_eq!(output_text(&again), "live again\n");
+    send_notification(
+        &mut page2,
+        "terminal.input",
+        json!({"terminalId": tid, "data": says("x")}),
+    )
+    .await;
+    let input = recv_until_method(&mut runner, "hub.command.terminal_input", WAIT)
+        .await
+        .expect("the page that came back may write");
+    assert_eq!(input["params"]["terminalId"], tid.as_str());
+
+    // Another page asking to come back is not handed a terminal in use: it
+    // gets a new one, and is told so.
+    let mut page3 = connect_terminal_client(&hub, CLIENT_TOKEN, &sid).await;
+    send_notification(
+        &mut page3,
+        "terminal.open",
+        json!({"sessionId": sid, "cols": 80, "rows": 24, "reattach": true}),
+    )
+    .await;
+    let opened3 = recv_until_method(&mut page3, "terminal.opened", WAIT)
+        .await
+        .expect("terminal.opened for page3");
+    assert_eq!(opened3["params"]["reattached"], false);
+    let fresh = opened3["params"]["terminalId"]
+        .as_str()
+        .expect("a new id")
+        .to_string();
+    assert_ne!(fresh, tid);
+    let open3 = recv_until_method(&mut runner, "hub.command.terminal_open", WAIT)
+        .await
+        .expect("a new PTY");
+    assert_eq!(open3["params"]["terminalId"], fresh.as_str());
+    // Closing it explicitly is the page's to do, and reaches the runner.
+    send_notification(&mut page3, "terminal.close", json!({"terminalId": fresh})).await;
+    recv_until_method(&mut page3, "terminal.exit", WAIT)
+        .await
+        .expect("terminal.exit for the closed one");
+    let close3 = recv_until_method(&mut runner, "hub.command.terminal_close", WAIT)
+        .await
+        .expect("an explicit close reaches the runner");
+    assert_eq!(close3["params"]["terminalId"], fresh.as_str());
+
+    // page2 drops and nobody comes back within the detached timeout: the
+    // terminal is closed, and a page asking later gets a new one.
+    page2.close(None).await.expect("close page2");
+    drop(page2);
+    let close = recv_until_method(&mut runner, "hub.command.terminal_close", WAIT * 4)
+        .await
+        .expect("closed after the detached timeout");
+    assert_eq!(close["params"]["terminalId"], tid.as_str());
+    let mut page4 = connect_terminal_client(&hub, CLIENT_TOKEN, &sid).await;
+    send_notification(
+        &mut page4,
+        "terminal.open",
+        json!({"sessionId": sid, "cols": 80, "rows": 24, "reattach": true}),
+    )
+    .await;
+    let opened4 = recv_until_method(&mut page4, "terminal.opened", WAIT)
+        .await
+        .expect("terminal.opened for page4");
+    assert_eq!(opened4["params"]["reattached"], false);
+    assert!(
+        recv_json(&mut page4, QUIET)
+            .await
+            .is_none_or(|frame| frame["method"] != "terminal.output"),
+        "a new terminal has nothing to replay"
+    );
+
+    hub.abort();
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn only_the_caller_that_opened_a_terminal_comes_back_to_it() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!(
+            "skipping only_the_caller_that_opened_a_terminal_comes_back_to_it: BERRY_TEST_MYSQL_URL is not set"
+        );
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let http = Client::new();
+    let bob = register_and_login(
+        &http,
+        &hub,
+        "bob",
+        "password123",
+        "ns-b",
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    let mut runner = connect_runner_ns(&hub, "m-own", "ns-b").await;
+    let session = create_session(
+        &http,
+        &hub,
+        json!({"sessionId": "sess-own", "machineId": "m-own", "namespace": "ns-b"}),
+    )
+    .await;
+    let sid = session["id"].as_str().expect("session id").to_string();
+
+    // Bob opens a terminal on the session and his connection drops.
+    let mut bob_ws = connect_terminal_client(&hub, &bob, &sid).await;
+    let bobs = open_terminal_ok(&mut bob_ws, &mut runner, &sid).await;
+    bob_ws.close(None).await.expect("close bob");
+    drop(bob_ws);
+
+    // The admin token reaches the same session, but it is another caller:
+    // asking to come back gets a terminal of its own, never Bob's.
+    let mut admin_ws = connect_terminal_client(&hub, CLIENT_TOKEN, &sid).await;
+    send_notification(
+        &mut admin_ws,
+        "terminal.open",
+        json!({"sessionId": sid, "cols": 80, "rows": 24, "reattach": true}),
+    )
+    .await;
+    let opened = recv_until_method(&mut admin_ws, "terminal.opened", WAIT)
+        .await
+        .expect("terminal.opened for the admin");
+    assert_eq!(opened["params"]["reattached"], false);
+    assert_ne!(opened["params"]["terminalId"], bobs.as_str());
+    recv_until_method(&mut runner, "hub.command.terminal_open", WAIT)
+        .await
+        .expect("a new PTY for the admin");
+
+    // Bob himself, on a new connection, comes back to his terminal.
+    let mut bob_ws2 = connect_terminal_client(&hub, &bob, &sid).await;
+    send_notification(
+        &mut bob_ws2,
+        "terminal.open",
+        json!({"sessionId": sid, "cols": 80, "rows": 24, "reattach": true}),
+    )
+    .await;
+    let opened = recv_until_method(&mut bob_ws2, "terminal.opened", WAIT)
+        .await
+        .expect("terminal.opened for Bob again");
+    assert_eq!(opened["params"]["reattached"], true);
+    assert_eq!(opened["params"]["terminalId"], bobs.as_str());
+    let resize = recv_until_method(&mut runner, "hub.command.terminal_resize", WAIT)
+        .await
+        .expect("the PTY takes the page's size again");
+    assert_eq!(resize["params"]["terminalId"], bobs.as_str());
+    assert!(
+        recv_json(&mut runner, QUIET).await.is_none(),
+        "coming back opens no PTY"
+    );
+
+    // A second user of the same namespace is another caller too.
+    let carol = register_and_login(
+        &http,
+        &hub,
+        "carol",
+        "password123",
+        "ns-b",
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    bob_ws2.close(None).await.expect("close bob again");
+    drop(bob_ws2);
+    let mut carol_ws = connect_terminal_client(&hub, &carol, &sid).await;
+    send_notification(
+        &mut carol_ws,
+        "terminal.open",
+        json!({"sessionId": sid, "cols": 80, "rows": 24, "reattach": true}),
+    )
+    .await;
+    let opened = recv_until_method(&mut carol_ws, "terminal.opened", WAIT)
+        .await
+        .expect("terminal.opened for Carol");
+    assert_eq!(opened["params"]["reattached"], false);
+    assert_ne!(opened["params"]["terminalId"], bobs.as_str());
+
+    hub.abort();
+    db.cleanup().await;
 }
 
 #[tokio::test]

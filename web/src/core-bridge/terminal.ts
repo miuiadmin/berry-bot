@@ -7,11 +7,11 @@
  * exposes the new protocol on `GET /ws/v1/terminal?token=&sessionId=`
  * (`rust/docs/protocol-v1.md` §10):
  *
- *   client → hub: `terminal.open{sessionId, cols, rows}`,
+ *   client → hub: `terminal.open{sessionId, cols, rows, reattach}`,
  *                 `terminal.input{terminalId, data(base64)}`,
  *                 `terminal.resize{terminalId, cols, rows}`,
  *                 `terminal.close{terminalId}`
- *   hub → client: `terminal.opened{terminalId, sessionId, cols, rows, shell?}`,
+ *   hub → client: `terminal.opened{terminalId, sessionId, cols, rows, shell?, reattached}`,
  *                 `terminal.output{terminalId, data(base64)}`,
  *                 `terminal.exit{terminalId, exitCode?, signal?}`,
  *                 `terminal.error{terminalId?, code, message}`
@@ -23,8 +23,13 @@
  *     any client-supplied id (the old hook passes one) is informational only;
  *   - input/output bytes are base64; output is decoded to a UTF-8 string
  *     (streaming, so multi-byte chars split across frames survive);
- *   - there is no scrollback/reattach: after a transport drop the client
- *     reconnects and opens a fresh terminal with the last requested size.
+ *   - a terminal belongs to the caller, not to one connection: every open
+ *     asks to come back (`reattach: true`) to the terminal this page left on
+ *     the session — one the hub still holds because the connection dropped
+ *     rather than the page closing it — and the hub replays what the terminal
+ *     wrote meanwhile, oldest first (`terminal.opened{reattached: true}`);
+ *     with nothing to come back to it is a fresh terminal, as before. A page
+ *     that closes its terminal (unmount, explicit close) kills the PTY.
  */
 
 import { resolveCoreConfig } from './config'
@@ -49,7 +54,7 @@ export interface CoreTerminalReconnectOptions {
 
 export type CoreTerminalEvent =
     | { type: 'opening'; cols: number; rows: number }
-    | { type: 'ready'; terminalId: string; cols: number; rows: number; shell: string | null }
+    | { type: 'ready'; terminalId: string; cols: number; rows: number; shell: string | null; reattached: boolean }
     | { type: 'output'; terminalId: string; data: string }
     | { type: 'exit'; terminalId: string; code: number | null; signal: string | null }
     | { type: 'error'; terminalId: string | null; code: string | null; message: string }
@@ -453,7 +458,10 @@ export class CoreTerminalClient {
             params: {
                 sessionId: this.sessionId,
                 cols: this.lastSize.cols,
-                rows: this.lastSize.rows
+                rows: this.lastSize.rows,
+                // Come back to the terminal this page left on the session if
+                // the hub still holds it; what it missed follows the `ready`.
+                reattach: true
             }
         })
     }
@@ -495,7 +503,8 @@ export class CoreTerminalClient {
                     terminalId,
                     cols: finiteNumber(params.cols) ?? this.lastSize?.cols ?? 0,
                     rows: finiteNumber(params.rows) ?? this.lastSize?.rows ?? 0,
-                    shell: nonEmptyString(params.shell)
+                    shell: nonEmptyString(params.shell),
+                    reattached: params.reattached === true
                 })
                 return
             }

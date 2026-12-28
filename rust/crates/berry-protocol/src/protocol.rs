@@ -1432,6 +1432,11 @@ pub struct TerminalOpenParams {
     pub cwd: Option<String>,
     #[serde(default)]
     pub shell: Option<String>,
+    /// Come back to the terminal this caller left on the session — one no
+    /// page is attached to now — instead of opening a new one; its recent
+    /// output follows `terminal.opened`. Nothing to come back to: a new one.
+    #[serde(default)]
+    pub reattach: bool,
 }
 
 /// `terminal.input` params (client -> hub). `data` is base64-encoded raw
@@ -1472,6 +1477,10 @@ pub struct TerminalOpened {
     pub rows: u16,
     #[serde(default)]
     pub shell: Option<String>,
+    /// An existing terminal was reattached; what it wrote while nobody
+    /// watched follows as `terminal.output`, oldest first.
+    #[serde(default)]
+    pub reattached: bool,
 }
 
 /// `terminal.output` notification (hub -> client). `data` is base64-encoded
@@ -2598,9 +2607,17 @@ mod tests {
             rows: 40,
             cwd: Some("/tmp".into()),
             shell: Some("/bin/zsh".into()),
+            reattach: false,
         };
         let v = serde_json::to_value(&open).unwrap();
         assert_eq!(v["terminalId"], "term_1");
+        // A page that does not ask to reattach says so by leaving it out.
+        assert!(v.get("reattach").is_none() || v["reattach"] == false);
+        let back: TerminalOpenParams = serde_json::from_value(serde_json::json!({
+            "sessionId": "s1", "cols": 2, "rows": 2, "reattach": true
+        }))
+        .unwrap();
+        assert!(back.reattach);
         assert_eq!(v["sessionId"], "s1");
         assert_eq!(v["cols"], 120);
         assert_eq!(v["rows"], 40);
@@ -2655,6 +2672,7 @@ mod tests {
             cols: 120,
             rows: 40,
             shell: None,
+            reattached: false,
         };
         let v = serde_json::to_value(&opened).unwrap();
         assert_eq!(v["terminalId"], "term_1");
