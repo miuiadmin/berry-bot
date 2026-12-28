@@ -11,7 +11,10 @@
 #   --out <dir>       输出目录（默认 rust/dist）
 #   --no-web          不打 web 包
 #   --skip-build      不编译，只收集已存在的产物
+#   --allow-dirty     工作树有未提交改动也照常构建（默认拒绝；线上构建只从提交过的 tip 出）
 #   -h, --help
+# 环境变量：
+#   BERRY_BUILD_ALLOW_DIRTY=1  等同于 --allow-dirty
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,7 +28,7 @@ WEB_DIR="$REPO_DIR/web-next"
 OUT_DIR="$RUST_DIR/dist"
 sha_cmd() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 BUILD_HOST=0; BUILD_X64=0; BUILD_ARM64=0; WANT_ANY=0
-BUILD_WEB=1; SKIP_BUILD=0
+BUILD_WEB=1; SKIP_BUILD=0; ALLOW_DIRTY="${BERRY_BUILD_ALLOW_DIRTY:-0}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -37,11 +40,25 @@ while [ $# -gt 0 ]; do
     --out=*) OUT_DIR="${1#*=}"; shift ;;
     --no-web) BUILD_WEB=0; shift ;;
     --skip-build) SKIP_BUILD=1; shift ;;
-    -h|--help) sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --allow-dirty) ALLOW_DIRTY=1; shift ;;
+    -h|--help) sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "未知参数：$1" >&2; exit 2 ;;
   esac
 done
 [ "$WANT_ANY" = "0" ] && BUILD_HOST=1
+
+case "$ALLOW_DIRTY" in
+  1|true|TRUE|yes|YES) ;;
+  *)
+    DIRTY="$(git -C "$REPO_DIR" status --short -- rust web-next 2>/dev/null || true)"
+    if [ -n "$DIRTY" ]; then
+      echo "✗ 工作树有未提交的改动（rust/ 或 web-next/），默认拒绝构建：发布产物必须来自提交过的 tip。" >&2
+      echo "$DIRTY" | head -20 >&2
+      echo "  把改动提交/收走，或确实只是本地冒烟时加 --allow-dirty（或 BERRY_BUILD_ALLOW_DIRTY=1）。" >&2
+      exit 4
+    fi
+    ;;
+esac
 
 HOST_TARGET="$(rustc -vV | awk '/^host:/{print $2}')"
 TARGET_DIR="$(cd "$RUST_DIR" && cargo metadata --no-deps --format-version 1 | python3 -c 'import sys,json; print(json.load(sys.stdin)["target_directory"])')"
@@ -71,7 +88,7 @@ build_host() {
   local dest="$OUT_DIR/host-$HOST_TARGET"
   if [ "$SKIP_BUILD" != "1" ]; then
     echo "== 构建本机 release ($HOST_TARGET) =="
-    (cd "$RUST_DIR" && cargo build --release -p berry-hub -p berry-runner -p berry-importer --bins)
+    (cd "$RUST_DIR" && cargo build --locked --release -p berry-hub -p berry-runner -p berry-importer --bins)
   fi
   copy_bins "$TARGET_DIR/release" "$dest" "host"
 }
@@ -85,7 +102,7 @@ build_cross() {
   fi
   if [ "$SKIP_BUILD" != "1" ]; then
     echo "== 交叉构建 release ($triple) =="
-    (cd "$RUST_DIR" && cargo zigbuild --release --target "$triple" -p berry-hub -p berry-runner -p berry-importer --bins)
+    (cd "$RUST_DIR" && cargo zigbuild --locked --release --target "$triple" -p berry-hub -p berry-runner -p berry-importer --bins)
   fi
   copy_bins "$TARGET_DIR/$triple/release" "$dest" "$name"
 }

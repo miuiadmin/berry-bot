@@ -75,7 +75,7 @@ echo "ok: rustfmt 通过"
 # 2. schema 新鲜度
 # ---------------------------------------------------------------------------
 step "2/4 schema 新鲜度（berry-schema vs schema/berry-protocol.schema.json）"
-if ! cargo run -q -p berry-protocol --bin berry-schema > "$TMP_SCHEMA"; then
+if ! cargo run -q --locked -p berry-protocol --bin berry-schema > "$TMP_SCHEMA"; then
     echo "" >&2
     echo "FAIL: berry-schema 生成失败。" >&2
     exit 1
@@ -92,7 +92,7 @@ echo "ok: schema 与生成器一致"
 # 3. clippy
 # ---------------------------------------------------------------------------
 step "3/4 cargo clippy --workspace --all-targets"
-CLIPPY_CMD=(cargo clippy --workspace --all-targets)
+CLIPPY_CMD=(cargo clippy --locked --workspace --all-targets)
 case "${BERRY_CHECK_STRICT_CLIPPY:-}" in
     1|true|TRUE|yes|YES)
         CLIPPY_CMD+=(-- -D warnings)
@@ -154,7 +154,7 @@ else
         echo "测试使用 BERRY_TEST_MYSQL_URL=$BERRY_TEST_MYSQL_URL（BERRY_TEST_REQUIRE_DB=1：缺库会 panic，不会 skip）"
     fi
 
-    if ! cargo test --workspace --no-fail-fast; then
+    if ! cargo test --locked --workspace --no-fail-fast; then
         echo "" >&2
         echo "FAIL: cargo test --workspace --no-fail-fast 未通过。" >&2
         exit 1
