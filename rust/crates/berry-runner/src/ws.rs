@@ -2132,6 +2132,7 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
                         code: None,
                         source: None,
                         data: None,
+                        in_transcript: None,
                     }),
                 ))
                 .await;

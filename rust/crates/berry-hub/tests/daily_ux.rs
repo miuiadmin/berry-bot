@@ -42,6 +42,7 @@ fn notice(event_id: &str, session_id: &str, text: &str) -> BerryEvent {
             code: None,
             source: None,
             data: None,
+            in_transcript: None,
         },
     )
 }

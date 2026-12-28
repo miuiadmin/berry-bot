@@ -1794,6 +1794,7 @@ impl PiAdapter {
                         code: None,
                         source: None,
                         data: None,
+                        in_transcript: None,
                     }));
                     AdapterOutcome::completed(Some("compact".to_string()))
                 }

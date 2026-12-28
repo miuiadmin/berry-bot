@@ -1195,6 +1195,7 @@ fn default_channels_for_new_event_families() {
         code: None,
         source: None,
         data: None,
+        in_transcript: None,
     };
     assert_eq!(default_channel(&notice), Channel::Transcript);
     let started = BerryEventPayload::WorkflowStarted {

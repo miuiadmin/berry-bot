@@ -1204,6 +1204,7 @@ pub fn parse_claude_line_at(
                             code: Some("permission_denied".to_string()),
                             source: Some("claude".to_string()),
                             data: Some(value.clone()),
+                            in_transcript: None,
                         })
                         .with_native_type("system/permission_denied"),
                     );
@@ -1702,6 +1703,7 @@ pub fn parse_claude_line_at(
                         code: Some("tool_summary".to_string()),
                         source: Some("claude".to_string()),
                         data: Some(json!({ "precedingToolUseIds": ids })),
+                        in_transcript: None,
                     })
                     .with_native_type("tool_use_summary"),
                 );
@@ -1883,6 +1885,7 @@ pub fn parse_claude_line_at(
                         code: Some("permission_denied".to_string()),
                         source: Some("claude".to_string()),
                         data: Some(Value::Array(denials.clone())),
+                        in_transcript: None,
                     })
                     .with_native_type("result/permission_denials"),
                 );

@@ -174,6 +174,7 @@ async fn config_catalog_usage_and_commands_project_and_persist() {
             code: Some("config_warning".into()),
             source: Some("codex".into()),
             data: Some(json!({"path": "config.toml"})),
+            in_transcript: None,
         },
     )
     .await;

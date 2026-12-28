@@ -795,6 +795,9 @@ impl SessionStateProjection {
                 code,
                 source,
                 data,
+                // Whether the line is kept in the conversation is the
+                // timeline's to carry; the session's notice list holds all.
+                in_transcript: _,
             } => {
                 self.push_notice(NoticeEntry {
                     id: event.event_id.clone(),

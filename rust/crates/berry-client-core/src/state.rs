@@ -1449,6 +1449,9 @@ impl SessionState {
                 code,
                 source,
                 data,
+                // A line kept in the conversation is a row of the page, which
+                // the shells read from the timeline; nothing to hold here.
+                in_transcript: _,
             } => {
                 let item = NoticeItem {
                     id: event.event_id.clone(),

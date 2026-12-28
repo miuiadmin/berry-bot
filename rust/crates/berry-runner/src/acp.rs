@@ -615,6 +615,7 @@ impl AcpTurnState {
                             code: Some("injected_message".to_string()),
                             source: Some("dsh".to_string()),
                             data: Some(json!({ "sourceKind": source_kind, "turn": turn })),
+                            in_transcript: None,
                         }));
                         None
                     }
@@ -1470,6 +1471,7 @@ fn emit_notice(events: &crate::adapter::EventSink, message: &str) {
         code: None,
         source: None,
         data: None,
+        in_transcript: None,
     }));
 }
 

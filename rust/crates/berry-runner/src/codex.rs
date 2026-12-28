@@ -2106,6 +2106,7 @@ fn handle_image_generation_item(
                 code: Some("image_generation_failed".to_string()),
                 source: Some("codex".to_string()),
                 data: Some(item.clone()),
+                in_transcript: None,
             },
             Some(item_id),
         ));
@@ -2395,6 +2396,7 @@ fn handle_item_event(
                             code: Some("review_mode".to_string()),
                             source: Some("codex".to_string()),
                             data: item.get("review").cloned(),
+                            in_transcript: None,
                         },
                         Some(&item_id),
                     )
@@ -2417,6 +2419,7 @@ fn handle_item_event(
                             code: Some("hook_prompt".to_string()),
                             source: Some("codex".to_string()),
                             data: Some(item.clone()),
+                            in_transcript: None,
                         },
                         Some(&item_id),
                     )
@@ -3150,6 +3153,7 @@ fn parse_codex_notification_inner(
                     code: Some("model_rerouted".to_string()),
                     source: Some("codex".to_string()),
                     data: Some(params.clone()),
+                    in_transcript: None,
                 },
                 None,
             ));
@@ -3266,6 +3270,7 @@ fn codex_lifecycle_notice(
             code: Some(code),
             source: Some("codex".to_string()),
             data: Some(params.clone()),
+            in_transcript: None,
         },
         None,
     )]

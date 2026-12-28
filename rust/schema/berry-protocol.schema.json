@@ -2008,6 +2008,13 @@
                     "null"
                   ]
                 },
+                "inTranscript": {
+                  "description": "`true` for a line of the conversation (2026-12-29): the hub keeps\nit as a row of the timeline and a client seats it in the page, as\nthe old launchers' own lines were stored rows. Any other notice is\na passing word shown once and not kept.",
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
                 "message": {
                   "default": null,
                   "type": [
@@ -8227,6 +8234,13 @@
                 "null"
               ]
             },
+            "inTranscript": {
+              "description": "`true` for a line of the conversation (2026-12-29): the hub keeps\nit as a row of the timeline and a client seats it in the page, as\nthe old launchers' own lines were stored rows. Any other notice is\na passing word shown once and not kept.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "message": {
               "default": null,
               "type": [
@@ -13377,6 +13391,13 @@
                   "default": null,
                   "type": [
                     "string",
+                    "null"
+                  ]
+                },
+                "inTranscript": {
+                  "description": "`true` for a line of the conversation (2026-12-29): the hub keeps\nit as a row of the timeline and a client seats it in the page, as\nthe old launchers' own lines were stored rows. Any other notice is\na passing word shown once and not kept.",
+                  "type": [
+                    "boolean",
                     "null"
                   ]
                 },
@@ -19046,6 +19067,13 @@
                   "default": null,
                   "type": [
                     "string",
+                    "null"
+                  ]
+                },
+                "inTranscript": {
+                  "description": "`true` for a line of the conversation (2026-12-29): the hub keeps\nit as a row of the timeline and a client seats it in the page, as\nthe old launchers' own lines were stored rows. Any other notice is\na passing word shown once and not kept.",
+                  "type": [
+                    "boolean",
                     "null"
                   ]
                 },
@@ -28363,6 +28391,13 @@
                   "default": null,
                   "type": [
                     "string",
+                    "null"
+                  ]
+                },
+                "inTranscript": {
+                  "description": "`true` for a line of the conversation (2026-12-29): the hub keeps\nit as a row of the timeline and a client seats it in the page, as\nthe old launchers' own lines were stored rows. Any other notice is\na passing word shown once and not kept.",
+                  "type": [
+                    "boolean",
                     "null"
                   ]
                 },

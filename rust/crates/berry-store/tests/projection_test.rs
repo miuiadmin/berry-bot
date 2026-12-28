@@ -384,6 +384,7 @@ async fn session_state_projects_full_event_stream() {
             code: None,
             source: None,
             data: None,
+            in_transcript: None,
         },
     )
     .await;
@@ -697,6 +698,7 @@ async fn error_and_notice_folding_is_bounded_and_dedupes() {
                 code: None,
                 source: None,
                 data: None,
+                in_transcript: None,
             },
         )
         .await;
@@ -718,6 +720,7 @@ async fn error_and_notice_folding_is_bounded_and_dedupes() {
                 code: None,
                 source: None,
                 data: None,
+                in_transcript: None,
             },
         )
         .await;

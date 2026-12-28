@@ -146,6 +146,7 @@ impl DiagState {
             code: None,
             source: None,
             data: None,
+            in_transcript: None,
         };
         let key = serde_json::to_string(&payload).unwrap_or_default();
         if self.last_notice_key.as_deref() == Some(key.as_str()) {

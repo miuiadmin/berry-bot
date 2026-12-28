@@ -490,6 +490,12 @@ pub enum BerryEventPayload {
         source: Option<String>,
         #[serde(default)]
         data: Option<Value>,
+        /// `true` for a line of the conversation (2026-12-29): the hub keeps
+        /// it as a row of the timeline and a client seats it in the page, as
+        /// the old launchers' own lines were stored rows. Any other notice is
+        /// a passing word shown once and not kept.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        in_transcript: Option<bool>,
     },
 
     // ---- context compaction ---------------------------------------------

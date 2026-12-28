@@ -1315,6 +1315,7 @@ async fn error_and_notice_folding_is_visible_in_snapshot() {
                 code: None,
                 source: None,
                 data: None,
+                in_transcript: None,
             },
         ));
     }
