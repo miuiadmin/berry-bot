@@ -3897,6 +3897,9 @@ mod tests {
             value,
             json!({"sessionId": "sess-1", "prompt": "stop and do this instead"})
         );
-        assert_eq!(serde_json::from_value::<SteerParams>(value).unwrap(), params);
+        assert_eq!(
+            serde_json::from_value::<SteerParams>(value).unwrap(),
+            params
+        );
     }
 }
