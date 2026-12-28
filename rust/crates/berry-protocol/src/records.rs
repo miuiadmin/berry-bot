@@ -1108,6 +1108,10 @@ pub struct SessionTaskDto {
     /// (`prompt_not_taken`, `cancel_unconfirmed`, `delivery_unresolved`).
     pub waiting_reason: Option<String>,
     pub deadline_at: Option<i64>,
+    /// The client id a scheduled send (a one-shot task) was made under, as
+    /// `clientLocalId` was given at its create; absent for a loop task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_local_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
     /// The session's title, for a list of tasks across sessions.
@@ -1156,6 +1160,13 @@ pub struct CreateSessionTaskBody {
     /// A `repeat` task's run limit.
     #[serde(default)]
     pub max_runs: Option<i64>,
+    /// The client id a scheduled send is made under (1–128 characters, no
+    /// control characters). While a task of the session made under the same
+    /// id is still waiting for its time, a create under it is that task, not
+    /// a second one — the way a prompt's `localId` makes a re-post the same
+    /// prompt.
+    #[serde(default)]
+    pub client_local_id: Option<String>,
 }
 
 fn default_task_kind() -> String {

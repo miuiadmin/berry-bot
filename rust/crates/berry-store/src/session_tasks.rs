@@ -39,7 +39,7 @@ pub const STATE_PAUSED: &str = "paused";
 
 const TASK_COLUMNS: &str = "id, namespace, session_id, kind, state, items_json, interval_ms, max_runs, \
      run_count, next_run_at, start_at, pending_local_id, pending_session_id, pending_since, \
-     last_run_at, last_consumed_at, last_error, waiting_reason, deadline_at, created_at, updated_at";
+     last_run_at, last_consumed_at, last_error, waiting_reason, deadline_at, client_local_id, created_at, updated_at";
 
 /// One row of `session_tasks`.
 #[derive(Debug, Clone, PartialEq)]
@@ -66,6 +66,9 @@ pub struct SessionTaskRow {
     pub last_error: Option<String>,
     pub waiting_reason: Option<String>,
     pub deadline_at: Option<i64>,
+    /// The client id a scheduled send was made under (`None` for a loop
+    /// task): what a page asks the hub by before it would make it again.
+    pub client_local_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -139,6 +142,8 @@ pub struct NewSessionTask {
     pub max_runs: Option<i64>,
     pub start_at: Option<i64>,
     pub next_run_at: Option<i64>,
+    /// The client id a scheduled send was made under; `None` for a loop task.
+    pub client_local_id: Option<String>,
     pub created_at: i64,
 }
 
@@ -188,6 +193,7 @@ fn row_to_task(row: &MySqlRow) -> Result<SessionTaskRow> {
         last_error: row.try_get("last_error")?,
         waiting_reason: row.try_get("waiting_reason")?,
         deadline_at: row.try_get("deadline_at")?,
+        client_local_id: row.try_get("client_local_id")?,
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })
@@ -219,8 +225,8 @@ impl Store {
         sqlx::query(
             "INSERT INTO session_tasks \
              (id, namespace, session_id, kind, state, items_json, interval_ms, max_runs, run_count, \
-              next_run_at, start_at, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)",
+              next_run_at, start_at, client_local_id, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)",
         )
         .bind(&task.id)
         .bind(&task.namespace)
@@ -232,6 +238,7 @@ impl Store {
         .bind(task.max_runs)
         .bind(task.next_run_at)
         .bind(task.start_at)
+        .bind(task.client_local_id.as_deref())
         .bind(task.created_at)
         .bind(task.created_at)
         .execute(&self.pool)
@@ -713,7 +720,7 @@ impl Store {
         let rows = sqlx::query(
             "SELECT session_id, COUNT(*) AS active_count, \
              MIN(CASE WHEN next_run_at IS NULL THEN NULL ELSE next_run_at END) AS next_run_at \
-             FROM session_tasks WHERE state = 'active' GROUP BY session_id",
+             FROM session_tasks WHERE state = 'active' AND client_local_id IS NULL GROUP BY session_id",
         )
         .fetch_all(&self.pool)
         .await?;

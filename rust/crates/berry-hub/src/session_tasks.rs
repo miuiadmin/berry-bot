@@ -287,6 +287,7 @@ pub fn task_dto(row: &SessionTaskRow, session_title: Option<&str>) -> SessionTas
         last_error: row.last_error.clone(),
         waiting_reason: row.waiting_reason.clone(),
         deadline_at: row.deadline_at,
+        client_local_id: row.client_local_id.clone(),
         created_at: row.created_at,
         updated_at: row.updated_at,
         session_title: session_title.map(str::to_string),
@@ -376,6 +377,38 @@ pub fn validate_task_input(
         max_runs,
         start_at,
     })
+}
+
+/// A client id's longest form — the column's width.
+pub const MAX_CLIENT_LOCAL_ID_CHARS: usize = 128;
+
+/// Check a create's `clientLocalId` as a client sent it: absent, or 1–128
+/// characters with no control character in it.
+pub fn validate_client_local_id(raw: Option<String>) -> Result<Option<String>, ApiError> {
+    let invalid = |message: &str| Err(ApiError::bad_request("invalid_request", message));
+    match raw {
+        None => Ok(None),
+        Some(id) => {
+            let chars = id.chars().count();
+            if chars == 0 || chars > MAX_CLIENT_LOCAL_ID_CHARS {
+                return invalid("clientLocalId must be 1 to 128 characters");
+            }
+            if id.chars().any(char::is_control) {
+                return invalid("clientLocalId must carry no control characters");
+            }
+            Ok(Some(id))
+        }
+    }
+}
+
+/// Whether the task is the one a client id still stands for: active, its
+/// prompt not out yet. Once its time came it is a prompt like any other, and
+/// the client id means nothing more — the next create under it is a new send.
+pub fn waiting_under_client_id(task: &SessionTaskRow, client_local_id: &str) -> bool {
+    task.client_local_id.as_deref() == Some(client_local_id)
+        && task.state == STATE_ACTIVE
+        && task.run_count == 0
+        && task.pending_local_id.is_none()
 }
 
 /// Start the scheduler.
@@ -1250,6 +1283,7 @@ mod tests {
             last_error: None,
             waiting_reason: None,
             deadline_at: None,
+            client_local_id: None,
             created_at: 0,
             updated_at: 0,
         }
@@ -1415,5 +1449,35 @@ mod tests {
         assert!(!rt.wakes.contains_key("berry-task:t1:3"));
         assert!(rt.wakes.contains_key("berry-task:t2:1"));
         assert!(!rt.refusals.contains_key("t1"));
+    }
+
+    #[test]
+    fn a_client_id_is_checked_and_only_stands_for_a_task_still_waiting() {
+        assert_eq!(validate_client_local_id(None).unwrap(), None);
+        assert_eq!(
+            validate_client_local_id(Some("c-1".into())).unwrap(),
+            Some("c-1".to_string())
+        );
+        assert!(validate_client_local_id(Some(String::new())).is_err());
+        assert!(validate_client_local_id(Some("x".repeat(129))).is_err());
+        assert!(validate_client_local_id(Some("a\u{7f}b".into())).is_err());
+
+        let mut scheduled = task(KIND_REPEAT, 0, None);
+        scheduled.client_local_id = Some("c-1".into());
+        scheduled.max_runs = Some(1);
+        assert!(waiting_under_client_id(&scheduled, "c-1"));
+        // Another id, a paused task, a run already out: none of them is it.
+        assert!(!waiting_under_client_id(&scheduled, "c-2"));
+        let mut paused = scheduled.clone();
+        paused.state = berry_store::STATE_PAUSED.into();
+        assert!(!waiting_under_client_id(&paused, "c-1"));
+        let mut fired = scheduled.clone();
+        fired.run_count = 1;
+        assert!(!waiting_under_client_id(&fired, "c-1"));
+        let mut prompt_out = scheduled.clone();
+        prompt_out.pending_local_id = Some("berry-task:t1:1".into());
+        assert!(!waiting_under_client_id(&prompt_out, "c-1"));
+        // A loop task carries no client id.
+        assert!(!waiting_under_client_id(&task(KIND_REPEAT, 0, None), "c-1"));
     }
 }

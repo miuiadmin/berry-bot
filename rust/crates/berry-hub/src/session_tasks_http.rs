@@ -17,7 +17,10 @@ use serde_json::{Value, json};
 use crate::auth::Caller;
 use crate::error::ApiError;
 use crate::http::{effective_namespace, fetch_session_for_caller, parse_json, require_client};
-use crate::session_tasks::{self as tasks, resume_run_at, run_dto, task_dto, validate_task_input};
+use crate::session_tasks::{
+    self as tasks, resume_run_at, run_dto, task_dto, validate_client_local_id, validate_task_input,
+    waiting_under_client_id,
+};
 use crate::state::{AppState, now_ms};
 
 fn task_not_found(task_id: &str) -> ApiError {
@@ -64,8 +67,12 @@ pub async fn list(
 }
 
 /// `POST /api/v1/sessions/{id}/tasks` `{kind, text|items, intervalMs,
-/// startAt?, maxRuns?}` → `{task}`. The first run is due at `startAt` (now
-/// by default).
+/// startAt?, maxRuns?, clientLocalId?}` → `{task}`. The first run is due at
+/// `startAt` (now by default).
+///
+/// A create under a `clientLocalId` that a task of the session still holds,
+/// waiting for its time, is that task: a page that lost the first answer
+/// asks again and gets the same schedule, never a second one.
 pub async fn create(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -81,6 +88,21 @@ pub async fn create(
         ));
     }
     let body = parse_json(body)?;
+    let client_local_id = validate_client_local_id(body.client_local_id)?;
+    if let Some(client_local_id) = client_local_id.as_deref() {
+        let held = state
+            .store
+            .list_session_tasks(&session.id)
+            .await
+            .map_err(ApiError::from_store)?
+            .into_iter()
+            .find(|task| waiting_under_client_id(task, client_local_id));
+        if let Some(task) = held {
+            return Ok(Json(
+                json!({ "task": task_dto(&task, session.title.as_deref()) }),
+            ));
+        }
+    }
     let input = validate_task_input(
         Some(&body.kind),
         body.text.as_deref(),
@@ -112,6 +134,7 @@ pub async fn create(
         max_runs: input.max_runs.flatten(),
         start_at,
         next_run_at: Some(start_at.map(|at| at.max(now)).unwrap_or(now)),
+        client_local_id,
         created_at: now,
     };
     state

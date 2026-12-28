@@ -765,6 +765,100 @@ async fn tasks_are_listed_edited_and_deleted_by_id() {
 }
 
 // ---------------------------------------------------------------------------
+// 6b. A scheduled send — a one-shot task made by the old Web for a message its
+//     person asked to send later — keeps the client id it was made under. A
+//     page that lost the create's answer asks again under it and gets the same
+//     task; a loop task carries none.
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_scheduled_send_keeps_its_client_id_and_is_made_once_under_it() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skipping: BERRY_TEST_MYSQL_URL is not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let session = create_session(&client, &hub, json!({"machineId": "m6"})).await;
+    let session_id = session["id"].as_str().unwrap().to_string();
+    let path = format!("/api/v1/sessions/{session_id}/tasks");
+
+    let first = create_task(
+        &client,
+        &hub,
+        &session_id,
+        json!({
+            "kind": "repeat",
+            "text": "at half past",
+            "intervalMs": MINUTE,
+            "maxRuns": 1,
+            "startAt": 1_700_000_000_000_i64,
+            "clientLocalId": "web-7f3a",
+        }),
+    )
+    .await;
+    let task_id = first["id"].as_str().unwrap().to_string();
+    assert_eq!(first["clientLocalId"], "web-7f3a");
+    assert_eq!(first["maxRuns"], 1);
+    assert_eq!(first["startAt"], 1_700_000_000_000_i64);
+
+    // Asked again under the same client id: the same task, and still one.
+    let (status, again) = post(
+        &client,
+        &hub,
+        &path,
+        json!({
+            "text": "at half past",
+            "intervalMs": MINUTE,
+            "maxRuns": 1,
+            "startAt": 1_700_000_000_000_i64,
+            "clientLocalId": "web-7f3a",
+        }),
+    )
+    .await;
+    assert_eq!(status, 200, "again: {again}");
+    assert_eq!(again["task"]["id"], task_id);
+    assert_eq!(tasks(&client, &hub, &session_id).await.len(), 1);
+
+    // A loop task carries no client id, and the list says so.
+    let r#loop = create_task(
+        &client,
+        &hub,
+        &session_id,
+        json!({"text": "again", "intervalMs": MINUTE}),
+    )
+    .await;
+    assert!(r#loop.get("clientLocalId").is_none());
+
+    // Checked: empty, too long, a control character.
+    for bad in [json!(""), json!("x".repeat(129)), json!("a\u{7f}b")] {
+        let (status, body) = post(
+            &client,
+            &hub,
+            &path,
+            json!({"text": "x", "intervalMs": MINUTE, "clientLocalId": bad}),
+        )
+        .await;
+        assert_eq!(status, 400, "{body}");
+        assert_eq!(body["error"]["code"], "invalid_request");
+    }
+
+    // Cancelled: the client id stands for nothing, and the next create under
+    // it is a new send.
+    let (status, body) = delete(&client, &hub, &format!("{path}/{task_id}")).await;
+    assert_eq!(status, 200, "delete: {body}");
+    let third = create_task(
+        &client,
+        &hub,
+        &session_id,
+        json!({"text": "at half past", "intervalMs": MINUTE, "maxRuns": 1, "clientLocalId": "web-7f3a"}),
+    )
+    .await;
+    assert_ne!(third["id"], task_id);
+    db.cleanup().await;
+}
+
+// ---------------------------------------------------------------------------
 // 7. A task with a run limit deletes itself once its last run is taken, and
 //    the session's subscribers hear that its tasks changed.
 // ---------------------------------------------------------------------------

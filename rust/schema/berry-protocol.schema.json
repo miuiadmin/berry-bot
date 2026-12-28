@@ -11127,6 +11127,14 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "`POST /api/v1/sessions/{id}/tasks`.",
       "properties": {
+        "clientLocalId": {
+          "default": null,
+          "description": "The client id a scheduled send is made under (1–128 characters, no\ncontrol characters). While a task of the session made under the same\nid is still waiting for its time, a create under it is that task, not\na second one — the way a prompt's `localId` makes a re-post the same\nprompt.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "intervalMs": {
           "format": "int64",
           "type": "integer"
@@ -32956,6 +32964,13 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "A session's task, as the old hub's clients knew it (C-06, H-14): a prompt\nthe session sends itself, repeating every `intervalMs`, or a queue of\nprompts sent one after another.",
       "properties": {
+        "clientLocalId": {
+          "description": "The client id a scheduled send (a one-shot task) was made under, as\n`clientLocalId` was given at its create; absent for a loop task.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "createdAt": {
           "format": "int64",
           "type": "integer"

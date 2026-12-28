@@ -776,3 +776,14 @@
   ```
 
   `taken` = 通道收下；`refused` = 通道答了但不收（密钥错、额度用完、4xx）；`failed` = 请求本身失败；`held` = 没试（当天上限或额度）。各通道的计数自中枢启动起；`takenToday` 按北京时间日，并且跨中枢重启——它是上一个进程写下的数。
+
+## 22. 定时发送（2026-12-29 凌晨，迁移 `0028_session_task_client_local_id`）
+
+旧 Web 的「定时发送」在 Rust 栈上不是第二个调度器：**一条要晚些再发的消息，就是中枢的一个一次性任务**。旧壳只换数据层（`web/src/core-bridge/scheduled-send.ts`），页面的「待处理」面板、它的 定时发送 分区、✎ / ✕ 都是原样。
+
+- **建**：旧 `POST /api/sessions/{id}/messages {text, localId, scheduledAt}` → `POST /api/v1/sessions/{id}/tasks {kind:"repeat", text, intervalMs:60000, maxRuns:1, startAt:scheduledAt, clientLocalId:localId}`。`scheduledAt` 的规矩同旧 schema：整数毫秒、最多一周之后、带 `localId`、不带附件、不是 steer；不合规是 400 `invalid_request`。
+- **`clientLocalId`**（协议新增，可选，1–128 字符、无控制字符；`SessionTaskDto.clientLocalId` 同名回显，循环任务没有）：这条消息是页面用哪个客户端 id 发的。**同一个会话里、同一个 `clientLocalId`、还在等时间的一次性任务（active、`runCount 0`、`pendingLocalId null`）已经存在时，再建就是那一个**——和 prompt 的 `localId` 让重发成为同一条消息是一个道理。页面丢了建任务的应答（弱网）时，`messages/queued-state` 按这个 id 问中枢，得到「还在」，就不会再发一遍。
+- **待发行的身份**：行的 `id` 和 `localId` 都是它发出去之后那一行的 id `berry-task:<task>:1`——每页、刷新后都一样；到点发出的那一行原位替换它。页面发完消息时，数据层发 `message-cancelled {messageId: 页面的 localId}`（撤掉页面自己的乐观副本）和 `message-received {message: 待发行}`（面板立刻显示）。`localId` 不再依赖页面内存。
+- **`messages/queued-state` 的答案来自任务列表**：行 id 或 `clientLocalId` 命中一个仍在等时间的任务 → `queuedLocalIds`；任务没了（别处取消）→ 什么都不报，旧壳的 connect 对账（`reconcileQueuedStateAfterConnect`）就把这行丢掉；任务已发（`runCount 1`）→ 走那一行自己的状态。此前按 id 形状直接答「在队列里」，被取消的任务在页面里留下幽灵行——2026-12-29 02:10 线上复现，三行。
+- **任务列表不把定时发送列两遍**：旧 `GET /api/sessions/{id}/tasks` 不列出 active 的一次性任务（它是 定时发送 分区的那一行，不是「循环 · 每分钟 · 已发送 0/1」）；暂停的一次性任务照列（只有那里能恢复或删它）。中枢的 `session_task_summaries`（会话列表的 `activeTaskCount` / `nextTaskRunAt`）同样不计带 `client_local_id` 的任务。
+- **别处取消、当场撤行**：数据层记住每页上次被 served 的定时行 id（`ServedSchedules`）；之后的任务列表里少了的 id，向 `POST …/messages/states` 问一次——没有行、或行是 `cancelled` → 发 `message-cancelled`，旧壳按自己的词丢掉每一份；有一行在路上（已发）→ 不说，等那一行原位替换。任务列表读不到时不答、下次再问。

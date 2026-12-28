@@ -22,6 +22,7 @@ fn new_task(id: &str, session_id: &str, kind: &str, items: &[&str], next: i64) -
         max_runs: None,
         start_at: Some(1_000),
         next_run_at: Some(next),
+        client_local_id: None,
         created_at: 1_000,
     }
 }
@@ -292,6 +293,22 @@ async fn run_rows_keep_their_newest_per_prompt_and_are_pruned() {
     assert_eq!(task.item_for_run(2), Some("b"));
     assert!(task.item_for_run(3).is_none());
     assert!(!task.exhausted());
+
+    // A scheduled send keeps the client id it was made under, and is no
+    // task of the session's summary — it is a message waiting for its time.
+    let mut scheduled = new_task("t3", "sess-1", KIND_REPEAT, &["later"], now + 60_000);
+    scheduled.max_runs = Some(1);
+    scheduled.client_local_id = Some("web-1".into());
+    store.insert_session_task(&scheduled).await.unwrap();
+    assert_eq!(
+        store
+            .get_session_task("t3")
+            .await
+            .unwrap()
+            .unwrap()
+            .client_local_id,
+        Some("web-1".into())
+    );
 
     let summaries = store.session_task_summaries().await.unwrap();
     let summary = summaries.iter().find(|s| s.session_id == "sess-1").unwrap();
