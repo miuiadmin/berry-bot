@@ -4,6 +4,7 @@ import { createElement, type ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useSSE } from '@/hooks/useSSE'
 import { getMessageWindowState } from '@/lib/message-window-store'
+import { queryKeys } from '@/lib/query-keys'
 import { resolveCoreConfig } from './config'
 import { __resetDefaultCoreFacadeForTests, __setDefaultCoreFacadeForTests, createCoreFacade } from './facade'
 import type { NormalizedSessionView } from './projections'
@@ -365,6 +366,54 @@ describe('useSSE — core mode branch (no EventSource)', () => {
         const result = getMessageWindowState('s1').messages.find((m) => m.id === 'tool-result:hist-1')!
         expect(JSON.stringify(result.content)).toContain('"tool_use_id":"hist-1"')
         expect(JSON.stringify(result.content)).toContain('/repo')
+        hook.unmount()
+    })
+
+    it('a list change the hub tells of renames the row the App keeps in its list', async () => {
+        window.history.replaceState(null, '', '/?core=rust')
+        sessionStorage.clear()
+        let sessions: Record<string, unknown>[] = [
+            { id: 's1', namespace: 'default', title: 'One', epoch: 1, lastSeq: 1, createdAt: 100, updatedAt: 200, status: 'active' }
+        ]
+        const { facade, ws } = createCoreHarness((req) => (
+            req.path === '/api/v1/sessions'
+                ? { body: { sessions, nextCursor: null } }
+                : { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        ))
+        __setDefaultCoreFacadeForTests(facade)
+        const queryClient = new QueryClient()
+        queryClient.setQueryData(queryKeys.sessions, {
+            sessions: [{ id: 's1', namespace: 'default', metadata: { name: 'One' }, updatedAt: 200 } as never]
+        })
+        const wrapper = ({ children }: { children: ReactNode }) =>
+            createElement(QueryClientProvider, { client: queryClient }, children)
+        const hook = renderHook(() => useSSE({
+            enabled: true,
+            token: 'tok-test',
+            baseUrl: 'https://old.test',
+            subscription: { all: true },
+            scope: 'global',
+            summaryOnly: true,
+            onEvent: () => {},
+            onConnect: () => {}
+        }), { wrapper })
+        await waitUntil(() => ws.sockets.length > 0)
+        const socket = ws.sockets[0]!
+        welcome(socket)
+        await waitFor(() => expect(hook.result.current.subscriptionId).toBe('core-global'))
+        const notice = (): void => socket.receive({ method: 'hub.sessions.changed', params: { sessions: [{ sessionId: 's1', reasons: ['session'] }] } })
+        const rowName = (): unknown => {
+            const data = queryClient.getQueryData<{ sessions: Array<{ id: string; metadata: { name?: string } | null }> }>(queryKeys.sessions)
+            return data?.sessions.find((row) => row.id === 's1')?.metadata?.name
+        }
+
+        // The first reading is the baseline; the one after a change announces the row.
+        notice()
+        await new Promise((resolve) => setTimeout(resolve, 500))
+        sessions = [{ ...sessions[0]!, title: 'One renamed', updatedAt: 300 }]
+        notice()
+        await new Promise((resolve) => setTimeout(resolve, 600))
+        await waitFor(() => expect(rowName()).toBe('One renamed'))
         hook.unmount()
     })
 })

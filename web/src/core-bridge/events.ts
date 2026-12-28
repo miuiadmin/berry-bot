@@ -57,6 +57,7 @@ import type {
 } from './projections'
 import { TRANSCRIPT_EVENT_TYPE, noteTranscriptEvent, transcriptSeqOf } from './transcript'
 import type { BerryCoreBridge, ConnectionChangeListener, StateChange, StateChangeListener } from './index'
+import { errorMessage } from './transport'
 
 const PERMISSION_MODES = new Set([
     'default', 'acceptEdits', 'auto', 'bypassPermissions', 'plan', 'ask', 'debug',
@@ -1885,8 +1886,11 @@ export function subscribeCoreEvents(options: CoreEventSubscriptionOptions): Core
         if (disposed) return
         try {
             onEvent(event)
-        } catch {
-            /* consumer errors must not break the subscription */
+        } catch (error) {
+            // The subscription goes on; the old Web's handling of one event
+            // failing is said, not kept — a row that silently stops following
+            // its session is found from here.
+            console.warn('[core-bridge] the old Web could not take a core event', event.type, errorMessage(error))
         }
     }
 
@@ -2069,6 +2073,19 @@ export function subscribeCoreEvents(options: CoreEventSubscriptionOptions): Core
             }
             polling = true
             try {
+                // The rows the page holds may have been read after this
+                // subscription was made (the App reads its list on its own):
+                // taken just before this reading, they are what it is compared
+                // with, so the first change after the page opened is announced
+                // and not taken for the list's first sight.
+                if (baselinePending) {
+                    const held = new Map<string, NormalizedSessionDto>()
+                    for (const dto of bridge.cachedSessionDtos()) held.set(dto.id, dto)
+                    if (held.size > 0) {
+                        previous = held
+                        baselinePending = false
+                    }
+                }
                 const result = await bridge.listSessions({
                     limit: 500,
                     archived: 'all',
@@ -2107,8 +2124,9 @@ export function subscribeCoreEvents(options: CoreEventSubscriptionOptions): Core
                     }
                 }
                 previous = next
-            } catch {
-                /* transient poll failure: the next notice or tick reads again */
+            } catch (error) {
+                // Transient: the next notice or tick reads again.
+                console.warn('[core-bridge] the session list could not be read', errorMessage(error))
             } finally {
                 polling = false
                 if (pollAgain && !disposed) {

@@ -1046,6 +1046,44 @@ describe('subscribeCoreEvents — global list diff + synthetic handshake', () =>
         ])
     })
 
+    it('announces the first change after the page opened, when the page read its list after the subscription', async () => {
+        let sessions: Record<string, unknown>[] = [
+            { id: 's1', namespace: 'default', title: 'One', epoch: 1, lastSeq: 1, createdAt: 100, updatedAt: 200, status: 'active' }
+        ]
+        const handler: FakeHttpHandler = (req) => {
+            if (req.path === '/api/v1/sessions') return { body: { sessions, nextCursor: null } }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        }
+        const { bridge, ws } = realBridge(handler, {})
+        const events: Array<Record<string, unknown>> = []
+        // No periodic read and nothing cached yet: the page's own list has not been read.
+        const subscription = subscribeCoreEvents({
+            bridge,
+            scope: 'global',
+            pollIntervalMs: 0,
+            noticeDelayMs: 5,
+            heartbeatMs: 0,
+            onEvent: (event) => { events.push(event as unknown as Record<string, unknown>) }
+        })
+        await waitUntil(() => ws.sockets.length > 0)
+        const socket = ws.sockets[0]!
+        socket.open()
+        const hello = socket.framesByMethod('client.hello')[0]!
+        socket.receive({ id: hello.id, result: { hubVersion: 'hub-1', protocolVersion: 1, apiVersion: 1 } })
+        await waitUntil(() => events.some((event) => event.type === 'connection-changed'))
+
+        // The page reads its list (as the App does), then a session changes and the hub says so.
+        await bridge.listSessions({ limit: 500, archived: 'all' })
+        sessions = [{ ...sessions[0]!, title: 'One renamed', lastSeq: 2, updatedAt: 300 }]
+        socket.receive({ method: 'hub.subscribed', params: { scope: 'namespace', namespace: 'default' } })
+        socket.receive({ method: 'hub.sessions.changed', params: { sessions: [{ sessionId: 's1', reasons: ['session'] }] } })
+        await waitUntil(() => events.some((event) => event.type === 'session-updated'), 300)
+        expect(events.find((event) => event.type === 'session-updated')).toMatchObject({ sessionId: 's1' })
+        // Nothing else was announced: the rows the page already held are not new to it.
+        expect(events.filter((event) => event.type === 'session-added')).toHaveLength(0)
+        subscription.dispose()
+    })
+
     it('reads the list every poll interval until the hub says it tells, and then only now and then', async () => {
         const sessions: Record<string, unknown>[] = [
             { id: 's1', namespace: 'default', title: 'One', epoch: 1, lastSeq: 1, createdAt: 100, updatedAt: 200, status: 'active' }
