@@ -598,6 +598,23 @@ impl SessionStateProjection {
                 }
                 self.turns.push(turn);
                 truncate_front(&mut self.turns, MAX_PROJECTED_TURNS);
+                // A tool cannot still be doing foreground work once its turn
+                // is over: the adapter hands whatever is left open to the
+                // background axis (`background.started`), and a tool record
+                // left open here kept the session's list row spinning for
+                // good (2026-12-29).
+                let ended_at = ts_opt(event.timestamp);
+                for tool in &mut self.tools {
+                    if !is_terminal_tool_status(tool.status) {
+                        tool.status = ToolStatus::Cancelled;
+                        if tool.completed_at.is_none() {
+                            tool.completed_at = ended_at;
+                        }
+                        if tool.status_detail.is_none() {
+                            tool.status_detail = Some("turn ended".to_string());
+                        }
+                    }
+                }
             }
 
             // ---- permissions / questions ---------------------------------
@@ -1216,6 +1233,16 @@ impl SessionStateProjection {
         mark_attention: bool,
     ) {
         let task_id = incoming.task_id.clone();
+        // A backgrounded tool call opens a placeholder under its call id; the
+        // native task id (or a bridge job id) takes over with `toolCallId`
+        // pointing back at it. One run leaves one task: a placeholder not
+        // retired stays `running` in the projection for good and the
+        // session's list row keeps its spinner (2026-12-29).
+        if let Some(call_id) = incoming.tool_call_id.as_deref()
+            && call_id != task_id
+        {
+            self.background.retain(|task| task.task_id != call_id);
+        }
         let existing_index = self.background.iter().position(|t| t.task_id == task_id);
         let existed = existing_index.is_some();
         let existing = existing_index

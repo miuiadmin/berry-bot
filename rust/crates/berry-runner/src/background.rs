@@ -363,6 +363,39 @@ impl BackgroundState {
         vec![AdapterEvent::new(BerryEventPayload::BackgroundStarted { task }).with_item(task_id)]
     }
 
+    /// A job named by a bridge (dsh: `bash-…`, `wf-…`) takes over the
+    /// placeholder its backgrounded tool call opened under the call id. One
+    /// run is one task: the placeholder is retired with `background.lost`
+    /// before the job is announced — a projection keys its list by task id,
+    /// so a placeholder left behind stays `running` for good and the
+    /// session's list row keeps its spinner (2026-12-29).
+    pub fn job_started(&mut self, mut task: BackgroundTaskRecord) -> Vec<AdapterEvent> {
+        let mut out = Vec::new();
+        if let Some(call_id) = task.tool_call_id.clone()
+            && call_id != task.task_id
+            && let Some(prior) = self.tasks.remove(&call_id)
+        {
+            out.push(
+                AdapterEvent::new(BerryEventPayload::BackgroundLost {
+                    task_id: call_id.clone(),
+                    reason: Some("promoted".to_string()),
+                })
+                .with_item(call_id),
+            );
+            if task.started_at.is_none() {
+                task.started_at = prior.started_at;
+            }
+            if task.command.is_none() {
+                task.command = prior.command;
+            }
+            if task.label.is_none() {
+                task.label = prior.label;
+            }
+        }
+        out.extend(self.started(task));
+        out
+    }
+
     /// Emit `background.updated` (merging with the tracked record).
     pub fn updated(&mut self, task: BackgroundTaskRecord) -> Vec<AdapterEvent> {
         let mut merged = self.tasks.get(&task.task_id).cloned().unwrap_or_default();
@@ -657,7 +690,17 @@ impl BackgroundState {
             let out = self.updated(task);
             // Drop the placeholder entry if it was tracked under the call id.
             if native_id != call_id {
-                self.tasks.remove(call_id);
+                if self.tasks.remove(call_id).is_some() {
+                    let mut out = out;
+                    out.push(
+                        AdapterEvent::new(BerryEventPayload::BackgroundLost {
+                            task_id: call_id.to_string(),
+                            reason: Some("promoted".to_string()),
+                        })
+                        .with_item(call_id.to_string()),
+                    );
+                    return out;
+                }
             }
             return out;
         }
@@ -1088,7 +1131,9 @@ mod tests {
             false,
             20,
         );
-        assert_eq!(updated.len(), 1);
+        // The placeholder under the call id is retired as the native id is
+        // announced — one run is one task in the projection.
+        assert_eq!(updated.len(), 2);
         match &updated[0].payload {
             BerryEventPayload::BackgroundUpdated { task } => {
                 assert_eq!(task.task_id, "bash_native1");
@@ -1097,6 +1142,11 @@ mod tests {
             }
             other => panic!("expected background.updated, got {other:?}"),
         }
+        assert!(matches!(
+            &updated[1].payload,
+            BerryEventPayload::BackgroundLost { task_id, reason: Some(r) }
+                if task_id == "bash-1" && r == "promoted"
+        ));
         let lost = state.flush_lost("process_exit");
         assert_eq!(lost.len(), 1);
         assert!(matches!(
@@ -1104,6 +1154,47 @@ mod tests {
             BerryEventPayload::BackgroundLost { task_id, reason: Some(r) }
                 if task_id == "bash_native1" && r == "process_exit"
         ));
+    }
+
+    #[test]
+    fn a_job_takes_over_the_placeholder_its_tool_call_opened() {
+        let mut state = BackgroundState::new();
+        let tool = ToolCallRecord {
+            call_id: "call-1".into(),
+            name: Some("bash".into()),
+            kind: ToolKind::Execute,
+            status: ToolStatus::InProgress,
+            ..Default::default()
+        };
+        let input =
+            json!({"command": "deploy", "run_in_background": true, "description": "deploy"});
+        assert_eq!(
+            state
+                .on_background_tool_start("call-1", "bash", &input, &tool, 10)
+                .len(),
+            1
+        );
+        let events = state.job_started(BackgroundTaskRecord {
+            task_id: "bash-9".into(),
+            session_id: Some("s".into()),
+            turn_id: Some("t".into()),
+            kind: "command".into(),
+            label: Some("deploy".into()),
+            status: "running".into(),
+            tool_call_id: Some("call-1".into()),
+            started_at: Some(10),
+            ..Default::default()
+        });
+        assert!(matches!(
+            &events[0].payload,
+            BerryEventPayload::BackgroundLost { task_id, .. } if task_id == "call-1"
+        ));
+        assert!(matches!(
+            &events[1].payload,
+            BerryEventPayload::BackgroundStarted { task } if task.task_id == "bash-9"
+        ));
+        assert_eq!(state.tasks.len(), 1);
+        assert!(state.tasks.contains_key("bash-9"));
     }
 
     #[test]

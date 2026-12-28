@@ -801,7 +801,7 @@ impl AcpTurnState {
                             started_at: *started_at_ms,
                             ..Default::default()
                         };
-                        for event in self.background.started(task) {
+                        for event in self.background.job_started(task) {
                             let _ = events.send(event);
                         }
                         None
