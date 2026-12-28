@@ -376,7 +376,7 @@ fn read_compressed_tail(
     let mut reader = BufReader::new(decoder);
     // The decompressed tail can be much larger than the compressed window;
     // bound the work while still covering the last record.
-    let limit = max_bytes.saturating_mul(16).max(1024 * 1024);
+    let limit = max_bytes.saturating_mul(128).max(4 * 1024 * 1024);
     let mut left = limit;
     let mut line = String::new();
     while left > 0 {

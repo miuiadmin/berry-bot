@@ -700,11 +700,12 @@ pub async fn relay(
     let body_bytes = match read_body(body, record.bytes_in.clone()).await {
         Ok(body) => body,
         Err(response) => {
-            record.finish(
-                "refused",
-                Some("the request body is too large or unreadable".to_string()),
-                Some("body-too-large".to_string()),
-            );
+            let (reason, message) = if response.status() == StatusCode::PAYLOAD_TOO_LARGE {
+                ("body-too-large", "the request body is too large")
+            } else {
+                ("bad-request", "the request body could not be read")
+            };
+            record.finish("refused", Some(message.to_string()), Some(reason.to_string()));
             return response;
         }
     };
