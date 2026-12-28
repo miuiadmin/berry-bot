@@ -178,7 +178,9 @@ describe('CoreTerminalClient — new protocol mapping', () => {
         ws.sockets[1]!.open()
         // The hub kept the terminal; what it wrote meanwhile follows the ready, oldest first.
         ws.sockets[1]!.receive({ method: 'terminal.opened', params: { terminalId: 'term_keep', sessionId: 's1', cols: 80, rows: 24, shell: null, reattached: true } })
-        expect(events.at(-1)).toEqual({ type: 'ready', terminalId: 'term_keep', cols: 80, rows: 24, shell: null, reattached: true })
+        expect(events.at(-2)).toEqual({ type: 'ready', terminalId: 'term_keep', cols: 80, rows: 24, shell: null, reattached: true })
+        // The page still shows what it had before the drop: the screen is cleared before the replay.
+        expect(events.at(-1)).toEqual({ type: 'output', terminalId: 'term_keep', data: '\u001b[3J\u001b[2J\u001b[H' })
         ws.sockets[1]!.receive({ method: 'terminal.output', params: { terminalId: 'term_keep', data: encodeTerminalInput('while away\n') } })
         expect(events.at(-1)).toEqual({ type: 'output', terminalId: 'term_keep', data: 'while away\n' })
         expect(client.terminalId).toBe('term_keep')

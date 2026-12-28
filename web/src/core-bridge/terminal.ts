@@ -30,6 +30,10 @@
  *     wrote meanwhile, oldest first (`terminal.opened{reattached: true}`);
  *     with nothing to come back to it is a fresh terminal, as before. A page
  *     that closes its terminal (unmount, explicit close) kills the PTY.
+ *   - on a reattached `ready` the screen is cleared first (an output event
+ *     with "clear scrollback, clear screen, home"), so the replay replaces
+ *     what the page still showed from before the drop instead of repeating
+ *     it below; the page's terminal is not re-created on a reconnect.
  */
 
 import { resolveCoreConfig } from './config'
@@ -44,6 +48,9 @@ const DEFAULT_RECONNECT_MAX_MS = 30_000
 const DEFAULT_RECONNECT_JITTER = 0.2
 const MAX_RECONNECT_ATTEMPTS = 1_000
 const MAX_TERMINAL_DIMENSION = 65_535
+/** Clear the scrollback (`3J`), the screen (`2J`) and put the cursor home
+ * (`H`); terminal modes stay as the running program left them. */
+const RESET_SCREEN = '\u001b[3J\u001b[2J\u001b[H'
 
 export interface CoreTerminalReconnectOptions {
     baseDelayMs?: number
@@ -506,6 +513,11 @@ export class CoreTerminalClient {
                     shell: nonEmptyString(params.shell),
                     reattached: params.reattached === true
                 })
+                // What the page still showed is from before the drop; the
+                // replay that follows is that and what came since.
+                if (params.reattached === true) {
+                    this.emit({ type: 'output', terminalId, data: RESET_SCREEN })
+                }
                 return
             }
             case 'terminal.output': {
