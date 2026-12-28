@@ -575,6 +575,7 @@ async fn handle_hello(
     // while waiting for hello-1) would drop the first prompt.
     let handle = RunnerHandle {
         conn_id,
+        connected_at_ms: crate::state::now_ms(),
         tx: out_tx.clone(),
         shutdown: shutdown.clone(),
         namespace: hello_namespace.clone(),

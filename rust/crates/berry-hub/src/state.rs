@@ -38,6 +38,10 @@ pub const CONNECTION_BUFFER: usize = 256;
 #[derive(Clone, Debug)]
 pub struct RunnerHandle {
     pub conn_id: u64,
+    /// Wall-clock ms when this connection was made. A runner that changed its
+    /// build starts again, so this also says for how long it has been on that
+    /// build — the clock of the canary rule in `runner_builds`.
+    pub connected_at_ms: i64,
     pub tx: mpsc::Sender<String>,
     /// Notified (with a stored permit) when this connection is replaced.
     pub shutdown: Arc<Notify>,

@@ -51,6 +51,10 @@ pub const DEFAULT_SESSION_TASKS_TICK_MS: u64 = 5_000;
 /// Default interval of the look that brings every machine's runner to the
 /// newest build kept for it (2 min); `0` leaves upgrading to administrators.
 pub const DEFAULT_RUNNER_UPGRADE_TICK_MS: u64 = 120_000;
+/// Default soak of the canary rule (30 min): a platform's newest build goes
+/// to one runner of that platform first and to the rest only after that
+/// runner has been on it this long; `0` sends it to every runner at once.
+pub const DEFAULT_RUNNER_UPGRADE_SOAK_MS: u64 = 30 * 60 * 1000;
 /// Default maximum uploaded file size in bytes (25 MiB, F-01).
 pub const DEFAULT_MAX_UPLOAD_BYTES: u64 = 25 * 1024 * 1024;
 /// Default chunked upload chunk size in bytes (4 MiB, F-01).
@@ -220,6 +224,17 @@ pub struct Config {
     /// platform — never interrupting a turn, so the runner changes when it
     /// is idle; `0` disables it and leaves upgrading to administrators.
     pub runner_upgrade_tick_ms: u64,
+    /// `BERRY_RUNNER_UPGRADE_SOAK_MS` (default 1800000): the canary rule of
+    /// that look. A platform's newest build is sent to one runner of the
+    /// platform first and to the others only after that runner has been on
+    /// it this long — a runner that changed its build starts again, so the
+    /// age of its connection is the clock. `0` sends it to every runner at
+    /// once. An administrator's own `upgrade-runner` is never held back.
+    pub runner_upgrade_soak_ms: u64,
+    /// `BERRY_RUNNER_CANARY_MACHINES` (comma-separated machine ids; empty =
+    /// the runner of a platform whose connection is the oldest goes first):
+    /// the machines a platform's newest build goes to first.
+    pub runner_canary_machines: Vec<String>,
     /// `BERRY_ALLOWED_ORIGINS` (comma-separated; empty = no Origin check).
     /// When set, `/api/*` and the three WS upgrade endpoints reject a request
     /// carrying a non-matching `Origin` header with 403 `origin_not_allowed`
@@ -325,6 +340,8 @@ impl fmt::Debug for Config {
             .field("delta_ttl_hours", &self.delta_ttl_hours)
             .field("session_tasks_tick_ms", &self.session_tasks_tick_ms)
             .field("runner_upgrade_tick_ms", &self.runner_upgrade_tick_ms)
+            .field("runner_upgrade_soak_ms", &self.runner_upgrade_soak_ms)
+            .field("runner_canary_machines", &self.runner_canary_machines)
             .field("allowed_origins", &self.allowed_origins)
             .field("auth_max_tokens_per_user", &self.auth_max_tokens_per_user)
             .field("model_catalog_file", &self.model_catalog_file)
@@ -454,6 +471,12 @@ impl Config {
             env_non_empty("BERRY_RUNNER_UPGRADE_TICK_MS"),
             DEFAULT_RUNNER_UPGRADE_TICK_MS,
         );
+        let runner_upgrade_soak_ms = parse_non_negative_u64(
+            env_non_empty("BERRY_RUNNER_UPGRADE_SOAK_MS"),
+            DEFAULT_RUNNER_UPGRADE_SOAK_MS,
+        );
+        let runner_canary_machines =
+            parse_machine_list(env_non_empty("BERRY_RUNNER_CANARY_MACHINES"));
         let allowed_origins = parse_allowed_origins(env_non_empty("BERRY_ALLOWED_ORIGINS"));
         let auth_max_tokens_per_user = parse_non_negative_u64(
             env_non_empty("BERRY_AUTH_MAX_TOKENS_PER_USER"),
@@ -535,6 +558,8 @@ impl Config {
             delta_ttl_hours,
             session_tasks_tick_ms,
             runner_upgrade_tick_ms,
+            runner_upgrade_soak_ms,
+            runner_canary_machines,
             allowed_origins,
             auth_max_tokens_per_user,
             model_catalog_file,
@@ -588,6 +613,18 @@ fn parse_positive_u64(raw: Option<String>, default: u64) -> u64 {
     raw.and_then(|value| value.trim().parse::<u64>().ok())
         .filter(|value| *value > 0)
         .unwrap_or(default)
+}
+
+/// A comma-separated list of machine ids: trimmed, without the empty entries.
+fn parse_machine_list(raw: Option<String>) -> Vec<String> {
+    raw.map(|list| {
+        list.split(',')
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 fn parse_non_negative_u64(raw: Option<String>, default: u64) -> u64 {
@@ -734,6 +771,8 @@ mod tests {
             delta_ttl_hours: DEFAULT_DELTA_TTL_HOURS,
             session_tasks_tick_ms: DEFAULT_SESSION_TASKS_TICK_MS,
             runner_upgrade_tick_ms: DEFAULT_RUNNER_UPGRADE_TICK_MS,
+            runner_upgrade_soak_ms: DEFAULT_RUNNER_UPGRADE_SOAK_MS,
+            runner_canary_machines: Vec::new(),
             allowed_origins: Vec::new(),
             auth_max_tokens_per_user: DEFAULT_AUTH_MAX_TOKENS_PER_USER,
             model_catalog_file: None,

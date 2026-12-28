@@ -191,6 +191,8 @@ pub fn test_config(model_catalog_file: Option<PathBuf>) -> Config {
         session_tasks_tick_ms: 0,
         // Nothing is upgraded by the clock in the tests.
         runner_upgrade_tick_ms: 0,
+        runner_upgrade_soak_ms: 0,
+        runner_canary_machines: Vec::new(),
         allowed_origins: Vec::new(),
         auth_max_tokens_per_user: DEFAULT_AUTH_MAX_TOKENS_PER_USER,
         model_catalog_file,

@@ -8,7 +8,10 @@
 //! A platform's newest build is the one its machines are brought to: an
 //! administrator asks for a machine, or the hub brings every connected runner
 //! along by itself — when a build is put on and every few minutes — never
-//! interrupting a turn for it (`bring_runners_to_builds`).
+//! interrupting a turn for it (`bring_runners_to_builds`) — and not to
+//! everyone at once: a platform's newest build goes to one runner of the
+//! platform first and to the rest only after that one has been on it for the
+//! soak (`may_send`), so a build that cannot run stops at one machine.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -667,6 +670,31 @@ fn forget_asked(machine_id: &str) {
 /// [`ASK_AGAIN_MS`], not at every look. How many runners were sent.
 pub async fn bring_runners_to_builds(state: &AppState) -> usize {
     let machine_ids: Vec<String> = state.runners.read().await.keys().cloned().collect();
+    // What every connected runner is on and for how long, for the canary rule.
+    let now = now_ms();
+    let mut seen = Vec::with_capacity(machine_ids.len());
+    for machine_id in &machine_ids {
+        let connected_at_ms = state
+            .runners
+            .read()
+            .await
+            .get(machine_id)
+            .map(|handle| handle.connected_at_ms);
+        let Ok(Some(machine)) = state.store.get_machine(machine_id).await else {
+            continue;
+        };
+        let Some(connected_at_ms) = connected_at_ms else {
+            continue;
+        };
+        let own = runner_build(machine.capabilities.as_ref());
+        seen.push(Seen {
+            machine_id: machine.id.clone(),
+            platform: own.platform.unwrap_or_default(),
+            sha256: own.sha256,
+            connected_for: Duration::from_millis((now - connected_at_ms).max(0) as u64),
+        });
+    }
+    let soak = Duration::from_millis(state.config.runner_upgrade_soak_ms);
     let mut sent = 0usize;
     for machine_id in machine_ids {
         let (handle, build) = match upgrade_due(state, &machine_id).await {
@@ -690,6 +718,27 @@ pub async fn bring_runners_to_builds(state: &AppState) -> usize {
                 continue;
             }
         };
+        if let Some(me) = seen.iter().find(|runner| runner.machine_id == machine_id) {
+            match may_send(
+                me,
+                &seen,
+                &build.sha256,
+                &state.config.runner_canary_machines,
+                soak,
+            ) {
+                May::Yes => {}
+                May::WaitForCanary { canary } => {
+                    tracing::debug!(
+                        machine_id = %machine_id,
+                        version = %build.version,
+                        canary = %canary,
+                        soak_secs = soak.as_secs(),
+                        "a runner waits for its platform's canary to be on the build"
+                    );
+                    continue;
+                }
+            }
+        }
         if asked_recently(&machine_id, &build.sha256) {
             continue;
         }
@@ -732,4 +781,203 @@ pub fn spawn_runner_upgrades(state: AppState) {
             bring_runners_to_builds(&state).await;
         }
     });
+}
+
+/// One connected runner as the canary rule sees it.
+#[derive(Debug, Clone)]
+pub struct Seen {
+    pub machine_id: String,
+    pub platform: String,
+    /// The build the runner said it is on, when it said.
+    pub sha256: Option<String>,
+    /// For how long its connection has been up — a runner that changed its
+    /// build starts again, so also for how long it has been on that build.
+    pub connected_for: Duration,
+}
+
+/// Whether a runner may be sent to its platform's newest build now.
+#[derive(Debug, PartialEq, Eq)]
+pub enum May {
+    Yes,
+    /// Another runner of the platform goes first, and has to be on the build
+    /// for the soak before anyone else is sent to it.
+    WaitForCanary {
+        canary: String,
+    },
+}
+
+/// The canary rule. A platform's newest build reaches one runner of the
+/// platform first — a designated one when any is connected, else the one
+/// whose connection is the oldest — and the others only once a runner has
+/// been on that build for `soak`, by the clock of its connection. A build
+/// that takes its canary down never gets past it: the canary keeps coming
+/// back, and never stays up for the soak. With no soak every runner is sent
+/// at once.
+pub fn may_send(
+    seen: &Seen,
+    others: &[Seen],
+    build_sha256: &str,
+    designated: &[String],
+    soak: Duration,
+) -> May {
+    if soak.is_zero() {
+        return May::Yes;
+    }
+    let is_designated = |runner: &Seen| designated.contains(&runner.machine_id);
+    let platform: Vec<&Seen> = others
+        .iter()
+        .filter(|other| other.platform == seen.platform && other.machine_id != seen.machine_id)
+        .chain(std::iter::once(seen))
+        .collect();
+    // A runner already on the build, the one on it the longest, is what the
+    // others wait for.
+    let reference = platform
+        .iter()
+        .copied()
+        .filter(|runner| runner.sha256.as_deref() == Some(build_sha256))
+        .max_by_key(|runner| (is_designated(runner), runner.connected_for));
+    if let Some(reference) = reference {
+        return if reference.connected_for >= soak || reference.machine_id == seen.machine_id {
+            May::Yes
+        } else {
+            May::WaitForCanary {
+                canary: reference.machine_id.clone(),
+            }
+        };
+    }
+    // Nobody is on the build yet: one goes first.
+    let first = platform
+        .iter()
+        .copied()
+        .max_by_key(|runner| (is_designated(runner), runner.connected_for))
+        .expect("a platform has the runner asked about");
+    if first.machine_id == seen.machine_id {
+        May::Yes
+    } else {
+        May::WaitForCanary {
+            canary: first.machine_id.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod canary_tests {
+    use super::*;
+
+    fn seen(id: &str, platform: &str, sha256: Option<&str>, connected_for: Duration) -> Seen {
+        Seen {
+            machine_id: id.to_string(),
+            platform: platform.to_string(),
+            sha256: sha256.map(str::to_string),
+            connected_for,
+        }
+    }
+
+    fn mins(n: u64) -> Duration {
+        Duration::from_secs(n * 60)
+    }
+
+    fn ids(list: &[&str]) -> Vec<String> {
+        list.iter().map(|id| id.to_string()).collect()
+    }
+
+    const BUILD: &str = "sha-new";
+
+    #[test]
+    fn the_longest_connected_runner_goes_first_and_the_rest_wait_for_it() {
+        let home = seen("home", "darwin-arm64", Some("sha-old"), mins(600));
+        let office = seen("office", "darwin-arm64", Some("sha-old"), mins(20));
+        assert_eq!(
+            may_send(&home, std::slice::from_ref(&office), BUILD, &[], mins(30)),
+            May::Yes
+        );
+        assert_eq!(
+            may_send(&office, std::slice::from_ref(&home), BUILD, &[], mins(30)),
+            May::WaitForCanary {
+                canary: "home".into()
+            }
+        );
+    }
+
+    #[test]
+    fn a_designated_canary_goes_first_even_when_it_connected_last() {
+        let home = seen("home", "darwin-arm64", Some("sha-old"), mins(1));
+        let office = seen("office", "darwin-arm64", Some("sha-old"), mins(900));
+        let designated = ids(&["home"]);
+        assert_eq!(
+            may_send(
+                &home,
+                std::slice::from_ref(&office),
+                BUILD,
+                &designated,
+                mins(30)
+            ),
+            May::Yes
+        );
+        assert_eq!(
+            may_send(
+                &office,
+                std::slice::from_ref(&home),
+                BUILD,
+                &designated,
+                mins(30)
+            ),
+            May::WaitForCanary {
+                canary: "home".into()
+            }
+        );
+    }
+
+    #[test]
+    fn the_rest_go_once_the_canary_has_been_on_the_build_for_the_soak() {
+        let office = seen("office", "darwin-arm64", Some("sha-old"), mins(900));
+        let canary_short = seen("home", "darwin-arm64", Some(BUILD), mins(29));
+        let canary_long = seen("home", "darwin-arm64", Some(BUILD), mins(30));
+        assert_eq!(
+            may_send(&office, &[canary_short], BUILD, &[], mins(30)),
+            May::WaitForCanary {
+                canary: "home".into()
+            }
+        );
+        assert_eq!(
+            may_send(&office, &[canary_long], BUILD, &[], mins(30)),
+            May::Yes
+        );
+    }
+
+    #[test]
+    fn a_canary_that_keeps_coming_back_never_lets_the_build_past_it() {
+        let office = seen("office", "darwin-arm64", Some("sha-old"), mins(900));
+        // On the build for four minutes, then gone, then back for four again.
+        let canary = seen("home", "darwin-arm64", Some(BUILD), mins(4));
+        for _ in 0..10 {
+            assert_eq!(
+                may_send(&office, std::slice::from_ref(&canary), BUILD, &[], mins(30)),
+                May::WaitForCanary {
+                    canary: "home".into()
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn one_runner_of_a_platform_and_another_platform_are_not_held_back() {
+        let alone = seen("home", "darwin-arm64", Some("sha-old"), mins(1));
+        assert_eq!(may_send(&alone, &[], BUILD, &[], mins(30)), May::Yes);
+        let other_platform = seen("server", "linux-x64", Some("sha-old"), mins(900));
+        assert_eq!(
+            may_send(&alone, &[other_platform], BUILD, &[], mins(30)),
+            May::Yes
+        );
+    }
+
+    #[test]
+    fn with_no_soak_every_runner_is_sent_at_once() {
+        let home = seen("home", "darwin-arm64", Some("sha-old"), mins(600));
+        let office = seen("office", "darwin-arm64", Some("sha-old"), mins(1));
+        assert_eq!(
+            may_send(&office, &[home], BUILD, &[], Duration::ZERO),
+            May::Yes
+        );
+    }
 }

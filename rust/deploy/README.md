@@ -49,6 +49,8 @@ bash rust/deploy/scripts/deploy-hub.sh --build-only    # 只构建
 - `berry-rust-hub-watch.timer` 每分钟把「连续服务满两分钟且 `/health` 正常」的构建存成 `/opt/berry-rust/bin/berry-hub.last-good`，并在 `/dev/null` 被普通文件顶掉时把它重建成字符设备（`install`/`cp`/`mv` 的目标写成 `/dev/null` 就会这样；之后所有带 `PrivateDevices` 的服务都起不来，`status=226/NAMESPACE`）；
 - `berry-rust-hub.service` 带 `StartLimitBurst=5`/`StartLimitIntervalSec=90` 和 `OnFailure=berry-rust-hub-rescue.service`：中枢约 15 秒内连失败 5 次，rescue 把 last-good 换回去、失败构建留作 `berry-hub.bad-<时间>`（`journalctl -t berry-hub-rescue`）。
 
+**runner 有金丝雀**（hub 自 `canary` 这次提交起）：中枢的自动升级循环不再把最新构建同时发给每台机器——先只发给一台（`BERRY_RUNNER_CANARY_MACHINES` 指定的；不填就是连接最久的那台），等它在目标构建上跑满 `BERRY_RUNNER_UPGRADE_SOAK_MS`（默认 30 分钟）再发给其余机器。会把 runner 弄坏的构建到不了第二台机器。管理员在页面上点「升级这台」不受此限。发布用 `deploy-runner.sh`。
+
 迁移的规矩（`AGENTS.md`「部署与迁移纪律」）：提交过的迁移不改内容、不换编号、不删除；新变更是新文件、更大的编号；只加表、加可空列，让上一个构建还能跑——中枢启动时容忍库里多出的迁移，回滚才退得回去。
 
 ```bash
