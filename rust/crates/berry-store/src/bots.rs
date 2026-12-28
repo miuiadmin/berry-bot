@@ -18,6 +18,8 @@ const RECEIPT_COLUMNS: &str = "id, namespace, child_session_id, parent_session_i
 
 /// The latest events of one item the hub hands out.
 pub const BOT_ITEM_EVENTS_LIMIT: i64 = 200;
+/// An item still in play: not `done`, not `canceled`.
+pub const OPEN_ITEM_STATUSES: [&str; 4] = ["planned", "working", "waiting", "needs_you"];
 
 /// One bot.
 #[derive(Debug, Clone)]
@@ -765,7 +767,8 @@ impl Store {
         .map_err(Into::into)
     }
 
-    /// Settle or move a receipt. `Ok(false)` when there is no such receipt.
+    /// Settle or move a receipt; `outcome` and `delivered_at` are left as
+    /// they are when `None`. `Ok(false)` when there is no such receipt.
     pub async fn set_session_receipt_state(
         &self,
         id: &str,
@@ -774,7 +777,8 @@ impl Store {
         delivered_at: Option<i64>,
     ) -> Result<bool> {
         let done = sqlx::query(
-            "UPDATE session_receipts SET state = ?, outcome = ?, delivered_at = ? WHERE id = ?",
+            "UPDATE session_receipts SET state = ?, outcome = COALESCE(?, outcome), \
+             delivered_at = COALESCE(?, delivered_at) WHERE id = ?",
         )
         .bind(state)
         .bind(match outcome {
@@ -786,5 +790,33 @@ impl Store {
         .execute(&self.pool)
         .await?;
         Ok(done.rows_affected() > 0)
+    }
+
+    /// Receipts settled before `before_ms`: how many were deleted.
+    pub async fn delete_settled_session_receipts_before(&self, before_ms: i64) -> Result<u64> {
+        let done = sqlx::query(
+            "DELETE FROM session_receipts WHERE state IN ('delivered', 'failed', 'expired') AND created_at < ?",
+        )
+        .bind(before_ms)
+        .execute(&self.pool)
+        .await?;
+        Ok(done.rows_affected())
+    }
+
+    /// The open items a worker is attached to.
+    pub async fn list_open_items_for_worker(
+        &self,
+        worker_session_id: &str,
+    ) -> Result<Vec<BotItemRow>> {
+        let sql = format!(
+            "SELECT {ITEM_COLUMNS} FROM bot_items WHERE worker_session_id = ? ORDER BY number ASC"
+        );
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(worker_session_id)
+            .fetch_all(&self.pool)
+            .await?;
+        let mut items: Vec<BotItemRow> = rows.iter().map(row_to_item).collect::<Result<_>>()?;
+        items.retain(|item| OPEN_ITEM_STATUSES.contains(&item.status.as_str()));
+        Ok(items)
     }
 }

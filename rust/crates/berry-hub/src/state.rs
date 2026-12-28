@@ -168,6 +168,8 @@ pub struct AppState {
     pub bot_changes: Arc<std::sync::Mutex<crate::list_changes::BotChanges>>,
     /// What happens one at a time for the bots (see [`crate::bots::BotGates`]).
     pub bot_gates: Arc<crate::bots::BotGates>,
+    /// What the hub waits for on a bot's behalf (see [`crate::receipts`]).
+    pub receipts: Arc<crate::receipts::ReceiptTracker>,
     /// The token each bot home chat's tools call the hub with, and when it
     /// ends (`bots::tool_token`). The plain token is kept here only.
     pub session_tokens: Arc<tokio::sync::Mutex<HashMap<String, (String, i64)>>>,
@@ -290,6 +292,7 @@ impl AppState {
             terminals: Arc::new(std::sync::Mutex::new(HashMap::new())),
             bot_changes: Arc::new(std::sync::Mutex::new(HashMap::new())),
             bot_gates: Arc::new(crate::bots::BotGates::default()),
+            receipts: Arc::new(crate::receipts::ReceiptTracker::new()),
             session_tokens: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             notifier,
             blobs,
@@ -418,6 +421,13 @@ pub fn spawn_background_tasks(state: &AppState) {
     // A bot left half-made by the hub that stopped is failed, once.
     let bots_state = state.clone();
     tokio::spawn(async move { crate::bots::sweep(&bots_state).await });
+    // What a previous process left waiting is waited for again; then the
+    // slow look, for the turns whose end the hub does not see.
+    let receipts_state = state.clone();
+    tokio::spawn(async move {
+        receipts_state.receipts.load(&receipts_state).await;
+        crate::receipts::spawn_sweeper(receipts_state);
+    });
     if state.config.retention_days > 0 {
         spawn_retention_sweeper(state.clone());
     }

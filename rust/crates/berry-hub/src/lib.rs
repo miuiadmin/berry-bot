@@ -14,6 +14,7 @@ pub mod files;
 pub mod http;
 pub mod http_guard;
 pub mod bots;
+pub mod receipts;
 pub mod drafts;
 pub mod list_changes;
 pub mod machine_local;

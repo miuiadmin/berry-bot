@@ -8,7 +8,8 @@ mod common;
 
 use std::time::Duration;
 
-use berry_protocol::{BerryEvent, BerryEventPayload, Channel, RunnerEventBatch};
+use berry_protocol::records::PermissionRequestRecord;
+use berry_protocol::{BerryEvent, BerryEventPayload, Channel, RunnerEventBatch, StreamRef};
 use common::*;
 use reqwest::Client;
 use serde_json::{Value, json};
@@ -105,14 +106,24 @@ async fn take_kickoff(runner: &mut Ws) -> (String, Value) {
     (session_id, params)
 }
 
-/// The runner reports the session's turn over, so what waited behind it goes
-/// out. Returns the prompts the hub sent while the report was being handled
-/// (they come before the report's own answer).
+/// The runner reports the session's turn over, so what waited behind it
+/// goes out. Returns the prompts the hub sent while the report was being
+/// handled (they come before the report's own answer).
 async fn finish_turn(runner: &mut Ws, session_id: &str, tag: &str) -> Vec<Value> {
-    let now = std::time::SystemTime::now()
+    let (started, ended) = turn_events(session_id, tag);
+    send_events(runner, tag, vec![started, ended]).await
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
-        .unwrap_or(1);
+        .unwrap_or(1)
+}
+
+/// A turn that starts now and ends 100 ms later, under `tag`'s ids.
+fn turn_events(session_id: &str, tag: &str) -> (BerryEvent, BerryEvent) {
+    let now = now_ms();
     let turn_id = format!("turn-{tag}");
     let mut started = BerryEvent::new(
         format!("evt-{tag}-start"),
@@ -141,13 +152,19 @@ async fn finish_turn(runner: &mut Ws, session_id: &str, tag: &str) -> Vec<Value>
     );
     ended.turn_id = Some(turn_id);
     ended.timestamp = now + 100;
+    (started, ended)
+}
+
+/// The runner sends a batch of the session's events. Returns the prompts
+/// the hub sent while the batch was being handled.
+async fn send_events(runner: &mut Ws, tag: &str, events: Vec<BerryEvent>) -> Vec<Value> {
     let id = format!("ev-{tag}");
     send_json(
         runner,
         &json!({
             "id": id,
             "method": "runner.event",
-            "params": serde_json::to_value(RunnerEventBatch { events: vec![started, ended] }).unwrap()
+            "params": serde_json::to_value(RunnerEventBatch { events }).unwrap()
         }),
     )
     .await;
@@ -869,6 +886,411 @@ async fn a_bot_pauses_with_its_schedules_and_resumes_on_them_and_a_home_chat_gon
             .contains("home chat was deleted")
     );
     assert!(failed["homeChatSessionId"].is_null());
+
+    hub.abort();
+    db.cleanup().await;
+}
+
+/// A session on the bot's machine, named.
+async fn new_worker(http: &Client, hub: &Hub, id: &str, title: &str) -> String {
+    let (status, made) = call(
+        http,
+        hub,
+        "POST",
+        "/api/v1/sessions",
+        CLIENT_TOKEN,
+        Some(json!({"sessionId": id, "machineId": "m-bot", "agent": "claude", "title": title})),
+    )
+    .await;
+    assert_eq!(status, 200, "{made}");
+    let (status, named) = call(
+        http,
+        hub,
+        "PATCH",
+        &format!("/api/v1/sessions/{id}"),
+        CLIENT_TOKEN,
+        Some(json!({"title": title})),
+    )
+    .await;
+    assert_eq!(status, 200, "name the worker: {named}");
+    made["session"]["id"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn a_workers_reply_comes_back_to_the_bot_as_a_receipt() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skipping: BERRY_TEST_MYSQL_URL is not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let http = Client::new();
+    let mut runner = connect_local_runner(&hub, "m-bot").await;
+    let (_, home, bot_token) = make_bot(&http, &hub, &mut runner, "Robin").await;
+    let worker = new_worker(&http, &hub, "sess-writer", "Writer").await;
+
+    // The bot's tools send a worker its task, under an id of their own.
+    let task_id = "berry-spawn:sess-writer";
+    let (status, sent) = call(
+        &http,
+        &hub,
+        "POST",
+        &format!("/api/v1/sessions/{worker}/prompt"),
+        &bot_token,
+        Some(json!({"prompt": "Write the release notes.", "clientMessageId": task_id})),
+    )
+    .await;
+    assert_eq!(status, 202, "{sent}");
+    let task = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("the worker's task");
+    assert_eq!(task["params"]["sessionId"], worker.as_str());
+    assert_eq!(task["params"]["clientMessageId"], task_id);
+
+    // The bot's chat is told when the worker ends the turn that message
+    // started. Once per (worker, chat, message).
+    let receipt = json!({"parentSessionId": home, "taskLocalId": task_id, "kind": "turn_end"});
+    let (status, made) = call(
+        &http,
+        &hub,
+        "POST",
+        &format!("/api/v1/sessions/{worker}/receipts"),
+        &bot_token,
+        Some(receipt.clone()),
+    )
+    .await;
+    assert_eq!(status, 200, "{made}");
+    assert_eq!(made["receipt"]["state"], "pending");
+    assert_eq!(made["receipt"]["childSessionId"], worker.as_str());
+    let receipt_id = made["receipt"]["id"].as_str().unwrap().to_string();
+    let (_, again) = call(
+        &http,
+        &hub,
+        "POST",
+        &format!("/api/v1/sessions/{worker}/receipts"),
+        &bot_token,
+        Some(receipt.clone()),
+    )
+    .await;
+    assert_eq!(again["receipt"]["id"], receipt_id.as_str());
+    // A session speaks for itself: it cannot have another chat told.
+    let mut foreign = receipt.clone();
+    foreign["parentSessionId"] = json!(worker);
+    let (status, err) = call(
+        &http,
+        &hub,
+        "POST",
+        &format!("/api/v1/sessions/{worker}/receipts"),
+        &bot_token,
+        Some(foreign),
+    )
+    .await;
+    assert_eq!(
+        (status, err["error"]["code"].as_str().unwrap()),
+        (403, "not_your_session")
+    );
+
+    // The worker works, and ends its turn: the hub sees that, and the reply
+    // is posted into the bot's chat, quoted as data.
+    let (started, ended) = turn_events(&worker, "w1");
+    let mut answered = BerryEvent::new(
+        "evt-w1-a1",
+        &worker,
+        Channel::Transcript,
+        BerryEventPayload::MessageSettled {
+            stream: StreamRef::text("stream-a1"),
+            item_id: Some("a1".to_string()),
+            final_text: "Notes are in docs/.".to_string(),
+            supersedes_stream_id: None,
+        },
+    );
+    answered.timestamp = now_ms() + 50;
+    let mut prompts = send_events(&mut runner, "w1", vec![started, answered, ended]).await;
+    if prompts.is_empty() {
+        prompts.push(
+            recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+                .await
+                .expect("the receipt, posted into the bot's chat"),
+        );
+    }
+    let relayed = prompts.remove(0);
+    let params = &relayed["params"];
+    assert_eq!(params["sessionId"], home.as_str());
+    assert_eq!(
+        params["clientMessageId"],
+        format!("berry-receipt:{receipt_id}")
+    );
+    let text = params["prompt"].as_str().unwrap();
+    assert!(
+        text.starts_with(&format!(
+            "[berry receipt] Worker \"[Writer](/sessions/{worker})\" finished its turn."
+        )),
+        "{text}"
+    );
+    assert!(
+        text.ends_with(">>>>>\nNotes are in docs/.\n>>>>>"),
+        "{text}"
+    );
+    // The record follows the message; a moment later the row says so.
+    let mut stored = None;
+    for _ in 0..100 {
+        stored = hub
+            .state
+            .store
+            .get_session_receipt(&receipt_id)
+            .await
+            .unwrap();
+        if stored
+            .as_ref()
+            .is_some_and(|stored| stored.state == "delivered")
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let stored = stored.expect("the receipt");
+    assert_eq!(stored.state, "delivered");
+    assert!(stored.outcome.is_some());
+
+    // The bot reads it; the same turn ending again says nothing more.
+    let tag = format!("{}-r", &home[home.len().saturating_sub(8)..]);
+    assert!(finish_turn(&mut runner, &home, &tag).await.is_empty());
+    assert!(
+        send_events(&mut runner, "w1-again", vec![turn_events(&worker, "w1b").1])
+            .await
+            .is_empty()
+    );
+    assert!(
+        recv_json(&mut runner, Duration::from_millis(300))
+            .await
+            .is_none()
+    );
+
+    // A paused bot is not started by its workers: what they replied is
+    // waiting for it when it resumes.
+    let bot_id = hub
+        .state
+        .store
+        .get_bot_by_home_chat(&home)
+        .await
+        .unwrap()
+        .expect("the bot")
+        .id;
+    let (status, paused) = call(
+        &http,
+        &hub,
+        "PATCH",
+        &format!("/api/v1/bots/{bot_id}"),
+        CLIENT_TOKEN,
+        Some(json!({"paused": true})),
+    )
+    .await;
+    assert_eq!(status, 200, "{paused}");
+    let task2 = "berry-spawn:two";
+    let (status, sent) = call(
+        &http,
+        &hub,
+        "POST",
+        &format!("/api/v1/sessions/{worker}/prompt"),
+        &bot_token,
+        Some(json!({"prompt": "Also the changelog.", "clientMessageId": task2})),
+    )
+    .await;
+    assert_eq!(status, 202, "{sent}");
+    recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("the worker's second task");
+    let (status, made) = call(
+        &http,
+        &hub,
+        "POST",
+        &format!("/api/v1/sessions/{worker}/receipts"),
+        &bot_token,
+        Some(json!({"parentSessionId": home, "taskLocalId": task2, "kind": "turn_end"})),
+    )
+    .await;
+    assert_eq!(status, 200, "{made}");
+    let held_id = made["receipt"]["id"].as_str().unwrap().to_string();
+    let (started, ended) = turn_events(&worker, "w3");
+    let mut again = BerryEvent::new(
+        "evt-w3-a1",
+        &worker,
+        Channel::Transcript,
+        BerryEventPayload::MessageSettled {
+            stream: StreamRef::text("stream-a2"),
+            item_id: Some("a2".to_string()),
+            final_text: "The changelog too.".to_string(),
+            supersedes_stream_id: None,
+        },
+    );
+    again.timestamp = now_ms() + 50;
+    let prompts = send_events(&mut runner, "w3", vec![started, again, ended]).await;
+    assert!(
+        prompts.is_empty(),
+        "a paused bot is not written to: {prompts:?}"
+    );
+    assert!(
+        recv_json(&mut runner, Duration::from_millis(300))
+            .await
+            .is_none()
+    );
+    assert_eq!(
+        hub.state
+            .store
+            .get_session_receipt(&held_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        "pending"
+    );
+    let (status, resumed) = call(
+        &http,
+        &hub,
+        "PATCH",
+        &format!("/api/v1/bots/{bot_id}"),
+        CLIENT_TOKEN,
+        Some(json!({"paused": false})),
+    )
+    .await;
+    assert_eq!(status, 200, "{resumed}");
+    let relayed = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("the held receipt, once the bot resumed");
+    assert_eq!(relayed["params"]["sessionId"], home.as_str());
+    assert_eq!(
+        relayed["params"]["clientMessageId"],
+        format!("berry-receipt:{held_id}")
+    );
+    assert!(
+        relayed["params"]["prompt"]
+            .as_str()
+            .unwrap()
+            .ends_with(">>>>>\nThe changelog too.\n>>>>>")
+    );
+
+    hub.abort();
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_workers_request_is_told_to_the_bot_once_and_listed_for_the_owner() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skipping: BERRY_TEST_MYSQL_URL is not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let http = Client::new();
+    let mut runner = connect_local_runner(&hub, "m-bot").await;
+    let (bot, home, bot_token) = make_bot(&http, &hub, &mut runner, "Robin").await;
+    let bot_id = bot["id"].as_str().unwrap().to_string();
+    let worker = new_worker(&http, &hub, "sess-writer", "Writer").await;
+    let (status, made) = call(
+        &http,
+        &hub,
+        "POST",
+        &format!("/api/v1/bots/{bot_id}/items"),
+        &bot_token,
+        Some(json!({"title": "Clean the build", "status": "working", "workerSessionId": worker})),
+    )
+    .await;
+    assert_eq!(status, 200, "{made}");
+
+    // The worker asks before running a command; what the command carried
+    // that looked like a credential does not travel.
+    let mut asked = BerryEvent::new(
+        "evt-w2-q1",
+        &worker,
+        Channel::Control,
+        BerryEventPayload::PermissionRequested {
+            request: PermissionRequestRecord {
+                request_id: "req-1".to_string(),
+                kind: Some("approval".to_string()),
+                title: Some("Bash".to_string()),
+                input: Some(json!({"command": "deploy --api-key=sk-live-1"})),
+                ..Default::default()
+            },
+        },
+    );
+    asked.timestamp = now_ms();
+    let mut prompts = send_events(&mut runner, "w2", vec![asked]).await;
+    if prompts.is_empty() {
+        prompts.push(
+            recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+                .await
+                .expect("the request, told to the bot"),
+        );
+    }
+    let params = &prompts.remove(0)["params"];
+    assert_eq!(params["sessionId"], home.as_str());
+    assert!(
+        params["clientMessageId"]
+            .as_str()
+            .unwrap()
+            .starts_with("berry-worker-request:"),
+        "{}",
+        params["clientMessageId"]
+    );
+    let text = params["prompt"].as_str().unwrap();
+    assert!(
+        text.starts_with(&format!(
+            "[berry request] Worker \"[Writer](/sessions/{worker})\" is waiting on a request (Bash: deploy --api-key=[redacted]; id req-1)"
+        )),
+        "{text}"
+    );
+    assert!(!text.contains("sk-live-1"), "{text}");
+
+    // It is the owner's to see until it is answered.
+    let (status, waiting) = call(
+        &http,
+        &hub,
+        "GET",
+        &format!("/api/v1/bots/{bot_id}/needs-you"),
+        CLIENT_TOKEN,
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    let entries = waiting["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["kind"], "request");
+    assert_eq!(entries[0]["requestId"], "req-1");
+    assert_eq!(entries[0]["sessionId"], worker.as_str());
+    let (_, list) = call(&http, &hub, "GET", "/api/v1/bots", CLIENT_TOKEN, None).await;
+    assert_eq!(list["bots"][0]["counts"]["needsYou"], 1);
+
+    // Answered: the lists are told, and the bot is not spoken to again.
+    let mut resolved = BerryEvent::new(
+        "evt-w2-q1-done",
+        &worker,
+        Channel::Control,
+        BerryEventPayload::PermissionResolved {
+            request_id: "req-1".to_string(),
+            option_id: Some("allow_once".to_string()),
+            outcome: "selected".to_string(),
+            resolved_by: Some("runner_auto".to_string()),
+        },
+    );
+    resolved.timestamp = now_ms() + 10;
+    assert!(
+        send_events(&mut runner, "w2b", vec![resolved])
+            .await
+            .is_empty()
+    );
+    assert!(
+        recv_json(&mut runner, Duration::from_millis(300))
+            .await
+            .is_none()
+    );
+    let (_, waiting) = call(
+        &http,
+        &hub,
+        "GET",
+        &format!("/api/v1/bots/{bot_id}/needs-you"),
+        CLIENT_TOKEN,
+        None,
+    )
+    .await;
+    assert!(waiting["entries"].as_array().unwrap().is_empty());
 
     hub.abort();
     db.cleanup().await;

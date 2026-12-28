@@ -979,6 +979,9 @@ async fn handle_events(
             // The same for the browsers to wake (Web Push): off the event's
             // path, and only what a hidden page is not told itself.
             crate::push::event_arrived(state, &outcome.event);
+            // The bots' ledger is told what a worker asks for: off the
+            // event's path too.
+            crate::bots::event_arrived(state, &session_id, &outcome.event);
             if matches!(outcome.event.payload, BerryEventPayload::TurnStarted { .. }) {
                 // The prompt was taken: the conversation it carried is told.
                 crate::session_ops::forget_seed(state, &session_id).await;
@@ -1024,6 +1027,11 @@ async fn handle_events(
     };
     if keep {
         crate::queue::handle_turn_end_transitions(state, &turn_events).await;
+    }
+    // A turn that ended settles what is waited on it — after the transition,
+    // which notes the prompt as taken.
+    for (session_id, event) in &turn_events {
+        state.receipts.turn_arrived(state, session_id, event);
     }
     keep
 }

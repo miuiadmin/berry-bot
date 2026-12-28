@@ -175,6 +175,7 @@ pub fn router(state: AppState) -> Router {
         // skills, slash commands, directories, files, Git.
         .merge(crate::machine_local::router())
         .merge(crate::bots::router())
+        .merge(crate::receipts::router())
         .merge(crate::drafts::router())
         .merge(crate::session_restarts::router())
         // The builds of the runner the hub keeps, and a machine's runner
@@ -1221,6 +1222,8 @@ async fn patch_session(
         if status == "archived" {
             // A bot whose home chat is archived can no longer run (G-05).
             crate::bots::home_chat_gone(&state, &id).await;
+            // What it wrote is its last word for the sessions waiting on it.
+            state.receipts.session_ended(&state, &id).await;
             // An archived session takes no more prompts: a turn of it still
             // running is stopped here — it could not reach a model past this
             // point — and its relay tokens end with it (E-08).
@@ -1344,6 +1347,7 @@ async fn delete_session(
     // nothing once it is gone.
     crate::session_ops::drop_runner_session(&state, &session).await;
     crate::bots::home_chat_gone(&state, &id).await;
+    state.receipts.forget_session(&state, &id).await;
     crate::list_changes::note(&state, &session.namespace, &id, "session").await;
     state
         .store

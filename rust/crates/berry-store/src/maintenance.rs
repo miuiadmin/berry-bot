@@ -318,6 +318,15 @@ async fn delete_session_in_tx(
         session_id,
     )
     .await?;
+    // What waited on this session, and what it waited on, can no longer be
+    // settled: the rows go with it.
+    let _ = sqlx::query(
+        "DELETE FROM session_receipts WHERE child_session_id = ? OR parent_session_id = ?",
+    )
+    .bind(session_id)
+    .bind(session_id)
+    .execute(&mut **tx)
+    .await?;
     let sessions = delete_where_in_tx(tx, "DELETE FROM sessions WHERE id = ?", session_id).await?;
     if sessions > 0 {
         // It stays deleted: an import of the old installation, which still

@@ -45,7 +45,7 @@ pub use catalog::{
 pub use devices::token_hash;
 pub use bots::{
     BotItemEventRow, BotItemPatch, BotItemRow, BotPatch, BotRow, NewBot, NewBotItem,
-    NewBotItemEvent, NewSessionReceipt, SessionReceiptRow, BOT_ITEM_EVENTS_LIMIT,
+    NewBotItemEvent, NewSessionReceipt, SessionReceiptRow, BOT_ITEM_EVENTS_LIMIT, OPEN_ITEM_STATUSES,
 };
 pub use drafts::{DraftRow, NewDraft};
 pub use error::{Result, StoreError};

@@ -23,12 +23,16 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
+use berry_protocol::bots::{
+    format_request_notice_message, request_notice_local_id, summarize_request_arguments,
+};
 use berry_protocol::{
-    BotAskOptionDto, BotCountsDto, BotDeletedResponse, BotDto, BotItemAskDto, BotItemAskRequest,
-    BotItemCommentRequest, BotItemDto, BotItemEventDto, BotItemEventsResponse, BotItemListResponse,
-    BotItemResponse, BotListResponse, BotResponse, BotSummaryDto, BotWorkerDto, BotWorkersResponse,
-    CreateBotItemRequest, CreateBotRequest, LocalRequest, NeedsYouEntryDto, NeedsYouResponse,
-    UpdateBotItemRequest, UpdateBotRequest, methods,
+    BerryEvent, BerryEventPayload, BotAskOptionDto, BotCountsDto, BotDeletedResponse, BotDto,
+    BotItemAskDto, BotItemAskRequest, BotItemCommentRequest, BotItemDto, BotItemEventDto,
+    BotItemEventsResponse, BotItemListResponse, BotItemResponse, BotListResponse, BotResponse,
+    BotSummaryDto, BotWorkerDto, BotWorkersResponse, CreateBotItemRequest, CreateBotRequest,
+    LocalRequest, NeedsYouEntryDto, NeedsYouResponse, UpdateBotItemRequest, UpdateBotRequest,
+    methods,
 };
 use berry_store::{
     BotItemEventRow, BotItemPatch, BotItemRow, BotPatch, BotRow, NewBot, NewBotItem,
@@ -296,7 +300,7 @@ async fn worker_sessions(state: &AppState, bot: &BotRow) -> Result<Vec<String>, 
 }
 
 /// Pending permission and question requests of a session: `(request id, what it is about)`.
-async fn pending_requests(
+pub(crate) async fn pending_requests(
     state: &AppState,
     session_id: &str,
 ) -> Vec<(String, String, Option<i64>)> {
@@ -942,6 +946,7 @@ async fn update_bot(
     let req = crate::http::parse_json(body)?;
     let bot = require_bot(&state, &caller, &bot_id).await?;
     let mut patch = BotPatch::default();
+    let mut resumed: Option<String> = None;
     if let Some(purpose) = req.purpose.as_deref() {
         let purpose = purpose.trim();
         if purpose.chars().count() > PURPOSE_MAX_CHARS {
@@ -1036,6 +1041,7 @@ async fn update_bot(
         patch.paused_tasks = Some(Value::Array(still));
         patch.state = Some("active".to_string());
         patch.last_error = Some(None);
+        resumed = home;
     }
     let bot = state
         .store
@@ -1044,6 +1050,10 @@ async fn update_bot(
         .map_err(ApiError::from_store)?
         .unwrap_or(bot);
     note_changed(&state, &bot, None).await;
+    // What its workers replied while it was paused is waiting for it.
+    if let Some(home) = resumed {
+        state.receipts.release_held(&state, &home).await;
+    }
     Ok(Json(BotResponse {
         bot: summary(&state, &bot).await?,
     }))
@@ -1123,6 +1133,195 @@ pub async fn home_chat_gone(state: &AppState, session_id: &str) {
         Ok(None) => {}
         Err(err) => {
             tracing::warn!(error = %err, session_id, "a bot whose home chat is gone could not be marked failed")
+        }
+    }
+}
+
+/// An event of some session arrived. When one of a bot's workers raises a
+/// request, the bot is told, once per request, and can then decide; and the
+/// owner's lists read those requests, so every bot that shows them is
+/// announced. Off the event's path.
+pub fn event_arrived(state: &AppState, session_id: &str, event: &BerryEvent) {
+    let mut raised = None;
+    let mut changed = false;
+    match &event.payload {
+        BerryEventPayload::PermissionRequested { request } => {
+            changed = true;
+            let tool = request
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|title| !title.is_empty())
+                .or(request.kind.as_deref())
+                .unwrap_or("request")
+                .to_string();
+            let about = request
+                .input
+                .clone()
+                .filter(|input| !input.is_null())
+                .or_else(|| request.description.clone().map(Value::String));
+            raised = Some((request.request_id.clone(), tool, about));
+        }
+        BerryEventPayload::QuestionRequested { question } => {
+            changed = true;
+            let about = question
+                .prompt
+                .clone()
+                .map(Value::String)
+                .or_else(|| question.fields.clone());
+            raised = Some((question.request_id.clone(), "question".to_string(), about));
+        }
+        BerryEventPayload::PermissionResolved { .. }
+        | BerryEventPayload::PermissionCancelled { .. }
+        | BerryEventPayload::QuestionResolved { .. }
+        | BerryEventPayload::QuestionCancelled { .. } => changed = true,
+        _ => {}
+    }
+    if !changed {
+        return;
+    }
+    let raised = raised.map(|(request_id, tool, about)| {
+        (
+            request_id,
+            tool,
+            summarize_request_arguments(about.as_ref(), REQUEST_SUMMARY_MAX_CHARS),
+        )
+    });
+    let state = state.clone();
+    let session_id = session_id.to_string();
+    tokio::spawn(async move {
+        // The projection is written before this runs; what is still open
+        // decides whether the session is held up.
+        let blocked = pending_requests(&state, &session_id).await.len() > 0;
+        state.receipts.blocked_changed(&session_id, blocked);
+        requests_changed(&state, &session_id, raised).await;
+    });
+}
+
+/// How much of what a request is about travels into the bot's chat.
+const REQUEST_SUMMARY_MAX_CHARS: usize = 200;
+
+/// Bots that wait on this session as a worker: it is attached to one of
+/// their open items, or their home chat awaits a receipt from it.
+async fn bots_waiting_on(state: &AppState, session_id: &str) -> Result<Vec<BotRow>, ApiError> {
+    let with_item: BTreeSet<String> = state
+        .store
+        .list_open_items_for_worker(session_id)
+        .await
+        .map_err(ApiError::from_store)?
+        .into_iter()
+        .map(|item| item.bot_id)
+        .collect();
+    let bots = state
+        .store
+        .list_bots(None, false)
+        .await
+        .map_err(ApiError::from_store)?;
+    let mut waiting = Vec::new();
+    for bot in bots {
+        if with_item.contains(&bot.id) {
+            waiting.push(bot);
+            continue;
+        }
+        if let Some(home) = bot.home_chat_session_id.as_deref()
+            && state
+                .receipts
+                .children_of(state, home)
+                .await
+                .iter()
+                .any(|child| child == session_id)
+        {
+            waiting.push(bot);
+        }
+    }
+    Ok(waiting)
+}
+
+/// A session's pending requests changed: some were raised, or some were
+/// answered.
+async fn requests_changed(
+    state: &AppState,
+    session_id: &str,
+    raised: Option<(String, String, Option<String>)>,
+) {
+    let bots = match bots_waiting_on(state, session_id).await {
+        Ok(bots) => bots,
+        Err(err) => {
+            tracing::warn!(error = %err, session_id, "the bots waiting on a session could not be read");
+            return;
+        }
+    };
+    for bot in &bots {
+        // The event names the bot's ledger, as every bot-items-changed does;
+        // which session's requests moved is not part of it.
+        note_changed(state, bot, None).await;
+    }
+    let Some((request_id, tool, summary)) = raised else {
+        return;
+    };
+    if bots.is_empty() {
+        return;
+    }
+    let worker_name = state
+        .store
+        .get_session(session_id)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|session| session.title)
+        .map(|title| title.trim().to_string())
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| session_id.chars().take(8).collect());
+    for bot in &bots {
+        // A paused bot is not started by its workers; the request waits
+        // under "Needs you".
+        if bot.state != "active" || bot.home_chat_session_id.as_deref() == Some(session_id) {
+            continue;
+        }
+        let Some(home) = bot.home_chat_session_id.as_deref() else {
+            continue;
+        };
+        let local_id = request_notice_local_id(session_id, &request_id);
+        let already = match state.store.find_message_by_local_id(home, &local_id).await {
+            Ok(Some(_)) => true,
+            Ok(None) => matches!(
+                state.store.find_queued_prompt(home, &local_id).await,
+                Ok(Some(_))
+            ),
+            Err(err) => {
+                tracing::warn!(error = %err, "a request notice could not be looked up");
+                false
+            }
+        };
+        if already {
+            continue;
+        }
+        let text = format_request_notice_message(
+            session_id,
+            &worker_name,
+            &request_id,
+            &tool,
+            summary.as_deref(),
+        );
+        match crate::http::dispatch_prompt(
+            state,
+            &Caller::Admin,
+            home,
+            &text,
+            None,
+            Some(&local_id),
+            &[],
+        )
+        .await
+        {
+            Ok(_) => note_changed(state, bot, None).await,
+            Err(err) => tracing::warn!(
+                error = %err,
+                bot_id = %bot.id,
+                session_id,
+                request_id,
+                "a request notice could not reach the bot"
+            ),
         }
     }
 }

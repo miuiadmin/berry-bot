@@ -670,6 +670,26 @@ pub async fn last_user_message_times(
         }
     }
 
+    /// The row a client sent under `local_id` — its id or its local id —
+    /// with its place in the transcript and when the agent took it.
+    pub async fn find_message_by_local_id(
+        &self,
+        session_id: &str,
+        local_id: &str,
+    ) -> Result<Option<MessageRow>> {
+        let sql = format!(
+            "SELECT {MESSAGE_COLUMNS} FROM messages \
+             WHERE session_id = ? AND (local_id = ? OR id = ?) ORDER BY seq ASC LIMIT 1"
+        );
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(session_id)
+            .bind(local_id)
+            .bind(local_id)
+            .fetch_optional(&self.pool)
+            .await?;
+        row.as_ref().map(row_to_message).transpose()
+    }
+
     /// Update one projected message's `delivery_state`
     /// (`queued` / `dispatched` / `cancelled` ...). Returns `true` when a row
     /// was updated, `false` when no `(session_id, id)` row exists.
