@@ -20143,6 +20143,13 @@
         "sessionId": {
           "type": "string"
         },
+        "turnId": {
+          "description": "The hub-assigned identity of this turn (`turn_<n>`), unique across the\nsession's whole log and every runner life. The runner uses it for its\nturn id, answer/stream ids and event ids; `turn_number` remains for\nolder runners.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "turnNumber": {
           "description": "The number the hub gives this turn, past every turn the session ever\nhad. A runner that numbers a session's turns again from 1 at every\nstart makes the id of a turn's answer and of its thinking from that\nnumber, so two lives of the runner gave two answers one id and the\nsecond wrote over the first. A runner that is told a number uses it;\nan older hub sends none, and the runner keeps its own count.",
           "format": "uint64",
