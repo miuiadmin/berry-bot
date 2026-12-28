@@ -68,10 +68,22 @@ async fn archiving_cancels_what_waited_and_the_session_can_be_deleted() {
         event.timestamp = 1_700_000_000_000;
         event
     };
-    let batch = serde_json::to_value(RunnerEventBatch { events: vec![started] }).expect("batch");
-    send_json(&mut runner, &json!({"id": "e-start-1", "method": "runner.event", "params": batch})).await;
-    let answer = recv_response(&mut runner, "e-start-1", WAIT).await.expect("runner.event answered");
-    assert!(answer.get("error").is_none(), "runner.event error: {answer}");
+    let batch = serde_json::to_value(RunnerEventBatch {
+        events: vec![started],
+    })
+    .expect("batch");
+    send_json(
+        &mut runner,
+        &json!({"id": "e-start-1", "method": "runner.event", "params": batch}),
+    )
+    .await;
+    let answer = recv_response(&mut runner, "e-start-1", WAIT)
+        .await
+        .expect("runner.event answered");
+    assert!(
+        answer.get("error").is_none(),
+        "runner.event error: {answer}"
+    );
 
     for client_message_id in ["cm-b", "cm-c"] {
         let (status, body) = post(
@@ -83,7 +95,11 @@ async fn archiving_cancels_what_waited_and_the_session_can_be_deleted() {
         )
         .await;
         assert_eq!(status, 202, "prompt {client_message_id}: {body}");
-        assert_eq!(body["state"], json!("queued"), "prompt {client_message_id}: {body}");
+        assert_eq!(
+            body["state"],
+            json!("queued"),
+            "prompt {client_message_id}: {body}"
+        );
     }
     // A queue standing in the session keeps it from being deleted.
     let (status, _) = post(
@@ -107,7 +123,8 @@ async fn archiving_cancels_what_waited_and_the_session_can_be_deleted() {
             })
             .unwrap_or_else(|| panic!("prompt {client_message_id} is no row: {rows:?}"));
         assert_eq!(
-            row["deliveryState"], json!("cancelled"),
+            row["deliveryState"],
+            json!("cancelled"),
             "prompt {client_message_id}: {row}"
         );
     }
@@ -139,13 +156,7 @@ async fn archiving_cancels_what_waited_and_the_session_can_be_deleted() {
 
 /// One request of the few kinds this test makes, answered with its status
 /// and JSON body (an empty body reads as null).
-async fn post(
-    client: &Client,
-    hub: &Hub,
-    path: &str,
-    body: Value,
-    verb: &str,
-) -> (u16, Value) {
+async fn post(client: &Client, hub: &Hub, path: &str, body: Value, verb: &str) -> (u16, Value) {
     let request = match verb {
         "post" => client.post(hub.url(path)),
         "patch" => client.patch(hub.url(path)),

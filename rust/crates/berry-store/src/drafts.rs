@@ -119,9 +119,7 @@ impl Store {
         match inserted {
             Ok(_) => {}
             Err(sqlx::Error::Database(db)) if db.is_unique_violation() => {
-                return Err(StoreError::Conflict(format!(
-                    "draft {id} already exists"
-                )));
+                return Err(StoreError::Conflict(format!("draft {id} already exists")));
             }
             Err(err) => return Err(err.into()),
         }

@@ -22,13 +22,12 @@ async fn create(store: &Store, agent: &str, metadata: serde_json::Value) -> Sess
         .expect("create session");
     // Read back: the column as stored, and the row as every reader gets it.
     let back = store.get_session(&row.id).await.unwrap().unwrap();
-    let stored: Option<Option<String>> = sqlx::query_scalar(
-        "SELECT permission_mode FROM sessions WHERE id = ?",
-    )
-    .bind(&row.id)
-    .fetch_one(store.pool())
-    .await
-    .ok();
+    let stored: Option<Option<String>> =
+        sqlx::query_scalar("SELECT permission_mode FROM sessions WHERE id = ?")
+            .bind(&row.id)
+            .fetch_one(store.pool())
+            .await
+            .ok();
     SessionRowForTest {
         created_at: back.created_at,
         updated_at: back.updated_at,

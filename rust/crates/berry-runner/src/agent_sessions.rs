@@ -118,7 +118,12 @@ pub fn read_session(
             messages.push_back(message);
         }
     })
-    .map_err(|err| RpcError::new("local_failed", format!("the session's log could not be read: {err}")))?;
+    .map_err(|err| {
+        RpcError::new(
+            "local_failed",
+            format!("the session's log could not be read: {err}"),
+        )
+    })?;
     Ok((describe(&log), messages.into_iter().collect()))
 }
 
@@ -176,7 +181,11 @@ fn entries(dir: &Path, keep: impl Fn(&fs::DirEntry) -> bool) -> Vec<PathBuf> {
     let Ok(read) = fs::read_dir(dir) else {
         return Vec::new();
     };
-    let mut out: Vec<PathBuf> = read.flatten().filter(|entry| keep(entry)).map(|entry| entry.path()).collect();
+    let mut out: Vec<PathBuf> = read
+        .flatten()
+        .filter(|entry| keep(entry))
+        .map(|entry| entry.path())
+        .collect();
     out.sort();
     out.truncate(MAX_FILES);
     out
@@ -195,7 +204,10 @@ fn claude_logs(config: &Path) -> Vec<Log> {
     let mut out = Vec::new();
     for project in entries(&config.join("projects"), is_dir) {
         for file in entries(&project, is_jsonl) {
-            let id = file.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
+            let id = file
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_default();
             if !id.is_empty() {
                 out.push(plain_log(Some(id), file));
             }
@@ -221,7 +233,14 @@ fn dsh_logs(config: &Path) -> Vec<Log> {
             if !file.is_file() {
                 continue;
             }
-            let mut log = plain_log(Some(dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()), file);
+            let mut log = plain_log(
+                Some(
+                    dir.file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                ),
+                file,
+            );
             log.compressed = true;
             out.push(log);
         }
@@ -305,7 +324,10 @@ fn opened(log: &Log) -> std::io::Result<Box<dyn BufRead>> {
 fn read(log: &Log, max_bytes: u64, note: &mut dyn FnMut(Line)) -> std::io::Result<bool> {
     let agent = match (
         log.compressed,
-        log.file.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default(),
+        log.file
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default(),
     ) {
         (true, _) => "dsh",
         (false, name) if name.starts_with("rollout-") => "codex",
@@ -347,7 +369,6 @@ fn read_tail(log: &Log, max_bytes: u64, note: &mut dyn FnMut(Line)) -> std::io::
     };
     scan(reader, max_bytes, agent, note).map(|_| ())
 }
-
 
 /// Decode the last zstd frames of a compressed log. dsh appends each record
 /// (or small group) as its own frame; seeking to the earliest frame magic in
@@ -448,7 +469,10 @@ fn scan<R: BufRead>(
 /// What one line of an agent's log says.
 fn parse(agent: &str, value: &Value) -> Option<Line> {
     let text = |pointer: &str| -> Option<String> {
-        value.pointer(pointer).and_then(Value::as_str).map(str::to_string)
+        value
+            .pointer(pointer)
+            .and_then(Value::as_str)
+            .map(str::to_string)
     };
     let at = |pointer: &str| text(pointer).and_then(|at| iso_ms(&at)).unwrap_or(0);
     let said = |role: &str, text: String, at: i64| {
@@ -491,14 +515,14 @@ fn parse(agent: &str, value: &Value) -> Option<Line> {
                 }),
                 "session/title" => text("/data/title").map(Line::Title),
                 // What the runtime spliced in is not the user's word.
-                "user/message"
-                    if text("/data/source/kind").is_none_or(|kind| kind == "user") =>
-                {
+                "user/message" if text("/data/source/kind").is_none_or(|kind| kind == "user") => {
                     blocks_text(value.pointer("/data/content"), &["text"])
                         .and_then(|spoken| said("user", spoken, at()))
                 }
-                "assistant/message" => blocks_text(value.pointer("/data/message/content"), &["text"])
-                    .and_then(|spoken| said("assistant", spoken, at())),
+                "assistant/message" => {
+                    blocks_text(value.pointer("/data/message/content"), &["text"])
+                        .and_then(|spoken| said("assistant", spoken, at()))
+                }
                 _ => None,
             }
         }
@@ -508,8 +532,10 @@ fn parse(agent: &str, value: &Value) -> Option<Line> {
                 cwd: text("/payload/cwd"),
             }),
             "event_msg" => match text("/payload/type")?.as_str() {
-                "user_message" => text("/payload/message").and_then(|spoken| said("user", spoken, at("/timestamp"))),
-                "agent_message" => text("/payload/message").and_then(|spoken| said("assistant", spoken, at("/timestamp"))),
+                "user_message" => text("/payload/message")
+                    .and_then(|spoken| said("user", spoken, at("/timestamp"))),
+                "agent_message" => text("/payload/message")
+                    .and_then(|spoken| said("assistant", spoken, at("/timestamp"))),
                 _ => None,
             },
             _ => None,
@@ -539,7 +565,10 @@ fn blocks_text(blocks: Option<&Value>, kinds: &[&str]) -> Option<String> {
         .as_array()?
         .iter()
         .filter(|block| {
-            block.get("type").and_then(Value::as_str).is_some_and(|kind| kinds.contains(&kind))
+            block
+                .get("type")
+                .and_then(Value::as_str)
+                .is_some_and(|kind| kinds.contains(&kind))
         })
         .filter_map(|block| block.get("text").and_then(Value::as_str))
         .filter(|text| !text.trim().is_empty())
@@ -587,7 +616,10 @@ fn describe(log: &Log) -> Option<LocalAgentSession> {
     let mut count: i64 = 0;
     let mut users = 0i64;
     let mut note = |line: Line| match line {
-        Line::Session { id: found, cwd: found_cwd } => {
+        Line::Session {
+            id: found,
+            cwd: found_cwd,
+        } => {
             if id.is_none() {
                 id = found;
             }
@@ -616,7 +648,11 @@ fn describe(log: &Log) -> Option<LocalAgentSession> {
     let whole = log.size <= COUNT_UNDER_BYTES;
     let reached_end = read(
         log,
-        if whole { COUNT_WHOLE_UNDONE_BYTES } else { HEAD_BYTES },
+        if whole {
+            COUNT_WHOLE_UNDONE_BYTES
+        } else {
+            HEAD_BYTES
+        },
         &mut note,
     )
     .unwrap_or(false);
@@ -654,7 +690,12 @@ fn describe(log: &Log) -> Option<LocalAgentSession> {
 
 /// The first line of a text, cut to `max` characters.
 fn cut(text: &str, max: usize) -> String {
-    let line = text.trim().lines().find(|line| !line.trim().is_empty()).unwrap_or("").trim();
+    let line = text
+        .trim()
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("")
+        .trim();
     if line.chars().count() <= max {
         line.to_string()
     } else {
@@ -680,7 +721,9 @@ fn check_id(id: &str) -> Result<&str, RpcError> {
     if id.is_empty()
         || id.len() > 200
         || id.starts_with('.')
-        || !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
     {
         return Err(RpcError::new(
             "invalid_params",
@@ -695,7 +738,11 @@ fn check_id(id: &str) -> Result<&str, RpcError> {
 /// one.
 fn iso_ms(text: &str) -> Option<i64> {
     let bytes = text.as_bytes();
-    if bytes.len() < 19 || bytes[4] != b'-' || bytes[7] != b'-' || bytes[10] != b'T' && bytes[10] != b't' && bytes[10] != b' ' {
+    if bytes.len() < 19
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || bytes[10] != b'T' && bytes[10] != b't' && bytes[10] != b' '
+    {
         return None;
     }
     let number = |from: usize, to: usize| -> Option<i64> { text.get(from..to)?.parse().ok() };
@@ -706,24 +753,28 @@ fn iso_ms(text: &str) -> Option<i64> {
     let mut millis = 0i64;
     let zone_at = rest.find(['Z', 'z', '+', '-']).unwrap_or(rest.len());
     if let Some(fraction) = rest[..zone_at].strip_prefix('.') {
-        let digits: String = fraction.chars().filter(char::is_ascii_digit).take(3).collect();
+        let digits: String = fraction
+            .chars()
+            .filter(char::is_ascii_digit)
+            .take(3)
+            .collect();
         let scale = 10i64.pow(3 - digits.len() as u32);
         millis = digits.parse::<i64>().ok()? * scale;
     }
     if let Some(zone) = rest[zone_at..].strip_prefix(['+', '-']) {
         let negative = rest[zone_at..].starts_with('-');
         let (hours, minutes) = match zone.split_once(':') {
-            Some((hours, minutes)) => (hours.parse::<i64>().ok()?, minutes.trim_end_matches('Z').parse::<i64>().ok()?),
+            Some((hours, minutes)) => (
+                hours.parse::<i64>().ok()?,
+                minutes.trim_end_matches('Z').parse::<i64>().ok()?,
+            ),
             None if zone.len() >= 2 => (zone[..2].parse().ok()?, 0),
             None => (0, 0),
         };
         offset = (hours * 60 + minutes) * 60 * if negative { -1 } else { 1 };
     }
     let days = days_from_civil(year, month, day);
-    Some(
-        (((days * 24 + hour) * 60 + minute) * 60 + second) * 1000 + millis
-            - offset * 1000,
-    )
+    Some((((days * 24 + hour) * 60 + minute) * 60 + second) * 1000 + millis - offset * 1000)
 }
 
 /// Days from 1970-01-01 to a civil date (Howard Hinnant's algorithm).
@@ -748,8 +799,14 @@ mod tests {
     #[test]
     fn iso_timestamps_are_milliseconds() {
         assert_eq!(iso_ms("2026-12-27T13:09:16.536Z"), Some(1_798_376_956_536));
-        assert_eq!(iso_ms("2026-12-27T21:09:16.536+08:00"), Some(1_798_376_956_536));
-        assert_eq!(iso_ms("2026-12-27T08:09:16.5-05:00"), Some(1_798_376_956_500));
+        assert_eq!(
+            iso_ms("2026-12-27T21:09:16.536+08:00"),
+            Some(1_798_376_956_536)
+        );
+        assert_eq!(
+            iso_ms("2026-12-27T08:09:16.5-05:00"),
+            Some(1_798_376_956_500)
+        );
         assert_eq!(iso_ms("2026-12-27T13:09:16"), Some(1_798_376_956_000));
         assert_eq!(iso_ms("yesterday"), None);
     }
@@ -762,14 +819,21 @@ mod tests {
         ).unwrap() else {
             panic!("not a message")
         };
-        assert_eq!((message.role.as_str(), message.text.as_str()), ("user", "hi there"));
+        assert_eq!(
+            (message.role.as_str(), message.text.as_str()),
+            ("user", "hi there")
+        );
         assert_eq!(message.at, 1_798_376_956_536);
         // A tool result is not something the user said, and a sidechain is not shown.
         assert!(parse("claude", &line(r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"ok"}]}}"#)).is_none());
         assert!(parse("claude", &line(r#"{"type":"assistant","isSidechain":true,"message":{"role":"assistant","content":[{"type":"text","text":"hidden"}]}}"#)).is_none());
         assert!(parse("claude", &line(r#"{"type":"user","message":{"role":"user","content":"<command-name>/clear</command-name>"}}"#)).is_none());
         assert!(parse("claude", &line(r#"{"type":"user","message":{"role":"user","content":"<task-notification><task-id>t1</task-id></task-notification>"}}"#)).is_none());
-        let Line::Title(title) = parse("claude", &line(r#"{"type":"ai-title","aiTitle":"Fix login"}"#)).unwrap() else {
+        let Line::Title(title) = parse(
+            "claude",
+            &line(r#"{"type":"ai-title","aiTitle":"Fix login"}"#),
+        )
+        .unwrap() else {
             panic!("not a title")
         };
         assert_eq!(title, "Fix login");
@@ -783,7 +847,10 @@ mod tests {
         ).unwrap() else {
             panic!("not a message")
         };
-        assert_eq!((message.role.as_str(), message.text.as_str(), message.at), ("user", "帮我修一下", 1_798_371_793_198));
+        assert_eq!(
+            (message.role.as_str(), message.text.as_str(), message.at),
+            ("user", "帮我修一下", 1_798_371_793_198)
+        );
         // What the runtime spliced in is not the user's word.
         assert!(parse("dsh", &line(r#"{"type":"user/message","time":1,"data":{"role":"user","source":{"kind":"runtime-context"},"content":[{"type":"text","text":"ctx"}]}}"#)).is_none());
         let Line::Said(message) = parse(
@@ -792,7 +859,10 @@ mod tests {
         ).unwrap() else {
             panic!("not a message")
         };
-        assert_eq!((message.role.as_str(), message.text.as_str()), ("assistant", "done"));
+        assert_eq!(
+            (message.role.as_str(), message.text.as_str()),
+            ("assistant", "done")
+        );
     }
 
     #[test]
@@ -800,23 +870,44 @@ mod tests {
         let Line::Said(message) = parse("codex", &line(r#"{"type":"event_msg","timestamp":"2026-12-27T13:09:16.000Z","payload":{"type":"user_message","message":"run tests"}}"#)).unwrap() else {
             panic!("not a message")
         };
-        assert_eq!((message.role.as_str(), message.text.as_str()), ("user", "run tests"));
-        let Line::Session { id, cwd } = parse("codex", &line(r#"{"type":"session_meta","payload":{"id":"019cb8bb-74a5","cwd":"/work"}}"#)).unwrap() else {
+        assert_eq!(
+            (message.role.as_str(), message.text.as_str()),
+            ("user", "run tests")
+        );
+        let Line::Session { id, cwd } = parse(
+            "codex",
+            &line(r#"{"type":"session_meta","payload":{"id":"019cb8bb-74a5","cwd":"/work"}}"#),
+        )
+        .unwrap() else {
             panic!("not a session")
         };
-        assert_eq!((id.as_deref(), cwd.as_deref()), (Some("019cb8bb-74a5"), Some("/work")));
+        assert_eq!(
+            (id.as_deref(), cwd.as_deref()),
+            (Some("019cb8bb-74a5"), Some("/work"))
+        );
         let Line::Said(message) = parse("pi", &line(r#"{"type":"message","timestamp":"2026-12-27T13:09:16.000Z","message":{"role":"assistant","content":[{"type":"thinking","text":"…"},{"type":"text","text":"ok"}]}}"#)).unwrap() else {
             panic!("not a message")
         };
-        assert_eq!((message.role.as_str(), message.text.as_str()), ("assistant", "ok"));
+        assert_eq!(
+            (message.role.as_str(), message.text.as_str()),
+            ("assistant", "ok")
+        );
     }
 
     #[test]
     fn claude_says_where_the_session_worked_on_its_message_lines() {
         let mut seen = Vec::new();
         let text = "{\"type\":\"user\",\"cwd\":\"/work\",\"timestamp\":\"2026-12-27T13:09:16.000Z\",\"message\":{\"role\":\"user\",\"content\":\"hi there\"}}\n";
-        assert!(scan(text.as_bytes(), u64::MAX, "claude", &mut |line| seen.push(line)).unwrap());
-        let Line::Session { cwd: Some(cwd), id: None } = &seen[0] else {
+        assert!(
+            scan(text.as_bytes(), u64::MAX, "claude", &mut |line| seen
+                .push(line))
+            .unwrap()
+        );
+        let Line::Session {
+            cwd: Some(cwd),
+            id: None,
+        } = &seen[0]
+        else {
             panic!("first the session's directory")
         };
         assert_eq!(cwd, "/work");
@@ -827,9 +918,15 @@ mod tests {
     fn a_logs_first_line_tells_pi_from_claude() {
         let mut seen = Vec::new();
         let text = "{\"type\":\"session\",\"id\":\"s1\",\"cwd\":\"/w\"}\n{\"type\":\"message\",\"timestamp\":\"2026-12-27T13:09:16.000Z\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}}\n";
-        assert!(scan(text.as_bytes(), u64::MAX, "claude", &mut |line| seen.push(line)).unwrap());
+        assert!(
+            scan(text.as_bytes(), u64::MAX, "claude", &mut |line| seen
+                .push(line))
+            .unwrap()
+        );
         assert_eq!(seen.len(), 2);
-        let Line::Session { id: Some(id), .. } = &seen[0] else { panic!("first line is the session") };
+        let Line::Session { id: Some(id), .. } = &seen[0] else {
+            panic!("first line is the session")
+        };
         assert_eq!(id, "s1");
     }
 
@@ -838,6 +935,9 @@ mod tests {
         assert!(check_id("../../etc/passwd").is_err());
         assert!(check_id(".hidden").is_err());
         assert!(check_id("a/b").is_err());
-        assert_eq!(check_id(" 277bee78-f952-4847-8b30-eac0f2d9a9b8 ").unwrap(), "277bee78-f952-4847-8b30-eac0f2d9a9b8");
+        assert_eq!(
+            check_id(" 277bee78-f952-4847-8b30-eac0f2d9a9b8 ").unwrap(),
+            "277bee78-f952-4847-8b30-eac0f2d9a9b8"
+        );
     }
 }

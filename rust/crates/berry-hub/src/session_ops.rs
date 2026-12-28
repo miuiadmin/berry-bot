@@ -4,10 +4,10 @@
 
 use std::time::Duration;
 
+use axum::Json;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
-use axum::Json;
 use berry_protocol::{methods, native_session_metadata_key};
 use berry_store::SessionRow;
 use serde::Deserialize;
@@ -102,10 +102,7 @@ pub(crate) async fn patch_machine(
     let body = match body {
         Ok(Json(body)) => body,
         Err(rejection) => {
-            return Err(ApiError::bad_request(
-                "invalid_json",
-                rejection.body_text(),
-            ));
+            return Err(ApiError::bad_request("invalid_json", rejection.body_text()));
         }
     };
     state
@@ -329,9 +326,13 @@ fn said(content: &Value) -> Option<String> {
     if let Some(raw) = content.get("raw") {
         // An agent's own log line, as the old hub kept it: what was said is
         // its message's content.
-        let spoken = ["/content/data/message/content", "/content/message/content", "/message/content"]
-            .iter()
-            .find_map(|pointer| blocks(raw.pointer(pointer)));
+        let spoken = [
+            "/content/data/message/content",
+            "/content/message/content",
+            "/message/content",
+        ]
+        .iter()
+        .find_map(|pointer| blocks(raw.pointer(pointer)));
         return spoken.or_else(|| {
             let found = berry_store::extract_searchable_text(raw.get("content").unwrap_or(raw));
             (!found.is_empty()).then_some(found)
@@ -357,7 +358,10 @@ fn bounded(pairs: Vec<(String, String)>) -> Vec<berry_protocol::PromptHistory> {
     if kept.len() > SEED_MAX_MESSAGES {
         kept.drain(..kept.len() - SEED_MAX_MESSAGES);
     }
-    let mut total: usize = kept.iter().map(|message| message.text.chars().count()).sum();
+    let mut total: usize = kept
+        .iter()
+        .map(|message| message.text.chars().count())
+        .sum();
     while total > SEED_MAX_TOTAL_CHARS && kept.len() > 2 {
         total -= kept.remove(0).text.chars().count();
     }
@@ -431,17 +435,29 @@ mod tests {
     #[test]
     fn what_a_row_says_is_found_wherever_its_content_keeps_it() {
         // As the hub writes a row now.
-        assert_eq!(said(&json!({ "type": "text", "text": " fix the login " })).as_deref(), Some("fix the login"));
-        assert_eq!(said(&json!({ "type": "agent", "data": { "text": "done" } })).as_deref(), Some("done"));
+        assert_eq!(
+            said(&json!({ "type": "text", "text": " fix the login " })).as_deref(),
+            Some("fix the login")
+        );
+        assert_eq!(
+            said(&json!({ "type": "agent", "data": { "text": "done" } })).as_deref(),
+            Some("done")
+        );
         assert_eq!(
             said(&json!({ "type": "agent", "data": { "content": [{ "type": "thinking", "text": "…" }, { "type": "text", "text": "done" }] } })).as_deref(),
             Some("done")
         );
         // As a row brought over from the old hub keeps an agent's own log line.
         let line = |content: Value| json!({ "type": "legacy", "raw": { "meta": {}, "role": "user", "content": { "type": "output", "data": { "message": { "role": "user", "content": content } } } } });
-        assert_eq!(said(&line(json!("fix the login"))).as_deref(), Some("fix the login"));
         assert_eq!(
-            said(&line(json!([{ "type": "thinking", "thinking": "…" }, { "type": "text", "text": "done" }]))).as_deref(),
+            said(&line(json!("fix the login"))).as_deref(),
+            Some("fix the login")
+        );
+        assert_eq!(
+            said(&line(
+                json!([{ "type": "thinking", "thinking": "…" }, { "type": "text", "text": "done" }])
+            ))
+            .as_deref(),
             Some("done")
         );
         assert!(said(&json!({ "type": "tool", "tool": "read" })).is_none());
@@ -450,19 +466,37 @@ mod tests {
 
     #[test]
     fn the_conversation_drops_its_oldest_when_it_is_too_long() {
-        let pairs: Vec<(String, String)> = (0..60).map(|n| ("user".to_string(), format!("turn {n}"))).collect();
+        let pairs: Vec<(String, String)> = (0..60)
+            .map(|n| ("user".to_string(), format!("turn {n}")))
+            .collect();
         let kept = bounded(pairs);
         assert_eq!(kept.len(), SEED_MAX_MESSAGES);
         assert_eq!(kept[0].text, "turn 20");
         assert_eq!(kept.last().unwrap().text, "turn 59");
         let long: Vec<(String, String)> = (0..10)
-            .map(|_| ("assistant".to_string(), "x".repeat(SEED_MAX_TEXT_CHARS + 500)))
-            .chain(std::iter::once(("user".to_string(), "the last".to_string())))
+            .map(|_| {
+                (
+                    "assistant".to_string(),
+                    "x".repeat(SEED_MAX_TEXT_CHARS + 500),
+                )
+            })
+            .chain(std::iter::once((
+                "user".to_string(),
+                "the last".to_string(),
+            )))
             .collect();
         let kept = bounded(long);
-        assert!(kept.iter().map(|message| message.text.chars().count()).sum::<usize>() <= SEED_MAX_TOTAL_CHARS);
+        assert!(
+            kept.iter()
+                .map(|message| message.text.chars().count())
+                .sum::<usize>()
+                <= SEED_MAX_TOTAL_CHARS
+        );
         assert_eq!(kept.last().unwrap().text, "the last");
-        assert!(kept.iter().all(|message| message.text.chars().count() <= SEED_MAX_TEXT_CHARS));
+        assert!(
+            kept.iter()
+                .all(|message| message.text.chars().count() <= SEED_MAX_TEXT_CHARS)
+        );
     }
 
     #[test]
@@ -484,6 +518,12 @@ mod tests {
             row("user", None, "never taken"),
         ];
         let said = said_of(&rows);
-        assert_eq!(said, vec![("user".to_string(), "taken".to_string()), ("assistant".to_string(), "answered".to_string())]);
+        assert_eq!(
+            said,
+            vec![
+                ("user".to_string(), "taken".to_string()),
+                ("assistant".to_string(), "answered".to_string())
+            ]
+        );
     }
 }

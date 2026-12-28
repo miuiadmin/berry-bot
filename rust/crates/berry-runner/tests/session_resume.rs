@@ -372,7 +372,10 @@ async fn a_warm_dsh_session_runs_its_next_turn_on_the_same_process() {
     let calls = read_jsonl(&dir.join("rpc.jsonl"));
     let methods = methods_of(&calls);
     assert_eq!(methods.iter().filter(|m| **m == "session/new").count(), 1);
-    assert!(!methods.contains(&"session/close"), "kept warm: {methods:?}");
+    assert!(
+        !methods.contains(&"session/close"),
+        "kept warm: {methods:?}"
+    );
 
     // Turn 2 stays on the same process: no spawn, no resume, no new session.
     let (outcome, events) = run_turn(&runner, "turn_2", "again", None).await;
@@ -394,7 +397,10 @@ async fn a_warm_dsh_session_runs_its_next_turn_on_the_same_process() {
         2,
         "{methods:?}"
     );
-    assert!(!methods.contains(&"session/close"), "still warm: {methods:?}");
+    assert!(
+        !methods.contains(&"session/close"),
+        "still warm: {methods:?}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -435,8 +441,14 @@ async fn a_warm_dsh_session_keeps_its_bridges_and_stream_events_across_turns() {
     let calls = read_jsonl(&marker);
     let methods = methods_of(&calls);
     assert_eq!(methods.iter().filter(|m| **m == "session/new").count(), 1);
-    assert_eq!(methods.iter().filter(|m| **m == "session/prompt").count(), 2);
-    assert_eq!(methods.iter().filter(|m| **m == "session/resume").count(), 0);
+    assert_eq!(
+        methods.iter().filter(|m| **m == "session/prompt").count(),
+        2
+    );
+    assert_eq!(
+        methods.iter().filter(|m| **m == "session/resume").count(),
+        0
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

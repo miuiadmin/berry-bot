@@ -8,9 +8,9 @@
 
 mod auth;
 mod bind;
+mod bots;
 mod catalog;
 mod devices;
-mod bots;
 mod drafts;
 mod error;
 mod events;
@@ -39,14 +39,14 @@ mod usage;
 
 pub use auth::FirstUserOutcome;
 pub use bind::{BindCodeRow, BindRedeemOutcome};
+pub use bots::{
+    BOT_ITEM_EVENTS_LIMIT, BotItemEventRow, BotItemPatch, BotItemRow, BotPatch, BotRow, NewBot,
+    NewBotItem, NewBotItemEvent, NewSessionReceipt, OPEN_ITEM_STATUSES, SessionReceiptRow,
+};
 pub use catalog::{
     CatalogData, CatalogMachineRow, CatalogModelRow, CatalogSourceRow, CatalogState,
 };
 pub use devices::token_hash;
-pub use bots::{
-    BotItemEventRow, BotItemPatch, BotItemRow, BotPatch, BotRow, NewBot, NewBotItem,
-    NewBotItemEvent, NewSessionReceipt, SessionReceiptRow, BOT_ITEM_EVENTS_LIMIT, OPEN_ITEM_STATUSES,
-};
 pub use drafts::{DraftRow, NewDraft};
 pub use error::{Result, StoreError};
 pub use events::{TranscriptEventRow, TranscriptKinds};

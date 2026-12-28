@@ -705,7 +705,11 @@ pub async fn relay(
             } else {
                 ("bad-request", "the request body could not be read")
             };
-            record.finish("refused", Some(message.to_string()), Some(reason.to_string()));
+            record.finish(
+                "refused",
+                Some(message.to_string()),
+                Some(reason.to_string()),
+            );
             return response;
         }
     };

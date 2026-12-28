@@ -3068,8 +3068,11 @@ impl AgentAdapter for CodexAdapter {
         // attachments' paths are put in front: a command is looked for here.
         let bare = prompt.trim().to_string();
         // The prompt's attachments are named to the agent by path, before the text.
-        let prompt =
-            crate::attachments::prompt_with_references(&crate::history::with_history(&prompt, &ctx.history), &ctx.attachments, false);
+        let prompt = crate::attachments::prompt_with_references(
+            &crate::history::with_history(&prompt, &ctx.history),
+            &ctx.attachments,
+            false,
+        );
         if self.command.is_empty() {
             let message = "codex app-server command is empty".to_string();
             emit_error(&events, &ctx.turn_id, &message);

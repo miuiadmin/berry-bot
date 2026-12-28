@@ -941,6 +941,9 @@ async fn a_turn_a_restarted_runner_left_is_ended_and_its_prompt_taken_back() {
     let waiting = berry_hub::queue::active_turn(&hub.state, &session_id)
         .await
         .expect("the session waits on prompt B once more");
-    assert_eq!(waiting.turn_id, None, "no turn of the old runner is tracked");
+    assert_eq!(
+        waiting.turn_id, None,
+        "no turn of the old runner is tracked"
+    );
     assert_eq!(waiting.prompt_message_id.as_deref(), Some("cm-b"));
 }

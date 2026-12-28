@@ -480,8 +480,7 @@ pub fn parse_claude_line_at(
                     // assistant frame that ends the call may carry no usage of
                     // its own, and the result's usage is the turn's sum.
                     Some("message_start") => {
-                        if let Some(usage) =
-                            event.get("message").and_then(|m| m.get("usage"))
+                        if let Some(usage) = event.get("message").and_then(|m| m.get("usage"))
                             && let Some(context) = call_context_tokens(Some(usage))
                         {
                             state.last_call_context_tokens = Some(context);
@@ -1304,8 +1303,7 @@ impl AgentAdapter for ClaudeAdapter {
         // The conversation kept for the agent comes first, then its
         // attachments named by path, then the text.
         let prompt = crate::history::with_history(&prompt, &ctx.history);
-        let prompt =
-            crate::attachments::prompt_with_references(&prompt, &ctx.attachments, false);
+        let prompt = crate::attachments::prompt_with_references(&prompt, &ctx.attachments, false);
         let resume_id = ctx
             .native_session_id
             .clone()

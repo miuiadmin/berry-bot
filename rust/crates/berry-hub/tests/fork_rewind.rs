@@ -934,10 +934,7 @@ async fn rewind_advances_epoch_notifies_and_resets_cursor() {
         Some(CLIENT_TOKEN),
     )
     .await;
-    assert_eq!(
-        event_ids(&body),
-        vec!["evt-1:r1", "evt-2:r1", "evt-new"]
-    );
+    assert_eq!(event_ids(&body), vec!["evt-1:r1", "evt-2:r1", "evt-new"]);
     assert_eq!(body["events"][2]["epoch"], 1);
     assert_eq!(body["events"][2]["seq"], 3);
     // A cursor at the start of the new epoch reads all it holds, the kept

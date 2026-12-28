@@ -186,15 +186,9 @@ pub fn apply_remote_snapshot(
         }
         let kind = stream.kind.unwrap_or(StreamKind::Text);
         let text = stream.text.clone().unwrap_or_default();
-        let offset = stream
-            .offset
-            .unwrap_or_else(|| text.chars().count() as u64);
-        let mut buf = StreamBuffer::new(
-            &stream.stream_id,
-            kind,
-            stream.turn_id.clone(),
-            stream.seq,
-        );
+        let offset = stream.offset.unwrap_or_else(|| text.chars().count() as u64);
+        let mut buf =
+            StreamBuffer::new(&stream.stream_id, kind, stream.turn_id.clone(), stream.seq);
         buf.text = text.clone();
         buf.offset = offset;
         buf.seq = stream.seq;

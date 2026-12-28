@@ -435,9 +435,7 @@ impl AcpTurnState {
                         }
                         None
                     }
-                    crate::dsh_bridges::Notice::PlanMode { .. } => {
-                        Some(notice_message(&notice))
-                    }
+                    crate::dsh_bridges::Notice::PlanMode { .. } => Some(notice_message(&notice)),
                     // DSH jobs (background commands / subagents / workflows)
                     // are the background axis: map them to background.started /
                     // background.finished so a job that settles does not later
@@ -514,12 +512,11 @@ impl AcpTurnState {
                         blocked_message,
                     } => {
                         if operation == "clear" {
-                            let _ = events.send(AdapterEvent::new(
-                                BerryEventPayload::GoalCleared {
+                            let _ =
+                                events.send(AdapterEvent::new(BerryEventPayload::GoalCleared {
                                     goal_id: (!goal_id.is_empty()).then(|| goal_id.clone()),
                                     reason: Some("cleared".to_string()),
-                                },
-                            ));
+                                }));
                         } else if let Some(objective) = objective {
                             let status = match phase.as_deref() {
                                 Some("paused") => GoalStatus::Paused,
@@ -549,9 +546,8 @@ impl AcpTurnState {
                                 created_at: None,
                                 updated_at: Some(now_ms),
                             };
-                            let _ = events.send(AdapterEvent::new(
-                                BerryEventPayload::GoalUpdated { goal },
-                            ));
+                            let _ = events
+                                .send(AdapterEvent::new(BerryEventPayload::GoalUpdated { goal }));
                         }
                         None
                     }
@@ -1278,14 +1274,17 @@ async fn handle_permission(id: Value, params: Option<&Value>, ctx: &ReaderCtx) {
     // person deciding sees what the tool is about to do.
     let (session_id, turn_id, title, input) = {
         let state = lock_or_recover(&ctx.state);
-        let known = tool_call_id
-            .as_deref()
-            .and_then(|id| state.tools.get(id));
+        let known = tool_call_id.as_deref().and_then(|id| state.tools.get(id));
         let title = title.or_else(|| {
             known.and_then(|record| record.title.clone().or_else(|| record.name.clone()))
         });
         let input = input.or_else(|| known.and_then(|record| record.input.clone()));
-        (state.session_id.clone(), state.turn_id.clone(), title, input)
+        (
+            state.session_id.clone(),
+            state.turn_id.clone(),
+            title,
+            input,
+        )
     };
     // Broker waiters are bound to this session so a response addressed to
     // another session can never resolve this request (M-04).
@@ -2886,10 +2885,7 @@ impl AcpAdapter {
         format!(
             "{}|{}|{}|{}|{}|{}",
             self.flavor.unwrap_or(""),
-            ctx.session_config
-                .permission_mode
-                .as_deref()
-                .unwrap_or(""),
+            ctx.session_config.permission_mode.as_deref().unwrap_or(""),
             ctx.cwd
                 .as_ref()
                 .map(|path| path.to_string_lossy().to_string())
@@ -3000,7 +2996,8 @@ impl AcpAdapter {
             *state = next;
         }
         *lock_or_recover(&warm.question_turn_id) = ctx.turn_id.clone();
-        warm.events.set_native_session_id(warm.native_session_id.clone());
+        warm.events
+            .set_native_session_id(warm.native_session_id.clone());
         tracing::info!(
             session_id = %ctx.session_id,
             native_session_id = %warm.native_session_id,
@@ -3435,14 +3432,7 @@ impl AgentAdapter for AcpAdapter {
                 )),
                 (false, true) => Some((
                     "session/load",
-                    start_request(
-                        &conn,
-                        "session/load",
-                        params,
-                        RESUME_TIMEOUT,
-                        &ctx.cancel,
-                    )
-                    .await,
+                    start_request(&conn, "session/load", params, RESUME_TIMEOUT, &ctx.cancel).await,
                 )),
                 (false, false) => None,
             };
@@ -3616,7 +3606,10 @@ impl AgentAdapter for AcpAdapter {
             return outcome;
         }
         // The process is going away: its unfinished jobs are lost.
-        for event in lock_or_recover(&state).background.flush_lost("process_exit") {
+        for event in lock_or_recover(&state)
+            .background
+            .flush_lost("process_exit")
+        {
             let _ = events.send(event);
         }
         permission_cancel.cancel();
@@ -3749,9 +3742,7 @@ async fn drive_acp_prompt(
                     );
                     emit_notice(
                         events,
-                        &format!(
-                            "The agent did not answer the switch to model {model} in time."
-                        ),
+                        &format!("The agent did not answer the switch to model {model} in time."),
                     );
                 }
             }
@@ -3954,8 +3945,7 @@ async fn drive_acp_prompt(
             }
         }
     };
-    let clean = outcome.outcome == "completed"
-        || (outcome.outcome == "cancelled" && clean_cancel);
+    let clean = outcome.outcome == "completed" || (outcome.outcome == "cancelled" && clean_cancel);
     (outcome, clean)
 }
 

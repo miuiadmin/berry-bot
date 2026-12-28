@@ -86,7 +86,11 @@ impl RestartRuns {
             .map(|kept| kept.run.clone())
     }
 
-    async fn get(&self, namespace: Option<&str>, run_id: &str) -> Option<(RestartRun, Arc<AtomicBool>)> {
+    async fn get(
+        &self,
+        namespace: Option<&str>,
+        run_id: &str,
+    ) -> Option<(RestartRun, Arc<AtomicBool>)> {
         let runs = self.runs.lock().await;
         runs.iter()
             .find(|kept| kept.run.run_id == run_id && kept.run.namespace.as_deref() == namespace)
@@ -104,7 +108,10 @@ impl RestartRuns {
         let now = crate::state::now_ms();
         let mut kept: Vec<KeptRun> = Vec::with_capacity(RUNS_KEPT);
         for entry in runs.drain(..).rev() {
-            let ended_long_ago = entry.run.finished_at.is_some_and(|at| now - at > RUN_KEPT_FOR_MS);
+            let ended_long_ago = entry
+                .run
+                .finished_at
+                .is_some_and(|at| now - at > RUN_KEPT_FOR_MS);
             if kept.len() < RUNS_KEPT && !ended_long_ago {
                 kept.push(entry);
             }
@@ -115,7 +122,11 @@ impl RestartRuns {
     }
 
     async fn is_running(&self) -> bool {
-        self.runs.lock().await.iter().any(|kept| kept.run.state == "running")
+        self.runs
+            .lock()
+            .await
+            .iter()
+            .any(|kept| kept.run.state == "running")
     }
 }
 
@@ -144,7 +155,11 @@ fn yes() -> bool {
 }
 
 /// The sessions a run would act on, with whether a turn runs in each.
-async fn scope(state: &AppState, caller: &Caller, body: &RestartSessionsBody) -> Result<Vec<(SessionRow, bool)>, ApiError> {
+async fn scope(
+    state: &AppState,
+    caller: &Caller,
+    body: &RestartSessionsBody,
+) -> Result<Vec<(SessionRow, bool)>, ApiError> {
     let rows = state
         .store
         .list_sessions_filtered(
@@ -160,7 +175,10 @@ async fn scope(state: &AppState, caller: &Caller, body: &RestartSessionsBody) ->
     let mut out = Vec::new();
     for row in rows {
         if let Some(machines) = body.machine_ids.as_deref()
-            && row.machine_id.as_deref().is_none_or(|machine| !machines.iter().any(|id| id == machine))
+            && row
+                .machine_id
+                .as_deref()
+                .is_none_or(|machine| !machines.iter().any(|id| id == machine))
         {
             continue;
         }
@@ -197,7 +215,8 @@ async fn start(
     let sessions = scope(&state, &caller, &body).await?;
     let mut plan = Vec::with_capacity(sessions.len());
     let mut queued = 0usize;
-    let mut by_reason: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut by_reason: std::collections::BTreeMap<String, usize> =
+        std::collections::BTreeMap::new();
     for (row, busy) in &sessions {
         let able = can_restart(&state, row).await;
         if able {
@@ -220,7 +239,10 @@ async fn start(
         "byReason": by_reason,
     });
     if body.dry_run {
-        return Ok((StatusCode::OK, Json(json!({ "plan": { "sessions": plan }, "counts": counts }))));
+        return Ok((
+            StatusCode::OK,
+            Json(json!({ "plan": { "sessions": plan }, "counts": counts })),
+        ));
     }
     if state.session_restarts.is_running().await {
         return Err(ApiError::conflict(
@@ -248,7 +270,10 @@ async fn start(
         run_id.clone(),
         cancel,
     ));
-    Ok((StatusCode::ACCEPTED, Json(json!({ "runId": run_id, "status": "running" }))))
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({ "runId": run_id, "status": "running" })),
+    ))
 }
 
 async fn record(state: &AppState, run_id: &str, update: impl FnOnce(&mut RestartRun)) {
@@ -292,7 +317,15 @@ async fn run_restart_all(
             result.reason = Some("the machine's runner is not connected".to_string());
         } else if busy {
             if include_busy {
-                if let Err(err) = dispatch_cancel(&state, &caller, &row.id, None, Some("session restarted by maintenance")).await {
+                if let Err(err) = dispatch_cancel(
+                    &state,
+                    &caller,
+                    &row.id,
+                    None,
+                    Some("session restarted by maintenance"),
+                )
+                .await
+                {
                     result.status = "failed".to_string();
                     result.code = Some(err.code);
                     result.reason = Some(err.message);
@@ -326,7 +359,12 @@ async fn run_restart_all(
     }
     record(&state, &run_id, |run| {
         if run.state == "running" {
-            run.state = if cancel.load(Ordering::SeqCst) { "cancelled" } else { "done" }.to_string();
+            run.state = if cancel.load(Ordering::SeqCst) {
+                "cancelled"
+            } else {
+                "done"
+            }
+            .to_string();
         }
         run.finished_at = Some(crate::state::now_ms());
     })

@@ -14,7 +14,11 @@ pub fn with_history(prompt: &str, history: &[PromptHistory]) -> String {
     }
     let mut said = String::with_capacity(history.len() * 64 + prompt.len());
     for message in history {
-        let who = if message.role == "assistant" { "assistant" } else { "user" };
+        let who = if message.role == "assistant" {
+            "assistant"
+        } else {
+            "user"
+        };
         said.push_str(who);
         said.push_str(": ");
         said.push_str(message.text.trim());
@@ -34,12 +38,21 @@ mod tests {
     #[test]
     fn the_conversation_precedes_the_prompt() {
         let history = vec![
-            PromptHistory { role: "user".into(), text: "fix the login".into() },
-            PromptHistory { role: "assistant".into(), text: "Done.".into() },
+            PromptHistory {
+                role: "user".into(),
+                text: "fix the login".into(),
+            },
+            PromptHistory {
+                role: "assistant".into(),
+                text: "Done.".into(),
+            },
         ];
         let prompt = with_history("now the logout", &history);
         assert!(prompt.starts_with("The conversation so far"));
-        assert!(prompt.contains("<conversation>\nuser: fix the login\nassistant: Done.\n</conversation>"));
+        assert!(
+            prompt
+                .contains("<conversation>\nuser: fix the login\nassistant: Done.\n</conversation>")
+        );
         assert!(prompt.ends_with("Now the request:\nnow the logout"));
         assert_eq!(with_history("plain", &[]), "plain");
     }

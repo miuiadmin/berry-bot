@@ -17,11 +17,11 @@
 //! sites name this process's own executable.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use berry_protocol::{RunnerUpgradeParams, RunnerUpgradeResult, RpcError};
+use berry_protocol::{RpcError, RunnerUpgradeParams, RunnerUpgradeResult};
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
@@ -321,9 +321,8 @@ fn take_start_on_upgraded(target: &Path) -> Result<bool, String> {
         return Ok(false);
     }
     let previous = beside(target, ".prev");
-    let put_back = std::fs::copy(&previous, beside(target, ".back")).and_then(|_| {
-        std::fs::rename(beside(target, ".back"), target)
-    });
+    let put_back = std::fs::copy(&previous, beside(target, ".back"))
+        .and_then(|_| std::fs::rename(beside(target, ".back"), target));
     let _ = std::fs::remove_file(&mark);
     tracing::error!(
         starts,
@@ -358,9 +357,7 @@ fn apply_staged_at(target: &Path) -> Result<bool, String> {
             std::fs::copy(target, beside(target, ".prev"))
                 .map_err(|err| format!("the executable as it is could not be kept: {err}"))?;
             std::fs::rename(&staged, target).map_err(|err| {
-                format!(
-                    "the build beside the executable could not be put in its place: {err}"
-                )
+                format!("the build beside the executable could not be put in its place: {err}")
             })?;
             mark_upgraded(target);
             let _ = std::fs::remove_file(beside(target, ".next.sha256"));
@@ -426,10 +423,7 @@ pub async fn upgrade(
             "a runner cannot be replaced while it runs on this platform",
         ));
     }
-    let previous = tokio::task::spawn_blocking(own_sha)
-        .await
-        .ok()
-        .flatten();
+    let previous = tokio::task::spawn_blocking(own_sha).await.ok().flatten();
     let wanted = params.sha256.trim().to_ascii_lowercase();
     if previous.as_deref() == Some(wanted.as_str()) {
         if let Some(executable) = executable() {
@@ -584,10 +578,8 @@ mod tests {
 
     /// A directory holding a stand-in executable with `content`, and its path.
     fn stand_in(tag: &str, content: &[u8]) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "berry-upgrade-test-{}-{tag}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("berry-upgrade-test-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("berry-runner");
@@ -656,7 +648,12 @@ mod tests {
         let mut parts = platform.split('-');
         let (os, arch) = (parts.next().unwrap(), parts.next().unwrap());
         assert!(parts.next().is_none());
-        let word = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+        let word = |part: &str| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        };
         assert!(word(os) && word(arch));
     }
 
@@ -718,10 +715,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_fetched_build_is_checked_before_it_is_put_beside_the_executable() {
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
         let exe = stand_in("fetched", b"the build running");
         let (origin, asked) = serve_once("200 OK", b"the build fetched".to_vec()).await;
         let fetched = sha(b"the build fetched");
@@ -739,16 +733,16 @@ mod tests {
         assert!(!beside(&exe, ".download").exists());
         let request = asked.lock().unwrap().clone();
         assert!(request.starts_with("GET /api/v1/runner-builds/build%201/content HTTP/1.1"));
-        assert!(request.contains("authorization: Bearer a-grant"), "{request}");
+        assert!(
+            request.contains("authorization: Bearer a-grant"),
+            "{request}"
+        );
         clean(&exe);
     }
 
     #[tokio::test]
     async fn a_build_that_does_not_hash_to_what_the_hub_said_is_not_kept() {
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
         let exe = stand_in("corrupt", b"the build running");
         let (origin, _) = serve_once("200 OK", b"another build".to_vec()).await;
         let answer = stage_beside(
@@ -767,10 +761,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_build_larger_than_the_hub_said_is_not_kept() {
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
         let exe = stand_in("large", b"the build running");
         let (origin, _) = serve_once("200 OK", b"the build fetched".to_vec()).await;
         let answer = stage_beside(
@@ -787,10 +778,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_build_the_hub_does_not_hand_over_is_not_kept() {
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
         let exe = stand_in("refused", b"the build running");
         let (origin, _) = serve_once("404 Not Found", b"{}".to_vec()).await;
         let answer = stage_beside(

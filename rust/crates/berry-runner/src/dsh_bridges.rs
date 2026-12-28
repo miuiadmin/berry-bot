@@ -600,7 +600,11 @@ async fn ask(
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     );
-    let turn_id = side.turn_id.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    let turn_id = side
+        .turn_id
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
     let record = crate::acp::ask_question_record(
         request_id.clone(),
         &side.session_id,
@@ -1126,7 +1130,8 @@ fn parse_notice(raw: &Value) -> Option<Notice> {
             goal_id: optional_short(raw.get("goalId"), 128)?.unwrap_or_default(),
             objective: optional_bounded(raw.get("objective"), 2000)?,
             phase: optional_short(raw.get("phase"), 32)?,
-            revision: finite_in_range(raw.get("revision"), 1_000_000_000.0).map(|value| value as i64),
+            revision: finite_in_range(raw.get("revision"), 1_000_000_000.0)
+                .map(|value| value as i64),
             blocked_message: optional_short(raw.get("blockedMessage"), 400)?,
         },
         _ => return None,
@@ -1235,7 +1240,10 @@ pub fn notice_message(notice: &Notice) -> String {
                 .to_string()
         }
         Notice::CompactionEnd { error } => {
-            format!("DSH context compaction failed: {}", clean_error_detail(error))
+            format!(
+                "DSH context compaction failed: {}",
+                clean_error_detail(error)
+            )
         }
         Notice::ToolRunning { name, elapsed_ms } => format!(
             "DSH is still running a tool{}: {}s so far without returning.",
@@ -1275,7 +1283,10 @@ pub fn notice_message(notice: &Notice) -> String {
             if *active { "on" } else { "off" }
         ),
         Notice::JobStarted {
-            job_id, label, kind, ..
+            job_id,
+            label,
+            kind,
+            ..
         } => format!(
             "DSH started a background job {}{}{}.",
             job_id,

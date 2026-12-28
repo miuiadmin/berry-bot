@@ -86,6 +86,9 @@ mod tests {
         assert_eq!(unrestricted_permission_mode("dsh"), Some("yolo"));
         assert_eq!(unrestricted_permission_mode("agy"), Some("always-proceed"));
         assert_eq!(unrestricted_permission_mode("pi"), None);
-        assert_eq!(unrestricted_permission_mode("whatever"), Some("bypassPermissions"));
+        assert_eq!(
+            unrestricted_permission_mode("whatever"),
+            Some("bypassPermissions")
+        );
     }
 }

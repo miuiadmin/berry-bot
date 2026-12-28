@@ -112,7 +112,8 @@ fn required_field<'a>(value: &'a Option<String>, name: &str) -> Result<&'a str, 
 /// the session.
 fn working_dir(request: &LocalRequest) -> Result<PathBuf, RpcError> {
     Ok(absolute(&expand_home(Path::new(required_field(
-        &request.cwd, "cwd",
+        &request.cwd,
+        "cwd",
     )?))))
 }
 
@@ -157,15 +158,14 @@ pub fn handle(
         }
         "listDirectory" => {
             let path = absolute(&expand_home(Path::new(required_field(
-                &request.path, "path",
+                &request.path,
+                "path",
             )?)));
             response.entries = Some(list_directory(&path)?);
         }
         "pathExists" => {
-            response.exists = Some(expand_home(Path::new(required_field(
-                &request.path, "path",
-            )?))
-            .exists());
+            response.exists =
+                Some(expand_home(Path::new(required_field(&request.path, "path")?)).exists());
         }
         "readFile" => {
             let path = expand_home(Path::new(required_field(&request.path, "path")?));
@@ -443,7 +443,11 @@ fn user_commands_dir(agent: &str) -> Option<PathBuf> {
     let home = home()?;
     match agent {
         "claude" | "codex" => agent_config_dir(agent).map(|config| {
-            config.join(if agent == "claude" { "commands" } else { "prompts" })
+            config.join(if agent == "claude" {
+                "commands"
+            } else {
+                "prompts"
+            })
         }),
         "opencode" => Some(
             std::env::var_os("XDG_CONFIG_HOME")
@@ -471,8 +475,8 @@ fn project_commands_dir(dir: &Path, agent: &str) -> Option<PathBuf> {
 /// installation (`<config>/plugins/installed_plugins.json`, as Claude writes
 /// it) and its name — the key before the last `@`.
 fn installed_plugins(agent: &str) -> Vec<(String, PathBuf)> {
-    let Some(installed) = agent_config_dir(agent)
-        .map(|config| config.join("plugins").join("installed_plugins.json"))
+    let Some(installed) =
+        agent_config_dir(agent).map(|config| config.join("plugins").join("installed_plugins.json"))
     else {
         return Vec::new();
     };
@@ -544,7 +548,9 @@ fn skill_roots(cwd: &Path, agent: &str) -> Vec<(String, PathBuf)> {
 /// however they are quoted or folded.
 fn split_frontmatter(text: &str) -> (HashMap<String, String>, String) {
     let mut fields = HashMap::new();
-    let mut lines = text.split('\n').map(|line| line.strip_suffix('\r').unwrap_or(line));
+    let mut lines = text
+        .split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line));
     if lines.next() != Some("---") {
         return (fields, text.trim().to_string());
     }
@@ -735,7 +741,12 @@ fn skills(cwd: &Path, agent: &str) -> Vec<LocalSkill> {
             }
         }
     }
-    all.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.name.cmp(&b.name)));
+    all.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then(a.name.cmp(&b.name))
+    });
     all
 }
 
@@ -755,7 +766,8 @@ pub fn lookup_skill(cwd: &Path, agent: &str, name: &str) -> Option<LocalSkill> {
 /// under the directory with `:` between the parts, as the agent names them.
 fn commands_under(dir: &Path, source: &str, plugin: Option<&str>) -> Vec<LocalSlashCommand> {
     let mut commands = Vec::new();
-    let mut queue: VecDeque<(PathBuf, Vec<String>)> = VecDeque::from([(dir.to_path_buf(), Vec::new())]);
+    let mut queue: VecDeque<(PathBuf, Vec<String>)> =
+        VecDeque::from([(dir.to_path_buf(), Vec::new())]);
     while let Some((current, segments)) = queue.pop_front() {
         let Ok(entries) = fs::read_dir(&current) else {
             continue;
@@ -827,10 +839,7 @@ fn commands_under(dir: &Path, source: &str, plugin: Option<&str>) -> Vec<LocalSl
 /// plugin's, and a plugin's over the user's; sorted by name.
 fn slash_commands(cwd: &Path, agent: &str) -> Vec<LocalSlashCommand> {
     let mut by_name: HashMap<String, LocalSlashCommand> = HashMap::new();
-    fn add(
-        command: LocalSlashCommand,
-        by_name: &mut HashMap<String, LocalSlashCommand>,
-    ) {
+    fn add(command: LocalSlashCommand, by_name: &mut HashMap<String, LocalSlashCommand>) {
         by_name.insert(command.name.clone(), command);
     }
     if let Some(dir) = user_commands_dir(agent) {
@@ -853,7 +862,12 @@ fn slash_commands(cwd: &Path, agent: &str) -> Vec<LocalSlashCommand> {
         }
     }
     let mut all: Vec<LocalSlashCommand> = by_name.into_values().collect();
-    all.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.name.cmp(&b.name)));
+    all.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then(a.name.cmp(&b.name))
+    });
     all
 }
 
@@ -1048,7 +1062,10 @@ fn search_files(cwd: &Path, query: &str, limit: usize) -> Vec<String> {
 
 fn finish_search(mut hits: Vec<(Match, usize, String)>, limit: usize) -> Vec<String> {
     hits.sort();
-    hits.into_iter().take(limit).map(|(_, _, path)| path).collect()
+    hits.into_iter()
+        .take(limit)
+        .map(|(_, _, path)| path)
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -1173,10 +1190,7 @@ enum Want {
     /// `git diff --numstat`, of what is staged or of the working tree alone.
     Numstat { staged: bool },
     /// The diff of one file.
-    Diff {
-        path: String,
-        staged: Option<bool>,
-    },
+    Diff { path: String, staged: Option<bool> },
 }
 
 /// `git status --porcelain=v2 --branch`: the branch, every changed file with
@@ -1230,7 +1244,10 @@ fn parse_count(raw: &str) -> Option<i64> {
 
 /// `git diff --numstat`: the text Git printed, and by path the lines added
 /// and removed (`None` where Git writes `-`: a binary file).
-fn git_numstat(cwd: &Path, staged: bool) -> Result<(String, HashMap<String, (Option<i64>, Option<i64>)>), RpcError> {
+fn git_numstat(
+    cwd: &Path,
+    staged: bool,
+) -> Result<(String, HashMap<String, (Option<i64>, Option<i64>)>), RpcError> {
     let text = if staged {
         run_git(cwd, &["diff", "--numstat", "--cached"])?
     } else {

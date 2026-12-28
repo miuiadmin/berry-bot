@@ -24,9 +24,7 @@ use tokio::time::{Duration, Instant, MissedTickBehavior, interval_at};
 use crate::auth::{bearer_from_headers, token_matches};
 use crate::error::ApiError;
 use crate::state::{AppState, CONNECTION_BUFFER, RunnerHandle, broadcast_event, now_ms};
-use crate::ws_util::{
-    notification, rpc_error, rpc_result, send_value, with_runner_ws_limits,
-};
+use crate::ws_util::{notification, rpc_error, rpc_result, send_value, with_runner_ws_limits};
 
 /// Maximum events accepted in one `runner.event` batch (M-11). Larger batches
 /// are rejected whole with RPC error `too_large` and nothing is persisted.
@@ -307,13 +305,8 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
             // them: they wait for its word (`keeps_turns`), and no longer
             // than the hub waits for a runner that never comes back
             // (`queue::SUSPENDED_TURN_MAX_MS`).
-            crate::queue::clear_machine_active_turns_if_current(
-                &state,
-                &mid,
-                conn_id,
-                keeps_turns,
-            )
-            .await;
+            crate::queue::clear_machine_active_turns_if_current(&state, &mid, conn_id, keeps_turns)
+                .await;
             // Running background tasks cannot survive the runner process
             // going away: tombstone them with `background.lost` (D-08). A
             // runner that keeps its turns across a reconnect may well still be

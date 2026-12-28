@@ -146,9 +146,12 @@ async fn create_draft(
             .map_err(ApiError::from_store)?
         {
             if existing.session_id == id {
-                return Ok((StatusCode::OK, Json(DraftResponse {
-                    draft: to_dto(existing),
-                })));
+                return Ok((
+                    StatusCode::OK,
+                    Json(DraftResponse {
+                        draft: to_dto(existing),
+                    }),
+                ));
             }
             return Err(ApiError::conflict(
                 "conflict",
@@ -192,9 +195,10 @@ async fn create_draft(
         })
         .await
         .map_err(ApiError::from_store)?;
-    Ok((StatusCode::CREATED, Json(DraftResponse {
-        draft: to_dto(row),
-    })))
+    Ok((
+        StatusCode::CREATED,
+        Json(DraftResponse { draft: to_dto(row) }),
+    ))
 }
 
 /// `PATCH /api/v1/sessions/{id}/drafts/{draftId}` `{text?, attachments?}` ->
@@ -244,9 +248,7 @@ async fn update_draft(
                 format!("draft {draft_id} not found in session {id}"),
             )
         })?;
-    Ok(Json(DraftResponse {
-        draft: to_dto(row),
-    }))
+    Ok(Json(DraftResponse { draft: to_dto(row) }))
 }
 
 /// `DELETE /api/v1/sessions/{id}/drafts/{draftId}` -> 204.

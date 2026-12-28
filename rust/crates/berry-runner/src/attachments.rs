@@ -77,7 +77,13 @@ pub fn prompt_with_references(
 fn safe_component(raw: &str) -> String {
     let kept: String = raw
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.') { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     if kept.is_empty() {
         "_".to_string()
@@ -136,10 +142,7 @@ pub async fn fetch(
         );
     };
     if let Err(err) = tokio::fs::create_dir_all(&dir).await {
-        return (
-            had,
-            vec![format!("attachments could not be kept: {err}")],
-        );
+        return (had, vec![format!("attachments could not be kept: {err}")]);
     }
     let client = crate::relay_calls::http().clone();
     for (index, attachment) in attachments.iter().enumerate() {
@@ -152,7 +155,11 @@ pub async fn fetch(
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| "attachment".to_string());
         let missed_one = |why: String| format!("{}: {why}", name);
-        let Some(token) = attachment.download_token.as_deref().filter(|t| !t.is_empty()) else {
+        let Some(token) = attachment
+            .download_token
+            .as_deref()
+            .filter(|t| !t.is_empty())
+        else {
             missed.push(missed_one("the hub sent no grant to fetch it".into()));
             continue;
         };

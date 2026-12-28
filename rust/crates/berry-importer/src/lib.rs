@@ -176,6 +176,7 @@ pub struct ImportReport {
     pub duration_ms: u64,
 }
 
+pub use bots::{import_legacy_bots, import_legacy_bots_async};
 pub use catalog::{CatalogImportReport, import_catalog, import_catalog_async};
 pub use claude_transcript::{
     import_claude_transcripts, import_claude_transcripts_async, scan_claude_transcripts,
@@ -201,4 +202,3 @@ pub use pi_transcript::{
     scan_pi_sessions,
 };
 pub use tasks::{import_legacy_tasks, import_legacy_tasks_async};
-pub use bots::{import_legacy_bots, import_legacy_bots_async};

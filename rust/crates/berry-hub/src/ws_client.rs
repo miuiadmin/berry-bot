@@ -12,8 +12,8 @@ use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use berry_protocol::{
-    AnyFrame, ClientSubscribeParams, ClientSubscribeScopeParams, ClientVisibilityParams, EventBatchKind,
-    EventCursor, HubEventNotification, HubSnapshotRequired, methods,
+    AnyFrame, ClientSubscribeParams, ClientSubscribeScopeParams, ClientVisibilityParams,
+    EventBatchKind, EventCursor, HubEventNotification, HubSnapshotRequired, methods,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
@@ -310,7 +310,11 @@ async fn send_snapshot_required(
         reason,
     })
     .unwrap_or_else(|_| json!({"sessionId": session_id}));
-    send_value(out_tx, &notification(methods::HUB_SNAPSHOT_REQUIRED, params)).await
+    send_value(
+        out_tx,
+        &notification(methods::HUB_SNAPSHOT_REQUIRED, params),
+    )
+    .await
 }
 
 async fn drop_subscription(

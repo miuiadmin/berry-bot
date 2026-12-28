@@ -2231,7 +2231,10 @@ mod tests {
         assert_eq!(plan.model.as_deref(), Some("glm-5.4[1m]"));
         let claude = plan.launch.as_ref().unwrap().claude.as_ref().unwrap();
         assert_eq!(claude.base_url, "https://home.example.com");
-        assert!(claude.key_here, "the machine already holds this gateway's key");
+        assert!(
+            claude.key_here,
+            "the machine already holds this gateway's key"
+        );
         assert!(plan.relay_sources.is_empty());
         // Seats: the model on every seat, the gateway's fast model on the
         // small-work one; the opposite auth var and cloud selectors blanked.

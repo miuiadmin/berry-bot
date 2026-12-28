@@ -57,10 +57,7 @@ pub fn router() -> Router<AppState> {
             "/api/v1/runner-builds/{id}",
             axum::routing::delete(delete_runner_build),
         )
-        .route(
-            "/api/v1/machines/{id}/upgrade-runner",
-            post(upgrade_runner),
-        )
+        .route("/api/v1/machines/{id}/upgrade-runner", post(upgrade_runner))
 }
 
 /// One grant: the build it opens and when it stops doing so.
@@ -156,14 +153,10 @@ async fn upload_runner_build(
             "the body must be the runner's executable, not an archive of it",
         ));
     }
-    let put = state
-        .blobs
-        .put_bytes(&bytes)
-        .await
-        .map_err(|err| {
-            tracing::error!(error = %err, "blob write failed");
-            ApiError::internal("failed to store the build")
-        })?;
+    let put = state.blobs.put_bytes(&bytes).await.map_err(|err| {
+        tracing::error!(error = %err, "blob write failed");
+        ApiError::internal("failed to store the build")
+    })?;
     let row = state
         .store
         .insert_runner_build(&NewRunnerBuild {
@@ -483,7 +476,10 @@ async fn send_upgrade(
 /// What the answer says of what the runner did.
 fn message_for(state: &str, build: &RunnerBuildRow) -> String {
     match state {
-        "restarting" => format!("the machine's runner is restarting on build {}", build.version),
+        "restarting" => format!(
+            "the machine's runner is restarting on build {}",
+            build.version
+        ),
         "staged" => format!(
             "build {} is in place on the machine; its runner changes to it when nothing is running",
             build.version
@@ -556,13 +552,7 @@ async fn upgrade_runner(
     // nothing to wait for. The prompts are the hub's own to settle after.
     let mut cancelled_turns = 0usize;
     if mode == "forced" {
-        let busy: Vec<String> = state
-            .active_turns
-            .read()
-            .await
-            .keys()
-            .cloned()
-            .collect();
+        let busy: Vec<String> = state.active_turns.read().await.keys().cloned().collect();
         for session_id in busy {
             let Ok(Some(session)) = state.store.get_session(&session_id).await else {
                 continue;
@@ -637,18 +627,19 @@ const ASK_AGAIN_MS: i64 = 10 * 60 * 1000;
 
 /// When each machine's runner was last sent to the build it is still not on.
 fn asked() -> &'static std::sync::Mutex<HashMap<String, (String, i64)>> {
-    static ASKED: std::sync::OnceLock<
-        std::sync::Mutex<HashMap<String, (String, i64)>>,
-    > = std::sync::OnceLock::new();
+    static ASKED: std::sync::OnceLock<std::sync::Mutex<HashMap<String, (String, i64)>>> =
+        std::sync::OnceLock::new();
     ASKED.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
 
 fn asked_recently(machine_id: &str, build_sha256: &str) -> bool {
     let asked = asked();
-    let asked = asked.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    asked.get(machine_id).is_some_and(|(sha256, at)| {
-        sha256 == build_sha256 && now_ms() - *at < ASK_AGAIN_MS
-    })
+    let asked = asked
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    asked
+        .get(machine_id)
+        .is_some_and(|(sha256, at)| sha256 == build_sha256 && now_ms() - *at < ASK_AGAIN_MS)
 }
 
 fn note_asked(machine_id: &str, build_sha256: &str) {
@@ -686,7 +677,12 @@ pub async fn bring_runners_to_builds(state: &AppState) -> usize {
             }
             // Too old a runner, no build for its platform, or it went away
             // between the listing and the look: nothing to send.
-            Err(err) if matches!(err.code.as_str(), "runner_too_old" | "no_build" | "machine_not_found") => {
+            Err(err)
+                if matches!(
+                    err.code.as_str(),
+                    "runner_too_old" | "no_build" | "machine_not_found"
+                ) =>
+            {
                 continue;
             }
             Err(err) => {

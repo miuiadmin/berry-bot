@@ -48,9 +48,8 @@ fn row_to_build(row: &MySqlRow) -> Result<RunnerBuildRow> {
 impl Store {
     /// The builds put on the hub, newest first.
     pub async fn list_runner_builds(&self) -> Result<Vec<RunnerBuildRow>> {
-        let sql = format!(
-            "SELECT {BUILD_COLUMNS} FROM runner_builds ORDER BY created_at DESC, id DESC"
-        );
+        let sql =
+            format!("SELECT {BUILD_COLUMNS} FROM runner_builds ORDER BY created_at DESC, id DESC");
         let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
             .fetch_all(&self.pool)
             .await?;
@@ -103,9 +102,7 @@ impl Store {
         match inserted {
             Ok(_) => {}
             Err(sqlx::Error::Database(db)) if db.is_unique_violation() => {
-                return Err(StoreError::Conflict(format!(
-                    "build {id} already exists"
-                )));
+                return Err(StoreError::Conflict(format!("build {id} already exists")));
             }
             Err(err) => return Err(err.into()),
         }

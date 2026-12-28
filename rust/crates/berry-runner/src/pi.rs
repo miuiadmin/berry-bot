@@ -1522,8 +1522,11 @@ impl PiAdapter {
         // Kept as it came, for a start without the session (below).
         let prompt_as_it_came = prompt.clone();
         // The prompt's attachments are named to the agent by path, before the text.
-        let prompt =
-            crate::attachments::prompt_with_references(&crate::history::with_history(&prompt, &ctx.history), &ctx.attachments, false);
+        let prompt = crate::attachments::prompt_with_references(
+            &crate::history::with_history(&prompt, &ctx.history),
+            &ctx.attachments,
+            false,
+        );
         if self.command.is_empty() {
             let message = "pi agent command is empty".to_string();
             emit_error(&events, &ctx.turn_id, &message);
@@ -1749,8 +1752,12 @@ impl PiAdapter {
                         );
                     }
                 }
-                Ok(Err(err)) => tracing::debug!(error = %err, level = %level, "pi: thinking level refused; Pi's own is kept"),
-                Err(_) => tracing::debug!(level = %level, "pi: thinking level not answered; Pi's own is kept"),
+                Ok(Err(err)) => {
+                    tracing::debug!(error = %err, level = %level, "pi: thinking level refused; Pi's own is kept")
+                }
+                Err(_) => {
+                    tracing::debug!(level = %level, "pi: thinking level not answered; Pi's own is kept")
+                }
             }
         }
 
@@ -1768,7 +1775,8 @@ impl PiAdapter {
             } else {
                 json!({ "customInstructions": instructions })
             };
-            let compacted = tokio::time::timeout(COMPACT_TIMEOUT, conn.request("compact", request)).await;
+            let compacted =
+                tokio::time::timeout(COMPACT_TIMEOUT, conn.request("compact", request)).await;
             let outcome = match compacted {
                 Ok(Ok(_)) => {
                     let _ = events.send(AdapterEvent::new(BerryEventPayload::Notice {

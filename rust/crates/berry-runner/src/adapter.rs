@@ -236,7 +236,10 @@ pub struct EventRedirect {
 
 impl EventRedirect {
     pub fn new(target: Option<EventSink>) -> Self {
-        Self { target, pending: Vec::new() }
+        Self {
+            target,
+            pending: Vec::new(),
+        }
     }
 
     pub fn attach(&mut self, target: EventSink) {

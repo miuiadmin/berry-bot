@@ -43,25 +43,22 @@ const IMPORT_TITLE_CHARS: usize = 200;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/sessions/{id}/skills", get(skills))
-        .route(
-            "/api/v1/sessions/{id}/slash-commands",
-            get(slash_commands),
-        )
+        .route("/api/v1/sessions/{id}/slash-commands", get(slash_commands))
         .route("/api/v1/sessions/{id}/directory", get(session_directory))
         .route("/api/v1/sessions/{id}/files", get(session_files))
         .route("/api/v1/sessions/{id}/file", get(session_file))
         .route("/api/v1/sessions/{id}/git", get(session_git))
-        .route("/api/v1/sessions/{id}/git/numstat", get(session_git_numstat))
+        .route(
+            "/api/v1/sessions/{id}/git/numstat",
+            get(session_git_numstat),
+        )
         .route("/api/v1/sessions/{id}/git/diff", get(session_git_diff))
         .route("/api/v1/machines/{id}/directory", get(machine_directory))
         .route(
             "/api/v1/machines/{id}/paths/exists",
             get(machine_path_exists),
         )
-        .route(
-            "/api/v1/machines/{id}/restart-runner",
-            post(restart_runner),
-        )
+        .route("/api/v1/machines/{id}/restart-runner", post(restart_runner))
         .route(
             "/api/v1/machines/{id}/agent-sessions",
             get(machine_agent_sessions),
@@ -131,9 +128,8 @@ fn query_field(query: &HashMap<String, String>, name: &str) -> Option<String> {
 }
 
 fn required_query(query: &HashMap<String, String>, name: &str) -> Result<String, ApiError> {
-    query_field(query, name).ok_or_else(|| {
-        ApiError::bad_request("invalid_request", format!("{name} is required"))
-    })
+    query_field(query, name)
+        .ok_or_else(|| ApiError::bad_request("invalid_request", format!("{name} is required")))
 }
 
 /// `GET /api/v1/sessions/{id}/skills` -> `{skills: [{name, description, path,
@@ -146,7 +142,9 @@ async fn skills(
 ) -> Result<Json<Value>, ApiError> {
     let caller = require_client(&state, &headers).await?;
     let session = fetch_session_for_caller(&state, &caller, &id).await?;
-    Ok(Json(ask_session_runner(&state, &session, "skills", &[]).await?))
+    Ok(Json(
+        ask_session_runner(&state, &session, "skills", &[]).await?,
+    ))
 }
 
 /// `GET /api/v1/sessions/{id}/slash-commands` -> `{commands: [{name,
@@ -175,13 +173,8 @@ async fn session_directory(
     let caller = require_client(&state, &headers).await?;
     let session = fetch_session_for_caller(&state, &caller, &id).await?;
     let path = query_field(&query, "path").or_else(|| session.cwd.clone());
-    let answer = ask_session_runner(
-        &state,
-        &session,
-        "listDirectory",
-        &[("path", json!(path))],
-    )
-    .await?;
+    let answer =
+        ask_session_runner(&state, &session, "listDirectory", &[("path", json!(path))]).await?;
     let entries = answer.get("entries").cloned().unwrap_or(Value::Null);
     Ok(Json(json!({ "path": path, "entries": entries })))
 }
@@ -202,7 +195,10 @@ async fn session_files(
         &session,
         "searchFiles",
         &[
-            ("query", json!(query_field(&query, "query").unwrap_or_default())),
+            (
+                "query",
+                json!(query_field(&query, "query").unwrap_or_default()),
+            ),
             (
                 "limit",
                 json!(query_field(&query, "limit").and_then(|limit| limit.parse::<u32>().ok())),
@@ -210,7 +206,9 @@ async fn session_files(
         ],
     )
     .await?;
-    Ok(Json(json!({ "paths": answer.get("paths").cloned().unwrap_or(Value::Null) })))
+    Ok(Json(
+        json!({ "paths": answer.get("paths").cloned().unwrap_or(Value::Null) }),
+    ))
 }
 
 /// `GET /api/v1/sessions/{id}/file?path=` -> `{file: {path, size, truncated,
@@ -227,7 +225,9 @@ async fn session_file(
     let session = fetch_session_for_caller(&state, &caller, &id).await?;
     let path = required_query(&query, "path")?;
     let answer = ask_session_runner(&state, &session, "readFile", &[("path", json!(path))]).await?;
-    Ok(Json(json!({ "file": answer.get("file").cloned().unwrap_or(Value::Null) })))
+    Ok(Json(
+        json!({ "file": answer.get("file").cloned().unwrap_or(Value::Null) }),
+    ))
 }
 
 /// `GET /api/v1/sessions/{id}/git` -> `{git: {branch, files}}`: the working
@@ -241,7 +241,9 @@ async fn session_git(
     let caller = require_client(&state, &headers).await?;
     let session = fetch_session_for_caller(&state, &caller, &id).await?;
     let answer = ask_session_runner(&state, &session, "gitStatus", &[]).await?;
-    Ok(Json(json!({ "git": answer.get("git").cloned().unwrap_or(Value::Null) })))
+    Ok(Json(
+        json!({ "git": answer.get("git").cloned().unwrap_or(Value::Null) }),
+    ))
 }
 
 /// `staged=true|false` of a query, absent when it says neither.
@@ -271,7 +273,9 @@ async fn session_git_numstat(
         &[("staged", json!(staged_flag(&query).unwrap_or(false)))],
     )
     .await?;
-    Ok(Json(json!({ "git": answer.get("git").cloned().unwrap_or(Value::Null) })))
+    Ok(Json(
+        json!({ "git": answer.get("git").cloned().unwrap_or(Value::Null) }),
+    ))
 }
 
 /// `GET /api/v1/sessions/{id}/git/diff?path=[&staged=]` -> `{git: {diff}}`:
@@ -290,10 +294,15 @@ async fn session_git_diff(
         &state,
         &session,
         "gitDiffFile",
-        &[("path", json!(path)), ("staged", json!(staged_flag(&query)))],
+        &[
+            ("path", json!(path)),
+            ("staged", json!(staged_flag(&query))),
+        ],
     )
     .await?;
-    Ok(Json(json!({ "git": answer.get("git").cloned().unwrap_or(Value::Null) })))
+    Ok(Json(
+        json!({ "git": answer.get("git").cloned().unwrap_or(Value::Null) }),
+    ))
 }
 
 /// The runner of a machine the caller may see, when it is connected.
@@ -404,7 +413,9 @@ async fn machine_path_exists(
     )
     .await
     .map_err(local_error)?;
-    Ok(Json(json!({ "exists": answer.get("exists").cloned().unwrap_or(Value::Null) })))
+    Ok(Json(
+        json!({ "exists": answer.get("exists").cloned().unwrap_or(Value::Null) }),
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -423,9 +434,7 @@ async fn visible_machine(
         .await
         .map_err(ApiError::from_store)?
         .filter(|machine| caller.can_access_machine(machine))
-        .ok_or_else(|| {
-            ApiError::not_found("machine_not_found", format!("machine {id} not found"))
-        })
+        .ok_or_else(|| ApiError::not_found("machine_not_found", format!("machine {id} not found")))
 }
 
 /// An agent name a client may ask about: one the page lists sessions for.
@@ -638,11 +647,7 @@ async fn import_agent_sessions(
         {
             Ok(answer) => answer,
             Err(err) => {
-                results.push(ImportedAgentSession::failed(
-                    native,
-                    &err.code,
-                    err.message,
-                ));
+                results.push(ImportedAgentSession::failed(native, &err.code, err.message));
                 continue;
             }
         };
@@ -706,12 +711,12 @@ async fn import_agent_sessions(
             }
         };
         // The session's own title, kept: the hub does not name it again.
-        let _ = state
-            .store
-            .set_session_title_manual(&row.id, &title)
-            .await;
+        let _ = state.store.set_session_title_manual(&row.id, &title).await;
         if let Some(mode) = permission_mode.as_deref() {
-            let _ = state.store.set_session_modes(&row.id, Some(mode), None).await;
+            let _ = state
+                .store
+                .set_session_modes(&row.id, Some(mode), None)
+                .await;
         }
         let messages: Vec<NewMessage> = answer
             .get("agentMessages")
@@ -731,7 +736,10 @@ async fn import_agent_sessions(
                 session_id: row.id.clone(),
                 seq: 0,
                 local_id: Some(format!("import:{agent}:{native}:{index}")),
-                role: message.get("role").and_then(Value::as_str).map(str::to_string),
+                role: message
+                    .get("role")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
                 content: json!({
                     "type": "text",
                     "text": message
