@@ -703,7 +703,18 @@ fn forget_asked(machine_id: &str) {
 /// a runner of a build that cannot upgrade itself is left for an
 /// administrator; a runner that stayed on its old build is asked again after
 /// [`ASK_AGAIN_MS`], not at every look. How many runners were sent.
+///
+/// One look at a time ([`AppState::upgrade_look`]): a build put on the hub
+/// looks at once, and so does the tick — two looks that overlap both find a
+/// runner not yet asked and send it to a build twice at once (2026-12-29
+/// 05:40: the runner staged the build with one ask and answered
+/// `upgrade_write_failed` to the other). A look that finds another running
+/// stands aside: the running one sees the same runners, and the next tick
+/// looks again.
 pub async fn bring_runners_to_builds(state: &AppState) -> usize {
+    let Ok(_looking) = state.upgrade_look.try_lock() else {
+        return 0;
+    };
     let machine_ids: Vec<String> = state.runners.read().await.keys().cloned().collect();
     // What every connected runner is on and for how long, for the canary rule.
     let now = now_ms();

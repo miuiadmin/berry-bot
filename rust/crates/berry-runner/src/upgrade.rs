@@ -407,6 +407,22 @@ async fn apply_staged() -> Result<bool, String> {
     .unwrap_or_else(|err| Err(err.to_string()))
 }
 
+/// One upgrade of this runner at a time. Two asks together — a build put on
+/// the hub while its look was already sending — wrote the same download path
+/// at once on 2026-12-29 05:40: one landed, the other answered
+/// `upgrade_write_failed`. The ask that finds another in flight is refused,
+/// and the hub asks again later as it does after any refusal.
+static IN_FLIGHT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn one_at_a_time() -> Result<tokio::sync::MutexGuard<'static, ()>, RpcError> {
+    IN_FLIGHT.try_lock().map_err(|_| {
+        RpcError::new(
+            "upgrade_in_progress",
+            "another upgrade of this runner is being fetched",
+        )
+    })
+}
+
 /// Answer a `runner.upgrade`: fetch the build, check it, and — when nothing
 /// is running — put it in place and say so (`restarting`); else leave it
 /// beside the executable (`staged`) and have `watch` called, which ends this
@@ -417,6 +433,7 @@ pub async fn upgrade(
     idle: Idle,
     watch: impl FnOnce() + Send + 'static,
 ) -> Result<RunnerUpgradeResult, RpcError> {
+    let _one_at_a_time = one_at_a_time()?;
     if !CAN_REPLACE {
         return Err(RpcError::new(
             "upgrade_unsupported",
@@ -655,6 +672,15 @@ mod tests {
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
         };
         assert!(word(os) && word(arch));
+    }
+
+    #[test]
+    fn one_upgrade_at_a_time() {
+        let held = one_at_a_time().expect("the first ask goes");
+        let refused = one_at_a_time().expect_err("a second ask while the first is in flight");
+        assert_eq!(refused.code, "upgrade_in_progress");
+        drop(held);
+        assert!(one_at_a_time().is_ok(), "released with the first ask");
     }
 
     #[test]

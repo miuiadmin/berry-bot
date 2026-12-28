@@ -106,3 +106,60 @@ async fn a_machine_shows_the_build_its_runner_said_it_is_on() {
 
     db.cleanup().await;
 }
+
+/// Two looks never send one runner to a build twice: a look that finds
+/// another running stands aside, and the next look sends once.
+#[tokio::test]
+async fn a_look_that_finds_another_running_stands_aside() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let newest = "e".repeat(64);
+    db.store
+        .insert_runner_build(&NewRunnerBuild {
+            id: None,
+            platform: "darwin-arm64".into(),
+            version: "test-newest".into(),
+            sha256: newest.clone(),
+            size: 18_322_096,
+        })
+        .await
+        .expect("the newest build");
+    let mut runner = connect_runner_on(&hub, "m-behind", &"f".repeat(64)).await;
+    let wait = std::time::Duration::from_millis(400);
+
+    // Another look is running: this one sends nothing.
+    let held = hub.state.upgrade_look.lock().await;
+    assert_eq!(
+        berry_hub::runner_builds::bring_runners_to_builds(&hub.state).await,
+        0
+    );
+    drop(held);
+    let mut asked = false;
+    while let Some(frame) = recv_json(&mut runner, wait).await {
+        asked |= frame["method"] == "runner.upgrade";
+    }
+    assert!(!asked, "a look that stood aside sent nothing");
+
+    // The next look sends the runner to the build, once.
+    assert_eq!(
+        berry_hub::runner_builds::bring_runners_to_builds(&hub.state).await,
+        1
+    );
+    let frame = recv_until_method(
+        &mut runner,
+        "runner.upgrade",
+        std::time::Duration::from_secs(5),
+    )
+    .await
+    .expect("the runner is asked");
+    assert_eq!(frame["params"]["sha256"], newest);
+    assert!(
+        hub.state.upgrade_look.try_lock().is_ok(),
+        "the look released its hold"
+    );
+
+    db.cleanup().await;
+}

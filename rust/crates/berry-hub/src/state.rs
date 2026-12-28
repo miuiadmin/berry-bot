@@ -223,6 +223,9 @@ pub struct AppState {
     /// The token each bot home chat's tools call the hub with, and when it
     /// ends (`bots::tool_token`). The plain token is kept here only.
     pub session_tokens: Arc<tokio::sync::Mutex<HashMap<String, (String, i64)>>>,
+    /// Held while a look that brings runners to builds runs, so two looks
+    /// never send one runner to a build twice at once (`runner_builds`).
+    pub upgrade_look: Arc<tokio::sync::Mutex<()>>,
     /// Best-effort outbound notifier (webhook / Telegram / ServerChan);
     /// `None` when no notification sink is configured.
     pub notifier: Option<Arc<Notifier>>,
@@ -352,6 +355,7 @@ impl AppState {
             bot_gates: Arc::new(crate::bots::BotGates::default()),
             receipts: Arc::new(crate::receipts::ReceiptTracker::new()),
             session_tokens: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            upgrade_look: Arc::new(tokio::sync::Mutex::new(())),
             notifier,
             push_tally: crate::push::PushTally::default(),
             blobs,
