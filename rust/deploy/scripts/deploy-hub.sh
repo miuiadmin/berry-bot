@@ -7,7 +7,8 @@
 #   1. 只从 refs/heads/rust-rewrite 的当前 tip 开一个干净的工作树构建（不带任何未提交改动）；
 #   2. 构建期间 tip 动了就停（除非 --allow-stale）——别人刚部署的东西不能被旧构建顶掉；
 #   3. 主机侧 hub-swap.sh：迁移预检（对生产库逐条比 SHA-384，不过就不换）→ 锁 → 备份 →
-#      留回滚件 → 换 → 健康门禁（本机 /health、公网 /health、401、库里的迁移号）→ 不过就回滚 → 台账。
+#      留回滚件 → 换 → 健康门禁（本机 /health、公网 /health、401、库里的迁移号）→ API 冒烟（机器回连、
+#      WebSocket 握手、会话列表、建一个临时会话再删掉；不调用模型）→ 不过就回滚 → 台账。
 # 退出码就是结果；回滚件、台账和 berry-hub.bad-<label> 都在主机上留着。
 #
 # 用法：
@@ -17,6 +18,7 @@
 #   --check-only      不构建：只把 tip 的迁移目录送去主机做预检，告诉你这个 tip 能不能上生产
 #   --build-only      只构建，不部署（产物目录会打印出来）
 #   --no-backup       跳过换装前的 MySQL + blobs 备份
+#   --no-smoke        跳过换装后的 API 冒烟
 #   --allow-stale     构建期间 tip 动了也照常部署（明知会顶掉别人的改动时才用）
 #   -h, --help
 # 环境变量：
@@ -31,13 +33,14 @@ REPO_DIR="$(cd "$RUST_DIR/.." && pwd)"
 # shellcheck source=lib/hub-ssh.sh
 . "$SCRIPT_DIR/lib/hub-ssh.sh"
 
-LABEL=; CHECK_ONLY=0; BUILD_ONLY=0; BACKUP=1; ALLOW_STALE=0
+LABEL=; CHECK_ONLY=0; BUILD_ONLY=0; BACKUP=1; SMOKE=1; ALLOW_STALE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --label) LABEL="${2:?}"; shift 2 ;;
     --check-only) CHECK_ONLY=1; shift ;;
     --build-only) BUILD_ONLY=1; shift ;;
     --no-backup) BACKUP=0; shift ;;
+    --no-smoke) SMOKE=0; shift ;;
     --allow-stale) ALLOW_STALE=1; shift ;;
     -h|--help) sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "未知参数：$1" >&2; exit 2 ;;
@@ -92,6 +95,9 @@ D="$OUT/dist/linux-x64"
 mkdir -p "$D/migrations"
 cp "$WT"/rust/crates/berry-store/migrations/*.sql "$D/migrations/"
 printf 'commit=%s\nlabel=%s\nbuilt=%s\n' "$TIP" "$LABEL" "$(date '+%F %T')" > "$D/BUILD_INFO"
+# 只上传要换的：runner 走 deploy-runner.sh，它的 16 MB 不必每次跟着走这条慢链接
+rm -f "$D/berry-runner"
+grep -vE '  berry-runner$' "$D/SHA256SUMS" > "$D/SHA256SUMS.new" && mv -f "$D/SHA256SUMS.new" "$D/SHA256SUMS"
 if [ "$BUILD_ONLY" = 1 ]; then
   echo "✔ 只构建：$D（berry-hub、migrations/、BUILD_INFO）"; trap - EXIT; cleanup; exit 0
 fi
@@ -109,9 +115,9 @@ STAGE="/root/berry-stage/deploy-$LABEL-$STAMP"
 echo "== 上传到 $STAGE"
 hub_tar_to "$D" "$STAGE"
 # 主机侧脚本和备份脚本与构建一起走：换装用的永远是这次提交里的那一份
-mkdir -p "$OUT/scripts/host"; cp "$SCRIPT_DIR/host/hub-swap.sh" "$OUT/scripts/host/"; cp "$SCRIPT_DIR/backup.sh" "$OUT/scripts/"
+mkdir -p "$OUT/scripts/host"; cp "$SCRIPT_DIR/host/hub-swap.sh" "$SCRIPT_DIR/host/hub-smoke.py" "$OUT/scripts/host/"; cp "$SCRIPT_DIR/backup.sh" "$OUT/scripts/"
 hub_tar_to "$OUT/scripts" "$STAGE"
-FLAGS=(); [ "$BACKUP" = 1 ] || FLAGS+=(--no-backup)
+FLAGS=(); [ "$BACKUP" = 1 ] || FLAGS+=(--no-backup); [ "$SMOKE" = 1 ] || FLAGS+=(--no-smoke)
 echo "== 换装（主机侧 hub-swap.sh）"
 set +e
 "${HUB_SSH[@]}" "bash '$STAGE/host/hub-swap.sh' --dir '$STAGE' --label '$LABEL' --commit '$TIP' ${FLAGS[*]:-}"

@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # hub-swap.sh — 在中枢主机上换中枢二进制。deploy-hub.sh 上传完会调用它；对着一个已上传的目录也可以直接调。
 #
-# 顺序：锁 → 校验 → 迁移预检（对生产库逐条比 SHA-384）→ 备份 → 留回滚件 → 换 → 健康门禁
-#       → 门禁不过就回滚 → 台账。预检不过是在换之前停下的：换上去再崩，就又是一次停机。
+# 顺序：锁 → 校验 → 迁移预检（对生产库逐条比 SHA-384）→ 备份 → 留回滚件 → 换 → 健康门禁 → API 冒烟
+#       → 门禁不过就回滚 → 台账。预检不过是在换之前停下的：换上去再崩，就又是一次停机；
+#       冒烟不过也是回滚：「起来了但会话建不出来」不该等用户去发现（host/hub-smoke.py，不调用模型）。
 #
 # 用法：
-#   hub-swap.sh --dir <目录> --label <标签> [--commit <sha>] [--no-backup] [--dry-run]
-#   hub-swap.sh --status
+#   hub-swap.sh --dir <目录> --label <标签> [--commit <sha>] [--no-backup] [--no-smoke] [--dry-run]
+#   hub-swap.sh --status        现状：在跑的构建、last-good、库里最大的迁移、台账
+#   hub-swap.sh --smoke         只对正在跑的中枢做一轮 API 冒烟（随时可用）
 #   <目录> 里要有：berry-hub、SHA256SUMS、migrations/（与二进制同一个提交的迁移文件，deploy-hub.sh 会放进去）、
-#   berry-importer（可选，有就一并换）、backup.sh（可选，缺了就不备份）。
+#   berry-importer（可选，有就一并换）、backup.sh（可选，缺了就不备份）、host/hub-smoke.py（可选，缺了就不做冒烟）。
 #   --dry-run 只做预检：没有 berry-hub 也可以，用来在构建之前先看一份迁移目录能不能上生产。
 # 退出码：0 换好并健康；1 新构建没过门禁、已回滚；2 回滚后仍不健康，或主机/数据库异常，需要人看；
 #         3 迁移预检不过（没有换）；4 另一个换装正在进行；5 参数或文件不对。
@@ -73,6 +75,7 @@ db() { MYSQL_PWD="$DB_PASS" "$MYSQL" --protocol=TCP -N -B -h"$DB_HOST" -P"$DB_PO
 # ---------- status ----------
 if [ "${1:-}" = "--status" ]; then
   echo "中枢：$(systemctl is-active "$UNIT")（重启计数 $(systemctl show "$UNIT" -p NRestarts --value)，自 $(systemctl show "$UNIT" -p ActiveEnterTimestamp --value)）"
+  echo "/health：$(curl -fsS -m 3 "$HEALTH_URL" 2>/dev/null | head -c 300 || echo 无响应)"
   echo "磁盘上的构建：$(sha12 "$BIN_DIR/berry-hub")  $(date -r "$BIN_DIR/berry-hub" '+%F %T' 2>/dev/null)"
   echo "last-good：    $(sha12 "$BIN_DIR/berry-hub.last-good" || echo 无)"
   echo "回滚件：       $(ls -t "$BIN_DIR"/berry-hub.prev-* 2>/dev/null | head -3 | xargs -n1 basename 2>/dev/null | tr '\n' ' ')"
@@ -86,20 +89,34 @@ if [ "${1:-}" = "--status" ]; then
   exit 0
 fi
 
+# ---------- --smoke：只做 API 冒烟 ----------
+if [ "${1:-}" = "--smoke" ]; then
+  HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  [ -f "$HERE/hub-smoke.py" ] || fail 5 "$HERE 里没有 hub-smoke.py"
+  echo "API 冒烟（对着正在跑的中枢；会建一个临时会话再删掉）："
+  set +e
+  BERRY_CLIENT_TOKEN="$(envval BERRY_CLIENT_TOKEN)" python3 "$HERE/hub-smoke.py" --base "${HEALTH_URL%/health}" "${@:2}" 2>&1 | sed -E "$REDACT" | sed 's/^/  /'
+  rc=${PIPESTATUS[0]}
+  set -e
+  case "$rc" in 0) echo "✔ 中枢能用" ;; 2) echo "✔ 中枢能用（有警告）" ;; *) echo "✗ 中枢起着，但有用不了的地方（退出码 $rc）" ;; esac
+  exit "$rc"
+fi
+
 # ---------- arguments ----------
-DIR=; LABEL=; COMMIT=; BACKUP=1; DRY=0; NEW_SHA=unknown
+DIR=; LABEL=; COMMIT=; BACKUP=1; DRY=0; SMOKE=1; NEW_SHA=unknown
 while [ $# -gt 0 ]; do
   case "$1" in
     --dir) DIR="${2:?}"; shift 2 ;;
     --label) LABEL="${2:?}"; shift 2 ;;
     --commit) COMMIT="${2:?}"; shift 2 ;;
     --no-backup) BACKUP=0; shift ;;
+    --no-smoke) SMOKE=0; shift ;;
     --dry-run) DRY=1; shift ;;
     -h|--help) sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) fail 5 "未知参数：$1" ;;
   esac
 done
-[ -n "$DIR" ] && [ -n "$LABEL" ] || fail 5 "用法：hub-swap.sh --dir <目录> --label <标签> [--commit <sha>] [--no-backup] [--dry-run]；或 hub-swap.sh --status"
+[ -n "$DIR" ] && [ -n "$LABEL" ] || fail 5 "用法：hub-swap.sh --dir <目录> --label <标签> [--commit <sha>] [--no-backup] [--no-smoke] [--dry-run]；或 hub-swap.sh --status / --smoke"
 case "$LABEL" in *[!A-Za-z0-9._-]*) fail 5 "标签只能用字母、数字、. _ -：$LABEL" ;; esac
 [ -d "$DIR/migrations" ] && ls "$DIR"/migrations/*.sql >/dev/null 2>&1 || fail 5 "$DIR/migrations/ 里没有迁移文件——预检需要与二进制同一个提交的迁移（deploy-hub.sh 会放进去）"
 [ -x "$DIR/berry-hub" ] || [ "$DRY" = 1 ] || fail 5 "$DIR 里没有可执行的 berry-hub"
@@ -206,13 +223,33 @@ PUB_CODE=$(curl -sS -o /dev/null -m 10 -w '%{http_code}' "$PUBLIC_URL/health" 2>
 [ "$PUB_CODE" = 200 ] || REASONS+=("公网 $PUBLIC_URL/health 回 $PUB_CODE")
 AUTH_CODE=$(curl -sS -o /dev/null -m 10 -w '%{http_code}' -X POST "$PUBLIC_URL/api/v1/sessions" 2>/dev/null || echo 000)
 [ "$AUTH_CODE" = 401 ] || REASONS+=("公网未登录 POST /api/v1/sessions 回 $AUTH_CODE（应为 401）")
+# /health 报的构建号（hub 自 build.rs 起才有；构建号 = 构建时所在提交的短哈希）
+LIVE_BUILD=$(curl -fsS -m 3 "$HEALTH_URL" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("build") or "")' 2>/dev/null || echo "")
+if [ -n "$LIVE_BUILD" ] && [ -n "${COMMIT:-}" ]; then
+  case "$COMMIT" in "$LIVE_BUILD"*) ;; *) REASONS+=("/health 报的构建是 $LIVE_BUILD，不是这次换上的 $COMMIT") ;; esac
+fi
 DB_MAX=$(db "select max(version) from _sqlx_migrations" 2>/dev/null | head -1 || echo "?")
 EXPECT_MAX=$APPLIED_MAX; [ ${#NEW_MIGRATIONS[@]} -gt 0 ] && EXPECT_MAX=${NEW_MIGRATIONS[-1]%% *}
 [ "$DB_MAX" = "$EXPECT_MAX" ] || REASONS+=("库里最大的迁移是 $DB_MAX，应为 $EXPECT_MAX")
 
+# ---------- API 冒烟：起来了还要能用（机器回连、WebSocket 握手、会话列表、建一个临时会话再删掉） ----------
+SMOKE_NOTE="未做"
+if [ ${#REASONS[@]} -eq 0 ] && [ "$SMOKE" = 1 ]; then
+  if [ -f "$DIR/host/hub-smoke.py" ]; then
+    echo "API 冒烟…"
+    set +e
+    BERRY_CLIENT_TOKEN="$(envval BERRY_CLIENT_TOKEN)" python3 "$DIR/host/hub-smoke.py" --base "${HEALTH_URL%/health}" 2>&1 | sed -E "$REDACT" | sed 's/^/  /'
+    SMOKE_RC=${PIPESTATUS[0]}
+    set -e
+    case "$SMOKE_RC" in 0) SMOKE_NOTE="冒烟通过" ;; 2) SMOKE_NOTE="冒烟通过（有警告）" ;; *) REASONS+=("API 冒烟不过（见上）"); SMOKE_NOTE="冒烟不过" ;; esac
+  else
+    echo "  ⚠ $DIR/host/hub-smoke.py 不在，没有做 API 冒烟"
+  fi
+fi
+
 if [ ${#REASONS[@]} -eq 0 ]; then
-  ledger ok "applied_max=$DB_MAX backup=$BACKUP_DIR $MIG_NOTE"
-  echo "✔ 换好并通过门禁：$LIVE_SHA → $NEW_SHA，用时 $(( $(date +%s) - T_START ))s；库里最大迁移 $DB_MAX；$MIG_NOTE；备份 $BACKUP_DIR"
+  ledger ok "applied_max=$DB_MAX backup=$BACKUP_DIR $MIG_NOTE $SMOKE_NOTE"
+  echo "✔ 换好并通过门禁：$LIVE_SHA → $NEW_SHA，用时 $(( $(date +%s) - T_START ))s；库里最大迁移 $DB_MAX；$MIG_NOTE；$SMOKE_NOTE；备份 $BACKUP_DIR"
   exit 0
 fi
 

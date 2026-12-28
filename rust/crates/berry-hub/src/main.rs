@@ -71,7 +71,12 @@ async fn main() -> ExitCode {
         Ok(addr) => addr,
         Err(_) => return ExitCode::from(1),
     };
-    tracing::info!(%addr, version = %config.hub_version, "berry-hub listening");
+    tracing::info!(
+        %addr,
+        version = %config.hub_version,
+        build = %berry_hub::http::build_label(),
+        "berry-hub listening"
+    );
 
     let app = router(state);
 

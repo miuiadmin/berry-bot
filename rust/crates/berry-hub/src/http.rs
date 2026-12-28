@@ -421,14 +421,33 @@ pub(crate) fn validate_prompt_fields(
 // Health
 // ---------------------------------------------------------------------------
 
-async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
+/// The name of this build — the commit it was built from, written by `build.rs`
+/// from `BERRY_BUILD_LABEL`; empty for a build made without one.
+pub fn build_label() -> &'static str {
+    include_str!(concat!(env!("OUT_DIR"), "/build_label.txt")).trim()
+}
+
+/// What `/health` answers: the protocol's health plus the build's name, so that
+/// the deploy gate can tell whether the hub answering is the build it put on.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HealthWithBuild {
+    #[serde(flatten)]
+    health: HealthResponse,
+    build: &'static str,
+}
+
+async fn health(State(state): State<AppState>) -> Json<HealthWithBuild> {
     let db_ok = state.store.ping().await.is_ok();
-    Json(HealthResponse {
-        status: if db_ok { "ok" } else { "degraded" }.to_string(),
-        version: state.config.hub_version.clone(),
-        protocol_version: PROTOCOL_VERSION,
-        api_version: API_VERSION,
-        db_ok,
+    Json(HealthWithBuild {
+        health: HealthResponse {
+            status: if db_ok { "ok" } else { "degraded" }.to_string(),
+            version: state.config.hub_version.clone(),
+            protocol_version: PROTOCOL_VERSION,
+            api_version: API_VERSION,
+            db_ok,
+        },
+        build: build_label(),
     })
 }
 

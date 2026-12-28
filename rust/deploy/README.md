@@ -12,6 +12,7 @@
 - `scripts/backup.sh` — MySQL dump + blobs + env + SHA256SUMS 备份（保留最近 N 份）
 - `scripts/deploy-hub.sh` — **生产中枢的换装入口**：从 `rust-rewrite` 的 tip 开干净工作树交叉构建 → 上传 → 主机侧 `host/hub-swap.sh`（迁移预检、锁、备份、换、健康门禁、不过就回滚、台账）；`--check-only` 只做迁移预检
 - `scripts/host/hub-swap.sh` — 主机侧换装脚本（`deploy-hub.sh` 调用，也可对一个已上传的目录直接调；`--status` 看现状，`--dry-run` 只预检）
+- `scripts/host/hub-smoke.py` — 换装门禁的第二半：中枢起来了还要能用——机器回连、WebSocket 握手、会话列表、建一个临时会话再删掉（不调用模型）；`hub-swap.sh` 换装后自动跑，`hub-swap.sh --smoke` 随时可单独跑
 - `scripts/deploy-runner.sh` — **Runner 构建的发布入口**：从 `rust-rewrite` 的 tip 开干净工作树构建本机 runner（标签 = tip 短哈希）→ 经跳板上传 → 主机 `publish-runner-build.sh` 放到中枢 `runner_builds`；各机器在升级循环空闲时自动换上。`--build-only` 只构建
 - `scripts/deploy-web.sh` — **旧 Web 壳的换装入口**：从 tip 的干净工作树构建（主工作树的 `web/`、`shared/` 有未提交改动就不部署）→ 主机侧 `host/web-swap.sh`（线上入口仍是构建时看到的那个才换；经 nginx 核对，不过就回滚）
 - `scripts/host/install-self-heal.sh` — 在主机上装自愈护栏（`host/berry-hub-rescue.sh`、`host/berry-hub-watch.sh`、`systemd/self-heal/`）：中枢连续起不来就换回 last-good
@@ -41,7 +42,7 @@ bash rust/deploy/scripts/deploy-hub.sh --check-only    # 不构建：只看 tip 
 bash rust/deploy/scripts/deploy-hub.sh --build-only    # 只构建
 ```
 
-它在换之前停下的事（退出码 3，什么都没动）：构建里有生产库没有的旧迁移（VersionMissing）、已提交的迁移内容变了（VersionMismatch）、编号重复、已打过的内容换个编号再放一遍、构建期间分支 tip 动了。换之后门禁不过（本机 `/health`、公网 `/health`、未登录 401、库里的迁移号、启动后没有再重启）就自动退回上一个构建，退出码 1。
+它在换之前停下的事（退出码 3，什么都没动）：构建里有生产库没有的旧迁移（VersionMissing）、已提交的迁移内容变了（VersionMismatch）、编号重复、已打过的内容换个编号再放一遍、构建期间分支 tip 动了。换之后门禁不过（本机 `/health`、公网 `/health`、未登录 401、库里的迁移号、启动后没有再重启，以及一轮不调用模型的 API 冒烟：机器回连、WebSocket 握手、会话列表、建一个临时会话再删掉）就自动退回上一个构建，退出码 1。
 
 主机上另有两道不依赖任何会话守规矩的东西（`scripts/host/install-self-heal.sh` 装，幂等）：
 
