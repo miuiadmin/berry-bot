@@ -220,7 +220,49 @@ pub struct EventSink {
     native_session_id: Arc<std::sync::Mutex<Option<String>>>,
     /// When set, events go synchronously to whichever turn is attached; a
     /// kept warm process reuses this sink across turns without a queue.
-    redirect: Option<Arc<std::sync::Mutex<Option<EventSink>>>>,
+    redirect: Option<Arc<std::sync::Mutex<EventRedirect>>>,
+}
+
+/// Where a persistent sink's events go now, and the durable-status events
+/// (notices, background/compaction/subagent goals) that arrived while no turn
+/// was attached — flushed when the next turn starts.
+pub struct EventRedirect {
+    target: Option<EventSink>,
+    pending: Vec<AdapterEvent>,
+}
+
+impl EventRedirect {
+    pub fn new(target: Option<EventSink>) -> Self {
+        Self { target, pending: Vec::new() }
+    }
+
+    pub fn attach(&mut self, target: EventSink) {
+        self.target = Some(target.clone());
+        for event in self.pending.drain(..) {
+            target.send(event);
+        }
+    }
+
+    pub fn detach(&mut self) {
+        self.target = None;
+    }
+
+    pub fn clear(&mut self) {
+        self.target = None;
+        self.pending.clear();
+    }
+}
+
+/// Whether an event said while a warm process is idle should wait for the
+/// next turn: durable status, never a live answer delta or tool frame.
+fn keep_while_idle(payload: &BerryEventPayload) -> bool {
+    let kind = payload.type_name();
+    kind == "notice"
+        || kind.starts_with("background.")
+        || kind.starts_with("context.compaction.")
+        || kind.starts_with("subagent.")
+        || kind.starts_with("workflow.")
+        || kind.starts_with("goal.")
 }
 
 impl EventSink {
@@ -233,7 +275,7 @@ impl EventSink {
     }
 
     /// A sink whose current destination can be swapped between turns.
-    pub fn redirected(target: Arc<std::sync::Mutex<Option<EventSink>>>) -> Self {
+    pub fn redirected(target: Arc<std::sync::Mutex<EventRedirect>>) -> Self {
         let (tx, _unused) = mpsc::unbounded_channel();
         Self {
             tx,
@@ -262,8 +304,17 @@ impl EventSink {
             if event.native_session_id.is_none() {
                 event.native_session_id = self.native_session_id();
             }
-            let target = crate::util::lock_or_recover(redirect).clone();
-            return target.is_some_and(|target| target.send(event));
+            let mut redirect = crate::util::lock_or_recover(redirect);
+            if let Some(target) = redirect.target.clone() {
+                return target.send(event);
+            }
+            if keep_while_idle(&event.payload) {
+                if redirect.pending.len() >= 256 {
+                    redirect.pending.remove(0);
+                }
+                redirect.pending.push(event);
+            }
+            return false;
         }
         if event.native_session_id.is_none() {
             event.native_session_id = self.native_session_id();

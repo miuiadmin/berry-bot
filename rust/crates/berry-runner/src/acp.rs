@@ -2751,7 +2751,7 @@ fn retire_warm(warm: WarmProcess) {
     warm.permission_cancel.cancel();
     warm.question_cancel.cancel();
     if let Ok(mut target) = warm.target.lock() {
-        *target = None;
+        target.clear();
     }
     match tokio::runtime::Handle::try_current() {
         Ok(handle) => {
@@ -2792,7 +2792,7 @@ struct WarmProcess {
     conn: Arc<Connection>,
     state: Arc<Mutex<AcpTurnState>>,
     events: EventSink,
-    target: Arc<Mutex<Option<EventSink>>>,
+    target: Arc<Mutex<crate::adapter::EventRedirect>>,
     reader_handle: tokio::task::JoinHandle<()>,
     _bridges: Option<crate::dsh_bridges::DshBridges>,
     init_value: Value,
@@ -2810,7 +2810,7 @@ impl Drop for WarmProcess {
         self.permission_cancel.cancel();
         self.question_cancel.cancel();
         if let Ok(mut target) = self.target.lock() {
-            *target = None;
+            target.clear();
         }
         let _ = self.child.start_kill();
         self.reader_handle.abort();
@@ -2945,7 +2945,7 @@ impl AcpAdapter {
         turn_sink: EventSink,
         mut warm: WarmProcess,
     ) -> AdapterOutcome {
-        *lock_or_recover(&warm.target) = Some(turn_sink);
+        lock_or_recover(&warm.target).attach(turn_sink);
         {
             let mut state = lock_or_recover(&warm.state);
             *state = AcpTurnState::new(ctx.session_id.clone(), ctx.turn_id.clone(), true);
@@ -2970,7 +2970,7 @@ impl AcpAdapter {
             &warm.new_value,
         )
         .await;
-        *lock_or_recover(&warm.target) = None;
+        lock_or_recover(&warm.target).detach();
         if clean && matches!(warm.child.try_wait(), Ok(None)) {
             warm.last_used = std::time::Instant::now();
             self.store_warm(warm);
@@ -3029,9 +3029,11 @@ impl AgentAdapter for AcpAdapter {
         // destination is swapped when a turn starts: a kept process's reader
         // and bridges keep emitting into the next turn synchronously, with
         // no queue to drain when the turn ends.
-        let mut warm_target: Option<Arc<Mutex<Option<EventSink>>>> = None;
+        let mut warm_target: Option<Arc<Mutex<crate::adapter::EventRedirect>>> = None;
         let events = if dsh {
-            let target = Arc::new(Mutex::new(Some(turn_sink.clone())));
+            let target = Arc::new(Mutex::new(crate::adapter::EventRedirect::new(Some(
+                turn_sink.clone(),
+            ))));
             let sink = EventSink::redirected(target.clone());
             warm_target = Some(target);
             sink
@@ -3521,7 +3523,7 @@ impl AgentAdapter for AcpAdapter {
                 "acp warm session kept"
             );
             if let Some(target) = &warm_target {
-                *lock_or_recover(target) = None;
+                lock_or_recover(target).detach();
             }
             let warm = WarmProcess {
                 session_id: ctx.session_id.clone(),
@@ -3550,7 +3552,7 @@ impl AgentAdapter for AcpAdapter {
         permission_cancel.cancel();
         question_cancel.cancel();
         if let Some(target) = &warm_target {
-            *lock_or_recover(target) = None;
+            lock_or_recover(target).detach();
         }
         ctx.unregister_child(child_pid);
         // A durable session is released for the next process (dsh would else
