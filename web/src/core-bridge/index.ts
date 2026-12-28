@@ -376,6 +376,12 @@ export class BerryCoreBridge {
     private listWants = 0
     private listWantedNamespace: string | null = null
     private listScopeAcked = false
+    // Whether the page is on screen (null: nothing says — no page here), and
+    // what the hub was told of it on this connection. The hub pushes only to
+    // pages that are not on screen (Web Push).
+    private pageVisible: boolean | null = null
+    private visibilityTold: boolean | null = null
+    private onDocumentVisibility: (() => void) | null = null
     private inCoreCall = 0
     private frameIdCounter = 0
 
@@ -425,6 +431,7 @@ export class BerryCoreBridge {
         if (this.disposed) return
         await this.ensureInit()
         if (this.disposed) return
+        this.watchDocumentVisibility()
         this.wantConnected = true
         this.clearReconnectTimer()
         if (this.ws && (this.ws.readyState === WS_READY_CONNECTING || this.ws.readyState === WS_READY_OPEN)) {
@@ -448,6 +455,9 @@ export class BerryCoreBridge {
         this.wantConnected = false
         this.clearReconnectTimer()
         this.closeSocket()
+        if (this.onDocumentVisibility && typeof document !== 'undefined') {
+            document.removeEventListener('visibilitychange', this.onDocumentVisibility)
+        }
         this.stateListeners.clear()
         this.connectionListeners.clear()
         this.berryEventListeners.clear()
@@ -566,6 +576,36 @@ export class BerryCoreBridge {
         const params: Record<string, unknown> = { scope: 'namespace' }
         if (this.listWantedNamespace) params.namespace = this.listWantedNamespace
         this.sendFrame({ method: 'client.subscribe', params })
+    }
+
+    /**
+     * Whether the page is on screen. The hub sends no Web Push for what a
+     * page on screen is told itself, so this is told on every connection
+     * (`client.visibility`) and again whenever it changes. The old Web's
+     * `POST /api/visibility` comes here too.
+     */
+    setVisibility(visible: boolean): void {
+        this.pageVisible = visible
+        this.tellVisibility()
+    }
+
+    // The page's own visibility is the page's to tell: read when it first
+    // connects, and again whenever it changes.
+    private watchDocumentVisibility(): void {
+        if (this.onDocumentVisibility) return
+        if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return
+        this.pageVisible = document.visibilityState === 'visible'
+        this.onDocumentVisibility = () => this.setVisibility(document.visibilityState === 'visible')
+        document.addEventListener('visibilitychange', this.onDocumentVisibility)
+    }
+
+    private tellVisibility(): void {
+        if (this.pageVisible === null || this.visibilityTold === this.pageVisible) return
+        if (!this.ws || !this.wsWelcomed || this.ws.readyState !== WS_READY_OPEN) return
+        // A notification and not a request: a hub that knows no visibility
+        // answers nothing, where a request would be answered with an error.
+        this.sendFrame({ method: 'client.visibility', params: { visible: this.pageVisible } })
+        this.visibilityTold = this.pageVisible
     }
 
     // -----------------------------------------------------------------------
@@ -1192,6 +1232,7 @@ export class BerryCoreBridge {
         const generation = ++this.generation
         this.wsWelcomed = false
         this.listScopeAcked = false
+        this.visibilityTold = null
         this.pendingHelloId = null
 
         let socket: WebSocketLike
@@ -1227,6 +1268,7 @@ export class BerryCoreBridge {
             if (this.ws === socket) this.ws = null
             this.wsWelcomed = false
             this.listScopeAcked = false
+            this.visibilityTold = null
             this.pendingHelloId = null
             if (!this.wantConnected) {
                 this.setConnectionState('disconnected')
@@ -1516,6 +1558,8 @@ export class BerryCoreBridge {
             }
             // A subscription lasts as long as its connection.
             if (this.listWants > 0) this.sendScopeSubscribe()
+            // So does what the hub knows of the page being on screen.
+            this.tellVisibility()
         }
     }
 

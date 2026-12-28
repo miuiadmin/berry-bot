@@ -182,6 +182,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/models", get(list_models))
         .route("/api/v1/devices", post(register_device).get(list_devices))
         .route("/api/v1/devices/{id}", delete(delete_device))
+        // Browsers that asked to be woken by a push (`push`).
+        .merge(crate::push::router())
         // --- auxiliary routes (G-10..G-15) ---------------------------------
         .route("/api/v1/bootstrap", get(crate::bootstrap::bootstrap))
         .route("/api/v1/features", get(crate::bootstrap::features))

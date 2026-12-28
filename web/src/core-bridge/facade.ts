@@ -36,6 +36,7 @@ import { searchRoutes } from './routes-search'
 import { sessionRoutes, setSessionEffort } from './routes-sessions'
 import { settingsRoutes } from './routes-settings'
 import { machineRoutes } from './routes-machine'
+import { pushRoutes } from './routes-push'
 import { draftRoutes } from './routes-drafts'
 import { maintenanceRoutes } from './routes-maintenance'
 import { sessionOpsRoutes } from './routes-session-ops'
@@ -899,6 +900,7 @@ const routes: RouteDef[] = [
     ...machineRoutes,
     ...agentSessionRoutes,
     ...searchRoutes,
+    ...pushRoutes,
     ...degradeRoutes,
     {
         method: 'GET',
@@ -1346,7 +1348,13 @@ const routes: RouteDef[] = [
         method: 'POST',
         pattern: /^\/api\/visibility$/,
         name: 'setVisibility',
-        handler: async () => ({ body: { ok: true } })
+        // The page says it is on screen or hidden: told to the hub over the
+        // page's connection, which decides by it whether to send a Web Push.
+        handler: async (ctx) => {
+            const body = parseBodyObject(ctx.req)
+            ctx.facade.ensureBridge(ctx.token).setVisibility(body.visibility === 'visible')
+            return { body: { ok: true } }
+        }
     },
     // W1.6 session creation / model discovery / session setters.
     ...sessionRoutes,

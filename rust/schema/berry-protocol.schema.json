@@ -6552,6 +6552,20 @@
       "title": "ClientSubscribeScopeParams",
       "type": "object"
     },
+    "ClientVisibilityParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`client.visibility`: whether the page of this connection is on screen. A\npage that is visible gets its sessions' events itself and needs no Web\nPush; a hidden one is woken by one.",
+      "properties": {
+        "visible": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "visible"
+      ],
+      "title": "ClientVisibilityParams",
+      "type": "object"
+    },
     "CommandRequest": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
@@ -7194,6 +7208,20 @@
         "intervalMs"
       ],
       "title": "CreateSessionTaskBody",
+      "type": "object"
+    },
+    "DeletePushSubscriptionRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`DELETE /api/v1/push/subscriptions` body: the subscription to forget.",
+      "properties": {
+        "endpoint": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "endpoint"
+      ],
+      "title": "DeletePushSubscriptionRequest",
       "type": "object"
     },
     "DeviceDto": {
@@ -18398,6 +18426,105 @@
         "telemetryEnabled"
       ],
       "title": "PublicHubSettingsDto",
+      "type": "object"
+    },
+    "PushKeyResponse": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`GET /api/v1/push/key` 200 response: the hub's VAPID public key\n(base64url, unpadded) a browser subscribes with. 404 `push_not_configured`\nwhen the hub has no VAPID key and sends no Web Push.",
+      "properties": {
+        "publicKey": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "publicKey"
+      ],
+      "title": "PushKeyResponse",
+      "type": "object"
+    },
+    "PushSendResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What became of a push to every subscription it was sent to.",
+      "properties": {
+        "failed": {
+          "description": "Subscriptions it refused the message for, other than by saying the\nsubscription is gone (those are removed and not counted here).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sent": {
+          "description": "Subscriptions the push service accepted the message for.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "subscriptions": {
+          "description": "Subscriptions the message was for.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sent",
+        "failed",
+        "subscriptions"
+      ],
+      "title": "PushSendResult",
+      "type": "object"
+    },
+    "PushSubscriptionKeys": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The encryption keys of one Web Push subscription.",
+      "properties": {
+        "auth": {
+          "type": "string"
+        },
+        "p256dh": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "p256dh",
+        "auth"
+      ],
+      "title": "PushSubscriptionKeys",
+      "type": "object"
+    },
+    "PutPushSubscriptionRequest": {
+      "$defs": {
+        "PushSubscriptionKeys": {
+          "description": "The encryption keys of one Web Push subscription.",
+          "properties": {
+            "auth": {
+              "type": "string"
+            },
+            "p256dh": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "p256dh",
+            "auth"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`PUT /api/v1/push/subscriptions` body: a browser's push subscription — the\npush service's endpoint and the keys the hub encrypts to (base64url, as\nthe browser's `PushSubscription.toJSON()` gives them).",
+      "properties": {
+        "endpoint": {
+          "type": "string"
+        },
+        "keys": {
+          "$ref": "#/$defs/PushSubscriptionKeys"
+        }
+      },
+      "required": [
+        "endpoint",
+        "keys"
+      ],
+      "title": "PutPushSubscriptionRequest",
       "type": "object"
     },
     "PutScratchlistRequest": {

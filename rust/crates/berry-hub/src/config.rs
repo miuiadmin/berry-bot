@@ -94,6 +94,49 @@ pub const MAX_TELEMETRY_MAX_BATCH: u64 = 500;
 /// Default age (days) used by `POST /maintenance/prune` when the request
 /// gives neither `olderThanMs` nor `days` and `BERRY_RETENTION_DAYS` is 0.
 pub const DEFAULT_MAINTENANCE_DEFAULT_DAYS: u64 = 30;
+/// Default VAPID subject (`BERRY_VAPID_SUBJECT` unset): the contact every Web
+/// Push is signed for.
+pub const DEFAULT_VAPID_SUBJECT: &str = "mailto:admin@berry.ucyy.cn";
+
+/// Web Push: what the hub signs its pushes with — `BERRY_VAPID_PRIVATE_KEY`
+/// (32 bytes, base64url, unpadded; the public key a browser subscribes with
+/// is made from it) and `BERRY_VAPID_SUBJECT`, the contact pushes are signed
+/// for. Without a key the hub sends no Web Push and answers 404
+/// `push_not_configured` when a browser asks for the key.
+#[derive(Clone, Default)]
+pub struct PushConfig {
+    pub private_key: Option<String>,
+    pub subject: Option<String>,
+}
+
+impl fmt::Debug for PushConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The private key signs every push; it is never printed.
+        f.debug_struct("PushConfig")
+            .field("private_key", &self.private_key.as_ref().map(|_| "<redacted>"))
+            .field("subject", &self.subject)
+            .finish()
+    }
+}
+
+impl PushConfig {
+    fn from_env() -> Self {
+        Self {
+            private_key: env_non_empty("BERRY_VAPID_PRIVATE_KEY"),
+            subject: env_non_empty("BERRY_VAPID_SUBJECT"),
+        }
+    }
+
+    /// Whether the hub is given a key to sign pushes with.
+    pub fn enabled(&self) -> bool {
+        self.private_key.is_some()
+    }
+
+    /// The contact pushes are signed for.
+    pub fn subject(&self) -> &str {
+        self.subject.as_deref().unwrap_or(DEFAULT_VAPID_SUBJECT)
+    }
+}
 
 /// Environment-driven hub configuration.
 #[derive(Clone)]
@@ -182,6 +225,8 @@ pub struct Config {
     /// `BERRY_TELEGRAM_*`, `BERRY_SERVERCHAN_*`, `BERRY_NOTIFY_*`). Unset
     /// options disable that sink.
     pub notify: NotifyConfig,
+    /// Web Push (`BERRY_VAPID_*`): off without a private key.
+    pub push: PushConfig,
     /// `BERRY_BLOB_DIR` (default `./data/blobs`, relative to the hub process
     /// cwd): root directory for content-addressed file blobs (F-04).
     pub blob_dir: PathBuf,
@@ -269,6 +314,7 @@ impl fmt::Debug for Config {
             .field("auth_max_tokens_per_user", &self.auth_max_tokens_per_user)
             .field("model_catalog_file", &self.model_catalog_file)
             .field("notify", &self.notify)
+            .field("push", &self.push)
             .field("blob_dir", &self.blob_dir)
             .field("max_upload_bytes", &self.max_upload_bytes)
             .field("upload_chunk_bytes", &self.upload_chunk_bytes)
@@ -396,6 +442,7 @@ impl Config {
         );
         let model_catalog_file = parse_catalog_file(env::var("BERRY_MODEL_CATALOG_FILE").ok());
         let notify = NotifyConfig::from_env();
+        let push = PushConfig::from_env();
         let blob_dir = env_non_empty("BERRY_BLOB_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(DEFAULT_BLOB_DIR));
@@ -472,6 +519,7 @@ impl Config {
             auth_max_tokens_per_user,
             model_catalog_file,
             notify,
+            push,
             blob_dir,
             max_upload_bytes,
             upload_chunk_bytes,
@@ -669,6 +717,7 @@ mod tests {
             auth_max_tokens_per_user: DEFAULT_AUTH_MAX_TOKENS_PER_USER,
             model_catalog_file: None,
             notify: NotifyConfig::default(),
+            push: PushConfig::default(),
             blob_dir: PathBuf::from(DEFAULT_BLOB_DIR),
             max_upload_bytes: DEFAULT_MAX_UPLOAD_BYTES,
             upload_chunk_bytes: DEFAULT_UPLOAD_CHUNK_BYTES,

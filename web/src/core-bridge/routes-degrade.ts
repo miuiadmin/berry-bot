@@ -8,9 +8,10 @@
  * Routes that actually map onto a Rust hub endpoint (simple upload, file
  * delete) do so; the rest are documented as gaps in the W1.6 report.
  *
- * Skills, slash commands, workspace files, Git, delivery verification and the
- * drafts left this table once the hub served them (`routes-machine.ts`,
- * `routes-session-ops.ts`, `routes-drafts.ts`).
+ * Skills, slash commands, workspace files, Git, delivery verification, the
+ * drafts and Web Push left this table once the hub served them
+ * (`routes-machine.ts`, `routes-session-ops.ts`, `routes-drafts.ts`,
+ * `routes-push.ts`).
  */
 
 import { isCoreBridgeError, isRecord } from './index'
@@ -171,29 +172,6 @@ export const degradeRoutes: RouteDef[] = [
         pattern: new RegExp(`^/api/sessions/${ID}/cursor-chat-store$`),
         name: 'getCursorChatStoreStatus',
         handler: async () => ({ body: { onDisk: false, store: null } })
-    },
-
-    // Web Push: no VAPID endpoint on the Rust hub. The old hook catches the
-    // 404 silently; subscribe/unsubscribe are no-ops so the control settles.
-    {
-        method: 'GET',
-        pattern: /^\/api\/push\/vapid-public-key$/,
-        name: 'getPushVapidPublicKey',
-        handler: () => {
-            throw bridgeHttpError(404, 'push_unsupported', 'Web Push is not supported by the Rust hub')
-        }
-    },
-    {
-        method: 'POST',
-        pattern: /^\/api\/push\/subscribe$/,
-        name: 'subscribePushNotifications',
-        handler: async () => ({ body: { ok: true } })
-    },
-    {
-        method: 'DELETE',
-        pattern: /^\/api\/push\/subscribe$/,
-        name: 'unsubscribePushNotifications',
-        handler: async () => ({ body: { ok: true } })
     },
 
     // Passkey / Telegram bind: the Rust hub has no passkey routes and no

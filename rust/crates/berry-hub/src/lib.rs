@@ -22,6 +22,7 @@ pub mod model_catalog_http;
 pub mod model_keys;
 pub mod modes;
 pub mod notify;
+pub mod push;
 pub mod queue;
 pub mod relay;
 pub mod runner_builds;
@@ -40,7 +41,7 @@ pub mod ws_runner;
 pub mod ws_util;
 
 pub use catalog::{CatalogError, LoadedModelCatalog, filter_models_for_agent, load_model_catalog};
-pub use config::{Config, ConfigError};
+pub use config::{Config, ConfigError, PushConfig};
 pub use error::ApiError;
 pub use http::router;
 pub use notify::{NotificationMessage, Notifier, NotifyConfig, TurnEndMode, build_messages_for};

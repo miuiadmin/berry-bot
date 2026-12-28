@@ -928,6 +928,9 @@ async fn handle_events(
             if let Some(notifier) = &state.notifier {
                 notifier.notify_event_detached(&outcome.event);
             }
+            // The same for the browsers to wake (Web Push): off the event's
+            // path, and only what a hidden page is not told itself.
+            crate::push::event_arrived(state, &outcome.event);
             if matches!(outcome.event.payload, BerryEventPayload::TurnStarted { .. }) {
                 // The prompt was taken: the conversation it carried is told.
                 crate::session_ops::forget_seed(state, &session_id).await;

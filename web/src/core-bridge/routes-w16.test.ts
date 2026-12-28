@@ -4,7 +4,7 @@
  * message context, settings/usage, scratchlist/upload and safe empty states.
  */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createCoreFacade } from './facade'
 import { resolveCoreConfig } from './config'
 import { projectSessionSummary } from './projections'
@@ -26,6 +26,7 @@ interface Harness {
     requests: RecordedRequest[]
     rawBodies: unknown[]
     views: Record<string, unknown>
+    ws: ReturnType<typeof createFakeWebSocketFactory>
 }
 
 function dtoOf(id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -81,7 +82,7 @@ function createHarness(handler: FakeHttpHandler, options: { search?: string } = 
         storage,
         now: () => NOW
     })
-    return { facade, requests: recorder.requests, rawBodies, views }
+    return { facade, requests: recorder.requests, rawBodies, views, ws }
 }
 
 async function call(
@@ -695,7 +696,7 @@ describe('W1.6 settings / usage / model catalog / maintenance safe routes', () =
     })
 })
 
-describe('W1.6 degraded empty states (bots, voice, skills, slash, jobs, files, git, push)', () => {
+describe('W1.6 degraded empty states (bots, voice, passkeys)', () => {
     it('returns the legacy empty/default shapes without touching the hub', async () => {
         const h = createHarness(basicHub())
         const expectations: Array<[string, string, Record<string, unknown> | null, number?]> = [
@@ -731,13 +732,6 @@ describe('W1.6 degraded empty states (bots, voice, skills, slash, jobs, files, g
         const token = await call(h, 'POST', '/api/voice/token', { body: {} })
         expect(token.json).toEqual({ allowed: false, error: 'Voice is not available in core mode' })
 
-        // Push VAPID is a silent 404 (the old hook catches it); subscribe/unsubscribe no-op.
-        const vapid = await call(h, 'GET', '/api/push/vapid-public-key')
-        expect(vapid.status).toBe(404)
-        expect(vapid.json.code).toBe('push_unsupported')
-        expect((await call(h, 'POST', '/api/push/subscribe', { body: {} })).json).toEqual({ ok: true })
-        expect((await call(h, 'DELETE', '/api/push/subscribe', { body: {} })).json).toEqual({ ok: true })
-
         // Passkey / Telegram ceremonies fail clearly instead of 501 core_route_unmapped.
         const passkey = await call(h, 'POST', '/api/passkey/browser/login/start', { body: {} })
         expect(passkey.status).toBe(501)
@@ -757,6 +751,81 @@ describe('W1.6 degraded empty states (bots, voice, skills, slash, jobs, files, g
         expect(hubHits).toHaveLength(0)
     })
 })
+
+describe('Web Push and the page\'s visibility on the hub', () => {
+    it('reads the key, registers and forgets a subscription on the hub, and passes its refusal through', async () => {
+        const h = createHarness(basicHub(async (req) => {
+            if (req.path === '/api/v1/push/key') return { body: { publicKey: 'BPublic-key-of-the-hub' } }
+            const keys = (req.body as { keys?: { p256dh?: string; auth?: string } } | undefined)?.keys
+            if (req.path === '/api/v1/push/subscriptions' && req.method === 'PUT') {
+                if (keys?.p256dh !== 'point') {
+                    return { status: 400, body: { error: { code: 'invalid_push_subscription', message: 'p256dh is not a public key' } } }
+                }
+                return { body: { ok: true } }
+            }
+            if (req.path === '/api/v1/push/subscriptions' && req.method === 'DELETE') return { body: { ok: true, removed: true } }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        }))
+        const key = await call(h, 'GET', '/api/push/vapid-public-key')
+        expect(key.json).toEqual({ publicKey: 'BPublic-key-of-the-hub' })
+
+        const subscription = { endpoint: 'https://push.example/send/1', keys: { p256dh: ' point ', auth: ' auth-secret ' } }
+        expect((await call(h, 'POST', '/api/push/subscribe', { body: subscription })).json).toEqual({ ok: true })
+        const put = h.requests.find((r) => r.path === '/api/v1/push/subscriptions' && r.method === 'PUT')!
+        expect(put.body).toEqual({ endpoint: subscription.endpoint, keys: { p256dh: 'point', auth: 'auth-secret' } })
+
+        const refused = await call(h, 'POST', '/api/push/subscribe', { body: { endpoint: subscription.endpoint, keys: { p256dh: 'nope', auth: 'a' } } })
+        expect(refused.status).toBe(400)
+        expect(refused.json.code).toBe('invalid_push_subscription')
+        expect(refused.json.error).toBe('p256dh is not a public key')
+
+        expect((await call(h, 'DELETE', '/api/push/subscribe', { body: { endpoint: subscription.endpoint } })).json).toEqual({ ok: true })
+        const removed = h.requests.find((r) => r.path === '/api/v1/push/subscriptions' && r.method === 'DELETE')!
+        expect(removed.body).toEqual({ endpoint: subscription.endpoint })
+
+        // A hub without a VAPID key says so, and the page's request says the same.
+        const bare = createHarness(basicHub(async (req) => (
+            req.path === '/api/v1/push/key'
+                ? { status: 404, body: { error: { code: 'push_not_configured', message: 'this hub has no VAPID key and sends no Web Push' } } }
+                : { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        )))
+        const missing = await call(bare, 'GET', '/api/push/vapid-public-key')
+        expect(missing.status).toBe(404)
+        expect(missing.json.code).toBe('push_not_configured')
+    })
+
+    it("tells the hub over the page's connection that the page is on screen or hidden", async () => {
+        const visibility = vi.spyOn(document, 'visibilityState', 'get')
+        visibility.mockReturnValue('hidden')
+        try {
+            const h = createHarness(basicHub())
+            const reported = await call(h, 'POST', '/api/visibility', { body: { subscriptionId: 'sub-1', visibility: 'hidden' } })
+            expect(reported.json).toEqual({ ok: true })
+            const bridge = h.facade.ensureBridge('tok-test')
+            await bridge.connect()
+            const socket = h.ws.sockets[0]!
+            socket.open()
+            const hello = socket.frames().find((frame) => frame.method === 'client.hello')!
+            // Nothing before the hub welcomed: an older hub would answer an error.
+            expect(socket.framesByMethod('client.visibility')).toHaveLength(0)
+            socket.receive({ id: hello.id, result: { hubVersion: 'hub-1', protocolVersion: 1, apiVersion: 1 } })
+            expect(visibilityTold(socket)).toEqual([{ visible: false }])
+
+            await call(h, 'POST', '/api/visibility', { body: { subscriptionId: 'sub-1', visibility: 'visible' } })
+            expect(visibilityTold(socket)).toEqual([{ visible: false }, { visible: true }])
+            // The same thing again is not said again.
+            await call(h, 'POST', '/api/visibility', { body: { subscriptionId: 'sub-1', visibility: 'visible' } })
+            expect(visibilityTold(socket)).toHaveLength(2)
+            bridge.dispose()
+        } finally {
+            visibility.mockRestore()
+        }
+    })
+})
+
+function visibilityTold(socket: { framesByMethod(method: string): Array<Record<string, unknown>> }): unknown[] {
+    return socket.framesByMethod('client.visibility').map((frame) => frame.params)
+}
 
 describe("session tasks on the hub's own routes (C-06, H-14)", () => {
     const task = {

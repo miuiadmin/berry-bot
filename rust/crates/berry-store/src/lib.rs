@@ -21,6 +21,7 @@ mod messages;
 mod models;
 mod observations;
 mod projection;
+mod push;
 mod queue;
 mod read_state;
 mod relay;
@@ -56,6 +57,7 @@ pub use projection::{
     MAX_PROJECTED_USAGE_ROUND_SUMMARIES, NoticeEntry, PromptEntry, SessionModeState,
     SessionStateProjection, TurnEntry, WaitEntry,
 };
+pub use push::PushSubscriptionRow;
 pub use relay::{NewRelayToken, RelayTokenRow};
 pub use retention::PruneReport;
 pub use runner_builds::{NewRunnerBuild, RunnerBuildRow};

@@ -26,6 +26,9 @@ sha2.workspace = true
 hex.workspace = true
 reqwest.workspace = true
 chacha20poly1305 = "0.10"
+# Web Push message encryption and VAPID signatures (RFC 8292 / 8030); pure
+# Rust, and it builds no requests itself — the hub sends them with reqwest.
+web-push-native = "0.6"
 
 [dev-dependencies]
 tokio-tungstenite.workspace = true

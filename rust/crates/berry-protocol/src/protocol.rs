@@ -73,6 +73,10 @@ pub mod methods {
     pub const CLIENT_SUBSCRIBE: &str = "client.subscribe";
     pub const CLIENT_UNSUBSCRIBE: &str = "client.unsubscribe";
     pub const CLIENT_PING: &str = "client.ping";
+    /// client -> hub notification: the page of this connection is on screen
+    /// or hidden (`ClientVisibilityParams`). The hub sends no Web Push for
+    /// what a visible page is already told.
+    pub const CLIENT_VISIBILITY: &str = "client.visibility";
 
     // hub -> client
     pub const HUB_WELCOME: &str = "hub.welcome";
@@ -1747,6 +1751,66 @@ pub struct DeviceDto {
 #[serde(rename_all = "camelCase")]
 pub struct DeviceListResponse {
     pub devices: Vec<DeviceDto>,
+}
+
+// ---------------------------------------------------------------------------
+// Web Push (`/api/v1/push`, `client.visibility`)
+// ---------------------------------------------------------------------------
+
+/// `GET /api/v1/push/key` 200 response: the hub's VAPID public key
+/// (base64url, unpadded) a browser subscribes with. 404 `push_not_configured`
+/// when the hub has no VAPID key and sends no Web Push.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PushKeyResponse {
+    pub public_key: String,
+}
+
+/// `PUT /api/v1/push/subscriptions` body: a browser's push subscription — the
+/// push service's endpoint and the keys the hub encrypts to (base64url, as
+/// the browser's `PushSubscription.toJSON()` gives them).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PutPushSubscriptionRequest {
+    pub endpoint: String,
+    pub keys: PushSubscriptionKeys,
+}
+
+/// The encryption keys of one Web Push subscription.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PushSubscriptionKeys {
+    pub p256dh: String,
+    pub auth: String,
+}
+
+/// `DELETE /api/v1/push/subscriptions` body: the subscription to forget.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletePushSubscriptionRequest {
+    pub endpoint: String,
+}
+
+/// What became of a push to every subscription it was sent to.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PushSendResult {
+    /// Subscriptions the push service accepted the message for.
+    pub sent: u32,
+    /// Subscriptions it refused the message for, other than by saying the
+    /// subscription is gone (those are removed and not counted here).
+    pub failed: u32,
+    /// Subscriptions the message was for.
+    pub subscriptions: u32,
+}
+
+/// `client.visibility`: whether the page of this connection is on screen. A
+/// page that is visible gets its sessions' events itself and needs no Web
+/// Push; a hidden one is woken by one.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientVisibilityParams {
+    pub visible: bool,
 }
 
 // ---------------------------------------------------------------------------

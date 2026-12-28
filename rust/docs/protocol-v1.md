@@ -135,6 +135,7 @@
 | client→hub | `client.subscribe` | `ClientSubscribeParams{sessionId, after?}`；或 `ClientSubscribeScopeParams{scope:"namespace", namespace?}` |
 | client→hub | `client.unsubscribe` | `{sessionId}`；或 `{scope:"namespace"}` |
 | client→hub | `client.ping` | `{}` |
+| client→hub | `client.visibility` | `ClientVisibilityParams{visible}`（2026-12-28）：这条连接的页面在屏上（`true`）或被隐藏（`false`）。中枢只向**没有页面在屏上**的命名空间发 Web Push；管理员连接（全部命名空间）对每个命名空间都算。连接断开即忘。建议页面一连上就发当前状态，并在 `visibilitychange` 时再发 |
 | hub→client | `hub.welcome` | `HubWelcome` |
 | hub→client | `hub.event` | `HubEventNotification{sessionId, event}` |
 | hub→client | `hub.subscribed` | `{sessionId, cursor}`；或 `{scope:"namespace", namespace}` |
@@ -145,6 +146,7 @@
 | hub→client | `hub.error` | `{code, message}` |
 
 - `client.subscribe`：先 replay（分页 `list_events(after, 500)` 至 `hasMore=false`）；游标失效则只发 `hub.snapshot-required` 不注册订阅；replay 完成后注册实时订阅（有界队列，满则发 `snapshot-required` 并移除订阅）。每连接最多同时订阅 **64** 个不同 session（重新 subscribe 已订阅的 session 视为替换，不占新名额）；超过时立即回 `hub.error{code:"too_many_subscriptions", sessionId}` 且不 replay。`client.prompt` 的 `cwd` 字段被忽略（一律使用 session 的 `cwd`；prompt ≤ 256 KiB UTF-8 字节，`clientMessageId` ≤ 64 字符，见 §6）。
+- **Web Push 的规则**（`push.rs`，2026-12-28）：runner 事件里，`permission.requested`（"Permission requested"，正文是会话名与所问的事）、`question.requested`（"<Agent> needs your input"，正文是问题）、`turn.ended{outcome:"completed"}`（"Ready for input"）只在该会话的命名空间**没有页面在屏上**时推送；`error.occurred`（按 kind 取标题："Rate limited" / "Quota exhausted" / "Model error"…，从不带 provider 原文）无论谁在屏上都推。载荷 `{title, body, tag, data:{type, sessionId, url, requestId?}}`（与旧中枢、旧 `sw.ts` 相同），按浏览器的 p256dh/auth 加密（aes128gcm）并由中枢的 VAPID 私钥签名（RFC 8292），TTL 24 h。推送是在事件路径之外异步做的，不阻塞持久化与广播。
 - `client.subscribe{scope:"namespace"}`（订阅一个范围的**列表变化**，2026-12-28）：`namespace` 省略时取调用者自己的命名空间（管理员的客户端令牌即全部命名空间）；给了别的命名空间则回 `hub.error{code:"forbidden_namespace"}`。中枢确认回 `hub.subscribed{scope:"namespace", namespace}`（给了请求 id 时另回 RPC 结果），此后约 300 ms 汇总一次推 `hub.sessions.changed`：`sessions[]` 列出列表一行看得出变化的会话——回合开始/结束（`turn`）、回答落定（`answer`）、标题/置顶/模式等会话字段（`session`）、prompt 排队与状态（`prompt`）、已读（`read`）、会话建立/删除/分叉/回溯（`session`）、机器上线/下线（`machine`）。流式增量与工具事件**不算**列表变化。客户端收到后重新读列表（`GET /api/v1/sessions`），通知只说"变了"不带行。订阅随连接：断线重连后需重新订阅；连接的发送队列满到放不下通知时该条通知丢弃，由客户端的兜底轮询补齐。每连接最多 4 个范围订阅（重新订阅同一范围视为替换）。建议客户端以 **notification**（不带 id）发送范围订阅，这样不认识 `scope` 的旧中枢静默忽略、不回错误。
 
 ### 5.3 SSE（客户端降级通道）
@@ -191,6 +193,10 @@
 | `POST /api/v1/devices` | 推送设备登记（client 鉴权）：body `RegisterDeviceRequest{platform(1–32), pushToken(1–512), deviceId?(≤128)}` → 200 `{device: DeviceDto}`；按 `(platform, sha256(pushToken))` 幂等 upsert（沿用原 id、更新 deviceId/updatedAt）；User → userId=本人，Admin → null；**归属锁定（L-07）：已属某用户的设备不允许改绑其他用户 → 409 `device_owned_by_other`；Admin 刷新保留原 owner；无主设备（userId=null）可被用户首次认领**；违规 400 `invalid_device` |
 | `GET /api/v1/devices` | → `DeviceListResponse{devices}`；User 仅自己的，Admin 全部（createdAt ASC, id ASC） |
 | `DELETE /api/v1/devices/{id}` | 成功 204；不存在/不属于当前 User → 404 `device_not_found`；Admin 可删任意 |
+| `GET /api/v1/push/key` | Web Push（2026-12-28，client 鉴权）→ `{publicKey}`：中枢的 VAPID 公钥（65 字节，base64url 无填充），浏览器以它订阅。中枢没有 `BERRY_VAPID_PRIVATE_KEY` → 404 `push_not_configured` |
+| `PUT /api/v1/push/subscriptions` | body `PutPushSubscriptionRequest{endpoint(1–4096), keys:{p256dh, auth}}`（即浏览器 `PushSubscription.toJSON()`）→ 200 `{ok}`。按 `sha256(endpoint)` 幂等 upsert，记在调用者的命名空间下（User 自己的；Admin 为 `default`）。密钥不是能用的公钥 / 16 字节 auth → 400 `invalid_push_subscription`；未配置 → 404 `push_not_configured` |
+| `DELETE /api/v1/push/subscriptions` | body `DeletePushSubscriptionRequest{endpoint}` → 200 `{ok, removed}`；User 只能删自己命名空间的 |
+| `POST /api/v1/push/test` | 向调用者的全部订阅（Admin：全部命名空间）推一条测试通知 → `PushSendResult{sent, failed, subscriptions}`；推送服务答 404/410 的订阅被删除并计入 `failed` |
 | `GET /api/v1/machines?namespace=` | `{machines:[{id, namespace, name, runnerVersion, capabilities, onlineState, lastSeenAt, createdAt, updatedAt}]}` |
 | `GET /api/v1/machines/{id}` | `{machine}`；404 `machine_not_found` |
 | `POST /api/v1/sessions/{id}/model` | body `SetSessionModelRequest{model?: string\|{provider,modelId}\|null, effort?: string\|null}`（E-08）：`model` 缺省保留会话现有模型，`null` 回到默认；`effort` 同理，存 `metadata.modelReasoningEffort`。选模型按**切换**语义过一遍目录：这台机器用不了的模型 → 409 `{error:{code:"model_unavailable", message, reasonCode, model}, reasonCode, model}`（`reasonCode` ∈ `machine-offline` / `no-key` / `machine-local` / `not-mounted` / `model-missing`…）。成功 200 `{ok, model, sourceId, fallback?, session}`。 |

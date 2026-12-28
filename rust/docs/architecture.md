@@ -131,6 +131,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 | `0003_message_search.sql` | `message_search`（`FULLTEXT … WITH PARSER ngram`） | 消息全文搜索（CJK ≥2 字，`utf8mb4_unicode_ci`）。 |
 | `0004_devices_push.sql` | `devices` 加 `token_hash` / `device_id` / `updated_at`，唯一键 `(platform, token_hash)` | 推送设备幂等登记（当前只登记，实际推送发送未做）。 |
 | `0005_prompt_queue.sql` | `session_prompt_queue`（自增 `queue_id` FIFO，唯一 `(session_id, client_message_id)`） | 活跃 turn 期间的持久化 prompt 队列（重启保留）。 |
+| `0019_push_subscriptions.sql` | `push_subscriptions`（主键 `endpoint_hash`，按 `namespace` 索引） | 浏览器的 Web Push 订阅（RFC 8030）；原生推送设备仍在 `devices`。 |
 
 ### 3.2 会话身份：原生会话 ID（H-08）
 
@@ -165,6 +166,13 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 - 命令回执（`runner.command.receipt`）：回合跨中枢重启结束后的回执，中枢内存里已不记得这条命令，但 `commands` 账本里的行还在——照常更新成它的结局（UPDATE 不会建行，L-10 的"陌生命令不留痕"不变），记 INFO 而不是 WARN。
 - 新旧互相兼容：旧中枢不认识 `activeTurns` / `promptMessageId`，忽略之；新中枢对不带这些字段的旧 runner 按旧办法处理。
 
+### 3.6 Web Push：唤醒不在屏上的页面（12-28 补）
+
+- 旧中枢里配过 VAPID、有过订阅，是降级功能里唯一有使用痕迹的，按新协议补齐（`push.rs`）。订阅是 `push_subscriptions` 的一行：推送服务的 `endpoint`、浏览器的 `p256dh` 与 `auth`、所属命名空间。REST：`GET /api/v1/push/key`、`PUT` / `DELETE /api/v1/push/subscriptions`、`POST /api/v1/push/test`；旧 Web 的 `usePushNotifications` 由桥接改指这里。
+- **规则在 Rust 里**：页面在屏上时自己就收到会话的事件，中枢不再推；页面隐藏（`client.visibility{visible:false}`、连接断开）时才把 `permission.requested` / `question.requested` / 完成的 `turn.ended` 推给该命名空间的全部订阅；`error.occurred` 无论谁在屏上都推。谁在屏上由中枢按连接记（管理员的页面对全部命名空间都算）。
+- 每条推送按浏览器的密钥加密（aes128gcm）、由 `BERRY_VAPID_PRIVATE_KEY` 签名（公钥由它导出，浏览器用 `GET /api/v1/push/key` 取），TTL 24 小时；推送服务答 404/410 的订阅删除，答其他的记一次失败。日志只写订阅端点的哈希前缀，从不写端点（知道端点的人就能向那个浏览器推）。发送在事件路径之外异步进行。
+- 中枢没有配 VAPID 私钥时不发推送，`GET /api/v1/push/key` 答 404 `push_not_configured`，旧 Web 的开关照旧显示为不可用。
+
 ## 4. 环境变量总表
 
 配置只保留必要项（连接 / 凭据 / 路径 / 端口等），旧 244 个 `BERRY_*` **不保留**（见 [`adr/0001-drop-legacy.md`](adr/0001-drop-legacy.md)）。
@@ -190,6 +198,8 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 | `BERRY_SERVERCHAN_API_BASE` | `https://sctapi.ftqq.com` | ServerChan API 基址。 |
 | `BERRY_NOTIFY_TIMEOUT_MS` | `5000` | 通知 HTTP 超时。 |
 | `BERRY_NOTIFY_TURN_END` | `failed` | `turn.ended` 通知策略：`failed` \| `all` \| `off`。 |
+| `BERRY_VAPID_PRIVATE_KEY` | 未设禁用 | Web Push 的签名私钥（32 字节，base64url 无填充；公钥由它导出）。未设：中枢不发 Web Push，`GET /api/v1/push/key` 答 404 `push_not_configured`。 |
+| `BERRY_VAPID_SUBJECT` | `mailto:admin@berry.ucyy.cn` | Web Push 签名里的联系地址。 |
 | `BERRY_SESSION_TASKS_TICK_MS` | `5000` | 会话任务调度器的间隔；`0` 关掉调度器（任务和记录仍在，只是不再发出，见 §3.3）。 |
 | `RUST_LOG` | `info` | tracing `EnvFilter`。 |
 

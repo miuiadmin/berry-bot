@@ -2,8 +2,8 @@
 //!
 //! `client.hello`, `client.subscribe` (replay + live; or, with `scope:
 //! "namespace"`, told of a scope's session changes — `crate::list_changes`),
-//! `client.unsubscribe`, `client.ping`, and optional `client.prompt` /
-//! `client.cancel`.
+//! `client.unsubscribe`, `client.ping`, `client.visibility` (the page is on screen
+//! or hidden — `crate::push`), and optional `client.prompt` / `client.cancel`.
 
 use std::collections::HashMap;
 
@@ -12,8 +12,8 @@ use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use berry_protocol::{
-    AnyFrame, ClientSubscribeParams, ClientSubscribeScopeParams, EventBatchKind, EventCursor,
-    HubEventNotification, HubSnapshotRequired, methods,
+    AnyFrame, ClientSubscribeParams, ClientSubscribeScopeParams, ClientVisibilityParams, EventBatchKind,
+    EventCursor, HubEventNotification, HubSnapshotRequired, methods,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
@@ -91,6 +91,9 @@ async fn handle_client_socket(state: AppState, caller: Caller, socket: WebSocket
 
     // Subscription ids owned by this connection: (session_id, sub_id).
     let mut subs: Vec<(String, u64)> = Vec::new();
+    // What the page of this connection says of itself (`client.visibility`):
+    // the hub pushes only to pages that are not on screen.
+    let connection = crate::push::new_connection();
 
     loop {
         let Some(incoming) = stream.next().await else {
@@ -102,9 +105,16 @@ async fn handle_client_socket(state: AppState, caller: Caller, socket: WebSocket
         };
         match msg {
             Message::Text(text) => {
-                let keep =
-                    handle_frame(&state, &caller, &out_tx, &ctrl_tx, &mut subs, text.as_str())
-                        .await;
+                let keep = handle_frame(
+                    &state,
+                    &caller,
+                    connection,
+                    &out_tx,
+                    &ctrl_tx,
+                    &mut subs,
+                    text.as_str(),
+                )
+                .await;
                 if !keep {
                     break;
                 }
@@ -115,6 +125,7 @@ async fn handle_client_socket(state: AppState, caller: Caller, socket: WebSocket
         }
     }
 
+    crate::push::connection_closed(connection);
     for (key, sub_id) in subs.drain(..) {
         match list_changes::scope_of_key(&key) {
             Some(scope) => list_changes::remove_watcher(&state, &scope, sub_id).await,
@@ -131,6 +142,7 @@ async fn handle_client_socket(state: AppState, caller: Caller, socket: WebSocket
 async fn handle_frame(
     state: &AppState,
     caller: &Caller,
+    connection: u64,
     out_tx: &mpsc::Sender<String>,
     ctrl_tx: &mpsc::Sender<String>,
     subs: &mut Vec<(String, u64)>,
@@ -163,6 +175,17 @@ async fn handle_frame(
         }
         methods::CLIENT_UNSUBSCRIBE => {
             handle_unsubscribe(state, caller, out_tx, subs, id, params).await
+        }
+        methods::CLIENT_VISIBILITY => {
+            // The page is on screen or hidden (`crate::push`); a frame of
+            // another shape changes nothing.
+            if let Ok(params) = serde_json::from_value::<ClientVisibilityParams>(params.clone()) {
+                crate::push::note_connection_visibility(connection, caller, params.visible);
+            }
+            match id {
+                Some(id) => send_value(out_tx, &rpc_result(&id, json!({"ok": true}))).await,
+                None => true,
+            }
         }
         methods::CLIENT_PING => {
             let n = notification(methods::HUB_PONG, json!({}));

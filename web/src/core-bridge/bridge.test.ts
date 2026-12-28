@@ -86,6 +86,10 @@ function lastSubscribe(socket: FakeWebSocket): Record<string, unknown> | undefin
     return subs[subs.length - 1]
 }
 
+function visibilityTold(socket: FakeWebSocket): unknown[] {
+    return socket.framesByMethod('client.visibility').map((frame) => frame.params)
+}
+
 function snapshotRequests(requests: Array<{ path: string; method: string }>) {
     return requests.filter((request) => request.path.endsWith('/snapshot'))
 }
@@ -1165,5 +1169,57 @@ describe('a row of the list and the metadata only the page reads', () => {
         // A session never read on its own has only what the row said.
         expect(bridge.getSessionDto('s2')!.metadata).toEqual({ name: 'Two' })
         bridge.dispose()
+    })
+})
+
+describe('whether the page is on screen (client.visibility)', () => {
+    it('is followed from the document, told on every connection and again when it changes', async () => {
+        vi.useFakeTimers()
+        const visibility = vi.spyOn(document, 'visibilityState', 'get')
+        visibility.mockReturnValue('visible')
+        const h = setup({ handler: () => ({ body: makeSnapshot() }) })
+        await h.bridge.connect()
+        const socket1 = h.ws.sockets[0]!
+        socket1.open()
+        const hello = socket1.frames().find((frame) => frame.method === 'client.hello')!
+        // Nothing before the hub welcomed: an older hub would answer an error.
+        expect(visibilityTold(socket1)).toHaveLength(0)
+        socket1.receive({ id: hello.id, result: { hubVersion: 'hub-1', protocolVersion: 1, apiVersion: 1 } })
+        expect(visibilityTold(socket1)).toEqual([{ visible: true }])
+
+        visibility.mockReturnValue('hidden')
+        document.dispatchEvent(new Event('visibilitychange'))
+        expect(visibilityTold(socket1)).toEqual([{ visible: true }, { visible: false }])
+
+        // Changed while no connection is up: the next connection is told it.
+        visibility.mockReturnValue('visible')
+        document.dispatchEvent(new Event('visibilitychange'))
+        socket1.serverClose(1006)
+        await vi.advanceTimersByTimeAsync(500)
+        const socket2 = h.ws.sockets[1]!
+        helloAndWelcome(socket2)
+        expect(visibilityTold(socket2)).toEqual([{ visible: true }])
+
+        // The same thing is not told twice, and dispose stops following the document.
+        h.bridge.setVisibility(true)
+        expect(visibilityTold(socket2)).toHaveLength(1)
+        h.bridge.dispose()
+        visibility.mockReturnValue('hidden')
+        document.dispatchEvent(new Event('visibilitychange'))
+        visibility.mockRestore()
+    })
+
+    it('is told before anything else the page asked of a connection that was already open', async () => {
+        const h = setup({ handler: () => ({ body: makeSnapshot() }) })
+        await h.bridge.connect()
+        const socket = h.ws.sockets[0]!
+        helloAndWelcome(socket)
+        h.bridge.setVisibility(false)
+        expect(visibilityTold(socket).at(-1)).toEqual({ visible: false })
+        // Without a connection it is kept for the next one.
+        socket.serverClose(1006)
+        h.bridge.setVisibility(true)
+        expect(visibilityTold(socket).at(-1)).toEqual({ visible: false })
+        h.bridge.dispose()
     })
 })
