@@ -453,7 +453,7 @@ export function unwrapOpencodeReadOutput(text: string): { path: string | null; b
     }
 }
 
-function renderReadTextResult(text: string, path: string | null, surface: ToolViewProps['surface'], parseNumberedLines: boolean) {
+function renderReadTextResult(text: string, path: string | null, surface: ToolViewProps['surface'], parseNumberedLines: boolean, title: string) {
     // A file read is line-oriented content: render it in a code block (monospace
     // + line-number gutter) even when the extension is unknown (.txt, .log, agy
     // step output …), so it reads as clean numbered lines instead of a
@@ -465,7 +465,7 @@ function renderReadTextResult(text: string, path: string | null, surface: ToolVi
         <CodeBlock
             code={body}
             language={language}
-            title="File content"
+            title={title}
             startLineNumber={numbered?.startLine}
             {...resultCodeBlockProps(surface, surface === 'inline')}
         />
@@ -533,8 +533,8 @@ const BashResultView: ToolViewComponent = (props: ToolViewProps) => {
         return (
             <>
                 <div className="flex flex-col gap-2">
-                    {stdio.stdout ? <CodeBlock code={stdio.stdout} language="text" title="stdout" {...resultCodeBlockProps(props.surface, props.surface === 'inline')} /> : null}
-                    {stdio.stderr ? <CodeBlock code={stdio.stderr} language="text" title="stderr" {...resultCodeBlockProps(props.surface, props.surface === 'inline')} /> : null}
+                    {stdio.stdout ? <CodeBlock code={stdio.stdout} language="text" title={t('tool.stdout')} {...resultCodeBlockProps(props.surface, props.surface === 'inline')} /> : null}
+                    {stdio.stderr ? <CodeBlock code={stdio.stderr} language="text" title={t('tool.stderr')} {...resultCodeBlockProps(props.surface, props.surface === 'inline')} /> : null}
                 </div>
                 <RawJsonDevOnly value={result} surface={props.surface} />
             </>
@@ -577,8 +577,8 @@ const CodexBashResultView: ToolViewComponent = (props: ToolViewProps) => {
                     <ResultMetaPill>
                         {display.exitCode !== null ? `exit ${display.exitCode}` : display.status ?? 'completed'}
                     </ResultMetaPill>
-                    {stdout ? <CodeBlock code={stdout} language="text" title="stdout" {...resultCodeBlockProps(props.surface, props.surface === 'inline')} /> : null}
-                    {stderr ? <CodeBlock code={stderr} language="text" title="stderr" {...resultCodeBlockProps(props.surface, props.surface === 'inline')} /> : null}
+                    {stdout ? <CodeBlock code={stdout} language="text" title={t('tool.stdout')} {...resultCodeBlockProps(props.surface, props.surface === 'inline')} /> : null}
+                    {stderr ? <CodeBlock code={stderr} language="text" title={t('tool.stderr')} {...resultCodeBlockProps(props.surface, props.surface === 'inline')} /> : null}
                     {!stdout && !stderr ? (
                         <ResultStatusPill text={display.exitCode === 0 || display.status === 'completed' ? t('tool.placeholder.done') : t('tool.placeholder.noOutput')} />
                     ) : null}
@@ -689,7 +689,7 @@ const ReadResultView: ToolViewComponent = (props: ToolViewProps) => {
                         {basename(path)}
                     </div>
                 ) : null}
-                {renderReadTextResult(file.content, path, props.surface, props.block.tool.nativeKind === 'agy-numbered-read')}
+                {renderReadTextResult(file.content, path, props.surface, props.block.tool.nativeKind === 'agy-numbered-read', t('tool.fileContent'))}
                 <RawJsonDevOnly value={result} surface={props.surface} />
             </>
         )
@@ -702,7 +702,7 @@ const ReadResultView: ToolViewComponent = (props: ToolViewProps) => {
         const displayPath = path ? resolveDisplayPath(path, props.metadata) : null
         return (
             <>
-                {renderReadTextResult(unwrapped.body, displayPath, props.surface, unwrapped.isOpencodeRead || props.block.tool.nativeKind === 'agy-numbered-read')}
+                {renderReadTextResult(unwrapped.body, displayPath, props.surface, unwrapped.isOpencodeRead || props.block.tool.nativeKind === 'agy-numbered-read', t('tool.fileContent'))}
                 <RawJsonDevOnly value={result} surface={props.surface} />
             </>
         )
@@ -1047,7 +1047,8 @@ const GenericResultView: ToolViewComponent = (props: ToolViewProps) => {
                             parsed.output.trim(),
                             extractReadPathFromInput(props.block.tool.input),
                             props.surface,
-                            props.block.tool.nativeKind === 'agy-numbered-read'
+                            props.block.tool.nativeKind === 'agy-numbered-read',
+                            t('tool.fileContent')
                         )
                         : renderText(parsed.output.trim(), { mode: 'code', language: 'text', collapseLongContent: props.surface === 'inline', surface: props.surface })}
                     <RawJsonDevOnly value={result} surface={props.surface} />
@@ -1067,7 +1068,8 @@ const GenericResultView: ToolViewComponent = (props: ToolViewProps) => {
                             unwrapped.body,
                             unwrapped.path ?? extractReadPathFromInput(props.block.tool.input),
                             props.surface,
-                            unwrapped.isOpencodeRead || props.block.tool.nativeKind === 'agy-numbered-read'
+                            unwrapped.isOpencodeRead || props.block.tool.nativeKind === 'agy-numbered-read',
+                            t('tool.fileContent')
                         )
                     })()
                     : renderText(text, { mode: 'auto', collapseLongContent: props.surface === 'inline', surface: props.surface })}

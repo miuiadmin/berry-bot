@@ -267,8 +267,8 @@ export function AttachmentItem(props: {
                 {!isParking ? (
                     <AttachmentPrimitive.Remove
                         className="berry-composer-attachment-control absolute right-1 top-1 z-20 flex h-8 w-8 items-start justify-end rounded-md bg-transparent text-white transition-colors hover:bg-black/15 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white"
-                        aria-label="Remove attachment"
-                        title="Remove attachment"
+                        aria-label={t('attachment.remove')}
+                        title={t('attachment.remove')}
                     >
                         <span className="flex h-5 w-5 items-center justify-center rounded-md bg-black/40 shadow-sm ring-1 ring-white/20">
                             <RemoveIcon />
@@ -321,8 +321,8 @@ export function AttachmentItem(props: {
             {!isParking ? (
                 <AttachmentPrimitive.Remove
                     className="berry-composer-attachment-control berry-composer-attachment-file-control -mx-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-transparent text-[var(--app-hint)] transition-colors hover:text-[var(--app-fg)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--app-link)]"
-                    aria-label="Remove attachment"
-                    title="Remove attachment"
+                    aria-label={t('attachment.remove')}
+                    title={t('attachment.remove')}
                     style={isError && isFilenameTruncated ? { marginLeft: TRUNCATED_REMOVE_MARGIN_LEFT } : undefined}
                 >
                     <RemoveIcon />

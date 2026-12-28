@@ -1,6 +1,7 @@
 import { isObject } from '@berry/protocol'
 import type { ToolViewProps } from '@/components/ToolCard/views/_all'
 import { getInputStringAny } from '@/lib/toolInputUtils'
+import { useTranslation } from '@/lib/use-translation'
 
 /**
  * Parsers for the DSH `plugin_manager` tool call.
@@ -124,21 +125,22 @@ function NextStepLine(props: { nextStep: string }) {
 
 /** Result summary: list counts, change badge with its nextStep hint, or raw text. */
 export function PluginManagerOutcomeView(props: { outcome: PluginManagerOutcome }) {
+    const { t } = useTranslation()
     const outcome = props.outcome
     if (outcome.kind === 'listed') {
         return (
             <div className="flex min-w-0 flex-wrap items-center gap-2" data-plugin-result="listed">
                 <span className="inline-flex w-fit items-center rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                    {outcome.total === 1 ? '1 entry' : `${outcome.total} entries`}
+                    {outcome.total === 1 ? t('pluginManager.entryOne') : t('pluginManager.entryCount', { count: outcome.total })}
                 </span>
-                {outcome.nextOffset !== null ? <Chip title="more entries follow">{`next: ${outcome.nextOffset}`}</Chip> : null}
+                {outcome.nextOffset !== null ? <Chip title={t('pluginManager.moreEntries')}>{`next: ${outcome.nextOffset}`}</Chip> : null}
             </div>
         )
     }
     if (outcome.kind === 'exemptions') {
         return (
             <div className="flex min-w-0 flex-wrap items-center gap-2" data-plugin-result="exemptions">
-                {outcome.runtimeVersion ? <Chip title="runtime version">{outcome.runtimeVersion}</Chip> : null}
+                {outcome.runtimeVersion ? <Chip title={t('pluginManager.runtimeVersion')}>{outcome.runtimeVersion}</Chip> : null}
             </div>
         )
     }

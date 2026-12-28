@@ -1,6 +1,7 @@
 import { isObject, safeStringify } from '@berry/protocol'
 import { CodeBlock } from '@/components/CodeBlock'
 import type { ToolViewProps } from '@/components/ToolCard/views/_all'
+import { useTranslation } from '@/lib/use-translation'
 
 /**
  * Parsers for the DSH `run_code` tool call (PTC: the model writes a
@@ -62,13 +63,14 @@ export function parseRunCodeResult(result: unknown): RunCodeOutcome | null {
 }
 
 function OutcomeSection(props: { outcome: RunCodeOutcome; surface?: ToolViewProps['surface'] }) {
+    const { t } = useTranslation()
     return (
         <div className="flex min-w-0 flex-col gap-2" data-run-code-outcome>
             {props.outcome.logs.length > 0 ? (
                 <CodeBlock
                     code={props.outcome.logs.join('\n')}
                     language="text"
-                    title="Logs"
+                    title={t('tool.logs')}
                     {...(props.surface === 'dialog'
                         ? { collapseLongContent: false, size: 'comfortable' as const, scrollY: true }
                         : { collapseLongContent: true, showWrapToggle: false })}
@@ -78,7 +80,7 @@ function OutcomeSection(props: { outcome: RunCodeOutcome; surface?: ToolViewProp
                 <CodeBlock
                     code={props.outcome.resultText}
                     language="json"
-                    title="Result"
+                    title={t('tool.result')}
                     {...(props.surface === 'dialog'
                         ? { collapseLongContent: false, size: 'comfortable' as const, scrollY: true }
                         : { collapseLongContent: true, showWrapToggle: false })}

@@ -1,9 +1,17 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
+import type { ReactElement } from 'react'
+import { I18nProvider } from '@/lib/i18n-context'
 import { describe, expect, it, vi } from 'vitest'
 import { ImagePreview } from './ImagePreview'
 
+
+function renderWithI18n(ui: ReactElement) {
+    const result = render(<I18nProvider>{ui}</I18nProvider>)
+    return { ...result, rerender: (next: ReactElement) => result.rerender(<I18nProvider>{next}</I18nProvider>) }
+}
+
 function renderGallery() {
-    render(
+    renderWithI18n(
         <>
             <ImagePreview src="/first.png" fileName="first.png" label="First image" fileSize={1536} />
             <ImagePreview src="/second.png" fileName="second.png" label="Second image" fileSize={2048} />
@@ -15,7 +23,7 @@ describe('ImagePreview gallery navigation', () => {
     it('gates preview activation and forwards thumbnail loading behavior', () => {
         const onThumbnailLoad = vi.fn()
         const onThumbnailError = vi.fn()
-        const { rerender } = render(
+        const { rerender } = renderWithI18n(
             <ImagePreview
                 src="/gated.png"
                 fileName="gated.png"
@@ -66,7 +74,7 @@ describe('ImagePreview gallery navigation', () => {
 
     it.each(['mouse', 'touch', 'pen'])('keeps %s preview gestures out of the surrounding attachment drag handler', (pointerType) => {
         const onAttachmentPointerDown = vi.fn()
-        render(
+        renderWithI18n(
             <div onPointerDown={onAttachmentPointerDown}>
                 <ImagePreview src="/photo.png" fileName="photo.png" label="Photo" />
             </div>
@@ -186,7 +194,7 @@ describe('ImagePreview gallery navigation', () => {
     })
 
     it('keeps named galleries separate from ungrouped previews', () => {
-        render(
+        renderWithI18n(
             <>
                 <ImagePreview src="/sent.png" fileName="sent.png" label="Sent image" />
                 <ImagePreview src="/draft-one.png" fileName="draft-one.png" label="First draft" galleryId="composer-attachments" />
@@ -208,7 +216,7 @@ describe('ImagePreview gallery navigation', () => {
         const onTriggerContextMenu = vi.fn()
         const onTriggerClick = vi.fn()
 
-        render(
+        renderWithI18n(
             <ImagePreview
                 src="/drag.png"
                 fileName="drag.png"

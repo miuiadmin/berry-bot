@@ -463,6 +463,7 @@ function HappyNestedBlockList(props: {
 
 export function HappyToolMessage(props: ToolCallMessagePartProps) {
     const ctx = useHappyChatContext()
+    const { t } = useTranslation()
     const artifact = props.artifact
 
     if (isToolGroupBlock(artifact)) {
@@ -495,25 +496,25 @@ export function HappyToolMessage(props: ToolCallMessagePartProps) {
                 <div className="overflow-hidden rounded-[20px] bg-[var(--app-tool-card-bg)] p-3 shadow-none">
                     <div className="flex items-center gap-2 text-xs">
                         <div className="font-mono text-[var(--app-tool-card-accent)]">
-                            Tool: {props.toolName}
+                            {t('tool.label', { name: props.toolName ?? '' })}
                         </div>
                         {props.isError ? (
-                            <span className="text-red-500">Error</span>
+                            <span className="text-red-500">{t('tool.errorLabel')}</span>
                         ) : null}
                         {props.status.type === 'running' && !hasResult ? (
-                            <span className="text-[var(--app-hint)]">Running…</span>
+                            <span className="text-[var(--app-hint)]">{t('tool.placeholder.running')}</span>
                         ) : null}
                     </div>
 
                     {hasArgsText ? (
                         <div className="mt-2">
-                            <CodeBlock code={argsText} language="json" title="Input" />
+                            <CodeBlock code={argsText} language="json" title={t('tool.input')} />
                         </div>
                     ) : null}
 
                     {hasResult ? (
                         <div className="mt-2">
-                            <CodeBlock code={resultText} language={typeof props.result === 'string' ? 'text' : 'json'} title="Output" />
+                            <CodeBlock code={resultText} language={typeof props.result === 'string' ? 'text' : 'json'} title={t('tool.output')} />
                         </div>
                     ) : null}
                 </div>

@@ -1,4 +1,6 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import type { ReactElement } from 'react'
+import { I18nProvider } from '@/lib/i18n-context'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ApiClient } from '@/api/client'
 import type { AttachmentMetadata } from '@/types/api'
@@ -17,6 +19,12 @@ import { MessageAttachments } from './MessageAttachments'
 type Intersection = (entries: Array<{ isIntersecting: boolean }>) => void
 
 let bringIntoView: (isIntersecting: boolean) => void = () => {}
+
+
+function renderWithI18n(ui: ReactElement) {
+    const result = render(<I18nProvider>{ui}</I18nProvider>)
+    return { ...result, rerender: (next: ReactElement) => result.rerender(<I18nProvider>{next}</I18nProvider>) }
+}
 
 function attachment(overrides: Partial<AttachmentMetadata>): AttachmentMetadata {
     return { id: 'att-1', filename: 'shot.jpg', mimeType: 'image/jpeg', size: 551943, path: '/tmp/shot.jpg', ...overrides }
@@ -52,14 +60,14 @@ afterEach(() => {
 
 describe('MessageAttachments image previews', () => {
     it('renders an inline preview straight away without touching the network', () => {
-        render(<MessageAttachments attachments={[attachment({ previewUrl: 'data:image/jpeg;base64,/9j/' })]} messageId="message-1" />)
+        renderWithI18n(<MessageAttachments attachments={[attachment({ previewUrl: 'data:image/jpeg;base64,/9j/' })]} messageId="message-1" />)
 
         expect(screen.getByAltText('shot.jpg')).toBeInTheDocument()
         expect(fetchPreview).not.toHaveBeenCalled()
     })
 
     it('lazy-loads a preview the hub left off the page once the message is in view', async () => {
-        render(
+        renderWithI18n(
             <MessageAttachments
                 attachments={[attachment({ hasPreview: true })]}
                 messageId="message-1"
@@ -84,7 +92,7 @@ describe('MessageAttachments image previews', () => {
 
     it('keeps the file row when the preview cannot be loaded', async () => {
         fetchPreview.mockRejectedValue(new Error('Failed to fetch'))
-        render(<MessageAttachments attachments={[attachment({ hasPreview: true })]} messageId="message-1" />)
+        renderWithI18n(<MessageAttachments attachments={[attachment({ hasPreview: true })]} messageId="message-1" />)
 
         act(() => bringIntoView(true))
         await act(async () => { await Promise.resolve() })
@@ -96,21 +104,21 @@ describe('MessageAttachments image previews', () => {
     it('shows an image without any preview as a plain file row and never fetches', () => {
         // No `hasPreview` (old hub, or the attachment never had a preview) or no
         // hub message id (a local, not-yet-acked message): nothing to fetch.
-        const { unmount } = render(<MessageAttachments attachments={[attachment({})]} messageId="message-1" />)
+        const { unmount } = renderWithI18n(<MessageAttachments attachments={[attachment({})]} messageId="message-1" />)
         act(() => bringIntoView(true))
         expect(screen.queryByAltText('shot.jpg')).toBeNull()
         expect(screen.getByText('shot.jpg')).toBeInTheDocument()
         expect(fetchPreview).not.toHaveBeenCalled()
         unmount()
 
-        render(<MessageAttachments attachments={[attachment({ hasPreview: true })]} />)
+        renderWithI18n(<MessageAttachments attachments={[attachment({ hasPreview: true })]} />)
         act(() => bringIntoView(true))
         expect(screen.getByText('shot.jpg')).toBeInTheDocument()
         expect(fetchPreview).not.toHaveBeenCalled()
     })
 
     it('revokes the object URL when the message unmounts', async () => {
-        const { unmount } = render(<MessageAttachments attachments={[attachment({ hasPreview: true })]} messageId="message-1" />)
+        const { unmount } = renderWithI18n(<MessageAttachments attachments={[attachment({ hasPreview: true })]} messageId="message-1" />)
         act(() => bringIntoView(true))
         await waitFor(() => expect(screen.getByAltText('shot.jpg')).toBeInTheDocument())
 
@@ -120,7 +128,7 @@ describe('MessageAttachments image previews', () => {
     })
 
     it('lists remaining files after the images in the original order', () => {
-        const { container } = render(
+        const { container } = renderWithI18n(
             <MessageAttachments
                 attachments={[
                     attachment({ id: 'f1', filename: 'log.txt', mimeType: 'text/plain', size: 12, path: '/tmp/log.txt' }),

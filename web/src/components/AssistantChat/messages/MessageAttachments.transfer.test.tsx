@@ -1,4 +1,6 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import type { ReactElement } from 'react'
+import { I18nProvider } from '@/lib/i18n-context'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ApiClient } from '@/api/client'
 import type { AttachmentMetadata } from '@/types/api'
@@ -14,6 +16,12 @@ vi.mock('@/components/AssistantChat/context', () => ({
 import { MessageAttachments } from './MessageAttachments'
 
 const AUTO_LOAD_KEY = 'berry-auto-load-chat-media'
+
+
+function renderWithI18n(ui: ReactElement) {
+    const result = render(<I18nProvider>{ui}</I18nProvider>)
+    return { ...result, rerender: (next: ReactElement) => result.rerender(<I18nProvider>{next}</I18nProvider>) }
+}
 
 function attachment(overrides: Partial<AttachmentMetadata> = {}): AttachmentMetadata {
     return { id: 'att-1', filename: 'shot.jpg', mimeType: 'image/jpeg', size: 551943, path: '/tmp/shot.jpg', hasPreview: true, ...overrides }
@@ -51,7 +59,7 @@ describe('自动加载对话媒体开关', () => {
 
     it('关掉之后，滚动到视口也不会自动取回预览', async () => {
         localStorage.setItem(AUTO_LOAD_KEY, 'false')
-        render(<MessageAttachments attachments={[attachment()]} messageId="message-1" />)
+        renderWithI18n(<MessageAttachments attachments={[attachment()]} messageId="message-1" />)
 
         act(() => bringIntoView(true))
         await act(async () => { await Promise.resolve() })
@@ -71,7 +79,7 @@ describe('自动加载对话媒体开关', () => {
             reportProgress = options?.onProgress
             return new Promise<Blob>((resolve) => { resolveFetch = resolve })
         })
-        render(<MessageAttachments attachments={[attachment()]} messageId="message-1" />)
+        renderWithI18n(<MessageAttachments attachments={[attachment()]} messageId="message-1" />)
 
         act(() => { screen.getByRole('button', { name: '加载' }).click() })
         expect(fetchPreview).toHaveBeenCalledTimes(1)
