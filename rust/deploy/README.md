@@ -7,6 +7,7 @@
 - `scripts/quickstart.sh` — 本地一键启动/停止/查看 hub + runner + 本地 MySQL 容器（`~/.berry-rust/`）；**web-next 原型默认不启动**（`NO_WEB=1` / quick.env `WEB_ENABLED=0`），仅本地协议调试时用 `--prototype-web` 显式启用
 - `scripts/make-legacy-fixture.sh` — 生成旧 Berry/Hapi SQLite 样例库（3 会话 / 32 消息，覆盖 output·codex·event 三家族、工具调用、zstd BLOB；供演练/测试）
 - `scripts/rehearse-legacy-import.sh` — M4 迁移演练：样例/真实旧库副本 → 独立 MySQL 容器 `berry-mysql-rehearsal`(33309) → `migrate.sh` dry-run/apply/二次 apply 幂等 → 临时 `berry-hub` 校验登录/会话/快照/消息/时间线/搜索 → 清理（支持 `--keep`/`--evidence-dir`/`--fixture`/`--mysql ... --yes`）
+- `scripts/reconcile-legacy-import.ts` — **旧库导入逐列对账**（W5 第 8 项）：对旧库副本跑 `berry-importer legacy --dry-run`，把报告的 `legacy_states`（投递状态、归档与否+理由、有无读水位、有无机器、两种置顶）与脚本对同一 SQLite 的独立 SQL 分组逐项比对——必须差异 0；再给 `--mysql <临时库 URL>`（完整导入同一快照的库）时按旧行为对照表 C 的规则对照导入后状态（归档=旧库非中枢自身归档 17；全局置顶随 `metadata.globalPinned`；读水位一行只告知）
 - `scripts/migrate.sh` — 旧 Berry SQLite + Claude/Codex/OpenCode/Pi/Cursor 本地会话 → MySQL（默认 dry-run，`--apply` 写入；显式 `--legacy <path>` 默认只选旧库来源）
 - `scripts/smoke.sh` — 已运行栈的 API 冒烟检查；`quick.env` 的 `WEB_ENABLED=0`/未设时默认跳过 web 检查（显式 `--web <url>` 仍检查；显式传 `--web` 时 web-next 原型额外查 `/config`、`/pkg`，旧 Web 壳只查首页）
 - `scripts/backup.sh` — MySQL dump + blobs + env + SHA256SUMS 备份（保留最近 N 份）

@@ -170,10 +170,69 @@ pub struct ImportReport {
     /// (K-03). `None` for the legacy SQLite importer (no file scan).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files_total: Option<usize>,
+    /// Grouped counts of the legacy states the reconciliation names — delivery
+    /// states, archived sessions and their reasons, read watermark, machine
+    /// and pins — counted while reading the old database (dry run and apply
+    /// alike). An independent SQL grouping of the same SQLite file must give
+    /// the same numbers: see `deploy/scripts/reconcile-legacy-import.ts`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_states: Option<LegacyStateCounts>,
     /// True when the run only read the old database and wrote nothing.
     pub dry_run: bool,
     /// Wall-clock duration of the run.
     pub duration_ms: u64,
+}
+
+/// Legacy-state grouping reported with [`ImportReport::legacy_states`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LegacyStateCounts {
+    pub sessions: LegacySessionStates,
+    pub messages: LegacyMessageStates,
+    /// Rows in the legacy `machines` table.
+    pub machines: u64,
+}
+
+/// How the old hub's sessions stood: archived or not (and why), with a read
+/// watermark, naming a machine, pinned.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LegacySessionStates {
+    pub total: u64,
+    /// `metadata.lifecycleState` is `archived`.
+    pub archived: u64,
+    /// Archived sessions counted under the `metadata.archiveReason` the old
+    /// hub wrote (`(none)` when absent or blank).
+    pub archive_reason: std::collections::BTreeMap<String, u64>,
+    /// Archived by the old hub itself (`Hub restart`, `Session crashed`) —
+    /// its own bookkeeping, not what the owner wanted: an import leaves those
+    /// active here.
+    pub archived_by_hub: u64,
+    /// Archived by a person or another tool: an import archives them here too.
+    pub archived_by_owner: u64,
+    /// Sessions with a read watermark in the old single-reader model
+    /// (`read_revision > 0`).
+    pub with_read_watermark: u64,
+    /// Sessions naming a machine (`machine_id` column or `metadata.machineId`).
+    pub with_machine: u64,
+    pub pinned: u64,
+    pub global_pinned: u64,
+}
+
+/// How the old hub's messages stood by delivery state and whether the agent
+/// had taken them (`invoked_at`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LegacyMessageStates {
+    pub total: u64,
+    pub groups: Vec<LegacyMessageStateGroup>,
+}
+
+/// One `(delivery_state, invoked_at IS NULL)` group of legacy messages.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LegacyMessageStateGroup {
+    /// `delivery_state` as stored; `None` when the column is absent or NULL.
+    pub delivery_state: Option<String>,
+    /// `invoked_at` is NULL (no agent has taken it).
+    pub invoked_at_null: bool,
+    pub count: u64,
 }
 
 pub use bots::{import_legacy_bots, import_legacy_bots_async};

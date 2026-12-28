@@ -17,7 +17,15 @@ use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, Row};
 use serde_json::Value;
 
-use crate::ImportError;
+use crate::{
+    ImportError, LegacyMessageStateGroup, LegacyMessageStates, LegacySessionStates,
+    LegacyStateCounts,
+};
+
+/// Reasons the old hub wrote when it archived a session by itself — when its
+/// runner went away or it restarted. They say what became of the old
+/// runner, not what the owner wanted: an import leaves those sessions active.
+pub(crate) const HUB_OWN_ARCHIVE_REASONS: &[&str] = &["Hub restart", "Session crashed"];
 
 /// Columns we know how to map from the legacy `sessions` table. Missing ones
 /// are tolerated; their absence is reported once as a warning.
@@ -66,6 +74,11 @@ pub struct LegacySession {
     pub last_user_message_at: Option<i64>,
     pub seq: i64,
     pub pruned_before_seq: Option<i64>,
+    /// The old hub's project pin (`sessions.pinned = 1`).
+    pub pinned: bool,
+    /// The old hub's global pin (`sessions.global_pinned = 1`); the new hub
+    /// keeps it in `metadata.globalPinned`.
+    pub global_pinned: bool,
 }
 
 /// One row of the legacy `machines` table. A machine exists in the old
@@ -510,6 +523,8 @@ impl LegacyReader {
             last_user_message_at: get_i64(row, cols, "last_user_message_at"),
             seq: get_i64(row, cols, "seq").unwrap_or(0),
             pruned_before_seq: get_i64(row, cols, "pruned_before_seq"),
+            pinned: get_i64(row, cols, "pinned").unwrap_or(0) != 0,
+            global_pinned: get_i64(row, cols, "global_pinned").unwrap_or(0) != 0,
         })
     }
 
@@ -689,6 +704,109 @@ impl LegacyReader {
             out.push(record);
         }
         Ok(out)
+    }
+
+    /// Grouped counts of the legacy states the migration reconciliation names:
+    /// delivery states of the messages, which sessions the old hub archived
+    /// (and under which reason), how many carry a read watermark or name a
+    /// machine, and the pins. Read directly from the old database so a dry
+    /// run's report can be checked against an independent SQL grouping of the
+    /// same file (see `deploy/scripts/reconcile-legacy-import.ts`).
+    pub fn state_counts(
+        &self,
+        sessions: &[LegacySession],
+        machines_total: u64,
+    ) -> Result<LegacyStateCounts, ImportError> {
+        let mut states = LegacySessionStates {
+            total: sessions.len() as u64,
+            ..Default::default()
+        };
+        for session in sessions {
+            let metadata = session.metadata.as_ref();
+            let archived = metadata
+                .and_then(|m| m.get("lifecycleState"))
+                .and_then(Value::as_str)
+                == Some("archived");
+            if archived {
+                states.archived += 1;
+                let reason = metadata
+                    .and_then(|m| m.get("archiveReason"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|reason| !reason.is_empty());
+                let key = reason.unwrap_or("(none)");
+                *states.archive_reason.entry(key.to_string()).or_default() += 1;
+                if reason.is_some_and(|reason| HUB_OWN_ARCHIVE_REASONS.contains(&reason)) {
+                    states.archived_by_hub += 1;
+                } else {
+                    states.archived_by_owner += 1;
+                }
+            }
+            if session
+                .machine_id
+                .as_deref()
+                .is_some_and(|id| !id.trim().is_empty())
+            {
+                states.with_machine += 1;
+            }
+        }
+        if self.has_sessions_table {
+            if self.session_columns.contains("read_revision") {
+                states.with_read_watermark =
+                    self.count_where("sessions", "COALESCE(read_revision, 0) > 0")?;
+            }
+            if self.session_columns.contains("pinned") {
+                states.pinned = self.count_where("sessions", "pinned = 1")?;
+            }
+            if self.session_columns.contains("global_pinned") {
+                states.global_pinned = self.count_where("sessions", "global_pinned = 1")?;
+            }
+        }
+
+        let mut messages = LegacyMessageStates {
+            total: self.total_messages()?,
+            groups: Vec::new(),
+        };
+        if self.has_messages_table {
+            let delivery = if self.message_columns.contains("delivery_state") {
+                "delivery_state"
+            } else {
+                "NULL"
+            };
+            let invoked_null = if self.message_columns.contains("invoked_at") {
+                "CASE WHEN invoked_at IS NULL THEN 1 ELSE 0 END"
+            } else {
+                "0"
+            };
+            let sql = format!(
+                "SELECT {delivery}, {invoked_null}, COUNT(*) FROM messages \
+                 GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2"
+            );
+            let mut stmt = self.conn.prepare(&sql)?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                let delivery_state: Option<String> = row.get(0)?;
+                let invoked_at_null: i64 = row.get(1)?;
+                let count: i64 = row.get(2)?;
+                messages.groups.push(LegacyMessageStateGroup {
+                    delivery_state,
+                    invoked_at_null: invoked_at_null != 0,
+                    count: count.max(0) as u64,
+                });
+            }
+        }
+
+        Ok(LegacyStateCounts {
+            sessions: states,
+            messages,
+            machines: machines_total,
+        })
+    }
+
+    fn count_where(&self, table: &str, predicate: &str) -> Result<u64, ImportError> {
+        let sql = format!("SELECT COUNT(*) FROM \"{table}\" WHERE {predicate}");
+        let n: i64 = self.conn.query_row(&sql, [], |row| row.get(0))?;
+        Ok(n.max(0) as u64)
     }
 }
 
@@ -1096,6 +1214,90 @@ mod tests {
         }
         let err = LegacyReader::open(&path).unwrap_err();
         assert!(matches!(err, ImportError::InvalidSchema(_)));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn counts_legacy_states_the_way_the_reconciliation_groups_them() {
+        let path = unique_temp_path("states");
+        {
+            let conn = Connection::open(&path).unwrap();
+            create_full_schema(&conn);
+            // Columns the state grouping names (later legacy schema revisions).
+            conn.execute_batch(
+                "ALTER TABLE sessions ADD COLUMN read_revision INTEGER;
+                 ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE sessions ADD COLUMN global_pinned INTEGER NOT NULL DEFAULT 0;",
+            )
+            .unwrap();
+            // Archived by the old hub itself: its bookkeeping, not carried here.
+            conn.execute(
+                "INSERT INTO sessions (id, tag, namespace, machine_id, created_at, updated_at, metadata)
+                 VALUES ('s-hub', NULL, 'default', 'machine-1', 1, 1, ?1)",
+                rusqlite::params![r#"{"lifecycleState":"archived","archiveReason":"Hub restart"}"#],
+            )
+            .unwrap();
+            // Archived by a person: archived here too; read watermark and a global pin.
+            conn.execute(
+                "INSERT INTO sessions (id, tag, namespace, machine_id, created_at, updated_at, metadata, read_revision, pinned, global_pinned)
+                 VALUES ('s-user', NULL, 'default', NULL, 1, 1, ?1, 5, 1, 1)",
+                rusqlite::params![r#"{"lifecycleState":"archived","archiveReason":"User terminated","machineId":"machine-2"}"#],
+            )
+            .unwrap();
+            // Archived without a reason: owner-archived under "(none)".
+            conn.execute(
+                "INSERT INTO sessions (id, tag, namespace, machine_id, created_at, updated_at, metadata)
+                 VALUES ('s-none', NULL, 'default', NULL, 1, 1, ?1)",
+                rusqlite::params![r#"{"lifecycleState":"archived"}"#],
+            )
+            .unwrap();
+            conn.execute_batch(
+                "INSERT INTO messages (id, session_id, content, created_at, seq, invoked_at, delivery_state) VALUES
+                   ('m1', 's-hub', '{}', 1, 1, 10, 'invoked'),
+                   ('m2', 's-hub', '{}', 1, 2, NULL, 'queued'),
+                   ('m3', 's-hub', '{}', 1, 3, NULL, 'lost'),
+                   ('m4', 's-user', '{}', 1, 1, NULL, 'queued');",
+            )
+            .unwrap();
+        }
+
+        let reader = LegacyReader::open(&path).unwrap();
+        let sessions = reader.read_sessions().unwrap();
+        let states = reader.state_counts(&sessions, 2).unwrap();
+        assert_eq!(states.sessions.total, 3);
+        assert_eq!(states.sessions.archived, 3);
+        assert_eq!(states.sessions.archived_by_hub, 1);
+        assert_eq!(states.sessions.archived_by_owner, 2);
+        assert_eq!(states.sessions.archive_reason.get("Hub restart"), Some(&1));
+        assert_eq!(
+            states.sessions.archive_reason.get("User terminated"),
+            Some(&1)
+        );
+        assert_eq!(states.sessions.archive_reason.get("(none)"), Some(&1));
+        assert_eq!(states.sessions.with_read_watermark, 1);
+        assert_eq!(states.sessions.with_machine, 2);
+        assert_eq!(states.sessions.pinned, 1);
+        assert_eq!(states.sessions.global_pinned, 1);
+        assert_eq!(states.messages.total, 4);
+        let groups: Vec<(Option<&str>, bool, u64)> = states
+            .messages
+            .groups
+            .iter()
+            .map(|group| {
+                (
+                    group.delivery_state.as_deref(),
+                    group.invoked_at_null,
+                    group.count,
+                )
+            })
+            .collect();
+        assert!(groups.contains(&(Some("invoked"), false, 1)));
+        assert!(groups.contains(&(Some("queued"), true, 2)));
+        assert!(groups.contains(&(Some("lost"), true, 1)));
+        assert_eq!(groups.len(), 3);
+        assert_eq!(states.machines, 2);
+
+        drop(reader);
         let _ = std::fs::remove_file(&path);
     }
 }

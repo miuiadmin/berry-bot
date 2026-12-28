@@ -28,7 +28,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 use crate::decode::decode_message;
-use crate::legacy_sqlite::{LegacyMachine, LegacyReader};
+use crate::legacy_sqlite::{HUB_OWN_ARCHIVE_REASONS, LegacyMachine, LegacyReader};
 use crate::{ImportError, ImportReport};
 
 /// Maximum character lengths of the MySQL columns the importer fills.
@@ -119,11 +119,6 @@ impl LegacyOptions {
         Ok(map)
     }
 }
-
-/// Reasons the old hub wrote when it archived a session by itself — when its
-/// runner went away or it restarted. They say what became of the old
-/// runner, not what the owner wanted.
-const HUB_OWN_ARCHIVE_REASONS: &[&str] = &["Hub restart", "Session crashed"];
 
 /// When a person had the old hub archive a session — its
 /// `metadata.lifecycleState` is `archived` and the reason is the hub's own
@@ -358,6 +353,9 @@ pub async fn import_legacy_sqlite_with_async(
     let sessions = reader.read_sessions()?;
     let machines = reader.read_machines()?;
     let total_messages = reader.total_messages()?;
+    // The state grouping a reconciliation compares against an independent SQL
+    // grouping of the same legacy file — reported by dry run and apply alike.
+    let legacy_states = Some(reader.state_counts(&sessions, machines.len() as u64)?);
 
     if dry_run {
         let mut report = ImportReport {
@@ -365,6 +363,7 @@ pub async fn import_legacy_sqlite_with_async(
             messages_total: total_messages,
             machines_total: machines.len() as u64,
             warnings: reader.warnings().to_vec(),
+            legacy_states,
             dry_run: true,
             ..Default::default()
         };
@@ -380,6 +379,7 @@ pub async fn import_legacy_sqlite_with_async(
         messages_total: total_messages,
         machines_total: machines.len() as u64,
         warnings: reader.warnings().to_vec(),
+        legacy_states,
         dry_run: false,
         ..Default::default()
     };
@@ -492,6 +492,23 @@ pub async fn import_legacy_sqlite_with_async(
             created_at
         };
 
+        // The old hub kept its two pins in columns of its own; the new hub
+        // keeps the project pin on the row and the global pin in the
+        // session's metadata (`globalPinned`). Carry both over.
+        let mut metadata = legacy.metadata.clone();
+        if legacy.global_pinned {
+            match metadata.as_mut() {
+                Some(Value::Object(map)) => {
+                    map.entry("globalPinned".to_string())
+                        .or_insert(Value::Bool(true));
+                }
+                _ => {
+                    let mut map = serde_json::Map::new();
+                    map.insert("globalPinned".to_string(), Value::Bool(true));
+                    metadata = Some(Value::Object(map));
+                }
+            }
+        }
         let fields = ImportedSessionFields {
             id: session_id.clone(),
             namespace,
@@ -500,7 +517,7 @@ pub async fn import_legacy_sqlite_with_async(
             agent,
             model,
             cwd,
-            metadata: legacy.metadata.clone(),
+            metadata,
             title,
             created_at,
             updated_at: target_updated_at,
@@ -514,6 +531,14 @@ pub async fn import_legacy_sqlite_with_async(
             continue;
         }
         let created_this_run = ensure_imported_session(&store, &fields).await?;
+        // The old hub's project pin comes over once, when the session is
+        // created here — a pin a person set on this hub is theirs to keep.
+        if created_this_run && legacy.pinned {
+            sqlx::query("UPDATE sessions SET pinned = 1 WHERE id = ?")
+                .bind(&session_id)
+                .execute(store.pool())
+                .await?;
+        }
         // The old hub's ordering clock comes over as it was: the latest user
         // message time it recorded, never moved back by a re-import.
         if let Some(last_user_message_at) = legacy.last_user_message_at {

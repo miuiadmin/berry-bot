@@ -1055,6 +1055,33 @@ async fn dry_run_reads_legacy_db_only_and_writes_nothing() {
     assert_eq!(report.events_deduplicated, 0);
     assert_eq!(report.machines_total, 2);
     assert_eq!(report.machines_registered, 0);
+    let states = report
+        .legacy_states
+        .as_ref()
+        .expect("dry run reports the legacy state grouping");
+    assert_eq!(states.sessions.total, 2);
+    assert_eq!(states.sessions.archived, 0);
+    assert_eq!(states.sessions.with_machine, 1);
+    assert_eq!(states.sessions.with_read_watermark, 0);
+    assert_eq!(states.sessions.pinned, 0);
+    assert_eq!(states.sessions.global_pinned, 0);
+    assert_eq!(states.messages.total, 13);
+    let groups: Vec<(Option<&str>, bool, u64)> = states
+        .messages
+        .groups
+        .iter()
+        .map(|group| {
+            (
+                group.delivery_state.as_deref(),
+                group.invoked_at_null,
+                group.count,
+            )
+        })
+        .collect();
+    assert!(groups.contains(&(Some("invoked"), false, 2)), "{groups:?}");
+    assert!(groups.contains(&(Some("queued"), true, 11)), "{groups:?}");
+    assert_eq!(groups.len(), 2);
+    assert_eq!(states.machines, 2);
     assert!(
         report.warnings.is_empty(),
         "warnings: {:?}",
@@ -1080,6 +1107,49 @@ async fn dry_run_reads_legacy_db_only_and_writes_nothing() {
     assert_eq!(count_rows(&db, "messages").await, 0);
     assert_eq!(count_rows(&db, "session_events").await, 0);
     assert_eq!(count_rows(&db, "machines").await, 0);
+
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn the_old_hubs_pins_come_over_where_the_new_hub_keeps_them() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    // Session A pinned in both scopes on the old hub; session B not pinned.
+    let legacy = LegacyFixture::with_extra(
+        "ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE sessions ADD COLUMN global_pinned INTEGER NOT NULL DEFAULT 0;
+         UPDATE sessions SET pinned = 1 WHERE id = '11111111-1111-4111-8111-111111111111';
+         UPDATE sessions SET global_pinned = 1 WHERE id = '11111111-1111-4111-8111-111111111111';",
+    );
+
+    let report = import_legacy_sqlite_async(legacy.path(), &db.url, false)
+        .await
+        .expect("import");
+    let states = report.legacy_states.as_ref().expect("state grouping");
+    assert_eq!(states.sessions.pinned, 1);
+    assert_eq!(states.sessions.global_pinned, 1);
+
+    let sa = db.store.get_session(SESSION_A).await.unwrap().unwrap();
+    assert!(sa.pinned, "the project pin is the row's pinned column");
+    let meta = sa.metadata.as_ref().expect("metadata kept");
+    assert_eq!(meta.get("globalPinned"), Some(&json!(true)));
+    // The rest of the session's metadata is still there untouched.
+    assert_eq!(meta.get("name"), Some(&json!("Alpha Session")));
+
+    let sb = db.store.get_session(SESSION_B).await.unwrap().unwrap();
+    assert!(!sb.pinned);
+    assert_eq!(sb.metadata, Some(beta_metadata()));
+
+    // A re-run does not move pins a person may have changed on this hub since.
+    db.store.set_session_pinned(SESSION_A, false).await.unwrap();
+    import_legacy_sqlite_async(legacy.path(), &db.url, false)
+        .await
+        .expect("re-import");
+    let sa = db.store.get_session(SESSION_A).await.unwrap().unwrap();
+    assert!(!sa.pinned, "an existing session's pin is left alone");
 
     db.cleanup().await;
 }
