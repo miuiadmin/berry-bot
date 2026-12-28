@@ -985,6 +985,32 @@ impl Store {
             .collect()
     }
 
+    /// Prompts handed to a capability runner that never accepted them
+    /// (`delivery_state = 'sent'`, `invoked_at IS NULL`) created at or after
+    /// `since`, as `(id, local_id)`. A runner that advertises
+    /// `capabilities.acceptedReceipt` leaves a prompt `sent` until its
+    /// `accepted` receipt arrives; if its connection goes away first, the
+    /// prompt never ran and goes back to the queue (K3-2).
+    pub async fn list_sent_unaccepted_prompts(
+        &self,
+        session_id: &str,
+        since: i64,
+    ) -> Result<Vec<(String, Option<String>)>> {
+        let rows = sqlx::query(
+            "SELECT m.id, m.local_id FROM messages m \
+             WHERE m.session_id = ? AND m.role = 'user' AND m.invoked_at IS NULL \
+               AND m.delivery_state = 'sent' AND m.created_at >= ? \
+             ORDER BY m.created_at ASC, m.id ASC",
+        )
+        .bind(session_id)
+        .bind(since)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|row| Ok((row.try_get("id")?, row.try_get("local_id")?)))
+            .collect()
+    }
+
     /// [`Self::list_untaken_queued_prompts`] over every session not named in
     /// `session_ids`, as `(session_id, id, local_id, created_at)`. For the
     /// sessions a source no longer has at all, which it cannot speak for.

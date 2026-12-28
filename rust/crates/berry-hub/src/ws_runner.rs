@@ -296,6 +296,12 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
             )
             .await;
             crate::list_changes::note_machine(&state, &mid).await;
+            // Prompts this connection carried and the runner never accepted
+            // (no `accepted` receipt: their messages are still `sent`) go back
+            // to the queue at once — before the active-placeholder sweep
+            // below, so their unstarted placeholders are dropped here and not
+            // suspended for a runner that will never report them.
+            crate::queue::reclaim_unaccepted_prompts(&state, &mid, conn_id).await;
             // No runner is online for this machine anymore: clear its sessions'
             // active-turn tracking (unless a newer connection took over and
             // reported the turns it still runs). Queued prompts stay in the

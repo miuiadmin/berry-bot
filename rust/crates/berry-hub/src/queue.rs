@@ -1233,7 +1233,9 @@ async fn take_back_untaken_prompts(
             }
             continue;
         }
-        match take_back_untaken_prompt(state, &session_id, &message_id, local_id.as_deref()).await {
+        match take_back_untaken_prompt(state, &session_id, &message_id, local_id.as_deref(), reason)
+            .await
+        {
             Ok(true) => {
                 tracing::info!(
                     session_id = %session_id,
@@ -1272,6 +1274,7 @@ async fn take_back_untaken_prompt(
     session_id: &str,
     message_id: &str,
     local_id: Option<&str>,
+    reason: &str,
 ) -> Result<bool, ApiError> {
     let message = match state.store.get_message(session_id, message_id).await {
         Ok(Some(message)) => Some(message),
@@ -1335,11 +1338,97 @@ async fn take_back_untaken_prompt(
         BerryEventPayload::PromptRequeued {
             client_message_id: Some(message_id.to_string()),
             local_id: Some(local_id.unwrap_or(message_id).to_string()),
-            reason: Some("runner_restarted".to_string()),
+            reason: Some(reason.to_string()),
         },
     );
     append_hub_event(state, session_id, event).await?;
     Ok(true)
+}
+
+/// Reclaim the prompts a runner connection never accepted when that
+/// connection goes away: their messages are still `sent` (a runner that
+/// advertises `capabilities.acceptedReceipt` sends `accepted` before it runs
+/// anything), so no agent ever took them. The unstarted active placeholder is
+/// dropped, the prompt goes back to the head of the session's durable queue
+/// with `prompt.requeued` (its message says `queued`), and the machine's next
+/// runner connection dispatches it again from `runner.hello` — instead of
+/// waiting for that hello plus the 10 s settle, or for a runner that never
+/// comes back.
+///
+/// Only while `conn_id` is still the machine's connection: a newer connection
+/// that took over owns the machine (its hello reports the turns it runs).
+pub async fn reclaim_unaccepted_prompts(state: &AppState, machine_id: &str, conn_id: u64) {
+    let _gate = state.queue_gate.lock().await;
+    let still_current = state
+        .runners
+        .read()
+        .await
+        .get(machine_id)
+        .map(|handle| handle.conn_id == conn_id)
+        .unwrap_or(false);
+    if !still_current {
+        return;
+    }
+    let since = now_ms() - UNTAKEN_PROMPT_MAX_AGE_MS;
+    for session_id in machine_session_ids(state, machine_id).await {
+        let sent = match state
+            .store
+            .list_sent_unaccepted_prompts(&session_id, since)
+            .await
+        {
+            Ok(rows) => rows,
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    session_id = %session_id,
+                    "failed to list prompts a runner never accepted"
+                );
+                continue;
+            }
+        };
+        for (message_id, local_id) in sent {
+            // A started turn (or a different prompt's placeholder) owns this
+            // session for now: the prompt is not the one waiting on this
+            // connection, so leave it to the turn's own recovery.
+            {
+                let mut active = state.active_turns.write().await;
+                match active.get(&session_id) {
+                    Some(turn)
+                        if !turn.started
+                            && turn.prompt_message_id.as_deref() == Some(message_id.as_str()) =>
+                    {
+                        active.remove(&session_id);
+                    }
+                    Some(_) => continue,
+                    None => {}
+                }
+            }
+            state.stale_turns.write().await.remove(&session_id);
+            sync_active_turn(state, &session_id).await;
+            match take_back_untaken_prompt(
+                state,
+                &session_id,
+                &message_id,
+                local_id.as_deref(),
+                "runner_disconnected",
+            )
+            .await
+            {
+                Ok(true) => tracing::info!(
+                    session_id = %session_id,
+                    client_message_id = %message_id,
+                    "a prompt the runner never accepted is back at the head of the queue"
+                ),
+                Ok(false) => {}
+                Err(err) => tracing::warn!(
+                    error = %err.code,
+                    session_id = %session_id,
+                    client_message_id = %message_id,
+                    "failed to take back a prompt the runner never accepted"
+                ),
+            }
+        }
+    }
 }
 
 /// After a runner (re)connects, clear any stale active tracking for its

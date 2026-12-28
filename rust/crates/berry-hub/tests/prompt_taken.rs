@@ -1204,3 +1204,166 @@ async fn a_prompt_waits_for_the_runners_accepted_receipt() {
 
     db.cleanup().await;
 }
+
+/// K3-2 tail: a prompt a capability runner never accepted (no `accepted`
+/// receipt came: its message is still `sent`) goes back to the session's
+/// queue the moment the connection drops — before any hello, and for a runner
+/// that never comes back — and the machine's next hello dispatches it again.
+/// The unstarted placeholder is dropped, not suspended or ended.
+#[tokio::test]
+async fn a_prompt_the_runner_never_accepted_is_requeued_at_once_when_its_connection_drops() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        "/api/v1/sessions",
+        json!({"machineId": "m-drop"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "create session: {body}");
+    let session_id = body["session"]["id"].as_str().unwrap().to_string();
+    let mut client_ws = connect_subscribed_client(&hub, &session_id).await;
+
+    let mut runner = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
+        .await
+        .expect("runner ws");
+    send_json(
+        &mut runner,
+        &json!({
+            "id": "h1",
+            "method": "runner.hello",
+            "params": {
+                "machineId": "m-drop",
+                "runnerVersion": "test",
+                "capabilities": {"agents": ["claude"], "acceptedReceipt": true},
+                "namespace": "default"
+            }
+        }),
+    )
+    .await;
+    let resp = recv_response(&mut runner, "h1", WAIT)
+        .await
+        .expect("hello response");
+    assert!(resp.get("error").is_none(), "hello failed: {resp}");
+
+    let (status, body) = send_prompt(&client, &hub, &session_id, "cm-drop").await;
+    assert_eq!((status, body["state"].clone()), (202, json!("dispatched")));
+    let cmd = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("prompt command");
+    assert_eq!(cmd["params"]["clientMessageId"], "cm-drop");
+    assert_eq!(
+        row_of(&client, &hub, &session_id, "cm-drop").await["deliveryState"],
+        "sent",
+        "without the accepted receipt the message is not dispatched yet"
+    );
+
+    // The connection goes away before the runner ever sends `accepted`.
+    runner.close(None).await.ok();
+    drop(runner);
+
+    // At once (no hello, no 10 s settle): the prompt is back at the head of
+    // the queue, its message says queued, the placeholder is gone.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let row = row_of(&client, &hub, &session_id, "cm-drop").await;
+        let queue_body: Value = client
+            .get(hub.url(&format!("/api/v1/sessions/{session_id}/queue")))
+            .bearer_auth(CLIENT_TOKEN)
+            .send()
+            .await
+            .expect("GET queue")
+            .json()
+            .await
+            .expect("queue json");
+        let queued = queue_body["items"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .any(|item| item["clientMessageId"] == "cm-drop")
+            })
+            .unwrap_or(false);
+        if row["deliveryState"] == "queued" && queued {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "prompt not requeued after the connection dropped: row={row} queue={queue_body}"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let detail: Value = client
+        .get(hub.url(&format!("/api/v1/sessions/{session_id}")))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .expect("GET session")
+        .json()
+        .await
+        .expect("session json");
+    assert_eq!(detail["session"]["thinking"], false, "{detail}");
+    assert!(detail["session"]["activeTurnId"].is_null(), "{detail}");
+    let requeued = recv_event(&mut client_ws, "prompt.requeued").await;
+    assert_eq!(requeued["payload"]["clientMessageId"], "cm-drop");
+    assert_eq!(requeued["payload"]["reason"], "runner_disconnected");
+
+    // Next hello: the queued head is handed out again; the accepted receipt
+    // then moves its message to dispatched.
+    let mut runner2 = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
+        .await
+        .expect("runner2 ws");
+    send_json(
+        &mut runner2,
+        &json!({
+            "id": "h2",
+            "method": "runner.hello",
+            "params": {
+                "machineId": "m-drop",
+                "runnerVersion": "test",
+                "capabilities": {"agents": ["claude"], "acceptedReceipt": true},
+                "namespace": "default"
+            }
+        }),
+    )
+    .await;
+    let resp = recv_response(&mut runner2, "h2", WAIT)
+        .await
+        .expect("hello2 response");
+    assert!(resp.get("error").is_none(), "hello2 failed: {resp}");
+    let again = recv_until_method(&mut runner2, "hub.command.prompt", WAIT)
+        .await
+        .expect("prompt dispatched again after hello");
+    assert_eq!(again["params"]["clientMessageId"], "cm-drop");
+    let command_id = again["params"]["commandId"]
+        .as_str()
+        .expect("commandId")
+        .to_string();
+    send_json(
+        &mut runner2,
+        &json!({
+            "method": "runner.command.receipt",
+            "params": {"commandId": command_id, "state": "accepted"}
+        }),
+    )
+    .await;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let state = row_of(&client, &hub, &session_id, "cm-drop").await["deliveryState"].clone();
+        if state == "dispatched" {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "accepted receipt did not mark the message dispatched: {state}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    db.cleanup().await;
+}
