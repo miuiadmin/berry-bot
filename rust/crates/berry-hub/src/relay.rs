@@ -379,30 +379,27 @@ fn pack_body(body: &[u8]) -> Option<String> {
     Some(base64::engine::general_purpose::STANDARD.encode(packed))
 }
 
+/// Why a request body could not be read whole.
+enum BodyReadError {
+    /// The body went over [`MAX_BODY_BYTES`].
+    TooLarge,
+    /// The stream broke while reading it: the caller (or the network between)
+    /// stopped sending before the body was whole.
+    Read(String),
+}
+
 /// Read the request body whole (it is forwarded as it came), up to the limit.
-async fn read_body(body: Body, bytes_in: Arc<AtomicI64>) -> Result<Vec<u8>, Response> {
+async fn read_body(body: Body, bytes_in: Arc<AtomicI64>) -> Result<Vec<u8>, BodyReadError> {
     use futures_util::StreamExt;
     let mut stream = body.into_data_stream();
     let mut out = Vec::new();
     loop {
         match stream.next().await {
             None => return Ok(out),
-            Some(Err(err)) => {
-                return Err(error_response(
-                    StatusCode::BAD_REQUEST,
-                    "invalid_request_error",
-                    &format!("the request body could not be read: {err}"),
-                    "bad-request",
-                ));
-            }
+            Some(Err(err)) => return Err(BodyReadError::Read(err.to_string())),
             Some(Ok(data)) => {
                 if out.len() + data.len() > MAX_BODY_BYTES {
-                    return Err(error_response(
-                        StatusCode::PAYLOAD_TOO_LARGE,
-                        "request_too_large",
-                        &format!("the request body is over {MAX_BODY_BYTES} bytes"),
-                        "body-too-large",
-                    ));
+                    return Err(BodyReadError::TooLarge);
                 }
                 bytes_in.fetch_add(data.len() as i64, Ordering::Relaxed);
                 out.extend_from_slice(&data);
@@ -734,18 +731,36 @@ pub async fn relay(
     }
     let body_bytes = match read_body(body, record.bytes_in.clone()).await {
         Ok(body) => body,
-        Err(response) => {
-            let (reason, message) = if response.status() == StatusCode::PAYLOAD_TOO_LARGE {
-                ("body-too-large", "the request body is too large")
-            } else {
-                ("bad-request", "the request body could not be read")
-            };
+        Err(BodyReadError::TooLarge) => {
             record.finish(
                 "refused",
-                Some(message.to_string()),
-                Some(reason.to_string()),
+                Some("the request body is too large".to_string()),
+                Some("body-too-large".to_string()),
             );
-            return response;
+            return error_response(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "request_too_large",
+                &format!("the request body is over {MAX_BODY_BYTES} bytes"),
+                "body-too-large",
+            );
+        }
+        Err(BodyReadError::Read(err)) => {
+            // The caller stopped sending before the body was whole (a dropped
+            // connection or an aborted CLI): a cancellation on the caller's
+            // side, not a request the gateway refused as malformed. Recording
+            // it as `bad-request` made these look like gateway-side faults.
+            let reason = format!("the request body could not be read: {err}");
+            record.finish(
+                "cancelled",
+                Some(reason.clone()),
+                Some("client-body-read-failed".to_string()),
+            );
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request_error",
+                &reason,
+                "client-body-read-failed",
+            );
         }
     };
     let content_type = header_value(&headers, "content-type");

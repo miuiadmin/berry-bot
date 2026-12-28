@@ -723,6 +723,27 @@ async fn a_session_reaches_its_gateway_through_the_relay_with_its_token() {
         (413, Some("body-too-large"))
     );
 
+    // A caller that stops sending mid-body (connection broke, or the CLI
+    // aborted) is the caller going away, not a malformed request for a
+    // gateway to refuse: it must be recorded as a cancellation, never
+    // `bad-request`.
+    {
+        use tokio::io::AsyncWriteExt;
+        let addr = hub.http_base.trim_start_matches("http://").to_string();
+        let mut raw = tokio::net::TcpStream::connect(&addr)
+            .await
+            .expect("raw connection");
+        let head = format!(
+            "POST /api/v1/relay/claude/{source_id}/v1/messages HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nx-api-key: {token}\r\nContent-Length: 4000\r\nConnection: close\r\n\r\n{{\"model\":\"glm-5.4\","
+        );
+        raw.write_all(head.as_bytes()).await.expect("partial body");
+        // Half-close: the server sees the body end before Content-Length.
+        raw.shutdown().await.expect("shutdown");
+        let mut answer = Vec::new();
+        use tokio::io::AsyncReadExt;
+        let _ = raw.read_to_end(&mut answer).await;
+    }
+
     // Every call is on record — with neither a key nor a token in it. A
     // record is written once its answer has gone out, so the last refusals
     // land a moment after their responses: read until all are there. (The
@@ -751,6 +772,40 @@ async fn a_session_reaches_its_gateway_through_the_relay_with_its_token() {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     };
+    // The broken-body call lands a moment after its connection closed.
+    let broken_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let broken_row = loop {
+        let calls: Value = client
+            .get(hub.url("/api/v1/model-catalog/calls"))
+            .bearer_auth(CLIENT_TOKEN)
+            .send()
+            .await
+            .expect("GET calls")
+            .json()
+            .await
+            .expect("calls json");
+        if let Some(row) = calls["calls"]
+            .as_array()
+            .and_then(|rows| {
+                rows.iter()
+                    .find(|row| row["reasonCode"] == "client-body-read-failed")
+            })
+            .cloned()
+        {
+            break row;
+        }
+        assert!(
+            tokio::time::Instant::now() < broken_deadline,
+            "a body read that broke is on record as client-body-read-failed"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(broken_row["end"], "cancelled");
+    assert_eq!(broken_row["gateway"], format!("claude:{source_id}"));
+    assert!(
+        !rows.iter().any(|row| row["reasonCode"] == "bad-request"),
+        "a broken body is not a bad request"
+    );
     let count_tokens = rows
         .iter()
         .find(|row| row["reasonCode"] == "optional-miss")
