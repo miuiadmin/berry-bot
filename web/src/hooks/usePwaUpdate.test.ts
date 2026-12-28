@@ -49,11 +49,14 @@ describe('setupRegistrationUpdateChecks', () => {
 
         const cleanup = setupRegistrationUpdateChecks(registration)
 
-        vi.advanceTimersByTime(PWA_UPDATE_CHECK_INTERVAL_MS)
+        // One check on boot, before any timer has elapsed.
         expect(registration.update).toHaveBeenCalledTimes(1)
 
         vi.advanceTimersByTime(PWA_UPDATE_CHECK_INTERVAL_MS)
         expect(registration.update).toHaveBeenCalledTimes(2)
+
+        vi.advanceTimersByTime(PWA_UPDATE_CHECK_INTERVAL_MS)
+        expect(registration.update).toHaveBeenCalledTimes(3)
 
         cleanup()
     })
@@ -64,19 +67,21 @@ describe('setupRegistrationUpdateChecks', () => {
         } as unknown as ServiceWorkerRegistration
 
         const cleanup = setupRegistrationUpdateChecks(registration)
+        expect(registration.update).toHaveBeenCalledTimes(1)
 
         Object.defineProperty(document, 'visibilityState', {
             configurable: true,
             value: 'hidden',
         })
         document.dispatchEvent(new Event('visibilitychange'))
-        expect(registration.update).not.toHaveBeenCalled()
+        expect(registration.update).toHaveBeenCalledTimes(1)
 
         Object.defineProperty(document, 'visibilityState', {
             configurable: true,
             value: 'visible',
         })
         document.dispatchEvent(new Event('visibilitychange'))
+        // The boot check just ran: a foreground switch inside the cooldown is skipped.
         expect(registration.update).toHaveBeenCalledTimes(1)
 
         // Repeated foreground switches within the 5-minute cooldown are skipped.
@@ -252,7 +257,8 @@ describe('usePwaUpdate', () => {
         await act(async () => {
             expect(await result.current.checkForUpdate()).toBe(false)
         })
-        expect(registration.update).toHaveBeenCalledTimes(1)
+        // One check on registration (boot) plus the one this ask made.
+        expect(registration.update).toHaveBeenCalledTimes(2)
 
         // A build waiting on this page is one the reader can take now.
         const waiting = { ...registration, waiting: {} } as unknown as ServiceWorkerRegistration
@@ -302,8 +308,9 @@ describe('usePwaUpdate', () => {
             capturedOptions.onRegistered?.(registration)
         })
 
-        vi.advanceTimersByTime(PWA_UPDATE_CHECK_INTERVAL_MS)
         expect(registration.update).toHaveBeenCalledTimes(1)
+        vi.advanceTimersByTime(PWA_UPDATE_CHECK_INTERVAL_MS)
+        expect(registration.update).toHaveBeenCalledTimes(2)
 
         vi.useRealTimers()
     })

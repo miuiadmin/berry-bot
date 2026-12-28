@@ -77,10 +77,13 @@ describe('a page told that another shell is now served', () => {
 
 describe('the activated worker and its pages', () => {
     it('leaves a page on its shell, reloads one nobody looks at, tells one in view', () => {
-        expect(decideClientAction({ visibilityState: 'hidden', current: true })).toBe('leave')
-        expect(decideClientAction({ visibilityState: 'visible', current: true })).toBe('leave')
-        expect(decideClientAction({ visibilityState: 'hidden', current: false })).toBe('reload')
-        expect(decideClientAction({ visibilityState: 'visible', current: false })).toBe('tell')
+        expect(decideClientAction({ visibilityState: 'hidden', current: true, answered: true })).toBe('leave')
+        expect(decideClientAction({ visibilityState: 'visible', current: true, answered: true })).toBe('leave')
+        expect(decideClientAction({ visibilityState: 'hidden', current: false, answered: true })).toBe('reload')
+        expect(decideClientAction({ visibilityState: 'visible', current: false, answered: true })).toBe('tell')
+        // A page that does not answer the ping cannot be told anything: reload it through the worker even in view.
+        expect(decideClientAction({ visibilityState: 'visible', current: false, answered: false })).toBe('reload')
+        expect(decideClientAction({ visibilityState: 'hidden', current: false, answered: false })).toBe('reload')
     })
 
     it('asks each page which shell it runs, and reads a page that never answers as an older one', async () => {
@@ -114,11 +117,15 @@ describe('the activated worker and its pages', () => {
             made('current', 'visible', NEW),
             made('old-hidden', 'hidden', null),
             made('old-visible', 'visible', OLD),
+            made('legacy-visible', 'visible', null),
         ]
         const result = await announceActivatedShell({ clients: { matchAll: async () => clients }, entry: NEW, answerWaitMs: 50 })
-        expect(result).toEqual({ reloaded: 1, told: 1 })
-        expect(pings.sort()).toEqual(['current', 'old-hidden', 'old-visible'])
-        expect(navigations).toEqual(['old-hidden → https://berry.example/sessions/old-hidden'])
+        expect(result).toEqual({ reloaded: 2, told: 1 })
+        expect(pings.sort()).toEqual(['current', 'legacy-visible', 'old-hidden', 'old-visible'])
+        expect(navigations).toEqual([
+            'old-hidden → https://berry.example/sessions/old-hidden',
+            'legacy-visible → https://berry.example/sessions/legacy-visible',
+        ])
         expect(told).toEqual(['old-visible'])
     })
 })

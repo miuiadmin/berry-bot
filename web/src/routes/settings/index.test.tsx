@@ -50,6 +50,7 @@ const pwaUpdate = vi.hoisted(() => ({
     needRefresh: false,
     reload: vi.fn(),
     checkForUpdate: vi.fn().mockResolvedValue(false),
+    clearCachesAndReload: vi.fn().mockResolvedValue(undefined),
 }))
 const getHealth = vi.fn().mockResolvedValue({ status: 'ok', protocolVersion: 1, version: 'v29.245-stack' })
 const getHubSettings = vi.fn().mockResolvedValue(hubSettingsFixture)
@@ -687,6 +688,15 @@ describe('responsive settings pages', () => {
         } finally {
             pwaUpdate.needRefresh = false
         }
+    })
+
+    it('offers a cache-clearing reload for a shell stuck on an old build', async () => {
+        renderPage(<SettingsAboutPage />)
+
+        fireEvent.click(screen.getByTestId('pwa-clear-cache'))
+
+        await waitFor(() => expect(pwaUpdate.clearCachesAndReload).toHaveBeenCalledTimes(1))
+        expect(screen.getByTestId('pwa-clear-cache')).toHaveTextContent('Clear cache & reload')
     })
 
     it('reports an invalid settings import file and keeps current settings', async () => {

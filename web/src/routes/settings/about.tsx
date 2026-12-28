@@ -24,9 +24,10 @@ export default function SettingsAboutPage() {
     })
     // The one PWA update path there is: the same hook the banner reads, so a new build reaches the page the same way
     // whether it is found by the hourly check, by a tab coming back to the front, or by the button below (W1/W4).
-    const { needRefresh, reload, checkForUpdate } = usePwaUpdateContext()
+    const { needRefresh, reload, checkForUpdate, clearCachesAndReload } = usePwaUpdateContext()
     const [checking, setChecking] = useState(false)
     const [checkedUpToDate, setCheckedUpToDate] = useState(false)
+    const [clearing, setClearing] = useState(false)
 
     const hubBuild = health.data?.version ?? null
     const apiVersion = health.data?.apiVersion ?? API_VERSION
@@ -39,6 +40,18 @@ export default function SettingsAboutPage() {
             setCheckedUpToDate(!found)
         } finally {
             setChecking(false)
+        }
+    }
+
+    // Escape hatch for a shell a service worker keeps serving from an old cache:
+    // unregister the worker, drop the cached pages/assets and reload from the
+    // network. Sign-in and settings live in localStorage / IndexedDB and stay.
+    const handleClearCaches = async () => {
+        setClearing(true)
+        try {
+            await clearCachesAndReload()
+        } finally {
+            setClearing(false)
         }
     }
 
@@ -102,6 +115,17 @@ export default function SettingsAboutPage() {
                                     : t('settings.about.update.check')}
                         </button>
                     </div>
+                } />
+                <SettingsRow label={t('settings.about.update.clearCacheTitle')} description={t('settings.about.update.clearCacheDescription')} trailing={
+                    <button
+                        type="button"
+                        data-testid="pwa-clear-cache"
+                        className={buttonClassName}
+                        disabled={clearing}
+                        onClick={() => void handleClearCaches()}
+                    >
+                        {clearing ? t('settings.about.update.clearing') : t('settings.about.update.clearCache')}
+                    </button>
                 } />
             </SettingsSection>
             <SettingsSection>

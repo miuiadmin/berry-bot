@@ -9,6 +9,7 @@ import {
     SHELL_PONG,
     type ShellMessage,
 } from '@/lib/shellUpdate'
+import { hardResetPwa } from '@/lib/pwaReset'
 
 export const PWA_UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000
 export const PWA_UPDATE_VISIBILITY_COOLDOWN_MS = 5 * 60 * 1000
@@ -85,7 +86,7 @@ export async function requestPwaUpdateReload(
 export function setupRegistrationUpdateChecks(
     registration: ServiceWorkerRegistration,
 ): () => void {
-    let lastCheckAt = 0
+    let lastCheckAt: number | null = null
     const safeUpdate = () => {
         lastCheckAt = Date.now()
         try {
@@ -95,6 +96,12 @@ export function setupRegistrationUpdateChecks(
         }
     }
 
+    // Look at sw.js as soon as the page owns a registration. A shell opened
+    // and left in the foreground never fires visibilitychange, so without this
+    // its first look is the hourly interval — and the browser's own check may
+    // be up to a day away.
+    safeUpdate()
+
     const intervalId = window.setInterval(() => {
         safeUpdate()
     }, PWA_UPDATE_CHECK_INTERVAL_MS)
@@ -103,7 +110,7 @@ export function setupRegistrationUpdateChecks(
         if (document.visibilityState !== 'visible') {
             return
         }
-        if (lastCheckAt > 0 && Date.now() - lastCheckAt < PWA_UPDATE_VISIBILITY_COOLDOWN_MS) {
+        if (lastCheckAt !== null && Date.now() - lastCheckAt < PWA_UPDATE_VISIBILITY_COOLDOWN_MS) {
             return
         }
         safeUpdate()
@@ -193,6 +200,11 @@ export function usePwaUpdate() {
         void requestPwaUpdateReload(updateSWRef.current)
     }, [])
 
+    /** Unregister the SW, clear CacheStorage and reload into a fresh shell (Settings → About escape hatch). */
+    const clearCachesAndReload = useCallback(async () => {
+        await hardResetPwa()
+    }, [])
+
     /**
      * Asks the browser whether the hub has a build newer than this page — now,
      * rather than at the next hourly check.
@@ -217,5 +229,5 @@ export function usePwaUpdate() {
         }
     }, [])
 
-    return { needRefresh, reload, checkForUpdate }
+    return { needRefresh, reload, checkForUpdate, clearCachesAndReload }
 }

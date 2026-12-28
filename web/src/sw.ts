@@ -40,8 +40,8 @@ precacheAndRoute(precacheManifest)
 // precached shell of the generation in control — on 2026-12-28 a reader tested
 // fixes for an hour on a page three deploys old. Open pages are brought over in
 // `activate` below; a navigation here is answered from the server first.
-self.addEventListener('install', () => {
-    void self.skipWaiting()
+self.addEventListener('install', (event) => {
+    event.waitUntil(self.skipWaiting())
 })
 
 const precachedShell = createHandlerBoundToURL('index.html')
@@ -137,14 +137,21 @@ self.addEventListener('message', (event) => {
 })
 
 // Take the open pages over, then bring each to this generation's shell: the
-// worker reloads a page nobody is looking at, and tells a page in view, which
-// reloads itself unless the person is writing (lib/shellUpdate).
+// worker reloads a page nobody is looking at (or one from a generation without
+// the ping listener), and tells a page in view, which reloads itself unless the
+// person is writing (lib/shellUpdate).
 self.addEventListener('activate', (event) => {
-    event.waitUntil(claimAndBringPagesOver())
+    event.waitUntil(self.clients.claim())
+    // The pages are brought over once this generation is active, not inside the
+    // activate event: a navigation started while the worker is still activating
+    // is answered by the previous worker's cache-first handler, which hands the
+    // old shell back — the page we meant to bring over never moves.
+    setTimeout(() => {
+        void bringPagesOver()
+    }, 0)
 })
 
-async function claimAndBringPagesOver(): Promise<void> {
-    await self.clients.claim()
+async function bringPagesOver(): Promise<void> {
     try {
         await announceActivatedShell({ clients: self.clients, entry: await precachedShellEntry() })
     } catch (error) {

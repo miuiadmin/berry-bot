@@ -84,9 +84,13 @@ export type ClientAction = 'leave' | 'reload' | 'tell'
 export type PageVisibility = 'hidden' | 'visible'
 
 /** What the activated worker does with one open page: nothing to one that already runs its shell; a page
- *  nobody is looking at is brought over by the worker itself; a page in view is told, and decides for itself. */
-export function decideClientAction(client: { visibilityState: PageVisibility; current: boolean }): ClientAction {
+ *  nobody is looking at is brought over by the worker itself; a page in view is told, and decides for itself.
+ *  A page that did not answer the ping (`answered: false`) is one from before this protocol — it has no listener
+ *  for `berry:shell-activated`, so telling it would be talking to nobody; the worker navigates it itself, whether
+ *  it is in view or not. That page cannot be running the new shell and is already talking to the new hub. */
+export function decideClientAction(client: { visibilityState: PageVisibility; current: boolean; answered?: boolean }): ClientAction {
     if (client.current) return 'leave'
+    if (client.answered === false) return 'reload'
     return client.visibilityState === 'hidden' ? 'reload' : 'tell'
 }
 
@@ -142,6 +146,9 @@ export async function announceActivatedShell(options: {
         const action = decideClientAction({
             visibilityState: client.visibilityState,
             current: options.entry !== null && running === options.entry,
+            // A page of a generation older than this protocol has no ping listener: its answer is an empty promise,
+            // never a string. Telling it is a message it will not read.
+            answered: typeof running === 'string',
         })
         if (action === 'reload') {
             await client.navigate(client.url).catch(() => { /* a page that cannot be navigated is told instead */ })
