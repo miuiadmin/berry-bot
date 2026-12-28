@@ -3261,13 +3261,10 @@ export const HappyThread = memo(function HappyThread(props: {
             // reading, but the residual momentum keeps scrolling from the NEW
             // position — straight through thousands of freshly prepended
             // pixels and deep into old history ("jumps to a distant top").
-            // End the gesture with the page it asked for: an explicit load and
-            // any page that landed while the reader's scroll input is still
-            // recent (the coverage path renews inside the same fling) kill the
-            // remaining momentum; a passive coverage load (no input for a
-            // while, a resize or a render) keeps it.
-            const scrollInputRecent = Date.now() - scrollInputAtRef.current < SCROLL_INPUT_RECENCY_MS
-            if (loaderState.source === 'user' || scrollInputRecent) {
+            // End the gesture with the page it asked for: user-intent loads
+            // kill the remaining momentum; coverage loads (the wheel gesture
+            // they belong to is latched — see renewCoverageDemand) keep it.
+            if (loaderState.source === 'user') {
                 cancelResidualScrollMomentum(viewport)
             }
             lastScrollTopRef.current = viewport.scrollTop
