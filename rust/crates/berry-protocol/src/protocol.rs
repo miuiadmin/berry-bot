@@ -280,7 +280,7 @@ pub struct CreateSessionResponse {
 /// - `newId`: id for the forked session; generated (`sess_...`) when omitted
 ///   or blank. An existing id yields 409 `conflict`.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ForkSessionRequest {
     #[serde(default)]
     pub upto_seq: Option<i64>,
@@ -308,7 +308,7 @@ pub struct ForkSessionResponse {
 /// `POST /api/v1/sessions/{id}/rewind` body. `toSeq` must satisfy
 /// `0 <= toSeq <= lastSeq` (current epoch; 400 `invalid_request` otherwise).
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RewindSessionRequest {
     /// The event the session is taken back to: the new epoch holds the
     /// events up to it again (`lastSeq` becomes `toSeq`); `0` empties it.
@@ -470,7 +470,7 @@ pub struct MessageDeleteResponse {
 /// `POST /api/v1/sessions/{id}/messages/truncate` body (B-04): deletes all
 /// projected messages whose `seq >= fromSeq` (0 <= fromSeq).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TruncateMessagesRequest {
     pub from_seq: i64,
 }
@@ -2210,7 +2210,7 @@ pub struct PushSubscriptionKeys {
 
 /// `DELETE /api/v1/push/subscriptions` body: the subscription to forget.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DeletePushSubscriptionRequest {
     pub endpoint: String,
 }
@@ -3932,5 +3932,45 @@ mod tests {
             serde_json::from_value::<SteerParams>(value).unwrap(),
             params
         );
+    }
+
+    #[test]
+    fn destructive_request_bodies_refuse_unknown_fields() {
+        // A misspelled field must not silently become "the default": a
+        // rewind with no toSeq, a truncate with no fromSeq or a delete with
+        // no endpoint would otherwise lose data or do nothing.
+        fn check<T: serde::de::DeserializeOwned>(name: &str, valid: Value) {
+            serde_json::from_value::<T>(valid.clone())
+                .unwrap_or_else(|err| panic!("{name}: valid body refused: {err}"));
+            let mut extra = valid;
+            extra["dryRun"] = json!(true);
+            let err = match serde_json::from_value::<T>(extra) {
+                Ok(_) => panic!("{name}: unknown field accepted"),
+                Err(err) => err,
+            };
+            assert!(
+                err.to_string().contains("dryRun") || err.to_string().contains("unknown field"),
+                "{name}: unexpected error: {err}"
+            );
+        }
+        check::<RewindSessionRequest>("rewind", json!({"toSeq": 0}));
+        check::<TruncateMessagesRequest>("truncate", json!({"fromSeq": 0}));
+        check::<ForkSessionRequest>("fork", json!({"uptoSeq": 0}));
+        check::<DeletePushSubscriptionRequest>(
+            "push delete",
+            json!({"endpoint": "https://push.example.invalid/x"}),
+        );
+
+        // Required fields stay required: an empty body is not "all defaults".
+        for (name, payload) in [("truncate", json!({})), ("push delete", json!({}))] {
+            assert!(
+                match name {
+                    "truncate" =>
+                        serde_json::from_value::<TruncateMessagesRequest>(payload).is_err(),
+                    _ => serde_json::from_value::<DeletePushSubscriptionRequest>(payload).is_err(),
+                },
+                "{name}: an empty body must not parse"
+            );
+        }
     }
 }

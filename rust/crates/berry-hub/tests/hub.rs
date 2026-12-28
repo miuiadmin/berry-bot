@@ -2904,3 +2904,80 @@ async fn retention_sweeper_prunes_old_epoch_events_in_background() {
     hub.abort();
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn destructive_requests_refuse_unknown_fields() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!(
+            "skipping destructive_requests_refuse_unknown_fields: BERRY_TEST_MYSQL_URL is not set"
+        );
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let session = create_session(&client, &hub, json!({"machineId": "m-strict"})).await;
+    let sid = session["id"].as_str().unwrap().to_string();
+    let prompt_path = format!("/api/v1/sessions/{sid}/prompt");
+    let _ = prompt_path;
+
+    // Each destructive body with a field it does not know: 400 invalid_request
+    // before anything is touched, never "defaulted and done".
+    let cases: Vec<(&str, reqwest::Method, String, Value)> = vec![
+        (
+            "rewind",
+            reqwest::Method::POST,
+            format!("/api/v1/sessions/{sid}/rewind"),
+            json!({"toSeq": 0, "dryRun": true}),
+        ),
+        (
+            "truncate",
+            reqwest::Method::POST,
+            format!("/api/v1/sessions/{sid}/messages/truncate"),
+            json!({"fromSeq": 0, "dryRun": true}),
+        ),
+        (
+            "fork",
+            reqwest::Method::POST,
+            format!("/api/v1/sessions/{sid}/fork"),
+            json!({"uptoSeq": 0, "dryRun": true}),
+        ),
+        (
+            "cancel",
+            reqwest::Method::POST,
+            format!("/api/v1/sessions/{sid}/cancel"),
+            json!({"reason": "x", "dryRun": true}),
+        ),
+        (
+            "push delete",
+            reqwest::Method::DELETE,
+            "/api/v1/push/subscriptions".to_string(),
+            json!({"endpoint": "https://push.example.invalid/x", "dryRun": true}),
+        ),
+    ];
+    for (name, method, path, body) in cases {
+        let resp = client
+            .request(method, hub.url(&path))
+            .bearer_auth(CLIENT_TOKEN)
+            .json(&body)
+            .send()
+            .await
+            .unwrap_or_else(|err| panic!("{name}: send: {err}"));
+        let status = resp.status().as_u16();
+        let body: Value = resp.json().await.unwrap_or(Value::Null);
+        assert_eq!(status, 400, "{name}: {body}");
+        assert_eq!(body["error"]["code"], "invalid_request", "{name}: {body}");
+    }
+
+    // The body the endpoint does know still works after the refusals.
+    let resp = client
+        .post(hub.url(&format!("/api/v1/sessions/{sid}/rewind")))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"toSeq": 0}))
+        .send()
+        .await
+        .expect("rewind");
+    assert_eq!(resp.status(), 200);
+
+    hub.abort();
+    db.cleanup().await;
+}

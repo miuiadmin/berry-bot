@@ -2270,7 +2270,7 @@ struct PromptBody {
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CancelBody {
     #[serde(default)]
     command_id: Option<String>,
