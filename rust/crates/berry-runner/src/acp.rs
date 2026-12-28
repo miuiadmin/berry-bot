@@ -1046,9 +1046,19 @@ async fn handle_permission(id: Value, params: Option<&Value>, ctx: &ReaderCtx) {
         })
         .unwrap_or_default();
 
-    let (session_id, turn_id) = {
+    // Some agents (dsh) ask with only a toolCallId: fill the card's title and
+    // tool input from the tool call state the agent already reported, so the
+    // person deciding sees what the tool is about to do.
+    let (session_id, turn_id, title, input) = {
         let state = lock_or_recover(&ctx.state);
-        (state.session_id.clone(), state.turn_id.clone())
+        let known = tool_call_id
+            .as_deref()
+            .and_then(|id| state.tools.get(id));
+        let title = title.or_else(|| {
+            known.and_then(|record| record.title.clone().or_else(|| record.name.clone()))
+        });
+        let input = input.or_else(|| known.and_then(|record| record.input.clone()));
+        (state.session_id.clone(), state.turn_id.clone(), title, input)
     };
     // Broker waiters are bound to this session so a response addressed to
     // another session can never resolve this request (M-04).
