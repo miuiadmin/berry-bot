@@ -3,7 +3,7 @@
 use axum::extract::ws::WebSocketUpgrade;
 use serde_json::{Value, json};
 
-use berry_protocol::{RpcError, RpcNotification, RpcResponse};
+use berry_protocol::{RpcError, RpcNotification, RpcResponse, methods};
 
 use tokio::sync::mpsc;
 
@@ -60,4 +60,16 @@ pub async fn send_value(tx: &mpsc::Sender<String>, value: &Value) -> bool {
             true
         }
     }
+}
+
+/// Position `(epoch, seq)` of the event a serialized `hub.event` frame
+/// carries; `None` for any other frame. Used to drop duplicates a subscriber
+/// queued before its replay catch-up reached them.
+pub fn hub_event_position(text: &str) -> Option<(i64, i64)> {
+    let frame: Value = serde_json::from_str(text).ok()?;
+    if frame.get("method")?.as_str()? != methods::HUB_EVENT {
+        return None;
+    }
+    let event = frame.get("params")?.get("event")?;
+    Some((event.get("epoch")?.as_i64()?, event.get("seq")?.as_i64()?))
 }

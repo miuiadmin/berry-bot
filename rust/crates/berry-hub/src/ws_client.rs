@@ -12,7 +12,7 @@ use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use berry_protocol::{
-    AnyFrame, ClientSubscribeParams, ClientSubscribeScopeParams, EventBatchKind,
+    AnyFrame, ClientSubscribeParams, ClientSubscribeScopeParams, EventBatchKind, EventCursor,
     HubEventNotification, HubSnapshotRequired, methods,
 };
 use futures_util::{SinkExt, StreamExt};
@@ -25,7 +25,14 @@ use crate::list_changes::{self, ListScope, ListWatcher};
 use crate::state::{
     AppState, CONNECTION_BUFFER, SUBSCRIBER_BUFFER, Subscriber, remove_subscription,
 };
-use crate::ws_util::{notification, rpc_error, rpc_result, send_value, with_ws_limits};
+use crate::ws_util::{
+    hub_event_position, notification, rpc_error, rpc_result, send_value, with_ws_limits,
+};
+
+/// Bounded buffer for a connection's urgent control frames (`hub.snapshot-required`
+/// after a lagging subscription, list-change notices): a full data queue must
+/// not be able to swallow them.
+const CONTROL_BUFFER: usize = 16;
 
 /// Maximum events fetched per replay page.
 const REPLAY_PAGE_LIMIT: i64 = 500;
@@ -59,8 +66,22 @@ pub async fn client_ws_handler(
 async fn handle_client_socket(state: AppState, caller: Caller, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
     let (out_tx, mut out_rx) = mpsc::channel::<String>(CONNECTION_BUFFER);
+    // Control frames (`hub.snapshot-required`, list notices) get their own
+    // queue and go ahead of anything waiting in the data queue: when the
+    // data queue is full is exactly when the client must still hear that its
+    // subscription was dropped.
+    let (ctrl_tx, mut ctrl_rx) = mpsc::channel::<String>(CONTROL_BUFFER);
     let writer = tokio::spawn(async move {
-        while let Some(text) = out_rx.recv().await {
+        loop {
+            let text = tokio::select! {
+                biased;
+                frame = ctrl_rx.recv() => match frame {
+                    Some(text) => Some(text),
+                    None => out_rx.recv().await,
+                },
+                frame = out_rx.recv() => frame,
+            };
+            let Some(text) = text else { break };
             if sink.send(Message::Text(text.into())).await.is_err() {
                 break;
             }
@@ -81,7 +102,9 @@ async fn handle_client_socket(state: AppState, caller: Caller, socket: WebSocket
         };
         match msg {
             Message::Text(text) => {
-                let keep = handle_frame(&state, &caller, &out_tx, &mut subs, text.as_str()).await;
+                let keep =
+                    handle_frame(&state, &caller, &out_tx, &ctrl_tx, &mut subs, text.as_str())
+                        .await;
                 if !keep {
                     break;
                 }
@@ -101,6 +124,7 @@ async fn handle_client_socket(state: AppState, caller: Caller, socket: WebSocket
         }
     }
     drop(out_tx);
+    drop(ctrl_tx);
     writer.abort();
 }
 
@@ -108,6 +132,7 @@ async fn handle_frame(
     state: &AppState,
     caller: &Caller,
     out_tx: &mpsc::Sender<String>,
+    ctrl_tx: &mpsc::Sender<String>,
     subs: &mut Vec<(String, u64)>,
     text: &str,
 ) -> bool {
@@ -131,9 +156,10 @@ async fn handle_frame(
         methods::CLIENT_HELLO => handle_hello(state, out_tx, id).await,
         methods::CLIENT_SUBSCRIBE => {
             if is_scope_subscribe(&params) {
-                return handle_scope_subscribe(state, caller, out_tx, subs, id, params).await;
+                return handle_scope_subscribe(state, caller, out_tx, ctrl_tx, subs, id, params)
+                    .await;
             }
-            handle_subscribe(state, caller, out_tx, subs, id, params).await
+            handle_subscribe(state, caller, out_tx, ctrl_tx, subs, id, params).await
         }
         methods::CLIENT_UNSUBSCRIBE => {
             handle_unsubscribe(state, caller, out_tx, subs, id, params).await
@@ -184,10 +210,101 @@ async fn handle_hello(state: &AppState, out_tx: &mpsc::Sender<String>, id: Optio
     }
 }
 
+/// What a replay-to-caught-up pass ended with.
+enum ReplayOutcome {
+    /// Events up to `cursor` were sent (or there were none after it).
+    CaughtUp(Option<EventCursor>),
+    /// The cursor cannot be resumed from the log: the client must load a snapshot.
+    SnapshotRequired(String),
+    /// The store could not be read.
+    StoreError(String),
+    /// The connection's outgoing queue is gone.
+    Closed,
+}
+
+/// Send the session's events after `after` (exclusive), page by page, as
+/// `hub.event` frames. Used before registering the subscription and, once it
+/// is registered, to catch up whatever was appended in between.
+async fn replay_events_to(
+    state: &AppState,
+    session_id: &str,
+    after: Option<EventCursor>,
+    out_tx: &mpsc::Sender<String>,
+) -> ReplayOutcome {
+    let mut cursor = after;
+    let mut pages = 0usize;
+    loop {
+        let page = match state
+            .store
+            .list_events(session_id, cursor, REPLAY_PAGE_LIMIT)
+            .await
+        {
+            Ok(page) => page,
+            Err(err) => {
+                tracing::warn!(error = %err, session_id = %session_id, "failed to list events for replay");
+                return ReplayOutcome::StoreError(err.to_string());
+            }
+        };
+        if page.kind == EventBatchKind::SnapshotRequired {
+            return ReplayOutcome::SnapshotRequired(
+                page.reason
+                    .unwrap_or_else(|| "snapshot_required".to_string()),
+            );
+        }
+        for event in &page.events {
+            let params = match serde_json::to_value(HubEventNotification {
+                session_id: session_id.to_string(),
+                event: event.clone(),
+            }) {
+                Ok(p) => p,
+                Err(_) => continue,
+            };
+            let n = notification(methods::HUB_EVENT, params);
+            if !send_value(out_tx, &n).await {
+                return ReplayOutcome::Closed;
+            }
+        }
+        if let Some(next) = page.next_cursor {
+            cursor = Some(next);
+        }
+        if !page.has_more {
+            return ReplayOutcome::CaughtUp(cursor);
+        }
+        pages += 1;
+        if pages >= REPLAY_MAX_PAGES {
+            return ReplayOutcome::SnapshotRequired("replay_limit_exceeded".to_string());
+        }
+    }
+}
+
+async fn send_snapshot_required(
+    out_tx: &mpsc::Sender<String>,
+    session_id: &str,
+    reason: String,
+) -> bool {
+    let params = serde_json::to_value(HubSnapshotRequired {
+        session_id: session_id.to_string(),
+        reason,
+    })
+    .unwrap_or_else(|_| json!({"sessionId": session_id}));
+    send_value(out_tx, &notification(methods::HUB_SNAPSHOT_REQUIRED, params)).await
+}
+
+async fn drop_subscription(
+    state: &AppState,
+    session_id: &str,
+    sub_id: u64,
+    subs: &mut Vec<(String, u64)>,
+) {
+    let _ = remove_subscription(state, session_id, sub_id).await;
+    subs.retain(|(sid, id)| !(sid == session_id && *id == sub_id));
+}
+
 async fn handle_subscribe(
     state: &AppState,
     caller: &Caller,
     out_tx: &mpsc::Sender<String>,
+    ctrl_tx: &mpsc::Sender<String>,
     subs: &mut Vec<(String, u64)>,
     id: Option<String>,
     params: Value,
@@ -248,67 +365,20 @@ async fn handle_subscribe(
     }
 
     // Replay from `after` (exclusive) page by page until caught up.
-    let mut cursor = params.after;
-    let mut pages = 0usize;
-    let mut snapshot_reason: Option<String> = None;
-    loop {
-        let page = match state
-            .store
-            .list_events(&session_id, cursor, REPLAY_PAGE_LIMIT)
-            .await
-        {
-            Ok(page) => page,
-            Err(err) => {
-                tracing::warn!(error = %err, session_id = %session_id, "failed to list events for replay");
-                let n = notification(
-                    methods::HUB_ERROR,
-                    json!({"code": "store_error", "message": err.to_string()}),
-                );
-                return send_value(out_tx, &n).await;
-            }
-        };
-        if page.kind == EventBatchKind::SnapshotRequired {
-            snapshot_reason = Some(
-                page.reason
-                    .unwrap_or_else(|| "snapshot_required".to_string()),
+    let mut cursor = match replay_events_to(state, &session_id, params.after, out_tx).await {
+        ReplayOutcome::CaughtUp(cursor) => cursor,
+        ReplayOutcome::SnapshotRequired(reason) => {
+            return send_snapshot_required(out_tx, &session_id, reason).await;
+        }
+        ReplayOutcome::StoreError(message) => {
+            let n = notification(
+                methods::HUB_ERROR,
+                json!({"code": "store_error", "message": message}),
             );
-            break;
+            return send_value(out_tx, &n).await;
         }
-        for event in &page.events {
-            let params = match serde_json::to_value(HubEventNotification {
-                session_id: session_id.clone(),
-                event: event.clone(),
-            }) {
-                Ok(p) => p,
-                Err(_) => continue,
-            };
-            let n = notification(methods::HUB_EVENT, params);
-            if !send_value(out_tx, &n).await {
-                return false;
-            }
-        }
-        if let Some(next) = page.next_cursor {
-            cursor = Some(next);
-        }
-        if !page.has_more {
-            break;
-        }
-        pages += 1;
-        if pages >= REPLAY_MAX_PAGES {
-            snapshot_reason = Some("replay_limit_exceeded".to_string());
-            break;
-        }
-    }
-
-    if let Some(reason) = snapshot_reason {
-        let params = serde_json::to_value(HubSnapshotRequired {
-            session_id: session_id.clone(),
-            reason,
-        })
-        .unwrap_or_else(|_| json!({"sessionId": session_id}));
-        let n = notification(methods::HUB_SNAPSHOT_REQUIRED, params);
-        return send_value(out_tx, &n).await;
-    }
+        ReplayOutcome::Closed => return false,
+    };
 
     // A connection keeps at most one subscription per session.
     let previous: Vec<u64> = subs
@@ -329,20 +399,36 @@ async fn handle_subscribe(
             sub_id,
             Subscriber {
                 tx: sub_tx,
-                conn_tx: out_tx.clone(),
+                conn_tx: ctrl_tx.clone(),
             },
         );
     }
     subs.push((session_id.clone(), sub_id));
 
-    let conn_tx = out_tx.clone();
-    tokio::spawn(async move {
-        while let Some(frame) = sub_rx.recv().await {
-            if conn_tx.send(frame).await.is_err() {
-                break;
-            }
+    // Catch up whatever was appended between the last replay page and the
+    // subscription just registered: it was neither replayed nor broadcast to
+    // this subscriber. Any frame the broadcast queue already holds for one of
+    // these is dropped by the cursor floor on the forwarder below.
+    match replay_events_to(state, &session_id, cursor, out_tx).await {
+        ReplayOutcome::CaughtUp(next) => cursor = next,
+        ReplayOutcome::SnapshotRequired(reason) => {
+            drop_subscription(state, &session_id, sub_id, subs).await;
+            return send_snapshot_required(out_tx, &session_id, reason).await;
         }
-    });
+        ReplayOutcome::StoreError(message) => {
+            drop_subscription(state, &session_id, sub_id, subs).await;
+            let n = notification(
+                methods::HUB_ERROR,
+                json!({"code": "store_error", "message": message}),
+            );
+            return send_value(out_tx, &n).await;
+        }
+        ReplayOutcome::Closed => {
+            drop_subscription(state, &session_id, sub_id, subs).await;
+            return false;
+        }
+    }
+    let floor = cursor.map(|c| (c.epoch, c.seq));
 
     let cursor_value = cursor
         .map(|c| serde_json::to_value(c).unwrap_or(Value::Null))
@@ -356,10 +442,32 @@ async fn handle_subscribe(
         return false;
     }
     // If the request carries an id, also answer it as an RPC response.
-    match id {
-        Some(id) => send_value(out_tx, &rpc_result(&id, subscribed)).await,
-        None => true,
+    if let Some(id) = id
+        && !send_value(out_tx, &rpc_result(&id, subscribed)).await
+    {
+        return false;
     }
+
+    // Live frames: anything at or before the cursor sent above is a duplicate
+    // the broadcast queue captured while the catch-up ran.
+    let conn_tx = out_tx.clone();
+    tokio::spawn(async move {
+        let mut floor = floor;
+        while let Some(frame) = sub_rx.recv().await {
+            if let Some((epoch, seq)) = hub_event_position(&frame) {
+                if let Some((floor_epoch, floor_seq)) = floor
+                    && (epoch < floor_epoch || (epoch == floor_epoch && seq <= floor_seq))
+                {
+                    continue;
+                }
+                floor = Some((epoch, seq));
+            }
+            if conn_tx.send(frame).await.is_err() {
+                break;
+            }
+        }
+    });
+    true
 }
 
 /// Whether a `client.subscribe` / `client.unsubscribe` names a scope rather
@@ -387,6 +495,7 @@ async fn handle_scope_subscribe(
     state: &AppState,
     caller: &Caller,
     out_tx: &mpsc::Sender<String>,
+    ctrl_tx: &mpsc::Sender<String>,
     subs: &mut Vec<(String, u64)>,
     id: Option<String>,
     params: Value,
@@ -445,7 +554,7 @@ async fn handle_scope_subscribe(
         &scope,
         sub_id,
         ListWatcher {
-            conn_tx: out_tx.clone(),
+            conn_tx: ctrl_tx.clone(),
         },
     )
     .await;

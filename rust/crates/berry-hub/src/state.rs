@@ -580,9 +580,11 @@ pub async fn broadcast_event(state: &AppState, session_id: &str, event: &BerryEv
 /// `session_id` (WS clients and SSE streams alike). Best-effort and never
 /// blocks: the frame is non-blockingly queued on each owning connection.
 ///
-/// For a WS client `conn_tx` is the connection's outgoing queue; for an SSE
-/// stream it is the control queue, where the SSE driver translates the frame
-/// into `event: snapshot-required` and ends the stream.
+/// For a WS client `conn_tx` is the connection's control queue (a small
+/// queue written ahead of the data queue, so a full data queue cannot swallow
+/// this notice); for an SSE stream it is the control queue, where the SSE
+/// driver translates the frame into `event: snapshot-required` and ends the
+/// stream.
 pub async fn broadcast_snapshot_required(state: &AppState, session_id: &str, reason: &str) {
     let params = match serde_json::to_value(HubSnapshotRequired {
         session_id: session_id.to_string(),
