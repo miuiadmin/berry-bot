@@ -177,7 +177,7 @@ echo "== 上传到 $STAGE"
 hub_tar_to "$D" "$STAGE"
 # 主机侧脚本和备份脚本与构建一起走：换装用的永远是这次提交（tip 工作树）里的那一份，不是运行这个脚本的目录里的
 TIP_SCRIPTS="$WT/rust/deploy/scripts"
-mkdir -p "$OUT/scripts/host"; cp "$TIP_SCRIPTS/host/hub-swap.sh" "$TIP_SCRIPTS/host/hub-smoke.py" "$OUT/scripts/host/"; cp "$TIP_SCRIPTS/backup.sh" "$OUT/scripts/"
+mkdir -p "$OUT/scripts/host"; cp "$TIP_SCRIPTS/host/hub-swap.sh" "$TIP_SCRIPTS/host/hub-smoke.py" "$TIP_SCRIPTS/host/hub-prune.sh" "$OUT/scripts/host/"; cp "$TIP_SCRIPTS/backup.sh" "$OUT/scripts/"
 hub_tar_to "$OUT/scripts" "$STAGE"
 FLAGS=(); [ "$BACKUP" = 1 ] || FLAGS+=(--no-backup); [ "$SMOKE" = 1 ] || FLAGS+=(--no-smoke)
 if [ -n "$LIVE_BUILD" ]; then FLAGS+=(--expect-live "$LIVE_BUILD"); fi

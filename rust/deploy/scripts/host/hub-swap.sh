@@ -270,8 +270,21 @@ if [ ${#REASONS[@]} -eq 0 ] && [ "$SMOKE" = 1 ]; then
   fi
 fi
 
+# 回滚件只留最近 N 份（host/hub-prune.sh，和本脚本一起上传）：它只收拾旧的回滚件，成不成都不改变这次换装的结果。
+# BERRY_DEPLOY_KEEP_ROLLBACK=0 关掉。
+prune_rollbacks() {  # prune_rollbacks <hub|web>
+  local keep="${BERRY_DEPLOY_KEEP_ROLLBACK:-10}"
+  [ "$keep" = 0 ] && return 0
+  if [ ! -f "$DIR/host/hub-prune.sh" ]; then
+    echo "  ⚠ $DIR/host/hub-prune.sh 不在，旧回滚件没有清理"
+    return 0
+  fi
+  bash "$DIR/host/hub-prune.sh" --apply --only "$1" --keep "$keep" --quiet 2>&1 | sed 's/^/  /' || true
+}
+
 if [ ${#REASONS[@]} -eq 0 ]; then
   ledger ok "applied_max=$DB_MAX backup=$BACKUP_DIR $MIG_NOTE $SMOKE_NOTE"
+  prune_rollbacks hub
   echo "✔ 换好并通过门禁：$LIVE_SHA → $NEW_SHA，用时 $(( $(date +%s) - T_START ))s；库里最大迁移 $DB_MAX；$MIG_NOTE；$SMOKE_NOTE；备份 $BACKUP_DIR"
   exit 0
 fi

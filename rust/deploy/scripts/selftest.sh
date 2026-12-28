@@ -11,6 +11,8 @@
 #   4) host/hub-rollback.sh  迁移快照对账（不一致拒绝 3）；回滚成功换二进制、留 rollback-from、写台账
 #   5) restore-drill.sh 参数校验（真演练要 docker，由它自己挡）
 #   6) lib/deploy-guard.sh  线上构建必须是待上提交的祖先（临时 git 仓库）：祖先放行；别的分支上的拒绝；对不上提交的只提示
+#   7) host/hub-prune.sh    回滚件按类只留最近 N 份：干跑只列不删；--apply 删的正好是列出的；在跑的 / last-good / bad / 不到年龄的 /
+#                           放着 env 备份的暂存目录不碰；--only 只动一类；--keep 0 不清理
 #
 # 需要 GNU coreutils（sha384sum、flock）与 python3——CI 的 ubuntu job 与主机上跑；macOS 上 hub-swap 的
 # sha384sum 用例会被跳过（主机脚本本来也只在主机上跑）。
@@ -353,6 +355,66 @@ test_deploy_guard() {
   rm -rf "$t"
 }
 
+# ------------------------------------------------------------- 7) hub-prune.sh
+test_hub_prune() {
+  echo "== 7) host/hub-prune.sh（沙盒目录）"
+  local t; t="$(mktemp -d "${TMPDIR:-/tmp}/berry-selftest-prune.XXXXXX")"
+  mkdir -p "$t/bin" "$t/web" "$t/stage"
+  local i
+  # 暂存目录：放着 env 备份的那个最早；然后四个只有构建产物的
+  mkdir -p "$t/stage/selfheal-20261228"; echo x > "$t/stage/selfheal-20261228/hub.env.pre-serverchan"
+  echo "a note someone left" > "$t/stage/today-archived.txt"; echo "echo x" > "$t/stage/deploy.sh"; sleep 0.05
+  for i in 1 2 3 4; do mkdir -p "$t/stage/deploy-20261228-000$i"; echo x > "$t/stage/deploy-20261228-000$i/berry-hub"; sleep 0.05; done
+  for i in 1 2 3 4 5; do echo x > "$t/bin/berry-hub.prev-20261228-aaaaaaa$i"; sleep 0.05; done
+  for i in 1 2 3; do echo x > "$t/bin/berry-importer.prev-20261228-bbbbbbb$i"; sleep 0.05; done
+  echo live > "$t/bin/berry-hub"; echo good > "$t/bin/berry-hub.last-good"; echo bad > "$t/bin/berry-hub.bad.abcdef12"; echo sum > "$t/bin/SHA256SUMS"
+  for i in 1 2 3 4; do mkdir -p "$t/web/web.prev-label$i-20261228-000$i"; sleep 0.05; done
+  mkdir -p "$t/web/web"; echo live > "$t/web/web/index.html"
+  local P=(env PRUNE_BIN_DIR="$t/bin" PRUNE_WEB_ROOT="$t/web" PRUNE_STAGE_DIR="$t/stage" PRUNE_MIN_AGE_MINS=0 bash "$SCRIPT_DIR/host/hub-prune.sh")
+  local out
+  out=$("${P[@]}" --keep 2 2>&1)
+  # 中枢回滚件 5 → 删 3；导入器 3 → 删 1；暂存目录 5（含 1 个受保护）→ 删 2；Web 4 → 删 2
+  if [ "$(printf '%s\n' "$out" | grep -c '删（干跑）')" = 8 ]; then ok "干跑列出 8 份要删的（hub 3 + importer 1 + stage 2 + web 2）"
+  else bad "hub-prune 干跑列出的不是 8 份："; printf '%s\n' "$out" | sed 's/^/      /' >&2; fi
+  if [ "$(ls "$t/bin" | grep -c 'berry-hub.prev-')" = 5 ] && [ -d "$t/web/web.prev-label1-20261228-0001" ]; then ok "干跑什么都没删"
+  else bad "hub-prune 干跑删了东西"; fi
+  out=$("${P[@]}" --apply --keep 2 2>&1)
+  expect_rc 0 "hub-prune --apply 退出码 0（第二轮：已清过，删 0）" "${P[@]}" --apply --keep 2
+  local hubleft impleft webleft stageleft
+  hubleft=$(ls "$t/bin" | grep -c 'berry-hub.prev-'); impleft=$(ls "$t/bin" | grep -c 'berry-importer.prev-')
+  webleft=$(ls -d "$t"/web/web.prev-* 2>/dev/null | wc -l | tr -d ' '); stageleft=$(ls "$t/stage" | wc -l | tr -d ' ')
+  # 暂存根目录：2 个最新的 + 1 个受保护的目录，外加 2 个散放的文件
+  if [ "$hubleft" = 2 ] && [ "$impleft" = 2 ] && [ "$webleft" = 2 ] && [ "$stageleft" = 5 ]; then ok "--apply 之后每类剩 2（暂存目录剩 2 + 1 个受保护的，另有 2 个散放文件）"
+  else bad "hub-prune --apply 之后剩的是 hub=$hubleft importer=$impleft web=$webleft stage=$stageleft（应为 2 2 2 5）"; fi
+  # 留下的是最新的两份：aaaaaa4、aaaaaa5；label3、label4；deploy-0003、deploy-0004
+  if [ -f "$t/bin/berry-hub.prev-20261228-aaaaaaa5" ] && [ -f "$t/bin/berry-hub.prev-20261228-aaaaaaa4" ] && [ ! -e "$t/bin/berry-hub.prev-20261228-aaaaaaa3" ]      && [ -d "$t/web/web.prev-label4-20261228-0004" ] && [ ! -e "$t/web/web.prev-label2-20261228-0002" ]      && [ -d "$t/stage/deploy-20261228-0003" ] && [ ! -e "$t/stage/deploy-20261228-0002" ]; then ok "留下的是每类最新的两份"
+  else bad "hub-prune 留下的不是最新的两份"; fi
+  if [ -f "$t/bin/berry-hub" ] && [ -f "$t/bin/berry-hub.last-good" ] && [ -f "$t/bin/berry-hub.bad.abcdef12" ] && [ -f "$t/bin/SHA256SUMS" ] \
+     && [ -f "$t/web/web/index.html" ] && [ -f "$t/stage/selfheal-20261228/hub.env.pre-serverchan" ] \
+     && [ -f "$t/stage/today-archived.txt" ] && [ -f "$t/stage/deploy.sh" ]; then ok "在跑的 / last-good / bad / Web 在用的 / 放 env 备份的暂存目录 / 暂存根目录下散放的文件都在"
+  else bad "hub-prune 动了不该动的东西"; fi
+  # --only web 只动 Web 那一类
+  expect_rc 0 "hub-prune --only web --keep 1 退出码 0" "${P[@]}" --apply --only web --keep 1
+  webleft=$(ls -d "$t"/web/web.prev-* 2>/dev/null | wc -l | tr -d ' ')
+  if [ "$webleft" = 1 ] && [ "$(ls "$t/bin" | grep -c 'berry-hub.prev-')" = 2 ] && [ "$(ls "$t/stage" | wc -l | tr -d ' ')" = 5 ]; then ok "--only web 只动了 Web 回滚件"
+  else bad "hub-prune --only web 动了别的类（web=$webleft）"; fi
+  # 不到年龄的不碰：默认门槛 60 分钟下这些都是刚造的，一份都不会少；门槛为 0 时才清
+  echo x > "$t/bin/berry-hub.prev-fresh-20261228"; mkdir -p "$t/web/web.prev-fresh-20261228"
+  expect_rc 0 "hub-prune 默认年龄门槛下退出码 0" env PRUNE_BIN_DIR="$t/bin" PRUNE_WEB_ROOT="$t/web" PRUNE_STAGE_DIR="$t/stage" PRUNE_MIN_AGE_MINS=60 bash "$SCRIPT_DIR/host/hub-prune.sh" --apply --keep 1
+  if [ "$(ls "$t/bin" | grep -c 'berry-hub.prev-')" = 3 ] && [ "$(ls -d "$t"/web/web.prev-* 2>/dev/null | wc -l | tr -d ' ')" = 2 ]; then ok "复制不到 60 分钟的一份都没动（默认 PRUNE_MIN_AGE_MINS）"
+  else bad "hub-prune 动了不到年龄的条目"; fi
+  expect_rc 0 "hub-prune 门槛为 0、--keep 1 退出码 0" "${P[@]}" --apply --keep 1
+  if [ "$(ls "$t/bin" | grep -c 'berry-hub.prev-')" = 1 ] && [ "$(ls "$t/bin" | grep 'berry-hub.prev-')" = "berry-hub.prev-fresh-20261228" ]; then ok "门槛为 0 时只留最新的那份"
+  else bad "hub-prune 门槛为 0 时留下的不对"; fi
+  # --keep 0 不清理
+  expect_rc 0 "hub-prune --keep 0 退出码 0" "${P[@]}" --apply --keep 0
+  if [ "$(ls "$t/bin" | grep -c 'berry-hub.prev-')" = 1 ] && [ "$(ls -d "$t"/web/web.prev-* 2>/dev/null | wc -l | tr -d ' ')" = 1 ] && [ "$(ls "$t/stage" | wc -l | tr -d ' ')" = 4 ]; then ok "--keep 0 什么都不删"
+  else bad "hub-prune --keep 0 删了东西"; fi
+  expect_rc 2 "hub-prune --only 不认识的值 → 2" "${P[@]}" --only sideways
+  expect_rc 2 "hub-prune --keep 不是数字 → 2" "${P[@]}" --keep ten
+  rm -rf "$t"
+}
+
 echo "== 部署 / 迁移脚本自测（沙盒）"
 test_backup
 test_hub_swap
@@ -360,6 +422,7 @@ test_web_swap
 test_hub_rollback
 test_restore_drill
 test_deploy_guard
+test_hub_prune
 echo ""
 if [ "$FAILED" = 0 ]; then
   echo "PASS: selftest $PASSED 项通过"

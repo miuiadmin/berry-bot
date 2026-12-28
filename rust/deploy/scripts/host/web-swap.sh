@@ -12,6 +12,8 @@ ROOT="${BERRY_WEB_ROOT:-/opt/berry}"
 LIVE="$ROOT/web"
 URL="${BERRY_HUB_PUBLIC_URL:-https://berry.ucyy.cn}"
 LEDGER="${BERRY_WEB_LEDGER:-/opt/berry-rust/deploys.log}"
+# 和本脚本一起上传的 hub-prune.sh：换完把旧的 web.prev-* 收拾到只剩最近 N 份
+PRUNE_SH="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/hub-prune.sh"
 LOCK="${BERRY_WEB_LOCK:-/run/berry-web-swap.lock}"
 
 fail() { echo "✗ $2"; exit "$1"; }
@@ -62,6 +64,11 @@ cmp -s "$LIVE/index.html" "$LIVE/404.html" || REASONS+=("404.html 与 index.html
 
 if [ ${#REASONS[@]} -eq 0 ]; then
   ledger ok
+  # 只收拾旧的回滚件，成不成都不改变这次换装的结果；BERRY_DEPLOY_KEEP_ROLLBACK=0 关掉
+  keep="${BERRY_DEPLOY_KEEP_ROLLBACK:-10}"
+  if [ "$keep" != 0 ] && [ -f "$PRUNE_SH" ]; then
+    bash "$PRUNE_SH" --apply --only web --keep "$keep" --quiet 2>&1 | sed 's/^/  /' || true
+  fi
   echo "✔ 换好并核对通过：$LIVE_ENTRY → $NEW_ENTRY；回滚件 /opt/berry/web.prev-$LABEL。已打开的页面由 service worker 自己更新。"
   exit 0
 fi

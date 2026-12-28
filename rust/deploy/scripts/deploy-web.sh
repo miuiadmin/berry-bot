@@ -80,7 +80,7 @@ fi
 STAGE="/root/berry-stage/web-$LABEL-$STAMP"
 echo "== 上传到 $STAGE 并换装"
 hub_tar_to "$WT/web/dist" "$STAGE/dist"
-mkdir -p "$OUT/ws"; cp "$SCRIPT_DIR/host/web-swap.sh" "$OUT/ws/"
+mkdir -p "$OUT/ws"; cp "$SCRIPT_DIR/host/web-swap.sh" "$SCRIPT_DIR/host/hub-prune.sh" "$OUT/ws/"
 hub_tar_to "$OUT/ws" "$STAGE/host"
 set +e
 "${HUB_SSH[@]}" "bash '$STAGE/host/web-swap.sh' --dir '$STAGE/dist' --label '$LABEL' --commit '$TIP' --expect-entry '$EXPECT_ENTRY'"
