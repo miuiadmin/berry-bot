@@ -37,6 +37,7 @@ async fn claude_adapter_runs_fixture_script_end_to_end() {
     let script = r#"#!/bin/sh
 cat <<'EOF'
 {"type":"system","subtype":"init","session_id":"s1"}
+{"type":"stream_event","event":{"type":"message_start","message":{"id":"m1","usage":{"input_tokens":4,"cache_read_input_tokens":3}}}}
 {"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hello "}}}
 {"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"world"}}}
 {"type":"assistant","message":{"content":[{"type":"text","text":"Hello world"},{"type":"tool_use","id":"tu_1","name":"Read","input":{"path":"x"}}]}}

@@ -473,8 +473,23 @@ pub fn parse_claude_line_at(
                     Some(e) => e,
                     None => return out,
                 };
-                if str_at(event, "type") != Some("content_block_delta") {
-                    return out;
+                match str_at(event, "type") {
+                    // The message being generated states what went into its
+                    // context (uncached input plus the cache it read and
+                    // wrote) before its first delta. Take it from here: an
+                    // assistant frame that ends the call may carry no usage of
+                    // its own, and the result's usage is the turn's sum.
+                    Some("message_start") => {
+                        if let Some(usage) =
+                            event.get("message").and_then(|m| m.get("usage"))
+                            && let Some(context) = call_context_tokens(Some(usage))
+                        {
+                            state.last_call_context_tokens = Some(context);
+                        }
+                        return out;
+                    }
+                    Some("content_block_delta") => {}
+                    _ => return out,
                 }
                 let delta = match event.get("delta") {
                     Some(d) => d,
@@ -721,17 +736,13 @@ pub fn parse_claude_line_at(
                     thought_tokens: None,
                     cache_read_tokens,
                     cache_creation_tokens,
-                    // The context of the turn's last call, not the turn's cost:
-                    // the figures above are summed over every call of the turn,
-                    // and a forty-tool turn re-read its cache forty times. A
-                    // turn whose calls reported no usage of their own falls
-                    // back to these figures read as one call (Claude reports
-                    // the uncached input beside the cache it read and wrote).
-                    context_tokens: Some(state.last_call_context_tokens.unwrap_or_else(|| {
-                        input_tokens
-                            + cache_read_tokens.unwrap_or(0)
-                            + cache_creation_tokens.unwrap_or(0)
-                    })),
+                    // The context of the turn's last call, never the turn's
+                    // cost: the figures above are summed over every call of
+                    // the turn, and a forty-tool turn re-read its cache forty
+                    // times. When no call reported a context of its own, say
+                    // nothing — a turn total read as one call's context is
+                    // tens of millions for a 1M window, not a measurement.
+                    context_tokens: state.last_call_context_tokens,
                     context_window,
                     model: model.map(str::to_string),
                 };
