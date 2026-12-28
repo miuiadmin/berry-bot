@@ -115,6 +115,11 @@ export function apiVersion(): number;
 export function attachedJobClaimJson(job_json: string, now?: number | null): string | undefined;
 
 /**
+ * The In progress buckets (`jobs` / `working` / `pending`) as JSON id arrays.
+ */
+export function bucketRunningSessionsJson(rows_json: string, mode: string, now: number): string;
+
+/**
  * Core crate version string.
  */
 export function coreVersion(): string;
@@ -200,6 +205,7 @@ export interface InitOutput {
     readonly berrycorewasm_setConnectionJson: (a: number, b: number, c: number) => [number, number, number, number];
     readonly berrycorewasm_setListener: (a: number, b: number) => void;
     readonly berrycorewasm_snapshotJson: (a: number) => [number, number];
+    readonly bucketRunningSessionsJson: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly coreVersion: () => [number, number];
     readonly deduplicateSessionsJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly filterSessionsStatusJson: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];

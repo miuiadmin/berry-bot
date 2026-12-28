@@ -18,6 +18,7 @@ export const berrycorewasm_sessionViewJson: (a: number, b: number, c: number) =>
 export const berrycorewasm_setConnectionJson: (a: number, b: number, c: number) => [number, number, number, number];
 export const berrycorewasm_setListener: (a: number, b: number) => void;
 export const berrycorewasm_snapshotJson: (a: number) => [number, number];
+export const bucketRunningSessionsJson: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
 export const coreVersion: () => [number, number];
 export const deduplicateSessionsJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const filterSessionsStatusJson: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
