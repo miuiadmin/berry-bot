@@ -2112,6 +2112,10 @@ export function SessionList(props: {
     machineLabelsById?: Record<string, string>
     machinesById?: Record<string, Machine>
     selectedSessionId?: string | null
+    /** The row drawn as pressed: the selected session, or — on the list after
+     *  returning from a session — the one last opened (定位). Visual only: the
+     *  filters and visibility rules still follow `selectedSessionId`. */
+    highlightedSessionId?: string | null
 }) {
     const { t } = useTranslation()
     const { haptic } = usePlatform()
@@ -2120,6 +2124,7 @@ export function SessionList(props: {
         api,
         titleSuggestionAvailable = false,
         selectedSessionId,
+        highlightedSessionId,
         machineLabelsById = {},
         machinesById = {},
         onNewSessionInDirectory
@@ -3027,7 +3032,7 @@ export function SessionList(props: {
                                             features={features}
                                             prNowMs={prNowMs}
                                             titleSuggestionAvailable={titleSuggestionAvailable}
-                                            selected={s.id === selectedSessionId}
+                                            selected={s.id === (highlightedSessionId ?? selectedSessionId)}
                                             showDetailedStatus={showDetailedStatus}
                                             inRunningSection
                                             projectLabel={getSessionProjectLabel(getSessionProjectPath(s.metadata) ?? 'Other')}
@@ -3138,7 +3143,7 @@ export function SessionList(props: {
             features={features}
             prNowMs={prNowMs}
             titleSuggestionAvailable={titleSuggestionAvailable}
-            selected={s.id === selectedSessionId}
+            selected={s.id === (highlightedSessionId ?? selectedSessionId)}
             showDetailedStatus={showDetailedStatus}
             contentSnippet={contentSnippetBySessionId.get(s.id)}
             contentSearchTruncated={contentSearchTruncatedBySessionId.has(s.id)}
@@ -3997,7 +4002,7 @@ export function SessionList(props: {
                                             features={features}
                                             prNowMs={prNowMs}
                                             titleSuggestionAvailable={titleSuggestionAvailable}
-                                            selected={s.id === selectedSessionId}
+                                            selected={s.id === (highlightedSessionId ?? selectedSessionId)}
                                             showDetailedStatus={showDetailedStatus}
                                             inRunningSection
                                             projectLabel={getSessionProjectLabel(getSessionProjectPath(s.metadata) ?? 'Other')}

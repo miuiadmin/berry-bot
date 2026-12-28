@@ -94,6 +94,10 @@ export interface NormalizedSessionDto {
     activeTurnId?: string | null
     activeTurnStatus?: string | null
     activeTurnStartedAt?: number | null
+    /** When the user last sent a message (epoch ms); the list orders rows by
+     *  it, so agent output never moves a row. `null` when the hub does not
+     *  state it (older hub) — callers fall back to the activity clock. */
+    lastUserMessageAt?: number | null
     /** Set by the bridge, not the hub: the journal seq of the latest transcript change it has seen in the
      *  session's current epoch (`null` when it has seen none). Events that only change a session's status — a
      *  turn ending, a prompt settling — leave it alone, so they are not new reading. */
@@ -833,6 +837,7 @@ export function normalizeSessionDto(raw: unknown, fallbackView?: NormalizedSessi
         activeTurnId: asString(source.activeTurnId),
         activeTurnStatus: asString(source.activeTurnStatus),
         activeTurnStartedAt: asNumber(source.activeTurnStartedAt),
+        lastUserMessageAt: asNumber(source.lastUserMessageAt),
         transcriptSeq: asNumber(source.transcriptSeq)
     }
 }
@@ -1598,7 +1603,7 @@ function projectSessionSummaryNormalized(dto: NormalizedSessionDto, view: Normal
         activeAt: activeTurnStartedAt ?? updatedAt,
         updatedAt,
         createdAt: dto.createdAt,
-        lastUserMessageAt: updatedAt,
+        lastUserMessageAt: dto.lastUserMessageAt ?? updatedAt,
         pinned: dto.pinned,
         globalPinned: dto.globalPinned === true,
         metadata,
@@ -1665,7 +1670,7 @@ function projectSessionNormalized(dto: NormalizedSessionDto, view: NormalizedSes
     const session: LegacySession = {
         contentRevision: contentRevisionOf(dto, view),
         readState: readStateOf(dto),
-        lastUserMessageAt: updatedAt,
+        lastUserMessageAt: dto.lastUserMessageAt ?? updatedAt,
         hasConversationContent: (dto.lastSeq > 0) || ((view?.messages.length ?? 0) > 0),
         id: dto.id,
         namespace: dto.namespace,

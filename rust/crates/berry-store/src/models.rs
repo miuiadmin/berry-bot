@@ -67,6 +67,7 @@ impl SessionRow {
             transcript_seq: self.transcript_seq,
             created_at: self.created_at,
             updated_at: self.updated_at,
+            last_user_message_at: None,
             last_event_at: self.last_event_at,
             metadata: self.metadata.clone(),
             // Decided by the hub from the runners connected right now.

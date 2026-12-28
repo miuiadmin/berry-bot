@@ -1,7 +1,7 @@
 //! Message projection table helpers (REST timeline reads) and the
 //! full-text search index kept in sync with the `messages` projection.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 use sqlx::mysql::{MySql, MySqlRow};
@@ -210,6 +210,38 @@ async fn delete_message_rows(
 }
 
 impl Store {
+/// When each of these sessions last got a message from the user (epoch ms).
+/// The old Web orders the session list by it: the user's own messages move a
+/// row, not agent output or runner liveness (which bump `updated_at`).
+pub async fn last_user_message_times(
+    &self,
+    session_ids: &[String],
+) -> Result<HashMap<String, i64>> {
+    let mut out = HashMap::new();
+    for chunk in session_ids.chunks(256) {
+        if chunk.is_empty() {
+            continue;
+        }
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let sql = format!(
+            "SELECT session_id, MAX(created_at) AS last_at FROM messages \
+             WHERE role = 'user' AND session_id IN ({placeholders}) GROUP BY session_id"
+        );
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
+        for id in chunk {
+            query = query.bind(id);
+        }
+        let rows = query.fetch_all(&self.pool).await?;
+        for row in &rows {
+            let session_id: String = row.try_get("session_id")?;
+            if let Some(last_at) = row.try_get::<Option<i64>, _>("last_at")? {
+                out.insert(session_id, last_at);
+            }
+        }
+    }
+    Ok(out)
+}
+
     /// Upsert a projected message by id with an explicit `seq`. The full-text
     /// search index (`message_search`) is updated in the same transaction so
     /// indexed text always mirrors the stored content.

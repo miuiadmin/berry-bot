@@ -7013,6 +7013,14 @@
               "format": "int64",
               "type": "integer"
             },
+            "lastUserMessageAt": {
+              "description": "When the user last sent a message in this session (epoch ms; absent\nwhen it has none). The list orders rows by it — the user's own\nmessages move a row, not agent output or runner liveness.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "machineId": {
               "default": null,
               "type": [
@@ -11325,6 +11333,14 @@
               "default": 0,
               "format": "int64",
               "type": "integer"
+            },
+            "lastUserMessageAt": {
+              "description": "When the user last sent a message in this session (epoch ms; absent\nwhen it has none). The list orders rows by it — the user's own\nmessages move a row, not agent output or runner liveness.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "machineId": {
               "default": null,
@@ -18972,6 +18988,14 @@
               "format": "int64",
               "type": "integer"
             },
+            "lastUserMessageAt": {
+              "description": "When the user last sent a message in this session (epoch ms; absent\nwhen it has none). The list orders rows by it — the user's own\nmessages move a row, not agent output or runner liveness.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "machineId": {
               "default": null,
               "type": [
@@ -23073,6 +23097,14 @@
               "format": "int64",
               "type": "integer"
             },
+            "lastUserMessageAt": {
+              "description": "When the user last sent a message in this session (epoch ms; absent\nwhen it has none). The list orders rows by it — the user's own\nmessages move a row, not agent output or runner liveness.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "machineId": {
               "default": null,
               "type": [
@@ -23393,6 +23425,14 @@
           "format": "int64",
           "type": "integer"
         },
+        "lastUserMessageAt": {
+          "description": "When the user last sent a message in this session (epoch ms; absent\nwhen it has none). The list orders rows by it — the user's own\nmessages move a row, not agent output or runner liveness.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "machineId": {
           "default": null,
           "type": [
@@ -23640,6 +23680,14 @@
               "default": 0,
               "format": "int64",
               "type": "integer"
+            },
+            "lastUserMessageAt": {
+              "description": "When the user last sent a message in this session (epoch ms; absent\nwhen it has none). The list orders rows by it — the user's own\nmessages move a row, not agent output or runner liveness.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "machineId": {
               "default": null,
@@ -24287,6 +24335,14 @@
               "default": 0,
               "format": "int64",
               "type": "integer"
+            },
+            "lastUserMessageAt": {
+              "description": "When the user last sent a message in this session (epoch ms; absent\nwhen it has none). The list orders rows by it — the user's own\nmessages move a row, not agent output or runner liveness.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "machineId": {
               "default": null,

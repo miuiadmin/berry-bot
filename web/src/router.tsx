@@ -192,6 +192,10 @@ function SettingsIcon(props: { className?: string }) {
     )
 }
 
+/** The last session the reader opened: its row stays pressed in the list after
+ *  returning to it, until another session is opened. */
+const LAST_OPENED_SESSION_KEY = 'berry_last_opened_session'
+
 export function SessionsPage() {
     const { api, baseUrl, titleSuggestionAvailable = false } = useAppContext()
     const navigate = useNavigate()
@@ -244,6 +248,22 @@ export function SessionsPage() {
     )
     const sessionMatch = matchRoute({ to: '/sessions/$sessionId', fuzzy: true })
     const selectedSessionId = sessionMatch && sessionMatch.sessionId !== 'new' ? sessionMatch.sessionId : null
+    const [lastOpenedSessionId, setLastOpenedSessionId] = useState<string | null>(() => {
+        try {
+            return sessionStorage.getItem(LAST_OPENED_SESSION_KEY) || null
+        } catch {
+            return null
+        }
+    })
+    useEffect(() => {
+        if (!selectedSessionId) return
+        setLastOpenedSessionId(selectedSessionId)
+        try {
+            sessionStorage.setItem(LAST_OPENED_SESSION_KEY, selectedSessionId)
+        } catch {
+            // Private mode / quota: the highlight still holds for this visit.
+        }
+    }, [selectedSessionId])
     // An outage may accelerate list polling. It must not implicitly opt the user into downloading other chats.
     useEagerSessionPrefetch(api, sessions, sessionListView.eagerLoading, sessionListView.baselineMode, sseConnected, selectedSessionId)
     const selectedSession = useMemo(
@@ -414,6 +434,7 @@ export function SessionsPage() {
                         key={initializedHub === baseUrl ? 'last-seen-ready' : 'last-seen-pending'}
                         sessions={sessions}
                         selectedSessionId={selectedSessionId}
+                        highlightedSessionId={selectedSessionId ?? lastOpenedSessionId}
                         onSelect={handleSelectSession}
                         onNewSession={() => navigate({
                             to: '/sessions/new',
