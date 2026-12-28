@@ -1796,10 +1796,14 @@ export interface CoreEventSubscriptionOptions {
     onEvent: (event: SyncEvent) => void
     onDisconnect?: (reason: string) => void
     onStreamGap?: (sessionId: string) => void
-    /** Namespace filter for the global list diff (null/undefined = hub default). */
+    /** Namespace filter for the global list diff and its notices (null/undefined = the caller's own). */
     namespace?: string | null
-    /** Session-list diff cadence for global scope; default 15s, <=0 disables. */
+    /** Session-list diff cadence while the hub sends no notices of list changes; default 15s, <=0 disables. */
     pollIntervalMs?: number
+    /** The same once the hub acknowledged telling of list changes; default 60s. */
+    fallbackPollIntervalMs?: number
+    /** How long after a notice of list changes the list is read; default 250ms. */
+    noticeDelayMs?: number
     /** Synthetic heartbeat cadence; default 15s. */
     heartbeatMs?: number
     now?: () => number
@@ -1861,8 +1865,9 @@ function sessionFromDto(bridge: BerryCoreBridge, dto: NormalizedSessionDto, now:
  *     subscribe), registers its SyncEvents, synthesizes connection-changed /
  *     heartbeat, and re-syncs on reconnect.
  *   - `scope: 'global'`: keeps the bridge connected, emits synthetic
- *     connection/heartbeat, and diffs the session list every poll interval to
- *     emit session-added/updated/removed (no hub-wide WS subscription exists).
+ *     connection/heartbeat, and diffs the session list — when the hub tells
+ *     of a list change (`hub.sessions.changed`), and every poll interval
+ *     otherwise.
  */
 export function subscribeCoreEvents(options: CoreEventSubscriptionOptions): CoreEventSubscription {
     const { bridge, onEvent } = options
@@ -2020,8 +2025,9 @@ export function subscribeCoreEvents(options: CoreEventSubscriptionOptions): Core
             if (info.state === 'connected') {
                 everConnected = true
                 disconnectNotified = false
-                // No hub-wide subscription exists: every (re)connect asks the
-                // App to refresh the list/detail caches from REST.
+                // The list may have changed while the connection was down, and
+                // what a page keeps of it is its own: every (re)connect asks
+                // the App to refresh the list/detail caches from REST.
                 emitNet({
                     type: 'connection-changed',
                     data: { status: 'connected', subscriptionId: 'core-global', resume: 'gap' }
@@ -2037,62 +2043,115 @@ export function subscribeCoreEvents(options: CoreEventSubscriptionOptions): Core
         }
         cleanups.push(bridge.onConnectionChange(onConn))
 
+        // Two sources bring the list right. The hub's notices of list changes
+        // (`hub.sessions.changed`, while it acknowledges the scope
+        // subscription — see `bridge.onSessionsChanged`) are read within a
+        // moment; a periodic read covers a notice that went missing — a
+        // connection too far behind to be given one — and is the only source
+        // on a hub that sends none.
+        const noticeDelayMs = options.noticeDelayMs ?? 250
+        const fallbackPollIntervalMs = options.fallbackPollIntervalMs ?? 60_000
+        let polling = false
+        let pollAgain = false
+        let noticeTimer: ReturnType<typeof setTimeout> | null = null
+        let fallbackTimer: ReturnType<typeof setTimeout> | null = null
+        let previous: Map<string, NormalizedSessionDto> | null = new Map()
+        for (const dto of bridge.cachedSessionDtos()) previous.set(dto.id, dto)
+        let baselinePending = previous.size === 0
+
+        const poll = async () => {
+            if (disposed) return
+            // A notice that came while the list was read may name a change the
+            // read was too early for: read once more right after.
+            if (polling) {
+                pollAgain = true
+                return
+            }
+            polling = true
+            try {
+                const result = await bridge.listSessions({
+                    limit: 500,
+                    archived: 'all',
+                    namespace: options.namespace ?? undefined
+                })
+                if (disposed) return
+                const next = new Map<string, NormalizedSessionDto>()
+                for (const item of result.sessions) {
+                    const dto = bridge.getSessionDto(item.id) ?? item as unknown as NormalizedSessionDto
+                    next.set(dto.id, dto)
+                }
+                if (baselinePending || previous === null) {
+                    baselinePending = false
+                    previous = next
+                    return
+                }
+                for (const [id, dto] of next) {
+                    const before = previous.get(id)
+                    if (!before) {
+                        emitNet({
+                            type: 'session-added',
+                            sessionId: id,
+                            data: sessionFromDto(bridge, dto, now)
+                        } as unknown as SyncEvent)
+                    } else if (dtoFingerprint(before) !== dtoFingerprint(dto)) {
+                        emitNet({
+                            type: 'session-updated',
+                            sessionId: id,
+                            data: sessionFromDto(bridge, dto, now)
+                        } as unknown as SyncEvent)
+                    }
+                }
+                for (const id of previous.keys()) {
+                    if (!next.has(id)) {
+                        emitNet({ type: 'session-removed', sessionId: id } as unknown as SyncEvent)
+                    }
+                }
+                previous = next
+            } catch {
+                /* transient poll failure: the next notice or tick reads again */
+            } finally {
+                polling = false
+                if (pollAgain && !disposed) {
+                    pollAgain = false
+                    void poll()
+                }
+            }
+        }
+
+        // Notices come a moment after the change (the hub gathers a turn's
+        // end into one) and several in a row say of one moment of work: the
+        // first of them sets the time, and those until then ride along.
+        const stopNotices = bridge.onSessionsChanged(() => {
+            if (disposed || noticeTimer !== null) return
+            noticeTimer = setTimeout(() => {
+                noticeTimer = null
+                void poll()
+            }, noticeDelayMs)
+        }, options.namespace)
+        cleanups.push(stopNotices)
+
+        if (pollIntervalMs > 0) {
+            const scheduleFallback = (): void => {
+                if (disposed) return
+                const delay = bridge.sessionsNotices ? fallbackPollIntervalMs : pollIntervalMs
+                fallbackTimer = setTimeout(() => {
+                    fallbackTimer = null
+                    void poll()
+                    scheduleFallback()
+                }, delay)
+            }
+            scheduleFallback()
+            cleanups.push(() => {
+                if (fallbackTimer !== null) clearTimeout(fallbackTimer)
+            })
+        }
+        cleanups.push(() => {
+            if (noticeTimer !== null) clearTimeout(noticeTimer)
+        })
+
         void bridge.connect().catch(() => {
             if (!disposed) options.onDisconnect?.('transport-error')
         })
-
-        if (pollIntervalMs > 0) {
-            let previous: Map<string, NormalizedSessionDto> | null = new Map()
-            for (const dto of bridge.cachedSessionDtos()) previous.set(dto.id, dto)
-            let baselinePending = previous.size === 0
-            const poll = async () => {
-                if (disposed) return
-                try {
-                    const result = await bridge.listSessions({
-                        limit: 500,
-                        archived: 'all',
-                        namespace: options.namespace ?? undefined
-                    })
-                    if (disposed) return
-                    const next = new Map<string, NormalizedSessionDto>()
-                    for (const item of result.sessions) {
-                        const dto = bridge.getSessionDto(item.id) ?? item as unknown as NormalizedSessionDto
-                        next.set(dto.id, dto)
-                    }
-                    if (baselinePending || previous === null) {
-                        baselinePending = false
-                        previous = next
-                        return
-                    }
-                    for (const [id, dto] of next) {
-                        const before = previous.get(id)
-                        if (!before) {
-                            emitNet({
-                                type: 'session-added',
-                                sessionId: id,
-                                data: sessionFromDto(bridge, dto, now)
-                            } as unknown as SyncEvent)
-                        } else if (dtoFingerprint(before) !== dtoFingerprint(dto)) {
-                            emitNet({
-                                type: 'session-updated',
-                                sessionId: id,
-                                data: sessionFromDto(bridge, dto, now)
-                            } as unknown as SyncEvent)
-                        }
-                    }
-                    for (const id of previous.keys()) {
-                        if (!next.has(id)) {
-                            emitNet({ type: 'session-removed', sessionId: id } as unknown as SyncEvent)
-                        }
-                    }
-                    previous = next
-                } catch {
-                    /* transient poll failure: try again next tick */
-                }
-            }
-            const timer = setInterval(() => { void poll() }, pollIntervalMs)
-            cleanups.push(() => clearInterval(timer))
-        }
     }
 
     if (heartbeatMs > 0) {

@@ -203,6 +203,13 @@ export type ConnectionChangeListener = (info: BridgeConnectionInfo) => void
  *  those need not read the whole view, which is written out and parsed again on every read. */
 export type BerryEventListener = (sessionId: string, event: Record<string, unknown>, applied?: StateChange[]) => void
 
+/** One session of a `hub.sessions.changed` notice: the session and what changed in it. */
+export interface SessionsChangedEntry {
+    sessionId: string
+    reasons: string[]
+}
+export type SessionsChangedListener = (sessions: SessionsChangedEntry[]) => void
+
 export interface CorePromptOptions {
     commandId?: string
     attachments?: Array<{ fileId: string; filename?: string; mime?: string; size?: number }>
@@ -360,6 +367,12 @@ export class BerryCoreBridge {
     private readonly stateListeners = new Set<StateChangeListener>()
     private readonly connectionListeners = new Set<ConnectionChangeListener>()
     private readonly berryEventListeners = new Set<BerryEventListener>()
+    private readonly sessionsChangedListeners = new Set<SessionsChangedListener>()
+    // How many listeners want the hub's notices of list changes, and whether
+    // the hub acknowledged the scope subscription on this connection.
+    private listWants = 0
+    private listWantedNamespace: string | null = null
+    private listScopeAcked = false
     private inCoreCall = 0
     private frameIdCounter = 0
 
@@ -510,6 +523,46 @@ export class BerryCoreBridge {
         return () => {
             this.berryEventListeners.delete(listener)
         }
+    }
+
+    /**
+     * Told, a moment after they happen, which sessions changed in a way a
+     * list's row shows (the hub's `hub.sessions.changed`); it is then for the
+     * listener to read their rows again. The first listener makes the bridge
+     * subscribe to the notices of `namespace` (its own namespace when null;
+     * every namespace for an administrator), again on every reconnect; the
+     * last one's leaving unsubscribes. A hub without the notices stays silent,
+     * and [sessionsNotices] stays false.
+     */
+    onSessionsChanged(listener: SessionsChangedListener, namespace?: string | null): () => void {
+        this.sessionsChangedListeners.add(listener)
+        this.listWants += 1
+        this.listWantedNamespace = namespace ?? null
+        if (this.listWants === 1) this.sendScopeSubscribe()
+        return () => {
+            this.sessionsChangedListeners.delete(listener)
+            this.listWants -= 1
+            if (this.listWants > 0) return
+            this.listScopeAcked = false
+            if (this.ws && this.wsWelcomed && this.ws.readyState === WS_READY_OPEN) {
+                this.sendFrame({ method: 'client.unsubscribe', params: { scope: 'namespace' } })
+            }
+        }
+    }
+
+    /** Whether the hub acknowledged the list-change subscription on the current connection. */
+    get sessionsNotices(): boolean {
+        return this.listScopeAcked
+    }
+
+    // A notification and not a request: a hub that knows no scopes answers
+    // nothing, where a request would be answered with an error the page shows.
+    private sendScopeSubscribe(): void {
+        if (!this.ws || !this.wsWelcomed || this.ws.readyState !== WS_READY_OPEN) return
+        this.listScopeAcked = false
+        const params: Record<string, unknown> = { scope: 'namespace' }
+        if (this.listWantedNamespace) params.namespace = this.listWantedNamespace
+        this.sendFrame({ method: 'client.subscribe', params })
     }
 
     // -----------------------------------------------------------------------
@@ -1119,6 +1172,7 @@ export class BerryCoreBridge {
         this.clearReconnectTimer()
         const generation = ++this.generation
         this.wsWelcomed = false
+        this.listScopeAcked = false
         this.pendingHelloId = null
 
         let socket: WebSocketLike
@@ -1153,6 +1207,7 @@ export class BerryCoreBridge {
             if (generation !== this.generation || this.disposed) return
             if (this.ws === socket) this.ws = null
             this.wsWelcomed = false
+            this.listScopeAcked = false
             this.pendingHelloId = null
             if (!this.wantConnected) {
                 this.setConnectionState('disconnected')
@@ -1329,12 +1384,39 @@ export class BerryCoreBridge {
 
         if (method === 'hub.subscribed') {
             const params = isRecord(frame.params) ? frame.params : {}
+            if (params.scope === 'namespace') {
+                // From here the hub tells of list changes itself.
+                this.listScopeAcked = true
+            }
             const sessionId = nonEmptyString(params.sessionId)
             const cursor = normalizeCursor(params.cursor)
             if (sessionId && cursor) this.advanceCursor(sessionId, cursor)
             if (this.linkState !== 'connected') this.setConnectionState('connected')
             const changes = this.ingestRawFrame(text)
             this.emitStateChanges(changes)
+            return
+        }
+
+        if (method === 'hub.sessions.changed') {
+            // Not a journal frame: it names sessions and says nothing of their
+            // events, so the core is not asked about it.
+            const params = isRecord(frame.params) ? frame.params : {}
+            const sessions: SessionsChangedEntry[] = []
+            for (const change of Array.isArray(params.sessions) ? params.sessions : []) {
+                const sessionId = isRecord(change) ? nonEmptyString(change.sessionId) : null
+                if (!sessionId) continue
+                const reasons = Array.isArray(change.reasons)
+                    ? (change.reasons as unknown[]).filter((reason): reason is string => typeof reason === 'string')
+                    : []
+                sessions.push({ sessionId, reasons })
+            }
+            for (const listener of [...this.sessionsChangedListeners]) {
+                try {
+                    listener(sessions)
+                } catch {
+                    /* listener errors must not break the transport */
+                }
+            }
             return
         }
 
@@ -1413,6 +1495,8 @@ export class BerryCoreBridge {
                 const cursor = override ?? this.cursors.get(sessionId) ?? null
                 this.sendSubscribe(sessionId, cursor)
             }
+            // A subscription lasts as long as its connection.
+            if (this.listWants > 0) this.sendScopeSubscribe()
         }
     }
 

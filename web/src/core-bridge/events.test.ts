@@ -967,6 +967,120 @@ describe('subscribeCoreEvents — global list diff + synthetic handshake', () =>
 
         subscription.dispose()
     })
+
+    const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+    const scopeAck = { method: 'hub.subscribed', params: { scope: 'namespace', namespace: 'default' } }
+    const scopeSubscribe = { method: 'client.subscribe', params: { scope: 'namespace', namespace: 'default' } }
+    const notice = (sessionId: string): Record<string, unknown> => ({
+        method: 'hub.sessions.changed', params: { sessions: [{ sessionId, reasons: ['session'] }] }
+    })
+
+    it('asks the hub for its notices of list changes and reads the list when one comes', async () => {
+        let sessions: Record<string, unknown>[] = [
+            { id: 's1', namespace: 'default', title: 'One', epoch: 1, lastSeq: 1, createdAt: 100, updatedAt: 200, status: 'active' }
+        ]
+        const handler: FakeHttpHandler = (req) => {
+            if (req.path === '/api/v1/sessions') return { body: { sessions, nextCursor: null } }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        }
+        const { bridge, ws, requests } = realBridge(handler, {})
+        await bridge.listSessions({ limit: 500, archived: 'all' })
+        const listReads = (): number => requests.filter((request) => request.path === '/api/v1/sessions').length
+        const events: Array<Record<string, unknown>> = []
+        // No periodic read: only a notice may read the list here.
+        const subscription = subscribeCoreEvents({
+            bridge,
+            scope: 'global',
+            namespace: 'default',
+            pollIntervalMs: 0,
+            noticeDelayMs: 5,
+            heartbeatMs: 0,
+            onEvent: (event) => { events.push(event as unknown as Record<string, unknown>) }
+        })
+        await waitUntil(() => ws.sockets.length > 0)
+        const socket = ws.sockets[0]!
+        socket.open()
+        const hello = socket.framesByMethod('client.hello')[0]!
+        socket.receive({ id: hello.id, result: { hubVersion: 'hub-1', protocolVersion: 1, apiVersion: 1 } })
+        await waitUntil(() => events.some((event) => event.type === 'connection-changed'))
+
+        // Asked of the hub as a notification, so that a hub which knows no
+        // scopes answers nothing; until it acknowledges, it is not telling.
+        expect(socket.framesByMethod('client.subscribe')).toEqual([scopeSubscribe])
+        expect(bridge.sessionsNotices).toBe(false)
+
+        const updated = (): Array<Record<string, unknown>> => events.filter((event) => event.type === 'session-updated')
+        sessions = [{ ...sessions[0]!, title: 'One renamed', lastSeq: 2, updatedAt: 300 }]
+        await pause(80)
+        expect(updated()).toHaveLength(0)
+
+        socket.receive(scopeAck)
+        expect(bridge.sessionsNotices).toBe(true)
+        const readsBefore = listReads()
+        socket.receive(notice('s1'))
+        await waitUntil(() => updated().length === 1, 300)
+        expect(updated()[0]).toMatchObject({ sessionId: 's1' })
+
+        // Two notices in a row are one reading of the list.
+        socket.receive(notice('s1'))
+        socket.receive(notice('s1'))
+        await pause(60)
+        expect(listReads()).toBe(readsBefore + 2)
+
+        // The subscription lasted as long as the connection: it is asked for
+        // again, and the hub is not telling until it says so.
+        socket.serverClose()
+        await waitUntil(() => ws.sockets.length > 1)
+        expect(bridge.sessionsNotices).toBe(false)
+        const second = ws.sockets[1]!
+        second.open()
+        const secondHello = second.framesByMethod('client.hello')[0]!
+        second.receive({ id: secondHello.id, result: { hubVersion: 'hub-1', protocolVersion: 1, apiVersion: 1 } })
+        await waitUntil(() => second.framesByMethod('client.subscribe').length === 1)
+        expect(second.framesByMethod('client.subscribe')).toEqual([scopeSubscribe])
+        expect(bridge.sessionsNotices).toBe(false)
+
+        subscription.dispose()
+        expect(second.framesByMethod('client.unsubscribe')).toEqual([
+            { method: 'client.unsubscribe', params: { scope: 'namespace' } }
+        ])
+    })
+
+    it('reads the list every poll interval until the hub says it tells, and then only now and then', async () => {
+        const sessions: Record<string, unknown>[] = [
+            { id: 's1', namespace: 'default', title: 'One', epoch: 1, lastSeq: 1, createdAt: 100, updatedAt: 200, status: 'active' }
+        ]
+        const handler: FakeHttpHandler = (req) => {
+            if (req.path === '/api/v1/sessions') return { body: { sessions, nextCursor: null } }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        }
+        const { bridge, ws, requests } = realBridge(handler, {})
+        await bridge.listSessions({ limit: 500, archived: 'all' })
+        const listReads = (): number => requests.filter((request) => request.path === '/api/v1/sessions').length
+        const subscription = subscribeCoreEvents({
+            bridge,
+            scope: 'global',
+            pollIntervalMs: 15,
+            fallbackPollIntervalMs: 400,
+            heartbeatMs: 0,
+            onEvent: () => { /* the list itself is what is read here */ }
+        })
+        await waitUntil(() => ws.sockets.length > 0)
+        const socket = ws.sockets[0]!
+        socket.open()
+        const hello = socket.framesByMethod('client.hello')[0]!
+        socket.receive({ id: hello.id, result: { hubVersion: 'hub-1', protocolVersion: 1, apiVersion: 1 } })
+        await waitUntil(() => listReads() >= 2, 300)
+
+        // The tick that was already set runs; the ones after it wait for the hub's notices.
+        const atAck = listReads()
+        socket.receive({ method: 'hub.subscribed', params: { scope: 'namespace', namespace: 'default' } })
+        await waitUntil(() => listReads() > atAck, 100)
+        await pause(200)
+        expect(listReads()).toBe(atAck + 1)
+
+        subscription.dispose()
+    })
 })
 // ---------------------------------------------------------------------------
 // W1.6 — extended events, tool history, stream settlement / dedupe
