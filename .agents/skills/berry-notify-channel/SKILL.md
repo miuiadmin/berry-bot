@@ -49,7 +49,8 @@ Berry 有两处会往外推消息，它们的密钥放的位置、触发频率�
 1. 改 `/etc/berry/alert.env`（变量见模板）。Telegram 要 `BERRY_ALERT_TELEGRAM_BOT_TOKEN` 和 `BERRY_ALERT_TELEGRAM_CHAT_ID` 都设才启用。
 2. 发一条测试，看退出码：`/usr/local/sbin/berry-hub-alert --test`。0 = 至少一条通道收下了；1 = 没有一条发出去，原因在日志里：`journalctl -t berry-hub-alert -n 10 --no-pager`。
 3. 让用户看手机确认收到。接口回 `code 0` 只说明 Server酱收下了，最后一步只有用户能证明。
-4. 真正的停机路径不用生产去试：`BERRY_HUB_PUBLIC_URL=http://127.0.0.1:1 BERRY_ALERT_STATE=/tmp/alert-test BERRY_ALERT_AFTER_SECS=0 /usr/local/sbin/berry-hub-alert` 连跑两次（第一次开始计时，第二次推送），再跑一次正常的让它推「恢复」，然后删掉 `/tmp/alert-test*`。测试会消耗真实额度，平时用本机的假接收端验证脚本逻辑（起一个回 `{"code":…}` 的本地 HTTP 服务，用 `BERRY_ALERT_SERVERCHAN_API_BASE` 指过去）。
+4. 停机路径不用生产去试，但演练时**必须把通道也指向假接收端**——脚本每次都会读 `/etc/berry/alert.env`，不指过去就会把假的「不通」「恢复」推到用户微信，还占掉真实额度（2026-12-28 16:31 差一点就这样）。做法：起一个回 `{"code":0}` 的本地 HTTP 服务，然后
+   `BERRY_ALERT_SERVERCHAN_API_BASE=http://127.0.0.1:<端口> BERRY_HUB_PUBLIC_URL=http://127.0.0.1:1 BERRY_ALERT_STATE=/tmp/alert-test BERRY_ALERT_AFTER_SECS=0 /usr/local/sbin/berry-hub-alert` 连跑两次（第一次开始计时，第二次推送），再不带 `BERRY_HUB_PUBLIC_URL` 跑一次让它推「恢复」，最后删掉 `/tmp/alert-test*`。`alert.env` 里如果配了 webhook，演练时再用 `BERRY_ALERT_WEBHOOK_URL=http://127.0.0.1:<端口>` 盖掉。
 
 ## 接入或更换中枢事件通知
 
