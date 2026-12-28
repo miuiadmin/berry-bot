@@ -74,6 +74,17 @@ bash rust/deploy/scripts/deploy-hub.sh --rollback --to last-good          # 换�
 
 回滚成功与否都写台账（`op=rollback … result=rollback|rollback-reverted|rollback-unhealthy`）；换不回去的情况（回滚后的构建也起不来）退出码 1/2，日志末几行已抹令牌。
 
+**迁移账本 `_sqlx_migrations` 与目录对不上时的手工对账（runbook，O7：数据修复走脚本/文档）**
+
+12-28 13:10–14:33 两个会话各建了一个 `0020_*.sql`（`0020_bots.sql` 与 `0020_session_last_user_message.sql`），sqlx 报 `migration 20 was previously applied but has been modified`，生产中枢 crash-loop 53 分钟；14:33 是手工改 `_sqlx_migrations` 对上的。
+
+- **先查、别先改**：`deploy-hub.sh --check-only`（或主机 `hub-swap.sh --dir <迁移目录> --dry-run`）会逐条告诉你哪一条缺（VersionMissing）、哪一条内容变了（VersionMismatch）、哪两条同号；正常路径是**修迁移目录/发新构建**，不是动库。
+- **只有库本身已经对不上、又必须立刻恢复**才做手工对账，且一个人做：
+  1. 先留档：对库 `mysqldump`（`backup.sh` 一份），并把 `SELECT version, description, success, LOWER(HEX(checksum)) FROM _sqlx_migrations ORDER BY version;` 的输出存成文件。
+  2. 事实是**文件字节的 SHA-384**（sqlx 按 `sha384sum <file>.sql` / `shasum -a 384` 小写 hex 记；列是二进制，比较用 `LOWER(HEX(checksum))`）。
+  3. 以「与实际要跑的构建一致的迁移目录」为准改账本：缺的行按 sqlx 的列补（先 `SHOW CREATE TABLE _sqlx_migrations` 看列类型——12-28 是 `version/description/installed_on/success/checksum/execution_time`，checksum 用 `UNHEX('<sha384>')` 写）；内容不符的行只在该迁移**确实是同一个文件**（同名、同号、只是被重新生成过校验和不同）时改 checksum；**永不删除别的版本行、永不改号**。
+  4. 改完立刻 `deploy-hub.sh --check-only` 复核；不过就从第 1 步的备份恢复账本，再回去修构建。最后按正常入口 `deploy-hub.sh` 换装并看 `/health` 的 `build` 与台账。
+
 **部署窗口与部署后核对（W5 第 11 项）**：
 
 - 默认窗口：每天 **10:00–12:00、15:00–18:00（北京时间）**；窗口外只回滚（`--rollback`）与止血，不前进新构建（紧急缺陷由 owner 当场放行）。
