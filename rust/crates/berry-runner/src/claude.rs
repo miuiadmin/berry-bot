@@ -463,6 +463,7 @@ pub fn parse_claude_line_at(
                     .background
                     .handle_claude_task_frame(kind, &value, now_ms),
             );
+            out.extend(claude_workflow_task_finished(state, kind, &value, now_ms));
         }
         "stream_event" => {
             let Some(sidechain) = sidechain_parent_id(&value) else {
@@ -793,6 +794,44 @@ pub fn parse_claude_line_at(
     out
 }
 
+/// A Claude `task_notification` that ends a background workflow's task tells
+/// the workflow axis too: the workflow record moves to completed/failed/
+/// cancelled with the task (job_id is the task id).
+fn claude_workflow_task_finished(
+    state: &mut ClaudeTurnState,
+    kind: &str,
+    value: &Value,
+    now_ms: i64,
+) -> Vec<AdapterEvent> {
+    if kind != "task_notification" {
+        return vec![];
+    }
+    let Some(task_id) = str_at(value, "task_id")
+        .or_else(|| str_at(value, "taskId"))
+        .or_else(|| str_at(value, "id"))
+    else {
+        return vec![];
+    };
+    let raw = str_at(value, "status")
+        .or_else(|| str_at(value, "state"))
+        .or_else(|| str_at(value, "outcome"))
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .replace([' ', '-'], "_");
+    let status = match raw.as_str() {
+        "completed" | "complete" | "done" | "success" | "succeeded" => "completed",
+        "failed" | "error" => "failed",
+        "cancelled" | "canceled" | "stopped" | "stopping" => "cancelled",
+        _ => return vec![],
+    };
+    let error = str_at(value, "error")
+        .or_else(|| str_at(value, "errorMessage"))
+        .or_else(|| str_at(value, "error_message"));
+    state
+        .workflow
+        .on_background_task_finished(task_id, status, error, now_ms)
+}
+
 fn claude_special_tool_start(
     state: &mut ClaudeTurnState,
     call_id: &str,
@@ -1075,6 +1114,14 @@ impl ClaudeAdapter {
             None => None,
         };
         let mut cmd = Command::new(&self.command);
+        // Claude Code's print mode stops background tasks (workflows,
+        // background agents) after its wait ceiling — 10 minutes by default —
+        // and exits; the workflow then dies with the process. Keep the turn
+        // open until its background work is done: wait indefinitely unless
+        // the operator set a ceiling of their own.
+        if std::env::var_os("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS").is_none() {
+            cmd.env("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", "0");
+        }
         cmd.arg("-p").arg(prompt).args([
             "--output-format",
             "stream-json",

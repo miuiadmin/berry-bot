@@ -612,6 +612,31 @@ fn parse_completed_result(trimmed: &str) -> Option<WorkflowResult> {
     None
 }
 
+/// Parse Claude Code 2.1.358's background result ("Workflow launched in
+/// background. Task ID: <task> ... Run ID: <run>"). The Task ID is the
+/// background task's id (the same id its `background_tasks_changed` snapshot
+/// and `task_notification` carry).
+fn parse_claude_background_result(trimmed: &str) -> Option<WorkflowResult> {
+    let lower = trimmed.to_ascii_lowercase();
+    if !lower.starts_with("workflow launched in background") {
+        return None;
+    }
+    let marker = "task id:";
+    let idx = lower.find(marker)?;
+    let rest = trimmed[idx + marker.len()..].trim_start();
+    let task_id: String = rest
+        .chars()
+        .take_while(|c| !c.is_whitespace())
+        .collect();
+    if task_id.is_empty() {
+        return None;
+    }
+    Some(WorkflowResult::Background {
+        name: None,
+        job_id: task_id,
+    })
+}
+
 /// Parse a `workflow` tool result, mirroring legacy `parseWorkflowResult`.
 pub fn parse_workflow_result(result: &Value) -> Option<WorkflowResult> {
     if result.is_null() {
@@ -631,6 +656,9 @@ pub fn parse_workflow_result(result: &Value) -> Option<WorkflowResult> {
                 message.to_string()
             },
         });
+    }
+    if let Some(outcome) = parse_claude_background_result(trimmed) {
+        return Some(outcome);
     }
     if let Some(outcome) = parse_background_result(trimmed) {
         return Some(outcome);
@@ -1033,6 +1061,70 @@ impl WorkflowState {
         out
     }
 
+    /// A background task carrying this workflow (`job_id` = the task id)
+    /// reported its end: emit the matching terminal workflow event.
+    pub fn on_background_task_finished(
+        &mut self,
+        job_id: &str,
+        status: &str,
+        error: Option<&str>,
+        now_ms: i64,
+    ) -> Vec<AdapterEvent> {
+        let Some((call_id, mut record)) = self
+            .active
+            .iter()
+            .find(|(_, record)| record.job_id.as_deref() == Some(job_id))
+            .map(|(call_id, record)| (call_id.clone(), record.clone()))
+        else {
+            return vec![];
+        };
+        if matches!(record.status.as_str(), "completed" | "failed" | "cancelled") {
+            return vec![];
+        }
+        let (agent_state, phase_state) = match status {
+            "completed" => ("completed", "completed"),
+            "failed" => ("failed", "failed"),
+            "cancelled" => ("cancelled", "cancelled"),
+            _ => return vec![],
+        };
+        record.status = status.to_string();
+        record.updated_at = Some(now_ms);
+        if status == "failed" {
+            record.error = Some(
+                error
+                    .filter(|e| !e.trim().is_empty())
+                    .unwrap_or("workflow failed")
+                    .to_string(),
+            );
+        } else if status == "cancelled" {
+            record.error = error.map(str::to_string);
+        }
+        for phase in &mut record.phases {
+            if phase.status.as_deref() != Some("completed") {
+                phase.status = Some(phase_state.to_string());
+            }
+        }
+        for agent in &mut record.agents {
+            if !matches!(agent.state.as_deref(), Some("completed")) {
+                agent.state = Some(agent_state.to_string());
+            }
+        }
+        let payload = match status {
+            "completed" => BerryEventPayload::WorkflowCompleted {
+                workflow: record.clone(),
+            },
+            "failed" => BerryEventPayload::WorkflowFailed {
+                workflow: record.clone(),
+            },
+            _ => BerryEventPayload::WorkflowCancelled {
+                workflow: record.clone(),
+            },
+        };
+        self.settle(&call_id, record, now_ms);
+        self.inputs.remove(&call_id);
+        self.emit(&call_id, payload, true)
+    }
+
     /// Turn ended: settle any in-flight running workflow as failed so no
     /// workflow is left open across turns. Backgrounded workflows are left
     /// for the caller's background tracking.
@@ -1091,6 +1183,40 @@ mod tests {
         let (cleaned, truncated) = strip_workflow_truncation_markers(untouched);
         assert_eq!(cleaned, untouched);
         assert!(!truncated);
+    }
+
+    #[test]
+    fn a_background_task_ending_settles_its_workflow() {
+        let mut state = WorkflowState::new();
+        let input = json!({
+            "meta": {"name": "audit"},
+            "script": "phase('Deep-Read')\nagent('x', { label: 'reader' })"
+        });
+        let _ = state.on_tool_start("call-bg", "workflow", Some(&input), "turn-1", 100);
+        let bg = state.on_tool_result(
+            "call-bg",
+            "workflow",
+            &json!("Workflow launched in background. Task ID: wd123\nSummary: Audit\nRun ID: wf_1\nYou will be notified when it completes."),
+            false,
+            200,
+        );
+        assert!(matches!(
+            &bg[0].payload,
+            BerryEventPayload::WorkflowBackgrounded { workflow }
+                if workflow.job_id.as_deref() == Some("wd123") && workflow.status == "backgrounded"
+        ));
+        assert!(state.on_background_task_finished("wd-other", "completed", None, 250).is_empty());
+        let done = state.on_background_task_finished("wd123", "completed", None, 300);
+        assert_eq!(done.len(), 1);
+        match &done[0].payload {
+            BerryEventPayload::WorkflowCompleted { workflow } => {
+                assert_eq!(workflow.status, "completed");
+                assert_eq!(workflow.job_id.as_deref(), Some("wd123"));
+                assert!(workflow.phases.iter().all(|p| p.status.as_deref() == Some("completed")));
+            }
+            other => panic!("expected workflow.completed, got {other:?}"),
+        }
+        assert!(state.on_background_task_finished("wd123", "failed", None, 400).is_empty());
     }
 
     #[test]
@@ -1212,6 +1338,16 @@ mod tests {
             Some(WorkflowResult::Background {
                 name: Some("repo-audit".into()),
                 job_id: "workflow-0f1e2d3c4b5a".into()
+            })
+        );
+        // Claude Code 2.1.358's background result: a launched workflow is
+        // backgrounded, not completed, and its task id is its job id.
+        let claude_bg = "Workflow launched in background. Task ID: wd0370bvx\nSummary: Deep research audit\nTranscript dir: /tmp/workflows/wf_0170\nRun ID: wf_0170\n\nYou will be notified when it completes. Use /workflows to watch live progress.";
+        assert_eq!(
+            parse_workflow_result(&json!(claude_bg)),
+            Some(WorkflowResult::Background {
+                name: None,
+                job_id: "wd0370bvx".into()
             })
         );
         assert_eq!(
