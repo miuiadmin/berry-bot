@@ -254,6 +254,31 @@ export function apply(ctx) {
         } catch {}
     })
 
+    function armRunningTool(sessionId, tool, delay) {
+        tool.timer = setTimeout(() => {
+            tool.timer = null
+            if (runningTools.get(tool.key) !== tool) return
+            enqueue({
+                type: 'notice',
+                sessionId,
+                notice: {
+                    kind: 'tool-running',
+                    ...(tool.name ? { name: tool.name } : {}),
+                    elapsedMs: Date.now() - tool.startedAt,
+                },
+            })
+            armRunningTool(sessionId, tool, TOOL_RUNNING_REPEAT_MS)
+        }, delay)
+        if (tool.timer && tool.timer.unref) tool.timer.unref()
+    }
+
+    function clearRunningTool(key) {
+        const tool = runningTools.get(key)
+        if (!tool) return
+        if (tool.timer) clearTimeout(tool.timer)
+        runningTools.delete(key)
+    }
+
     function finite(value, max) {
         return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= max ? value : undefined
     }
@@ -309,6 +334,44 @@ export function apply(ctx) {
                 // Always said: an empty error means the compaction finished
                 // (the runner turns it into context.compaction.completed).
                 enqueue({ type: 'notice', sessionId, notice: { kind: 'compaction-end', error } })
+            } else if (event.type === 'todo/write') {
+                const todos = Array.isArray(data.todos)
+                    ? data.todos.slice(0, 200).map((entry) => ({
+                        content: typeof entry?.content === 'string' ? entry.content.slice(0, 500) : '',
+                        status: typeof entry?.status === 'string' ? entry.status.slice(0, 32) : undefined,
+                    })).filter((entry) => entry.content)
+                    : []
+                enqueue({ type: 'notice', sessionId, notice: { kind: 'todo-list', todos } })
+            } else if (event.type === 'plan/mode') {
+                const active = data.active === true
+                enqueue({ type: 'notice', sessionId, notice: { kind: 'plan-mode', active } })
+            } else if (event.type === 'job/registered') {
+                const jobId = typeof data.jobId === 'string' ? data.jobId : String(data.jobId || '')
+                if (jobId) {
+                    const toolCall = data.toolCall && typeof data.toolCall === 'object' ? data.toolCall : {}
+                    const notice = {
+                        kind: 'job-started',
+                        jobId: jobId.slice(0, 128),
+                        jobKind: shortText(data.kind, 64),
+                        label: shortText(data.label, 200),
+                        startedAtMs: finite(data.startedAt, 4102444800000),
+                        toolCallId: shortText(toolCall.callId, 128),
+                    }
+                    enqueue({ type: 'notice', sessionId, notice })
+                }
+            } else if (event.type === 'job/settled') {
+                const jobId = typeof data.jobId === 'string' ? data.jobId : String(data.jobId || '')
+                if (jobId) {
+                    const notice = {
+                        kind: 'job-settled',
+                        jobId: jobId.slice(0, 128),
+                        status: shortText(data.status, 32),
+                        detail: shortText(data.detail, 400),
+                        exitCode: finite(data.exitCode, 1e6),
+                        finishedAtMs: finite(data.finishedAt, 4102444800000),
+                    }
+                    enqueue({ type: 'notice', sessionId, notice })
+                }
             }
         } catch {}
     })

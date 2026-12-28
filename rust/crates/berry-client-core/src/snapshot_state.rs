@@ -25,7 +25,7 @@ use std::fmt;
 
 use berry_protocol::{
     BackgroundTaskRecord, BerryEvent, BerryEventPayload, EventCursor, GoalRecord,
-    PermissionRequestRecord, PlanRecord, QuestionRecord, SessionDto, SubagentRecord,
+    PermissionRequestRecord, PlanRecord, QuestionRecord, SessionDto, StreamKind, SubagentRecord,
     ToolCallRecord, UsageRecord, WorkflowRecord,
 };
 use serde::{Deserialize, Serialize};
@@ -51,8 +51,31 @@ pub struct RemoteSnapshot {
     pub cursor: EventCursor,
     #[serde(default)]
     pub recent_events: Vec<BerryEvent>,
+    /// Streams in flight at the snapshot: the whole text each has so far,
+    /// so a stream whose early deltas are older than `recentEvents` still
+    /// starts complete.
+    #[serde(default)]
+    pub active_streams: Vec<SnapshotActiveStream>,
     #[serde(default)]
     pub state: Option<SnapshotState>,
+}
+
+/// One stream in flight carried by a snapshot.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotActiveStream {
+    #[serde(default)]
+    pub stream_id: String,
+    #[serde(default)]
+    pub kind: Option<StreamKind>,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub offset: Option<u64>,
+    #[serde(default)]
+    pub turn_id: Option<String>,
+    #[serde(default)]
+    pub seq: Option<i64>,
 }
 
 /// Error returned by [`apply_remote_snapshot`].
@@ -154,6 +177,35 @@ pub fn apply_remote_snapshot(
         .or_insert_with(|| SessionState::new(session_id));
     if let Some(snapshot_state) = &snapshot.state {
         session.apply_snapshot_state(snapshot_state);
+    }
+    // Whole-text baselines for streams still in flight. They supersede the
+    // partial buffers the recent-events replay seeded from mid-stream deltas.
+    for stream in &snapshot.active_streams {
+        if stream.stream_id.trim().is_empty() {
+            continue;
+        }
+        let kind = stream.kind.unwrap_or(StreamKind::Text);
+        let text = stream.text.clone().unwrap_or_default();
+        let offset = stream
+            .offset
+            .unwrap_or_else(|| text.chars().count() as u64);
+        let mut buf = StreamBuffer::new(
+            &stream.stream_id,
+            kind,
+            stream.turn_id.clone(),
+            stream.seq,
+        );
+        buf.text = text.clone();
+        buf.offset = offset;
+        buf.seq = stream.seq;
+        session.streams.insert(stream.stream_id.clone(), buf);
+        changes.push(StateChange::StreamSnapshot {
+            session_id: session_id.to_string(),
+            stream_id: stream.stream_id.clone(),
+            kind,
+            text,
+            revision: 0,
+        });
     }
     if let Some(title) = &snapshot.session.title {
         session.title = Some(title.clone());

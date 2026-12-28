@@ -26,7 +26,8 @@ use berry_protocol::{
     RespondQuestionParams, RewindSessionRequest, RewindSessionResponse, SearchResponse,
     SessionConfigCommandParams, SessionDto, SessionListResponse, SessionModeDto,
     SessionQueueResponse, SessionReadStateResponse, SetSessionModeRequest, SetSessionModeResponse,
-    SetSessionReadStateRequest, SourceKind, TruncateMessagesRequest, UsageSummaryResponse,
+    SetSessionReadStateRequest, SourceKind, StreamKind, TruncateMessagesRequest,
+    UsageSummaryResponse,
     derive_event_id, methods, native_session_metadata_key,
 };
 use berry_store::{
@@ -3761,7 +3762,22 @@ struct SnapshotResponse {
     session: SessionDto,
     cursor: EventCursor,
     recent_events: Vec<BerryEvent>,
+    /// Streams in flight right now, with their whole text so far: the
+    /// recent-events window may start in the middle of a long stream.
+    active_streams: Vec<ActiveStreamDto>,
     state: SessionStateProjection,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ActiveStreamDto {
+    stream_id: String,
+    kind: StreamKind,
+    text: String,
+    offset: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    turn_id: Option<String>,
+    seq: i64,
 }
 
 async fn get_snapshot(
@@ -3810,10 +3826,26 @@ async fn get_snapshot(
             mode.interaction_mode = session.interaction_mode.clone();
         }
     }
+    let active_streams: Vec<ActiveStreamDto> = state
+        .store
+        .active_streams(&id, session.epoch)
+        .await
+        .map_err(ApiError::from_store)?
+        .into_iter()
+        .map(|stream| ActiveStreamDto {
+            stream_id: stream.stream_id,
+            kind: stream.kind,
+            text: stream.text,
+            offset: stream.offset,
+            turn_id: stream.turn_id,
+            seq: stream.seq,
+        })
+        .collect();
     Ok(Json(SnapshotResponse {
         session: crate::session_view::session_dto(&session, false),
         cursor,
         recent_events,
+        active_streams,
         state: projection,
     }))
 }

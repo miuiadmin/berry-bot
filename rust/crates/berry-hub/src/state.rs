@@ -402,6 +402,9 @@ pub fn spawn_background_tasks(state: &AppState) {
     if state.config.retention_days > 0 {
         spawn_retention_sweeper(state.clone());
     }
+    if state.config.delta_ttl_hours > 0 {
+        spawn_delta_pruner(state.clone());
+    }
     // The relay's records keep their own retention, whatever the data
     // retention is set to: calls for a week, tokens past their idle life.
     spawn_relay_pruner(state.clone());
@@ -459,6 +462,28 @@ fn spawn_relay_pruner(state: AppState) {
                 }
                 Ok(_) => {}
                 Err(err) => tracing::warn!(error = %err, "relay retention sweep failed"),
+            }
+            tokio::time::sleep(Duration::from_secs(3600)).await;
+        }
+    });
+}
+
+/// Streaming deltas of settled streams older than `delta_ttl_hours` are dead
+/// weight (a single long thinking turn is tens of thousands of rows): prune
+/// them from the current epoch too, at start and hourly after that.
+fn spawn_delta_pruner(state: AppState) {
+    tokio::spawn(async move {
+        let ttl_ms = state
+            .config
+            .delta_ttl_hours
+            .saturating_mul(3_600_000)
+            .min(i64::MAX as u64) as i64;
+        loop {
+            let cutoff = now_ms().saturating_sub(ttl_ms);
+            match state.store.prune_settled_deltas(cutoff).await {
+                Ok(0) => {}
+                Ok(deleted) => tracing::info!(deleted, "settled stream deltas pruned"),
+                Err(err) => tracing::warn!(error = %err, "settled delta prune failed"),
             }
             tokio::time::sleep(Duration::from_secs(3600)).await;
         }

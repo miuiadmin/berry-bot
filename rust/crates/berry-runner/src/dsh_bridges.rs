@@ -904,6 +904,37 @@ pub enum Notice {
         name: Option<String>,
         elapsed_ms: f64,
     },
+    /// DSH's whole todo list (`todo/write`, replaced wholesale on each write).
+    TodoList {
+        todos: Vec<TodoListItem>,
+    },
+    /// DSH entered or left plan mode (`plan/mode`).
+    PlanMode {
+        active: bool,
+    },
+    /// A DSH job (background command / subagent / workflow) registered.
+    JobStarted {
+        job_id: String,
+        kind: Option<String>,
+        label: Option<String>,
+        started_at_ms: Option<i64>,
+        tool_call_id: Option<String>,
+    },
+    /// A DSH job settled (completed / killed / failed).
+    JobSettled {
+        job_id: String,
+        status: String,
+        detail: Option<String>,
+        exit_code: Option<i64>,
+        finished_at_ms: Option<i64>,
+    },
+}
+
+/// One entry of a DSH `todo/write` whole-list snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TodoListItem {
+    pub content: String,
+    pub status: Option<String>,
 }
 
 /// Parse and validate one wire frame; `None` for anything unexpected.
@@ -1001,6 +1032,49 @@ fn parse_notice(raw: &Value) -> Option<Notice> {
             code: optional_short(raw.get("code"), 120)?,
             message: optional_short(raw.get("message"), 400)?,
         },
+        "todo-list" => {
+            let todos = raw
+                .get("todos")?
+                .as_array()?
+                .iter()
+                .take(200)
+                .filter_map(|entry| {
+                    let content = entry.get("content").and_then(Value::as_str)?.trim();
+                    if content.is_empty() || utf16_len(content) > 500 {
+                        return None;
+                    }
+                    let status = entry
+                        .get("status")
+                        .and_then(Value::as_str)
+                        .filter(|status| utf16_len(status) <= 32)
+                        .map(String::from);
+                    Some(TodoListItem {
+                        content: content.to_string(),
+                        status,
+                    })
+                })
+                .collect();
+            Notice::TodoList { todos }
+        }
+        "plan-mode" => Notice::PlanMode {
+            active: raw.get("active")?.as_bool()?,
+        },
+        "job-started" => Notice::JobStarted {
+            job_id: bounded(raw.get("jobId")?, 128)?,
+            kind: optional_short(raw.get("jobKind"), 64)?,
+            label: optional_short(raw.get("label"), 200)?,
+            started_at_ms: finite_in_range(raw.get("startedAtMs"), 4_102_444_800_000.0)
+                .map(|value| value as i64),
+            tool_call_id: optional_short(raw.get("toolCallId"), 128)?,
+        },
+        "job-settled" => Notice::JobSettled {
+            job_id: bounded(raw.get("jobId")?, 128)?,
+            status: bounded(raw.get("status")?, 32)?,
+            detail: optional_short(raw.get("detail"), 400)?,
+            exit_code: finite_in_range(raw.get("exitCode"), 1_000_000.0).map(|value| value as i64),
+            finished_at_ms: finite_in_range(raw.get("finishedAtMs"), 4_102_444_800_000.0)
+                .map(|value| value as i64),
+        },
         _ => return None,
     })
 }
@@ -1014,6 +1088,11 @@ fn pacing(notice: &Notice) -> (&'static str, Duration) {
         Notice::CompactionEnd { .. } => ("compaction-error", Duration::from_secs(10)),
         Notice::ToolCallPreparing { .. } => ("tool-preparing", Duration::from_secs(5)),
         Notice::ToolRunning { .. } => ("tool-running", Duration::from_secs(5)),
+        // State snapshots, not repeated chatter: each write is the new state.
+        Notice::TodoList { .. } => ("todo-list", Duration::ZERO),
+        Notice::PlanMode { .. } => ("plan-mode", Duration::ZERO),
+        Notice::JobStarted { .. } => ("job-started", Duration::ZERO),
+        Notice::JobSettled { .. } => ("job-settled", Duration::ZERO),
     }
 }
 
@@ -1104,6 +1183,46 @@ pub fn notice_message(notice: &Notice) -> String {
                 .map(|name| format!(" ({name})"))
                 .unwrap_or_default(),
             (elapsed_ms / 1000.0).round().max(1.0) as i64
+        ),
+        Notice::TodoList { todos } => {
+            format!("DSH updated its todo list ({} items).", todos.len())
+        }
+        Notice::PlanMode { active } => format!(
+            "DSH plan mode is now {}.",
+            if *active { "on" } else { "off" }
+        ),
+        Notice::JobStarted {
+            job_id, label, kind, ..
+        } => format!(
+            "DSH started a background job {}{}{}.",
+            job_id,
+            label
+                .as_deref()
+                .filter(|label| !label.trim().is_empty())
+                .map(|label| format!(" ({label})"))
+                .unwrap_or_default(),
+            kind.as_deref()
+                .filter(|kind| !kind.trim().is_empty())
+                .map(|kind| format!(" [{kind}]"))
+                .unwrap_or_default()
+        ),
+        Notice::JobSettled {
+            job_id,
+            status,
+            detail,
+            exit_code,
+            ..
+        } => format!(
+            "DSH background job {job_id} settled: {status}{}{}.",
+            exit_code
+                .map(|code| format!(" (exit code {code})"))
+                .unwrap_or_default(),
+            detail
+                .as_deref()
+                .map(clean_error_detail)
+                .filter(|detail| !detail.is_empty())
+                .map(|detail| format!(" — {detail}"))
+                .unwrap_or_default()
         ),
         Notice::ToolCallPreparing {
             name,

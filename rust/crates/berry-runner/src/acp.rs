@@ -33,8 +33,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use base64::Engine as _;
 use berry_protocol::{
-    BerryEventPayload, Channel, PermissionOption, PermissionRequestRecord, PlanEntry, PlanRecord,
-    QuestionRecord, StreamRef, ToolCallRecord, ToolKind, ToolStatus, UsageRecord,
+    BackgroundTaskRecord, BerryEventPayload, Channel, PermissionOption,
+    PermissionRequestRecord, PlanEntry, PlanRecord, QuestionRecord, StreamRef, ToolCallRecord,
+    ToolKind, ToolStatus, UsageRecord,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -373,6 +374,130 @@ impl AcpTurnState {
                                 .with_item(format!("{}-end", id.unwrap_or_default())),
                         );
                         (!error.is_empty()).then(|| notice_message(&notice))
+                    }
+                    // DSH's todo list is the canonical plan axis: emit it as
+                    // plan.updated / plan.removed (the same shape Claude's
+                    // TodoWrite takes), not as a plain notice.
+                    crate::dsh_bridges::Notice::TodoList { todos } => {
+                        let plan_id = format!("dsh-plan-{}", self.session_id);
+                        if todos.is_empty() {
+                            let _ = events.send(
+                                AdapterEvent::new(BerryEventPayload::PlanRemoved {
+                                    plan_id: plan_id.clone(),
+                                })
+                                .with_item(plan_id),
+                            );
+                        } else {
+                            let entries: Vec<PlanEntry> = todos
+                                .iter()
+                                .map(|todo| PlanEntry {
+                                    id: None,
+                                    content: todo.content.clone(),
+                                    status: todo.status.clone(),
+                                    priority: None,
+                                    active_form: None,
+                                })
+                                .collect();
+                            let all_completed = entries
+                                .iter()
+                                .all(|entry| entry.status.as_deref() == Some("completed"));
+                            let any_progress = entries.iter().any(|entry| {
+                                matches!(
+                                    entry.status.as_deref(),
+                                    Some("in_progress") | Some("active")
+                                )
+                            });
+                            let status = if all_completed {
+                                "completed"
+                            } else if any_progress {
+                                "in_progress"
+                            } else {
+                                "pending"
+                            };
+                            let _ = events.send(
+                                AdapterEvent::new(BerryEventPayload::PlanUpdated {
+                                    plan: PlanRecord {
+                                        plan_id: plan_id.clone(),
+                                        kind: Some("todo_list".into()),
+                                        status: Some(status.to_string()),
+                                        entries: Some(entries),
+                                        markdown: None,
+                                        source: Some("dsh".into()),
+                                    },
+                                })
+                                .with_item(plan_id),
+                            );
+                        }
+                        None
+                    }
+                    crate::dsh_bridges::Notice::PlanMode { .. } => {
+                        Some(notice_message(&notice))
+                    }
+                    // DSH jobs (background commands / subagents / workflows)
+                    // are the background axis: map them to background.started /
+                    // background.finished so a job that settles does not later
+                    // show up as background.lost at turn end.
+                    crate::dsh_bridges::Notice::JobStarted {
+                        job_id,
+                        kind,
+                        label,
+                        started_at_ms,
+                        tool_call_id,
+                    } => {
+                        let raw_kind = kind.as_deref().unwrap_or("background_task");
+                        let kind = match raw_kind.to_ascii_lowercase().as_str() {
+                            "bash" | "command" | "shell" | "exec" => "command",
+                            "subagent" => "subagent",
+                            "workflow" => "workflow",
+                            "monitor" => "monitor",
+                            _ => "background_task",
+                        };
+                        let task = BackgroundTaskRecord {
+                            task_id: job_id.clone(),
+                            session_id: Some(self.session_id.clone()),
+                            turn_id: Some(self.turn_id.clone()),
+                            kind: kind.to_string(),
+                            label: label.clone(),
+                            status: "running".to_string(),
+                            awaited: Some(false),
+                            needs_user_action: Some(false),
+                            tool_call_id: tool_call_id.clone(),
+                            started_at: *started_at_ms,
+                            ..Default::default()
+                        };
+                        for event in self.background.started(task) {
+                            let _ = events.send(event);
+                        }
+                        None
+                    }
+                    crate::dsh_bridges::Notice::JobSettled {
+                        job_id,
+                        status,
+                        detail,
+                        exit_code,
+                        finished_at_ms,
+                    } => {
+                        let mapped = match status.as_str() {
+                            "completed" => "completed",
+                            "killed" => "cancelled",
+                            _ => "failed",
+                        };
+                        let settled_at = finished_at_ms.unwrap_or_else(|| {
+                            std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|since| since.as_millis() as i64)
+                                .unwrap_or(0)
+                        });
+                        for event in self.background.finished(
+                            job_id,
+                            mapped,
+                            *exit_code,
+                            detail.as_deref(),
+                            settled_at,
+                        ) {
+                            let _ = events.send(event);
+                        }
+                        None
                     }
                     _ => Some(notice_message(&notice)),
                 };

@@ -14,6 +14,7 @@
 //! statement removed.
 
 use crate::{Result, Store};
+use sqlx::Row;
 
 /// Counts removed by one [`Store::prune_old_data`] run.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -79,5 +80,51 @@ impl Store {
             bind_codes,
             telemetry_events,
         })
+    }
+
+    /// Delete streaming delta rows (`message.delta`, `thinking.delta`) of
+    /// streams that have since settled, whose event timestamp is older than
+    /// `older_than_ms`. The live stream is all a delta is for: a settled
+    /// stream's text lives in its `*.settled` event, and a snapshot taken
+    /// mid-stream carries its own whole-text baseline. Without this the
+    /// current epoch grows forever (a long thinking turn is tens of
+    /// thousands of rows). Returns the number of rows deleted.
+    pub async fn prune_settled_deltas(&self, older_than_ms: i64) -> Result<u64> {
+        let settled = sqlx::query(
+            "SELECT session_id, epoch, \
+                    JSON_UNQUOTE(JSON_EXTRACT(payload, '$.stream.streamId')) AS stream_id, \
+                    CAST(MAX(seq) AS SIGNED) AS settled_seq \
+             FROM session_events \
+             WHERE event_type IN ('message.settled', 'thinking.settled') \
+             GROUP BY session_id, epoch, stream_id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut deleted = 0u64;
+        for row in &settled {
+            let session_id: String = row.try_get("session_id")?;
+            let epoch: i64 = row.try_get("epoch")?;
+            let stream_id: Option<String> = row.try_get("stream_id")?;
+            let settled_seq: i64 = row.try_get("settled_seq")?;
+            let Some(stream_id) = stream_id.filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            let result = sqlx::query(
+                "DELETE FROM session_events \
+                 WHERE session_id = ? AND epoch = ? \
+                   AND event_type IN ('message.delta', 'thinking.delta') \
+                   AND seq < ? AND `timestamp` < ? \
+                   AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.stream.streamId')) = ?",
+            )
+            .bind(&session_id)
+            .bind(epoch)
+            .bind(settled_seq)
+            .bind(older_than_ms)
+            .bind(&stream_id)
+            .execute(&self.pool)
+            .await?;
+            deleted += result.rows_affected();
+        }
+        Ok(deleted)
     }
 }

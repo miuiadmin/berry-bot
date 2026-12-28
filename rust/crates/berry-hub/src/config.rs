@@ -38,6 +38,9 @@ pub const DEFAULT_FORK_MAX_EVENTS: u64 = 100_000;
 pub const DEFAULT_RETENTION_DAYS: u64 = 0;
 /// Default retention sweep interval (1 hour, M-10).
 pub const DEFAULT_RETENTION_SWEEP_MS: u64 = 3_600_000;
+/// Default age after which a settled stream's delta rows are pruned (24 h);
+/// `0` disables delta pruning (`BERRY_HUB_DELTA_TTL_HOURS`).
+pub const DEFAULT_DELTA_TTL_HOURS: u64 = 24;
 /// Default maximum auth tokens kept per user (L-01); `0` = unlimited.
 pub const DEFAULT_AUTH_MAX_TOKENS_PER_USER: u64 = 20;
 /// Default session-task scheduler interval (5 s, C-06/H-14).
@@ -150,6 +153,10 @@ pub struct Config {
     /// `BERRY_RETENTION_SWEEP_MS` (default 3600000 = 1h): how often the
     /// retention sweeper runs when `retention_days > 0`.
     pub retention_sweep_ms: u64,
+    /// `BERRY_HUB_DELTA_TTL_HOURS` (default 24; `0` disables): streaming
+    /// delta rows (`message.delta`/`thinking.delta`) of settled streams older
+    /// than this are pruned from the current epoch too.
+    pub delta_ttl_hours: u64,
     /// `BERRY_SESSION_TASKS_TICK_MS` (default 5000): how often the
     /// session-task scheduler looks at due tasks and their unsettled
     /// prompts; `0` disables the scheduler (C-06, H-14).
@@ -255,6 +262,7 @@ impl fmt::Debug for Config {
             .field("fork_max_events", &self.fork_max_events)
             .field("retention_days", &self.retention_days)
             .field("retention_sweep_ms", &self.retention_sweep_ms)
+            .field("delta_ttl_hours", &self.delta_ttl_hours)
             .field("session_tasks_tick_ms", &self.session_tasks_tick_ms)
             .field("runner_upgrade_tick_ms", &self.runner_upgrade_tick_ms)
             .field("allowed_origins", &self.allowed_origins)
@@ -369,6 +377,10 @@ impl Config {
             env_non_empty("BERRY_RETENTION_SWEEP_MS"),
             DEFAULT_RETENTION_SWEEP_MS,
         );
+        let delta_ttl_hours = parse_non_negative_u64(
+            env_non_empty("BERRY_HUB_DELTA_TTL_HOURS"),
+            DEFAULT_DELTA_TTL_HOURS,
+        );
         let session_tasks_tick_ms = parse_non_negative_u64(
             env_non_empty("BERRY_SESSION_TASKS_TICK_MS"),
             DEFAULT_SESSION_TASKS_TICK_MS,
@@ -453,6 +465,7 @@ impl Config {
             fork_max_events,
             retention_days,
             retention_sweep_ms,
+            delta_ttl_hours,
             session_tasks_tick_ms,
             runner_upgrade_tick_ms,
             allowed_origins,
@@ -649,6 +662,7 @@ mod tests {
             fork_max_events: DEFAULT_FORK_MAX_EVENTS,
             retention_days: DEFAULT_RETENTION_DAYS,
             retention_sweep_ms: DEFAULT_RETENTION_SWEEP_MS,
+            delta_ttl_hours: DEFAULT_DELTA_TTL_HOURS,
             session_tasks_tick_ms: DEFAULT_SESSION_TASKS_TICK_MS,
             runner_upgrade_tick_ms: DEFAULT_RUNNER_UPGRADE_TICK_MS,
             allowed_origins: Vec::new(),
