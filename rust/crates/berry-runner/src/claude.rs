@@ -1407,3 +1407,33 @@ impl AgentAdapter for ClaudeAdapter {
 pub fn result_json(outcome: &str, stop_reason: Option<&str>) -> Value {
     json!({"outcome": outcome, "stopReason": stop_reason})
 }
+
+#[cfg(test)]
+mod context_tests {
+    use super::call_context_tokens;
+    use serde_json::json;
+
+    #[test]
+    fn a_call_is_its_uncached_input_plus_the_cache_it_read_or_wrote() {
+        let usage = json!({"input_tokens": 12, "cache_read_input_tokens": 5, "cache_creation_input_tokens": 3});
+        assert_eq!(call_context_tokens(Some(&usage)), Some(20));
+    }
+
+    #[test]
+    fn a_fully_cached_call_still_has_a_context() {
+        // A fully cached call reports an uncached input of about a hundred
+        // tokens; on its own that reads as an almost empty context.
+        let usage = json!({"input_tokens": 0, "cache_read_input_tokens": 40_000, "cache_creation_input_tokens": 0});
+        assert_eq!(call_context_tokens(Some(&usage)), Some(40_000));
+    }
+
+    #[test]
+    fn a_call_whose_every_figure_is_zero_measured_nothing() {
+        // Migrated assistant rows carry usage {0, 0, 0, 0}; attached as a
+        // measurement, the last one made the status bar read "0% · 0 / 960k".
+        let usage = json!({"input_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0});
+        assert_eq!(call_context_tokens(Some(&usage)), None);
+        assert_eq!(call_context_tokens(Some(&json!("12"))), None);
+        assert_eq!(call_context_tokens(None), None);
+    }
+}

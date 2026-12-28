@@ -1994,3 +1994,51 @@ async fn a_session_the_old_hub_archived_is_archived_here_unless_used_here() {
 
     db.cleanup().await;
 }
+
+/// The old hub also archived a session as "Session crashed" when its runner
+/// went away with it open. That is its own bookkeeping, not the owner's
+/// choice: the session comes over open.
+#[tokio::test]
+async fn a_session_the_old_hub_gave_up_on_itself_comes_over_open() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let legacy = LegacyFixture::new();
+    {
+        let conn = Connection::open(legacy.path()).unwrap();
+        let raw: String = conn
+            .query_row(
+                "SELECT metadata FROM sessions WHERE id = ?",
+                [SESSION_A],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let mut metadata: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
+        metadata["lifecycleState"] = json!("archived");
+        metadata["lifecycleStateSince"] = json!(1_720_000_100_000_i64);
+        metadata["archiveReason"] = json!("Session crashed");
+        conn.execute(
+            "UPDATE sessions SET metadata = ?1 WHERE id = ?2",
+            params![metadata.to_string(), SESSION_A],
+        )
+        .unwrap();
+    }
+    let report =
+        import_legacy_sqlite_with_async(legacy.path(), &db.url, false, &LegacyOptions::default())
+            .await
+            .expect("import");
+    assert_eq!(report.sessions_archived, 0, "{report:?}");
+    assert_eq!(
+        db.store
+            .get_session(SESSION_A)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        "active",
+        "a session the old hub gave up on by itself is left open here"
+    );
+
+    db.cleanup().await;
+}

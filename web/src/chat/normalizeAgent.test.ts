@@ -390,3 +390,32 @@ describe('normalizeAgentRecord — Claude settled-line stream markers', () => {
         expect(settledBlock).toMatchObject({ type: 'text', streamId: 'claude-msg_2-text' })
     })
 })
+
+describe('normalizeAgentRecord — an all-zero usage is no measurement', () => {
+    const assistantWithUsage = (usage: Record<string, unknown>) => normalizeAgentRecord('row-1', null, 1, {
+        type: 'output',
+        data: {
+            type: 'assistant',
+            uuid: 'u1',
+            message: { role: 'assistant', model: 'glm-5.4', content: [{ type: 'text', text: 'ok' }], usage }
+        }
+    })
+
+    it('drops the usage of a migrated row whose every figure is zero', () => {
+        // A legacy assistant row came over with usage {0, 0, 0, 0} and a context
+        // window; as a measurement it made the status bar read "0% · 0 / 960k".
+        const normalized = assistantWithUsage({
+            input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, context_window: 960_000
+        })
+        expect(normalized).toMatchObject({ role: 'agent' })
+        expect(normalized?.usage).toBeUndefined()
+    })
+
+    it('keeps a usage that measured something', () => {
+        expect(assistantWithUsage({ input_tokens: 12, output_tokens: 3 })?.usage).toMatchObject({ input_tokens: 12, output_tokens: 3 })
+    })
+
+    it('keeps a usage where only a cache figure moved', () => {
+        expect(assistantWithUsage({ input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 40 })?.usage).toMatchObject({ cache_read_input_tokens: 40 })
+    })
+})

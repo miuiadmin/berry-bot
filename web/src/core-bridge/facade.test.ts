@@ -258,6 +258,33 @@ describe('legacy route table — read routes', () => {
         expect(list[1]!.metadata).toMatchObject({ host: 'm-off', happyCliVersion: '' })
     })
 
+    it('a machine shows a semantic version as its CLI number and keeps the build label apart', async () => {
+        // The machine picker used to read "CLI 3fb6040f": the runner's build
+        // label had been put in the user-facing version field. A runner that
+        // states its CLI version shows that number; the build stays in `runnerBuild`.
+        const base = sessionHandler()
+        const h = createHarness((req) => {
+            if (req.path === '/api/v1/machines') {
+                return {
+                    body: {
+                        machines: [
+                            { id: 'm-new', namespace: 'default', name: 'Box New', runnerVersion: '0.2.87', capabilities: { buildLabel: '3fb6040f', cliVersion: '0.2.87', platform: 'darwin-arm64' }, onlineState: 'online', lastSeenAt: 500, createdAt: 100, updatedAt: 400 },
+                            { id: 'm-old', namespace: 'default', name: null, runnerVersion: '0.2.87', capabilities: { buildLabel: '9fb9b64a' }, onlineState: 'offline', lastSeenAt: null, createdAt: 110, updatedAt: 120 }
+                        ]
+                    }
+                }
+            }
+            return base(req)
+        })
+        const machines = await call(h.facade, 'GET', '/api/machines')
+        const list = machines.json.machines as Array<Record<string, unknown>>
+        expect(list[0]!.metadata).toMatchObject({ host: 'Box New', displayName: 'Box New', happyCliVersion: '0.2.87', runnerBuild: '3fb6040f', platform: 'darwin-arm64' })
+        // A runner that states a build but no CLI version of its own: the
+        // user-facing number falls back to the runner version, never to the bare label.
+        expect(list[1]!.metadata).toMatchObject({ runnerBuild: '9fb9b64a' })
+        expect(list[1]!.metadata).not.toMatchObject({ happyCliVersion: '9fb9b64a' })
+    })
+
     it('GET /api/bootstrap aggregates sessions+machines+features without clientCapabilities', async () => {
         const h = createHarness(sessionHandler())
         makeS1View(h.views)

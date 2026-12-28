@@ -1141,6 +1141,33 @@ describe('status + composite view projection', () => {
         expect(projectSessionStatus({ ...dto, thinking: false, epoch: 1 }, { ...view, epoch: 2 }).thinking).toBe(false)
     })
 
+    it('a row of a session that was never opened says from the hub DTO alone whether it is running', () => {
+        // The old Web read a list row's spinner from a snapshot view, which it
+        // only had for sessions it had opened; the hub now states the live turn
+        // on the row itself.
+        const running = { ...dto, thinking: true, activeTurnId: 'turn7', activeTurnStatus: 'running', activeTurnStartedAt: 1300 }
+        expect(projectSessionStatus(running, null)).toMatchObject({ thinking: true, activeTurnId: 'turn7', activeTurnStatus: 'running' })
+        expect(projectSessionSummary(running, null)).toMatchObject({ thinking: true, activeAt: 1300 })
+        expect(projectSession(running, null)).toMatchObject({ thinking: true, activeTurnStartedAt: 1300 })
+
+        const idle = { ...dto, thinking: false, activeTurnId: undefined, activeTurnStartedAt: undefined }
+        expect(projectSessionStatus(idle, null)).toMatchObject({ thinking: false, activeTurnId: null })
+        expect(projectSessionSummary(idle, null).thinking).toBe(false)
+    })
+
+    it('keeps the two pin scopes apart: a global pin lives in the metadata and never reads as a project pin', () => {
+        // The old Web pins in two scopes and the page offers them as two
+        // separate buttons; on the hub only `pinned` is a column, the global
+        // scope is a metadata key written by the bridge.
+        const globallyPinned = { ...dto, pinned: false, pinnedAt: undefined, metadata: { ...dto.metadata, globalPinned: true } }
+        expect(projectSessionSummary(globallyPinned, view, ctx)).toMatchObject({ pinned: false, globalPinned: true })
+        expect(projectSession(globallyPinned, view, ctx)).toMatchObject({ pinned: false, globalPinned: true })
+
+        // A project pin is not a global one, and a truthy value that is not `true` is not either.
+        expect(projectSessionSummary({ ...dto, metadata: { ...dto.metadata, globalPinned: 'yes' } }, view, ctx)).toMatchObject({ pinned: true, globalPinned: false })
+        expect(projectSessionSummary({ ...dto, metadata: { ...dto.metadata, globalPinned: false } }, view, ctx)).toMatchObject({ pinned: true, globalPinned: false })
+    })
+
     it('projectSessionView returns summary/session/messages/tools/permissions/questions/status', () => {
         const composite = projectSessionView(view, dto, ctx)
         expect(composite).not.toBeNull()
