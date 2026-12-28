@@ -1098,12 +1098,7 @@ async fn steer_queued_prompt_uses_hub_steer_on_a_steer_capable_dsh_runner() {
     };
     let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
     let client = Client::new();
-    let session = create_session(
-        &client,
-        &hub,
-        json!({"machineId": "m1", "agent": "dsh"}),
-    )
-    .await;
+    let session = create_session(&client, &hub, json!({"machineId": "m1", "agent": "dsh"})).await;
     let session_id = session["id"].as_str().unwrap().to_string();
 
     let mut hello = runner_hello("h1", "m1");
@@ -1163,16 +1158,24 @@ async fn steer_queued_prompt_uses_hub_steer_on_a_steer_capable_dsh_runner() {
     assert_eq!(steer_req["params"]["sessionId"], session_id);
     assert_eq!(steer_req["params"]["prompt"], "prompt E");
     let request_id = steer_req["id"].clone();
-    send_json(&mut runner, &json!({"id": request_id, "result": {"ok": true}})).await;
+    send_json(
+        &mut runner,
+        &json!({"id": request_id, "result": {"ok": true}}),
+    )
+    .await;
 
     let (status, body) = steering.await.expect("steer task");
     assert_eq!(status, 200, "soft steer: {body}");
     assert_eq!(body["clientMessageId"], "cm-e");
     assert_eq!(body["state"], "steered");
     assert!(
-        recv_until_method(&mut runner, "hub.command.cancel", Duration::from_millis(250))
-            .await
-            .is_none(),
+        recv_until_method(
+            &mut runner,
+            "hub.command.cancel",
+            Duration::from_millis(250)
+        )
+        .await
+        .is_none(),
         "a steered DSH turn must not be cancelled"
     );
     let steered = recv_event(&mut client_ws, "prompt.steered").await;

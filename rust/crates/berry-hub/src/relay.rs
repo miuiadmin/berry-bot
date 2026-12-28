@@ -1808,7 +1808,8 @@ mod tests {
         let packed_bytes = base64::engine::general_purpose::STANDARD
             .decode(packed.as_bytes())
             .expect("the packed body is base64");
-        let unpacked = zstd::stream::decode_all(&packed_bytes[..]).expect("the packed body is zstd");
+        let unpacked =
+            zstd::stream::decode_all(&packed_bytes[..]).expect("the packed body is zstd");
         assert_eq!(unpacked, body);
         assert!(
             packed.len() * 5 < body.len(),
