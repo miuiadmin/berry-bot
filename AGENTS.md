@@ -35,7 +35,7 @@ Berry Bot 正在从 TypeScript 栈（`hub/`、`cli/`）迁到 Rust 栈（`rust/c
 - **迁移要让上一个构建还能跑。** 只加表、加可空列；删列、改名、改类型放到下一次发布（先加后删）。中枢启动时容忍库里多出的迁移，这样换装失败时才退得回去。
 - **只从 tip 构建，Hub 和 Web 都是。** Hub 走 `deploy-hub.sh`，Web 走 `bash rust/deploy/scripts/deploy-web.sh`（主工作树的 `web/`、`shared/` 有未提交改动就不部署；构建时看到的线上入口变了就不换）。换之前 `git rev-parse refs/heads/rust-rewrite`，构建期间 tip 动了就重建，否则会把别人刚上线的改动顶掉。
 - **一条分支同一时间只有一个部署者。** 几个会话并行改 `rust-rewrite` 时，中枢、Web、runner 构建只由其中一方换装；另一方只提交、不换装。提交前看 tip 动没动，不把别人未提交的文件带进自己的提交。2026-12-28 并行会话互盖造成 3 次线上回退，另有一次是从未提交的工作区出了构建（复盘文档 §3.3）。
-- **密钥不进仓库。** Server酱 SendKey、Telegram bot token、`BERRY_*` 密钥只放中枢主机上的 `/etc/berry/alert.env`、`/etc/berry/hub.env`（mode 600），仓库里只有 `*.example` 模板；仓库是公开的，密钥进了提交只能去服务商那边作废重发。`rust/scripts/check-secrets.sh` 在 `check.sh` 第一步和提交前钩子（`.githooks/pre-commit`，每个 clone 开一次：`git config core.hooksPath .githooks`）各查一遍。接入或更换通知通道按 `.zcode/skills/berry-notify-channel/SKILL.md` 走；Server酱免费档每天 5 条、中枢和主机告警共用，中枢那边必须设 `BERRY_SERVERCHAN_DAILY_CAP`。
+- **密钥不进仓库。** Server酱 SendKey、Telegram bot token、`BERRY_*` 密钥只放中枢主机上的 `/etc/berry/alert.env`、`/etc/berry/hub.env`（mode 600），仓库里只有 `*.example` 模板；仓库是公开的，密钥进了提交只能去服务商那边作废重发。`rust/scripts/check-secrets.sh` 在 `check.sh` 第一步和提交前钩子（`.githooks/pre-commit`，每个 clone 开一次：`git config core.hooksPath .githooks`）各查一遍。接入或更换通知通道按 `.agents/skills/berry-notify-channel/SKILL.md` 走；Server酱免费档每天 5 条、中枢和主机告警共用，中枢那边必须设 `BERRY_SERVERCHAN_DAILY_CAP`。
 - **主机上有护栏，但它兜的不是这些。** 中枢连续 5 次起不来，主机会在约 15 秒内自动换回 `berry-hub.last-good`，失败构建留作 `berry-hub.bad-<时间>`（`journalctl -t berry-hub-rescue`）。它兜的是停机，不兜「换上去的是旧构建」和「起来了但功能不对」。
 
 ---

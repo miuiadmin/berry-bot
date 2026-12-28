@@ -1,6 +1,7 @@
 ---
 name: berry-notify-channel
-description: 接入、更换或排查 Berry Bot 的外发通知通道——Server酱（微信推送 / sctapi / SendKey）、Telegram bot、webhook。管两处：主机停机告警（hub-alert.sh + /etc/berry/alert.env）和中枢自己的事件通知（notify.rs + /etc/berry/hub.env）。只要用户提到 Server酱、SendKey、sctapi、微信推送、Telegram、告警、通知渠道、收不到消息、额度用完，或者要把任何密钥配到中枢主机上，就用这个 skill——即使用户没说「通知」两个字。密钥只放主机，永远不进仓库。
+description: 接入、更换或排查 Berry Bot 的通知通道时用：Server酱（微信推送、SendKey、sctapi）、Telegram bot、webhook；管两处——主机停机告警（hub-alert.sh + /etc/berry/alert.env）和中枢事件通知（notify.rs + /etc/berry/hub.env）。提到告警推送、收不到消息、额度用完，或要把密钥配到中枢主机，也都用这个。密钥只放主机，不进仓库。
+when_to_use: 用户提到 Server酱、SendKey、sctapi、微信推送、Telegram、告警、通知渠道、收不到消息、额度用完、把密钥配到中枢主机；或要改 hub-alert.sh、notify.rs、alert.env.example、hub.env.example、/etc/berry/*.env 里的任何一项。
 ---
 
 # Berry Bot 通知通道

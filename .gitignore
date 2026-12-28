@@ -51,7 +51,8 @@ test-results/
 playwright-report/
 e2e-output/
 .xyz-harness
-.agents/
+.agents/*
+!.agents/skills/
 .pi/
 # 装到主机上的 env 文件带着密钥；仓库里只放 *.example 模板（见 rust/scripts/check-secrets.sh）
 **/hub.env
