@@ -919,6 +919,26 @@ fn suffix_prefix_overlap(base: &str, next: &str) -> usize {
         .unwrap_or(0)
 }
 
+/// The ACP MCP server list for a session. DSH gets Berry's tiny stdio
+/// bridge (today `skill_lookup`); other agents have their own tools.
+fn mcp_servers_for(flavor: Option<&'static str>, cwd: &str) -> Value {
+    if flavor != Some("dsh") {
+        return json!([]);
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return json!([]);
+    };
+    if !exe.is_absolute() {
+        return json!([]);
+    }
+    json!([{
+        "name": "berry",
+        "command": exe.to_string_lossy(),
+        "args": ["mcp-bridge", "--cwd", cwd],
+        "env": []
+    }])
+}
+
 fn id_key(id: &Value) -> String {
     match id {
         Value::String(s) => s.clone(),
@@ -3354,7 +3374,11 @@ impl AgentAdapter for AcpAdapter {
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            let params = json!({"sessionId": native, "cwd": cwd, "mcpServers": []});
+            let params = json!({
+                "sessionId": native,
+                "cwd": cwd,
+                "mcpServers": mcp_servers_for(self.flavor, &cwd),
+            });
             // Long: an agent may replay a whole transcript before it answers.
             // What it replays is history, not this turn.
             receiving_history.store(true, Ordering::SeqCst);
@@ -3451,7 +3475,10 @@ impl AgentAdapter for AcpAdapter {
             };
         }
         if session_id.is_none() {
-            let new_params = json!({"cwd": cwd, "mcpServers": []});
+            let new_params = json!({
+                "cwd": cwd,
+                "mcpServers": mcp_servers_for(self.flavor, &cwd),
+            });
             let new_res = match start_request(
                 &conn,
                 "session/new",

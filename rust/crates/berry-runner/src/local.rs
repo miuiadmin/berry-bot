@@ -621,6 +621,18 @@ fn skills(cwd: &Path, agent: &str) -> Vec<LocalSkill> {
     all
 }
 
+/// One skill by exact name for an agent working in `cwd` (the MCP
+/// `skill_lookup` tool): the same discovery the session's skill list uses.
+pub fn lookup_skill(cwd: &Path, agent: &str, name: &str) -> Option<LocalSkill> {
+    let wanted = name.trim();
+    if wanted.is_empty() {
+        return None;
+    }
+    skills(cwd, agent)
+        .into_iter()
+        .find(|skill| skill.name == wanted)
+}
+
 /// The commands under a directory of them: every `.md` file, named by its path
 /// under the directory with `:` between the parts, as the agent names them.
 fn commands_under(dir: &Path, source: &str, plugin: Option<&str>) -> Vec<LocalSlashCommand> {

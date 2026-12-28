@@ -25,6 +25,7 @@ pub mod attachments;
 pub mod history;
 pub mod local;
 pub mod machine_id;
+pub mod mcp_bridge;
 pub mod model_launch;
 pub mod permission;
 pub mod pi;
