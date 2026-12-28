@@ -124,7 +124,7 @@ pub struct PushPayload {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PushData {
-    /// `permission-request` | `input-request` | `ready` | `model-error` | `test`
+    /// `permission-request` | `input-request` | `ready` | `model-error` | `test` | `alert`
     #[serde(rename = "type")]
     pub kind: &'static str,
     pub session_id: Option<String>,

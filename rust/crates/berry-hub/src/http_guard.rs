@@ -197,7 +197,9 @@ pub async fn guard_middleware(
         }
     }
 
-    next.run(request).await
+    let response = next.run(request).await;
+    state.http_metrics.record(response.status().as_u16());
+    response
 }
 
 #[cfg(test)]

@@ -1,0 +1,182 @@
+//! Hub-side alert checks: the 5xx counter and one evaluation over real
+//! MySQL rows for each signal (offline runner, prompt never taken, unpaired
+//! turn, event ingestion lag).
+
+mod common;
+
+use berry_hub::alerts::{AlertMemory, HttpMetrics, evaluate};
+use berry_hub::state::{ActiveTurn, now_ms};
+use berry_store::NewMachine;
+use common::*;
+use reqwest::Client;
+use serde_json::json;
+
+#[test]
+fn http_metrics_counts_and_prunes_a_sliding_minute() {
+    let metrics = HttpMetrics::default();
+    let t = 1_000_000;
+    for i in 0..10 {
+        metrics.record_at(200, t + i);
+    }
+    metrics.record_at(500, t + 5);
+    assert_eq!(metrics.window(t + 9), (11, 1), "one 5xx in eleven");
+    // The window is 60 seconds: at t+60 the entry at t ages out, the rest
+    // stays; 69 seconds later nothing is left.
+    assert_eq!(metrics.window(t + 60), (10, 1), "t aged out at t+60");
+    assert_eq!(metrics.window(t + 69), (0, 0), "everything aged out");
+    metrics.record_at(503, t + 70);
+    assert_eq!(metrics.window(t + 70), (1, 1));
+}
+
+#[tokio::test]
+async fn every_hub_side_signal_fires_once_and_the_live_turn_is_not_an_orphan() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+
+    let created: serde_json::Value = client
+        .post(hub.url("/api/v1/sessions"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"machineId": "m-alert", "agent": "mock"}))
+        .send()
+        .await
+        .expect("POST /sessions")
+        .json()
+        .await
+        .expect("session json");
+    let sid = created["session"]["id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+
+    // A machine whose runner is offline.
+    db.store
+        .upsert_machine(NewMachine {
+            id: "m-offline".into(),
+            namespace: Some("default".into()),
+            name: Some("offline box".into()),
+            runner_version: None,
+            capabilities: None,
+            online: false,
+        })
+        .await
+        .expect("store offline machine");
+
+    let base = now_ms();
+
+    // A prompt dispatched 3 minutes ago whose turn never started: the
+    // command is still `dispatched`, the session still names it as its
+    // dispatched command and its active turn has no turn.started event.
+    let stuck_at = base - PROMPT_AGE_FOR_TEST_MS;
+    sqlx::query(
+        "INSERT INTO commands (command_id, session_id, kind, state, error, created_at, updated_at) \
+         VALUES ('cmd-stuck', ?, 'prompt', 'dispatched', NULL, ?, ?)",
+    )
+    .bind(&sid)
+    .bind(stuck_at)
+    .bind(stuck_at)
+    .execute(db.store.pool())
+    .await
+    .expect("insert stuck command");
+    sqlx::query(
+        "UPDATE sessions SET active_turn_id = 'turn_stuck', dispatched_command_id = 'cmd-stuck', \
+         active_turn_started_at = NULL WHERE id = ?",
+    )
+    .bind(&sid)
+    .execute(db.store.pool())
+    .await
+    .expect("mark session with stuck prompt");
+
+    // A turn.started from two minutes ago with no matching turn.ended and no
+    // live turn in the hub's memory.
+    let orphan_at = base - 120_000;
+    sqlx::query(
+        "INSERT INTO session_events (session_id, epoch, seq, event_id, event_type, turn_id, \
+         channel, origin, source_seq, timestamp, ingested_at, source_json, parent_event_id, \
+         correlation_id, payload) \
+         VALUES (?, 0, 901, 'evt-orphan-start', 'turn.started', 'turn_orphan', 'state', 'live', \
+         901, ?, ?, NULL, NULL, NULL, '{}')",
+    )
+    .bind(&sid)
+    .bind(orphan_at)
+    .bind(orphan_at + 50)
+    .execute(db.store.pool())
+    .await
+    .expect("insert orphan turn.started");
+
+    // An event timestamped 8 seconds ago that only reached MySQL now.
+    let lag_at = base - 8_000;
+    sqlx::query(
+        "INSERT INTO session_events (session_id, epoch, seq, event_id, event_type, turn_id, \
+         channel, origin, source_seq, timestamp, ingested_at, source_json, parent_event_id, \
+         correlation_id, payload) \
+         VALUES (?, 0, 902, 'evt-late', 'message.delta', NULL, 'transcript', 'live', 902, ?, ?, \
+         NULL, NULL, NULL, '{}')",
+    )
+    .bind(&sid)
+    .bind(lag_at)
+    .bind(base)
+    .execute(db.store.pool())
+    .await
+    .expect("insert late event");
+
+    // 20 HTTP requests in the current second, 3 of them 5xx (15%).
+    let sec = base / 1000;
+    for _ in 0..17 {
+        hub.state.http_metrics.record_at(200, sec);
+    }
+    for _ in 0..3 {
+        hub.state.http_metrics.record_at(500, sec);
+    }
+
+    let mut memory = AlertMemory::default();
+    let alerts = evaluate(&hub.state, &mut memory, base).await;
+    let keys: Vec<&str> = alerts.iter().map(|a| a.key.as_str()).collect();
+    for wanted in ["prompt-unpicked", "turn-unpaired", "ingest-lag", "http-5xx"] {
+        assert!(keys.contains(&wanted), "missing {wanted}: {keys:?}");
+    }
+    assert!(
+        !keys.iter().any(|key| key.starts_with("runner-offline:")),
+        "offline only just started: {keys:?}"
+    );
+    assert_eq!(keys.len(), 4, "each signal once: {keys:?}");
+
+    // After two minutes the offline machine alerts (once), and the cooled
+    // signals stay quiet on the following tick.
+    let later = base + RUNNER_OFFLINE_AFTER_MS + 1_000;
+    let second = evaluate(&hub.state, &mut memory, later).await;
+    assert_eq!(
+        second.iter().map(|a| a.key.as_str()).collect::<Vec<_>>(),
+        vec!["runner-offline:m-offline"],
+        "{second:?}"
+    );
+    let quiet = evaluate(&hub.state, &mut memory, later + 1_000).await;
+    assert!(quiet.is_empty(), "cooldown holds: {quiet:?}");
+
+    // The hub's live turn is not an orphan: mark `turn_orphan` active, use a
+    // fresh memory, and it drops out of the unpaired list.
+    hub.state.active_turns.write().await.insert(
+        sid.clone(),
+        ActiveTurn {
+            turn_id: Some("turn_orphan".to_string()),
+            started_at_ms: orphan_at,
+            command_id: None,
+            prompt_message_id: None,
+            started: true,
+        },
+    );
+    let mut fresh = AlertMemory::default();
+    let with_active = evaluate(&hub.state, &mut fresh, base + 2_000).await;
+    assert!(
+        !with_active.iter().any(|a| a.key == "turn-unpaired"),
+        "an active turn is not an unpaired one: {with_active:?}"
+    );
+
+    db.cleanup().await;
+}
+
+const PROMPT_AGE_FOR_TEST_MS: i64 = 3 * 60 * 1000;
+const RUNNER_OFFLINE_AFTER_MS: i64 = berry_hub::alerts::RUNNER_OFFLINE_MS;

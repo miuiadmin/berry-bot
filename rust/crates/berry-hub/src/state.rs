@@ -197,6 +197,8 @@ pub struct AppState {
     pub auth_rate_limit: Arc<AuthRateLimiter>,
     /// Global per-caller HTTP rate limiter (M-08).
     pub http_rate_limit: Arc<HttpRateLimiter>,
+    /// Per-second status counts for the alerts' 5xx-ratio check (alerts.rs).
+    pub http_metrics: Arc<crate::alerts::HttpMetrics>,
     /// The model catalog — gateways with their sealed keys, models, and what
     /// each machine uses — with the session relay tokens minted from it
     /// (E-07, E-08, H-12). Empty until [`AppState::load_model_catalog`].
@@ -313,6 +315,7 @@ impl AppState {
             blobs,
             auth_rate_limit,
             http_rate_limit,
+            http_metrics: Arc::new(crate::alerts::HttpMetrics::default()),
             model_catalog,
             relay_limits: Arc::new(RelayLimits::new()),
             relay_http,
@@ -488,6 +491,8 @@ pub fn spawn_background_tasks(state: &AppState) {
     // Every connected runner is brought to the newest build kept for it, by
     // the clock (`0` leaves that to administrators).
     crate::runner_builds::spawn_runner_upgrades(state.clone());
+    // Offline runners, prompts nobody took, unpaired turns, event lag, 5xx.
+    crate::alerts::spawn(state.clone());
 }
 
 /// A prompt row that reads `queued` with no row in the durable queue will
