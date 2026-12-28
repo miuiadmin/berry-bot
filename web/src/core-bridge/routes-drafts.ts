@@ -13,6 +13,7 @@ import { isCoreBridgeError, isRecord } from './index'
 import {
     coreRequest,
     decodeBase64Content,
+    hubFileIdOfPath,
     looksLikeHubFileId,
     parseBodyObject,
     uploadToCoreHub
@@ -48,13 +49,16 @@ function draftAttachment(attachment: unknown): Row | null {
     }
 }
 
-/** The page's attachments for the hub: what names a file the hub filed. */
+/** The page's attachments for the hub: what names a file the hub filed —
+ * the hub file id the upload answered as `id`, or the parked path around it. */
 function hubAttachments(raw: unknown): Array<Record<string, unknown>> {
     if (!Array.isArray(raw)) return []
     const out: Array<Record<string, unknown>> = []
     for (const attachment of raw) {
         if (!isRecord(attachment)) continue
-        const hubId = looksLikeHubFileId(text(attachment.id)) ? text(attachment.id) : text(attachment.fileId)
+        const hubId = (looksLikeHubFileId(text(attachment.id)) ? text(attachment.id) : null)
+            ?? hubFileIdOfPath(attachment.path)
+            ?? (text(attachment.fileId) || null)
         if (!hubId) continue
         out.push({
             fileId: hubId,
@@ -71,8 +75,8 @@ function rethrowLogin(error: unknown): void {
     if (isCoreBridgeError(error) && error.status === 401) throw error
 }
 
-/** A hub draft as the page's entry. */
-function entry(draft: Row): Row {
+/** A hub draft as the page's entry (the same shape in the session's export). */
+export function draftEntry(draft: Row): Row {
     return {
         entryId: text(draft.id),
         text: text(draft.text),
@@ -85,7 +89,7 @@ function entry(draft: Row): Row {
 }
 
 async function draftFrom(raw: unknown, fallback: () => Row): Promise<Row> {
-    return isRecord(raw) && isRecord(raw.draft) ? entry(raw.draft) : fallback()
+    return isRecord(raw) && isRecord(raw.draft) ? draftEntry(raw.draft) : fallback()
 }
 
 export const draftRoutes: RouteDef[] = [
@@ -94,15 +98,18 @@ export const draftRoutes: RouteDef[] = [
         pattern: /^\/api\/sessions\/scratchlist-status$/,
         name: 'getScratchlistSessionIds',
         handler: async (ctx) => {
-            // The sessions that keep a draft, for the list's draft marks.
-            const raw = await coreRequest(ctx, 'GET', '/api/v1/drafts/sessions')
-            return {
-                body: {
-                    sessionIds: isRecord(raw) && Array.isArray(raw.sessionIds)
-                        ? raw.sessionIds.filter((id): id is string => typeof id === 'string')
-                        : []
+            // The sessions that keep a draft, for the list's draft marks. Marks
+            // the hub cannot name just now are no marks — not a failed list.
+            let sessionIds: string[] = []
+            try {
+                const raw = await coreRequest(ctx, 'GET', '/api/v1/drafts/sessions')
+                if (isRecord(raw) && Array.isArray(raw.sessionIds)) {
+                    sessionIds = raw.sessionIds.filter((id): id is string => typeof id === 'string')
                 }
+            } catch (error) {
+                rethrowLogin(error)
             }
+            return { body: { sessionIds } }
         }
     },
     {
@@ -112,7 +119,7 @@ export const draftRoutes: RouteDef[] = [
         handler: async (ctx) => {
             const raw = await coreRequest(ctx, 'GET', draftsPath(ctx))
             const drafts = isRecord(raw) && Array.isArray(raw.drafts) ? raw.drafts.filter(isRecord) : []
-            return { body: { entries: drafts.map(entry) } }
+            return { body: { entries: drafts.map(draftEntry) } }
         }
     },
     {

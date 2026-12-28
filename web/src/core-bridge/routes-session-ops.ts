@@ -15,6 +15,7 @@
 
 import { CoreBridgeError, isRecord } from './index'
 import { projectMessages, projectSessionSummary } from './projections'
+import { draftEntry } from './routes-drafts'
 import { coreRequest, parseBodyObject } from './routes-helpers'
 import type { HandlerResult, RouteContext, RouteDef } from './routes-helpers'
 
@@ -399,18 +400,20 @@ export const sessionOpsRoutes: RouteDef[] = [
             const sessionId = ctx.params[0]!
             const bridge = ctx.facade.ensureBridge(ctx.token)
             const dto = bridge.getSessionDto(sessionId) ?? (await sessionDto(ctx, sessionId))
-            const [rows, scratchlistRaw] = await Promise.all([
+            // The drafts the composer parked for this session are the hub's
+            // (`/drafts`, several per session), in the page's entry shape.
+            const [rows, draftsRaw] = await Promise.all([
                 conversation(ctx, sessionId, 20000),
-                coreRequest(ctx, 'GET', sessionPath(ctx, '/scratchlist')).catch(() => null)
+                coreRequest(ctx, 'GET', sessionPath(ctx, '/drafts')).catch(() => null)
             ])
-            const entries = isRecord(scratchlistRaw) && Array.isArray(scratchlistRaw.entries) ? scratchlistRaw.entries : []
+            const drafts = isRecord(draftsRaw) && Array.isArray(draftsRaw.drafts) ? draftsRaw.drafts.filter(isRecord) : []
             return {
                 body: {
                     schemaVersion: 2,
                     exportedAt: ctx.facade.now(),
                     session: projectSessionSummary(dto, null, { now: ctx.facade.now() }),
                     messages: projectMessages(rows, { now: ctx.facade.now() }),
-                    scratchlist: entries
+                    scratchlist: drafts.map(draftEntry)
                 }
             }
         }

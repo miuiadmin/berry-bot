@@ -1,4 +1,5 @@
 import type { TelemetryLevel } from '@berry/protocol/telemetry'
+import { isCoreModeEnabled } from '@/core-bridge/config'
 import { TELEMETRY_SELF_HEADER } from './protocol'
 import { resolveLiveBaseUrl } from './device'
 import {
@@ -93,6 +94,11 @@ function scheduleProbe(delayMs: number): void {
 }
 
 export function startNegotiation(): void {
+    if (isCoreModeEnabled()) {
+        // The Rust stack has no telemetry uplink (the page's features say so);
+        // the legacy `/api/features` a raw fetch would reach is retired.
+        return
+    }
     void probeCapability()
     // Synchronous backstop: probeCapability self-continues the 30min chain
     // after every probe that leaves the SDK disabled, but the first probe is
@@ -114,6 +120,11 @@ export function onBearerObserved(): void {
 export async function probeCapability(): Promise<void> {
     if (!state.installed) return
     if (state.probeInFlight) return
+    if (isCoreModeEnabled()) {
+        state.enabled = false
+        state.level = 0
+        return
+    }
     const token = resolveBearerToken()
     if (!token) {
         // No token yet (auth happens later in React) — retry as soon as one is

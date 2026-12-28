@@ -289,7 +289,7 @@ export const maintenanceRoutes: RouteDef[] = [
         method: 'GET',
         pattern: /^\/api\/maintenance\/db-prune$/,
         name: 'dbPruneStatus',
-        handler: async (ctx) => pruneStatus(ctx)
+        handler: async (ctx) => ({ body: await pruneStatus(ctx) })
     },
     {
         method: 'POST',

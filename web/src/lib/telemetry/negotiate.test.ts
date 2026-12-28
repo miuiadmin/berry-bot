@@ -1,5 +1,6 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { fetchThroughAuthProxy } from '@/api/authProxy'
+import { isCoreModeEnabled } from '@/core-bridge/config'
 import { extractTelemetryCapability, probeCapability } from './negotiate'
 import { captureEvent, queuedEventsForTest } from './queue'
 import { state } from './state'
@@ -18,10 +19,13 @@ import { installTelemetry } from './index'
  * single fetch point.
  */
 
+vi.mock('@/core-bridge/config', () => ({ isCoreModeEnabled: vi.fn(() => false) }))
+
 let kit: TelemetryFetchKit
 
 beforeEach(() => {
     vi.useFakeTimers()
+    vi.mocked(isCoreModeEnabled).mockReturnValue(false)
     kit = stubTelemetryFetch({ level: 1 })
 })
 
@@ -73,6 +77,21 @@ describe('old hub negotiation', () => {
         expect(state.enabled).toBe(true)
         captureEvent('diag', 'load_slow', { phase: 'session-detail', durationMs: 1, fromCache: false })
         expect(queuedEventsForTest()).toHaveLength(1)
+    })
+
+    it('core mode (Rust stack): telemetry is off without asking the retired /api/features, ever', async () => {
+        vi.mocked(isCoreModeEnabled).mockReturnValue(true)
+        installForTest(kit)
+        await settle()
+        expect(state.enabled).toBe(false)
+        expect(state.level).toBe(0)
+        // The 30min backstop is not even armed.
+        await vi.advanceTimersByTimeAsync(2 * 30 * 60_000)
+        await settle()
+        expect(state.enabled).toBe(false)
+        captureEvent('diag', 'load_slow', { phase: 'session-detail', durationMs: 1, fromCache: false })
+        expect(queuedEventsForTest()).toHaveLength(0)
+        expect(kit.requests).toHaveLength(0)
     })
 
     it('disables when the capability bit is absent (200 without telemetry key)', async () => {

@@ -30,7 +30,7 @@ import { publishBridgeEvent } from './events'
 import { clearOfflineWindows, getActiveOfflineCacheScope } from '@/lib/offlineCache'
 import { UNRESOLVED_DELIVERY, projectToolCallMessage, projectToolImages, projectToolResultMessage } from './projections'
 import { degradeRoutes } from './routes-degrade'
-import { asFiniteNumber, asString, bridgeHttpError, looksLikeHubFileId } from './routes-helpers'
+import { asFiniteNumber, asString, bridgeHttpError, hubFileIdOfPath } from './routes-helpers'
 import { catalogRoutes } from './routes-catalog'
 import { searchRoutes } from './routes-search'
 import { sessionRoutes, setSessionEffort } from './routes-sessions'
@@ -387,9 +387,8 @@ function normalizeAttachmentRefs(raw: unknown): Array<{ fileId: string; filename
         // `file_<hex>` id as `path`, so prefer it over the client-local `id`.
         const fileId = typeof item.fileId === 'string' && item.fileId.length > 0
             ? item.fileId
-            : (looksLikeHubFileId(item.path)
-                ? item.path
-                : (typeof item.id === 'string' && item.id.length > 0 ? item.id : null))
+            : (hubFileIdOfPath(item.path)
+                ?? (typeof item.id === 'string' && item.id.length > 0 ? item.id : null))
         if (!fileId) continue
         const ref: { fileId: string; filename?: string; mime?: string; size?: number } = { fileId }
         if (typeof item.filename === 'string') ref.filename = item.filename

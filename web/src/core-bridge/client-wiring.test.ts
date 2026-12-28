@@ -298,9 +298,9 @@ describe('ApiClient + real CoreFacade (integration through the hook)', () => {
         const promptReq = recorder.requests.find((r) => r.path === '/api/v1/sessions/s1/prompt')!
         expect(promptReq.body).toEqual({ prompt: 'next', clientMessageId: 'local-1' })
 
-        // A route still outside the bridge fails explicitly instead of hitting the old hub.
-        const unmapped = await api.getCodexDesktopStatus().catch((e: unknown) => e as ApiError)
-        expect(unmapped).toMatchObject({ status: 501, code: 'core_route_unmapped' })
+        // The Codex desktop app is not part of the Rust stack: the page is told
+        // so, plainly, and nothing is asked of the retired hub.
+        expect(await api.getCodexDesktopStatus()).toEqual({ success: true, codexDesktopRunning: false, codexClientAvailable: false })
         expect(recorder.requests.every((r) => r.url.startsWith(HUB))).toBe(true)
     })
 })
@@ -361,8 +361,14 @@ describe('ApiClient + real CoreFacade — W1.6 legacy methods', () => {
             if (req.path === '/api/v1/model-catalog' && req.method === 'GET') {
                 return { body: { disabled: false, broken: null, unreadable: false, catalog: { revision: 4, updatedAt: 9, sources: [], models: [] }, machines: [] } }
             }
-            if (req.path === '/api/v1/sessions/s1/scratchlist' && req.method === 'GET') {
-                return { body: { scratchlist: null } }
+            if (req.path === '/api/v1/sessions/s1/drafts' && req.method === 'GET') {
+                return { body: { drafts: [] } }
+            }
+            if (req.path === '/api/v1/sessions/s1/skills' && req.method === 'GET') {
+                return { body: { skills: [] } }
+            }
+            if (req.path === '/api/v1/sessions/s1/slash-commands' && req.method === 'GET') {
+                return { body: { commands: [] } }
             }
             if (req.path === '/api/v1/sessions/s1/tasks' && req.method === 'GET') {
                 return { body: { tasks: [{ id: 't1', sessionId: 's1', kind: 'repeat', state: 'active', items: ['loop'], intervalMs: 600_000, runCount: 2, nextRunAt: 900 }] } }
@@ -396,8 +402,9 @@ describe('ApiClient + real CoreFacade — W1.6 legacy methods', () => {
 
         const availability = await api.getMachineAgentAvailability('m1')
         expect(availability.agents.map((entry) => entry.agent)).toEqual(['claude', 'codex'])
-        expect((await api.checkMachinePathsExists('m1', ['/work/proj'])).exists).toEqual({ '/work/proj': true })
-        expect(await api.listMachineDirectory('m1', '/work')).toEqual({ success: true, entries: [] })
+        // Whether a path exists is the machine's to say, asked through the hub; a hub that cannot answer says "not there".
+        expect((await api.checkMachinePathsExists('m1', ['/work/proj'])).exists).toEqual({ '/work/proj': false })
+        expect(await api.listMachineDirectory('m1', '/work')).toMatchObject({ success: false })
 
         const search = await api.searchSessionContent('hello', 10)
         expect(search.results).toHaveLength(1)

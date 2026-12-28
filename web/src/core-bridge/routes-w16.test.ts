@@ -54,7 +54,7 @@ function dtoOf(id: string, overrides: Record<string, unknown> = {}): Record<stri
     }
 }
 
-function createHarness(handler: FakeHttpHandler, options: { search?: string } = {}): Harness {
+function createHarness(handler: FakeHttpHandler, options: { search?: string; onRawBody?: (body: unknown) => void } = {}): Harness {
     const storage = createMemoryStorage()
     const config = resolveCoreConfig({
         env: {},
@@ -67,6 +67,7 @@ function createHarness(handler: FakeHttpHandler, options: { search?: string } = 
     const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
         if (init && typeof init.body !== 'string' && init.body !== undefined && init.body !== null) {
             rawBodies.push(init.body)
+            options.onRawBody?.(init.body)
         }
         return await recorder.fetchImpl(input, init)
     }
@@ -89,13 +90,15 @@ async function call(
     h: Harness,
     method: string,
     path: string,
-    options: { body?: unknown; token?: string | null } = {}
+    options: { body?: unknown; rawBody?: Uint8Array; token?: string | null } = {}
 ): Promise<{ status: number; json: Record<string, unknown>; body: string }> {
     const token = Object.prototype.hasOwnProperty.call(options, 'token') ? options.token : 'tok-test'
     const res = await h.facade.handleLegacy({
         method,
         path,
-        body: options.body === undefined ? null : JSON.stringify(options.body),
+        body: options.rawBody !== undefined
+            ? options.rawBody as unknown as string
+            : (options.body === undefined ? null : JSON.stringify(options.body)),
         token: token ?? null,
         timeoutMs: null
     })
@@ -261,14 +264,30 @@ describe('W1.6 New Session: spawn, availability, paths, machine directory', () =
         expect(agents.some((entry) => entry.agent === 'opencode')).toBe(true)
     })
 
-    it('paths/exists answers optimistically and list-directory answers an empty listing', async () => {
-        const h = createHarness(basicHub())
+    it('paths/exists and list-directory ask the machine through the hub, and say "not found" when it cannot answer', async () => {
+        const h = createHarness(basicHub(async (req) => {
+            if (req.path === '/api/v1/machines/m1/paths/exists') return { body: { exists: req.query.path === '/a' } }
+            if (req.path === '/api/v1/machines/m1/directory') {
+                return req.query.path === '/a'
+                    ? { body: { entries: [{ name: 'notes.txt', kind: 'file', path: '/a/notes.txt' }] } }
+                    : { status: 404, body: { error: { code: 'not_a_directory', message: 'no' } } }
+            }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        }))
         const exists = await call(h, 'POST', '/api/machines/m1/paths/exists', { body: { paths: ['/a', '/b'] } })
         expect(exists.status).toBe(200)
-        expect(exists.json).toEqual({ exists: { '/a': true, '/b': true } })
+        expect(exists.json).toEqual({ exists: { '/a': true, '/b': false } })
+        expect(h.requests.filter((r) => r.path === '/api/v1/machines/m1/paths/exists').map((r) => r.query)).toEqual([{ path: '/a' }, { path: '/b' }])
         const dir = await call(h, 'POST', '/api/machines/m1/list-directory', { body: { path: '/a' } })
         expect(dir.status).toBe(200)
-        expect(dir.json).toEqual({ success: true, entries: [] })
+        expect(dir.json).toMatchObject({ success: true, entries: [{ name: 'notes.txt' }] })
+        const missing = await call(h, 'POST', '/api/machines/m1/list-directory', { body: { path: '/nowhere' } })
+        expect(missing.status).toBe(200)
+        expect(missing.json).toMatchObject({ success: false })
+        // A hub without these reads: nothing exists, nothing listed.
+        const bare = createHarness(basicHub())
+        expect((await call(bare, 'POST', '/api/machines/m1/paths/exists', { body: { paths: ['/a'] } })).json).toEqual({ exists: { '/a': false } })
+        expect(await call(bare, 'POST', '/api/machines/m1/list-directory', { body: { path: '/a' } })).toMatchObject({ status: 200, json: { success: false } })
     })
 })
 
@@ -503,17 +522,18 @@ describe('W1.6 search + message context / lookup', () => {
         expect(h.requests.find((r) => r.path === '/api/v1/sessions/s1/messages/search')!.query).toEqual({ q: 'hello', limit: '10' })
     })
 
-    it('message context derives a bounded window ending at the target; missing target is JSON null', async () => {
+    it('message context shows the rows around the target, with a cursor to what lies before it; missing target is JSON null', async () => {
         const h = createHarness(searchHub())
         const ctx = await call(h, 'GET', '/api/sessions/s1/messages/m2/context')
         expect(ctx.status).toBe(200)
         const messages = ctx.json.messages as Array<Record<string, unknown>>
         expect(messages.map((m) => m.id)).toEqual(['m1', 'm2', 'm3'])
         expect(ctx.json.targetMessageId).toBe('m2')
+        // The window reaches the beginning of the conversation: nothing lies before it.
         expect(ctx.json.page).toEqual({
             epoch: 7,
-            nextBeforeSeq: 1,
-            nextBeforeAt: 100,
+            nextBeforeSeq: null,
+            nextBeforeAt: null,
             snapshotHeadSeq: 3,
             snapshotHeadAt: 300,
             hasMore: false
@@ -524,7 +544,7 @@ describe('W1.6 search + message context / lookup', () => {
         expect(missing.body).toBe('null')
     })
 
-    it('message context slices before the lookback and reports hasMore; getMessage returns or 404s', async () => {
+    it('message context keeps 25 rows either side of the target and its cursor is the first row kept; getMessage returns or 404s', async () => {
         const rows = Array.from({ length: 60 }, (_, i) => ({
             id: `m${i + 1}`, seq: i + 1, role: i % 2 === 0 ? 'user' : 'assistant',
             content: { type: 'text', text: `row ${i + 1}` }, createdAt: 1000 + i * 10, deliveryState: 'sent'
@@ -539,8 +559,8 @@ describe('W1.6 search + message context / lookup', () => {
         expect(ctx.status).toBe(200)
         expect(ctx.json.targetMessageId).toBe('m45')
         const messages = ctx.json.messages as Array<Record<string, unknown>>
-        expect(messages.map((m) => m.id)).toEqual(rows.slice(4).map((r) => r.id))
-        expect(ctx.json.page).toMatchObject({ nextBeforeSeq: 5, hasMore: true, snapshotHeadSeq: 60, snapshotHeadAt: 1590 })
+        expect(messages.map((m) => m.id)).toEqual(rows.slice(19).map((r) => r.id))
+        expect(ctx.json.page).toMatchObject({ nextBeforeSeq: 20, nextBeforeAt: 1190, hasMore: false, snapshotHeadSeq: 60, snapshotHeadAt: 1590 })
 
         const one = await call(h, 'GET', '/api/sessions/s1/messages/m2')
         expect(one.status).toBe(200)
@@ -688,7 +708,7 @@ describe('W1.6 settings / usage / model catalog / maintenance safe routes', () =
         const upgrade = await call(h, 'GET', '/api/maintenance/hub-upgrade')
         expect(upgrade.json).toMatchObject({ phase: 'idle', mode: 'idle', currentVersion: 'v-core-test', targetVersion: null })
         const prune = await call(h, 'GET', '/api/maintenance/db-prune')
-        expect(prune.json).toMatchObject({ enabled: false, running: false, runId: null, lastRunAt: null })
+        expect(prune.json).toMatchObject({ enabled: true, running: false, runId: null, lastRunAt: null, intervalMs: 86_400_000 })
         expect((prune.json.policy as Record<string, unknown>).protectPinned).toBe(true)
 
         // No unbridged 501s and every request stayed on the hub origin.
@@ -704,14 +724,6 @@ describe('W1.6 degraded empty states (bots, voice, passkeys)', () => {
             ['GET', '/api/voice/voices', { voices: [] }],
             ['GET', '/api/voice/transcription/providers', { providers: [] }],
             ['POST', '/api/voice/telemetry', { ok: true }],
-            ['GET', '/api/sessions/s1/skills', { success: true, skills: [] }],
-            ['GET', '/api/sessions/s1/slash-commands', { success: true, commands: [] }],
-            ['GET', '/api/sessions/s1/jobs', { jobs: [], primary: null, primaryState: 'none' }],
-            ['GET', '/api/sessions/s1/directory', { success: true, entries: [] }],
-            ['GET', '/api/sessions/s1/files?query=x', { success: true, files: [] }],
-            ['GET', '/api/sessions/s1/file?path=a', { success: false }],
-            ['GET', '/api/sessions/s1/git-status', { success: true, stdout: '', stderr: '', exitCode: 0 }],
-            ['GET', '/api/sessions/s1/git-diff-numstat?staged=false', { success: true, stdout: '', stderr: '', exitCode: 0 }],
             ['GET', '/api/passkeys', { passkeys: [] }]
         ]
         for (const [method, path, expected, status] of expectations) {
@@ -740,15 +752,38 @@ describe('W1.6 degraded empty states (bots, voice, passkeys)', () => {
         expect(bind.status).toBe(501)
         expect(bind.json.code).toBe('core_auth_unsupported')
 
-        // verify-delivery answers unsupported for every asked row.
-        const verify = await call(h, 'POST', '/api/sessions/s1/messages/verify-delivery', { body: { localIds: ['a', 'b'] } })
-        expect(verify.json).toEqual({
-            verdicts: [{ localId: 'a', state: 'unknown' }, { localId: 'b', state: 'unknown' }],
-            unsupported: true
-        })
-
         const hubHits = h.requests.filter((r) => !['/api/v1/features', '/api/v1/machines', '/api/v1/sessions', '/health'].includes(r.path))
         expect(hubHits).toHaveLength(0)
+    })
+
+    it('verify-delivery is the hub\'s answer about the rows, never a guess', async () => {
+        const h = createHarness(basicHub((req) => {
+            if (req.path === '/api/v1/sessions/s1/messages/states') {
+                return {
+                    body: {
+                        states: [
+                            { localId: 'a', createdAt: 100, invokedAt: 1234, deliveryState: 'invoked' },
+                            { localId: 'b', createdAt: 100, invokedAt: null, deliveryState: 'queued' },
+                            { localId: 'c', createdAt: 100, invokedAt: null, deliveryState: 'cancelled' },
+                            { localId: 'd', createdAt: 100, invokedAt: null, deliveryState: 'held' }
+                        ]
+                    }
+                }
+            }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        }))
+        const verify = await call(h, 'POST', '/api/sessions/s1/messages/verify-delivery', { body: { localIds: ['a', 'b', 'c', 'd', 'e', ''] } })
+        expect(verify.json).toEqual({
+            verdicts: [
+                { localId: 'a', state: 'invoked', invokedAt: 1234 },
+                { localId: 'b', state: 'held' },
+                { localId: 'c', state: 'absent' },
+                { localId: 'd', state: 'unknown' },
+                { localId: 'e', state: 'absent' }
+            ],
+            unsupported: false
+        })
+        expect(h.requests.find((r) => r.path === '/api/v1/sessions/s1/messages/states')!.body).toEqual({ localIds: ['a', 'b', 'c', 'd', 'e'] })
     })
 })
 
@@ -913,49 +948,118 @@ describe("session tasks on the hub's own routes (C-06, H-14)", () => {
     })
 })
 
-describe('W1.6 scratchlist and uploads mapped onto hub single-draft + blob files', () => {
-    function storageHub(state: {
-        content: string
-        attachments: Array<Record<string, unknown>>
-        updatedAt: number
-        exists: boolean
-    }) {
-        return basicHub((req) => {
-            if (req.path === '/api/v1/sessions/s1/scratchlist' && req.method === 'GET') {
-                return {
-                    body: {
-                        scratchlist: state.exists
-                            ? { sessionId: 's1', namespace: 'default', content: state.content, attachments: state.attachments, updatedAt: state.updatedAt }
-                            : null
+describe('W1.6 scratchlist (the hub\'s drafts) and uploads (the hub\'s files)', () => {
+    /** The hub's drafts and files, kept in memory the way the hub keeps them. */
+    function draftsHub(state: { drafts: Array<Record<string, unknown>> }) {
+        // The bytes of the request being answered (a file or a chunk), as the
+        // harness saw them; the recorder keeps only JSON bodies.
+        const raw: Uint8Array[] = []
+        const files = new Map<string, { filename: string; mime: string; size: number }>()
+        const uploads = new Map<string, { filename: string; size: number; received: number }>()
+        let nextDraft = 1
+        let nextFile = 1
+        const rawSize = () => (raw[raw.length - 1] ?? new Uint8Array()).length
+        return {
+            files,
+            onRawBody: (body: unknown) => { raw.push(body as Uint8Array) },
+            handler: basicHub((req) => {
+                const base = '/api/v1/sessions/s1/drafts'
+                if (req.path === base && req.method === 'GET') return { body: { drafts: state.drafts } }
+                if (req.path === '/api/v1/sessions/s1/messages') return { body: { messages: [] } }
+                if (req.path === '/api/v1/sessions/s1' && req.method === 'GET') return { body: dtoOf('s1') }
+                if (req.path === base && req.method === 'POST') {
+                    const body = req.body as Record<string, unknown>
+                    const found = state.drafts.find((draft) => draft.id === body.id)
+                    if (found) return { body: { draft: found } }
+                    const draft = {
+                        id: typeof body.id === 'string' ? body.id : `d${nextDraft++}`,
+                        text: body.text,
+                        createdAt: typeof body.createdAt === 'number' ? body.createdAt : 50,
+                        updatedAt: 51,
+                        attachments: body.attachments ?? []
+                    }
+                    state.drafts.push(draft)
+                    return { status: 201, body: { draft } }
+                }
+                const one = /^\/api\/v1\/sessions\/s1\/drafts\/([^/]+)$/.exec(req.path)
+                if (one && req.method === 'PATCH') {
+                    const draft = state.drafts.find((item) => item.id === decodeURIComponent(one[1]!))
+                    if (!draft) return { status: 404, body: { error: { code: 'not_found', message: 'no such draft' } } }
+                    const body = req.body as Record<string, unknown>
+                    if (typeof body.text === 'string') draft.text = body.text
+                    if (Array.isArray(body.attachments)) draft.attachments = body.attachments
+                    return { body: { draft } }
+                }
+                if (one && req.method === 'DELETE') {
+                    const before = state.drafts.length
+                    state.drafts = state.drafts.filter((item) => item.id !== decodeURIComponent(one[1]!))
+                    return before === state.drafts.length
+                        ? { status: 404, body: { error: { code: 'not_found', message: 'no such draft' } } }
+                        : { status: 204, text: '' }
+                }
+                if (req.path === '/api/v1/files' && req.method === 'POST') {
+                    const fileId = `file_${(nextFile++).toString(16).padStart(16, '0')}`
+                    const size = rawSize()
+                    files.set(fileId, { filename: req.query.filename ?? '', mime: req.headers['content-type'] ?? 'application/octet-stream', size })
+                    return {
+                        status: 201,
+                        body: {
+                            fileId,
+                            namespace: 'default',
+                            sessionId: req.query.sessionId,
+                            filename: req.query.filename,
+                            mime: req.headers['content-type'],
+                            size,
+                            sha256: 'x',
+                            status: 'complete',
+                            url: `/api/v1/files/${fileId}/content`,
+                            createdAt: 50
+                        }
                     }
                 }
-            }
-            if (req.path === '/api/v1/sessions/s1/scratchlist' && req.method === 'PUT') {
-                const body = req.body as { content: string; attachments?: Array<Record<string, unknown>> }
-                state.content = body.content
-                state.attachments = Array.isArray(body.attachments) ? body.attachments : []
-                state.updatedAt += 1
-                state.exists = true
-                return {
-                    body: { scratchlist: { sessionId: 's1', namespace: 'default', content: state.content, attachments: state.attachments, updatedAt: state.updatedAt } }
+                const file = /^\/api\/v1\/files\/(file_[0-9a-f]+)$/.exec(req.path)
+                if (file && req.method === 'DELETE') {
+                    return files.delete(file[1]!) ? { status: 204, text: '' } : { status: 404, body: { error: { code: 'not_found', message: 'no such file' } } }
                 }
-            }
-            if (req.path === '/api/v1/files' && req.method === 'POST') {
-                return {
-                    status: 201,
-                    body: { fileId: 'file_abc123', namespace: 'default', sessionId: req.query.sessionId, filename: req.query.filename, mime: req.headers['content-type'] ?? 'application/octet-stream', size: 5, sha256: 'x', status: 'complete', url: '/api/v1/files/file_abc123/content', createdAt: 50 }
+                if (req.path === '/api/v1/files/uploads' && req.method === 'POST') {
+                    const body = req.body as Record<string, unknown>
+                    const uploadId = `up_${Object.keys(Object.fromEntries(uploads)).length + 1}`
+                    uploads.set(uploadId, { filename: String(body.filename), size: Number(body.size), received: 0 })
+                    return { status: 200, body: { success: true, uploadId, chunkSize: 1_048_576, maxUploadBytes: 104_857_600 } }
                 }
-            }
-            if (req.path === '/api/v1/files/file_abc123' && req.method === 'DELETE') {
-                return { status: 204, text: '' }
-            }
-            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
-        })
+                const chunk = /^\/api\/v1\/files\/uploads\/([^/]+)\/chunks\/(\d+)$/.exec(req.path)
+                if (chunk && req.method === 'PUT') {
+                    const upload = uploads.get(chunk[1]!)
+                    if (!upload) return { status: 404, body: { error: { code: 'not_found', message: 'no such upload' } } }
+                    const bytes = rawSize()
+                    if (chunk[2] !== String(Math.floor(upload.received / 1_048_576))) {
+                        return { status: 409, body: { error: { code: 'upload_chunk_out_of_order', message: 'chunk out of order' } } }
+                    }
+                    upload.received += bytes
+                    return { body: { success: true, receivedBytes: upload.received } }
+                }
+                const complete = /^\/api\/v1\/files\/uploads\/([^/]+)\/complete$/.exec(req.path)
+                if (complete && req.method === 'POST') {
+                    const upload = uploads.get(complete[1]!)
+                    if (!upload) return { status: 404, body: { error: { code: 'not_found', message: 'no such upload' } } }
+                    const fileId = `file_${(nextFile++).toString(16).padStart(16, '0')}`
+                    files.set(fileId, { filename: upload.filename, mime: 'application/octet-stream', size: upload.received })
+                    uploads.delete(complete[1]!)
+                    return { body: { success: true, fileId } }
+                }
+                const abort = /^\/api\/v1\/files\/uploads\/([^/]+)$/.exec(req.path)
+                if (abort && req.method === 'DELETE') {
+                    return uploads.delete(abort[1]!) ? { body: { success: true } } : { status: 404, body: { error: { code: 'not_found', message: 'no such upload' } } }
+                }
+                return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+            })
+        }
     }
 
-    it('maps the single hub draft to legacy entries and preserves attachments across edits', async () => {
-        const state = { content: '', attachments: [] as Array<Record<string, unknown>>, updatedAt: 10, exists: false }
-        const h = createHarness(storageHub(state))
+    it('lists the hub\'s drafts as legacy entries, writes a draft with its files, edits and deletes it', async () => {
+        const state = { drafts: [] as Array<Record<string, unknown>> }
+        const hub = draftsHub(state)
+        const h = createHarness(hub.handler, { onRawBody: hub.onRawBody })
 
         expect((await call(h, 'GET', '/api/sessions/s1/scratchlist')).json).toEqual({ entries: [] })
 
@@ -965,75 +1069,111 @@ describe('W1.6 scratchlist and uploads mapped onto hub single-draft + blob files
         expect(upload.status).toBe(200)
         expect(upload.json).toEqual({
             success: true,
-            attachment: { id: 'file_abc123', filename: 'a.txt', mimeType: 'text/plain', size: 5, path: 'file_abc123' }
+            attachment: { id: 'file_0000000000000001', filename: 'a.txt', mimeType: 'text/plain', size: 5, path: 'berry-bot:scratchlist/file_0000000000000001' }
         })
         const uploadReq = h.requests.find((r) => r.path === '/api/v1/files')!
         expect(uploadReq.query).toEqual({ sessionId: 's1', filename: 'a.txt' })
         expect(uploadReq.headers['content-type']).toBe('text/plain')
+        expect(Array.from(h.rawBodies[0] as Uint8Array)).toEqual([104, 101, 108, 108, 111])
 
         const created = await call(h, 'POST', '/api/sessions/s1/scratchlist', {
             body: {
                 text: 'note',
                 entryId: 'e1',
-                attachments: [{ id: 'local-id', filename: 'a.txt', mimeType: 'text/plain', size: 5, path: 'file_abc123' }]
+                createdAt: 20,
+                attachments: [{ id: '3f2a9c1e-0000-4000-8000-000000000001', filename: 'a.txt', mimeType: 'text/plain', size: 5, path: 'berry-bot:scratchlist/file_0000000000000001' }]
             }
         })
         expect(created.status).toBe(200)
-        expect((created.json.entry as Record<string, unknown>)).toMatchObject({
+        expect(created.json.entry).toEqual({
             entryId: 'e1',
             text: 'note',
-            attachments: [{ id: 'file_abc123', filename: 'a.txt', mimeType: 'text/plain', size: 5, path: 'file_abc123' }]
+            createdAt: 20,
+            updatedAt: 51,
+            attachments: [{ id: 'file_0000000000000001', filename: 'a.txt', mimeType: 'text/plain', size: 5, path: 'berry-bot:scratchlist/file_0000000000000001' }]
         })
-        const putReq = h.requests.filter((r) => r.path === '/api/v1/sessions/s1/scratchlist' && r.method === 'PUT')[0]!
-        expect(putReq.body).toEqual({
-            content: 'note',
-            attachments: [{ fileId: 'file_abc123', filename: 'a.txt', mime: 'text/plain', size: 5 }]
+        const postReq = h.requests.find((r) => r.path === '/api/v1/sessions/s1/drafts' && r.method === 'POST')!
+        expect(postReq.body).toEqual({
+            text: 'note',
+            id: 'e1',
+            createdAt: 20,
+            attachments: [{ fileId: 'file_0000000000000001', filename: 'a.txt', mime: 'text/plain', size: 5 }]
         })
 
+        // What one page wrote, another finds: the list is the hub's, and so is
+        // the drafts part of the session's export.
         const listed = await call(h, 'GET', '/api/sessions/s1/scratchlist')
-        const entries = listed.json.entries as Array<Record<string, unknown>>
-        expect(entries).toHaveLength(1)
-        expect(entries[0]).toMatchObject({ entryId: 'core', text: 'note' })
-        expect(entries[0]!.attachments).toEqual([{ id: 'file_abc123', filename: 'a.txt', mimeType: 'text/plain', size: 5, path: 'file_abc123' }])
+        expect(listed.json.entries).toEqual([created.json.entry])
+        const exported = await call(h, 'GET', '/api/sessions/s1/export')
+        expect(exported.status).toBe(200)
+        expect(exported.json.scratchlist).toEqual([created.json.entry])
 
-        // Editing keeps the hub attachments (a bare PUT would otherwise drop them).
+        // An edit changes the text only: the files stay on the hub.
         const edited = await call(h, 'PUT', '/api/sessions/s1/scratchlist/e1', { body: { text: 'edited' } })
         expect(edited.status).toBe(200)
-        expect((edited.json.entry as Record<string, unknown>)).toMatchObject({ entryId: 'e1', text: 'edited' })
-        expect(state.content).toBe('edited')
-        expect(state.attachments).toHaveLength(1)
+        expect(edited.json.entry).toMatchObject({ entryId: 'e1', text: 'edited', updatedAt: 51 })
+        expect((edited.json.entry as Record<string, unknown>).attachments).toEqual([
+            { id: 'file_0000000000000001', filename: 'a.txt', mimeType: 'text/plain', size: 5, path: 'berry-bot:scratchlist/file_0000000000000001' }
+        ])
+        expect(h.requests.find((r) => r.path === '/api/v1/sessions/s1/drafts/e1' && r.method === 'PATCH')!.body).toEqual({ text: 'edited' })
+        expect(state.drafts[0]).toMatchObject({ id: 'e1', text: 'edited', attachments: [{ fileId: 'file_0000000000000001' }] })
 
-        const deletedAttachment = await call(h, 'DELETE', '/api/sessions/s1/scratchlist/attachments/file_abc123')
-        expect(deletedAttachment.json).toEqual({ ok: true })
-        expect(state.attachments).toEqual([])
-        expect(h.requests.some((r) => r.path === '/api/v1/files/file_abc123' && r.method === 'DELETE')).toBe(true)
+        // Forgetting a file forgets the file and every draft's reference to it.
+        const forgotFile = await call(h, 'DELETE', '/api/sessions/s1/scratchlist/attachments/file_0000000000000001')
+        expect(forgotFile.json).toEqual({ ok: true })
+        expect(hub.files.size).toBe(0)
+        expect(state.drafts[0]!.attachments).toEqual([])
 
-        const cleared = await call(h, 'DELETE', '/api/sessions/s1/scratchlist/e1')
-        expect(cleared.json).toEqual({ ok: true })
-        expect(state.content).toBe('')
+        const deleted = await call(h, 'DELETE', '/api/sessions/s1/scratchlist/e1')
+        expect(deleted.json).toEqual({ ok: true })
+        expect(state.drafts).toEqual([])
         expect((await call(h, 'GET', '/api/sessions/s1/scratchlist')).json).toEqual({ entries: [] })
     })
 
-    it('single upload maps to hub files; chunked init 404 falls back; delete cleans up best-effort', async () => {
-        const state = { content: '', attachments: [] as Array<Record<string, unknown>>, updatedAt: 10, exists: false }
-        const h = createHarness(storageHub(state))
+    it('a single upload is a hub file; a large one goes in chunks; a delete cleans up best-effort', async () => {
+        const state = { drafts: [] as Array<Record<string, unknown>> }
+        const hub = draftsHub(state)
+        const h = createHarness(hub.handler, { onRawBody: hub.onRawBody })
         const uploaded = await call(h, 'POST', '/api/sessions/s1/upload', {
             body: { filename: 'shot.png', content: btoa('hello'), mimeType: 'image/png' }
         })
         expect(uploaded.status).toBe(200)
-        expect(uploaded.json).toEqual({ success: true, path: 'file_abc123' })
+        expect(uploaded.json).toEqual({ success: true, path: 'file_0000000000000001' })
         expect(h.rawBodies).toHaveLength(1)
         expect(Array.from(h.rawBodies[0] as Uint8Array)).toEqual([104, 101, 108, 108, 111])
 
-        const chunked = await call(h, 'POST', '/api/sessions/s1/uploads', { body: { filename: 'big.bin', size: 3_000_000, mimeType: 'application/octet-stream' } })
-        expect(chunked.status).toBe(404)
-        expect(chunked.json.code).toBe('chunked_upload_unsupported')
-        const abort = await call(h, 'POST', '/api/sessions/s1/uploads/u1/abort', { body: {} })
-        expect(abort.json).toEqual({ success: true })
+        // A chunked upload, the way the page's uploader runs it.
+        const init = await call(h, 'POST', '/api/sessions/s1/uploads', { body: { filename: 'big.bin', size: 6, mimeType: 'application/octet-stream' } })
+        expect(init.status).toBe(200)
+        expect(init.json).toEqual({ success: true, uploadId: 'up_1', chunkSize: 1_048_576, maxUploadBytes: 104_857_600 })
+        expect(h.requests.find((r) => r.path === '/api/v1/files/uploads')!.body).toEqual({ filename: 'big.bin', mimeType: 'application/octet-stream', size: 6, sessionId: 's1' })
+        const chunk = await call(h, 'POST', '/api/sessions/s1/uploads/up_1/chunk?index=0', { rawBody: new TextEncoder().encode('world!') })
+        expect(chunk.json).toEqual({ success: true, receivedBytes: 6 })
+        const finalized = await call(h, 'POST', '/api/sessions/s1/uploads/up_1/finalize', { body: {} })
+        expect(finalized.json).toEqual({ success: true, path: 'file_0000000000000002' })
+        expect(hub.files.get('file_0000000000000002')).toEqual({ filename: 'big.bin', mime: 'application/octet-stream', size: 6 })
 
-        const del = await call(h, 'POST', '/api/sessions/s1/upload/delete', { body: { path: 'file_abc123' } })
+        // A chunk that is not the next one is refused with the hub's reason.
+        const second = await call(h, 'POST', '/api/sessions/s1/uploads', { body: { filename: 'two.bin', size: 2_000_000, mimeType: 'application/octet-stream' } })
+        const uploadId = second.json.uploadId as string
+        const late = await call(h, 'POST', `/api/sessions/s1/uploads/${uploadId}/chunk?index=1`, { rawBody: new TextEncoder().encode('x') })
+        expect(late.json).toEqual({ success: false, error: 'chunk out of order', code: 'upload_chunk_out_of_order' })
+        expect((await call(h, 'POST', `/api/sessions/s1/uploads/${uploadId}/chunk`, { rawBody: new TextEncoder().encode('x') })).json).toMatchObject({ success: false, code: 'upload_invalid_chunk' })
+        const aborted = await call(h, 'POST', `/api/sessions/s1/uploads/${uploadId}/abort`, { body: {} })
+        expect(aborted.json).toEqual({ success: true })
+        // Aborting what is gone is done.
+        expect((await call(h, 'POST', `/api/sessions/s1/uploads/${uploadId}/abort`, { body: {} })).json).toEqual({ success: true })
+        // A hub without chunked uploads says so in the page's shape.
+        const bare = createHarness(basicHub())
+        const refused = await call(bare, 'POST', '/api/sessions/s1/uploads', { body: { filename: 'big.bin', size: 3_000_000, mimeType: 'application/octet-stream' } })
+        expect(refused.status).toBe(200)
+        expect(refused.json).toMatchObject({ success: false, code: 'not_found' })
+
+        const del = await call(h, 'POST', '/api/sessions/s1/upload/delete', { body: { path: 'file_0000000000000001' } })
         expect(del.json).toEqual({ success: true })
-        expect(h.requests.some((r) => r.path === '/api/v1/files/file_abc123' && r.method === 'DELETE')).toBe(true)
+        expect(hub.files.has('file_0000000000000001')).toBe(false)
+        // Deleting what is gone is fine too.
+        expect((await call(h, 'POST', '/api/sessions/s1/upload/delete', { body: { path: 'file_0000000000000001' } })).json).toEqual({ success: true })
     })
 
     it('hub upload refusals become legacy success:false shapes (413 → upload_too_large)', async () => {

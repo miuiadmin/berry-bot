@@ -5,6 +5,8 @@
  * facade can import the route tables without creating a runtime cycle.
  */
 
+import { HUB_SCRATCHLIST_ATTACHMENT_PATH_PREFIX } from '@berry/protocol'
+
 import type { CoreFacade, LegacyTransportRequest } from './facade'
 import { CoreBridgeError, isRecord } from './index'
 import type { QueryValue } from './transport'
@@ -147,6 +149,17 @@ export function decodeBase64Content(raw: unknown): Uint8Array | null {
 /** Hub file ids are `file_<hex>` (see `AppState::gen_id`). */
 export function looksLikeHubFileId(value: unknown): value is string {
     return typeof value === 'string' && /^file_[0-9a-f]+$/i.test(value)
+}
+
+/** The hub file a legacy attachment's `path` names: the file id itself, or
+ * the form the page parks a draft's file under,
+ * `berry-bot:scratchlist/<file id>` (`HUB_SCRATCHLIST_ATTACHMENT_PATH_PREFIX`). */
+export function hubFileIdOfPath(value: unknown): string | null {
+    if (typeof value !== 'string' || !value) return null
+    const key = value.startsWith(HUB_SCRATCHLIST_ATTACHMENT_PATH_PREFIX)
+        ? value.slice(HUB_SCRATCHLIST_ATTACHMENT_PATH_PREFIX.length)
+        : value
+    return looksLikeHubFileId(key) ? key : null
 }
 
 export interface CoreUploadResult {
