@@ -25,7 +25,7 @@ Berry 有两处会往外推消息，它们的密钥放的位置、触发频率�
 - **因此中枢那边必须设每日上限**（`BERRY_SERVERCHAN_DAILY_CAP`，按北京时间零点重置）。生产上是 2：一次故障的「不通 + 恢复」要 2 条，再给磁盘、备份那两条各留 1 条的余量。用户买了付费档再往上调。
 - **Server酱和 Telegram 拒收时也回 HTTP 200**，结果在 JSON 里（Server酱看 `code` 是否为 0，Telegram 看 `ok`）。只看 curl 的退出码会把「被拒收」当成「发出去了」。两处代码都已按 JSON 判定，并且被拒收的推送不占额度。
 - **中枢主机直连不到 `api.telegram.org`**（大陆）；`sctapi.ftqq.com` 四分之一秒就回。中枢自己的 Telegram 通知在中枢发不出去时交给一台在线 runner 代发（`relay::http_via_machine`，和 Web Push 经机器发 FCM 同一条路）——见最后一节。
-- **额度没有查询接口，只能自己数。** 主机告警：今天这台主机发出去几条记在 `/var/lib/berry-hub-alert/serverchan.<YYYYMMDD>`（北京时间，被拒收的不算），每发一条日志（`journalctl -t berry-hub-alert`）里说一遍，停机告警的正文里也带一句。中枢：每发出一条，中枢日志里一行 `serverchan took the push`（`taken` = 当天已发、`cap` = 上限）。
+- **额度没有查询接口，只能自己数。** 主机告警：今天这台主机发出去几条记在 `/var/lib/berry-hub-alert/serverchan.<YYYYMMDD>`（北京时间，被拒收的不算），每发一条日志（`journalctl -t berry-hub-alert`）里说一遍（`Server酱收下了（今天这台主机发出 N 条…）`），停机告警的正文里也带一句；停机告警发完那一行写明结果——`alert pushed` 还是 `alert NOT pushed`（没有一条通道收下，这次停机也不再重试）。中枢：每发出一条，中枢日志里一行 `serverchan took the push`（`taken` = 当天已发、`cap` = 上限）。
 - **Server酱 说当天额度用完之后（`code 40001`「超过当天的发送次数限制」），中枢当天不再试**，只在停下的那一刻记一行 `serverchan gets nothing more today`（`cause=quota` 或 `cause=cap`）。2026-12-28 那天没有这道闸：17:42 到 20:44 被拒 6 次，20:44 一秒内连试 3 次。
 
 ## 把密钥放到主机上
@@ -52,8 +52,28 @@ Berry 有两处会往外推消息，它们的密钥放的位置、触发频率�
 1. 改 `/etc/berry/alert.env`（变量见模板）。Telegram 要 `BERRY_ALERT_TELEGRAM_BOT_TOKEN` 和 `BERRY_ALERT_TELEGRAM_CHAT_ID` 都设才启用。
 2. 通道本身没变过就别发真实测试（一条就是一天额度的五分之一）；要证明通道，发一条并看退出码：`/usr/local/sbin/berry-hub-alert --test`。0 = 至少一条通道收下了；1 = 没有一条发出去，原因在日志里：`journalctl -t berry-hub-alert -n 10 --no-pager`。
 3. 让用户看手机确认收到。接口回 `code 0` 只说明 Server酱收下了，最后一步只有用户能证明。
-4. 停机路径不用生产去试，但演练时**必须把通道也指向假接收端**——脚本每次都会读 `/etc/berry/alert.env`，不指过去就会把假的「不通」「恢复」推到用户微信，还占掉真实额度（2026-12-28 16:31 差一点就这样）。做法：起一个回 `{"code":0}` 的本地 HTTP 服务，然后
-   `BERRY_ALERT_SERVERCHAN_API_BASE=http://127.0.0.1:<端口> BERRY_HUB_PUBLIC_URL=http://127.0.0.1:1 BERRY_ALERT_STATE=/tmp/alert-test BERRY_ALERT_AFTER_SECS=0 /usr/local/sbin/berry-hub-alert` 连跑两次（第一次开始计时，第二次推送），再不带 `BERRY_HUB_PUBLIC_URL` 跑一次让它推「恢复」，最后删掉 `/tmp/alert-test*`。`alert.env` 里如果配了 webhook，演练时再用 `BERRY_ALERT_WEBHOOK_URL=http://127.0.0.1:<端口>` 盖掉。
+4. 停机路径不用生产去试，但演练时**必须把通道也指向假接收端**——脚本每次都会读 `/etc/berry/alert.env`，不指过去就会把假的「不通」「恢复」推到用户微信，还占掉真实额度（2026-12-28 16:31 差一点就这样）。脚本把 env 文件的路径写死了，所以要演练的是改过的副本；状态、计数目录、日志标签也都指到临时目录，免得演练的数字混进真实的计数和日志：
+
+   ```bash
+   W=$(mktemp -d /tmp/alert-drill.XXXXXX); mkdir -p "$W/bin" "$W/counts"; touch "$W/accept"
+   python3 - "$W" 18999 <<'PY' & SINK=$!   # 假接收端：$W/accept 在就收下，不在就回「额度用完」（也是 HTTP 200）
+   import http.server, json, os, sys
+   class H(http.server.BaseHTTPRequestHandler):
+       def do_POST(self):
+           self.rfile.read(int(self.headers.get('content-length') or 0))
+           raw = json.dumps({"code": 0} if os.path.exists(sys.argv[1] + '/accept') else {"code": 40001, "message": "超过当天的发送次数限制"}).encode()
+           self.send_response(200); self.send_header('content-length', str(len(raw))); self.end_headers(); self.wfile.write(raw)
+       def log_message(self, *a): pass
+   http.server.HTTPServer(('127.0.0.1', int(sys.argv[2])), H).serve_forever()
+   PY
+   sed -e "s#^ENV_FILE=/etc/berry/alert.env#ENV_FILE=$W/alert.env#" -e 's/logger -t berry-hub-alert /logger -t berry-hub-alert-drill /' /usr/local/sbin/berry-hub-alert > "$W/bin/alert"
+   printf 'BERRY_ALERT_SERVERCHAN_SENDKEY=FAKEKEYNOTREAL\nBERRY_ALERT_SERVERCHAN_API_BASE=http://127.0.0.1:18999\n' > "$W/alert.env"
+   export BERRY_HUB_PUBLIC_URL=http://127.0.0.1:1 BERRY_ALERT_STATE=$W/state BERRY_ALERT_COUNT_DIR=$W/counts BERRY_ALERT_AFTER_SECS=0
+   run() { touch "$W/state.cool.disk" "$W/state.cool.backup"; bash "$W/bin/alert"; }   # 先碰一下磁盘、备份两条的冷却文件，演练里只看停机这一条
+   run; run        # 第一次开始计时，第二次推送：输出「Server酱收下了（今天这台主机发出 1 条…）」「alert pushed」，$W/counts 里是 1
+   rm -f "$W/state" "$W/accept"; run; run   # 换一次停机，接收端拒收：「Server酱推送没发出去」「alert NOT pushed」，计数还是 1
+   kill "$SINK"; rm -rf "$W"
+   ```
 
 ## 接入或更换中枢事件通知
 
@@ -68,7 +88,7 @@ Berry 有两处会往外推消息，它们的密钥放的位置、触发频率�
 
 ## 改了脚本或代码
 
-- 只改 `hub-alert.sh`：提交后把 `rust/deploy/scripts/host/` 和 `rust/deploy/systemd/self-heal/` 传到主机的一个临时目录，跑 `bash host/install-self-heal.sh`（幂等，会重装全部护栏脚本和定时器），再 `--test`。
+- 只改 `hub-alert.sh`：提交后用 `hub_tar_to` 把 tip 的 `rust/deploy/scripts/` 和 `rust/deploy/systemd/self-heal/` 传到主机临时目录下**并排的两级**（`<X>/scripts/` 和 `<X>/systemd/self-heal/`——安装脚本从 `scripts/host/` 往上两级找 `systemd/self-heal`，传成平级的两个目录它一开头就退，什么也不装），跑 `bash <X>/scripts/host/install-self-heal.sh`（幂等，会重装全部护栏脚本和定时器，不重启中枢）。装完核对 `sha256sum /usr/local/sbin/berry-hub-alert` 和仓库里的一致，再按上面第 4 步用假接收端演练。**不要 `--test`**——那是真实推送，一条就是一天额度的五分之一。
 - 改中枢：走 `deploy-hub.sh`。提交前的规矩和别的改动一样：独立工作树、从 tip 起、`bash rust/scripts/check.sh`。
 - 中枢自己起的告警（runner 离线、prompt 下发没人取、回合起止不成对、事件落库滞后、5xx；`rust/crates/berry-hub/src/alerts.rs`）走 Web Push 和中枢的 webhook / Telegram，**不走 Server酱**——那 5 条是停机告警的。每类有自己的冷却（30 分钟，5xx 15 分钟，离线一次离线只报一次）。
 - 改完登记：`rust/deploy/README.md`、对应的 `*.example` 模板、`~/code/test/文档/运维状态/Berry-Rust切流记录-2026-12-27.md`（只编辑，不提交那个仓库）、以及你自己的记忆文件（只记「哪个文件放着密钥」，不记值）。
@@ -82,7 +102,7 @@ Berry 有两处会往外推消息，它们的密钥放的位置、触发频率�
 
 ## Telegram
 
-两处代码都有 Telegram 通道：中枢 `BERRY_TELEGRAM_BOT_TOKEN` / `BERRY_TELEGRAM_CHAT_ID` / `BERRY_TELEGRAM_API_BASE`，主机 `BERRY_ALERT_TELEGRAM_*`。`api.telegram.org` 从中枢主机直连不通（大陆），但 runner 所在的机器到得了（2026-12-28 本机实测 0.6 s 应答）。
+两处代码都有 Telegram 通道：中枢 `BERRY_TELEGRAM_BOT_TOKEN` / `BERRY_TELEGRAM_CHAT_ID` / `BERRY_TELEGRAM_API_BASE`，主机 `BERRY_ALERT_TELEGRAM_*`。`api.telegram.org` 从中枢主机直连不通（大陆）。两台 runner 所在的机器（2026-12-28 晚各开一个临时会话跑同一条 curl 量的）：**家里到得了**（302，证书有效，0.58 s，走那台机器自己的 TUN 代理）；**公司到不了**（0.3 秒回一张验不过的证书链 `unable to get local issuer certificate`，TLS 握手完不成；同一台机器 Google、FCM 都通）。所以 Telegram 事件通知靠的是家里那台在线。
 
 **中枢事件通知（权限请求、提问、失败回合）接 Telegram**——不需要代理，也不需要 API_BASE：
 
@@ -92,7 +112,7 @@ Berry 有两处会往外推消息，它们的密钥放的位置、触发频率�
    BERRY_TELEGRAM_CHAT_ID=<chat id>
    ```
 2. 重启中枢让它读到（`deploy-hub.sh` 换新构建，或只改环境时 `systemctl restart berry-rust-hub`）。
-3. 中枢自己发不出去（连接被拒或超时）时，把同一个请求交给一台在线 runner 代发（先 `default` namespace 的机器）；两台都不在线时日志里是 `the hub cannot reach the Bot API, and no online machine could make the call for it`。所以公司、家里只要有一台在线，Telegram 就通。
+3. 中枢自己发不出去（连接被拒或超时）时，把同一个请求交给在线 runner 代发（`default` namespace 的机器优先），**逐台试到成功为止**；一台都发不出去时（都不在线，或只有公司在线）日志里是 `the hub cannot reach the Bot API, and no online machine could make the call for it`。所以家里在线 Telegram 就通；只有公司在线时不通。机器发不出去的原因不记日志（地址里带着 bot token）。
 4. 验证：等下一次真实的权限请求或失败回合，中枢日志（脱敏见上）里应有 `telegram took the message`（`via=machine` 表示是机器代发的）；`telegram refused the message` 后面是 Bot API 的原话（`status 401: Unauthorized` = token 不对，`chat not found` = chat id 不对）。最后一步只有用户能证明：让用户看手机。Telegram 没有每日条数限制，一条测试不占任何额度。
 5. 登记文档和记忆。
 
