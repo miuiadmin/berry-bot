@@ -20,6 +20,11 @@
 #   --no-backup       跳过换装前的 MySQL + blobs 备份
 #   --no-smoke        跳过换装后的 API 冒烟
 #   --allow-stale     构建期间 tip 动了也照常部署（明知会顶掉别人的改动时才用）
+#   --rollback        回滚：不构建，把主机上的中枢换回一个已有构建（主机侧 host/hub-rollback.sh）
+#   --to <目标>       配合 --rollback：prev（默认，最近的回滚件）| last-good | prev-<label>
+#   --list            配合 --rollback：列出可回滚的构建与最近台账（不换）
+#   --dry-run         配合 --rollback：只校验（目标存在、迁移对账），不换不重启
+#   --note <原因>     配合 --rollback：写进台账的说明
 #   -h, --help
 # 环境变量：
 #   CARGO_TARGET_DIR  默认 ~/.cargo-target-deploy（私有，不和别的会话的构建抢锁）
@@ -34,6 +39,7 @@ REPO_DIR="$(cd "$RUST_DIR/.." && pwd)"
 . "$SCRIPT_DIR/lib/hub-ssh.sh"
 
 LABEL=; CHECK_ONLY=0; BUILD_ONLY=0; BACKUP=1; SMOKE=1; ALLOW_STALE=0
+ROLLBACK=0; TO=""; LIST=0; DRY_RUN=0; NOTE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --label) LABEL="${2:?}"; shift 2 ;;
@@ -42,7 +48,14 @@ while [ $# -gt 0 ]; do
     --no-backup) BACKUP=0; shift ;;
     --no-smoke) SMOKE=0; shift ;;
     --allow-stale) ALLOW_STALE=1; shift ;;
-    -h|--help) sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --rollback) ROLLBACK=1; shift ;;
+    --to) TO="${2:?}"; shift 2 ;;
+    --to=*) TO="${1#*=}"; shift ;;
+    --list) LIST=1; shift ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    --note) NOTE="${2:?}"; shift 2 ;;
+    --note=*) NOTE="${1#*=}"; shift ;;
+    -h|--help) sed -n '2,37p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "未知参数：$1" >&2; exit 2 ;;
   esac
 done
@@ -55,6 +68,43 @@ OUT=$(mktemp -d "${TMPDIR:-/tmp}/berry-deploy-$LABEL-XXXXXX")
 WT=/tmp/berry-wt-deploy-$$-$LABEL
 cleanup() { git -C "$REPO_DIR" worktree remove --force "$WT" >/dev/null 2>&1 || true; hub_ssh_close; }
 trap cleanup EXIT
+
+# ---------- --rollback：把主机上的中枢换回一个已有构建（只换二进制，不碰数据库） ----------
+if [ "$ROLLBACK" = 1 ]; then
+  hub_ssh_setup
+  STAGE="/root/berry-stage/rollback-${TO:-list}-$STAMP"
+  mkdir -p "$OUT/host"
+  cp "$SCRIPT_DIR/host/hub-rollback.sh" "$OUT/host/hub-rollback.sh"
+  [ -f "$SCRIPT_DIR/host/hub-smoke.py" ] && cp "$SCRIPT_DIR/host/hub-smoke.py" "$OUT/host/hub-smoke.py"
+  hub_tar_to "$OUT/host" "$STAGE"
+  RARGS=()
+  if [ "$LIST" = 1 ]; then
+    RARGS+=(--list)
+  else
+    RARGS+=(--to "${TO:-prev}")
+    [ "$DRY_RUN" = 1 ] && RARGS+=(--dry-run)
+    [ "$SMOKE" = 1 ] || RARGS+=(--no-smoke)
+    [ -n "$NOTE" ] && RARGS+=(--note "$NOTE")
+  fi
+  CMD="bash '$STAGE/hub-rollback.sh'"
+  for a in "${RARGS[@]}"; do CMD="$CMD $(printf '%q' "$a")"; done
+  set +e
+  "${HUB_SSH[@]}" "$CMD"
+  rc=$?
+  set -e
+  "${HUB_SSH[@]}" "rm -rf '$STAGE'" >/dev/null 2>&1 || true
+  case "$rc" in
+    0)
+      if [ "$LIST" = 1 ]; then echo "✔ 已列出可回滚的构建（没有换）"
+      elif [ "$DRY_RUN" = 1 ]; then echo "✔ 回滚校验通过（dry-run，没有换）"
+      else echo "✔ 回滚完成（台账 /opt/berry-rust/deploys.log）"; fi ;;
+    1) echo "✗ 目标构建没过门禁，已把回滚前的构建放回去；见上面日志" ;;
+    3) echo "✗ 拒绝回滚：目标不对或迁移对账不过（没有换）" ;;
+    4) echo "✗ 另一个换装/回滚正在进行，稍后再试" ;;
+    *) echo "✗ 退出码 $rc，需要人看主机：journalctl -u berry-rust-hub -n 50" ;;
+  esac
+  exit "$rc"
+fi
 
 # ---------- --check-only：只看 tip 的迁移能不能上生产 ----------
 if [ "$CHECK_ONLY" = 1 ]; then

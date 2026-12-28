@@ -11,8 +11,10 @@
 - `scripts/migrate.sh` — 旧 Berry SQLite + Claude/Codex/OpenCode/Pi/Cursor 本地会话 → MySQL（默认 dry-run，`--apply` 写入；显式 `--legacy <path>` 默认只选旧库来源）
 - `scripts/smoke.sh` — 已运行栈的 API 冒烟检查；`quick.env` 的 `WEB_ENABLED=0`/未设时默认跳过 web 检查（显式 `--web <url>` 仍检查；显式传 `--web` 时 web-next 原型额外查 `/config`、`/pkg`，旧 Web 壳只查首页）
 - `scripts/backup.sh` — MySQL dump + blobs + env + SHA256SUMS 备份（保留最近 N 份）
-- `scripts/deploy-hub.sh` — **生产中枢的换装入口**：从 `rust-rewrite` 的 tip 开干净工作树交叉构建 → 上传 → 主机侧 `host/hub-swap.sh`（迁移预检、锁、备份、换、健康门禁、不过就回滚、台账）；`--check-only` 只做迁移预检
-- `scripts/host/hub-swap.sh` — 主机侧换装脚本（`deploy-hub.sh` 调用，也可对一个已上传的目录直接调；`--status` 看现状，`--dry-run` 只预检）
+- `scripts/deploy-hub.sh` — **生产中枢的换装入口**：从 `rust-rewrite` 的 tip 开干净工作树交叉构建 → 上传 → 主机侧 `host/hub-swap.sh`（迁移预检、锁、备份、换、健康门禁、不过就回滚、台账）；`--check-only` 只做迁移预检；`--rollback [--to prev|last-good|prev-<label>]`（`--list` / `--dry-run` / `--no-smoke` / `--note <原因>`）退回一个已有构建（只换二进制，迁移快照对账）
+- `scripts/host/hub-swap.sh` — 主机侧换装脚本（`deploy-hub.sh` 调用，也可对一个已上传的目录直接调；`--status` 看现状，`--dry-run` 只预检）；换装时把该构建的迁移文件快照到 `/opt/berry-rust/migrations/<构建 sha12>/` 供回滚对账
+- `scripts/host/hub-rollback.sh` — 主机侧回滚脚本（`deploy-hub.sh --rollback` 调用）：把中枢换回 `berry-hub.prev-*` / `berry-hub.last-good`（只换二进制、不碰 `_sqlx_migrations`）；若目标构建有迁移快照就逐条比生产库 `_sqlx_migrations`（缺/改 → 拒绝，退出码 3），库里更新迁移由 ignore_missing 容忍；换完过同一套健康门禁 + API 冒烟，不过就把回滚前的构建放回去（退出码 1）；回滚前的构建留作 `berry-hub.rollback-from-<时间>`；台账 `op=rollback`
+- `scripts/restore-drill.sh` — **恢复演练**（W5 第 7 项）：把一份备份（`backup.sh` / `nightly-backup.sh` 产出的 `berry-<时间>` 目录）按 quickstart §3.4 还原到一次性 MySQL 容器（默认 `berry-mysql-restore-drill` :33311）+ 临时 blob 目录：验 SHA256SUMS → 还原 dump 与 blobs → 核对迁移账本/表行数/blob 与 `files.sha256` 一一对应 → 可选 `--hub-bin` 起临时 hub 验 `/health` ok+dbOk → 清理（`--keep` 保留）。只读备份目录，不碰生产/本地运行栈
 - `scripts/host/hub-smoke.py` — 换装门禁的第二半：中枢起来了还要能用——机器回连、WebSocket 握手、会话列表、建一个临时会话再删掉（不调用模型）；`hub-swap.sh` 换装后自动跑，`hub-swap.sh --smoke` 随时可单独跑
 - `scripts/prod-smoke.py` — **真 agent 生产冒烟**（换完中枢 / runner 后像用户那样走一遍）：在一台真机器（默认「家里」的 claude）上建临时会话 → 发一条中文 prompt 要求用 Read 工具读文件并用中文回答 → 等 `turn.ended` completed，确认出现 `tool.started` 与 `message.settled` → 归档并删除会话。需要 `BERRY_CLIENT_TOKEN`；默认对 `https://berry.ucyy.cn`、超时 180 秒
 - `scripts/deploy-runner.sh` — **Runner 构建的发布入口**：从 `rust-rewrite` 的 tip 开干净工作树构建本机 runner（标签 = tip 短哈希）→ 经跳板上传 → 主机 `publish-runner-build.sh` 放到中枢 `runner_builds`；各机器在升级循环空闲时自动换上。`--build-only` 只构建
@@ -59,6 +61,22 @@ bash rust/deploy/scripts/deploy-hub.sh --build-only    # 只构建
 **runner 有金丝雀**（hub 自 `canary` 这次提交起）：中枢的自动升级循环不再把最新构建同时发给每台机器——先只发给一台（`BERRY_RUNNER_CANARY_MACHINES` 指定的；不填就是连接最久的那台），等它在目标构建上跑满 `BERRY_RUNNER_UPGRADE_SOAK_MS`（默认 30 分钟）再发给其余机器。会把 runner 弄坏的构建到不了第二台机器。管理员在页面上点「升级这台」不受此限。发布用 `deploy-runner.sh`。
 
 迁移的规矩（`AGENTS.md`「部署与迁移纪律」）：提交过的迁移不改内容、不换编号、不删除；新变更是新文件、更大的编号；只加表、加可空列，让上一个构建还能跑——中枢启动时容忍库里多出的迁移，回滚才退得回去。
+
+**回滚是一个入口，不是手工 `mv`**：
+
+```bash
+bash rust/deploy/scripts/deploy-hub.sh --rollback --list                 # 可回滚的构建（在跑/last-good/prev-*）
+bash rust/deploy/scripts/deploy-hub.sh --rollback --to prev --dry-run    # 只校验：目标存在 + 迁移快照对账，不换
+bash rust/deploy/scripts/deploy-hub.sh --rollback --to prev --note "…"   # 换回上一个构建（只换二进制，不碰库）
+bash rust/deploy/scripts/deploy-hub.sh --rollback --to last-good          # 换回护栏记下的跑稳构建
+```
+
+回滚成功与否都写台账（`op=rollback … result=rollback|rollback-reverted|rollback-unhealthy`）；换不回去的情况（回滚后的构建也起不来）退出码 1/2，日志末几行已抹令牌。
+
+**部署窗口与部署后核对（W5 第 11 项）**：
+
+- 默认窗口：每天 **10:00–12:00、15:00–18:00（北京时间）**；窗口外只回滚（`--rollback`）与止血，不前进新构建（紧急缺陷由 owner 当场放行）。
+- 每次部署后按 owner 的环境核对五项，结果写进切流记录：①持久 profile（带旧 Service Worker 的壳）打开旧会话；②发一条带工具调用的中文并等回答；③未读清掉；④列表 5 秒内变化；⑤上翻一页不甩飞。必要时另跑 `python3 rust/deploy/scripts/prod-smoke.py`（真 agent 中文+工具）。
 
 ```bash
 # 主机上

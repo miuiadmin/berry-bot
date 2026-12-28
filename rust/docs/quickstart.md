@@ -327,12 +327,12 @@ cron 示例：`17 4 * * * /opt/berry/scripts/backup.sh --mysql ... --backup-dir 
 
 裁剪只删备份目录下 `berry-<时间>/` 这样的子目录，按份数留新的（`--keep 0` 一份不留，只在本来就要清空时用）。12-27 之前的脚本在根目录名本身带 `berry-` 时（如 `/root/berry-backups`）会把根目录也当成最旧的一份，第七次备份把当天全部备份连根删掉；已修（`8162d8ab`），老脚本拷贝务必换新。**升级前那次备份之后看一眼备份目录还在、新的一份也在，再换二进制。**
 
-恢复：停 `berry-hub` → `gunzip -c mysql-berry.sql.gz | docker exec -i ... mysql -uroot -proot berry`（或 `mysql berry < ...`）→ blob `tar -xzf blobs.tar.gz -C /var/lib/berry` → 启动 `berry-hub`。
+恢复（**先演练、再动手**）：`bash rust/deploy/scripts/restore-drill.sh --backup <备份目录> [--hub-bin ~/.cargo-target-deploy/release/berry-hub]`——把一份备份按下面的步骤还原到一次性 MySQL 容器 + 临时 blob 目录，验 SHA256SUMS、迁移账本、表行数、blobs 与 `files.sha256` 一一对应，并可起一个临时 hub 验 `/health`，结束自动清理；只读备份目录，不碰运行栈。演练通过后真恢复的步骤同上：停 `berry-hub` → `gunzip -c mysql-berry.sql.gz | docker exec -i ... mysql -uroot -proot berry`（或 `mysql berry < ...`）→ blob `tar -xzf blobs.tar.gz -C /var/lib/berry` → 启动 `berry-hub` → `/health` + `smoke.sh` 验收。2026-12-28 18:45 对生产 `berry-20261228-162726` 演练通过（见切流记录 §47）。
 
 ### 3.5 升级与回滚
 
 - 升级：只用 `bash rust/deploy/scripts/deploy-hub.sh`（从 `rust-rewrite` 的 tip 构建 → 迁移预检 → 备份 → 换装 → 健康门禁 → 台账；细则见 [`../deploy/README.md`](../deploy/README.md)）。不要手工 `install`/`mv` 中枢二进制。MySQL 迁移由新 hub 启动时自动执行，必须「只增不改、让上一个构建还能跑」（只加表、加可空列）。
-- 回滚：**常规是只换二进制、不碰数据库。** `deploy-hub.sh` 门禁不过会自动退回上一个构建；手工时停服务 → 放回 `berry-hub.prev-<label>` → 启动 → `/health` 与 `smoke.sh` 验收。对 98437059 之后的构建，中枢启动时容忍库里多出的迁移，所以带「只增」迁移的版本回滚不需要动 `_sqlx_migrations`——**也不要删它的行**：库里的结构已经变了，让旧构建对着新结构起来只会静默写错。
+- 回滚：**常规是只换二进制、不碰数据库。** `deploy-hub.sh` 门禁不过会自动退回上一个构建；手工回滚走一个入口：`bash rust/deploy/scripts/deploy-hub.sh --rollback [--to prev|last-good|prev-<label>]`（`--list` 看可回滚的构建、`--dry-run` 只校验；`--to prev` 是最近一次换装留下的回滚件）。它若找到目标构建的迁移快照（`/opt/berry-rust/migrations/<sha12>/`）会逐条对生产库 `_sqlx_migrations`，对不上就拒绝（退出码 3），换完过健康门禁与冒烟，不过就把回滚前的构建放回去。对 98437059 之后的构建，中枢启动时容忍库里多出的迁移，所以带「只增」迁移的版本回滚不需要动 `_sqlx_migrations`——**也不要删它的行**：库里的结构已经变了，让旧构建对着新结构起来只会静默写错。
   - 新版本带了不兼容的迁移（删列、改名、改类型、改约束）时，旧构建会起不来（日志 `migration … previously applied but is missing / has been modified`，主机的自愈会把 last-good 换回去）。此时先往前修：出一个不带该迁移的新构建。
   - **按备份恢复 MySQL 与 blobs 是最后手段**：会丢掉备份之后的所有数据。只有确认可以接受时才做，做之前先把当前库 `mysqldump` 一份留档。每次升级前必须先有当天的备份（`deploy-hub.sh` 换装前会做）。
 
@@ -362,7 +362,7 @@ cron 示例：`17 4 * * * /opt/berry/scripts/backup.sh --mysql ... --backup-dir 
 - [ ] 生产设置 `BERRY_ALLOWED_ORIGINS=https://你的域名`；hub 只绑 `127.0.0.1:8787`；公网只开 443（web-next 原型仅本地调试、不部署、不暴露公网）。
 - [ ] 按需设置 `BERRY_DIRECTORY_ROOTS`（默认关闭目录浏览）；`BERRY_TERMINAL_SHELL` 固定 shell。
 - [ ] runner 设 `BERRY_RUNNER_TERMINAL_ALLOWED_ROOTS` 限制终端/agent cwd 根目录（可选但推荐）。
-- [ ] 定期备份（MySQL + blobs），并演练一次恢复。
+- [ ] 定期备份（MySQL + blobs），并演练一次恢复：`bash rust/deploy/scripts/restore-drill.sh --backup <最新备份目录> --hub-bin <berry-hub>`。
 - [ ] `BERRY_RETENTION_DAYS=90`（或按需）启用老数据清理；`BERRY_QUEUE_MAX_PER_SESSION`/`FORK_MAX_EVENTS`/上传上限按团队规模调整。
 - [ ] 通知（webhook/Telegram/ServerChan）按需开启（`permission.requested`/`question.requested`/失败的 turn）。
 

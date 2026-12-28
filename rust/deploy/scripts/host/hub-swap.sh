@@ -173,6 +173,11 @@ echo "迁移预检通过：库里 $N_APPLIED 条逐一对得上；$MIG_NOTE"
 LIVE_SHA=$(sha12 "$BIN_DIR/berry-hub")
 echo "现在：$LIVE_SHA → 换成：$NEW_SHA（label=$LABEL commit=${COMMIT:-unknown}）"
 [ "$DRY" = 1 ] && { echo "（--dry-run：预检到此为止，没有换）"; exit 0; }
+# 留一份这个构建自己的迁移快照：hub-rollback.sh 回滚到它时拿它和生产库逐条对 SHA-384（缺了只能跳过对账）
+MIG_ROOT="${BERRY_HUB_MIGRATIONS_ROOT:-/opt/berry-rust/migrations}"
+if mkdir -p "$MIG_ROOT/$NEW_SHA" 2>/dev/null; then
+  cp -a "$DIR"/migrations/*.sql "$MIG_ROOT/$NEW_SHA"/ 2>/dev/null || true
+fi
 
 if [ "$LIVE_SHA" = "$NEW_SHA" ]; then
   if healthy; then echo "✔ 这个构建已经在磁盘上并且在跑，不换。"; exit 0; fi
