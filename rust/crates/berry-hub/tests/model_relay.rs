@@ -240,6 +240,53 @@ async fn connect_runner_with_claude(hub: &Hub, machine: &str, claude: Value) -> 
     ws
 }
 
+/// Answer the hub's `hub.probe` asks the way a runner holding this gateway's
+/// key does: probe every source the hub names from this machine, Claude Code
+/// with the key it holds, dsh with none. (`answer_probes` reads frames until
+/// it has answered `count` asks; a gateway a machine holds is probed on the
+/// machine side now, not by the hub.)
+async fn answer_probes(ws: &mut Ws, count: usize) {
+    let prober = berry_probe::Prober::new(Duration::from_secs(3)).expect("prober");
+    let mut answered = 0;
+    while answered < count {
+        let frame = recv_json(ws, Duration::from_secs(10))
+            .await
+            .expect("a frame while waiting to answer a probe");
+        if frame["method"] != "hub.probe" {
+            continue;
+        }
+        let sources = frame["params"]["sources"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let mut results = Vec::new();
+        for source in sources {
+            let id = source["id"].as_str().unwrap_or_default().to_string();
+            let base_url = source["baseUrl"].as_str().unwrap_or_default();
+            let probe_model = source["probeModel"].as_str();
+            let claude = prober
+                .probe(
+                    base_url,
+                    Some(GATEWAY_KEY),
+                    probe_model,
+                    berry_protocol::DSH_DEFAULT_PROTOCOL,
+                )
+                .await;
+            results.push(json!({
+                "id": id,
+                "claude": claude,
+                "dsh": berry_probe::skipped("no-key"),
+            }));
+        }
+        send_json(
+            ws,
+            &json!({"id": frame["id"], "result": {"results": results}}),
+        )
+        .await;
+        answered += 1;
+    }
+}
+
 /// Store, as the importer does, a catalog of one gateway at `gateway` with a
 /// model for Claude Code — brought over from another hub, where the machine
 /// that holds its key still is: no key on this hub.
@@ -254,7 +301,10 @@ async fn store_gateway_nobody_holds_a_key_for(db: &common::TempDb, gateway: &str
                 id: "src_office".into(),
                 name: "office gateway".into(),
                 base_url: gateway.to_string(),
-                claude: Some(CatalogSourceClaude::default()),
+                claude: Some(CatalogSourceClaude {
+                    auth_env_name: "ANTHROPIC_AUTH_TOKEN".to_string(),
+                    ..Default::default()
+                }),
                 ..Default::default()
             },
             api_key_enc: None,
@@ -403,6 +453,10 @@ async fn a_session_reaches_its_gateway_through_the_relay_with_its_token() {
         return;
     };
     let (gateway, log) = spawn_gateway().await;
+    // The gateway is the hub's own (brought in from another hub): the
+    // machine's settings are unconfigured, so it holds no key for it and a
+    // session reaches it through the relay with the hub's sealed key.
+    store_gateway_nobody_holds_a_key_for(&db, &gateway).await;
     let mut config = test_config(None);
     config.secret_key = Some("test-secret".to_string());
     config.public_url = Some("https://hub.test".to_string());
@@ -411,32 +465,49 @@ async fn a_session_reaches_its_gateway_through_the_relay_with_its_token() {
         .expect("start hub");
     let client = reqwest::Client::new();
 
-    // Before any machine was read the catalog is empty and the page says so.
+    // The catalog holds the gateway, with no key on this hub yet.
     let empty = status(&client, &hub).await;
     assert_eq!(empty["disabled"], false);
-    assert!(empty["catalog"]["sources"].as_array().unwrap().is_empty());
+    let source = &empty["catalog"]["sources"][0];
+    assert_eq!(source["baseUrl"], gateway);
+    assert_eq!(source["hasKey"], false);
 
-    let mut runner = connect_runner_with_setup(&hub, &gateway).await;
+    let mut runner =
+        connect_runner_with_claude(&hub, HOME, json!({"status": "unconfigured"})).await;
+    let source_id = "src_office".to_string();
+    let key_path = format!("/api/v1/model-catalog/sources/{source_id}/key");
+    let put = client
+        .put(hub.url(&key_path))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"key": GATEWAY_KEY}))
+        .send()
+        .await
+        .expect("PUT key");
+    let put_status = put.status();
+    let put_text = put.text().await.expect("PUT key body");
+    assert!(put_status.is_success(), "{put_text}");
     let source_id = wait_for_gateway(&client, &hub).await;
+    assert_eq!(source_id, "src_office");
 
-    // The machine's record: managed, its Claude Code gateway filed under the
-    // new source, with the key (never shown) and the seat's model ticked.
+    // The machine holds nothing: the hub keeps the key sealed (never shown),
+    // and the machine record says unconfigured.
     let catalog = status(&client, &hub).await;
     let source = &catalog["catalog"]["sources"][0];
     assert_eq!(source["baseUrl"], gateway);
     assert_eq!(source["claude"]["authEnvName"], "ANTHROPIC_AUTH_TOKEN");
     assert!(source.get("apiKey").is_none(), "never a key on the page");
+    assert_eq!(source["hasKey"], true);
     let machine = &catalog["machines"][0];
     assert_eq!(machine["machineId"], HOME);
-    assert_eq!(machine["claude"]["status"], "managed");
-    assert_eq!(machine["holds"]["claude"], source_id);
+    assert_eq!(machine["claude"]["status"], "unconfigured");
+    assert_eq!(machine["holds"]["claude"], Value::Null);
     assert_eq!(machine["capable"], true);
     let models = catalog["catalog"]["models"].as_array().unwrap();
     assert!(
         models
             .iter()
             .any(|model| model["model"] == "glm-5.4" && model["shownInPicker"] == true),
-        "the seat's model is in the catalog: {models:?}"
+        "the seeded model is in the catalog: {models:?}"
     );
 
     // The gateway's own model list is read with the hub's key.
@@ -654,7 +725,9 @@ async fn a_session_reaches_its_gateway_through_the_relay_with_its_token() {
 
     // Every call is on record — with neither a key nor a token in it. A
     // record is written once its answer has gone out, so the last refusals
-    // land a moment after their responses: read until all three are there.
+    // land a moment after their responses: read until all are there. (The
+    // gateway's 404 to count_tokens is an optional miss — recorded "ok" with
+    // reasonCode `optional-miss`, not a gateway error.)
     let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
     let (calls, rows) = loop {
         let calls = client
@@ -669,7 +742,7 @@ async fn a_session_reaches_its_gateway_through_the_relay_with_its_token() {
             .iter()
             .map(|row| row["end"].as_str().unwrap())
             .collect();
-        let complete = ["ok", "error", "refused"]
+        let complete = ["ok", "refused"]
             .iter()
             .all(|wanted| outcomes.contains(wanted));
         if complete || tokio::time::Instant::now() > deadline {
@@ -678,6 +751,12 @@ async fn a_session_reaches_its_gateway_through_the_relay_with_its_token() {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     };
+    let count_tokens = rows
+        .iter()
+        .find(|row| row["reasonCode"] == "optional-miss")
+        .expect("the count_tokens 404 is recorded as an optional miss");
+    assert_eq!(count_tokens["end"], "ok");
+    assert_eq!(count_tokens["status"], 404);
     assert_eq!(calls["retainedDays"], 7);
     let ok = rows
         .iter()
@@ -1298,21 +1377,23 @@ async fn a_machine_read_is_probed_at_once_and_the_others_for_what_it_brought() {
             .expect("the machine is listed")
     };
 
-    // Read on its hello; probed at once, with the key the hub gained.
-    let _home = connect_runner_with_setup(&hub, &first).await;
+    // Read on its hello; probed at once on the machine itself (it holds its
+    // gateway's key: direct), with the key the hub gained.
+    let mut home = connect_runner_with_setup(&hub, &first).await;
     let first_id = wait_for_gateway(&client, &hub).await;
+    answer_probes(&mut home, 1).await;
     let probe = wait_reachable(&client, &hub, HOME, &first_id).await;
     let first_checked = probe["checkedAt"].as_i64().expect("checked at");
 
     // Well within the ten minutes a probe is trusted, the page asks for this
     // machine to be probed again: it is, not found "not due".
     tokio::time::sleep(Duration::from_millis(5)).await;
-    let again = client
+    let request = client
         .post(hub.url(&format!("/api/v1/model-catalog/machines/{HOME}/probe")))
         .bearer_auth(CLIENT_TOKEN)
-        .send()
-        .await
-        .expect("probe");
+        .send();
+    let (again, ()) = tokio::join!(request, answer_probes(&mut home, 1));
+    let again = again.expect("probe");
     assert_eq!(again.status(), 200);
     let again: Value = again.json().await.expect("status");
     let again_checked = machine_of(&again, HOME)["reachability"][&first_id]["checkedAt"]
@@ -1327,7 +1408,10 @@ async fn a_machine_read_is_probed_at_once_and_the_others_for_what_it_brought() {
     // that gateway's key — and the first machine, probed a moment ago, is
     // asked about that gateway too, with the hub's key.
     let (second, _log) = spawn_gateway().await;
-    let _other = connect_runner_as(&hub, OTHER, &second).await;
+    let mut other = connect_runner_as(&hub, OTHER, &second).await;
+    // Each machine is asked about the gateway it holds itself: HOME its own,
+    // OTHER the second one. (The other gateway is the hub's to probe.)
+    let ((), ()) = tokio::join!(answer_probes(&mut home, 1), answer_probes(&mut other, 1));
     let second_id = wait_for_second_gateway(&client, &hub).await;
     assert_ne!(second_id, first_id);
     wait_reachable(&client, &hub, HOME, &second_id).await;
@@ -1384,8 +1468,11 @@ async fn the_settings_page_sees_what_a_machine_can_reach_and_is_refused_in_words
     );
     assert_eq!(away["holds"]["claude"], Value::Null);
 
-    let _runner = connect_runner_with_setup(&hub, &gateway).await;
+    let mut runner = connect_runner_with_setup(&hub, &gateway).await;
     let source_id = wait_for_gateway(&client, &hub).await;
+    // The machine holds this gateway's key, so the hub asks the machine
+    // itself to try it (a gateway a machine holds is probed there).
+    answer_probes(&mut runner, 1).await;
 
     // Probed on its own once the hub held the key: the gateway is reachable
     // for Claude Code from this machine, and the page says so.
@@ -1416,12 +1503,12 @@ async fn the_settings_page_sees_what_a_machine_can_reach_and_is_refused_in_words
     );
 
     // The page's own asks: to probe again, and to discover.
-    let again = client
+    let request = client
         .post(hub.url(&format!("/api/v1/model-catalog/machines/{HOME}/probe")))
         .bearer_auth(CLIENT_TOKEN)
-        .send()
-        .await
-        .expect("probe");
+        .send();
+    let (again, ()) = tokio::join!(request, answer_probes(&mut runner, 1));
+    let again = again.expect("probe");
     assert_eq!(again.status(), 200);
     let again: Value = again.json().await.expect("status");
     assert_eq!(

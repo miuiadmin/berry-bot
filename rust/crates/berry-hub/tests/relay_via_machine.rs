@@ -26,8 +26,9 @@ fn b64(text: &str) -> String {
     base64::engine::general_purpose::STANDARD.encode(text)
 }
 
-/// Connect a runner whose Claude Code points at the office gateway, saying
-/// in its hello whether it makes calls for the hub.
+/// Connect a runner whose own settings hold no gateway, saying in its hello
+/// whether it makes calls for the hub (the gateway with the hub-held key is
+/// seeded separately, so the machine does not hold it and the call is relayed).
 async fn connect_runner(hub: &Hub, relays: bool) -> Ws {
     let mut ws = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
         .await
@@ -63,19 +64,79 @@ async fn connect_runner(hub: &Hub, relays: bool) -> Ws {
         &json!({
             "id": ask["id"],
             "result": {
-                "claude": {
-                    "status": "managed",
-                    "baseUrl": OFFICE,
-                    "authEnvName": "ANTHROPIC_AUTH_TOKEN",
-                    "key": KEY,
-                    "seats": {"ANTHROPIC_MODEL": "glm-5.4"}
-                },
+                "claude": {"status": "unconfigured"},
                 "keyRefs": {}
             }
         }),
     )
     .await;
     ws
+}
+
+/// Seed the office gateway as a hub-side catalog source with no key yet: the
+/// machine's own settings say unconfigured, so when the owner hands the hub
+/// the key the machine does not hold it and the plan reaches it through the
+/// relay. (A machine's own gateway is reached directly and carries no relay
+/// token now.)
+async fn seed_office_gateway(db: &common::TempDb) {
+    use berry_protocol::{CatalogSourceClaude, ModelCatalogModel, ModelCatalogSource};
+    use berry_store::{CatalogModelRow, CatalogSourceRow, CatalogState};
+
+    let stamp = db.store.next_catalog_stamp().await.expect("catalog stamp");
+    db.store
+        .upsert_catalog_sources(&[CatalogSourceRow {
+            source: ModelCatalogSource {
+                id: "src_office".into(),
+                name: "office gateway".into(),
+                base_url: OFFICE.to_string(),
+                claude: Some(CatalogSourceClaude::default()),
+                ..Default::default()
+            },
+            api_key_enc: None,
+            created_at: stamp,
+            updated_at: stamp,
+        }])
+        .await
+        .expect("store the gateway");
+    db.store
+        .upsert_catalog_models(&[CatalogModelRow {
+            model: ModelCatalogModel {
+                id: "m_office_glm".into(),
+                source_id: "src_office".into(),
+                model: "glm-5.4".into(),
+                agents: vec!["claude".to_string()],
+                shown_in_picker: true,
+                ..Default::default()
+            },
+            created_at: stamp,
+            updated_at: stamp,
+        }])
+        .await
+        .expect("store the model");
+    db.store
+        .save_catalog_state(&CatalogState {
+            revision: 16887,
+            updated_at: stamp,
+            disabled: false,
+            ..Default::default()
+        })
+        .await
+        .expect("store the catalog state");
+}
+
+/// Hand the hub the office gateway's key (owner only): it is sealed in the
+/// catalog, the machine never receives it.
+async fn hand_key_to_hub(client: &reqwest::Client, hub: &Hub) {
+    let put = client
+        .put(hub.url("/api/v1/model-catalog/sources/src_office/key"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"key": KEY}))
+        .send()
+        .await
+        .expect("PUT key");
+    let status = put.status();
+    let text = put.text().await.unwrap_or_default();
+    assert_eq!(status, 200, "the hub refused the key: {text}");
 }
 
 /// Wait until the catalog holds the gateway with its key, and return its id.
@@ -200,6 +261,7 @@ async fn a_gateway_the_hub_cannot_reach_is_called_through_the_session_machine() 
         eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
         return;
     };
+    seed_office_gateway(&db).await;
     let mut config = test_config(None);
     config.secret_key = Some("test-secret".to_string());
     config.public_url = Some("https://hub.test".to_string());
@@ -208,6 +270,7 @@ async fn a_gateway_the_hub_cannot_reach_is_called_through_the_session_machine() 
         .expect("start hub");
     let client = reqwest::Client::new();
     let mut runner = connect_runner(&hub, true).await;
+    hand_key_to_hub(&client, &hub).await;
     let source = wait_for_gateway(&client, &hub).await;
     let token = session_token(&client, &hub, &mut runner).await;
     let body = r#"{"model":"glm-5.4","max_tokens":16,"stream":true,"messages":[]}"#.to_string();
@@ -353,6 +416,7 @@ async fn a_machine_that_goes_away_mid_call_ends_the_answer_and_says_so() {
         eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
         return;
     };
+    seed_office_gateway(&db).await;
     let mut config = test_config(None);
     config.secret_key = Some("test-secret".to_string());
     config.public_url = Some("https://hub.test".to_string());
@@ -361,6 +425,7 @@ async fn a_machine_that_goes_away_mid_call_ends_the_answer_and_says_so() {
         .expect("start hub");
     let client = reqwest::Client::new();
     let mut runner = connect_runner(&hub, true).await;
+    hand_key_to_hub(&client, &hub).await;
     let source = wait_for_gateway(&client, &hub).await;
     let token = session_token(&client, &hub, &mut runner).await;
     let body = r#"{"model":"glm-5.4","max_tokens":16,"stream":true,"messages":[]}"#.to_string();
@@ -411,6 +476,7 @@ async fn a_runner_that_makes_no_calls_leaves_the_hub_own_answer() {
         eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
         return;
     };
+    seed_office_gateway(&db).await;
     let mut config = test_config(None);
     config.secret_key = Some("test-secret".to_string());
     config.public_url = Some("https://hub.test".to_string());
@@ -419,6 +485,7 @@ async fn a_runner_that_makes_no_calls_leaves_the_hub_own_answer() {
         .expect("start hub");
     let client = reqwest::Client::new();
     let mut runner = connect_runner(&hub, false).await;
+    hand_key_to_hub(&client, &hub).await;
     let source = wait_for_gateway(&client, &hub).await;
     let token = session_token(&client, &hub, &mut runner).await;
     let body = r#"{"model":"glm-5.4","max_tokens":16,"stream":true,"messages":[]}"#.to_string();
