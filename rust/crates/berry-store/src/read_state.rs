@@ -4,8 +4,11 @@
 //! session. The caller key (`reader`) is `user:<userId>` for user tokens and
 //! `admin` for the static admin token, so callers never see each other's
 //! watermark. `manual_unread` keeps a row unread without new content; `version`
-//! is monotonic per row and starts above the epoch-encoded value the old bridge
-//! synthesized (`epoch * 1_000_000_000 + last_read_seq + 1`).
+//! is an opaque counter: one step per state change, anchored above the
+//! epoch-encoded value the old bridge synthesized (`epoch * 1_000_000_000 + 1`
+//! before a row exists). It never incorporates the watermark itself — a read
+//! of a far revision must not make the version jump (a client's compare-and-set
+//! cannot assume the next write is `+1` unless it is one).
 
 use std::collections::HashMap;
 
@@ -14,6 +17,12 @@ use sqlx::Row;
 use crate::models::SessionReadStateRow;
 use crate::store::now_ms;
 use crate::{Result, Store};
+
+/// The version a caller's read state has before any row exists: above the
+/// value the old shell synthesized (`epoch * 1e9 + readSeq`).
+fn initial_read_version(epoch: i64) -> i64 {
+    epoch.saturating_mul(1_000_000_000).saturating_add(1)
+}
 
 impl Store {
     fn read_state_row(row: &sqlx::mysql::MySqlRow) -> Result<SessionReadStateRow> {
@@ -74,10 +83,7 @@ impl Store {
         epoch: i64,
     ) -> Result<SessionReadStateRow> {
         let now = now_ms();
-        let base_version = epoch
-            .saturating_mul(1_000_000_000)
-            .saturating_add(last_read_seq)
-            .saturating_add(1);
+        let base_version = initial_read_version(epoch).saturating_add(1);
         sqlx::query(
             "INSERT INTO session_read_state \
              (session_id, namespace, reader, user_id, last_read_seq, last_read_at, manual_unread, version) \
@@ -103,8 +109,106 @@ impl Store {
             .ok_or_else(|| crate::StoreError::InvalidEvent("read state missing after write".into()))
     }
 
+    /// Acknowledge a read as `PUT /sessions/{id}/read-state {type:"read"}`
+    /// means it: never a conflict. The watermark advances to the maximum, and a
+    /// manual-unread flag is cleared only when `expected_version` is the
+    /// version the caller observed — a read that never saw a newer manual
+    /// choice cannot erase it. `version` is an opaque counter, one step per
+    /// change, so a hub answer always tells the client the exact next version.
+    pub async fn ack_read_state(
+        &self,
+        session_id: &str,
+        namespace: &str,
+        reader: &str,
+        user_id: Option<&str>,
+        last_read_seq: i64,
+        expected_version: Option<i64>,
+        epoch: i64,
+    ) -> Result<SessionReadStateRow> {
+        let now = now_ms();
+        let initial_version = initial_read_version(epoch);
+        let mut tx = self.pool.begin().await?;
+        let current = sqlx::query(
+            "SELECT session_id, namespace, reader, user_id, last_read_seq, last_read_at, \
+             manual_unread, version FROM session_read_state \
+             WHERE session_id = ? AND reader = ? FOR UPDATE",
+        )
+        .bind(session_id)
+        .bind(reader)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let row = match current.as_ref() {
+            Some(raw) => Self::read_state_row(raw)?,
+            None => SessionReadStateRow {
+                session_id: session_id.to_string(),
+                namespace: namespace.to_string(),
+                reader: reader.to_string(),
+                user_id: user_id.map(str::to_string),
+                last_read_seq: 0,
+                last_read_at: 0,
+                manual_unread: false,
+                version: initial_version,
+            },
+        };
+        let next_read = row.last_read_seq.max(last_read_seq);
+        let clears_manual = row.manual_unread && expected_version == Some(row.version);
+        let next_manual = row.manual_unread && !clears_manual;
+        let changed =
+            current.is_none() || next_read != row.last_read_seq || next_manual != row.manual_unread;
+        let next_version = if changed {
+            row.version.saturating_add(1)
+        } else {
+            row.version
+        };
+        let row = SessionReadStateRow {
+            namespace: namespace.to_string(),
+            user_id: user_id.map(str::to_string),
+            last_read_seq: next_read,
+            last_read_at: if changed { now } else { row.last_read_at },
+            manual_unread: next_manual,
+            version: next_version,
+            ..row
+        };
+        if current.is_none() {
+            sqlx::query(
+                "INSERT INTO session_read_state \
+                 (session_id, namespace, reader, user_id, last_read_seq, last_read_at, manual_unread, version) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(session_id)
+            .bind(&row.namespace)
+            .bind(reader)
+            .bind(row.user_id.as_deref())
+            .bind(row.last_read_seq)
+            .bind(row.last_read_at)
+            .bind(if row.manual_unread { 1_i8 } else { 0_i8 })
+            .bind(row.version)
+            .execute(&mut *tx)
+            .await?;
+        } else if changed {
+            sqlx::query(
+                "UPDATE session_read_state SET namespace = ?, user_id = ?, last_read_seq = ?, \
+                 last_read_at = ?, manual_unread = ?, version = ? \
+                 WHERE session_id = ? AND reader = ?",
+            )
+            .bind(&row.namespace)
+            .bind(row.user_id.as_deref())
+            .bind(row.last_read_seq)
+            .bind(row.last_read_at)
+            .bind(if row.manual_unread { 1_i8 } else { 0_i8 })
+            .bind(row.version)
+            .bind(session_id)
+            .bind(reader)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(row)
+    }
+
     /// Set or clear the caller's manual-unread choice without moving the read
-    /// watermark; bumps the version monotonically for conflict detection.
+    /// watermark; bumps the opaque version by one when the flag actually
+    /// changes (and anchors it above the epoch floor otherwise).
     pub async fn set_manual_unread(
         &self,
         session_id: &str,
@@ -115,15 +219,15 @@ impl Store {
         epoch: i64,
     ) -> Result<SessionReadStateRow> {
         let now = now_ms();
-        let initial_version = epoch.saturating_mul(1_000_000_000).saturating_add(1);
+        let base_version = initial_read_version(epoch).saturating_add(1);
         sqlx::query(
             "INSERT INTO session_read_state \
              (session_id, namespace, reader, user_id, last_read_seq, last_read_at, manual_unread, version) \
              VALUES (?, ?, ?, ?, 0, ?, ?, ?) \
              ON DUPLICATE KEY UPDATE namespace = VALUES(namespace), \
                user_id = VALUES(user_id), \
-               manual_unread = VALUES(manual_unread), \
-               version = GREATEST(version + 1, ? * 1000000000 + last_read_seq + 1)",
+               version = GREATEST(IF(manual_unread = VALUES(manual_unread), version, version + 1), VALUES(version)), \
+               manual_unread = VALUES(manual_unread)",
         )
         .bind(session_id)
         .bind(namespace)
@@ -131,8 +235,7 @@ impl Store {
         .bind(user_id)
         .bind(now)
         .bind(if manual_unread { 1_i8 } else { 0_i8 })
-        .bind(initial_version)
-        .bind(epoch)
+        .bind(base_version)
         .execute(&self.pool)
         .await?;
         self.get_read_state(session_id, reader)

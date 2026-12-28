@@ -338,6 +338,49 @@ describe('durable session read state', () => {
         expect(getSessionManualUnreadAt('s')).toBe(0)
     })
 
+    it('rebases a queued read onto a version that stepped by more than one', async () => {
+        const sent: SessionReadStateRequest[] = []
+        let resolve!: (value: { readState: SessionReadState }) => void
+        cleanup = configureSessionReadState('hub-a:alice', async (_id, request) => {
+            sent.push({ ...request })
+            if (sent.length === 1) return new Promise(r => { resolve = r })
+            return { readState: server(8, 12) }
+        })
+        markSessionSeen('s', 5)
+        await vi.advanceTimersByTimeAsync(0)
+        markSessionSeen('s', 8)
+        // The acknowledged write returned an opaque version far ahead of the
+        // observed one (an epoch anchor); the queued intent must use it as-is.
+        resolve({ readState: server(5, 10) })
+        await vi.advanceTimersByTimeAsync(0)
+        await flushSessionReadState()
+        expect(sent).toEqual([
+            { type: 'read', readRevision: 5, expectedVersion: 0 },
+            { type: 'read', readRevision: 8, expectedVersion: 10 },
+        ])
+        expect(getSessionLastSeenAt('s')).toBe(8)
+    })
+
+    it('asks again from the authoritative version when an older hub rejects a read with 409', async () => {
+        const sent: SessionReadStateRequest[] = []
+        let reject!: (error: unknown) => void
+        cleanup = configureSessionReadState('hub-a:alice', async (_id, request) => {
+            sent.push({ ...request })
+            if (sent.length === 1) return new Promise<{ readState: SessionReadState }>((_, rej) => { reject = rej })
+            return { readState: server(7, 4) }
+        })
+        markSessionSeen('s', 7)
+        await vi.advanceTimersByTimeAsync(0)
+        reject({ status: 409, body: JSON.stringify({ readState: server(3, 3) }) })
+        await vi.advanceTimersByTimeAsync(0)
+        await flushSessionReadState()
+        expect(sent).toEqual([
+            { type: 'read', readRevision: 7, expectedVersion: 0 },
+            { type: 'read', readRevision: 7, expectedVersion: 3 },
+        ])
+        expect(getSessionLastSeenAt('s')).toBe(7)
+    })
+
     it('stores and sends a read without crypto.randomUUID (insecure context)', async () => {
         vi.stubGlobal('crypto', { getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto) })
         const sent: SessionReadStateRequest[] = []

@@ -1938,10 +1938,15 @@ async fn get_session_read_state(
 /// `PUT /api/v1/sessions/{id}/read-state` body
 /// `{type: "read"|"unread", readRevision?, expectedVersion?}` -> 200
 /// `SessionReadStateResponse`. This is the old Web's read-state write:
-/// "unread" sets a manual flag without moving the watermark, "read" clears it
-/// and advances monotonically. `expectedVersion` (optional) makes the write
-/// conditional: a mismatch answers 409 `read_state_conflict` with the current
-/// `readState` in the error details (top level too) so clients can merge.
+/// - "unread" sets a manual flag without moving the watermark. It is a
+///   compare-and-set: `expectedVersion` (when given) must match the current
+///   version or the answer is 409 `read_state_conflict` with the authoritative
+///   `readState` in the error details (top level too) so clients can merge.
+/// - "read" is a monotonic acknowledgement and NEVER conflicts: the watermark
+///   advances to the maximum, and a manual unread flag is cleared only when
+///   `expectedVersion` names the version the caller observed. A stale
+///   automatic read therefore cannot erase a newer manual choice, and still
+///   advances what it has seen instead of being rejected.
 async fn set_session_read_state(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1959,33 +1964,33 @@ async fn set_session_read_state(
         ));
     }
     let (reader, user_id) = reader_key(&caller);
-    let current = state
-        .store
-        .get_read_state(&id, &reader)
-        .await
-        .map_err(ApiError::from_store)?;
-    let current_version = current
-        .as_ref()
-        .map(|r| r.version)
-        .unwrap_or_else(|| initial_read_version(session.epoch));
-    if let Some(expected) = req.expected_version
-        && expected != current_version
-    {
-        let last_read = current.as_ref().map(|r| r.last_read_seq).unwrap_or(0);
-        let manual = current.as_ref().is_some_and(|r| r.manual_unread);
-        return Err(ApiError::conflict(
-            "read_state_conflict",
-            format!("read state version is {current_version}, expected {expected}"),
-        )
-        .with_details(json!({
-            "readState": {
-                "readRevision": last_read,
-                "manualUnread": manual,
-                "version": current_version,
-            }
-        })));
-    }
     let row = if kind == "unread" {
+        let current = state
+            .store
+            .get_read_state(&id, &reader)
+            .await
+            .map_err(ApiError::from_store)?;
+        let current_version = current
+            .as_ref()
+            .map(|r| r.version)
+            .unwrap_or_else(|| initial_read_version(session.epoch));
+        if let Some(expected) = req.expected_version
+            && expected != current_version
+        {
+            let last_read = current.as_ref().map(|r| r.last_read_seq).unwrap_or(0);
+            let manual = current.as_ref().is_some_and(|r| r.manual_unread);
+            return Err(ApiError::conflict(
+                "read_state_conflict",
+                format!("read state version is {current_version}, expected {expected}"),
+            )
+            .with_details(json!({
+                "readState": {
+                    "readRevision": last_read,
+                    "manualUnread": manual,
+                    "version": current_version,
+                }
+            })));
+        }
         state
             .store
             .set_manual_unread(
@@ -2016,12 +2021,13 @@ async fn set_session_read_state(
         };
         state
             .store
-            .set_read_state_with_epoch(
+            .ack_read_state(
                 &id,
                 &session.namespace,
                 &reader,
                 user_id.as_deref(),
                 last_read_seq,
+                req.expected_version,
                 session.epoch,
             )
             .await

@@ -1116,8 +1116,12 @@ const routes: RouteDef[] = [
             const body = parseBodyObject(ctx.req)
             const bridge = ctx.facade.ensureBridge(ctx.token)
             const kind = body.type === 'unread' ? 'unread' : 'read'
-            const cachedReadSeq = bridge.getSessionDto(sessionId)?.lastReadSeq ?? 0
+            const cached = bridge.getSessionDto(sessionId)
             const dto = await fetchSessionDto(ctx, bridge, sessionId)
+            // A queued read made before a clear/rewind carries the old epoch's
+            // watermark; revisions restart per epoch, so such a floor must not
+            // be carried into the new one.
+            const cachedReadSeq = cached && cached.epoch === dto.epoch ? cached.lastReadSeq ?? 0 : 0
             const hubBody: Record<string, unknown> = { type: kind }
             if (typeof body.expectedVersion === 'number' && Number.isFinite(body.expectedVersion)) {
                 hubBody.expectedVersion = Math.trunc(body.expectedVersion)

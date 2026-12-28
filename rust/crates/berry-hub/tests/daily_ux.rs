@@ -867,18 +867,36 @@ async fn read_state_is_per_caller_and_unread_is_derived() {
     assert_eq!(body["error"]["code"], "read_state_conflict");
     assert_eq!(body["readState"]["manualUnread"], true);
     assert_eq!(body["readState"]["version"], manual_version);
-    // Marking read clears the flag and advances the version.
+    // A stale automatic read is never a conflict: the watermark still advances,
+    // the newer manual flag it did not see survives, and the opaque version
+    // steps by exactly one (never by the size of the revision jump).
     let (status, body) = put_json(
         &client,
         &hub,
         "/api/v1/sessions/read-a/read-state",
-        json!({"type": "read", "readRevision": 6, "expectedVersion": manual_version}),
+        json!({"type": "read", "readRevision": 7, "expectedVersion": admin_version}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["lastReadSeq"], 7);
+    assert_eq!(
+        body["manualUnread"], true,
+        "a stale read cannot clear a newer manual choice"
+    );
+    assert_eq!(body["version"].as_i64().unwrap(), manual_version + 1);
+    // The read that observed the manual flag clears it and steps the version again.
+    let (status, body) = put_json(
+        &client,
+        &hub,
+        "/api/v1/sessions/read-a/read-state",
+        json!({"type": "read", "readRevision": 7, "expectedVersion": manual_version + 1}),
         Some(CLIENT_TOKEN),
     )
     .await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["manualUnread"], false);
-    assert_eq!(body["version"].as_i64().unwrap(), manual_version + 1);
+    assert_eq!(body["version"].as_i64().unwrap(), manual_version + 2);
 
     hub.abort();
     db.cleanup().await;

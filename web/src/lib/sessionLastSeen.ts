@@ -6,7 +6,7 @@ import { relieveStoragePressure } from '@/lib/storagePressure'
 
 type SessionInput = { id: string; contentRevision?: number; readState?: SessionReadState }
 type ReadRequest = Extract<SessionReadStateRequest, { type: 'read' }>
-type Pending = { id: string; request: SessionReadStateRequest; onUnreadConflict?: ReadRequest; manualReadFrom?: number }
+type Pending = { id: string; request: SessionReadStateRequest; onUnreadConflict?: ReadRequest; manualReadFrom?: number; attempts?: number }
 type Entry = { server: SessionReadState; pending?: Pending }
 type Store = Record<string, Entry>
 type Sender = (id: string, request: SessionReadStateRequest) => Promise<{ readState: SessionReadState }>
@@ -187,10 +187,13 @@ export async function flushSessionReadState(): Promise<void> {
                     }
                 } else if (current.pending?.id === pending.id) delete current.pending
                 else if (current.pending?.request.expectedVersion === pending.request.expectedVersion
-                    && response.readState.version <= pending.request.expectedVersion + 1
+                    && response.readState.version > pending.request.expectedVersion
                     && response.readState.manualUnread === (pending.request.type === 'unread')) {
                     // A newer local intent follows our own acknowledged write.
-                    // Do not rebase across another client's manual-unread change.
+                    // The version is opaque — an epoch anchor or a foreign write
+                    // can step it by more than one — so rebase on what the hub
+                    // answered, never on `expectedVersion + 1`. Do not rebase
+                    // across another client's manual-unread change.
                     current.pending.request.expectedVersion = response.readState.version
                 }
                 store[id] = current
@@ -203,16 +206,37 @@ export async function flushSessionReadState(): Promise<void> {
                     const current = store[id]
                     if (current?.pending?.id === pending.id) {
                         let restore: ReadRequest | undefined
+                        let retryAttempts: number | undefined
                         // A replacement also returns 409, but never includes readState.
                         try {
                             const body = JSON.parse(failure.body ?? '{}') as { readState?: SessionReadState }
                             current.server = mergeReadState(current.server, body.readState)!
                             const fallback = current.pending.onUnreadConflict
-                            if (failure.status === 409 && body.readState && !current.server.manualUnread
-                                && fallback && fallback.readRevision > current.server.readRevision) restore = fallback
+                            const observed = current.pending
+                            if (failure.status === 409 && body.readState && !current.server.manualUnread) {
+                                // An older hub rejects a read whose expectedVersion it does not
+                                // recognise (a version that stepped by more than one, or an
+                                // epoch anchor). The read is still what the page observed: ask
+                                // again from the authoritative version, a bounded number of times.
+                                if (observed.request.type === 'read'
+                                    && observed.request.readRevision > current.server.readRevision
+                                    && (observed.attempts ?? 0) < 2) {
+                                    restore = {
+                                        type: 'read',
+                                        readRevision: observed.request.readRevision,
+                                        expectedVersion: body.readState.version
+                                    }
+                                    retryAttempts = (observed.attempts ?? 0) + 1
+                                } else if (fallback && fallback.readRevision > current.server.readRevision) {
+                                    restore = fallback
+                                }
+                            }
                         } catch { /* a removed/replaced session has no read state */ }
                         if (restore) {
-                            current.pending = { id: randomId(), request: restore }
+                            current.pending = {
+                                id: randomId(), request: restore,
+                                ...(retryAttempts === undefined ? {} : { attempts: retryAttempts })
+                            }
                             settleAtOnce = true
                         } else delete current.pending
                         if (!save(store, key)) failed = true

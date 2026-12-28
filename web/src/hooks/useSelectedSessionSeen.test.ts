@@ -250,4 +250,32 @@ describe('rendered read receipt', () => {
         await act(async () => { await vi.advanceTimersByTimeAsync(1_500) })
         expect(getSessionManualUnreadAt('s')).not.toBeNull()
     })
+
+    it('asks again for the same rendered revision after its reads were rejected and a new version arrives', async () => {
+        const view = viewport()
+        const sent: SessionReadStateRequest[] = []
+        let version = 0
+        const disconnect = configureSessionReadState('local-rearm', async (_id, request) => {
+            sent.push({ ...request })
+            if (sent.length <= 3) {
+                version = request.expectedVersion + 2
+                throw { status: 409, body: JSON.stringify({ readState: { readRevision: 0, version, manualUnread: false } }) }
+            }
+            version = request.expectedVersion + 1
+            return { readState: { readRevision: 3, version, manualUnread: false } }
+        })
+        try {
+            const { rerender } = renderHook(({ next }) => useSelectedSessionSeen('s', 3, next, view, content), {
+                initialProps: { next: 0 },
+            })
+            await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+            expect(sent.map(r => r.expectedVersion)).toEqual([0, 2, 4])
+            expect(getSessionLastSeenAt('s')).toBe(0)
+            // The list summary now carries the version the hub kept answering with.
+            rerender({ next: version })
+            await act(async () => { await vi.advanceTimersByTimeAsync(5_100) })
+            expect(sent.map(r => r.expectedVersion)).toEqual([0, 2, 4, 6])
+            expect(getSessionLastSeenAt('s')).toBe(3)
+        } finally { disconnect() }
+    })
 })

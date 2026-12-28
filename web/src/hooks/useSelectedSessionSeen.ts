@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, type RefObject } from 'react'
-import { followSessionTail, getSessionManualUnreadAt, markRenderedSessionSeen, markSessionSeen, pendingUnreadId } from '@/lib/sessionLastSeen'
+import { followSessionTail, getSessionLastSeenAt, getSessionManualUnreadAt, markRenderedSessionSeen, markSessionSeen, pendingUnreadId } from '@/lib/sessionLastSeen'
 import { useDocumentVisibility } from './useDocumentVisibility'
 
 /** Dwelling on an open session this long counts as having read it even if the
@@ -29,11 +29,18 @@ export function useSelectedSessionSeen(
     const latest = useRef({ renderedRevision, stateVersion })
     const schedule = useRef<() => void>(undefined)
     useEffect(() => {
-        const changed = latest.current.renderedRevision !== renderedRevision
+        const previous = latest.current
         latest.current = { renderedRevision, stateVersion }
-        // A read-state SSE update alone is not a new viewing action.
-        if (changed) schedule.current?.()
-    }, [renderedRevision, stateVersion])
+        // A read-state update alone is not a new viewing action — unless this
+        // rendered revision is still unacknowledged here (its read was rejected
+        // and rolled back): then the new authoritative version is what lets the
+        // acknowledgement be asked again for the same screen.
+        const retry = previous.stateVersion !== stateVersion
+            && sessionId !== null && renderedRevision !== undefined
+            && getSessionManualUnreadAt(sessionId) === null
+            && getSessionLastSeenAt(sessionId) < renderedRevision
+        if (previous.renderedRevision !== renderedRevision || retry) schedule.current?.()
+    }, [renderedRevision, stateVersion, sessionId])
 
     useEffect(() => {
         const viewport = viewportRef.current
@@ -41,7 +48,10 @@ export function useSelectedSessionSeen(
         if (!enabled || !sessionId || !viewport || !messages) return
         let stopFollowing: (() => void) | undefined
         type Receipt = { revision: number; version: number | undefined; localUnread: string | undefined }
-        let scheduledRevision: number | undefined
+        // The last (rendered revision, observed read-state version) asked for.
+        // A rejected read rolls back and brings a new version: the same screen
+        // can then be acknowledged once more, without asking per layout event.
+        let asked: { revision: number; version: number | undefined } | undefined
         let ready: Receipt | undefined
         const frames = new Set<number>()
         const nextFrame = (callback: () => void) => {
@@ -62,9 +72,13 @@ export function useSelectedSessionSeen(
                 ready = undefined
                 markRenderedSessionSeen(sessionId, receipt.revision, receipt.version, receipt.localUnread)
             }
-            if (scheduledRevision === revision) return
-            scheduledRevision = revision
-            const receipt = { revision, version: latest.current.stateVersion, localUnread: pendingUnreadId(sessionId) }
+            // Already acknowledged here (the local watermark reaches this
+            // revision): nothing left to tell the hub for this screen.
+            if (getSessionLastSeenAt(sessionId) >= revision) return
+            const version = latest.current.stateVersion
+            if (asked && asked.revision === revision && asked.version === version) return
+            asked = { revision, version }
+            const receipt = { revision, version, localUnread: pendingUnreadId(sessionId) }
             // Each rendered revision matures after its own two frames. Layout
             // events never restart that wait or serialize successive revisions.
             nextFrame(() => nextFrame(() => {

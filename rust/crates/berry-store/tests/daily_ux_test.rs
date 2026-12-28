@@ -439,6 +439,66 @@ async fn read_state_is_per_reader_and_tracks_watermark() {
 }
 
 #[tokio::test]
+async fn ack_read_state_is_monotonic_and_never_conflicts() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let store = &db.store;
+    create(store, "ack").await;
+
+    // First read creates the row at the epoch anchor + 1.
+    let first = store
+        .ack_read_state("ack", "default", "user:a", Some("a"), 7, None, 0)
+        .await
+        .unwrap();
+    assert_eq!(first.last_read_seq, 7);
+    assert_eq!(first.version, 2);
+    assert!(!first.manual_unread);
+
+    // A lower acknowledgement with the current version changes nothing.
+    let lowered = store
+        .ack_read_state("ack", "default", "user:a", Some("a"), 3, Some(2), 0)
+        .await
+        .unwrap();
+    assert_eq!(lowered.last_read_seq, 7);
+    assert_eq!(lowered.version, 2);
+
+    // Manual unread -> version 3. A stale read still advances the watermark
+    // (to 12) but keeps the flag it never observed, stepping the version by
+    // exactly one (4) — not by the size of the revision jump.
+    let manual = store
+        .set_manual_unread("ack", "default", "user:a", Some("a"), true, 0)
+        .await
+        .unwrap();
+    assert_eq!(manual.version, 3);
+    let stale = store
+        .ack_read_state("ack", "default", "user:a", Some("a"), 12, Some(2), 0)
+        .await
+        .unwrap();
+    assert_eq!(stale.last_read_seq, 12);
+    assert!(stale.manual_unread);
+    assert_eq!(stale.version, 4);
+
+    // The read that observed version 4 clears the flag and steps to 5.
+    let cleared = store
+        .ack_read_state("ack", "default", "user:a", Some("a"), 12, Some(4), 0)
+        .await
+        .unwrap();
+    assert!(!cleared.manual_unread);
+    assert_eq!(cleared.version, 5);
+
+    // A fresh row in a later epoch is anchored above the old synthesized scheme.
+    let anchored = store
+        .ack_read_state("ack", "default", "user:b", Some("b"), 0, None, 2)
+        .await
+        .unwrap();
+    assert_eq!(anchored.version, 2_000_000_002);
+
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn message_delete_closure_and_truncate() {
     let Some(db) = TempDb::new().await else {
         eprintln!("{SKIP}");
