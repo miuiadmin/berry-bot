@@ -65,6 +65,9 @@ pub struct RunnerHandle {
     /// (`capabilities.localReads`): what a working directory holds is asked
     /// of it. One that did not is not asked, and not waited for.
     pub local: bool,
+    /// Whether the runner said in its hello that it can steer a running turn
+    /// (`capabilities.steer`) instead of only cancelling it.
+    pub steers: bool,
 }
 
 impl RunnerHandle {

@@ -888,6 +888,13 @@ pub enum StreamEvent {
     },
     /// A durable progress event dsh-acp leaves off the wire.
     Notice { session_id: String, notice: Notice },
+    /// The stream plugin's loopback steer server (`/steer`): the runner can
+    /// put a prompt into the running turn's inbox instead of cancelling it.
+    SteerEndpoint {
+        session_id: String,
+        port: u16,
+        token: String,
+    },
 }
 
 impl StreamEvent {
@@ -895,7 +902,8 @@ impl StreamEvent {
         match self {
             StreamEvent::Snapshot { session_id, .. }
             | StreamEvent::End { session_id, .. }
-            | StreamEvent::Notice { session_id, .. } => session_id,
+            | StreamEvent::Notice { session_id, .. }
+            | StreamEvent::SteerEndpoint { session_id, .. } => session_id,
         }
     }
 }
@@ -1014,6 +1022,18 @@ pub fn parse_stream_event(raw: &Value) -> Option<StreamEvent> {
             session_id,
             notice: parse_notice(raw.get("notice")?)?,
         }),
+        ("steer-endpoint", raw) => {
+            let port = raw.get("port")?.as_u64()?;
+            if !(1..=65535).contains(&port) {
+                return None;
+            }
+            let token = bounded(raw.get("token")?, ID_MAX)?;
+            Some(StreamEvent::SteerEndpoint {
+                session_id,
+                port: port as u16,
+                token,
+            })
+        }
         _ => None,
     }
 }

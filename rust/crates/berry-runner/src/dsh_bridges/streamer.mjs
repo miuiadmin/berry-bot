@@ -1,5 +1,6 @@
 
-import { request as post } from 'node:http'
+import { createServer, request as post } from 'node:http'
+import { randomBytes, randomUUID } from 'node:crypto'
 
 export const name = 'berry-assistant-stream'
 export function apply(ctx) {
@@ -8,6 +9,125 @@ export function apply(ctx) {
     delete process.env.BERRY_DSH_STREAM_TOKEN
     delete process.env.BERRY_DSH_STREAM_URL
     if (!url || !token) return
+
+    // A mid-turn steer arrives from the runner on this loopback server; the
+    // agent reference comes from the DSH events the plugin already observes.
+    const steerToken = randomBytes(24).toString('hex')
+    const agents = new Map()
+    let mainSessionId = ''
+    let steerPort = 0
+    let steerAnnounced = false
+    let steerRetryTimer = null
+
+    function announceSteer(sessionId) {
+        if (!sessionId || !steerPort || steerAnnounced || steerRetryTimer) return
+        let attempts = 0
+        const attempt = () => {
+            steerRetryTimer = null
+            if (steerAnnounced || attempts >= 150) return
+            attempts += 1
+            let answered = false
+            const retry = () => {
+                if (steerAnnounced || steerRetryTimer) return
+                steerRetryTimer = setTimeout(attempt, 400)
+                if (steerRetryTimer.unref) steerRetryTimer.unref()
+            }
+            try {
+                const data = JSON.stringify({
+                    type: 'steer-endpoint',
+                    sessionId,
+                    port: steerPort,
+                    token: steerToken,
+                })
+                const call = post(url, {
+                    method: 'POST',
+                    timeout: 5000,
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Content-Length': Buffer.byteLength(data),
+                        Authorization: 'Bearer ' + token,
+                    },
+                }, response => {
+                    answered = true
+                    response.resume()
+                    if (response.statusCode === 200) {
+                        steerAnnounced = true
+                        return
+                    }
+                    retry()
+                })
+                call.once('error', () => { if (!answered) retry() })
+                call.once('timeout', () => { if (!answered) { call.destroy(); retry() } })
+                call.end(data)
+            } catch {
+                retry()
+            }
+        }
+        attempt()
+    }
+
+    function rememberAgent(sessionId, agent) {
+        if (!sessionId || !agent) return
+        if (agents.size > 128) agents.delete(agents.keys().next().value)
+        agents.set(sessionId, agent)
+        if (!mainSessionId) {
+            mainSessionId = sessionId
+            announceSteer(mainSessionId)
+        }
+    }
+
+    const steerServer = createServer((req, res) => {
+        if (req.method !== 'POST' || req.url !== '/steer') {
+            res.writeHead(404).end()
+            return
+        }
+        if (req.headers.authorization !== 'Bearer ' + steerToken) {
+            res.writeHead(401).end()
+            return
+        }
+        let body = ''
+        req.setEncoding('utf8')
+        req.on('data', chunk => {
+            body += chunk
+            if (body.length > 64 * 1024) req.destroy()
+        })
+        req.on('end', () => {
+            try {
+                const data = JSON.parse(body || '{}')
+                const agent = agents.get(String(data.sessionId || ''))
+                if (!agent || typeof agent.steer !== 'function') {
+                    throw new Error('the session is no longer live')
+                }
+                const text = typeof data.text === 'string' ? data.text : ''
+                if (!text.trim()) throw new Error('empty steering prompt')
+                const message = {
+                    id: randomUUID(),
+                    role: 'user',
+                    content: [{ type: 'text', text }],
+                    source: { kind: 'user' },
+                }
+                agent.steer(message)
+                res.writeHead(200, { 'content-type': 'application/json' })
+                res.end('{"ok":true}')
+            } catch (error) {
+                res.writeHead(409, { 'content-type': 'application/json' })
+                res.end(JSON.stringify({ ok: false, error: String(error && error.message ? error.message : error) }))
+            }
+        })
+    })
+    steerServer.on('error', () => {})
+    steerServer.listen(0, '127.0.0.1', () => {
+        const address = steerServer.address()
+        if (address && typeof address === 'object') steerPort = address.port
+        if (mainSessionId) announceSteer(mainSessionId)
+    })
+    if (steerServer.unref) steerServer.unref()
+    try {
+        ctx.on('agent/created', ({ agent }) => {
+            const id = String(agent && agent.session && agent.session.id ? agent.session.id : '')
+            rememberAgent(id, agent)
+        })
+    } catch {}
 
     const INTERVAL_MS = 200
     const MAX_CHARS = 64 * 1024
@@ -212,6 +332,7 @@ export function apply(ctx) {
         try {
             if (!frame || typeof frame !== 'object') return
             const sessionId = String(agent && agent.session && agent.session.id ? agent.session.id : '')
+            if (sessionId) rememberAgent(sessionId, agent)
             const attemptId = typeof frame.attemptId === 'string' ? frame.attemptId : String(frame.attemptId || '')
             if (!sessionId || !attemptId) return
             const key = keyOf(sessionId, attemptId)
@@ -352,6 +473,8 @@ export function apply(ctx) {
         try {
             const sessionId = String(session && session.id ? session.id : '')
             if (!sessionId || !event || typeof event !== 'object') return
+            if (!mainSessionId) mainSessionId = sessionId
+            if (sessionId === mainSessionId) announceSteer(mainSessionId)
             const data = event.data && typeof event.data === 'object' ? event.data : {}
             if (event.type === 'subagent/catalog' || event.type === 'tool-workflow/agent-start') {
                 const childId = typeof data.childId === 'string' ? data.childId : String(data.childId || '')

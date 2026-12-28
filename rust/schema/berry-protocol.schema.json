@@ -26472,6 +26472,24 @@
       ],
       "title": "SourceKind"
     },
+    "SteerParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`hub.steer`: one prompt to put into the current turn's inbox.",
+      "properties": {
+        "prompt": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "prompt"
+      ],
+      "title": "SteerParams",
+      "type": "object"
+    },
     "StreamKind": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "enum": [

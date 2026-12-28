@@ -373,6 +373,12 @@ pub trait AgentAdapter: Send + Sync {
     fn name(&self) -> &'static str;
     /// Forget anything cached for a session the hub dropped.
     fn forget_session(&self, _session_id: &str) {}
+    /// Put a prompt into the running turn's next step (DSH's `agent.steer`).
+    /// Err with a reason when this adapter has no live steer channel; the hub
+    /// then falls back to cancelling and starting a new turn.
+    async fn steer(&self, _session_id: &str, _prompt: &str) -> Result<(), String> {
+        Err("steering is not supported by this adapter".to_string())
+    }
     async fn run_turn(
         &self,
         ctx: TurnContext,

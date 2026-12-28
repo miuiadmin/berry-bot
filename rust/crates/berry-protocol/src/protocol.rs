@@ -37,6 +37,12 @@ pub mod methods {
     /// hub -> runner request: read the machine's agent setup and keys
     /// (`CollectModelSetupRequest` → `CollectModelSetupResponse`).
     pub const HUB_COLLECT: &str = "hub.collect";
+    /// hub -> runner request: put a prompt into the running turn's inbox so
+    /// the agent takes it at its next step instead of cancelling the turn
+    /// (`SteerParams` → `{ok:true}`). The runner answers an error when its
+    /// adapter has no live steer channel; the hub then falls back to
+    /// cancel-and-prompt.
+    pub const HUB_STEER: &str = "hub.steer";
     pub const HUB_PROBE: &str = "hub.probe";
     /// hub -> runner request: make a model call to a gateway on the hub's
     /// behalf, from this machine — for a gateway the hub itself cannot reach
@@ -741,6 +747,14 @@ pub struct PromptCommandParams {
     /// older runners.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
+}
+
+/// `hub.steer`: one prompt to put into the current turn's inbox.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SteerParams {
+    pub session_id: String,
+    pub prompt: String,
 }
 
 /// What the hub states about a session with a prompt.
@@ -3870,5 +3884,19 @@ mod tests {
         let back: BotSummaryDto = serde_json::from_value(v).unwrap();
         assert_eq!(back.bot.name, "Robin");
         assert_eq!(back.counts.workers, 3);
+    }
+
+    #[test]
+    fn a_steer_request_carries_the_session_and_prompt_in_camel_case() {
+        let params = SteerParams {
+            session_id: "sess-1".into(),
+            prompt: "stop and do this instead".into(),
+        };
+        let value = serde_json::to_value(&params).unwrap();
+        assert_eq!(
+            value,
+            json!({"sessionId": "sess-1", "prompt": "stop and do this instead"})
+        );
+        assert_eq!(serde_json::from_value::<SteerParams>(value).unwrap(), params);
     }
 }

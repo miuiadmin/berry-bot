@@ -28,9 +28,10 @@ use sqlx::Row;
 
 use crate::error::ApiError;
 use crate::http::{
-    prompt_session_info, record_command, runner_sender_for_session, send_command_frame, session_cwd,
+    prompt_session_info, record_command, runner_for_session, runner_sender_for_session,
+    send_command_frame, session_cwd,
 };
-use crate::state::{ActiveTurn, AppState, SuspendedTurn, broadcast_event, now_ms};
+use crate::state::{ActiveTurn, AppState, SuspendedTurn, broadcast_event, now_ms, runner_request};
 use crate::ws_util::notification;
 
 /// Read the session's active turn snapshot.
@@ -371,6 +372,93 @@ pub async fn steer_queued_prompt(
     // A steered prompt is dispatched immediately, so an online runner is
     // required; when unavailable the queue is left untouched.
     let runner = runner_sender_for_session(state, session).await?;
+
+    // DSH can take a prompt into the running turn's next step instead of
+    // cancelling the turn (its sidecar bridge exposes agent.steer). Try that
+    // first when the session is on DSH and a turn is active; a runner that
+    // cannot steer answers an error and the old cancel-and-prompt path below
+    // still runs. The hub's active turn and its identity stay unchanged.
+    let steer_runner = if session.agent.as_deref() == Some("dsh")
+        && active_turn(state, session_id).await.is_some()
+    {
+        Some(runner_for_session(state, session).await?)
+    } else {
+        None
+    };
+    if let Some((_, handle)) = steer_runner
+        && handle.steers
+    {
+        let deleted = state
+            .store
+            .delete_queued_prompt(session_id, client_message_id)
+            .await
+            .map_err(ApiError::from_store)?;
+        if !deleted {
+            return Err(not_in_queue_error(state, session_id, client_message_id).await);
+        }
+        let steer = runner_request(
+            state,
+            &handle,
+            methods::HUB_STEER,
+            serde_json::json!({"sessionId": session_id, "prompt": item.prompt}),
+            std::time::Duration::from_secs(5),
+        )
+        .await;
+        match steer {
+            Ok(_) => {
+                if let Err(err) = state
+                    .store
+                    .resequence_queued_prompt(session_id, client_message_id)
+                    .await
+                {
+                    tracing::warn!(
+                        error = %err,
+                        session_id = %session_id,
+                        "failed to re-sequence steered prompt projection"
+                    );
+                }
+                let event = build_hub_event(
+                    session_id,
+                    "prompt.steered",
+                    &item.client_message_id,
+                    BerryEventPayload::PromptSteered {
+                        client_message_id: Some(item.client_message_id.clone()),
+                        local_id: Some(item.client_message_id.clone()),
+                    },
+                );
+                if let Err(err) = append_hub_event(state, session_id, event).await {
+                    tracing::warn!(
+                        error = %err,
+                        session_id = %session_id,
+                        "the steered prompt reached the agent but its event could not be recorded"
+                    );
+                }
+                if let Err(err) = state
+                    .store
+                    .set_message_delivery_state(session_id, &item.client_message_id, "dispatched")
+                    .await
+                {
+                    tracing::warn!(
+                        error = %err,
+                        session_id = %session_id,
+                        "failed to mark steered message state"
+                    );
+                }
+                return Ok(QueuedPromptActionResponse {
+                    client_message_id: item.client_message_id,
+                    state: "steered".to_string(),
+                });
+            }
+            Err(err) => {
+                tracing::debug!(
+                    session_id = %session_id,
+                    error = %err.code,
+                    "runner cannot steer mid-turn; cancelling and starting a new turn"
+                );
+                restore_queue_row(state, &item, session_id).await;
+            }
+        }
+    }
 
     // Remove the row from the durable queue. `false` means it was concurrently
     // dispatched/cancelled elsewhere -> existing not-queued errors.

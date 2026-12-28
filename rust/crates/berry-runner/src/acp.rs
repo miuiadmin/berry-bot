@@ -65,6 +65,14 @@ fn question_timeout_from_env() -> Duration {
         .unwrap_or(DEFAULT_QUESTION_TIMEOUT)
 }
 
+/// Where a live dsh process listens for mid-turn steers.
+#[derive(Debug, Clone)]
+struct SteerEndpoint {
+    native_session_id: String,
+    port: u16,
+    token: String,
+}
+
 pub struct AcpAdapter {
     command: Vec<String>,
     permission_mode: PermissionMode,
@@ -85,6 +93,9 @@ pub struct AcpAdapter {
     /// the same session skips spawning node+dsh and replaying the whole
     /// session log through `session/resume`.
     warm: Mutex<HashMap<String, WarmProcess>>,
+    /// Loopback steer endpoints reported by kept dsh stream plugins, by Berry
+    /// session id. A warm process owns its endpoint across turns.
+    steer_endpoints: Arc<Mutex<HashMap<String, SteerEndpoint>>>,
 }
 
 impl AcpAdapter {
@@ -103,6 +114,7 @@ impl AcpAdapter {
             flavor: None,
             dsh_bridges: None,
             warm: Mutex::new(HashMap::new()),
+            steer_endpoints: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -669,6 +681,7 @@ impl AcpTurnState {
                     self.say_text(&delta, events);
                 }
             }
+            StreamEvent::SteerEndpoint { .. } => {}
             StreamEvent::End {
                 attempt_id,
                 committed,
@@ -3066,9 +3079,44 @@ impl AgentAdapter for AcpAdapter {
     }
 
     fn forget_session(&self, session_id: &str) {
+        lock_or_recover(&self.steer_endpoints).remove(session_id);
         let warm = lock_or_recover(&self.warm).remove(session_id);
         if let Some(warm) = warm {
             retire_warm(warm);
+        }
+    }
+
+    async fn steer(&self, session_id: &str, prompt: &str) -> Result<(), String> {
+        let endpoint = lock_or_recover(&self.steer_endpoints)
+            .get(session_id)
+            .cloned()
+            .ok_or_else(|| "this session has no live DSH steer channel".to_string())?;
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .map_err(|err| err.to_string())?;
+        let response = client
+            .post(format!("http://127.0.0.1:{}/steer", endpoint.port))
+            .bearer_auth(&endpoint.token)
+            .json(&json!({
+                "sessionId": endpoint.native_session_id,
+                "text": prompt,
+            }))
+            .send()
+            .await
+            .map_err(|err| {
+                lock_or_recover(&self.steer_endpoints).remove(session_id);
+                format!("the DSH steer channel did not answer: {err}")
+            })?;
+        if response.status().is_success() {
+            Ok(())
+        } else {
+            let status = response.status();
+            let body = response.text().await.unwrap_or_default();
+            if status.as_u16() == 409 || status.as_u16() == 404 {
+                lock_or_recover(&self.steer_endpoints).remove(session_id);
+            }
+            Err(format!("DSH refused the steer ({status}): {body}"))
         }
     }
 
@@ -3215,7 +3263,25 @@ impl AgentAdapter for AcpAdapter {
             let on_stream = stream.then(|| {
                 let state = state.clone();
                 let events = events.clone();
+                let steer_endpoints = self.steer_endpoints.clone();
+                let berry_session_id = ctx.session_id.clone();
                 Arc::new(move |event: crate::dsh_bridges::StreamEvent| {
+                    if let crate::dsh_bridges::StreamEvent::SteerEndpoint {
+                        session_id,
+                        port,
+                        token,
+                    } = &event
+                    {
+                        lock_or_recover(&steer_endpoints).insert(
+                            berry_session_id.clone(),
+                            SteerEndpoint {
+                                native_session_id: session_id.clone(),
+                                port: *port,
+                                token: token.clone(),
+                            },
+                        );
+                        return;
+                    }
                     lock_or_recover(&state).apply_stream(event, &events);
                 }) as crate::dsh_bridges::OnStream
             });

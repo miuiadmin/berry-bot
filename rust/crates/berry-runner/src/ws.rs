@@ -35,8 +35,8 @@ use berry_protocol::{
     LocalResponse, PlanResponseCommandParams, PromptCommandParams, PromptSession,
     RespondPermissionParams, RespondQuestionParams, RpcError, RpcNotification, RpcRequest,
     RunnerActiveTurn, RunnerCommandReceipt, RunnerEventBatch, RunnerHello,
-    RunnerTerminalOpenParams, RunnerUpgradeParams, SessionConfigCommandParams, TerminalCloseParams,
-    TerminalInputParams, TerminalResizeParams,
+    RunnerTerminalOpenParams, RunnerUpgradeParams, SessionConfigCommandParams, SteerParams,
+    TerminalCloseParams, TerminalInputParams, TerminalResizeParams,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
@@ -548,6 +548,9 @@ async fn run_once_inner(
                     // This runner answers `hub.local`: what its working
                     // directories hold (skills, files, Git) for the page.
                     "localReads": true,
+                    // DSH's stream plugin exposes agent.steer; hub.steer may
+                    // put a prompt into a running turn's next step.
+                    "steer": true,
                     // This runner can be brought to a build the hub keeps
                     // (`runner.upgrade`): the platform it runs on, the hash
                     // of the executable it is, and what its build was called.
@@ -632,6 +635,9 @@ async fn run_once_inner(
     // Attach the live outbound queue, then replay any spooled offline events
     // in protocol batches (≤256 events) as `runner.event` requests.
     shared.outbox.attach(out_tx.clone());
+    // Receipts for turns that ended while the hub was away go out on this
+    // connection (queued before the event loop starts, after the replay).
+    shared.outbox.flush_receipt_frames().await;
     // PTYs go out on this connection.
     {
         let mut terminals = shared.terminals.write().unwrap_or_else(|e| e.into_inner());
@@ -1046,6 +1052,50 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
                 Err(err) => tracing::warn!(error = %err, "invalid relay hold params"),
             }
         }
+        methods::HUB_STEER => {
+            // Put a prompt into the running turn's next step (DSH `agent.steer`)
+            // instead of cancelling the turn. Answered like any hub request;
+            // an error tells the hub to fall back to cancel-and-prompt.
+            let id = frame.id.clone().unwrap_or_default();
+            let params = frame.params.clone().unwrap_or(Value::Null);
+            let outbox = shared.outbox.clone();
+            let shared = shared.clone();
+            tokio::spawn(async move {
+                let reply = match serde_json::from_value::<SteerParams>(params) {
+                    Ok(params) => {
+                        let has_turn =
+                            lock_or_recover(&shared.active).contains_key(&params.session_id);
+                        let adapter = lock_or_recover(&shared.sessions)
+                            .get(&params.session_id)
+                            .map(|runner| runner.adapter().clone());
+                        let result = if !has_turn {
+                            Err("the session has no active turn to steer".to_string())
+                        } else {
+                            match adapter {
+                                Some(adapter) => {
+                                    adapter.steer(&params.session_id, &params.prompt).await
+                                }
+                                None => Err("the session has no active runner".to_string()),
+                            }
+                        };
+                        match result {
+                            Ok(()) => json!({"id": id, "result": {"ok": true}}),
+                            Err(message) => json!({
+                                "id": id,
+                                "error": {"code": "steer_unavailable", "message": message}
+                            }),
+                        }
+                    }
+                    Err(err) => json!({
+                        "id": id,
+                        "error": {"code": "invalid_params", "message": err.to_string()}
+                    }),
+                };
+                if let Ok(text) = serde_json::to_string(&reply) {
+                    let _ = outbox.send_raw(text).await;
+                }
+            });
+        }
         methods::HUB_LOCAL => {
             // Something done on this machine for a session and answered here
             // (`local.rs`). It reads the disk and may run `git`, so it runs off
@@ -1323,7 +1373,14 @@ async fn send_receipt(out: &Arc<Outbox>, command_id: &str, state: &str, error: O
             error,
         })),
     };
-    send_json(out, &receipt).await;
+    match serde_json::to_string(&receipt) {
+        Ok(text) => {
+            // Kept and sent on the next connection when none is attached: a
+            // turn that ended while the hub was away still reports its fate.
+            out.send_receipt_frame(command_id, text).await;
+        }
+        Err(err) => tracing::warn!(error = %err, "failed to serialize command receipt"),
+    }
 }
 
 /// Answer an unparseable / invalid hub command with a `rejected` receipt when

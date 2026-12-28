@@ -45,6 +45,14 @@ pub fn advertised_local(capabilities: Option<&Value>) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether a runner advertises mid-turn steering (`capabilities.steer`).
+pub fn advertised_steer(capabilities: Option<&Value>) -> bool {
+    capabilities
+        .and_then(|capabilities| capabilities.get("steer"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
 /// The runners connected at the moment of the snapshot, by machine id.
 #[derive(Clone, Default)]
 pub struct MachineDirectory {
@@ -108,6 +116,7 @@ mod tests {
             keeps_turns: false,
             relays: false,
             local: false,
+            steers: false,
         }
     }
 
