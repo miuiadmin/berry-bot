@@ -440,7 +440,7 @@ describe('legacy route table — messages pagination (timeline cursor)', () => {
         expect((res.json.messages as Array<Record<string, unknown>>).map((m) => m.seq)).toEqual([601, 602])
         expect(res.json.page).toMatchObject({
             direction: 'before', limit: 200, epoch: 7, reset: false,
-            nextBeforeSeq: 601, nextBeforeAt: 7010, snapshotHeadSeq: 602, snapshotHeadAt: 7020,
+            nextBeforeSeq: 601, nextBeforeAt: 5000, snapshotHeadSeq: 602, snapshotHeadAt: 7020,
             hasMore: true
         })
     })

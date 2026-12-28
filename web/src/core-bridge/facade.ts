@@ -1719,7 +1719,9 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
             epoch,
             reset: false,
             nextBeforeSeq,
-            nextBeforeAt: nextBeforeSeq !== null ? (firstAt ?? lastAt ?? 0) : null,
+            nextBeforeAt: nextBeforeSeq !== null
+                ? Math.min(firstAt ?? lastAt ?? 0, beforeAt ?? Number.MAX_SAFE_INTEGER)
+                : null,
             nextAfterSeq: null,
             nextAfterAt: null,
             snapshotHeadSeq: headPos?.seq ?? null,
@@ -1742,7 +1744,9 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
             epoch,
             reset: false,
             nextBeforeSeq,
-            nextBeforeAt: nextBeforeSeq !== null ? (firstAt ?? lastAt ?? 0) : null,
+            nextBeforeAt: nextBeforeSeq !== null
+                ? Math.min(firstAt ?? lastAt ?? 0, beforeAt ?? Number.MAX_SAFE_INTEGER)
+                : null,
             nextAfterSeq: null,
             nextAfterAt: null,
             snapshotHeadSeq: lastProjectedPos?.seq ?? null,
@@ -1760,7 +1764,9 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
         nextBeforeSeq: null,
         nextBeforeAt: null,
         nextAfterSeq,
-        nextAfterAt: nextAfterSeq !== null ? (lastAt ?? firstAt ?? 0) : null,
+        nextAfterAt: nextAfterSeq !== null
+            ? Math.max(lastAt ?? firstAt ?? 0, afterAt ?? Number.MIN_SAFE_INTEGER)
+            : null,
         snapshotHeadSeq: headPos?.seq ?? null,
         snapshotHeadAt: headPos?.at ?? null,
         hasMore: raw.hasMoreAfter === true
