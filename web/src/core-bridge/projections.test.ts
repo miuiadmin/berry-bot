@@ -1290,6 +1290,38 @@ describe('W1.6 legacy three-family raw history through the old normalizer', () =
     })
 })
 
+describe('K1-3 contract: protocol fields are read, never approximated', () => {
+    it('readState is the hub read state — watermark, manual-unread flag and version as stated', () => {
+        const readDto = { ...dto, lastReadSeq: 7, manualUnread: true, readStateVersion: 42 }
+        expect(projectSessionSummary(readDto, null).readState).toEqual({ readRevision: 7, manualUnread: true, version: 42 })
+        expect(projectSession(readDto, null).readState).toEqual({ readRevision: 7, manualUnread: true, version: 42 })
+        expect(normalizeSessionDto(readDto)).toMatchObject({ lastReadSeq: 7, manualUnread: true, readStateVersion: 42 })
+    })
+
+    it('contentRevision is the hub transcriptSeq (clamped to the head), not the event-log head', () => {
+        const withTranscript = { ...dto, lastSeq: 100, transcriptSeq: 40 }
+        expect(projectSessionSummary(withTranscript, { ...view, lastSeq: 100 }).contentRevision).toBe(40)
+        expect(projectSession(withTranscript, null).contentRevision).toBe(40)
+        // An older hub that states no transcriptSeq: the head stands.
+        expect(projectSessionSummary({ ...dto, lastSeq: 100 }, null).contentRevision).toBe(100)
+    })
+
+    it('unreadCount comes from the hub row as stated', () => {
+        expect(projectSessionListItem({ ...dto, unreadCount: 3, lastSeq: 99, lastReadSeq: 0 }).unreadCount).toBe(3)
+        expect(projectSessionListItem({ ...dto, unreadCount: 0, lastSeq: 99, lastReadSeq: 99 }).unreadCount).toBe(0)
+    })
+
+    it('active and thinking follow the hub availability and turn fields', () => {
+        const unavailable = { ...dto, thinking: true, activeTurnId: 'turn7', availability: { state: 'unavailable', reason: 'machine_offline' } }
+        expect(projectSessionSummary(unavailable, null).active).toBe(false)
+        const ready = { ...dto, availability: { state: 'ready' } }
+        expect(projectSessionSummary(ready, null).active).toBe(true)
+        const turn = { ...dto, thinking: true, activeTurnId: 'turn9', activeTurnStatus: 'running', activeTurnStartedAt: 4321 }
+        expect(projectSessionSummary(turn, null)).toMatchObject({ thinking: true, activeAt: 4321 })
+        expect(projectSession(turn, null)).toMatchObject({ thinking: true, activeTurnStartedAt: 4321 })
+    })
+})
+
 describe('W1.6 tool message synthesis (ToolCallRecord → old tool_use/tool_result rows)', () => {
     const tool = {
         callId: 'c1', name: 'Bash', title: 'Run tests', kind: 'execute',

@@ -3,6 +3,7 @@
 > 状态：**W1.6 已落代码（实时事件完整性、工具卡/消息历史、终端 `/ws/v1/terminal` 接入、snapshot 原子落座）**；feature flag 默认 `old`，旧链路零破坏。W1.5-C 真烟测与 Gaps 12 的 hub 跨会话消息 id 阻断缺陷沿用其记录（另见 hub migration `0011_messages_session_scoped_pk`）。
 > 设计依据：`/Users/murongcheng/code/test/文档/技术调研/Berry-旧Web改造-W1桥接设计.md`（§2 config/auth、§3 数据分流点、§5 实时/SSE/重连、§6 W1 第一片 + W1.5 接线）。
 > 协议真源：`rust/docs/protocol-v1.md`、`rust/crates/berry-hub/src/*`、`rust/crates/berry-client-core/src/*`、`rust/crates/berry-client-wasm/pkg/*.d.ts`。
+> 投影契约（K1-3）：[`PROJECTION_CONTRACT.md`](./PROJECTION_CONTRACT.md) — 每个旧壳字段对应哪个协议字段 / 测试；桥接不得自行近似协议字段（lint：`scripts/check-pitfalls.ts` 的 `no-bridge-protocol-approximation`）。
 
 > **W1.5-C 小修（真实烟测驱动，仅 `core-bridge/**`）**：① `projections.ts`：hub 把 user prompt 存成 `id === localId` 且 `invokedAt: null` → 旧窗口当成「乐观/等待 pickup」行（渲染在底部 pending 区并报「正在核实这条消息是否已执行」、顺序错乱）→ `dispatched/sent` 的 user 行投影为已结算行（置 `invokedAt=createdAt`，`id===localId` 时去掉 `localId`；`cancelled`→`failed`）。② `events.ts` 新增 `publishBridgeEvent` / `CoreEventHub.publish`：门面为**直接 dispatch** 的 prompt 合成 `messages-consumed`（真实 hub 只对排队 prompt 发 `prompt.consumed`）→ 发送后用户气泡立刻进入时间线。③ `facade.ts`：`POST /api/sessions/:id/effort` 与 `GET /api/voice/backend` 改为安全 no-op（此前开任何会话都因自动补最高 effort 而弹「更改尚未确认」501 toast / console error）。
 
