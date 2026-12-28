@@ -1,5 +1,6 @@
 import type { SessionSummary } from '@/types/api'
-import { hasUnseenContent } from '@/lib/sessionLastSeen'
+import { hasUnseenContent, isFollowingSessionTail } from '@/lib/sessionLastSeen'
+import { attentionSummaryJson, getWasmSemantics } from '@/lib/semantics'
 
 export type SessionAttention =
     | { kind: 'permission' }
@@ -11,11 +12,32 @@ function hasManualUnreadMarker(value: number | null | undefined): value is numbe
     return typeof value === 'number' && Number.isFinite(value)
 }
 
+function manualUnreadGiven(options: { manualUnreadAt?: number | null }): { given: boolean; value: number | null } {
+    if (options.manualUnreadAt === undefined) return { given: false, value: null }
+    return { given: true, value: options.manualUnreadAt }
+}
+
 /** True when the session has activity newer than the operator's last-seen watermark. */
 export function sessionIsUnread(
     summary: SessionSummary,
     options: { lastSeenAt: number; manualUnreadAt?: number | null }
 ): boolean {
+    const wasm = getWasmSemantics()
+    if (wasm) {
+        try {
+            const manual = manualUnreadGiven(options)
+            const out = JSON.parse(wasm.sessionAttentionJson(
+                attentionSummaryJson(summary),
+                options.lastSeenAt,
+                manual.given,
+                manual.value,
+                isFollowingSessionTail(summary.id)
+            )) as { unread?: boolean }
+            if (typeof out.unread === 'boolean') return out.unread
+        } catch {
+            /* fall back to the TS implementation */
+        }
+    }
     const manualUnread = options.manualUnreadAt === undefined
         ? summary.readState?.manualUnread === true
         : hasManualUnreadMarker(options.manualUnreadAt)
@@ -27,6 +49,26 @@ export function classifySessionAttention(
     summary: SessionSummary,
     options: { selected: boolean; lastSeenAt: number; manualUnreadAt?: number | null }
 ): SessionAttention | null {
+    const wasm = getWasmSemantics()
+    if (wasm) {
+        try {
+            const manual = manualUnreadGiven(options)
+            const out = JSON.parse(wasm.sessionAttentionJson(
+                attentionSummaryJson(summary),
+                options.lastSeenAt,
+                manual.given,
+                manual.value,
+                isFollowingSessionTail(summary.id)
+            )) as { attention?: string | null }
+            if (out.attention === null || out.attention === undefined) return null
+            if (out.attention === 'permission' || out.attention === 'input'
+                || out.attention === 'background' || out.attention === 'unread') {
+                return { kind: out.attention }
+            }
+        } catch {
+            /* fall back to the TS implementation */
+        }
+    }
     // Requests left on an archived session can no longer be answered.
     const pendingRequestKinds = summary.active && Array.isArray(summary.pendingRequestKinds)
         ? summary.pendingRequestKinds

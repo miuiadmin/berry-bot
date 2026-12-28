@@ -1,5 +1,7 @@
 import type { SessionSummary } from '@/types/api'
 import type { SessionListSort, SessionListView } from '@/hooks/useSessionListView'
+import { compareSessionSummaries } from '@berry/protocol'
+import { getWasmSemantics, orderFieldsJson } from '@/lib/semantics'
 
 type OrderFields = Pick<SessionSummary, 'id' | 'active' | 'createdAt' | 'lastUserMessageAt'>
 
@@ -50,4 +52,66 @@ export function createSessionComparator(view: Pick<SessionListView, 'sort' | 'ac
             || (b.createdAt ?? 0) - (a.createdAt ?? 0)
             || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
     }
+}
+
+/**
+ * Sort rows for the list view (`last-message` / `created`, active first or
+ * not) through the shared Rust predicate when the Berry Core wasm is loaded;
+ * the TS comparator stands in before that (the same golden fixture holds both).
+ */
+export function sortSessionsForList<T extends OrderFields>(
+    sessions: readonly T[],
+    view: Pick<SessionListView, 'sort' | 'activeFirst'>
+): T[] {
+    const wasm = getWasmSemantics()
+    if (wasm) {
+        try {
+            const byId = new Map(sessions.map((session) => [session.id, session]))
+            const payload = JSON.stringify(sessions.map(orderFieldsJson))
+            const sorted = JSON.parse(
+                wasm.sortSessionsJson(payload, view.sort === 'created' ? 'created' : 'last-message', view.activeFirst)
+            ) as Array<{ id?: string }>
+            if (Array.isArray(sorted) && sorted.length === sessions.length) {
+                const out: T[] = []
+                for (const row of sorted) {
+                    const original = typeof row.id === 'string' ? byId.get(row.id) : undefined
+                    if (original) out.push(original)
+                }
+                if (out.length === sessions.length) return out
+            }
+        } catch {
+            /* fall back to the TS comparator */
+        }
+    }
+    const compare = createSessionComparator(view)
+    return [...sessions].sort((a, b) => compare(a as unknown as SessionSummary, b as unknown as SessionSummary))
+}
+
+/**
+ * Sort session summaries by the shared summary order (global pin > project
+ * pin > recent user activity > created > id) through wasm when loaded.
+ */
+export function sortSessionSummaries<T extends Pick<SessionSummary,
+    'id' | 'createdAt' | 'lastUserMessageAt' | 'pinned' | 'globalPinned'>>(
+    sessions: readonly T[]
+): T[] {
+    const wasm = getWasmSemantics()
+    if (wasm) {
+        try {
+            const byId = new Map(sessions.map((session) => [session.id, session]))
+            const payload = JSON.stringify(sessions.map(orderFieldsJson))
+            const sorted = JSON.parse(wasm.sortSessionsJson(payload, 'summary', false)) as Array<{ id?: string }>
+            if (Array.isArray(sorted) && sorted.length === sessions.length) {
+                const out: T[] = []
+                for (const row of sorted) {
+                    const original = typeof row.id === 'string' ? byId.get(row.id) : undefined
+                    if (original) out.push(original)
+                }
+                if (out.length === sessions.length) return out
+            }
+        } catch {
+            /* fall back to the TS comparator */
+        }
+    }
+    return [...sessions].sort(compareSessionSummaries)
 }

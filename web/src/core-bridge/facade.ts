@@ -12,7 +12,8 @@
  * `activeBridge`, `dispose`) and the auth bridge (`CoreAuth`).
  */
 
-import { AGENT_MESSAGE_PAYLOAD_TYPE, DEFAULT_PR_CHIP_DISPLAY, compareSessionSummaries } from '@berry/protocol'
+import { AGENT_MESSAGE_PAYLOAD_TYPE, DEFAULT_PR_CHIP_DISPLAY } from '@berry/protocol'
+import { sortSessionSummaries } from '@/lib/sessionListOrder'
 import type { PrChipDisplayProfile, MachineMetadata } from '@berry/protocol'
 import type {
     AuthResponse,
@@ -801,8 +802,7 @@ async function summarizeBridgeSessions(
         if (vm) summaries.push(asSummary(projectSessionSummary(dto, vm.raw, projectionCtx)))
         else summaries.push(asSummary(projectSessionSummary(dto, null, projectionCtx)))
     }
-    summaries.sort(compareSessionSummaries)
-    return summaries
+    return sortSessionSummaries(summaries)
 }
 
 async function listSummaries(ctx: RouteContext, limit: number = 500, onlineIds?: ReadonlySet<string>): Promise<SessionSummary[]> {

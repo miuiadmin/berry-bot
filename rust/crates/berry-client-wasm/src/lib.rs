@@ -23,6 +23,7 @@
 //! so its logic can be unit-tested with `cargo test -p berry-client-wasm`.
 
 pub mod core;
+pub mod semantics;
 
 pub use core::{BerryCore, CoreError};
 
@@ -237,6 +238,67 @@ mod web {
     #[wasm_bindgen(js_name = coreVersion)]
     pub fn core_version() -> String {
         crate::CORE_VERSION.to_string()
+    }
+
+    fn to_js_msg(err: String) -> JsValue {
+        JsValue::from_str(&err)
+    }
+
+    /// Shared list ordering over a session row JSON array (K1-1/K1-2).
+    #[wasm_bindgen(js_name = sortSessionsJson)]
+    pub fn sort_sessions_json(
+        sessions_json: &str,
+        mode: &str,
+        active_first: bool,
+    ) -> Result<String, JsValue> {
+        crate::semantics::sort_sessions_json(sessions_json, mode, active_first).map_err(to_js_msg)
+    }
+
+    /// `{unread, attention}` for one session summary (K1-1/K1-2).
+    #[wasm_bindgen(js_name = sessionAttentionJson)]
+    pub fn session_attention_json(
+        summary_json: &str,
+        last_seen_at: f64,
+        manual_unread_given: bool,
+        manual_unread_at: Option<f64>,
+        tail_followed: bool,
+    ) -> Result<String, JsValue> {
+        crate::semantics::session_attention_json(
+            summary_json,
+            last_seen_at as i64,
+            manual_unread_given,
+            manual_unread_at.map(|value| value as i64),
+            tail_followed,
+        )
+        .map_err(to_js_msg)
+    }
+
+    /// The row's job verdict (`live` / `stale` / `none` / null without a clock).
+    #[wasm_bindgen(js_name = sessionJobStateJson)]
+    pub fn session_job_state_json(
+        summary_json: &str,
+        now: Option<f64>,
+    ) -> Result<Option<String>, JsValue> {
+        crate::semantics::session_job_state_json(summary_json, now.map(|value| value as i64))
+            .map(|state| state.map(str::to_string))
+            .map_err(to_js_msg)
+    }
+
+    /// `attachedJobClaim` for a bare job row.
+    #[wasm_bindgen(js_name = attachedJobClaimJson)]
+    pub fn attached_job_claim_json(
+        job_json: &str,
+        now: Option<f64>,
+    ) -> Result<Option<String>, JsValue> {
+        crate::semantics::attached_job_claim_json(job_json, now.map(|value| value as i64))
+            .map(|state| state.map(str::to_string))
+            .map_err(to_js_msg)
+    }
+
+    /// Every "in progress" flag of a row at `now`.
+    #[wasm_bindgen(js_name = sessionInProgressJson)]
+    pub fn session_in_progress_json(summary_json: &str, now: f64) -> Result<String, JsValue> {
+        crate::semantics::session_in_progress_json(summary_json, now as i64).map_err(to_js_msg)
     }
 }
 

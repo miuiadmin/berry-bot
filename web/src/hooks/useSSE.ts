@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import { sortSessionSummaries } from '@/lib/sessionListOrder'
 import {
-    compareSessionSummaries,
     computePendingRequestKinds,
     computePendingRequests,
     computePendingRequestsCount,
@@ -860,8 +860,7 @@ export function useSSE(options: {
                 } else {
                     nextSessions.push(summary)
                 }
-                nextSessions.sort(compareSessionSummaries)
-                return { ...previous, sessions: nextSessions }
+                return { ...previous, sessions: sortSessionSummaries(nextSessions) }
             })
         }
 
@@ -958,8 +957,7 @@ export function useSSE(options: {
                     return previous
                 }
                 nextSessions[index] = nextSummary
-                nextSessions.sort(compareSessionSummaries)
-                return { ...previous, sessions: nextSessions }
+                return { ...previous, sessions: sortSessionSummaries(nextSessions) }
             })
             return patched
         }

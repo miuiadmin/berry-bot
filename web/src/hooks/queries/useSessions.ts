@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { compareSessionSummaries } from '@berry/protocol'
+import { sortSessionSummaries } from '@/lib/sessionListOrder'
 import { mergeReadState } from '@/lib/protocolLite'
 import type { ApiClient } from '@/api/client'
 import type { SessionsResponse, SessionSummary } from '@/types/api'
@@ -132,14 +132,14 @@ export function useSessions(api: ApiClient | null, options: UseSessionsOptions =
             const cached = new Map(current?.sessions.map(s => [s.id, s]))
             const withClocks: SessionsResponse = {
                 ...response,
-                sessions: response.sessions.map(session => {
+                sessions: sortSessionSummaries(response.sessions.map(session => {
                     const prior = cached.get(session.id)
                     return { ...session,
                         lastUserMessageAt: Math.max(prior?.lastUserMessageAt ?? 0, session.lastUserMessageAt ?? 0) || undefined,
                         contentRevision: Math.max(prior?.contentRevision ?? 0, session.contentRevision ?? 0),
                         readState: mergeReadState(prior?.readState, session.readState)
                     }
-                }).sort(compareSessionSummaries)
+                }))
             }
             const reconciled = reconcileAttachedJobsFromCache(withClocks, current)
             if (isIndexedDbAvailable()) {

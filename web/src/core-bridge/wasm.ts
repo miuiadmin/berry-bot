@@ -13,6 +13,7 @@
  */
 
 import { CoreBridgeError, errorMessage } from './transport'
+import { registerWasmSemantics } from '@/lib/semantics'
 
 /** Minimal `BerryCoreWasm` surface the bridge relies on (see pkg/*.d.ts). */
 export interface CoreHandle {
@@ -118,6 +119,9 @@ export async function loadBerryCore(options: LoadBerryCoreOptions = {}): Promise
         }
         const wasmUrl = options.wasmUrl ?? defaultWasmBinaryUrl()
         await initFn({ module_or_path: wasmUrl })
+        // The pure shared semantics (K1-2): the shell asks these instead of
+        // its own TS copies once the module is live.
+        registerWasmSemantics(mod)
         return createWasmCoreHandle(mod)
     } catch (error) {
         if (error instanceof CoreBridgeError) throw error

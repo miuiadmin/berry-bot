@@ -130,7 +130,8 @@ import {
     compareDescWithKeyTiebreak,
     compareSessionsByOrderKeyDesc
 } from '@berry/protocol'
-import { createSessionComparator, getSessionSortKey } from '@/lib/sessionListOrder'
+import { createSessionComparator, getSessionSortKey, sortSessionsForList } from '@/lib/sessionListOrder'
+import { isPinnedInProgressSession as isPinnedInProgressSessionShared } from '@/lib/sessionInProgress'
 import { classifySessionAttention, sessionIsUnread } from '@/lib/sessionAttention'
 import {
     getSessionLastSeenAt,
@@ -315,6 +316,8 @@ export function isPinnedInProgressSession(
     mode: PinInProgressMode,
     now = Date.now()
 ): boolean {
+    // The shared predicate (wasm-backed when Berry Core is loaded).
+    if (isPinnedInProgressSessionShared(session, mode, now)) return true
     if (mode === 'off') {
         return false
     }
@@ -2776,8 +2779,8 @@ export function SessionList(props: {
         if (searchScoreIndex && hasTextQuery) {
             return sortSessionsBySearchRelevance(pinned, searchScoreIndex)
         }
-        return [...pinned].sort(listComparator)
-    }, [machineFilteredSessions, searchScoreIndex, hasTextQuery, listComparator])
+        return sortSessionsForList(pinned, listView)
+    }, [machineFilteredSessions, searchScoreIndex, hasTextQuery, listView])
     const runningSessions = useMemo(() => {
         const byRelevanceOrRecent = (a: SessionSummary, b: SessionSummary) => {
             if (searchScoreIndex && hasTextQuery) {

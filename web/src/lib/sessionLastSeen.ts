@@ -305,6 +305,11 @@ function tellWithoutWriting(sessionId: string, request: SessionReadStateRequest)
 
 /** A visible chat following its tail acknowledges output as it renders. Until
  * that lands, hide the session's ordinary dot rather than flash it per message. */
+/** Whether a chat is following this session's tail (no unread for new output). */
+export function isFollowingSessionTail(sessionId: string): boolean {
+    return tailFollowers.has(sessionId)
+}
+
 export function followSessionTail(sessionId: string): () => void {
     tailFollowers.set(sessionId, (tailFollowers.get(sessionId) ?? 0) + 1)
     notify()

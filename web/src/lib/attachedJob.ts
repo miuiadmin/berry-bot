@@ -1,4 +1,6 @@
 import type { AttachedJob, AttachedJobPrimaryState } from '@berry/protocol'
+import type { SessionSummary } from '@/types/api'
+import { attentionSummaryJson, getWasmSemantics } from '@/lib/semantics'
 
 import { attachedJobPrimaryState, attachedJobStateHolds, isAttachedJobStale } from '@berry/protocol'
 export { ATTACHED_JOB_STALE_MS, isAttachedJobLive, isAttachedJobStale } from '@berry/protocol'
@@ -36,6 +38,15 @@ export function sessionJobState(
     // "Stopped". Callers keep the meter chip (that is `attachedJob`, a fact from when the
     // row was written) and drop the sentence that would be a guess.
     if (now === null || now === undefined) return null
+    const wasm = getWasmSemantics()
+    if (wasm) {
+        try {
+            const state = wasm.sessionJobStateJson(attentionSummaryJson(session as unknown as SessionSummary), now)
+            if (state === 'live' || state === 'stale' || state === 'none') return state
+        } catch {
+            /* fall back to the TS implementation */
+        }
+    }
     if (session.attachedJobState !== undefined) {
         return attachedJobStateHolds(
             { state: session.attachedJobState, liveUntil: session.attachedJobLiveUntil ?? null },
