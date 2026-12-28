@@ -683,6 +683,45 @@ impl Store {
         Ok(res.rows_affected())
     }
 
+    /// The runner accepted the prompt command: its projected user message
+    /// moves from `sent` (handed over, no receipt yet) to `dispatched`, and
+    /// the session row stops waiting for this receipt — one transaction, so a
+    /// hub that dies between the two never leaves the prompt `sent`.
+    pub async fn accept_dispatched_command(&self, command_id: &str) -> Result<u64> {
+        let mut tx = self.pool.begin().await?;
+        let rows = sqlx::query(
+            "SELECT id, active_prompt_message_id FROM sessions \
+             WHERE dispatched_command_id = ? FOR UPDATE",
+        )
+        .bind(command_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut accepted = 0u64;
+        for row in &rows {
+            let session_id: String = row.try_get("id")?;
+            let message_id: Option<String> = row.try_get("active_prompt_message_id")?;
+            if let Some(message_id) = message_id.filter(|id| !id.trim().is_empty()) {
+                sqlx::query(
+                    "UPDATE messages SET delivery_state = 'dispatched' \
+                     WHERE session_id = ? AND id = ? AND delivery_state = 'sent'",
+                )
+                .bind(&session_id)
+                .bind(&message_id)
+                .execute(&mut *tx)
+                .await?;
+            }
+            accepted += 1;
+        }
+        sqlx::query(
+            "UPDATE sessions SET dispatched_command_id = NULL WHERE dispatched_command_id = ?",
+        )
+        .bind(command_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(accepted)
+    }
+
     /// Rows whose live turn is set, for the hub to hydrate its cache at start.
     pub async fn list_sessions_with_active_turn(&self) -> Result<Vec<SessionActiveTurnRow>> {
         let rows = sqlx::query(

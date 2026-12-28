@@ -39,6 +39,19 @@ pub fn advertised_steer(capabilities: Option<&RunnerCapabilities>) -> bool {
     capabilities.is_some_and(|capabilities| capabilities.steer)
 }
 
+/// Whether a runner sends an `accepted` receipt when it takes a prompt
+/// (`capabilities.acceptedReceipt`). A runner that does not leaves the
+/// prompt `dispatched` at once, as before (`sent` would never clear).
+pub fn advertised_prompt_receipt(capabilities: Option<&RunnerCapabilities>) -> bool {
+    capabilities.is_some_and(|capabilities| {
+        capabilities
+            .extra
+            .get("acceptedReceipt")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    })
+}
+
 /// Whether a runner takes the body of a model call the hub hands it
 /// compressed (`capabilities.relayBodyZstd`): the hub then sends a large
 /// one as zstd (`bodyZstdB64`) instead of megabytes of text.
@@ -110,6 +123,7 @@ mod tests {
             relays: false,
             local: false,
             steers: false,
+            awaits_prompt_receipt: false,
             relay_zstd: false,
         }
     }

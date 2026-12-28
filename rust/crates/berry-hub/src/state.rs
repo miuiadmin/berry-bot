@@ -68,6 +68,10 @@ pub struct RunnerHandle {
     /// Whether the runner said in its hello that it can steer a running turn
     /// (`capabilities.steer`) instead of only cancelling it.
     pub steers: bool,
+    /// Whether the runner sends an `accepted` receipt when it takes a prompt
+    /// (`capabilities.acceptedReceipt`): until it arrives the prompt's message
+    /// stays `sent`, not `dispatched`.
+    pub awaits_prompt_receipt: bool,
     /// Whether the runner said in its hello that it takes the body of a
     /// model call compressed (`capabilities.relayBodyZstd`).
     pub relay_zstd: bool,

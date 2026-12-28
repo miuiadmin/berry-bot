@@ -873,3 +873,72 @@ async fn product_columns_mirror_metadata_and_the_list_uses_columns() {
 
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn message_moves_to_dispatched_when_the_command_is_accepted() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let store = &db.store;
+    let sid = make_session(store, "accepted").await;
+    let msg = NewMessage {
+        id: "cm-1".to_string(),
+        session_id: sid.clone(),
+        seq: 0,
+        local_id: Some("cm-1".to_string()),
+        role: Some("user".to_string()),
+        content: json!({"type": "text", "text": "hi"}),
+        created_at: 1_700_000_000_000,
+    };
+    store.insert_message_next_seq(msg).await.unwrap();
+    store
+        .set_message_delivery_state(&sid, "cm-1", "sent")
+        .await
+        .unwrap();
+    store
+        .set_session_active_turn(&sid, Some("turn_5"), None, Some("cmd-5"), Some("cm-1"))
+        .await
+        .unwrap();
+
+    // Handed over without a receipt yet: the recovery scan still sees it.
+    let untaken = store
+        .list_untaken_dispatched_prompts(&sid, i64::MAX, 0)
+        .await
+        .unwrap();
+    assert_eq!(
+        untaken,
+        vec![("cm-1".to_string(), Some("cm-1".to_string()))]
+    );
+    assert_eq!(
+        store
+            .get_message(&sid, "cm-1")
+            .await
+            .unwrap()
+            .unwrap()
+            .delivery_state,
+        "sent"
+    );
+
+    // The runner accepted it: the message becomes dispatched and the row
+    // stops waiting for the receipt, in one step.
+    assert_eq!(store.accept_dispatched_command("cmd-5").await.unwrap(), 1);
+    assert_eq!(
+        store
+            .get_message(&sid, "cm-1")
+            .await
+            .unwrap()
+            .unwrap()
+            .delivery_state,
+        "dispatched"
+    );
+    let rows = store.list_sessions_with_active_turn().await.unwrap();
+    let row = rows.iter().find(|row| row.session_id == sid).unwrap();
+    assert_eq!(row.dispatched_command_id, None);
+    assert_eq!(row.active_turn_id, "turn_5");
+    // (It is still an untaken prompt until `turn.started` notes `invoked_at`.)
+    // A second receipt for the same command changes nothing.
+    assert_eq!(store.accept_dispatched_command("cmd-5").await.unwrap(), 0);
+
+    db.cleanup().await;
+}

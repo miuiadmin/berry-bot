@@ -3459,9 +3459,15 @@ pub async fn dispatch_prompt(
         };
         let projected = match state.store.insert_message_next_seq(message).await {
             Ok(_seq) => {
+                let dispatched_state =
+                    if crate::queue::runner_awaits_prompt_receipt(state, &session).await {
+                        "sent"
+                    } else {
+                        "dispatched"
+                    };
                 if let Err(err) = state
                     .store
-                    .set_message_delivery_state(session_id, &msg_id, "dispatched")
+                    .set_message_delivery_state(session_id, &msg_id, dispatched_state)
                     .await
                 {
                     tracing::warn!(error = %err, session_id = %session_id, "failed to mark dispatched message state");

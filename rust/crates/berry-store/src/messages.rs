@@ -972,7 +972,7 @@ impl Store {
         let rows = sqlx::query(
             "SELECT m.id, m.local_id FROM messages m \
              WHERE m.session_id = ? AND m.role = 'user' AND m.invoked_at IS NULL \
-               AND m.delivery_state = 'dispatched' AND m.created_at < ? AND m.created_at >= ? \
+               AND m.delivery_state IN ('dispatched', 'sent') AND m.created_at < ? AND m.created_at >= ? \
              ORDER BY m.created_at ASC, m.id ASC",
         )
         .bind(session_id)

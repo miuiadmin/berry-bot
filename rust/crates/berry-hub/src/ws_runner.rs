@@ -595,6 +595,9 @@ async fn handle_hello(
         relays: hello.relays_model_calls.unwrap_or(false),
         local: crate::availability::advertised_local(hello.capabilities.as_ref()),
         steers: crate::availability::advertised_steer(hello.capabilities.as_ref()),
+        awaits_prompt_receipt: crate::availability::advertised_prompt_receipt(
+            hello.capabilities.as_ref(),
+        ),
         relay_zstd: crate::availability::advertised_relay_zstd(hello.capabilities.as_ref()),
     };
     let old = {
@@ -1265,18 +1268,19 @@ async fn handle_command_receipt(
             "receipt for a command sent before this hub started"
         );
     }
-    // A prompt's `accepted` receipt says the runner received the command; the
-    // session row stops waiting for a receipt (migration 0022).
+    // A prompt's `accepted` receipt says the runner received the command: its
+    // message moves from `sent` to `dispatched` and the session row stops
+    // waiting for a receipt (migrations 0022/0026).
     if receipt.state == "accepted"
         && let Err(err) = state
             .store
-            .clear_dispatched_command(&receipt.command_id)
+            .accept_dispatched_command(&receipt.command_id)
             .await
     {
         tracing::warn!(
             error = %err,
             command_id = %receipt.command_id,
-            "failed to clear the dispatched command when its receipt arrived"
+            "failed to mark the accepted prompt dispatched"
         );
     }
     let error_json = receipt

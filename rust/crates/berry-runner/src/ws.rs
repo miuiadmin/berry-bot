@@ -572,7 +572,14 @@ async fn run_once_inner(
                         }
                         .to_string(),
                     ),
-                    extra: serde_json::Map::new(),
+                    extra: {
+                        let mut extra = serde_json::Map::new();
+                        // This runner sends an `accepted` receipt when it takes
+                        // a prompt, so the hub keeps the message `sent` until
+                        // then instead of calling it dispatched on a send.
+                        extra.insert("acceptedReceipt".to_string(), json!(true));
+                        extra
+                    },
                 }),
                 namespace: config.namespace.clone(),
                 active_turns: (!running.is_empty()).then_some(running),
@@ -1371,6 +1378,16 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
                 params: Some(json!({"machineId": shared.config.machine_id})),
             };
             send_json(&shared.outbox, &pong).await;
+        }
+        methods::HUB_ERROR => {
+            // A frame the hub would not take outside an RPC answer: say so;
+            // events stay in the spool until an answer accounts for them.
+            let params = frame.params.unwrap_or(Value::Null);
+            tracing::warn!(
+                code = params.get("code").and_then(|v| v.as_str()).unwrap_or(""),
+                message = params.get("message").and_then(|v| v.as_str()).unwrap_or(""),
+                "hub reported an error"
+            );
         }
         other => {
             tracing::debug!(method = %other, "ignoring hub frame");

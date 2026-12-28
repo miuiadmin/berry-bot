@@ -1065,3 +1065,142 @@ async fn a_hub_that_starts_again_keeps_the_live_turn_on_the_sessions_row() {
     assert_ne!(next["params"]["turnId"].as_str(), Some(turn_id.as_str()));
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn a_prompt_waits_for_the_runners_accepted_receipt() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        "/api/v1/sessions",
+        json!({"machineId": "m-ack"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "create session: {body}");
+    let session_id = body["session"]["id"].as_str().unwrap().to_string();
+
+    async fn user_delivery_state(
+        client: &Client,
+        hub: &Hub,
+        session_id: &str,
+        id: &str,
+    ) -> Option<String> {
+        let resp = client
+            .get(hub.url(&format!("/api/v1/sessions/{session_id}/messages?limit=20")))
+            .bearer_auth(CLIENT_TOKEN)
+            .send()
+            .await
+            .expect("GET messages");
+        let body: Value = resp.json().await.expect("messages json");
+        body["messages"].as_array().and_then(|list| {
+            list.iter()
+                .find(|m| m["id"] == id || m["localId"] == id)
+                .and_then(|m| m["deliveryState"].as_str().map(str::to_string))
+        })
+    }
+
+    // A runner that advertises `acceptedReceipt`: the prompt's message is
+    // `sent` (handed over) until the receipt arrives, then `dispatched`.
+    let mut runner = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
+        .await
+        .expect("runner ws");
+    send_json(
+        &mut runner,
+        &json!({
+            "id": "h1",
+            "method": "runner.hello",
+            "params": {
+                "machineId": "m-ack",
+                "runnerVersion": "test",
+                "capabilities": {"agents": ["claude"], "acceptedReceipt": true},
+                "namespace": "default"
+            }
+        }),
+    )
+    .await;
+    let resp = recv_response(&mut runner, "h1", WAIT)
+        .await
+        .expect("hello response");
+    assert!(resp.get("error").is_none(), "hello failed: {resp}");
+
+    let (status, body) = send_prompt(&client, &hub, &session_id, "cm-gated").await;
+    assert_eq!((status, body["state"].clone()), (202, json!("dispatched")));
+    let cmd = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("prompt command");
+    let command_id = cmd["params"]["commandId"]
+        .as_str()
+        .expect("commandId")
+        .to_string();
+    assert_eq!(
+        user_delivery_state(&client, &hub, &session_id, "cm-gated")
+            .await
+            .as_deref(),
+        Some("sent"),
+        "without the receipt the message is not dispatched yet"
+    );
+
+    send_json(
+        &mut runner,
+        &json!({
+            "method": "runner.command.receipt",
+            "params": {"commandId": command_id, "state": "accepted"}
+        }),
+    )
+    .await;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        if user_delivery_state(&client, &hub, &session_id, "cm-gated")
+            .await
+            .as_deref()
+            == Some("dispatched")
+        {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the accepted receipt did not mark the message dispatched"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let resp = client
+        .get(hub.url(&format!("/api/v1/commands/{command_id}")))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .expect("GET command");
+    let command: Value = resp.json().await.expect("command json");
+    assert_eq!(command["command"]["state"], "accepted", "{command}");
+
+    // An older runner that did not advertise the capability keeps the old
+    // treatment: `dispatched` at once (no receipt will ever come).
+    let old_session = post_json(
+        &client,
+        &hub,
+        "/api/v1/sessions",
+        json!({"machineId": "m-old"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    let old_session_id = old_session.1["session"]["id"].as_str().unwrap().to_string();
+    let mut old_runner = connect_runner(&hub, "m-old").await;
+    let (status, body) = send_prompt(&client, &hub, &old_session_id, "cm-old").await;
+    assert_eq!((status, body["state"].clone()), (202, json!("dispatched")));
+    let _ = recv_until_method(&mut old_runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("old runner prompt");
+    assert_eq!(
+        user_delivery_state(&client, &hub, &old_session_id, "cm-old")
+            .await
+            .as_deref(),
+        Some("dispatched")
+    );
+
+    db.cleanup().await;
+}

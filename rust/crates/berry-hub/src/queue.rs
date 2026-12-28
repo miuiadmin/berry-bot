@@ -39,6 +39,25 @@ pub async fn active_turn(state: &AppState, session_id: &str) -> Option<ActiveTur
     state.active_turns.read().await.get(session_id).cloned()
 }
 
+/// Whether the session's online runner sends an `accepted` receipt for a
+/// prompt: the prompt's message waits as `sent` until it does.
+pub(crate) async fn runner_awaits_prompt_receipt(state: &AppState, session: &SessionRow) -> bool {
+    let Some(machine_id) = session
+        .machine_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    else {
+        return false;
+    };
+    state
+        .runners
+        .read()
+        .await
+        .get(machine_id)
+        .is_some_and(|handle| handle.awaits_prompt_receipt)
+}
+
 /// Mirror the in-memory active turn of `session_id` onto its session row
 /// (migration 0022). The row is the authority across a hub restart; the map
 /// is the read cache. Failures are logged and do not fail the dispatch — the
@@ -573,9 +592,14 @@ pub async fn steer_queued_prompt(
         restore_queue_row(state, &item, session_id).await;
         return Err(err);
     }
+    let steered_state = if runner_awaits_prompt_receipt(state, session).await {
+        "sent"
+    } else {
+        "dispatched"
+    };
     if let Err(err) = state
         .store
-        .set_message_delivery_state(session_id, &item.client_message_id, "dispatched")
+        .set_message_delivery_state(session_id, &item.client_message_id, steered_state)
         .await
     {
         tracing::warn!(error = %err, session_id = %session_id, "failed to mark steered message state");
@@ -804,9 +828,14 @@ async fn dispatch_next_queued_locked(state: &AppState, session_id: &str) {
         }
         // Mark the projection `dispatched` before the runner (and therefore any
         // observer) can see the prompt command.
+        let dispatched_state = if runner_awaits_prompt_receipt(state, &session).await {
+            "sent"
+        } else {
+            "dispatched"
+        };
         if let Err(err) = state
             .store
-            .set_message_delivery_state(session_id, &item.client_message_id, "dispatched")
+            .set_message_delivery_state(session_id, &item.client_message_id, dispatched_state)
             .await
         {
             tracing::warn!(error = %err, session_id = %session_id, "failed to mark dispatched message state");
