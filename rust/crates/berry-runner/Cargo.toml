@@ -47,3 +47,5 @@ reqwest.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
+# The reader of what the adapters say of a stream's place (tests/stream_contract.rs).
+berry-client-core = { path = "../berry-client-core" }

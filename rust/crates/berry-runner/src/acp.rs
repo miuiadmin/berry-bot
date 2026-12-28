@@ -4294,6 +4294,15 @@ mod tests {
             self.state.finish_streams(&self.sink);
         }
 
+        /// Everything the turn said, as the hub would get it.
+        fn events(&mut self) -> Vec<AdapterEvent> {
+            let mut events = Vec::new();
+            while let Ok(event) = self.rx.try_recv() {
+                events.push(event);
+            }
+            events
+        }
+
         fn said(&mut self) -> Said {
             let mut said = Said::default();
             while let Ok(event) = self.rx.try_recv() {
@@ -4627,5 +4636,128 @@ mod tests {
                 ("thinking.delta".to_string(), 2, 2),
             ]
         );
+    }
+
+    // ---- the same stream, read by the page core ----
+
+    /// What the page core (`berry-client-core`) makes of a turn: each place
+    /// it lost its way, what it handed the page per stream, what settled.
+    struct PageReads {
+        lost: Vec<String>,
+        said: HashMap<String, Vec<(u64, String)>>,
+        settled: HashMap<String, String>,
+    }
+
+    /// A turn as the page core reads it: the hub gives each event its place
+    /// in the session's log, and the core hands the page its changes.
+    fn read_on_the_page(events: Vec<AdapterEvent>) -> PageReads {
+        use berry_client_core::{ClientState, StateChange, apply_event};
+        let mut state = ClientState::default();
+        let mut reads = PageReads {
+            lost: Vec::new(),
+            said: HashMap::new(),
+            settled: HashMap::new(),
+        };
+        for (n, said) in events.into_iter().enumerate() {
+            let crate::adapter::AdapterEvent {
+                payload, channel, ..
+            } = said;
+            let mut event = berry_protocol::BerryEvent::new(
+                format!("evt-page-{n}"),
+                "sess-1",
+                channel.unwrap_or(Channel::Transcript),
+                payload,
+            );
+            event.turn_id = Some("turn_1".into());
+            event.epoch = Some(1);
+            event.seq = Some(n as i64 + 1);
+            for change in apply_event(&mut state, &event) {
+                match change {
+                    StateChange::StreamDelta {
+                        stream_id,
+                        offset,
+                        delta,
+                        ..
+                    } => {
+                        reads
+                            .said
+                            .entry(stream_id)
+                            .or_default()
+                            .push((offset, delta));
+                    }
+                    StateChange::StreamDesync { stream_id, .. } => {
+                        reads.lost.push(format!("stream_desync:{stream_id}"));
+                    }
+                    StateChange::NeedsResync { reason, .. } => {
+                        reads.lost.push(format!("needs_resync:{reason}"));
+                    }
+                    StateChange::MessageSettled {
+                        stream_id, text, ..
+                    } => {
+                        reads.settled.insert(stream_id, text);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        reads
+    }
+
+    impl PageReads {
+        /// Nothing lost its way, and every stream settled as what it said.
+        fn in_step(&self) {
+            assert!(
+                self.lost.is_empty(),
+                "the page core lost its way: {:?}",
+                self.lost
+            );
+            for (stream, text) in &self.settled {
+                let said: String = self
+                    .said
+                    .get(stream)
+                    .map(|said| said.iter().map(|(_, delta)| delta.as_str()).collect())
+                    .unwrap_or_default();
+                assert_eq!(
+                    text, &said,
+                    "stream {stream}: settled as other than what it said"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_dsh_turn_in_chinese_stays_in_step_for_the_page_core() {
+        // The turn above, in Chinese: dsh's live snapshots growing, the
+        // committed chunks on the wire, the bridge's final snapshot and the
+        // attempt's end — whichever of the last two comes first.
+        let reasoning = "用户要一行。\n\n简单，直接输出。";
+        let answer = "当前目录是 /tmp 👍";
+        for end_first in [false, true] {
+            let mut probe = StreamProbe::new();
+            probe.snapshot("a1", Some("用户要"), None);
+            probe.snapshot("a1", Some("用户要一行。\n\n简单"), Some("当前目"));
+            if end_first {
+                probe.end("a1", true);
+            }
+            probe.thought(reasoning);
+            probe.message(answer);
+            probe.snapshot("a1", Some(reasoning), Some(answer));
+            if !end_first {
+                probe.end("a1", true);
+            }
+            probe.flush();
+            let reads = read_on_the_page(probe.events());
+            reads.in_step();
+            assert_eq!(
+                reads.settled.get("msg-turn_1").map(String::as_str),
+                Some(answer),
+                "end first: {end_first}"
+            );
+            assert_eq!(
+                reads.settled.get("think-turn_1").map(String::as_str),
+                Some(reasoning),
+                "end first: {end_first}"
+            );
+        }
     }
 }

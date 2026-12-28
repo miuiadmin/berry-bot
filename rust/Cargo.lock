@@ -515,6 +515,7 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
+ "berry-client-core",
  "berry-probe",
  "berry-protocol",
  "bytes",

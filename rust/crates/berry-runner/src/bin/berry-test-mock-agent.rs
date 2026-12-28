@@ -339,6 +339,13 @@ fn parse_args() -> MockAgentOptions {
                     options.launch_marker = Some(v.to_string());
                 } else if let Some(v) = other.strip_prefix("--stop-reason=") {
                     options.stop_reason = Some(v.to_string());
+                } else if let Some(text) = other.strip_prefix("--say=") {
+                    // A chunk of the answer after the scripted ones, as the
+                    // agent streams it — in whatever language a test needs.
+                    options.extras.push(json!({
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": text}
+                    }));
                 } else {
                     let scenario = scenario_updates(other);
                     options.extras.extend(scenario);
