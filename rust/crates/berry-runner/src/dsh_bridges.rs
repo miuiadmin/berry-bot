@@ -47,11 +47,11 @@ const STREAMER: &str = include_str!("dsh_bridges/streamer.mjs");
 const QUESTION_PATH: &str = "/question";
 const STREAM_PATH: &str = "/stream";
 const QUESTION_BODY_MAX: usize = 64 * 1024;
-const STREAM_BODY_MAX: usize = 1024 * 1024;
+const STREAM_BODY_MAX: usize = 2 * 1024 * 1024;
 /// Request line and headers of one bridge call.
 const HEAD_MAX: usize = 16 * 1024;
 const ID_MAX: usize = 256;
-const SNAPSHOT_MAX: usize = 64 * 1024;
+const SNAPSHOT_MAX: usize = 256 * 1024;
 
 /// Where the hub and the session are to a turn: the question bridge asks
 /// through it, as the adapter's own question handlers do.
@@ -1950,6 +1950,22 @@ mod tests {
             }))
             .is_some()
         );
+    }
+
+    #[test]
+    fn the_largest_snapshot_fits_one_stream_body_and_one_hub_event() {
+        // Both fields at the UTF-16 limit, every character a 3-byte CJK BMP
+        // char: the worst-case snapshot frame must still fit the bridge body
+        // limit and the hub's 2 MiB event payload limit.
+        let big = "汉".repeat(SNAPSHOT_MAX);
+        let frame = serde_json::json!({
+            "type": "snapshot", "sessionId": "s1", "attemptId": "a1",
+            "text": big, "reasoning": big
+        });
+        let bytes = serde_json::to_vec(&frame).expect("json").len();
+        assert!(bytes < STREAM_BODY_MAX, "snapshot {bytes} B fits STREAM_BODY_MAX");
+        assert!(bytes < 2 * 1024 * 1024, "snapshot {bytes} B fits the hub 2 MiB event limit");
+        assert!(parse_stream_event(&frame).is_some());
     }
 
     #[tokio::test]

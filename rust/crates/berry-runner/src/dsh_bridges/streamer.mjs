@@ -130,7 +130,10 @@ export function apply(ctx) {
     } catch {}
 
     const INTERVAL_MS = 200
-    const MAX_CHARS = 64 * 1024
+    // Matches `SNAPSHOT_MAX` in dsh_bridges.rs: 256K UTF-16 units per field.
+    // A snapshot carrying both text and reasoning at this limit still fits
+    // the bridge body limit and the hub's 2 MiB event payload limit.
+    const MAX_CHARS = 256 * 1024
     // Text on the wire is measured and cut in UTF-16 code units (`String.length`
     // and `slice`), as the runner also validates it; never leave half of a
     // surrogate pair at the cut.
