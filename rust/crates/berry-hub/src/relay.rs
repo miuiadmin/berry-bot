@@ -47,10 +47,26 @@ use crate::state::{AppState, RunnerHandle};
 
 /// Largest request body forwarded (32 MiB).
 pub const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
-/// How long the gateway may take to answer at all.
-pub const FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(180);
+/// How long the gateway may take to answer at all before the call is failed
+/// (default 60 s; `BERRY_RELAY_FIRST_BYTE_TIMEOUT_MS` overrides, clamped
+/// 5 s..30 min). A stalled gateway used to hold a call for 3 minutes; the
+/// runner is told to stop the upstream request as soon as the hub gives up.
+pub const FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a started stream may stay silent.
 pub const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// The first-byte timeout in force (`BERRY_RELAY_FIRST_BYTE_TIMEOUT_MS`).
+fn first_byte_timeout() -> Duration {
+    static TIMEOUT: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+    *TIMEOUT.get_or_init(|| {
+        std::env::var("BERRY_RELAY_FIRST_BYTE_TIMEOUT_MS")
+            .ok()
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .filter(|ms| (5_000..=1_800_000).contains(ms))
+            .map(Duration::from_millis)
+            .unwrap_or(FIRST_BYTE_TIMEOUT)
+    })
+}
 /// Longest call overall.
 pub const MAX_CALL: Duration = Duration::from_secs(1800);
 /// The gateway id of dsh's pointed fixed route: the request's model decides.
@@ -269,6 +285,10 @@ struct CallRecord {
     bytes_in: Arc<AtomicI64>,
     bytes_out: Arc<AtomicI64>,
     written: Mutex<bool>,
+    /// A call to an interface a gateway may simply not have (Claude Code's
+    /// `count_tokens`): a 404 to it is recorded as an optional miss, not a
+    /// failure of the gateway.
+    optional_interface: bool,
 }
 
 impl CallRecord {
@@ -302,6 +322,7 @@ impl CallRecord {
             bytes_in,
             bytes_out,
             written: Mutex::new(false),
+            optional_interface: false,
         }
     }
 
@@ -661,6 +682,11 @@ pub async fn relay(
         &format!("{agent}:{gateway}"),
         None,
     );
+    record.optional_interface = tail
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .is_some_and(|last| last == "count_tokens");
     if let Err(retry) = state.relay_limits.address.check_at(&address, now) {
         record.finish(
             "refused",
@@ -1009,7 +1035,7 @@ async fn send_direct(
     for (name, value) in forward.iter() {
         request = request.header(name, value);
     }
-    match tokio::time::timeout(FIRST_BYTE_TIMEOUT, request.body(body).send()).await {
+    match tokio::time::timeout(first_byte_timeout(), request.body(body).send()).await {
         Ok(Ok(response)) => Ok(response),
         Ok(Err(err)) => {
             let reason = if err.is_timeout() {
@@ -1187,7 +1213,7 @@ async fn open_via_machine(
         handle,
         methods::HUB_RELAY_OPEN,
         params,
-        FIRST_BYTE_TIMEOUT,
+        first_byte_timeout(),
     )
     .await;
     // A machine still waiting on the gateway is told to stop.
@@ -1707,7 +1733,13 @@ fn answer_body(mut pieces: Pin<Box<dyn Stream<Item = Piece> + Send>>, record: Ca
                 }
                 Poll::Ready(Some(Piece::Ended)) => {
                     let status = record.row.status.unwrap_or(0);
-                    if (400..600).contains(&status) {
+                    if status == 404 && record.optional_interface {
+                        record.finish(
+                            "ok",
+                            Some("the gateway has no count_tokens interface (404)".to_string()),
+                            Some("optional-miss".to_string()),
+                        );
+                    } else if (400..600).contains(&status) {
                         record.finish(
                             "error",
                             Some(format!("the gateway answered {status}")),
