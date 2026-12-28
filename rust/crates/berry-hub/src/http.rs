@@ -1588,6 +1588,12 @@ async fn session_transcript(
     )
     .await
     .map_err(ApiError::from_store)?;
+    // An image a tool returned in this stretch is a file (made here when the
+    // event was logged before the hub kept them), and the call names it.
+    let mut page = page;
+    for tool in &mut page.tools {
+        crate::tool_images::keep_in_tool(&state, &session.namespace, &id, &mut tool.tool).await;
+    }
     Ok(Json(page))
 }
 

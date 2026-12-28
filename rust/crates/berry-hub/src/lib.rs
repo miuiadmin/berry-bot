@@ -34,6 +34,7 @@ pub mod session_tasks_http;
 pub mod state;
 pub mod telemetry;
 pub mod terminal;
+pub mod tool_images;
 pub mod transcript;
 pub mod workflow;
 pub mod ws_client;

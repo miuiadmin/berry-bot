@@ -173,6 +173,10 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 - 每条推送按浏览器的密钥加密（aes128gcm）、由 `BERRY_VAPID_PRIVATE_KEY` 签名（公钥由它导出，浏览器用 `GET /api/v1/push/key` 取），TTL 24 小时；推送服务答 404/410 的订阅删除，答其他的记一次失败。日志只写订阅端点的哈希前缀，从不写端点（知道端点的人就能向那个浏览器推）。发送在事件路径之外异步进行。
 - 中枢没有配 VAPID 私钥时不发推送，`GET /api/v1/push/key` 答 404 `push_not_configured`，旧 Web 的开关照旧显示为不可用。
 
+### 3.7 工具结果里的图片（12-28 补）
+
+- agent 读过的图（`Read` 一张截图）、工具产出的图，runner 以 base64 放在 tool 结果块里上报。中枢把它留成会话的文件（`tool_images.rs`）：按内容哈希定 id（`file_img` + SHA-256 前 40 位，同一张图读多少次都是一个文件），存 blob 与 `files` 行，转发给页面、做投影用的那份事件里该块改为引用文件（`source.type = "file"`，带 `file_id` / `file_name`），不再带字节；事件日志仍保留 runner 的原话。旧 Web 的图片消息按 `imageId` 到 `GET /api/v1/files/{id}/content?inline=1` 取图，桥接在 tool 结果行之后给每个图片块一行 `generated-image`（实时与分页同一套行 id）。切换前已入库的事件由 transcript 读取时补做（幂等）。单张上限 25 MiB，类型取 source 的声明或从字节判断（jpeg/png/gif/webp/bmp）。
+
 ## 4. 环境变量总表
 
 配置只保留必要项（连接 / 凭据 / 路径 / 端口等），旧 244 个 `BERRY_*` **不保留**（见 [`adr/0001-drop-legacy.md`](adr/0001-drop-legacy.md)）。

@@ -916,13 +916,28 @@ async fn handle_events(
     // `original_order` records (original index, session_id) in batch order;
     // look outcomes up by original index.
     for (index, session_id) in original_order {
-        let Some(outcome) = outcomes[index].take() else {
+        let Some(mut outcome) = outcomes[index].take() else {
             continue;
         };
         if outcome.deduplicated {
             duplicates += 1;
         } else {
             accepted += 1;
+            // An image a tool returned is kept as a file before the event
+            // goes out, so what pages and projections see names the file.
+            if crate::tool_images::event_holds_images(&outcome.event) {
+                let namespace = session_namespaces
+                    .get(&session_id)
+                    .map(String::as_str)
+                    .unwrap_or("default");
+                crate::tool_images::keep_for_event(
+                    state,
+                    namespace,
+                    &session_id,
+                    &mut outcome.event,
+                )
+                .await;
+            }
             broadcast_event(state, &session_id, &outcome.event).await;
             project_event(state, &session_id, &outcome.event).await;
             // Outbound notifications are best-effort and detached:

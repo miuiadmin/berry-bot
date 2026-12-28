@@ -1147,6 +1147,7 @@ describe('status + composite view projection', () => {
 import {
     projectThreadGoal,
     projectToolCallMessage,
+    projectToolImages,
     projectToolMessages,
     projectToolResultMessage
 } from './projections'
@@ -1340,5 +1341,41 @@ describe('a prompt the hub gave up on', () => {
         expect(item.status).toBe('sent')
         expect(item.deliveryState).toBeUndefined()
         expect(item.deliveryVerdict).toBeUndefined()
+    })
+
+    it('shows an image a tool returned as the generated-image row of the file the hub keeps it as', () => {
+        const tool = {
+            callId: 'c9',
+            name: 'Read',
+            status: 'completed',
+            output: [
+                { type: 'text', text: 'the screenshot' },
+                { type: 'image', source: { type: 'file', file_id: 'file_imgabc', media_type: 'image/png' }, image_id: 'file_imgabc', file_name: 'Read-49779094.png' },
+                { type: 'image', source: { type: 'base64', data: 'iVBORw0KGgo=', media_type: 'image/png' } }
+            ]
+        }
+        const rows = projectToolImages(tool, 1300)
+        expect(rows.map((row) => row.id)).toEqual(['image:c9:file_imgabc'])
+        expect(rows[0]!.createdAt).toBe(1300)
+        expect(rows[0]!.invokedAt).toBeNull()
+        expect(rows[0]!.content).toEqual({
+            role: 'agent',
+            content: {
+                type: 'event',
+                data: {
+                    type: 'generated-image',
+                    imageId: 'file_imgabc',
+                    id: 'file_imgabc',
+                    fileName: 'Read-49779094.png',
+                    mimeType: 'image/png',
+                    source: { ingress: 'tool_result', toolCallId: 'c9', toolName: 'Read' }
+                }
+            },
+            meta: { sentFrom: 'cli' }
+        })
+        // The same picture in another call is its own row; no output, no rows.
+        expect(projectToolImages({ ...tool, callId: 'c10' }, 1).map((row) => row.id)).toEqual(['image:c10:file_imgabc'])
+        expect(projectToolImages({ ...tool, output: 'text only' }, 1)).toEqual([])
+        expect(projectToolImages({ callId: 'c11' }, 1)).toEqual([])
     })
 })

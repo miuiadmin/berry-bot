@@ -46,6 +46,7 @@ import {
     projectSession,
     projectThreadGoal,
     projectToolCallMessage,
+    projectToolImages,
     projectToolResultMessage
 } from './projections'
 import type {
@@ -866,6 +867,11 @@ export class CoreEventHub {
         const result = projectToolResultMessage(toolRecord, timestamp)
         if (result) {
             this.emitSyntheticMessage(sessionId, result.id, result.createdAt, result.content as Record<string, unknown>, { text: result.text })
+        }
+        // An image the tool returned follows its result row, by the file the
+        // hub keeps it as.
+        for (const image of projectToolImages(toolRecord, timestamp)) {
+            this.emitSyntheticMessage(sessionId, image.id, image.createdAt, image.content as Record<string, unknown>, { text: null })
         }
     }
 

@@ -1842,6 +1842,53 @@ export function projectToolResultMessage(rawTool: unknown, createdAt: number): L
 }
 
 /**
+ * The images a tool returned, each as the `generated-image` message the old
+ * Web shows inline where the result row is. The hub keeps such an image as a
+ * file and the call's result names it (`source.type === 'file'`); a block
+ * that still carries bytes is not one the page can show by id. One row per
+ * call and image, so the same picture read twice is shown twice.
+ */
+export function projectToolImages(rawTool: unknown, createdAt: number): LegacyMessageItem[] {
+    if (!isRecord(rawTool)) return []
+    const callId = nonEmptyString((rawTool as ToolCallRecordLike).callId)
+    if (!callId || !Array.isArray((rawTool as ToolCallRecordLike).output)) return []
+    const toolName = nonEmptyString((rawTool as ToolCallRecordLike).name) ?? ''
+    const rows: LegacyMessageItem[] = []
+    for (const block of (rawTool as ToolCallRecordLike).output as unknown[]) {
+        if (!isRecord(block) || block.type !== 'image' || !isRecord(block.source) || block.source.type !== 'file') continue
+        const source = block.source as Record<string, unknown>
+        const imageId = nonEmptyString(source.file_id) ?? nonEmptyString(block.image_id) ?? nonEmptyString(block.imageId)
+        if (!imageId) continue
+        const fileName = nonEmptyString(block.file_name) ?? nonEmptyString(block.fileName) ?? imageId
+        rows.push({
+            id: `image:${callId}:${imageId}`,
+            seq: null,
+            localId: null,
+            content: {
+                role: 'agent',
+                content: {
+                    type: 'event',
+                    data: {
+                        type: 'generated-image',
+                        imageId,
+                        id: imageId,
+                        fileName,
+                        mimeType: nonEmptyString(source.media_type) ?? nonEmptyString(source.mediaType),
+                        source: { ingress: 'tool_result', toolCallId: callId, ...(toolName ? { toolName } : {}) }
+                    }
+                },
+                meta: { sentFrom: 'cli' }
+            },
+            createdAt,
+            invokedAt: null,
+            role: 'assistant',
+            text: null
+        })
+    }
+    return rows
+}
+
+/**
  * Both synthetic legacy messages for one ToolCallRecord (the call row always,
  * the result row only once it is terminal). Order is call → result.
  */

@@ -28,7 +28,7 @@ import { isCoreModeEnabled, resolveCoreConfig } from './config'
 import type { CoreConfig, CoreConfigInput } from './config'
 import { publishBridgeEvent } from './events'
 import { clearOfflineWindows, getActiveOfflineCacheScope } from '@/lib/offlineCache'
-import { UNRESOLVED_DELIVERY, projectToolCallMessage, projectToolResultMessage } from './projections'
+import { UNRESOLVED_DELIVERY, projectToolCallMessage, projectToolImages, projectToolResultMessage } from './projections'
 import { degradeRoutes } from './routes-degrade'
 import { asFiniteNumber, asString, bridgeHttpError, looksLikeHubFileId } from './routes-helpers'
 import { catalogRoutes } from './routes-catalog'
@@ -1635,6 +1635,10 @@ function transcriptRows(page: TranscriptPage, cut: number | null): PageRow[] {
         if (call.completedAt !== null) {
             const resultRow = projectToolResultMessage(call.tool, call.completedAt)
             if (resultRow) rows.push({ ...(resultRow as unknown as PageRow), invokedAt: null })
+            // An image the tool returned follows its result row (`image:<call>:<image>`).
+            for (const image of projectToolImages(call.tool, call.completedAt)) {
+                rows.push(image as unknown as PageRow)
+            }
         }
     }
     for (const block of page.reasoning) {
