@@ -43,13 +43,14 @@ pub fn advertised_steer(capabilities: Option<&RunnerCapabilities>) -> bool {
 /// (`capabilities.acceptedReceipt`). A runner that does not leaves the
 /// prompt `dispatched` at once, as before (`sent` would never clear).
 pub fn advertised_prompt_receipt(capabilities: Option<&RunnerCapabilities>) -> bool {
-    capabilities.is_some_and(|capabilities| {
-        capabilities
-            .extra
-            .get("acceptedReceipt")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false)
-    })
+    capabilities.is_some_and(|capabilities| capabilities.accepted_receipt)
+}
+
+/// Whether a runner sends `runner.spool_drained` after replaying its offline
+/// spool (`capabilities.spoolDrained`): the hub then settles the turns the
+/// runner no longer runs at that signal instead of after a fixed delay.
+pub fn advertised_spool_drained(capabilities: Option<&RunnerCapabilities>) -> bool {
+    capabilities.is_some_and(|capabilities| capabilities.spool_drained)
 }
 
 /// Whether a runner takes the body of a model call the hub hands it

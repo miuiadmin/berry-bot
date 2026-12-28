@@ -100,6 +100,8 @@ async fn a_running_turn_outlives_the_connection_and_the_hub_hears_of_it() {
     // --- Connection 2: the turn is still running, and the runner says so ---
     let mut ws2 = support::accept_ws(&listener).await;
     let hello = support::handshake(&mut ws2).await;
+    assert_eq!(hello["capabilities"]["acceptedReceipt"], true, "{hello}");
+    assert_eq!(hello["capabilities"]["spoolDrained"], true, "{hello}");
     let reported = hello["activeTurns"]
         .as_array()
         .expect("hello names its running turns");
@@ -119,6 +121,7 @@ async fn a_running_turn_outlives_the_connection_and_the_hub_hears_of_it() {
     let mut replayed_seqs: Vec<i64> = Vec::new();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
     let mut heartbeats = 0;
+    let mut spool_drained = false;
     while !receipts.contains_key("cmd-1") {
         let frame = tokio::time::timeout_at(deadline, support::next_frame(&mut ws2))
             .await
@@ -127,6 +130,9 @@ async fn a_running_turn_outlives_the_connection_and_the_hub_hears_of_it() {
         support::answer_session_state(&mut ws2, &frame).await;
         if frame.method.as_deref() == Some("runner.heartbeat") {
             heartbeats += 1;
+        }
+        if frame.method.as_deref() == Some("runner.spool_drained") {
+            spool_drained = true;
         }
         // Both replay batches and live batches are requests with an id now
         // (answered above); only the replay ids start with `spool-replay-`.
@@ -159,6 +165,21 @@ async fn a_running_turn_outlives_the_connection_and_the_hub_hears_of_it() {
         }
     }
     let all_events: Vec<&BerryEvent> = told.values().collect();
+    // The receipts flushed before the replay go out ahead of the signal on the
+    // same queue; read on until `runner.spool_drained` arrives.
+    if !spool_drained {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while !spool_drained {
+            let frame = tokio::time::timeout_at(deadline, support::next_frame(&mut ws2))
+                .await
+                .expect("runner.spool_drained after the replay")
+                .expect("frame");
+            support::answer_session_state(&mut ws2, &frame).await;
+            if frame.method.as_deref() == Some("runner.spool_drained") {
+                spool_drained = true;
+            }
+        }
+    }
     assert_eq!(
         receipts["cmd-1"], "applied",
         "the turn was not failed or cancelled by the drop"

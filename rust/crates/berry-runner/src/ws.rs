@@ -564,6 +564,13 @@ async fn run_once_inner(
                     // Semantic app version (same unified version as web/hub);
                     // buildLabel above is the commit build identity.
                     cli_version: Some(env!("CARGO_PKG_VERSION").to_string()),
+                    // This runner sends an `accepted` receipt when it takes a
+                    // prompt, so the hub keeps the message `sent` until then.
+                    accepted_receipt: true,
+                    // This runner sends runner.spool_drained after its offline
+                    // spool replay, so the hub can settle unreported turns
+                    // and background tasks at that signal.
+                    spool_drained: true,
                     platform: Some(
                         match std::env::consts::OS {
                             "macos" => "darwin",
@@ -572,17 +579,12 @@ async fn run_once_inner(
                         }
                         .to_string(),
                     ),
-                    extra: {
-                        let mut extra = serde_json::Map::new();
-                        // This runner sends an `accepted` receipt when it takes
-                        // a prompt, so the hub keeps the message `sent` until
-                        // then instead of calling it dispatched on a send.
-                        extra.insert("acceptedReceipt".to_string(), json!(true));
-                        extra
-                    },
+                    extra: serde_json::Map::new(),
                 }),
                 namespace: config.namespace.clone(),
-                active_turns: (!running.is_empty()).then_some(running),
+                // Always present: this runner keeps its turns across a
+                // reconnect (an empty list means none are running now).
+                active_turns: Some(running),
                 // This machine carries model calls to gateways the hub itself
                 // cannot reach (`hub.relay_open`).
                 relays_model_calls: Some(true),
@@ -664,6 +666,20 @@ async fn run_once_inner(
     {
         shared.outbox.detach();
         return Err(err);
+    }
+    // The spool is empty and everything it held has been accepted by the hub:
+    // say so (after any live events flushed ahead of it) so the hub can
+    // settle the turns and background tasks this hello did not name.
+    {
+        let drained = serde_json::to_string(&berry_protocol::RpcNotification {
+            method: methods::RUNNER_SPOOL_DRAINED.to_string(),
+            params: Some(json!({})),
+        })
+        .map_err(|e| format!("serialize runner.spool_drained: {e}"))?;
+        if !shared.outbox.send_raw(drained).await {
+            shared.outbox.detach();
+            return Err("runner.spool_drained could not be sent".to_string());
+        }
     }
 
     let result = event_loop(

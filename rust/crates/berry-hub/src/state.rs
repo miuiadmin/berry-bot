@@ -128,6 +128,16 @@ pub struct ActiveTurn {
     pub started: bool,
 }
 
+/// A runner's hello that names the turns it still runs, waiting for its
+/// `runner.spool_drained` after the offline spool replay: the turns it does
+/// not name are settled at that signal.
+#[derive(Debug, Clone)]
+pub struct PendingSpoolDrain {
+    pub machine_id: String,
+    pub alive: Vec<String>,
+    pub connected_at: i64,
+}
+
 /// A turn whose runner's connection went away while it ran, and when.
 #[derive(Debug, Clone)]
 pub struct SuspendedTurn {
@@ -166,6 +176,10 @@ pub struct AppState {
     pub suspended_turns: Arc<RwLock<HashMap<String, SuspendedTurn>>>,
     /// The runs of "restart every session" this hub started (in memory).
     pub session_restarts: Arc<crate::session_restarts::RestartRuns>,
+    /// For a runner connection whose hello named its running turns and that
+    /// promises a `runner.spool_drained` signal: what the signal settles,
+    /// keyed by connection id.
+    pub awaiting_spool_drain: Arc<std::sync::Mutex<HashMap<u64, PendingSpoolDrain>>>,
     /// For each session's active turn: the turn id and when its prompt was
     /// sent (the prompt row's `created_at`, read at `turn.started`) — the
     /// prompt start of the hub-side first-live metric (`residual-latency-9`).
@@ -316,6 +330,7 @@ impl AppState {
             stale_turns: Arc::new(RwLock::new(HashMap::new())),
             suspended_turns: Arc::new(RwLock::new(HashMap::new())),
             session_restarts: Arc::new(crate::session_restarts::RestartRuns::default()),
+            awaiting_spool_drain: Arc::new(std::sync::Mutex::new(HashMap::new())),
             turn_prompt_at: Arc::new(std::sync::Mutex::new(HashMap::new())),
             turn_first_live_seen: Arc::new(std::sync::Mutex::new(HashMap::new())),
             file_grants: Arc::new(std::sync::Mutex::new(HashMap::new())),

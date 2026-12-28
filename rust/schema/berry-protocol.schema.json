@@ -31026,6 +31026,10 @@
           "additionalProperties": true,
           "description": "What a runner said it can do, from `runner.hello`'s `capabilities`.\nUnknown fields (from a newer runner) are kept in `extra` and go out again\nunchanged, so mixed versions tolerate each other.",
           "properties": {
+            "acceptedReceipt": {
+              "description": "This runner sends an `accepted` receipt when it takes a prompt and\nkeeps the message `sent` until then.",
+              "type": "boolean"
+            },
             "agents": {
               "description": "The agents this runner can run; `None` when it did not say.",
               "items": {
@@ -31076,6 +31080,10 @@
             },
             "relayBodyZstd": {
               "description": "Model calls handed to this runner may carry a zstd-packed body.",
+              "type": "boolean"
+            },
+            "spoolDrained": {
+              "description": "This runner sends `runner.spool_drained` once its offline spool has\nbeen replayed after `runner.hello`, so the hub settles the turns it no\nlonger runs without waiting a fixed delay.",
               "type": "boolean"
             },
             "steer": {

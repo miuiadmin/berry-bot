@@ -354,6 +354,13 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
         }
     }
 
+    // A connection that went away before its spool-drained signal settles
+    // nothing; the next hello will name its turns again.
+    state
+        .awaiting_spool_drain
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(&conn_id);
     // Any terminals opened on this runner connection are dead: remove them and
     // synthesize `terminal.exit` for their clients (also covers a connection
     // replaced by a newer hello for the same machine).
@@ -436,6 +443,7 @@ async fn handle_frame(
             )
             .await
         }
+        methods::RUNNER_SPOOL_DRAINED => handle_spool_drained(state, conn_id, out_tx, id).await,
         methods::RUNNER_TERMINAL_OUTPUT => {
             crate::terminal::handle_runner_terminal_output(
                 state,
@@ -482,6 +490,51 @@ async fn handle_frame(
                 true
             }
         }
+    }
+}
+
+/// The runner's offline spool is exhausted: now settle the turns its hello
+/// did not name and mark its background tasks lost, exactly as if the fixed
+/// settle delay had elapsed — but at the moment the last replayed event is
+/// in, with no window for a replayed `turn.ended` to duplicate the end.
+async fn handle_spool_drained(
+    state: &AppState,
+    conn_id: u64,
+    out_tx: &mpsc::Sender<String>,
+    id: Option<String>,
+) -> bool {
+    let pending = state
+        .awaiting_spool_drain
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(&conn_id);
+    if let Some(pending) = pending {
+        let current = state
+            .runners
+            .read()
+            .await
+            .get(&pending.machine_id)
+            .map(|handle| handle.conn_id);
+        if current == Some(conn_id) {
+            crate::queue::mark_runner_background_lost(
+                state,
+                &pending.machine_id,
+                &pending.alive,
+                "runner_reconnected",
+            )
+            .await;
+            crate::queue::end_turns_the_runner_no_longer_runs(
+                state,
+                &pending.machine_id,
+                &pending.alive,
+                pending.connected_at,
+            )
+            .await;
+        }
+    }
+    match id {
+        Some(id) => send_value(out_tx, &rpc_result(&id, json!({"ok": true}))).await,
+        None => true,
     }
 }
 
@@ -649,41 +702,62 @@ async fn handle_hello(
         .flatten()
         .map(|turn| turn.session_id.clone())
         .collect();
-    crate::queue::mark_runner_background_lost(state, &machine_id, &alive, "runner_reconnected")
-        .await;
-    // The turns it does not report are over, whatever the session still says:
-    // the runner that ran them is gone, and only it would have written their
-    // end. A runner that says nothing of its turns cannot be asked. It is
-    // not done at once: what happened while the two were apart is still on
-    // its way (the spool the runner replays after hello), and a turn that
-    // ended in between ends by its own word.
-    if hello.active_turns.is_some() {
-        let state = state.clone();
-        let machine_id = machine_id.clone();
-        let alive = alive.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_secs(
-                crate::queue::RUNNER_TURNS_SETTLE_DELAY_SECS,
-            ))
+    let signals_spool_drained =
+        crate::availability::advertised_spool_drained(hello.capabilities.as_ref());
+    if signals_spool_drained && hello.active_turns.is_some() {
+        // The runner will tell us when its offline spool is drained; until
+        // then a turn it did not name may still end by its own replayed
+        // `turn.ended`. Background loss and the hub-written ends wait for
+        // that signal instead of a fixed delay.
+        state
+            .awaiting_spool_drain
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(
+                conn_id,
+                crate::state::PendingSpoolDrain {
+                    machine_id: machine_id.clone(),
+                    alive,
+                    connected_at,
+                },
+            );
+    } else {
+        // A runner that does not signal spool drain (or that reports no turns):
+        // the background tasks alive are only those of the turns it named.
+        crate::queue::mark_runner_background_lost(state, &machine_id, &alive, "runner_reconnected")
             .await;
-            // Another connection may have replaced this one meanwhile; it speaks for the machine now.
-            let current = state
-                .runners
-                .read()
-                .await
-                .get(&machine_id)
-                .map(|handle| handle.conn_id);
-            if current != Some(conn_id) {
-                return;
-            }
-            crate::queue::end_turns_the_runner_no_longer_runs(
-                &state,
-                &machine_id,
-                &alive,
-                connected_at,
-            )
-            .await;
-        });
+        // The turns it does not report are over, whatever the session still
+        // says: what happened while the two were apart is still on its way
+        // (the spool replayed after hello), so wait the settle delay. A turn
+        // that ended in between ends by its own word.
+        if hello.active_turns.is_some() {
+            let state = state.clone();
+            let machine_id = machine_id.clone();
+            let alive = alive.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(
+                    crate::queue::RUNNER_TURNS_SETTLE_DELAY_SECS,
+                ))
+                .await;
+                // Another connection may have replaced this one meanwhile; it speaks for the machine now.
+                let current = state
+                    .runners
+                    .read()
+                    .await
+                    .get(&machine_id)
+                    .map(|handle| handle.conn_id);
+                if current != Some(conn_id) {
+                    return;
+                }
+                crate::queue::end_turns_the_runner_no_longer_runs(
+                    &state,
+                    &machine_id,
+                    &alive,
+                    connected_at,
+                )
+                .await;
+            });
+        }
     }
     // A runner that can have its setup read hands its gateways' keys up
     // when its record is missing or stale (E-07).

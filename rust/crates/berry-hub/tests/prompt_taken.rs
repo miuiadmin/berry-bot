@@ -1367,3 +1367,97 @@ async fn a_prompt_the_runner_never_accepted_is_requeued_at_once_when_its_connect
     }
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn a_spool_drained_signal_settles_the_turns_a_restarted_runner_left() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        "/api/v1/sessions",
+        json!({"machineId": "m1"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "create session: {body}");
+    let session_id = body["session"]["id"].as_str().unwrap().to_string();
+    let mut client_ws = connect_subscribed_client(&hub, &session_id).await;
+
+    // A turn starts on a runner that then disappears without a word.
+    let mut runner = connect_runner(&hub, "m1").await;
+    let (status, body) = send_prompt(&client, &hub, &session_id, "cm-a").await;
+    assert_eq!((status, body["state"].clone()), (202, json!("dispatched")));
+    assert!(
+        recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+            .await
+            .is_some()
+    );
+    runner_send_event(
+        &mut runner,
+        "e-start-1",
+        vec![turn_started("evt-start-1", &session_id, "turn_1", T1)],
+    )
+    .await;
+    wait_invoked(&client, &hub, &session_id, "cm-a").await;
+    drop(runner);
+    // Drain the turn.started event the client was told.
+    while let Some(frame) = recv_json(&mut client_ws, Duration::from_millis(200)).await {
+        let event = &frame["params"]["event"];
+        assert!(
+            event["payload"]["type"] != "turn.ended",
+            "the turn ended before the new runner's hello: {frame}"
+        );
+    }
+
+    // The replacement runner comes back with spoolDrained: the hub must hold
+    // the unreported turn's end until the runner says its spool is empty.
+    let mut runner2 = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
+        .await
+        .expect("connect runner ws");
+    send_json(
+        &mut runner2,
+        &json!({
+            "id": "h2",
+            "method": "runner.hello",
+            "params": {
+                "machineId": "m1",
+                "runnerVersion": "test-runner-0.1.0",
+                "capabilities": {"test": true, "spoolDrained": true},
+                "namespace": "default",
+                "activeTurns": [],
+            }
+        }),
+    )
+    .await;
+    let resp = recv_response(&mut runner2, "h2", WAIT)
+        .await
+        .expect("runner.hello response");
+    assert!(resp.get("error").is_none(), "runner.hello failed: {resp}");
+
+    // Nothing ends while the replay could still carry the turn's own end.
+    while let Some(frame) = recv_json(&mut client_ws, Duration::from_millis(300)).await {
+        let event = &frame["params"]["event"];
+        if event["payload"]["type"] == "turn.ended" {
+            panic!("turn ended before runner.spool_drained: {frame}");
+        }
+    }
+
+    // The spool is drained: the hub ends the turn at once (well inside the
+    // fixed settle delay a runner without the capability would wait).
+    send_json(
+        &mut runner2,
+        &json!({"method": "runner.spool_drained", "params": {}}),
+    )
+    .await;
+    let ended = recv_event(&mut client_ws, "turn.ended").await;
+    assert_eq!(ended["turnId"], "turn_1");
+    assert_eq!(ended["payload"]["outcome"], "failed");
+    assert_eq!(ended["payload"]["error"], "runner_restarted");
+    assert_eq!(ended["source"]["kind"], "hub");
+    db.cleanup().await;
+}

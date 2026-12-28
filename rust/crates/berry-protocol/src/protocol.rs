@@ -21,6 +21,10 @@ pub mod methods {
     pub const RUNNER_EVENT: &str = "runner.event";
     pub const RUNNER_COMMAND_RECEIPT: &str = "runner.command.receipt";
     pub const RUNNER_SESSION_STATE: &str = "runner.session.state";
+    /// Sent once after `runner.hello` and the offline spool replay: the
+    /// runner has no older events left to deliver, so the hub can settle the
+    /// turns it did not report immediately.
+    pub const RUNNER_SPOOL_DRAINED: &str = "runner.spool_drained";
 
     // hub -> runner
     pub const HUB_COMMAND_PROMPT: &str = "hub.command.prompt";
@@ -1714,6 +1718,15 @@ pub struct RunnerCapabilities {
     /// Model calls handed to this runner may carry a zstd-packed body.
     #[serde(skip_serializing_if = "is_false")]
     pub relay_body_zstd: bool,
+    /// This runner sends an `accepted` receipt when it takes a prompt and
+    /// keeps the message `sent` until then.
+    #[serde(skip_serializing_if = "is_false")]
+    pub accepted_receipt: bool,
+    /// This runner sends `runner.spool_drained` once its offline spool has
+    /// been replayed after `runner.hello`, so the hub settles the turns it no
+    /// longer runs without waiting a fixed delay.
+    #[serde(skip_serializing_if = "is_false")]
+    pub spool_drained: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub build_platform: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3248,6 +3261,7 @@ mod tests {
             (methods::RUNNER_RELAY_CHUNK, "runner.relay_chunk"),
             (methods::RUNNER_RELAY_END, "runner.relay_end"),
             (methods::RUNNER_RELAY_FAILED, "runner.relay_failed"),
+            (methods::RUNNER_SPOOL_DRAINED, "runner.spool_drained"),
         ] {
             assert_eq!(name, method);
         }
