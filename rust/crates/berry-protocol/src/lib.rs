@@ -2,6 +2,7 @@
 //! wire frames and REST DTOs. This crate is the single source of truth for
 //! every type that crosses a Berry boundary (runner <-> hub <-> client core).
 
+pub mod bots;
 pub mod event;
 pub mod event_id;
 pub mod modes;

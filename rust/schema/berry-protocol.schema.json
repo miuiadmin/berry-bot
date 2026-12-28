@@ -6452,6 +6452,1320 @@
       "title": "BootstrapResponse",
       "type": "object"
     },
+    "BotAskOptionDto": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A structured question the bot puts to its owner.",
+      "properties": {
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "title": "BotAskOptionDto",
+      "type": "object"
+    },
+    "BotChange": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One bot's change.",
+      "properties": {
+        "botId": {
+          "type": "string"
+        },
+        "itemIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sessionId": {
+          "description": "The bot's home chat.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "botId",
+        "sessionId",
+        "itemIds"
+      ],
+      "title": "BotChange",
+      "type": "object"
+    },
+    "BotCountsDto": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "needsYou": {
+          "description": "Items waiting on the owner, plus unanswered requests in the home chat\nand its workers.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "workers": {
+          "description": "Sessions working for the bot (workers of open items, awaited children).",
+          "format": "int64",
+          "type": "integer"
+        },
+        "working": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "needsYou",
+        "working",
+        "workers"
+      ],
+      "title": "BotCountsDto",
+      "type": "object"
+    },
+    "BotDeletedResponse": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "title": "BotDeletedResponse",
+      "type": "object"
+    },
+    "BotDto": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A bot, as the owner's page shows it. The shape is the old Web's `Bot`.",
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "createdAt": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "homeChatSessionId": {
+          "description": "The session that is the bot.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "homeDir": {
+          "description": "Absolute path on `machineId`: the home chat's working directory.",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lastError": {
+          "description": "Why the bot is `failed`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "machineId": {
+          "type": "string"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "permissionMode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "purpose": {
+          "description": "One or two sentences of what the bot is for; seeded into its first run.",
+          "type": "string"
+        },
+        "state": {
+          "description": "`creating` | `active` | `paused` | `archived` | `failed`.",
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "purpose",
+        "machineId",
+        "homeDir",
+        "agent",
+        "state",
+        "createdAt",
+        "updatedAt"
+      ],
+      "title": "BotDto",
+      "type": "object"
+    },
+    "BotItemAskDto": {
+      "$defs": {
+        "BotAskOptionDto": {
+          "description": "A structured question the bot puts to its owner.",
+          "properties": {
+            "label": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "label"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "options": {
+          "description": "Absent: the owner answers in their own words.",
+          "items": {
+            "$ref": "#/$defs/BotAskOptionDto"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "question": {
+          "type": "string"
+        },
+        "recommended": {
+          "description": "Index into `options` the bot recommends, if any.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "question"
+      ],
+      "title": "BotItemAskDto",
+      "type": "object"
+    },
+    "BotItemAskRequest": {
+      "$defs": {
+        "BotAskOptionDto": {
+          "description": "A structured question the bot puts to its owner.",
+          "properties": {
+            "label": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "label"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`POST /api/v1/bots/{botId}/items/{itemId}/ask` body: puts the item to the\nowner. Bot only.",
+      "properties": {
+        "detail": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fromSessionId": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "options": {
+          "default": null,
+          "items": {
+            "$ref": "#/$defs/BotAskOptionDto"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "question": {
+          "type": "string"
+        },
+        "recommended": {
+          "default": null,
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "question"
+      ],
+      "title": "BotItemAskRequest",
+      "type": "object"
+    },
+    "BotItemCommentRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`POST /api/v1/bots/{botId}/items/{itemId}/comments` body. An owner's\nanswer moves the item back to `working` and is relayed into the home chat.",
+      "properties": {
+        "fromSessionId": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "BotItemCommentRequest",
+      "type": "object"
+    },
+    "BotItemDto": {
+      "$defs": {
+        "BotAskOptionDto": {
+          "description": "A structured question the bot puts to its owner.",
+          "properties": {
+            "label": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "label"
+          ],
+          "type": "object"
+        },
+        "BotItemAskDto": {
+          "properties": {
+            "options": {
+              "description": "Absent: the owner answers in their own words.",
+              "items": {
+                "$ref": "#/$defs/BotAskOptionDto"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "question": {
+              "type": "string"
+            },
+            "recommended": {
+              "description": "Index into `options` the bot recommends, if any.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "question"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One item of a bot's ledger, as the owner's page shows it.",
+      "properties": {
+        "ask": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotItemAskDto"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present while the item is a question for the owner."
+        },
+        "botId": {
+          "type": "string"
+        },
+        "createdAt": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "number": {
+          "description": "What owner and bot refer to the item by, unique within the bot.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "sessionId": {
+          "description": "The bot chat that owns the item (today: always the home chat).",
+          "type": "string"
+        },
+        "snoozedUntil": {
+          "description": "Hide the item until then.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "status": {
+          "description": "`planned` | `working` | `waiting` | `needs_you` | `done` | `canceled`.",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "workerSessionId": {
+          "description": "The worker session doing this item, if any.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "botId",
+        "sessionId",
+        "number",
+        "title",
+        "status",
+        "detail",
+        "createdAt",
+        "updatedAt"
+      ],
+      "title": "BotItemDto",
+      "type": "object"
+    },
+    "BotItemEventDto": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One line of an item's log.",
+      "properties": {
+        "actor": {
+          "description": "`bot` | `user` | `system`.",
+          "type": "string"
+        },
+        "createdAt": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "id": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "itemId": {
+          "type": "string"
+        },
+        "kind": {
+          "description": "`created` | `status` | `comment` | `ask` | `answered` | `linked` | `unlinked` | `updated`.",
+          "type": "string"
+        },
+        "seq": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "itemId",
+        "seq",
+        "kind",
+        "actor",
+        "text",
+        "createdAt"
+      ],
+      "title": "BotItemEventDto",
+      "type": "object"
+    },
+    "BotItemEventsResponse": {
+      "$defs": {
+        "BotItemEventDto": {
+          "description": "One line of an item's log.",
+          "properties": {
+            "actor": {
+              "description": "`bot` | `user` | `system`.",
+              "type": "string"
+            },
+            "createdAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "id": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "itemId": {
+              "type": "string"
+            },
+            "kind": {
+              "description": "`created` | `status` | `comment` | `ask` | `answered` | `linked` | `unlinked` | `updated`.",
+              "type": "string"
+            },
+            "seq": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "itemId",
+            "seq",
+            "kind",
+            "actor",
+            "text",
+            "createdAt"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "events": {
+          "items": {
+            "$ref": "#/$defs/BotItemEventDto"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "events"
+      ],
+      "title": "BotItemEventsResponse",
+      "type": "object"
+    },
+    "BotItemListResponse": {
+      "$defs": {
+        "BotAskOptionDto": {
+          "description": "A structured question the bot puts to its owner.",
+          "properties": {
+            "label": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "label"
+          ],
+          "type": "object"
+        },
+        "BotItemAskDto": {
+          "properties": {
+            "options": {
+              "description": "Absent: the owner answers in their own words.",
+              "items": {
+                "$ref": "#/$defs/BotAskOptionDto"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "question": {
+              "type": "string"
+            },
+            "recommended": {
+              "description": "Index into `options` the bot recommends, if any.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "question"
+          ],
+          "type": "object"
+        },
+        "BotItemDto": {
+          "description": "One item of a bot's ledger, as the owner's page shows it.",
+          "properties": {
+            "ask": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BotItemAskDto"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Present while the item is a question for the owner."
+            },
+            "botId": {
+              "type": "string"
+            },
+            "createdAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "detail": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "number": {
+              "description": "What owner and bot refer to the item by, unique within the bot.",
+              "format": "int32",
+              "type": "integer"
+            },
+            "sessionId": {
+              "description": "The bot chat that owns the item (today: always the home chat).",
+              "type": "string"
+            },
+            "snoozedUntil": {
+              "description": "Hide the item until then.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "status": {
+              "description": "`planned` | `working` | `waiting` | `needs_you` | `done` | `canceled`.",
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "updatedAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "workerSessionId": {
+              "description": "The worker session doing this item, if any.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "botId",
+            "sessionId",
+            "number",
+            "title",
+            "status",
+            "detail",
+            "createdAt",
+            "updatedAt"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/BotItemDto"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "title": "BotItemListResponse",
+      "type": "object"
+    },
+    "BotItemResponse": {
+      "$defs": {
+        "BotAskOptionDto": {
+          "description": "A structured question the bot puts to its owner.",
+          "properties": {
+            "label": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "label"
+          ],
+          "type": "object"
+        },
+        "BotItemAskDto": {
+          "properties": {
+            "options": {
+              "description": "Absent: the owner answers in their own words.",
+              "items": {
+                "$ref": "#/$defs/BotAskOptionDto"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "question": {
+              "type": "string"
+            },
+            "recommended": {
+              "description": "Index into `options` the bot recommends, if any.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "question"
+          ],
+          "type": "object"
+        },
+        "BotItemDto": {
+          "description": "One item of a bot's ledger, as the owner's page shows it.",
+          "properties": {
+            "ask": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BotItemAskDto"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Present while the item is a question for the owner."
+            },
+            "botId": {
+              "type": "string"
+            },
+            "createdAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "detail": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "number": {
+              "description": "What owner and bot refer to the item by, unique within the bot.",
+              "format": "int32",
+              "type": "integer"
+            },
+            "sessionId": {
+              "description": "The bot chat that owns the item (today: always the home chat).",
+              "type": "string"
+            },
+            "snoozedUntil": {
+              "description": "Hide the item until then.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "status": {
+              "description": "`planned` | `working` | `waiting` | `needs_you` | `done` | `canceled`.",
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "updatedAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "workerSessionId": {
+              "description": "The worker session doing this item, if any.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "botId",
+            "sessionId",
+            "number",
+            "title",
+            "status",
+            "detail",
+            "createdAt",
+            "updatedAt"
+          ],
+          "type": "object"
+        },
+        "BotItemEventDto": {
+          "description": "One line of an item's log.",
+          "properties": {
+            "actor": {
+              "description": "`bot` | `user` | `system`.",
+              "type": "string"
+            },
+            "createdAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "id": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "itemId": {
+              "type": "string"
+            },
+            "kind": {
+              "description": "`created` | `status` | `comment` | `ask` | `answered` | `linked` | `unlinked` | `updated`.",
+              "type": "string"
+            },
+            "seq": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "itemId",
+            "seq",
+            "kind",
+            "actor",
+            "text",
+            "createdAt"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "event": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotItemEventDto"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "item": {
+          "$ref": "#/$defs/BotItemDto"
+        }
+      },
+      "required": [
+        "item"
+      ],
+      "title": "BotItemResponse",
+      "type": "object"
+    },
+    "BotLaunch": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What a runner needs to give a bot's home chat its powers.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "toolToken": {
+          "description": "A token of the session itself (`auth_tokens` subject kind `session`,\nscopes `bot-tools`): what the bot's tools call the hub with, so the hub\ntells the bot's writes from its owner's. It ends with the session.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "toolToken"
+      ],
+      "title": "BotLaunch",
+      "type": "object"
+    },
+    "BotListResponse": {
+      "$defs": {
+        "BotCountsDto": {
+          "properties": {
+            "needsYou": {
+              "description": "Items waiting on the owner, plus unanswered requests in the home chat\nand its workers.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "workers": {
+              "description": "Sessions working for the bot (workers of open items, awaited children).",
+              "format": "int64",
+              "type": "integer"
+            },
+            "working": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "needsYou",
+            "working",
+            "workers"
+          ],
+          "type": "object"
+        },
+        "BotSummaryDto": {
+          "description": "`GET /api/v1/bots…` — a bot with what the page's list shows beside it.",
+          "properties": {
+            "agent": {
+              "type": "string"
+            },
+            "counts": {
+              "$ref": "#/$defs/BotCountsDto"
+            },
+            "createdAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "homeChatActive": {
+              "type": "boolean"
+            },
+            "homeChatSessionId": {
+              "description": "The session that is the bot.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "homeDir": {
+              "description": "Absolute path on `machineId`: the home chat's working directory.",
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "lastError": {
+              "description": "Why the bot is `failed`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "machineId": {
+              "type": "string"
+            },
+            "machineOnline": {
+              "type": "boolean"
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "permissionMode": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "purpose": {
+              "description": "One or two sentences of what the bot is for; seeded into its first run.",
+              "type": "string"
+            },
+            "state": {
+              "description": "`creating` | `active` | `paused` | `archived` | `failed`.",
+              "type": "string"
+            },
+            "updatedAt": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "purpose",
+            "machineId",
+            "homeDir",
+            "agent",
+            "state",
+            "createdAt",
+            "updatedAt",
+            "machineOnline",
+            "homeChatActive",
+            "counts"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "bots": {
+          "items": {
+            "$ref": "#/$defs/BotSummaryDto"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "bots"
+      ],
+      "title": "BotListResponse",
+      "type": "object"
+    },
+    "BotResponse": {
+      "$defs": {
+        "BotCountsDto": {
+          "properties": {
+            "needsYou": {
+              "description": "Items waiting on the owner, plus unanswered requests in the home chat\nand its workers.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "workers": {
+              "description": "Sessions working for the bot (workers of open items, awaited children).",
+              "format": "int64",
+              "type": "integer"
+            },
+            "working": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "needsYou",
+            "working",
+            "workers"
+          ],
+          "type": "object"
+        },
+        "BotSummaryDto": {
+          "description": "`GET /api/v1/bots…` — a bot with what the page's list shows beside it.",
+          "properties": {
+            "agent": {
+              "type": "string"
+            },
+            "counts": {
+              "$ref": "#/$defs/BotCountsDto"
+            },
+            "createdAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "homeChatActive": {
+              "type": "boolean"
+            },
+            "homeChatSessionId": {
+              "description": "The session that is the bot.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "homeDir": {
+              "description": "Absolute path on `machineId`: the home chat's working directory.",
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "lastError": {
+              "description": "Why the bot is `failed`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "machineId": {
+              "type": "string"
+            },
+            "machineOnline": {
+              "type": "boolean"
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "permissionMode": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "purpose": {
+              "description": "One or two sentences of what the bot is for; seeded into its first run.",
+              "type": "string"
+            },
+            "state": {
+              "description": "`creating` | `active` | `paused` | `archived` | `failed`.",
+              "type": "string"
+            },
+            "updatedAt": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "purpose",
+            "machineId",
+            "homeDir",
+            "agent",
+            "state",
+            "createdAt",
+            "updatedAt",
+            "machineOnline",
+            "homeChatActive",
+            "counts"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "bot": {
+          "$ref": "#/$defs/BotSummaryDto"
+        }
+      },
+      "required": [
+        "bot"
+      ],
+      "title": "BotResponse",
+      "type": "object"
+    },
+    "BotSummaryDto": {
+      "$defs": {
+        "BotCountsDto": {
+          "properties": {
+            "needsYou": {
+              "description": "Items waiting on the owner, plus unanswered requests in the home chat\nand its workers.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "workers": {
+              "description": "Sessions working for the bot (workers of open items, awaited children).",
+              "format": "int64",
+              "type": "integer"
+            },
+            "working": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "needsYou",
+            "working",
+            "workers"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`GET /api/v1/bots…` — a bot with what the page's list shows beside it.",
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "counts": {
+          "$ref": "#/$defs/BotCountsDto"
+        },
+        "createdAt": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "homeChatActive": {
+          "type": "boolean"
+        },
+        "homeChatSessionId": {
+          "description": "The session that is the bot.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "homeDir": {
+          "description": "Absolute path on `machineId`: the home chat's working directory.",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lastError": {
+          "description": "Why the bot is `failed`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "machineId": {
+          "type": "string"
+        },
+        "machineOnline": {
+          "type": "boolean"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "permissionMode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "purpose": {
+          "description": "One or two sentences of what the bot is for; seeded into its first run.",
+          "type": "string"
+        },
+        "state": {
+          "description": "`creating` | `active` | `paused` | `archived` | `failed`.",
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "purpose",
+        "machineId",
+        "homeDir",
+        "agent",
+        "state",
+        "createdAt",
+        "updatedAt",
+        "machineOnline",
+        "homeChatActive",
+        "counts"
+      ],
+      "title": "BotSummaryDto",
+      "type": "object"
+    },
+    "BotWorkerDto": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A session working for the bot: attached to an item, or awaited by a receipt.",
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "itemNumber": {
+          "description": "Number of the item the worker is attached to, if any.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pendingRequests": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "thinking": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "sessionId",
+        "active",
+        "thinking",
+        "pendingRequests"
+      ],
+      "title": "BotWorkerDto",
+      "type": "object"
+    },
+    "BotWorkersResponse": {
+      "$defs": {
+        "BotWorkerDto": {
+          "description": "A session working for the bot: attached to an item, or awaited by a receipt.",
+          "properties": {
+            "active": {
+              "type": "boolean"
+            },
+            "itemNumber": {
+              "description": "Number of the item the worker is attached to, if any.",
+              "format": "int32",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pendingRequests": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "sessionId": {
+              "type": "string"
+            },
+            "thinking": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "sessionId",
+            "active",
+            "thinking",
+            "pendingRequests"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "workers": {
+          "items": {
+            "$ref": "#/$defs/BotWorkerDto"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "workers"
+      ],
+      "title": "BotWorkersResponse",
+      "type": "object"
+    },
     "CancelCommandParams": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
@@ -6751,6 +8065,103 @@
         }
       },
       "title": "CompleteFileUploadRequest",
+      "type": "object"
+    },
+    "CreateBotItemRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`POST /api/v1/bots/{botId}/items` body. A bot's call names the session it\nruns in (`fromSessionId`), so the hub can check it is the home chat; the\nowner's page does not send it.",
+      "properties": {
+        "detail": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fromSessionId": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "default": null,
+          "description": "`planned` | `working` | `waiting`: asking the owner is the ask route.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "workerSessionId": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "title": "CreateBotItemRequest",
+      "type": "object"
+    },
+    "CreateBotRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`POST /api/v1/bots` body.",
+      "properties": {
+        "agent": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "homeDir": {
+          "default": null,
+          "description": "Defaults to `~/.berry-bot/bots/<slug>`; `~` is resolved on the machine.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "machineId": {
+          "type": "string"
+        },
+        "model": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "permissionMode": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "purpose": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "machineId"
+      ],
+      "title": "CreateBotRequest",
       "type": "object"
     },
     "CreateDraftRequest": {
@@ -11991,6 +13402,49 @@
       "title": "HubAuditResponse",
       "type": "object"
     },
+    "HubBotsChanged": {
+      "$defs": {
+        "BotChange": {
+          "description": "One bot's change.",
+          "properties": {
+            "botId": {
+              "type": "string"
+            },
+            "itemIds": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "sessionId": {
+              "description": "The bot's home chat.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "botId",
+            "sessionId",
+            "itemIds"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`hub.bots.changed` (hub -> client): the bots a scope's pages show changed.\nSent to the pages subscribed to the bots' namespace a moment after the\nchanges, each bot once, with the items of its ledger that changed (none\nnamed when the bot itself changed — made, paused, archived, its counts).",
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/BotChange"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "changes"
+      ],
+      "title": "HubBotsChanged",
+      "type": "object"
+    },
     "HubEventNotification": {
       "$defs": {
         "BackgroundTaskRecord": {
@@ -15734,6 +17188,13 @@
             "null"
           ]
         },
+        "name": {
+          "description": "`prepareBotHome`: the bot's name, written into its rules file.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "nativeSessionId": {
           "description": "`agentSessionTranscript`: the agent's own session to read, as\n`agentSessions` named it.",
           "type": [
@@ -16158,6 +17619,13 @@
             }
           ]
         },
+        "path": {
+          "description": "`prepareBotHome`: the absolute, resolved path.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "paths": {
           "description": "`searchFiles`: absolute paths, the closest matches first.",
           "items": {
@@ -16170,6 +17638,13 @@
         },
         "restarted": {
           "description": "`runner.restart`: the runner answered, and is about to start again\n(it ends its process; whatever runs it — launchd does — starts it).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "seeded": {
+          "description": "`prepareBotHome`: the rules file did not exist and was written by the call.",
           "type": [
             "boolean",
             "null"
@@ -17154,6 +18629,266 @@
       "title": "ModelUsageSummary",
       "type": "object"
     },
+    "NeedsYouEntryDto": {
+      "$defs": {
+        "BotAskOptionDto": {
+          "description": "A structured question the bot puts to its owner.",
+          "properties": {
+            "label": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "label"
+          ],
+          "type": "object"
+        },
+        "BotItemAskDto": {
+          "properties": {
+            "options": {
+              "description": "Absent: the owner answers in their own words.",
+              "items": {
+                "$ref": "#/$defs/BotAskOptionDto"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "question": {
+              "type": "string"
+            },
+            "recommended": {
+              "description": "Index into `options` the bot recommends, if any.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "question"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Everything waiting on the owner: approvals and other pending requests\nfirst, then the bot's questions.",
+      "oneOf": [
+        {
+          "description": "A worker's unanswered permission or question request.",
+          "properties": {
+            "createdAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "request",
+              "type": "string"
+            },
+            "requestId": {
+              "type": "string"
+            },
+            "sessionId": {
+              "type": "string"
+            },
+            "tool": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "sessionId",
+            "requestId",
+            "tool"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An item the bot put to the owner.",
+          "properties": {
+            "ask": {
+              "$ref": "#/$defs/BotItemAskDto"
+            },
+            "itemId": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "question",
+              "type": "string"
+            },
+            "number": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "title": {
+              "type": "string"
+            },
+            "updatedAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "workerSessionId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "itemId",
+            "number",
+            "title",
+            "ask",
+            "updatedAt"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "NeedsYouEntryDto"
+    },
+    "NeedsYouResponse": {
+      "$defs": {
+        "BotAskOptionDto": {
+          "description": "A structured question the bot puts to its owner.",
+          "properties": {
+            "label": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "label"
+          ],
+          "type": "object"
+        },
+        "BotItemAskDto": {
+          "properties": {
+            "options": {
+              "description": "Absent: the owner answers in their own words.",
+              "items": {
+                "$ref": "#/$defs/BotAskOptionDto"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "question": {
+              "type": "string"
+            },
+            "recommended": {
+              "description": "Index into `options` the bot recommends, if any.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "question"
+          ],
+          "type": "object"
+        },
+        "NeedsYouEntryDto": {
+          "description": "Everything waiting on the owner: approvals and other pending requests\nfirst, then the bot's questions.",
+          "oneOf": [
+            {
+              "description": "A worker's unanswered permission or question request.",
+              "properties": {
+                "createdAt": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "request",
+                  "type": "string"
+                },
+                "requestId": {
+                  "type": "string"
+                },
+                "sessionId": {
+                  "type": "string"
+                },
+                "tool": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "sessionId",
+                "requestId",
+                "tool"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An item the bot put to the owner.",
+              "properties": {
+                "ask": {
+                  "$ref": "#/$defs/BotItemAskDto"
+                },
+                "itemId": {
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "question",
+                  "type": "string"
+                },
+                "number": {
+                  "format": "int32",
+                  "type": "integer"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "updatedAt": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "workerSessionId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "itemId",
+                "number",
+                "title",
+                "ask",
+                "updatedAt"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/NeedsYouEntryDto"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "entries"
+      ],
+      "title": "NeedsYouResponse",
+      "type": "object"
+    },
     "ObservationDto": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "One observation/activity item (`GET /api/v1/activity` and\n`GET /api/v1/sessions/{id}/observations`).",
@@ -17866,6 +19601,27 @@
           ],
           "type": "object"
         },
+        "BotLaunch": {
+          "description": "What a runner needs to give a bot's home chat its powers.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "toolToken": {
+              "description": "A token of the session itself (`auth_tokens` subject kind `session`,\nscopes `bot-tools`): what the bot's tools call the hub with, so the hub\ntells the bot's writes from its owner's. It ends with the session.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "toolToken"
+          ],
+          "type": "object"
+        },
         "ClaudeLaunch": {
           "description": "Claude Code: the gateway to point the CLI at, and the model seats.",
           "properties": {
@@ -18233,6 +19989,17 @@
                 "string",
                 "null"
               ]
+            },
+            "bot": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BotLaunch"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The bot this session is (G-05): a home chat gets the bot's tools, and\nthe token they call the hub with. Absent for every other session."
             },
             "history": {
               "description": "The conversation so far, oldest first, when the agent is to begin a\nnative session of its own in the middle of one — after a fork or a\nrewind back to a message: the turns the session kept before this\nprompt, bounded by the hub. The runner puts it before the prompt, as\ncontext and not as a request. Absent when the agent resumes its own\nsession (then it knows the conversation itself).",
@@ -18787,6 +20554,88 @@
         "user"
       ],
       "title": "RegisterResponse",
+      "type": "object"
+    },
+    "RegisterSessionReceiptRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`POST /api/v1/sessions/{childId}/receipts`: tell `parentSessionId` when\nthis session ends the turn its message `taskLocalId` started.",
+      "properties": {
+        "kind": {
+          "description": "`turn_end`.",
+          "type": "string"
+        },
+        "parentSessionId": {
+          "type": "string"
+        },
+        "taskLocalId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "parentSessionId",
+        "taskLocalId",
+        "kind"
+      ],
+      "title": "RegisterSessionReceiptRequest",
+      "type": "object"
+    },
+    "RegisterSessionReceiptResponse": {
+      "$defs": {
+        "SessionReceiptDto": {
+          "description": "A receipt. `state` is `pending` | `delivering` | `delivered` | `failed` | `expired`.",
+          "properties": {
+            "childSessionId": {
+              "type": "string"
+            },
+            "createdAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "deliveredAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "parentSessionId": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string"
+            },
+            "taskLocalId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "childSessionId",
+            "parentSessionId",
+            "taskLocalId",
+            "kind",
+            "state",
+            "createdAt"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "receipt": {
+          "$ref": "#/$defs/SessionReceiptDto"
+        }
+      },
+      "required": [
+        "receipt"
+      ],
+      "title": "RegisterSessionReceiptResponse",
       "type": "object"
     },
     "RespondPermissionParams": {
@@ -23958,6 +25807,52 @@
       "title": "SessionReadStateResponse",
       "type": "object"
     },
+    "SessionReceiptDto": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A receipt. `state` is `pending` | `delivering` | `delivered` | `failed` | `expired`.",
+      "properties": {
+        "childSessionId": {
+          "type": "string"
+        },
+        "createdAt": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "deliveredAt": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "parentSessionId": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "taskLocalId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "childSessionId",
+        "parentSessionId",
+        "taskLocalId",
+        "kind",
+        "state",
+        "createdAt"
+      ],
+      "title": "SessionReceiptDto",
+      "type": "object"
+    },
     "SessionTaskDeleteResponse": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "`DELETE /api/v1/sessions/{id}/tasks/{taskId}`.",
@@ -25534,6 +27429,79 @@
         "fromSeq"
       ],
       "title": "TruncateMessagesRequest",
+      "type": "object"
+    },
+    "UpdateBotItemRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`PATCH /api/v1/bots/{botId}/items/{itemId}` body.",
+      "properties": {
+        "detail": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fromSessionId": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "snoozedUntil": {
+          "default": null,
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "status": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workerSessionId": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "UpdateBotItemRequest",
+      "type": "object"
+    },
+    "UpdateBotRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`PATCH /api/v1/bots/{botId}` body: what may change after creation.",
+      "properties": {
+        "paused": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "purpose": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "UpdateBotRequest",
       "type": "object"
     },
     "UpdateHubSettingsRequest": {

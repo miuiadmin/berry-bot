@@ -185,7 +185,11 @@ fn wanted_state(body: &UpdateSessionTaskBody) -> Result<Wanted, ApiError> {
 
 /// Pause a task. A prompt of it still waiting in the queue comes back
 /// uncounted; one the agent got to first stays counted.
-async fn pause(state: &AppState, task: &SessionTaskRow, now: i64) -> Result<(), ApiError> {
+pub(crate) async fn pause(
+    state: &AppState,
+    task: &SessionTaskRow,
+    now: i64,
+) -> Result<(), ApiError> {
     if let Some(local_id) = &task.pending_local_id {
         tasks::pull_back_prompt(state, task, local_id, now).await?;
     }
@@ -199,7 +203,11 @@ async fn pause(state: &AppState, task: &SessionTaskRow, now: i64) -> Result<(), 
 }
 
 /// Resume a task with the schedule its history calls for.
-async fn resume(state: &AppState, task: &SessionTaskRow, now: i64) -> Result<(), ApiError> {
+pub(crate) async fn resume(
+    state: &AppState,
+    task: &SessionTaskRow,
+    now: i64,
+) -> Result<(), ApiError> {
     let next = resume_run_at(task, now);
     state
         .store

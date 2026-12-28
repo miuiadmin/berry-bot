@@ -202,6 +202,10 @@ impl AuthRateLimiter {
 }
 
 /// Who is making a request.
+/// What a bot's session token may be taken for: the scopes of an `auth_tokens`
+/// row whose subject is a session (see [`Caller::session_id`]).
+pub const SESSION_TOKEN_SCOPES: &str = "bot-tools";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Caller {
     /// Static admin token (`BERRY_CLIENT_TOKEN` / `BERRY_HUB_TOKEN`): all
@@ -255,6 +259,20 @@ impl Caller {
         match self {
             Caller::Admin => true,
             Caller::User { namespace: own, .. } => own == namespace,
+        }
+    }
+
+    /// The session this caller is: a bot's home chat calling with its own
+    /// token (a token of subject kind `session`, scopes `bot-tools`) — the
+    /// hub's way of telling the bot's writes from its owner's.
+    pub fn session_id(&self) -> Option<&str> {
+        match self {
+            Caller::Admin => None,
+            Caller::User {
+                user_id, scopes, ..
+            } => (scopes == SESSION_TOKEN_SCOPES)
+                .then(|| user_id.strip_prefix("session:"))
+                .flatten(),
         }
     }
 
@@ -396,6 +414,24 @@ pub async fn resolve_caller(state: &AppState, token: Option<&str>) -> Result<Cal
             return Err(ApiError::internal("internal store error"));
         }
     };
+    if row.subject_kind == "session" {
+        // A bot's home chat calling for itself. The session must still exist:
+        // one deleted or archived takes its token with it.
+        let session = match state.store.get_session(&row.subject_id).await {
+            Ok(Some(session)) if session.status == "active" => session,
+            Ok(_) => return Err(ApiError::unauthorized("invalid or missing bearer token")),
+            Err(err) => {
+                tracing::error!(error = %err, "auth session lookup failed");
+                return Err(ApiError::internal("internal store error"));
+            }
+        };
+        return Ok(Caller::User {
+            user_id: format!("session:{}", session.id),
+            namespace: session.namespace,
+            scopes: SESSION_TOKEN_SCOPES.to_string(),
+            token_id: row.id,
+        });
+    }
     if row.subject_kind != "user" {
         return Err(ApiError::unauthorized("invalid or missing bearer token"));
     }

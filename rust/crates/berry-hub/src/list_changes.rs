@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use berry_protocol::{HubSessionsChanged, SessionListChange, methods};
+use berry_protocol::{BotChange, HubBotsChanged, HubSessionsChanged, SessionListChange, methods};
 use serde_json::json;
 use tokio::sync::mpsc;
 
@@ -25,6 +25,10 @@ pub type ListScope = Option<String>;
 
 /// Per scope, the sessions not told of yet and what changed in each.
 pub type ListChanges = HashMap<ListScope, BTreeMap<String, BTreeSet<String>>>;
+
+/// Per scope, the bots not told of yet and, in each, the ledger items that
+/// changed (an empty set: the bot itself changed).
+pub type BotChanges = HashMap<ListScope, BTreeMap<String, BTreeSet<String>>>;
 
 /// One connection told of a scope's changes: its outgoing queue, written to
 /// without waiting.
@@ -99,6 +103,37 @@ pub async fn note(state: &AppState, namespace: &str, session_id: &str, reason: &
                 .entry(session_id.to_string())
                 .or_default()
                 .insert(reason.to_string());
+        }
+    }
+    state.list_changes_wake.notify_one();
+}
+
+/// Note that a bot of `namespace` changed — itself, or (with `item_id`) one
+/// item of its ledger. The scope's watchers are told of it with the changes
+/// that follow, a moment later ([`ensure_teller`]).
+pub async fn note_bot(state: &AppState, namespace: &str, bot_id: &str, item_id: Option<&str>) {
+    let scopes: Vec<ListScope> = {
+        let watchers = state.list_watchers.read().await;
+        [Some(namespace.to_string()), None]
+            .into_iter()
+            .filter(|scope| watchers.get(scope).is_some_and(|map| !map.is_empty()))
+            .collect()
+    };
+    if scopes.is_empty() {
+        return;
+    }
+    {
+        let mut changes = state
+            .bot_changes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for scope in scopes {
+            changes
+                .entry(scope)
+                .or_default()
+                .entry(bot_id.to_string())
+                .or_default()
+                .insert(item_id.unwrap_or_default().to_string());
         }
     }
     state.list_changes_wake.notify_one();
@@ -184,8 +219,68 @@ pub fn ensure_teller(state: &AppState) {
                     .collect();
                 tell(&state, &scope, sessions).await;
             }
+            let bots = std::mem::take(
+                &mut *state
+                    .bot_changes
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()),
+            );
+            let ids: Vec<String> = bots
+                .values()
+                .flatten()
+                .map(|(bot_id, _)| bot_id.clone())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            let names: Vec<&str> = ids.iter().map(String::as_str).collect();
+            let homes = match state.store.bot_home_chats(&names).await {
+                Ok(homes) => homes,
+                Err(err) => {
+                    tracing::warn!(
+                        error = %err,
+                        "the bots' home chats could not be read to tell of their change"
+                    );
+                    continue;
+                }
+            };
+            for (scope, changed) in bots {
+                let changes: Vec<BotChange> = changed
+                    .into_iter()
+                    .filter_map(|(bot_id, item_ids)| {
+                        let session_id = homes.get(&bot_id)?;
+                        Some(BotChange {
+                            bot_id,
+                            session_id: session_id.clone(),
+                            item_ids: item_ids.into_iter().filter(|id| !id.is_empty()).collect(),
+                        })
+                    })
+                    .collect();
+                tell_bots(&state, &scope, changes).await;
+            }
         }
     });
+}
+
+/// `hub.bots.changed` to a scope's watchers.
+async fn tell_bots(state: &AppState, scope: &ListScope, changes: Vec<BotChange>) {
+    if changes.is_empty() {
+        return;
+    }
+    let params =
+        serde_json::to_value(HubBotsChanged { changes }).unwrap_or_else(|_| json!({"changes": []}));
+    let Ok(frame) = serde_json::to_string(&notification(methods::HUB_BOTS_CHANGED, params)) else {
+        return;
+    };
+    let watchers: Vec<(u64, ListWatcher)> = {
+        let guard = state.list_watchers.read().await;
+        guard
+            .get(scope)
+            .map(|map| map.iter().map(|(id, w)| (*id, w.clone())).collect())
+            .unwrap_or_default()
+    };
+    for watcher in watchers.into_iter().map(|(_, watcher)| watcher) {
+        let _ = watcher.conn_tx.try_send(frame.clone());
+    }
 }
 
 async fn tell(state: &AppState, scope: &ListScope, sessions: Vec<SessionListChange>) {

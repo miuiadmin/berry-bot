@@ -326,6 +326,23 @@ impl Store {
     }
 
     /// List tokens for a subject (newest first).
+    /// End every token a subject still has. How many were ended.
+    pub async fn revoke_tokens_for_subject(
+        &self,
+        subject_kind: &str,
+        subject_id: &str,
+    ) -> Result<u64> {
+        let done = sqlx::query(
+            "UPDATE auth_tokens SET revoked_at = ? WHERE subject_kind = ? AND subject_id = ? AND revoked_at IS NULL",
+        )
+        .bind(now_ms())
+        .bind(subject_kind)
+        .bind(subject_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(done.rows_affected())
+    }
+
     pub async fn list_tokens_for_subject(
         &self,
         subject_kind: &str,

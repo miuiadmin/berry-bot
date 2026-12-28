@@ -2140,6 +2140,7 @@ async fn a_prompt_carries_the_session_settings_to_a_fresh_runner() {
             relay: None,
             native_session_id: None,
             history: None,
+            bot: None,
         }),
         turn_number: None,
     }];
@@ -2473,6 +2474,7 @@ fn stated_prompt(command_id: &str, native: Option<&str>) -> PromptCommandParams 
             agent: Some("mock".into()),
             native_session_id: native.map(String::from),
             history: None,
+            bot: None,
             ..Default::default()
         }),
         turn_number: None,

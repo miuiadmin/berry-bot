@@ -134,6 +134,8 @@ pub fn handle(
         restarted: None,
         agent_sessions: None,
         agent_messages: None,
+        path: None,
+        seeded: None,
     };
     let agent = request
         .agent
@@ -217,6 +219,15 @@ pub fn handle(
             response.agent_sessions = session.map(|one| vec![one]);
             response.agent_messages = Some(messages);
         }
+        // A bot's home folder on this machine (G-05), made and seeded.
+        "prepareBotHome" => {
+            let (path, seeded) = prepare_bot_home(
+                required_field(&request.path, "path")?,
+                required_field(&request.name, "name")?,
+            )?;
+            response.path = Some(path);
+            response.seeded = Some(seeded);
+        }
         other => {
             return Err(RpcError::new(
                 "method_not_found",
@@ -225,6 +236,113 @@ pub fn handle(
         }
     }
     Ok(response)
+}
+
+/// A bot's home on this machine: made when absent, refused when it is
+/// somebody else's. The runner never seeds files into a folder that is not a
+/// bot's home:
+///
+/// 1. the folder must not be the user's home directory or anything above it
+///    (`~` would put `CLAUDE.md` where every session on the machine reads it);
+/// 2. after `mkdir -p`, a non-empty folder that does not look like a bot home
+///    (no `SOUL.md`, `MEMORY.md` or `AGENTS.md`) is refused — a project folder
+///    always is;
+/// 3. a folder with an `AGENTS.md` that is not this bot's rules belongs to
+///    another bot and is refused; the same rules mean the same bot (a rebuild
+///    keeps its `SOUL.md` / `MEMORY.md` on purpose);
+/// 4. a folder with the bot's notes but no rules yet is seeded.
+///
+/// Only `AGENTS.md` (build-owned) and `CLAUDE.md` (a pointer to it) are ever
+/// written, and only when absent.
+fn prepare_bot_home(raw_path: &str, name: &str) -> Result<(String, bool), RpcError> {
+    let refusal = |code: &str, message: String| RpcError::new(code, message);
+    let folder = absolute(&expand_home(Path::new(raw_path.trim())));
+    // Not the user's home, not anything above it — on either spelling of the
+    // path and of the home (`/tmp` vs `/private/tmp` on macOS), so a symlink
+    // to the home cannot slip through.
+    if let Some(home) = home() {
+        let real_home = std::fs::canonicalize(&home).unwrap_or_else(|_| home.clone());
+        let real_folder = std::fs::canonicalize(&folder).unwrap_or_else(|_| folder.clone());
+        for candidate in [&folder, &real_folder] {
+            for anchor in [&home, &real_home] {
+                if is_same_or_ancestor(candidate, anchor) {
+                    return Err(refusal(
+                        "invalid_path",
+                        "Path is the user home directory or a folder above it; a bot lives in a folder of its own".to_string(),
+                    ));
+                }
+            }
+        }
+    }
+    std::fs::create_dir_all(&folder).map_err(|err| {
+        refusal(
+            "mkdir_failed",
+            format!("Could not create the bot home directory: {err}"),
+        )
+    })?;
+    let mut names: HashSet<String> = HashSet::new();
+    for entry in std::fs::read_dir(&folder).map_err(|err| {
+        refusal(
+            "home_not_empty",
+            format!("Could not read the bot home directory: {err}"),
+        )
+    })? {
+        let entry = entry.map_err(|err| {
+            refusal(
+                "home_not_empty",
+                format!("Could not read the bot home directory: {err}"),
+            )
+        })?;
+        names.insert(entry.file_name().to_string_lossy().into_owned());
+    }
+    let rules = folder.join(berry_protocol::bots::BOT_HOME_RULES_FILE);
+    let claude_md = folder.join("CLAUDE.md");
+    let expected = berry_protocol::bots::bot_home_rules(name);
+    let has_rules = names.contains(berry_protocol::bots::BOT_HOME_RULES_FILE);
+    let looks_like_bot_home = has_rules || names.contains("SOUL.md") || names.contains("MEMORY.md");
+    if !names.is_empty() && !looks_like_bot_home {
+        return Err(refusal(
+            "home_not_empty",
+            "This folder already has files in it and is not a bot home (no SOUL.md, MEMORY.md or AGENTS.md); choose an empty or a new folder".to_string(),
+        ));
+    }
+    // Written only when absent: `create_new` makes the check-and-write atomic.
+    let write_absent = |path: &Path, content: &str| -> std::io::Result<bool> {
+        use std::io::Write as _;
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+        {
+            Ok(mut file) => {
+                file.write_all(content.as_bytes())?;
+                Ok(true)
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+            Err(err) => Err(err),
+        }
+    };
+    let seed_failed =
+        |err: std::io::Error| refusal("seed_failed", format!("Could not seed the bot home: {err}"));
+    let mut seeded = false;
+    if has_rules {
+        let existing = std::fs::read_to_string(&rules).map_err(seed_failed)?;
+        if existing != expected {
+            return Err(refusal(
+                "home_taken",
+                "This folder is another bot's home (its AGENTS.md is not this bot's rules); choose a different folder".to_string(),
+            ));
+        }
+    } else {
+        seeded = write_absent(&rules, &expected).map_err(seed_failed)?;
+    }
+    write_absent(&claude_md, berry_protocol::bots::BOT_HOME_CLAUDE_MD).map_err(seed_failed)?;
+    Ok((folder.to_string_lossy().into_owned(), seeded))
+}
+
+/// Whether `candidate` is `anchor` itself or one of its ancestors.
+fn is_same_or_ancestor(candidate: &Path, anchor: &Path) -> bool {
+    candidate == anchor || anchor.starts_with(candidate)
 }
 
 // ---------------------------------------------------------------------------

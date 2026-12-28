@@ -164,6 +164,13 @@ pub struct AppState {
     /// hub restart). The lock is a short synchronous `std::sync::Mutex`:
     /// guards are never held across an `.await` and sends use `try_send`.
     pub terminals: Arc<std::sync::Mutex<HashMap<String, TerminalHandle>>>,
+    /// Per scope, the bot changes not told of yet (`list_changes`).
+    pub bot_changes: Arc<std::sync::Mutex<crate::list_changes::BotChanges>>,
+    /// What happens one at a time for the bots (see [`crate::bots::BotGates`]).
+    pub bot_gates: Arc<crate::bots::BotGates>,
+    /// The token each bot home chat's tools call the hub with, and when it
+    /// ends (`bots::tool_token`). The plain token is kept here only.
+    pub session_tokens: Arc<tokio::sync::Mutex<HashMap<String, (String, i64)>>>,
     /// Best-effort outbound notifier (webhook / Telegram / ServerChan);
     /// `None` when no notification sink is configured.
     pub notifier: Option<Arc<Notifier>>,
@@ -281,6 +288,9 @@ impl AppState {
             build_grants: Arc::new(std::sync::Mutex::new(HashMap::new())),
             queue_gate: Arc::new(Mutex::new(())),
             terminals: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            bot_changes: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            bot_gates: Arc::new(crate::bots::BotGates::default()),
+            session_tokens: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             notifier,
             blobs,
             auth_rate_limit,
@@ -405,6 +415,9 @@ pub fn spawn_background_tasks(state: &AppState) {
         let interval = crate::terminal::sweep_interval(shortest);
         crate::terminal::spawn_terminal_idle_sweeper(state.clone(), interval);
     }
+    // A bot left half-made by the hub that stopped is failed, once.
+    let bots_state = state.clone();
+    tokio::spawn(async move { crate::bots::sweep(&bots_state).await });
     if state.config.retention_days > 0 {
         spawn_retention_sweeper(state.clone());
     }

@@ -84,6 +84,7 @@ pub mod methods {
     pub const HUB_SUBSCRIBED: &str = "hub.subscribed";
     pub const HUB_SNAPSHOT_REQUIRED: &str = "hub.snapshot-required";
     pub const HUB_SESSIONS_CHANGED: &str = "hub.sessions.changed";
+    pub const HUB_BOTS_CHANGED: &str = "hub.bots.changed";
     pub const HUB_EVENT_GAP: &str = "hub.event-gap";
     pub const HUB_PONG: &str = "hub.pong";
     pub const HUB_ERROR: &str = "hub.error";
@@ -773,6 +774,22 @@ pub struct PromptSession {
     /// session (then it knows the conversation itself).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history: Option<Vec<PromptHistory>>,
+    /// The bot this session is (G-05): a home chat gets the bot's tools, and
+    /// the token they call the hub with. Absent for every other session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<BotLaunch>,
+}
+
+/// What a runner needs to give a bot's home chat its powers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BotLaunch {
+    pub id: String,
+    pub name: String,
+    /// A token of the session itself (`auth_tokens` subject kind `session`,
+    /// scopes `bot-tools`): what the bot's tools call the hub with, so the hub
+    /// tells the bot's writes from its owner's. It ends with the session.
+    pub tool_token: String,
 }
 
 /// One message of the conversation a prompt carries for the agent's context
@@ -826,7 +843,7 @@ pub struct RunnerSessionStateParams {
 /// rest — a session's own directory comes from its `sessionId` unless `cwd`
 /// is stated. Every op is read-only on the machine but `session.drop`, which
 /// forgets what the runner cached for a session.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalRequest {
     /// One of `session.drop`, `skills`, `slashCommands`, `listDirectory`,
@@ -862,6 +879,9 @@ pub struct LocalRequest {
     /// `agentSessions` named it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_session_id: Option<String>,
+    /// `prepareBotHome`: the bot's name, written into its rules file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// One entry of a directory listed by `hub.local` (`listDirectory`).
@@ -1015,7 +1035,7 @@ pub struct LocalAgentMessage {
 
 /// The answer to a `hub.local` request: the field of the op that was asked,
 /// the rest absent. A failure is the RPC error of the frame instead.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalResponse {
     /// `session.drop`: the runner no longer holds anything for the session.
@@ -1047,6 +1067,12 @@ pub struct LocalResponse {
     /// `agentSessionTranscript`: in the order it was said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_messages: Option<Vec<LocalAgentMessage>>,
+    /// `prepareBotHome`: the absolute, resolved path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// `prepareBotHome`: the rules file did not exist and was written by the call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seeded: Option<bool>,
 }
 
 /// The hub's answer to [`RunnerSessionStateParams`].
@@ -1303,6 +1329,335 @@ pub struct PatchDraftRequest {
     pub attachments: Option<Vec<AttachmentRef>>,
 }
 
+// ---------------------------------------------------------------------------
+// Bots (G-05): a long-running agent its owner talks to
+// ---------------------------------------------------------------------------
+
+/// A field a request may leave out, null, or give: `None` = left as it was.
+fn double_option<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+/// A bot, as the owner's page shows it. The shape is the old Web's `Bot`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BotDto {
+    pub id: String,
+    pub name: String,
+    /// One or two sentences of what the bot is for; seeded into its first run.
+    pub purpose: String,
+    pub machine_id: String,
+    /// Absolute path on `machineId`: the home chat's working directory.
+    pub home_dir: String,
+    pub agent: String,
+    pub model: Option<String>,
+    pub permission_mode: Option<String>,
+    /// The session that is the bot.
+    pub home_chat_session_id: Option<String>,
+    /// `creating` | `active` | `paused` | `archived` | `failed`.
+    pub state: String,
+    /// Why the bot is `failed`.
+    pub last_error: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BotCountsDto {
+    /// Items waiting on the owner, plus unanswered requests in the home chat
+    /// and its workers.
+    pub needs_you: i64,
+    pub working: i64,
+    /// Sessions working for the bot (workers of open items, awaited children).
+    pub workers: i64,
+}
+
+/// `GET /api/v1/bots…` — a bot with what the page's list shows beside it.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BotSummaryDto {
+    #[serde(flatten)]
+    pub bot: BotDto,
+    pub machine_online: bool,
+    pub home_chat_active: bool,
+    pub counts: BotCountsDto,
+}
+
+/// `POST /api/v1/bots` body.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateBotRequest {
+    pub name: String,
+    #[serde(default)]
+    pub purpose: Option<String>,
+    pub machine_id: String,
+    /// Defaults to `~/.berry-bot/bots/<slug>`; `~` is resolved on the machine.
+    #[serde(default)]
+    pub home_dir: Option<String>,
+    #[serde(default)]
+    pub agent: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub permission_mode: Option<String>,
+}
+
+/// `PATCH /api/v1/bots/{botId}` body: what may change after creation.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateBotRequest {
+    #[serde(default)]
+    pub purpose: Option<String>,
+    #[serde(default)]
+    pub paused: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BotListResponse {
+    pub bots: Vec<BotSummaryDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BotResponse {
+    pub bot: BotSummaryDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BotDeletedResponse {
+    pub ok: bool,
+}
+
+/// A structured question the bot puts to its owner.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BotAskOptionDto {
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BotItemAskDto {
+    pub question: String,
+    /// Absent: the owner answers in their own words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<Vec<BotAskOptionDto>>,
+    /// Index into `options` the bot recommends, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recommended: Option<i64>,
+}
+
+/// One item of a bot's ledger, as the owner's page shows it.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BotItemDto {
+    pub id: String,
+    pub bot_id: String,
+    /// The bot chat that owns the item (today: always the home chat).
+    pub session_id: String,
+    /// What owner and bot refer to the item by, unique within the bot.
+    pub number: i32,
+    pub title: String,
+    /// `planned` | `working` | `waiting` | `needs_you` | `done` | `canceled`.
+    pub status: String,
+    pub detail: String,
+    /// Present while the item is a question for the owner.
+    pub ask: Option<BotItemAskDto>,
+    /// Hide the item until then.
+    pub snoozed_until: Option<i64>,
+    /// The worker session doing this item, if any.
+    pub worker_session_id: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// `POST /api/v1/bots/{botId}/items` body. A bot's call names the session it
+/// runs in (`fromSessionId`), so the hub can check it is the home chat; the
+/// owner's page does not send it.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateBotItemRequest {
+    pub title: String,
+    #[serde(default)]
+    pub detail: Option<String>,
+    /// `planned` | `working` | `waiting`: asking the owner is the ask route.
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub worker_session_id: Option<String>,
+    #[serde(default)]
+    pub from_session_id: Option<String>,
+}
+
+/// `PATCH /api/v1/bots/{botId}/items/{itemId}` body.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateBotItemRequest {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub detail: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub snoozed_until: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub worker_session_id: Option<Option<String>>,
+    #[serde(default)]
+    pub from_session_id: Option<String>,
+}
+
+/// `POST /api/v1/bots/{botId}/items/{itemId}/ask` body: puts the item to the
+/// owner. Bot only.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BotItemAskRequest {
+    pub question: String,
+    #[serde(default)]
+    pub options: Option<Vec<BotAskOptionDto>>,
+    #[serde(default)]
+    pub recommended: Option<i64>,
+    #[serde(default)]
+    pub detail: Option<String>,
+    #[serde(default)]
+    pub from_session_id: Option<String>,
+}
+
+/// `POST /api/v1/bots/{botId}/items/{itemId}/comments` body. An owner's
+/// answer moves the item back to `working` and is relayed into the home chat.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BotItemCommentRequest {
+    pub text: String,
+    #[serde(default)]
+    pub from_session_id: Option<String>,
+}
+
+/// One line of an item's log.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BotItemEventDto {
+    pub id: i64,
+    pub item_id: String,
+    pub seq: i32,
+    /// `created` | `status` | `comment` | `ask` | `answered` | `linked` | `unlinked` | `updated`.
+    pub kind: String,
+    /// `bot` | `user` | `system`.
+    pub actor: String,
+    pub text: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BotItemResponse {
+    pub item: BotItemDto,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<BotItemEventDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BotItemListResponse {
+    pub items: Vec<BotItemDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BotItemEventsResponse {
+    pub events: Vec<BotItemEventDto>,
+}
+
+/// Everything waiting on the owner: approvals and other pending requests
+/// first, then the bot's questions.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum NeedsYouEntryDto {
+    /// A worker's unanswered permission or question request.
+    Request {
+        session_id: String,
+        request_id: String,
+        tool: String,
+        created_at: Option<i64>,
+    },
+    /// An item the bot put to the owner.
+    Question {
+        item_id: String,
+        number: i32,
+        title: String,
+        ask: BotItemAskDto,
+        worker_session_id: Option<String>,
+        updated_at: i64,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct NeedsYouResponse {
+    pub entries: Vec<NeedsYouEntryDto>,
+}
+
+/// A session working for the bot: attached to an item, or awaited by a receipt.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BotWorkerDto {
+    pub session_id: String,
+    pub name: Option<String>,
+    pub active: bool,
+    pub thinking: bool,
+    pub pending_requests: i64,
+    /// Number of the item the worker is attached to, if any.
+    pub item_number: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BotWorkersResponse {
+    pub workers: Vec<BotWorkerDto>,
+}
+
+/// `POST /api/v1/sessions/{childId}/receipts`: tell `parentSessionId` when
+/// this session ends the turn its message `taskLocalId` started.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterSessionReceiptRequest {
+    pub parent_session_id: String,
+    pub task_local_id: String,
+    /// `turn_end`.
+    pub kind: String,
+}
+
+/// A receipt. `state` is `pending` | `delivering` | `delivered` | `failed` | `expired`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionReceiptDto {
+    pub id: String,
+    pub child_session_id: String,
+    pub parent_session_id: String,
+    pub task_local_id: String,
+    pub kind: String,
+    pub state: String,
+    pub created_at: i64,
+    pub delivered_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterSessionReceiptResponse {
+    pub receipt: SessionReceiptDto,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RunnerHello {
@@ -1400,6 +1755,26 @@ pub struct ClientSubscribeScopeParams {
 #[serde(rename_all = "camelCase")]
 pub struct HubSessionsChanged {
     pub sessions: Vec<SessionListChange>,
+}
+
+/// `hub.bots.changed` (hub -> client): the bots a scope's pages show changed.
+/// Sent to the pages subscribed to the bots' namespace a moment after the
+/// changes, each bot once, with the items of its ledger that changed (none
+/// named when the bot itself changed — made, paused, archived, its counts).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HubBotsChanged {
+    pub changes: Vec<BotChange>,
+}
+
+/// One bot's change.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BotChange {
+    pub bot_id: String,
+    /// The bot's home chat.
+    pub session_id: String,
+    pub item_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -3170,6 +3545,7 @@ mod tests {
                 relay: None,
                 native_session_id: None,
                 history: None,
+                bot: None,
             }),
             ..params
         };
@@ -3383,5 +3759,98 @@ mod tests {
         let v = serde_json::to_value(&dir).unwrap();
         assert_eq!(v["entries"][0]["isDir"], true);
         assert_eq!(v["maxEntries"], 500);
+    }
+
+    #[test]
+    fn bot_dtos_roundtrip_and_use_camel_case() {
+        // A bot's ask, as its tool sends it.
+        let ask: BotItemAskRequest = serde_json::from_value(json!({
+            "question": "Which branch?",
+            "options": [{"label": "main"}, {"label": "release"}],
+            "recommended": 0,
+            "fromSessionId": "sess-home"
+        }))
+        .unwrap();
+        assert_eq!(ask.options.as_ref().unwrap()[1].label, "release");
+        assert_eq!(ask.recommended, Some(0));
+        assert_eq!(ask.from_session_id.as_deref(), Some("sess-home"));
+
+        // On a patch, absent, null and a value are three different things.
+        let absent: UpdateBotItemRequest = serde_json::from_value(json!({})).unwrap();
+        assert!(absent.snoozed_until.is_none());
+        let cleared: UpdateBotItemRequest =
+            serde_json::from_value(json!({"snoozedUntil": null})).unwrap();
+        assert_eq!(cleared.snoozed_until, Some(None));
+        let set: UpdateBotItemRequest =
+            serde_json::from_value(json!({"snoozedUntil": 123, "workerSessionId": "sess-w"}))
+                .unwrap();
+        assert_eq!(set.snoozed_until, Some(Some(123)));
+        assert_eq!(set.worker_session_id, Some(Some("sess-w".into())));
+
+        // What waits on the owner is told apart by `kind`.
+        let request = NeedsYouEntryDto::Request {
+            session_id: "sess-w".into(),
+            request_id: "req-1".into(),
+            tool: "Bash".into(),
+            created_at: None,
+        };
+        let v = serde_json::to_value(&request).unwrap();
+        assert_eq!(v["kind"], "request");
+        assert_eq!(v["requestId"], "req-1");
+        assert!(v["createdAt"].is_null());
+        let question = NeedsYouEntryDto::Question {
+            item_id: "item-1".into(),
+            number: 3,
+            title: "Pick a branch".into(),
+            ask: BotItemAskDto {
+                question: "Which branch?".into(),
+                options: None,
+                recommended: None,
+            },
+            worker_session_id: None,
+            updated_at: 7,
+        };
+        let v = serde_json::to_value(&question).unwrap();
+        assert_eq!(v["kind"], "question");
+        assert_eq!(v["number"], 3);
+        assert!(
+            v["ask"].get("options").is_none(),
+            "an absent option list stays absent"
+        );
+
+        // A summary is the bot's fields flat, with the page's additions.
+        let summary = BotSummaryDto {
+            bot: BotDto {
+                id: "bot-1".into(),
+                name: "Robin".into(),
+                purpose: "Keeps the ledger.".into(),
+                machine_id: "m-1".into(),
+                home_dir: "/home/robin".into(),
+                agent: "claude".into(),
+                model: None,
+                permission_mode: Some("bypassPermissions".into()),
+                home_chat_session_id: Some("sess-home".into()),
+                state: "active".into(),
+                last_error: None,
+                created_at: 1,
+                updated_at: 2,
+            },
+            machine_online: true,
+            home_chat_active: false,
+            counts: BotCountsDto {
+                needs_you: 1,
+                working: 2,
+                workers: 3,
+            },
+        };
+        let v = serde_json::to_value(&summary).unwrap();
+        assert!(v.get("bot").is_none(), "the bot's fields are not nested");
+        assert_eq!(v["homeChatSessionId"], "sess-home");
+        assert_eq!(v["permissionMode"], "bypassPermissions");
+        assert_eq!(v["machineOnline"], true);
+        assert_eq!(v["counts"]["needsYou"], 1);
+        let back: BotSummaryDto = serde_json::from_value(v).unwrap();
+        assert_eq!(back.bot.name, "Robin");
+        assert_eq!(back.counts.workers, 3);
     }
 }

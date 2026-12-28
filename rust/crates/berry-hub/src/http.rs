@@ -174,6 +174,7 @@ pub fn router(state: AppState) -> Router {
         // What a session's machine does for the client (`machine_local`):
         // skills, slash commands, directories, files, Git.
         .merge(crate::machine_local::router())
+        .merge(crate::bots::router())
         .merge(crate::drafts::router())
         .merge(crate::session_restarts::router())
         // The builds of the runner the hub keeps, and a machine's runner
@@ -1218,6 +1219,8 @@ async fn patch_session(
             .await
             .map_err(ApiError::from_db)?;
         if status == "archived" {
+            // A bot whose home chat is archived can no longer run (G-05).
+            crate::bots::home_chat_gone(&state, &id).await;
             // An archived session takes no more prompts: a turn of it still
             // running is stopped here — it could not reach a model past this
             // point — and its relay tokens end with it (E-08).
@@ -1340,6 +1343,7 @@ async fn delete_session(
     // a later session made under the same id. Best effort: the runner keeps
     // nothing once it is gone.
     crate::session_ops::drop_runner_session(&state, &session).await;
+    crate::bots::home_chat_gone(&state, &id).await;
     crate::list_changes::note(&state, &session.namespace, &id, "session").await;
     state
         .store
@@ -3073,7 +3077,11 @@ pub(crate) async fn prompt_session_info(
         relay: None,
         native_session_id: None,
         history: None,
+        bot: None,
     };
+    // A bot's home chat gets the bot's powers: its tools, and the token they
+    // call the hub with (G-05).
+    stated.bot = crate::bots::bot_launch(state, session).await?;
     // The agent's own session id the hub keeps for this session (H-08), as a
     // runner handed it up: stated so that the runner resumes it — whichever
     // runner of the machine this is — and need not bind it again.
