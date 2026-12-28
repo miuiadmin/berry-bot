@@ -488,7 +488,10 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
             if (!expMs) {
                 return
             }
-            delayMs = Math.max(0, expMs - 60_000 - Date.now())
+            // Never re-arm at 0ms for a token already inside the refresh margin
+            // (clock skew or a short TTL): every successful refresh would
+            // otherwise schedule another immediate POST /api/auth in a loop.
+            delayMs = Math.max(30_000, expMs - 60_000 - Date.now())
         }
 
         const timeout = setTimeout(() => {

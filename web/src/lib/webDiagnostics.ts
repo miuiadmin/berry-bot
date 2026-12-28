@@ -42,6 +42,8 @@ let queue: WebDiagnosticEvent[] = []
 let flushTimer: ReturnType<typeof setTimeout> | null = null
 let flushing = false
 let installed = false
+let longTaskObserver: PerformanceObserver | null = null
+let lastLongTaskAt = 0
 
 function finite(value: unknown): value is number {
     return typeof value === 'number' && Number.isFinite(value)
@@ -189,8 +191,34 @@ function installLifecycleFlush(): void {
         }
         window.addEventListener('pagehide', flushNow)
         window.addEventListener('beforeunload', flushNow)
+        installLongTaskObserver()
     } catch {
         // fail-silent
+    }
+}
+
+function installLongTaskObserver(): void {
+    if (longTaskObserver || typeof PerformanceObserver === 'undefined') return
+    try {
+        longTaskObserver = new PerformanceObserver((list) => {
+            for (const entry of list.getEntries()) {
+                const durationMs = Math.round(entry.duration)
+                if (durationMs < 50) continue
+                const now = Date.now()
+                // One sample per two seconds is enough to see jank without
+                // flooding telemetry on a slow device.
+                if (now - lastLongTaskAt < 2000) continue
+                lastLongTaskAt = now
+                recordWebDiagnostic('longtask', durationMs, {
+                    route: typeof window !== 'undefined' ? webDiagnosticRoute(window.location.pathname) : undefined,
+                    hidden: typeof document !== 'undefined' && document.visibilityState === 'hidden',
+                    name: typeof entry.name === 'string' ? entry.name.slice(0, 40) : undefined
+                })
+            }
+        })
+        longTaskObserver.observe({ entryTypes: ['longtask'] })
+    } catch {
+        longTaskObserver = null
     }
 }
 

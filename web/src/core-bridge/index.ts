@@ -736,7 +736,7 @@ export class BerryCoreBridge {
      * rows were already in hand. The caller then goes on without it, exactly
      * as it did before, and the view's rows join the window as they arrive.
      */
-    async whenSnapshotApplied(sessionId: string, timeoutMs = 1500): Promise<boolean> {
+    async whenSnapshotApplied(sessionId: string, timeoutMs = 400): Promise<boolean> {
         if (this.snapshottedSessions.has(sessionId)) return true
         const inFlight = this.snapshotLoads.get(sessionId)
         if (!inFlight) return false

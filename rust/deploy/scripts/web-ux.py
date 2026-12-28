@@ -19,7 +19,7 @@ import urllib.parse
 import urllib.request
 
 NAMES = ['boot', 'session_open_first_row', 'session_open_ready', 'http',
-         'shell_update', 'ws_close', 'ws_reconnected', 'ws_reconnect_deferred']
+         'shell_update', 'ws_close', 'ws_reconnected', 'ws_reconnect_deferred', 'longtask']
 
 
 def percentile(values, p):
@@ -78,7 +78,7 @@ def main():
             events[name] = []
 
     summary = {'window_minutes': args.minutes, 'metrics': {}, 'http_routes': [], 'boot': {}, 'shell': {}}
-    for name in ['session_open_first_row', 'session_open_ready', 'ws_reconnected', 'ws_reconnect_deferred']:
+    for name in ['session_open_first_row', 'session_open_ready', 'ws_reconnected', 'ws_reconnect_deferred', 'longtask']:
         values = [float(e['value']) for e in events.get(name, []) if isinstance(e.get('value'), (int, float))]
         summary['metrics'][name] = stats(values)
 
