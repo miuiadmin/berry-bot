@@ -1470,10 +1470,12 @@ async fn fork_session(
 /// `lastSeq` becomes `toSeq` (old epoch rows stay for audit); a `toSeq`
 /// outside `0..=lastSeq` -> 400 `invalid_request`. Back to a message
 /// (`beforeMessageId`) instead: the rows from that message on are deleted and
-/// the events kept are those before its turn; the agent's own session id is
-/// forgotten, so the next prompt begins a native session of its own. On
-/// success every live subscriber of the session receives `hub.snapshot-required`
-/// with reason `epoch_changed`.
+/// the events kept are those before its turn. A raw `toSeq` rewind cuts the
+/// projected messages to those created no later than its last kept event (all
+/// of them when `toSeq` is 0). Either way the agent's own session id is
+/// forgotten, so the next prompt begins a native session of its own that is
+/// told the kept conversation. On success every live subscriber of the session
+/// receives `hub.snapshot-required` with reason `epoch_changed`.
 async fn rewind_session(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1516,32 +1518,59 @@ async fn rewind_session(
             .rewind_session(&id, to_seq)
             .await
             .map_err(ApiError::from_store)?;
-        if let Some((_, cut)) = &cut {
-            state
-                .store
-                .truncate_messages(&id, cut.from_seq)
-                .await
-                .map_err(ApiError::from_store)?;
+        match &cut {
+            Some((_, cut)) => {
+                state
+                    .store
+                    .truncate_messages(&id, cut.from_seq)
+                    .await
+                    .map_err(ApiError::from_store)?;
+            }
+            None => {
+                // Raw toSeq: keep the projected messages the kept events
+                // cover — created no later than the last of them (none when
+                // the log was emptied). The old epoch's rows stay for audit,
+                // so the cutoff is read from the epoch just left behind.
+                let old_epoch = row.epoch.saturating_sub(1);
+                match state
+                    .store
+                    .event_timestamp_upto(&id, old_epoch, to_seq)
+                    .await
+                    .map_err(ApiError::from_store)?
+                {
+                    Some(cutoff) => {
+                        state
+                            .store
+                            .truncate_messages_after(&id, cutoff)
+                            .await
+                            .map_err(ApiError::from_store)?;
+                    }
+                    None => {
+                        state
+                            .store
+                            .truncate_messages(&id, 0)
+                            .await
+                            .map_err(ApiError::from_store)?;
+                    }
+                }
+            }
         }
         // A rewind invalidates superseded-turn bookkeeping from the old epoch.
         state.stale_turns.write().await.remove(&id);
         row
     };
-    if cut.is_some() {
-        // The agent's own session knows the part that was taken back: the
-        // next prompt begins a native session of its own, and the runner
-        // drops what it cached.
-        if let Some(agent) = session.agent.as_deref() {
-            state
-                .store
-                .set_session_metadata_key(&id, &native_session_metadata_key(agent), None)
-                .await
-                .map_err(ApiError::from_store)?;
-        }
-        crate::session_ops::drop_runner_session(&state, &session).await;
-        // What was kept before the cut is told to the agent with the next prompt.
-        crate::session_ops::seed_history(&state, &id).await?;
+    // The agent's own session knows the part that was taken back: the next
+    // prompt begins a native session of its own, and the runner drops what
+    // it cached. What was kept is told to the agent with that next prompt.
+    if let Some(agent) = session.agent.as_deref() {
+        state
+            .store
+            .set_session_metadata_key(&id, &native_session_metadata_key(agent), None)
+            .await
+            .map_err(ApiError::from_store)?;
     }
+    crate::session_ops::drop_runner_session(&state, &session).await;
+    crate::session_ops::seed_history(&state, &id).await?;
     crate::state::broadcast_snapshot_required(&state, &id, "epoch_changed").await;
     crate::list_changes::note(&state, &session.namespace, &id, "session").await;
     Ok(Json(RewindSessionResponse {

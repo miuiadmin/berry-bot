@@ -1295,3 +1295,131 @@ async fn fork_rejects_sources_over_event_limit() {
     hub.abort();
     db.cleanup().await;
 }
+
+// ---------------------------------------------------------------------------
+// 9. Raw toSeq rewind cuts projected messages, forgets the native session and
+//    seeds the kept conversation for the next prompt.
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_raw_toseq_rewind_cuts_messages_and_resets_the_native_session() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skipping a_raw_toseq_rewind_cuts_messages_and_resets_the_native_session: BERRY_TEST_MYSQL_URL is not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    create_session(
+        &client,
+        &hub,
+        CLIENT_TOKEN,
+        json!({
+            "sessionId": "sess-rw-cut",
+            "machineId": "m1",
+            "agent": "dsh",
+            "metadata": {"dshSessionId": "native-old", "kept": "as it was"}
+        }),
+    )
+    .await;
+    let mut runner = connect_runner(&hub, "m1").await;
+    let resp = send_runner_events(
+        &mut runner,
+        "e-rw-cut",
+        vec![
+            delta_event("evt-1", "sess-rw-cut", "one", T + 1000),
+            delta_event("evt-2", "sess-rw-cut", "two", T + 2000),
+            delta_event("evt-3", "sess-rw-cut", "three", T + 3000),
+        ],
+    )
+    .await;
+    assert_eq!(resp["result"]["accepted"], 3);
+
+    add_message(&db.store, "m1", "sess-rw-cut", 1, "l1", "user", "before must stay", T + 1000).await;
+    db.store
+        .mark_message_invoked("sess-rw-cut", "m1", T + 1200)
+        .await
+        .expect("mark the kept prompt taken");
+    add_message(&db.store, "m2", "sess-rw-cut", 2, "l2", "assistant", "before too", T + 1500).await;
+    add_message(&db.store, "m3", "sess-rw-cut", 3, "l3", "user", "after must go", T + 2500).await;
+
+    // Rewind to the second event: everything created after its timestamp leaves.
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        "/api/v1/sessions/sess-rw-cut/rewind",
+        json!({"toSeq": 2}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "rewind: {body}");
+    assert_eq!(body["session"]["epoch"], 1);
+    assert_eq!(body["session"]["lastSeq"], 2);
+
+    let (status, body) = get_json(
+        &client,
+        &hub,
+        "/api/v1/sessions/sess-rw-cut/messages",
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "messages: {body}");
+    let messages = body["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2, "only the kept messages remain: {body}");
+    assert_eq!(messages[0]["id"], "m1");
+    assert_eq!(messages[1]["id"], "m2");
+
+    // Its search row is gone with it, not left pointing at a deleted message.
+    let (status, body) = get_json(
+        &client,
+        &hub,
+        "/api/v1/sessions/sess-rw-cut/messages/search?q=after",
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "search: {body}");
+    assert!(body["messages"].as_array().unwrap().is_empty(), "deleted message's search row: {body}");
+
+    // The native session id is forgotten, other metadata stays, and the kept
+    // conversation is seeded for the fresh native session.
+    let stored = db.store.get_session("sess-rw-cut").await.unwrap().unwrap();
+    let metadata = stored.metadata.as_ref().expect("metadata");
+    assert!(metadata.get("dshSessionId").is_none(), "native id should be cleared: {metadata}");
+    assert_eq!(metadata["kept"], "as it was");
+    assert_eq!(
+        metadata["seedHistory"],
+        json!([
+            {"role": "user", "text": "before must stay"},
+            {"role": "assistant", "text": "before too"}
+        ]),
+        "seed history should name the kept rows: {metadata}"
+    );
+
+    // Rewinding to 0 empties the timeline and drops the seed as well.
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        "/api/v1/sessions/sess-rw-cut/rewind",
+        json!({"toSeq": 0}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "rewind to 0: {body}");
+    assert_eq!(body["session"]["epoch"], 2);
+    assert_eq!(body["session"]["lastSeq"], 0);
+    let (status, body) = get_json(
+        &client,
+        &hub,
+        "/api/v1/sessions/sess-rw-cut/messages",
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "messages after clear: {body}");
+    assert!(body["messages"].as_array().unwrap().is_empty(), "message rows: {body}");
+    let stored = db.store.get_session("sess-rw-cut").await.unwrap().unwrap();
+    let metadata = stored.metadata.as_ref().expect("metadata");
+    assert!(metadata.get("seedHistory").is_none(), "empty conversation has no seed: {metadata}");
+    assert_eq!(metadata["kept"], "as it was");
+
+    hub.abort();
+    db.cleanup().await;
+}

@@ -1227,6 +1227,35 @@ impl Store {
         })
     }
 
+    /// Delete every projected message of `session_id` created after
+    /// `created_through` (strictly later), along with its search rows,
+    /// matching queued prompts and tombstones. A rewind to an event seq
+    /// uses this with the timestamp of its last kept event, the same
+    /// cut-off a fork at that seq applies to the rows it copies.
+    pub async fn truncate_messages_after(
+        &self,
+        session_id: &str,
+        created_through: i64,
+    ) -> Result<MessageDeleteOutcome> {
+        let mut tx = self.pool.begin().await?;
+        let rows = sqlx::query(
+            "SELECT id, seq, local_id FROM messages \
+             WHERE session_id = ? AND created_at > ? ORDER BY seq ASC, id ASC FOR UPDATE",
+        )
+        .bind(session_id)
+        .bind(created_through)
+        .fetch_all(&mut *tx)
+        .await?;
+        let deleted_ids = delete_message_rows(&mut tx, session_id, &rows).await?;
+        tx.commit().await?;
+        let deleted_count = deleted_ids.len() as u64;
+        Ok(MessageDeleteOutcome {
+            deleted_message_ids: deleted_ids,
+            deleted_count,
+            expanded_reason: None,
+        })
+    }
+
     /// List tombstones recorded by message deletion (diagnostics / tests).
     pub async fn list_deleted_message_ids(&self, session_id: &str) -> Result<Vec<String>> {
         let rows = sqlx::query(

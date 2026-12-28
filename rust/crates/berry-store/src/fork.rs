@@ -665,6 +665,32 @@ impl Store {
         session.updated_at = now;
         Ok(session)
     }
+
+    /// The timestamp of the last event kept by a rewind to `to_seq` in
+    /// `epoch` — the same value [`Store::rewind_session`] folds through its
+    /// replay, for a caller that cuts the projected messages to match it.
+    /// `None` when there is no event to keep (`to_seq <= 0`).
+    pub async fn event_timestamp_upto(
+        &self,
+        session_id: &str,
+        epoch: i64,
+        to_seq: i64,
+    ) -> Result<Option<i64>> {
+        if to_seq <= 0 {
+            return Ok(None);
+        }
+        let timestamp: Option<i64> = sqlx::query_scalar(
+            "SELECT `timestamp` FROM session_events \
+             WHERE session_id = ? AND epoch = ? AND seq <= ? \
+             ORDER BY seq DESC LIMIT 1",
+        )
+        .bind(session_id)
+        .bind(epoch)
+        .bind(to_seq)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(timestamp)
+    }
 }
 
 /// Where a fork's copy ends.
