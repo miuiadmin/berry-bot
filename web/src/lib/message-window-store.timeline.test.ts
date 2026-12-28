@@ -308,10 +308,13 @@ describe('timeline under cache pressure', () => {
 
     it('pages the evicted middle in both directions while the tail is independently changing', async () => {
         const { api, server, getMessages } = await pressuredHistory()
-        const before = getTimelineView(session).messages.at(-1)!.seq!
+        const before = getTimelineView(session).messages
         expect((await fetchOlderMessages(api, session)).kind).toBe('applied')
         expect(getMessages.mock.calls[0]?.[1]).toMatchObject({ beforeSeq: 381 })
-        expect(getTimelineView(session).messages.at(-1)!.seq).toBeLessThan(before)
+        // An older prepend keeps every row it merged (the reading slice bounds
+        // what is rendered), so the rows the reader was on stay in the view.
+        expect(getTimelineView(session).messages[0]!.seq).toBeLessThan(before[0]!.seq!)
+        expect(getTimelineView(session).messages.at(-1)!.seq).toBe(before.at(-1)!.seq)
         const observed = new Set(getTimelineView(session).messages.map(m => m.seq))
         for (let page = 0; page < 12 && getTimelineView(session).hasMoreNewer; page++) {
             const anchor = getTimelineView(session).messages.at(-5)!.id
@@ -346,13 +349,20 @@ describe('timeline under cache pressure', () => {
     })
 
     it('discards the pinned segment and cancels its requests on an authoritative reset', async () => {
-        const { api, getMessages } = await pressuredHistory()
+        const { api, getMessages, server } = await pressuredHistory()
+        // A long gap moves the verified tail past the pinned segment, so the
+        // forward fill of the evicted middle is a real request (no cached
+        // forward page covers the gap).
+        server.head = 3_100
+        await syncTailMessages(api, session)
+        getMessages.mockClear()
         const fresh = await hub(4).getMessages(session, {})
         fresh.page.epoch = 2
         fresh.page.reset = true
         getMessages.mockImplementationOnce(() => new Promise<MessagesResponse>(() => {})).mockResolvedValueOnce(fresh)
         const pending = fetchNewerMessages(api, session)
         await syncTailMessages(api, session)
+        expect(getMessages.mock.calls[0]?.[1]).toMatchObject({ afterSeq: 1980 })
         expect(getMessages.mock.calls[0]?.[2]?.aborted).toBe(true)
         expect((await pending).kind).toBe('stopped')
         expect(getTimelineView(session).messages.map(row => row.seq)).toEqual(numbers(1, 4))
@@ -370,14 +380,21 @@ describe('timeline under cache pressure', () => {
 
     it('an explicit jump cancels a slow fill without losing a concurrent tail update', async () => {
         const { api, getMessages, server } = await pressuredHistory()
+        // A long gap moves the verified tail past the pinned segment, so the
+        // forward fill of the evicted middle is a real request (no cached
+        // forward page covers the gap).
+        server.head = 3_100
+        await syncTailMessages(api, session)
+        getMessages.mockClear()
         getMessages.mockImplementationOnce(() => new Promise<MessagesResponse>(() => {}))
         const fill = fetchNewerMessages(api, session)
-        server.head = 2004
+        server.head = 3_104
         await syncTailMessages(api, session)
+        expect(getMessages.mock.calls[0]?.[1]).toMatchObject({ afterSeq: 1980 })
         expect(getMessages.mock.calls[0]?.[2]?.aborted).toBe(false)
         setMessageViewMode(session, 'tail')
         expect(getMessages.mock.calls[0]?.[2]?.aborted).toBe(true)
         expect(await fill).toEqual({ kind: 'stopped', reason: 'invalidated' })
-        expect(getTimelineView(session).messages.at(-1)?.seq).toBe(2004)
+        expect(getTimelineView(session).messages.at(-1)?.seq).toBe(3104)
     })
 })

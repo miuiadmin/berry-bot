@@ -235,6 +235,10 @@ describe('mobile initial scroll settling', () => {
         fireEvent.scroll(viewport)
         expect(queryByRole('button', { name: /scroll to bottom/i })).toBeNull()
 
+        // A real reader's upward scroll carries input (wheel / touch); without
+        // one the tail's churn guard rightly treats a bare scroll event as the
+        // content moving under the reader.
+        fireEvent.wheel(viewport, { deltaY: -100 })
         viewport.scrollTop = 600
         fireEvent.scroll(viewport)
         expect(queryByRole('button', { name: /scroll to bottom/i })).not.toBeNull()
@@ -831,6 +835,7 @@ describe('explicit tail scrolling', () => {
             vi.advanceTimersByTime(1_800)
         })
 
+        fireEvent.wheel(viewport, { deltaY: -100 })
         viewport.scrollTop = 400
         fireEvent.scroll(viewport)
         expect(onViewModeChange).toHaveBeenLastCalledWith('history')
@@ -882,6 +887,9 @@ describe('width reflow', () => {
         second.getBoundingClientRect = () => rect(firstHeight() - viewport.scrollTop, 400)
 
         // Read in history: message "b" sits 50px below the viewport top.
+        // (A wheel tick marks the scroll as the reader's; a bare programmatic
+        // scroll right after the tail settles reads as layout churn.)
+        fireEvent.wheel(viewport, { deltaY: -100 })
         viewport.scrollTop = 350
         fireEvent.scroll(viewport)
         act(() => {
@@ -927,6 +935,7 @@ describe('width reflow inside a long message', () => {
         second.getBoundingClientRect = () => rect(firstHeight() - viewport.scrollTop, 400)
 
         // 700px into "a" (70% of it).
+        fireEvent.wheel(viewport, { deltaY: -100 })
         viewport.scrollTop = 700
         fireEvent.scroll(viewport)
         act(() => {
@@ -968,6 +977,7 @@ describe('width reflow inside a long message', () => {
         first.getBoundingClientRect = () => rect(-viewport.scrollTop, heights[width]!)
         second.getBoundingClientRect = () => rect(heights[width]! - viewport.scrollTop, 400)
 
+        fireEvent.wheel(viewport, { deltaY: -100 })
         viewport.scrollTop = 350
         fireEvent.scroll(viewport)
         act(() => {
@@ -1938,7 +1948,9 @@ describe('session switch tail anchoring', () => {
         })
         expect(viewport.scrollTop).toBe(1_470)
 
-        fireEvent.pointerDown(viewport, { button: 0, clientX: 200, clientY: 200 })
+        const pointerDown = new Event('pointerdown', { bubbles: true })
+        Object.defineProperty(pointerDown, 'button', { value: 0 })
+        fireEvent(viewport, pointerDown)
         viewport.scrollTop = 0
         fireEvent.scroll(viewport)
         fireEvent.pointerUp(window)

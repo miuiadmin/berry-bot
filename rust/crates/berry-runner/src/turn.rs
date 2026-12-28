@@ -1,7 +1,7 @@
 //! Per-session turn runner: drives an [`AgentAdapter`] for one prompt and
 //! stamps every emitted event with the unified `BerryEvent` envelope.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -55,9 +55,6 @@ pub(crate) fn incarnation() -> &'static str {
     INCARNATION.get_or_init(|| format!("{}-{}", std::process::id(), now_ms()))
 }
 
-/// Key into [`TurnRunner::revisions`]: `(turn_id, event_type, native_item_id)`.
-type RevisionKey = (String, String, Option<String>);
-
 /// Owns one session's adapter and monotonic counters.
 pub struct TurnRunner {
     session_id: String,
@@ -72,10 +69,10 @@ pub struct TurnRunner {
     turn_counter: AtomicU64,
     /// This process's life ([`incarnation`]), told apart in every event id.
     incarnation: String,
-    /// Per `(turn_id, event_type, native_item_id)` occurrence counter mapped
-    /// into `EventIdInput.revision`, so repeated deltas of the same item get
-    /// distinct derived ids while first occurrences stay deterministic.
-    revisions: Mutex<HashMap<RevisionKey, i64>>,
+    /// Turn ids the hub assigned (unique across the session's log and every
+    /// runner life). Their event ids are derived from the id itself; a local
+    /// fallback turn keeps the runner life in its id.
+    hub_turns: Mutex<HashSet<String>>,
     /// Runner-side per-session state driven by hub commands (`session_config`,
     /// `goal`, `plan_response`) and folded provider goal/plan events.
     runtime: Mutex<SessionRuntimeState>,
@@ -228,7 +225,7 @@ impl TurnRunner {
             source_seq: AtomicI64::new(0),
             turn_counter: AtomicU64::new(0),
             incarnation: incarnation().to_string(),
-            revisions: Mutex::new(HashMap::new()),
+            hub_turns: Mutex::new(HashSet::new()),
             runtime: Mutex::new(SessionRuntimeState::default()),
             native_session_id: Mutex::new(None),
             state: None,
@@ -596,6 +593,31 @@ impl TurnRunner {
         format!("turn_{n}")
     }
 
+    /// The turn id for a prompt: the hub-assigned `turn_id` when present (and
+    /// valid), else the legacy hub number / local counter. A hub turn is
+    /// remembered so its event ids need no per-life suffix.
+    pub fn turn_id_for_params(&self, hub_turn_id: Option<&str>, hub_number: Option<u64>) -> String {
+        if let Some(id) = hub_turn_id.map(str::trim).filter(|id| {
+            !id.is_empty()
+                && id.chars().count() <= 128
+                && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        }) {
+            lock_or_recover(&self.hub_turns).insert(id.to_string());
+            // A hub `turn_<n>` also moves the runner's own count past n, so
+            // a later prompt without a hub id cannot land on a number the
+            // session's log already holds.
+            if let Some(n) = id.strip_prefix("turn_").and_then(|rest| rest.parse::<u64>().ok()) {
+                let _ = self.turn_id_for(Some(n));
+            }
+            return id.to_string();
+        }
+        self.turn_id_for(hub_number)
+    }
+
+    fn is_hub_turn(&self, turn_id: &str) -> bool {
+        lock_or_recover(&self.hub_turns).contains(turn_id)
+    }
+
     /// Merge a validated `hub.command.session_config` into the session state.
     /// The change is picked up by the next turn (adapters are spawned per
     /// turn); a command received while a turn is active waits for that next
@@ -694,7 +716,7 @@ impl TurnRunner {
             native_turn_id: Some(self.incarnation.as_str()),
             native_item_id,
             event_type: payload.type_name(),
-            revision: None,
+            revision: Some(seq),
         });
         let channel = default_channel(&payload);
         BerryEvent {
@@ -738,20 +760,15 @@ impl TurnRunner {
             .native_turn_id
             .clone()
             .unwrap_or_else(|| turn_id.to_string());
-        let revision = {
-            let key = (
-                turn_id.to_string(),
-                ev.payload.type_name().to_string(),
-                ev.native_item_id.clone(),
-            );
-            let mut revisions = lock_or_recover(&self.revisions);
-            let count = revisions.entry(key).or_insert(0);
-            let rev = if *count == 0 { None } else { Some(*count) };
-            *count += 1;
-            rev
+        // The event's own monotonic sequence is its revision: every event of
+        // the runner has a distinct identity, and a hub-assigned turn id is
+        // unique across the session's whole log (so no per-life suffix is
+        // needed). A locally numbered fallback turn keeps the life in its id.
+        let id_turn = if self.is_hub_turn(turn_id) {
+            turn_id.to_string()
+        } else {
+            format!("{native_turn_id}@{}", self.incarnation)
         };
-        // Only the id is told by the life: the event still names its turn as it is.
-        let id_turn = format!("{native_turn_id}@{}", self.incarnation);
         let event_id = derive_event_id(&EventIdInput {
             session_id: &self.session_id,
             agent: Some(agent),
@@ -759,7 +776,7 @@ impl TurnRunner {
             native_turn_id: Some(id_turn.as_str()),
             native_item_id: ev.native_item_id.as_deref(),
             event_type: ev.payload.type_name(),
-            revision,
+            revision: Some(seq),
         });
         let channel = ev.channel.unwrap_or_else(|| default_channel(&ev.payload));
         let timestamp = now_ms();
@@ -1442,6 +1459,7 @@ mod native_hand_up_tests {
 mod event_id_tests {
     use super::*;
     use crate::adapter::{AdapterEvent, AdapterOutcome};
+    use berry_protocol::StreamRef;
 
     /// An adapter that is never asked to run: only the runner's own events
     /// are looked at.
@@ -1517,5 +1535,73 @@ mod event_id_tests {
         // turns it runs at once keep different ids.
         assert_eq!(runner.turn_id_for(Some(3)), "turn_9");
         assert_eq!(runner.turn_id_for(Some(12)), "turn_12");
+    }
+
+    #[test]
+    fn a_hub_assigned_turn_keeps_its_identity_in_every_life() {
+        // The hub holds the session's whole log and hands each turn an id
+        // that no other turn, in this life or any other, carries. The runner
+        // takes it as it is for the turn, its answer/thinking ids and its
+        // events: two lives given the same id produce the same event ids for
+        // the same events (a retry is the same event), and neither invents
+        // `@<life>` or counts a number of its own.
+        let first = TurnRunner::new("sess-1", Arc::new(Idle)).with_incarnation("life-1");
+        let again = TurnRunner::new("sess-1", Arc::new(Idle)).with_incarnation("life-2");
+        assert_eq!(
+            first.turn_id_for_params(Some("turn_17"), Some(17)),
+            "turn_17"
+        );
+        assert_eq!(
+            again.turn_id_for_params(Some("turn_17"), Some(17)),
+            "turn_17"
+        );
+        assert_eq!(started(&first, "turn_17"), started(&again, "turn_17"));
+        let event = first.build_event(
+            "turn_17",
+            AdapterEvent::new(BerryEventPayload::TurnStarted {
+                trigger: None,
+                started_modes: None,
+                model: None,
+                attempt: None,
+            }),
+        );
+        assert_eq!(event.turn_id.as_deref(), Some("turn_17"));
+        assert_eq!(event.source.native_turn_id.as_deref(), Some("turn_17"));
+        // The hub's id wins over the runner's own count, even below it.
+        let below = TurnRunner::new("sess-1", Arc::new(Idle));
+        assert_eq!(below.turn_id_for(None), "turn_1");
+        assert_eq!(
+            below.turn_id_for_params(Some("turn_3"), Some(3)),
+            "turn_3"
+        );
+        assert_eq!(below.turn_id_for(None), "turn_4");
+        // An id the hub would not send is not taken; the runner's own stands.
+        assert_eq!(
+            below.turn_id_for_params(Some("../../etc/passwd"), Some(9)),
+            "turn_9"
+        );
+    }
+
+    #[test]
+    fn every_event_of_a_turn_is_its_own_identity() {
+        // The event's monotonic sequence separates repeated events of the
+        // same shape (a second delta of the same item), and a hub-assigned
+        // turn needs no occurrence counter or life suffix to do it.
+        let runner = TurnRunner::new("sess-1", Arc::new(Idle)).with_incarnation("life-1");
+        runner.turn_id_for_params(Some("turn_5"), Some(5));
+        let delta = || {
+            let mut ev = AdapterEvent::new(BerryEventPayload::MessageDelta {
+                stream: StreamRef::text("msg-turn_5"),
+                offset: 0,
+                delta: "x".into(),
+                revision: None,
+            });
+            ev.native_item_id = Some("msg-turn_5".into());
+            ev
+        };
+        let a = runner.build_event("turn_5", delta()).event_id;
+        let b = runner.build_event("turn_5", delta()).event_id;
+        assert_ne!(a, b, "two events of one turn shared an id");
+        assert!(a.starts_with("evt_") && a.len() == 36, "shape: {a}");
     }
 }

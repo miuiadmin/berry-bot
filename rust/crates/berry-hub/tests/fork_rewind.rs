@@ -1024,6 +1024,13 @@ async fn rewind_rejects_active_turn() {
     .await;
     assert_eq!(status, 202, "prompt dispatch: {body}");
     assert_eq!(body["state"], "dispatched");
+    let cmd = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("the prompt reaches the runner");
+    let turn_id = cmd["params"]["turnId"]
+        .as_str()
+        .expect("the hub assigned the prompt its turn id")
+        .to_string();
 
     let (status, body) = post_json(
         &client,
@@ -1048,7 +1055,12 @@ async fn rewind_rejects_active_turn() {
     let resp = send_runner_events(
         &mut runner,
         "e-busy-end",
-        vec![turn_ended_event("evt-end", "sess-busy", "turn-1", T + 1000)],
+        vec![turn_ended_event(
+            "evt-end",
+            "sess-busy",
+            &turn_id,
+            T + 1000,
+        )],
     )
     .await;
     assert_eq!(resp["result"]["accepted"], 1);

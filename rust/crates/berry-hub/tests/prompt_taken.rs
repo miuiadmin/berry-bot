@@ -487,7 +487,7 @@ async fn a_prompt_the_runner_went_with_before_the_agent_began_is_handed_out_agai
 
     // The runner that comes back is handed the prompt again, as it was
     // posted, and the page hears it go back to the queue.
-    let (mut runner, _) = connect_runner_running(&hub, "m1", &session_id, json!([])).await;
+    let (mut runner, _) = connect_runner_running(&hub, "m1", &session_id, json!([]), false).await;
     let again = recv_until_method(
         &mut runner,
         "hub.command.prompt",
@@ -561,13 +561,10 @@ async fn the_first_pass_at_start_says_which_prompts_will_never_run() {
     db.cleanup().await;
 }
 
-/// Connect a runner that says which turns it is still running.
-async fn connect_runner_running(
-    hub: &Hub,
-    machine_id: &str,
-    session_id: &str,
-    running: Value,
-) -> (Ws, Value) {
+/// Connect a runner and send its hello, returning once the hub answered.
+/// The hub reconciles the reported turns and dispatches the session's queue
+/// after that answer, so what it tracks is read afterwards.
+async fn hello_runner(hub: &Hub, machine_id: &str, running: Value) -> Ws {
     let mut ws = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
         .await
         .expect("connect runner ws");
@@ -590,17 +587,29 @@ async fn connect_runner_running(
         .await
         .expect("runner.hello response");
     assert!(resp.get("error").is_none(), "runner.hello failed: {resp}");
-    // The hub answers the hello first and restores the reported turns after
-    // it (the runner's next frame is the turn's events, which is when they
-    // matter), so the restore is read once it lands rather than at once.
+    ws
+}
+
+/// Connect a runner that says which turns it is still running, and wait for
+/// the hub's post-hello reconciliation to settle to `tracked`: a turn is
+/// tracked for the session (`true`) or none is (`false`).
+async fn connect_runner_running(
+    hub: &Hub,
+    machine_id: &str,
+    session_id: &str,
+    running: Value,
+    tracked: bool,
+) -> (Ws, Value) {
+    let ws = hello_runner(hub, machine_id, running).await;
     let mut active = None;
     for _ in 0..100 {
         active = berry_hub::queue::active_turn(&hub.state, session_id).await;
-        if active.is_some() {
+        if active.is_some() == tracked {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    assert_eq!(active.is_some(), tracked, "post-hello active turn state");
     (ws, json!(active.map(|t| t.turn_id)))
 }
 
@@ -654,6 +663,7 @@ async fn a_runner_that_reports_its_running_turn_keeps_the_queue_waiting() {
         "m1",
         &session_id,
         json!([{"sessionId": session_id, "turnId": "turn_1", "startedAtMs": T1}]),
+        true,
     )
     .await;
     assert_eq!(seen, json!("turn_1"), "the reported turn is the active one");
@@ -686,18 +696,39 @@ async fn a_runner_that_reports_its_running_turn_keeps_the_queue_waiting() {
     let _ = recv_event(&mut client_ws, "prompt.consumed").await;
 
     // A runner that reports nothing gets the old treatment: what the hub
-    // tracked for its sessions is cleared, and the queue head goes out.
+    // tracked for its sessions is cleared, and the queue head goes out with
+    // the turn identity the hub itself assigned it — the active placeholder
+    // already carries that id before the runner's first event.
     drop(runner);
-    let (mut runner, seen) = connect_runner_running(&hub, "m1", &session_id, json!(null)).await;
-    assert_eq!(
-        seen,
-        json!(null),
-        "a hello that reports no turn clears what was tracked"
-    );
+    let mut runner = hello_runner(&hub, "m1", json!(null)).await;
     let cmd = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
         .await
         .expect("prompt C dispatched on a hello that reports no turn");
     assert_eq!(cmd["params"]["commandId"], "cmd-cm-c");
+    let dispatched_turn = cmd["params"]["turnId"].as_str().expect("hub turnId");
+    let mut active = None;
+    for _ in 0..100 {
+        active = berry_hub::queue::active_turn(&hub.state, &session_id).await;
+        if active.as_ref().and_then(|t| t.turn_id.as_deref()) == Some(dispatched_turn) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        active.and_then(|t| t.turn_id).as_deref(),
+        Some(dispatched_turn),
+        "the active turn is the one the hub assigned prompt C"
+    );
+    assert_eq!(
+        cmd["params"]["turnNumber"].as_u64(),
+        Some(
+            dispatched_turn
+                .strip_prefix("turn_")
+                .and_then(|n| n.parse::<u64>().ok())
+                .expect("turn_<n>")
+        ),
+        "the number and the identity are one"
+    );
 
     // A runner speaks for its own sessions only.
     drop(runner);
@@ -706,6 +737,7 @@ async fn a_runner_that_reports_its_running_turn_keeps_the_queue_waiting() {
         "m1",
         &session_id,
         json!([{"sessionId": "sess-not-mine", "turnId": "turn_x", "startedAtMs": T1}]),
+        false,
     )
     .await;
     assert_eq!(seen, json!(null), "{seen}");
@@ -770,6 +802,7 @@ async fn a_turn_the_hub_hears_of_only_now_still_says_when_its_prompt_was_taken()
             "startedAtMs": T1,
             "promptMessageId": "cm-a"
         }]),
+        true,
     )
     .await;
     assert_eq!(seen, json!("turn_1"));
@@ -835,7 +868,7 @@ async fn a_turn_a_restarted_runner_left_is_ended_and_its_prompt_taken_back() {
     // Another life of the runner comes back and reports no turn. Prompt B was
     // handed out long before and never taken; prompt C is on its way to this
     // very connection, made after it arrived.
-    let (mut runner, active) = connect_runner_running(&hub, "m1", &session_id, json!([])).await;
+    let (mut runner, active) = connect_runner_running(&hub, "m1", &session_id, json!([]), false).await;
     assert!(active.is_null(), "a turn is still tracked: {active}");
     // Both were handed out a minute ago, before the runner came: only a
     // prompt less than a day old is handed out again.
@@ -936,14 +969,17 @@ async fn a_turn_a_restarted_runner_left_is_ended_and_its_prompt_taken_back() {
         "the session still looks mid-turn: {}",
         snapshot["state"]["activeTurn"]
     );
-    // What the session waits on now is prompt B's turn to come, not the old
-    // runner's turn.
+    // What the session waits on now is prompt B's turn — under the fresh
+    // identity the hub assigned it, not the old runner's turn_1.
     let waiting = berry_hub::queue::active_turn(&hub.state, &session_id)
         .await
         .expect("the session waits on prompt B once more");
+    let b_turn = again["params"]["turnId"].as_str().expect("hub turnId");
+    assert_ne!(b_turn, "turn_1", "a new turn never reuses the old id");
     assert_eq!(
-        waiting.turn_id, None,
-        "no turn of the old runner is tracked"
+        waiting.turn_id.as_deref(),
+        Some(b_turn),
+        "the placeholder carries prompt B's own hub-assigned turn"
     );
     assert_eq!(waiting.prompt_message_id.as_deref(), Some("cm-b"));
 }

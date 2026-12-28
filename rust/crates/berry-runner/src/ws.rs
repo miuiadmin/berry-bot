@@ -717,7 +717,9 @@ where
         let request = RpcRequest {
             id: req_id.clone(),
             method: methods::RUNNER_EVENT.to_string(),
-            params: Some(json!(RunnerEventBatch { events: batch.clone() })),
+            params: Some(json!(RunnerEventBatch {
+                events: batch.clone()
+            })),
         };
         let text =
             serde_json::to_string(&request).map_err(|e| format!("serialize spool replay: {e}"))?;
@@ -1055,7 +1057,9 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
                                 )
                             })?;
                         crate::local::handle(request, &|session_id| {
-                            if let Some(runner) = lock_or_recover(&shared.sessions).remove(session_id) {
+                            if let Some(runner) =
+                                lock_or_recover(&shared.sessions).remove(session_id)
+                            {
                                 runner.adapter().forget_session(session_id);
                             }
                         })
@@ -1890,7 +1894,7 @@ fn fail_prompt(shared: Arc<Shared>, params: PromptCommandParams, reason: String)
     };
     let outbox = shared.outbox.clone();
     let command_id = params.command_id.clone();
-    let turn_id = runner.turn_id_for(params.turn_number);
+    let turn_id = runner.turn_id_for_params(params.turn_id.as_deref(), params.turn_number);
     tokio::spawn(async move {
         runner
             .fail_prompt(&turn_id, reason, |event| {
@@ -1927,7 +1931,7 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
         );
         prev.cancel();
     }
-    let turn_id = runner.turn_id_for(params.turn_number);
+    let turn_id = runner.turn_id_for_params(params.turn_id.as_deref(), params.turn_number);
     let cwd = params
         .cwd
         .as_ref()

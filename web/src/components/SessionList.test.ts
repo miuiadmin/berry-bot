@@ -1070,7 +1070,11 @@ describe('filterSessionsForListStatus', () => {
                 heartbeatAt: Date.now(), startedAt: 1, updatedAt: 1
             }
         })
-        const archived = base('archived')
+        // The archived status filter is the explicit lifecycle state, not
+        // "inactive": the job row is inactive and busy but not archived.
+        const archived = base('archived', {
+            metadata: { path: '/p', lifecycleState: 'archived' }
+        })
         const ids = filterSessionsForListStatus([job, archived], 'archived', null).map(s => s.id)
         expect(ids).toEqual(['archived'])
     })

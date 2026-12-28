@@ -524,6 +524,15 @@ async fn cancel_queued_prompt_and_errors() {
         .await
         .expect("prompt D dispatched immediately");
     assert_eq!(cmd_d["params"]["commandId"], "cmd-d");
+    let d_turn = cmd_d["params"]["turnId"]
+        .as_str()
+        .expect("the hub assigned prompt D its turn id")
+        .to_string();
+    assert_eq!(
+        cmd_d["params"]["turnNumber"].as_u64(),
+        d_turn.strip_prefix("turn_").and_then(|n| n.parse::<u64>().ok()),
+        "the dispatch number and identity are one"
+    );
     let msgs = get_messages(&client, &hub, &session_id).await;
     let msg_d = msgs.iter().find(|m| m["id"] == "cm-d").unwrap();
     assert_eq!(msg_d["deliveryState"], "dispatched");
@@ -554,10 +563,11 @@ async fn cancel_queued_prompt_and_errors() {
     assert_eq!(body["state"], "queued");
     let _ = recv_event(&mut client_ws, "prompt.queued").await;
 
+    // The runner echoes the turn id the hub handed prompt D.
     runner_send_event(
         &mut runner,
         "e-end-d",
-        vec![turn_ended("evt-end-d", &session_id, "turn_d", "completed")],
+        vec![turn_ended("evt-end-d", &session_id, &d_turn, "completed")],
     )
     .await;
     let cmd_e = recv_until_method(&mut runner, "hub.command.prompt", WAIT)

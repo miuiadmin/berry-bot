@@ -1663,6 +1663,7 @@ async fn rest_client_round_trip_against_fake_hub() {
                 status: None,
                 epoch: None,
                 metadata: None,
+                metadata_patch: None,
                 pinned: None,
             },
         )

@@ -367,6 +367,7 @@ pub async fn steer_queued_prompt(
     let cancel_command_id = active_before.as_ref().map(|_| state.gen_id("cmd"));
     let old_turn_id = active_before.as_ref().and_then(|a| a.turn_id.clone());
     let now = now_ms();
+    let (turn_number, turn_id) = crate::http::next_turn_identity(state, session_id).await;
 
     // Build the cancel frame before touching active tracking so a serialization
     // failure can just restore the queue row.
@@ -396,7 +397,7 @@ pub async fn steer_queued_prompt(
         guard.insert(
             session_id.clone(),
             ActiveTurn {
-                turn_id: None,
+                turn_id: Some(turn_id.clone()),
                 started_at_ms: now,
                 command_id: Some(item.command_id.clone()),
                 prompt_message_id: Some(item.client_message_id.clone()),
@@ -465,7 +466,8 @@ pub async fn steer_queued_prompt(
                 return Err(err);
             }
         },
-        turn_number: Some(crate::http::next_turn_number(state, session_id).await),
+        turn_number: Some(turn_number),
+        turn_id: Some(turn_id),
     };
     let frame = match serde_json::to_value(&params) {
         Ok(value) => notification(methods::HUB_COMMAND_PROMPT, value),
@@ -580,6 +582,7 @@ async fn dispatch_next_queued_locked(state: &AppState, session_id: &str) {
             return;
         };
         let now = now_ms();
+        let (turn_number, turn_id) = crate::http::next_turn_identity(state, session_id).await;
         let params = PromptCommandParams {
             command_id: item.command_id.clone(),
             session_id: session_id.to_string(),
@@ -598,7 +601,8 @@ async fn dispatch_next_queued_locked(state: &AppState, session_id: &str) {
                     return;
                 }
             },
-            turn_number: Some(crate::http::next_turn_number(state, session_id).await),
+            turn_number: Some(turn_number),
+            turn_id: Some(turn_id.clone()),
         };
         let frame = match serde_json::to_value(&params) {
             Ok(value) => notification(methods::HUB_COMMAND_PROMPT, value),
@@ -641,7 +645,7 @@ async fn dispatch_next_queued_locked(state: &AppState, session_id: &str) {
             guard.insert(
                 session_id.to_string(),
                 ActiveTurn {
-                    turn_id: None,
+                    turn_id: Some(turn_id),
                     started_at_ms: now,
                     command_id: Some(item.command_id.clone()),
                     prompt_message_id: Some(item.client_message_id.clone()),
@@ -756,10 +760,19 @@ pub async fn clear_machine_active_turns_if_current(
         // says which, and they are put back then; one it does not name is
         // ended — with the runner that ran it.
         let now = now_ms();
-        state.suspended_turns.write().await.extend(
-            left.into_iter()
-                .map(|(session_id, turn)| (session_id, SuspendedTurn { turn, since_ms: now })),
-        );
+        state
+            .suspended_turns
+            .write()
+            .await
+            .extend(left.into_iter().map(|(session_id, turn)| {
+                (
+                    session_id,
+                    SuspendedTurn {
+                        turn,
+                        since_ms: now,
+                    },
+                )
+            }));
     }
     // A runner that speaks nothing of its turns gets the old treatment: nothing
     // of them is waited for, and none is ended here — what its next life does
@@ -1115,14 +1128,8 @@ async fn take_back_untaken_prompt(
             client_message_id = %message_id,
             "a prompt the runner never took says no text; it is cancelled where it lies"
         );
-        record_prompt_cancelled_as(
-            state,
-            session_id,
-            message_id,
-            local_id,
-            "runner_restarted",
-        )
-        .await?;
+        record_prompt_cancelled_as(state, session_id, message_id, local_id, "runner_restarted")
+            .await?;
         return Ok(false);
     };
     let attachments: Vec<AttachmentRef> = message

@@ -10,6 +10,7 @@ use sqlx::{Row, Transaction};
 use crate::models::{AppendOutcome, EventPage};
 use crate::store::now_ms;
 use crate::{Result, Store, StoreError};
+use tracing::warn;
 
 const EVENT_COLUMNS: &str = "event_id, session_id, turn_id, epoch, seq, `timestamp`, source_seq, ingested_at, source_json, channel, origin, parent_event_id, correlation_id, payload";
 
@@ -122,7 +123,7 @@ async fn append_events_in_tx(
 
     // Idempotency: stored positions of the event ids in this batch, in one
     // query per chunk instead of one SELECT per event.
-    let mut existing: HashMap<String, (i64, i64, i64)> = HashMap::new();
+    let mut existing: HashMap<String, (i64, i64, i64, String, String)> = HashMap::new();
     {
         let mut ids: Vec<&str> = Vec::new();
         for event in &events {
@@ -133,7 +134,7 @@ async fn append_events_in_tx(
         for chunk in ids.chunks(256) {
             let placeholders = vec!["?"; chunk.len()].join(",");
             let sql = format!(
-                "SELECT event_id, epoch, seq, ingested_at FROM session_events \
+                "SELECT event_id, epoch, seq, ingested_at, event_type, payload FROM session_events \
                  WHERE session_id = ? AND event_id IN ({placeholders})"
             );
             let mut query = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(session_id);
@@ -149,6 +150,8 @@ async fn append_events_in_tx(
                         row.try_get("epoch")?,
                         row.try_get("seq")?,
                         row.try_get("ingested_at")?,
+                        row.try_get("event_type")?,
+                        row.try_get("payload")?,
                     ),
                 );
             }
@@ -168,9 +171,24 @@ async fn append_events_in_tx(
     let mut title: Option<String> = None;
 
     for mut event in events {
-        if let Some((stored_epoch, stored_seq, stored_ingested)) =
+        if let Some((stored_epoch, stored_seq, stored_ingested, stored_type, stored_payload)) =
             existing.get(&event.event_id).cloned()
         {
+            // An id is the event's identity, so a duplicate is a retry of the
+            // same event — unless the payload differs: then two different
+            // events collided and dropping the newcomer would silently lose
+            // it. Say so instead of hiding the collision.
+            let incoming_type = event.payload.type_name();
+            let incoming_payload = serde_json::to_string(&event.payload).unwrap_or_default();
+            if stored_type != incoming_type || stored_payload != incoming_payload {
+                warn!(
+                    session_id,
+                    event_id = %event.event_id,
+                    stored_type = %stored_type,
+                    incoming_type,
+                    "duplicate event id with different payload; keeping the first"
+                );
+            }
             event.session_id = session_id.to_string();
             event.epoch = Some(stored_epoch);
             event.seq = Some(stored_seq);
@@ -243,7 +261,10 @@ async fn append_events_in_tx(
         .bind(&payload_json)
         .execute(&mut **tx)
         .await?;
-        existing.insert(event.event_id.clone(), (epoch, seq, now));
+        existing.insert(
+            event.event_id.clone(),
+            (epoch, seq, now, event_type.clone(), payload_json.clone()),
+        );
         last_new_seq = Some(seq);
         if is_content_event_type(&event_type) {
             last_content_seq = Some(seq);
@@ -269,10 +290,9 @@ async fn append_events_in_tx(
         }
         if crate::projection::projection_affected(&event.payload) {
             if projection.is_none() {
-                let mut loaded =
-                    crate::session_state::load_projection_in_tx(tx, session_id)
-                        .await?
-                        .unwrap_or_default();
+                let mut loaded = crate::session_state::load_projection_in_tx(tx, session_id)
+                    .await?
+                    .unwrap_or_default();
                 let mode = loaded.mode.get_or_insert_default();
                 if mode.permission_mode.is_none() {
                     mode.permission_mode = session_permission_mode.clone();
@@ -294,19 +314,23 @@ async fn append_events_in_tx(
     }
 
     if let Some(last_seq) = last_new_seq {
-        sqlx::query("UPDATE session_event_heads SET last_seq = ? WHERE session_id = ? AND epoch = ?")
-            .bind(last_seq)
-            .bind(session_id)
-            .bind(epoch)
-            .execute(&mut **tx)
-            .await?;
-        sqlx::query("UPDATE sessions SET last_seq = ?, last_event_at = ?, updated_at = ? WHERE id = ?")
-            .bind(last_seq)
-            .bind(now)
-            .bind(now)
-            .bind(session_id)
-            .execute(&mut **tx)
-            .await?;
+        sqlx::query(
+            "UPDATE session_event_heads SET last_seq = ? WHERE session_id = ? AND epoch = ?",
+        )
+        .bind(last_seq)
+        .bind(session_id)
+        .bind(epoch)
+        .execute(&mut **tx)
+        .await?;
+        sqlx::query(
+            "UPDATE sessions SET last_seq = ?, last_event_at = ?, updated_at = ? WHERE id = ?",
+        )
+        .bind(last_seq)
+        .bind(now)
+        .bind(now)
+        .bind(session_id)
+        .execute(&mut **tx)
+        .await?;
     }
     if let Some(seq) = last_content_seq {
         sqlx::query("UPDATE sessions SET transcript_seq = ? WHERE id = ?")
@@ -334,9 +358,7 @@ async fn append_events_in_tx(
             .execute(&mut **tx)
             .await?;
     }
-    if projection_dirty
-        && let Some(projection) = projection
-    {
+    if projection_dirty && let Some(projection) = projection {
         crate::session_state::save_projection_in_tx(tx, session_id, &projection, now).await?;
     }
     Ok(outcomes)
@@ -349,9 +371,9 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         let mut outcomes = append_events_in_tx(&mut tx, session_id, vec![event]).await?;
         tx.commit().await?;
-        outcomes.pop().ok_or_else(|| {
-            StoreError::InvalidEvent("append produced no outcome".to_string())
-        })
+        outcomes
+            .pop()
+            .ok_or_else(|| StoreError::InvalidEvent("append produced no outcome".to_string()))
     }
 
     /// Append a batch in a single transaction (same idempotency rules).
@@ -366,7 +388,7 @@ impl Store {
         Ok(out)
     }
 
-/// List events after an optional cursor. Cursor on a different epoch or
+    /// List events after an optional cursor. Cursor on a different epoch or
     /// past the current max seq yields `snapshot_required`.
     pub async fn list_events(
         &self,
@@ -615,11 +637,7 @@ impl Store {
     /// snapshot) after the latest `turn.started`, not yet settled. Empty when
     /// the last turn boundary is a `turn.ended`, or when the log holds no
     /// turn boundary at all (imported history).
-    pub async fn active_streams(
-        &self,
-        session_id: &str,
-        epoch: i64,
-    ) -> Result<Vec<ActiveStream>> {
+    pub async fn active_streams(&self, session_id: &str, epoch: i64) -> Result<Vec<ActiveStream>> {
         /// Above this many characters a baseline is not worth returning: the
         /// client falls back to seeding from the recent-events window.
         const MAX_ACTIVE_BASELINE_CHARS: usize = 2_000_000;
@@ -653,7 +671,8 @@ impl Store {
         .fetch_all(&self.pool)
         .await?;
         let mut streams: Vec<ActiveStream> = Vec::new();
-        let mut positions: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        let mut positions: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
         for row in &rows {
             let seq: i64 = row.try_get("seq")?;
             let turn_id: Option<String> = row.try_get("turn_id")?;

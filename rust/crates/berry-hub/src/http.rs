@@ -27,8 +27,7 @@ use berry_protocol::{
     SessionConfigCommandParams, SessionDto, SessionListResponse, SessionModeDto,
     SessionQueueResponse, SessionReadStateResponse, SetSessionModeRequest, SetSessionModeResponse,
     SetSessionReadStateRequest, SourceKind, StreamKind, TruncateMessagesRequest,
-    UsageSummaryResponse,
-    derive_event_id, methods, native_session_metadata_key,
+    UsageSummaryResponse, derive_event_id, methods, native_session_metadata_key,
 };
 use berry_store::{
     DeviceRow, FirstUserOutcome, MachineRow, MessageRow, MessageSearchHit, NewMessage, NewSession,
@@ -1645,6 +1644,14 @@ pub(crate) async fn next_turn_number(state: &AppState, session_id: &str) -> u64 
     let next = seeded + 1;
     numbers.insert(session_id.to_string(), next);
     next
+}
+
+/// The next turn's number and its hub-assigned identity (`turn_<n>`). One
+/// source of identity for the prompt, runner turn, answer/thinking ids and
+/// event ids.
+pub(crate) async fn next_turn_identity(state: &AppState, session_id: &str) -> (u64, String) {
+    let number = next_turn_number(state, session_id).await;
+    (number, format!("turn_{number}"))
 }
 
 #[derive(Debug, Serialize)]
@@ -3304,6 +3311,7 @@ pub async fn dispatch_prompt(
             Some(id) if !id.trim().is_empty() => id.to_string(),
             _ => state.gen_id("cmd"),
         };
+        let (turn_number, turn_id) = next_turn_identity(state, session_id).await;
         let params = PromptCommandParams {
             command_id: command_id.clone(),
             session_id: session_id.to_string(),
@@ -3312,7 +3320,8 @@ pub async fn dispatch_prompt(
             cwd,
             attachments: crate::files::with_download_grants(&state, &resolved_attachments),
             session: Some(prompt_session_info(state, &session, &command_id).await?),
-            turn_number: Some(next_turn_number(state, session_id).await),
+            turn_number: Some(turn_number),
+            turn_id: Some(turn_id.clone()),
         };
         let params_value = serde_json::to_value(&params)
             .map_err(|_| ApiError::internal("failed to serialize command params"))?;
@@ -3330,7 +3339,10 @@ pub async fn dispatch_prompt(
             guard.insert(
                 session_id.to_string(),
                 ActiveTurn {
-                    turn_id: None,
+                    // The hub assigned the turn's identity: it is known
+                    // before the runner's first event, and the runner will
+                    // echo it on `turn.started` / `turn.ended`.
+                    turn_id: Some(turn_id),
                     started_at_ms: now,
                     command_id: Some(command_id.clone()),
                     prompt_message_id: Some(msg_id.clone()),
