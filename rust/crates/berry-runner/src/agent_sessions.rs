@@ -9,7 +9,7 @@
 //! says it for that agent.
 
 use std::fs;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -106,16 +106,20 @@ pub fn read_session(
             format!("{agent} has no session {id} on this machine"),
         )
     })?;
-    let mut messages: Vec<LocalAgentMessage> = Vec::new();
+    // Keep the most recent messages when a log is huge: the end of the
+    // conversation is what the page offers to import, not its oldest part.
+    let mut messages: std::collections::VecDeque<LocalAgentMessage> =
+        std::collections::VecDeque::with_capacity(TRANSCRIPT_MAX_MESSAGES);
     read(&log, TRANSCRIPT_MAX_BYTES, &mut |line| {
-        if let Line::Said(message) = line
-            && messages.len() < TRANSCRIPT_MAX_MESSAGES
-        {
-            messages.push(message);
+        if let Line::Said(message) = line {
+            if messages.len() == TRANSCRIPT_MAX_MESSAGES {
+                messages.pop_front();
+            }
+            messages.push_back(message);
         }
     })
     .map_err(|err| RpcError::new("local_failed", format!("the session's log could not be read: {err}")))?;
-    Ok((describe(&log), messages))
+    Ok((describe(&log), messages.into_iter().collect()))
 }
 
 // ---------------------------------------------------------------------------
@@ -313,10 +317,17 @@ fn read(log: &Log, max_bytes: u64, note: &mut dyn FnMut(Line)) -> std::io::Resul
 }
 
 /// Read the end of a plain log — its last `max_bytes`, from the next whole
-/// line — saying each line that matters to `note`. A compressed log is read
-/// from its start instead, up to that much of it undone.
+/// line — saying each line that matters to `note`. A compressed log is
+/// decoded from a zstd frame boundary near its end, falling back to a read
+/// from the start when no frame can be found there.
 fn read_tail(log: &Log, max_bytes: u64, note: &mut dyn FnMut(Line)) -> std::io::Result<()> {
-    if log.compressed || log.size <= max_bytes {
+    if log.compressed {
+        if read_compressed_tail(log, max_bytes, note).is_ok() {
+            return Ok(());
+        }
+        return read(log, max_bytes, note).map(|_| ());
+    }
+    if log.size <= max_bytes {
         return read(log, max_bytes, note).map(|_| ());
     }
     let mut file = fs::File::open(&log.file)?;
@@ -335,6 +346,57 @@ fn read_tail(log: &Log, max_bytes: u64, note: &mut dyn FnMut(Line)) -> std::io::
         "claude"
     };
     scan(reader, max_bytes, agent, note).map(|_| ())
+}
+
+
+/// Decode the last zstd frames of a compressed log. dsh appends each record
+/// (or small group) as its own frame; seeking to the earliest frame magic in
+/// the last chunk and decoding from there yields the end of the log without
+/// undoing the whole file.
+fn read_compressed_tail(
+    log: &Log,
+    max_bytes: u64,
+    note: &mut dyn FnMut(Line),
+) -> std::io::Result<()> {
+    const MAGIC: [u8; 4] = [0x28, 0xB5, 0x2F, 0xFD];
+    let mut file = fs::File::open(&log.file)?;
+    let window = log.size.min(max_bytes.saturating_mul(4).max(256 * 1024));
+    let start = log.size.saturating_sub(window);
+    file.seek(SeekFrom::Start(start))?;
+    let mut buf = vec![0u8; window as usize];
+    file.read_exact(&mut buf)?;
+    let Some(offset) = buf.windows(4).position(|slice| slice == MAGIC) else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "no zstd frame in tail",
+        ));
+    };
+    file.seek(SeekFrom::Start(start + offset as u64))?;
+    let decoder = zstd::stream::Decoder::new(file)?;
+    let mut reader = BufReader::new(decoder);
+    // The decompressed tail can be much larger than the compressed window;
+    // bound the work while still covering the last record.
+    let limit = max_bytes.saturating_mul(16).max(1024 * 1024);
+    let mut left = limit;
+    let mut line = String::new();
+    while left > 0 {
+        line.clear();
+        let read = reader.read_line(&mut line)?;
+        if read == 0 {
+            break;
+        }
+        left = left.saturating_sub(read as u64);
+        if read > MAX_LINE_BYTES {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if let Some(parsed) = parse("dsh", &value) {
+            note(parsed);
+        }
+    }
+    Ok(())
 }
 
 /// Read lines up to `max_bytes`, parsing each; whether the end was reached.

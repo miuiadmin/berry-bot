@@ -27,6 +27,12 @@ export function apply(ctx) {
     // for a while, then sparsely while it continues.
     const TOOL_NOTICE_MS = 3000
     const TOOL_NOTICE_REPEAT_MS = 30000
+    // A tool that has started (a long bash command, a job wait) produces no
+    // assistant text while it runs. Say so after a few seconds and sparsely
+    // until its result arrives.
+    const TOOL_RUNNING_MS = 5000
+    const TOOL_RUNNING_REPEAT_MS = 30000
+    const runningTools = new Map()
     const queue = []
     let sending = false
 
@@ -79,7 +85,11 @@ export function apply(ctx) {
         } catch {}
     }
 
-    let current = null
+    // Every session/attempt keeps its own accumulator: a subagent runs in
+    // the same process and emits its own assistant-stream frames, and must
+    // never wipe the main conversation's half-said text or its tool timer.
+    const active = new Map()
+    const keyOf = (sessionId, attemptId) => sessionId + '\n' + attemptId
 
     function emitSnapshot(item) {
         if (!item) return
@@ -100,8 +110,7 @@ export function apply(ctx) {
         enqueue(payload)
     }
 
-    function scheduleSnapshot(force) {
-        const item = current
+    function scheduleSnapshot(item, force) {
         if (!item) return
         const now = Date.now()
         if (force || now - item.lastSentAt >= INTERVAL_MS) {
@@ -114,23 +123,29 @@ export function apply(ctx) {
         }
         if (!item.timer) {
             item.timer = setTimeout(() => {
-                if (!current || current !== item) return
                 item.timer = null
+                if (active.get(keyOf(item.sessionId, item.attemptId)) !== item) return
                 emitSnapshot(item)
             }, Math.max(1, INTERVAL_MS - (now - item.lastSentAt)))
         }
     }
 
-    function clearCurrent() {
-        const item = current
+    function clearItem(item) {
         if (!item) return
-        current = null
+        const key = keyOf(item.sessionId, item.attemptId)
+        if (active.get(key) === item) active.delete(key)
         if (item.timer) clearTimeout(item.timer)
         if (item.tools) {
             for (const tool of item.tools.values()) {
                 if (tool.timer) clearTimeout(tool.timer)
             }
             item.tools.clear()
+        }
+    }
+
+    function clearOtherAttempts(sessionId, attemptId) {
+        for (const item of [...active.values()]) {
+            if (item.sessionId === sessionId && item.attemptId !== attemptId) clearItem(item)
         }
     }
 
@@ -153,22 +168,22 @@ export function apply(ctx) {
         if (tool.timer && tool.timer.unref) tool.timer.unref()
     }
 
-    function ensureToolCall(index) {
-        if (!current) return { index, id: null, name: null, chars: 0, startedAt: Date.now(), timer: null }
-        let tool = current.tools.get(index)
+    function ensureToolCall(item, index) {
+        if (!item) return { index, id: null, name: null, chars: 0, startedAt: Date.now(), timer: null }
+        let tool = item.tools.get(index)
         if (!tool) {
             tool = { index, id: null, name: null, chars: 0, startedAt: Date.now(), timer: null }
-            current.tools.set(index, tool)
-            armToolNotice(current, tool, TOOL_NOTICE_MS)
+            item.tools.set(index, tool)
+            armToolNotice(item, tool, TOOL_NOTICE_MS)
         }
         return tool
     }
 
-    function endToolCall(index) {
-        const tool = current && current.tools ? current.tools.get(index) : null
+    function endToolCall(item, index) {
+        const tool = item && item.tools ? item.tools.get(index) : null
         if (!tool) return
         if (tool.timer) clearTimeout(tool.timer)
-        current.tools.delete(index)
+        item.tools.delete(index)
     }
 
     ctx.on('agent/assistant-stream', ({ agent, frame }) => {
@@ -177,18 +192,18 @@ export function apply(ctx) {
             const sessionId = String(agent && agent.session && agent.session.id ? agent.session.id : '')
             const attemptId = typeof frame.attemptId === 'string' ? frame.attemptId : String(frame.attemptId || '')
             if (!sessionId || !attemptId) return
+            const key = keyOf(sessionId, attemptId)
             if (frame.type === 'start') {
-                if (current && (current.attemptId !== attemptId || current.sessionId !== sessionId)) {
-                    clearCurrent()
-                }
+                clearOtherAttempts(sessionId, attemptId)
                 return
             }
             if (frame.type === 'chunk') {
                 const chunk = frame.chunk
                 if (!chunk || typeof chunk !== 'object') return
-                if (!current || current.attemptId !== attemptId || current.sessionId !== sessionId) {
-                    if (current) clearCurrent()
-                    current = {
+                let item = active.get(key)
+                if (!item) {
+                    clearOtherAttempts(sessionId, attemptId)
+                    item = {
                         sessionId,
                         attemptId,
                         reasoning: '',
@@ -199,40 +214,38 @@ export function apply(ctx) {
                         timer: null,
                         tools: new Map(),
                     }
+                    active.set(key, item)
                 }
                 let touched = false
                 if (chunk.type === 'reasoning-delta' && typeof chunk.text === 'string' && chunk.text) {
-                    if (current.reasoning.length < MAX_CHARS) {
-                        current.reasoning = clip(current.reasoning + chunk.text)
+                    if (item.reasoning.length < MAX_CHARS) {
+                        item.reasoning = clip(item.reasoning + chunk.text)
                     }
                     touched = true
                 } else if (chunk.type === 'text-delta' && typeof chunk.text === 'string' && chunk.text) {
-                    if (current.text.length < MAX_CHARS) {
-                        current.text = clip(current.text + chunk.text)
+                    if (item.text.length < MAX_CHARS) {
+                        item.text = clip(item.text + chunk.text)
                     }
                     touched = true
                 } else if (chunk.type === 'block-end') {
-                    endToolCall(chunk.index)
+                    endToolCall(item, chunk.index)
                     touched = true
                 } else if (chunk.type === 'block-start' && chunk.blockType === 'tool-call') {
-                    ensureToolCall(chunk.index)
+                    ensureToolCall(item, chunk.index)
                 } else if (chunk.type === 'tool-call-delta') {
-                    const tool = ensureToolCall(chunk.index)
+                    const tool = ensureToolCall(item, chunk.index)
                     if (typeof chunk.name === 'string' && chunk.name) tool.name = chunk.name
                     if (typeof chunk.id === 'string' && chunk.id) tool.id = chunk.id
                     if (typeof chunk.argumentsDelta === 'string') tool.chars += chunk.argumentsDelta.length
                 }
-                if (touched) scheduleSnapshot(false)
+                if (touched) scheduleSnapshot(item, false)
                 return
             }
             if (frame.type === 'end') {
-                if (current && current.attemptId === attemptId && current.sessionId === sessionId) {
-                    if (current.timer) {
-                        clearTimeout(current.timer)
-                        current.timer = null
-                    }
-                    emitSnapshot(current)
-                    clearCurrent()
+                const item = active.get(key)
+                if (item) {
+                    emitSnapshot(item)
+                    clearItem(item)
                 }
                 const outcome = frame.outcome && frame.outcome.kind === 'committed'
                     && frame.outcome.eventType === 'assistant/message' ? 'committed' : 'abandoned'
@@ -254,7 +267,27 @@ export function apply(ctx) {
             const sessionId = String(session && session.id ? session.id : '')
             if (!sessionId || !event || typeof event !== 'object') return
             const data = event.data && typeof event.data === 'object' ? event.data : {}
-            if (event.type === 'llm/retry') {
+            if (event.type === 'tool/call') {
+                const callId = String(data.callId || data.call_id || '')
+                if (callId && !runningTools.has(sessionId + '\n' + callId)) {
+                    const key = sessionId + '\n' + callId
+                    const tool = {
+                        key,
+                        name: typeof data.name === 'string' ? data.name.slice(0, 120) : '',
+                        startedAt: Date.now(),
+                        timer: null,
+                    }
+                    runningTools.set(key, tool)
+                    armRunningTool(sessionId, tool, TOOL_RUNNING_MS)
+                }
+            } else if (event.type === 'tool/result') {
+                const callId = String(data.callId || data.call_id || '')
+                if (callId) clearRunningTool(sessionId + '\n' + callId)
+            } else if (event.type === 'turn/end') {
+                for (const tool of [...runningTools.values()]) {
+                    if (tool.key.startsWith(sessionId + '\n')) clearRunningTool(tool.key)
+                }
+            } else if (event.type === 'llm/retry') {
                 const notice = {
                     kind: 'model-retry',
                     retry: finite(data.retry, 1e6) || 1,

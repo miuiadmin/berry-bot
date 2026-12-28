@@ -184,15 +184,18 @@ fn reach(
             Err("machine-local")
         };
     }
+    // A machine that already holds this gateway's key reaches it directly
+    // with its own configuration: sending the call through the hub (and for
+    // a gateway the hub cannot reach, back to the same machine as a relay)
+    // only adds a hop and hides the direct path from the plan.
+    if held_here(snap.machine(machine_id), agent).contains(&source.id) {
+        return Ok(Reach::Direct);
+    }
     if entry.sealed_key.is_some() {
         return Ok(Reach::Relay);
     }
-    // The hub holds no key: the machine's own still serves, directly.
-    if held_here(snap.machine(machine_id), agent).contains(&source.id) {
-        Ok(Reach::Direct)
-    } else {
-        Err("no-key")
-    }
+    // The hub holds no key and this machine has none of its own.
+    Err("no-key")
 }
 
 fn is_active_for(machine: Option<&ModelCatalogMachine>, agent: &str) -> bool {
@@ -2216,7 +2219,7 @@ mod tests {
     }
 
     #[test]
-    fn a_claude_pick_names_its_gateway_and_goes_through_the_relay_when_the_hub_holds_the_key() {
+    fn a_claude_pick_names_its_gateway_and_uses_the_machines_own_key_directly() {
         let snap = claude_catalog();
         let machine = snap.machine("mac");
         let plan = build_model_launch_plan(
@@ -2228,8 +2231,8 @@ mod tests {
         assert_eq!(plan.model.as_deref(), Some("glm-5.4[1m]"));
         let claude = plan.launch.as_ref().unwrap().claude.as_ref().unwrap();
         assert_eq!(claude.base_url, "https://home.example.com");
-        assert!(!claude.key_here, "the hub holds the key: through the relay");
-        assert_eq!(plan.relay_sources, vec!["claude:src_aaaaaaaa"]);
+        assert!(claude.key_here, "the machine already holds this gateway's key");
+        assert!(plan.relay_sources.is_empty());
         // Seats: the model on every seat, the gateway's fast model on the
         // small-work one; the opposite auth var and cloud selectors blanked.
         assert_eq!(claude.env["ANTHROPIC_MODEL"], "glm-5.4[1m]");
@@ -2492,18 +2495,10 @@ mod tests {
         );
         assert_eq!(plan.source_id.as_deref(), Some("src_aaaaaaaa"));
         let dsh = plan.launch.as_ref().unwrap().dsh.as_ref().unwrap();
-        let fixed = dsh
-            .fixed
-            .as_ref()
-            .expect("fixed route pointed at the relay");
-        assert_eq!(
-            fixed.models.len(),
-            1,
-            "the own route's gateway and the non-Anthropic one stay out"
+        assert!(
+            dsh.fixed.is_none(),
+            "the machine already holds the fixed gateway's key: no relay rewrite"
         );
-        assert_eq!(fixed.models[0].source_id, "src_aaaaaaaa");
-        assert_eq!(fixed.models[0].model.id, "glm-5.4");
-        assert_eq!(fixed.api_key_env, "BERRY_DSH_KEY_FIXED");
         assert!(
             dsh.own.is_none(),
             "a `routes` machine's fixed route config is not rewritten whole"
@@ -2520,10 +2515,7 @@ mod tests {
         );
         // Every other gateway the machine reaches through the hub is a route
         // of the session too (the catalog's routes are mounted beside its own).
-        assert_eq!(
-            plan.relay_sources,
-            vec!["dsh:src_dddddddd", "dsh:src_aaaaaaaa"]
-        );
+        assert_eq!(plan.relay_sources, vec!["dsh:src_dddddddd"]);
         assert!(
             dsh.routes
                 .iter()

@@ -785,8 +785,11 @@ pub fn write_dsh_overlay(
 /// Berry-side approval decision over `request_permission`. `read-only` pins
 /// its read-only preset; `yolo` — and a session that says nothing,
 /// auto-approval being the default for dsh — lets it run everything;
-/// `default` and `safe-yolo` leave it to dsh's own default. A machine that
-/// set the variable (`machine_set`) keeps it.
+/// `default` and `safe-yolo` pin `workspace-write` explicitly instead of
+/// leaving dsh's own default in charge: a local patch to dsh's base config
+/// (or a machine-wide preset) can change that default to full access, and a
+/// session that asked for its normal confined mode must not silently become
+/// unrestricted. A machine that set the variable (`machine_set`) keeps it.
 pub fn dsh_permission_env(
     permission_mode: Option<&str>,
     machine_set: bool,
@@ -796,6 +799,7 @@ pub fn dsh_permission_env(
     }
     match permission_mode {
         Some("read-only") => Some("read-only"),
+        Some("default") | Some("safe-yolo") => Some("workspace-write"),
         None | Some("yolo") => Some("danger-full-access"),
         Some(_) => None,
     }
@@ -1644,8 +1648,15 @@ mod tests {
             Some("danger-full-access"),
             "no mode said: auto-approval is the default for dsh"
         );
-        assert_eq!(dsh_permission_env(Some("default"), false), None);
-        assert_eq!(dsh_permission_env(Some("safe-yolo"), false), None);
+        assert_eq!(
+            dsh_permission_env(Some("default"), false),
+            Some("workspace-write"),
+            "default must pin its confined preset, not inherit dsh's own default"
+        );
+        assert_eq!(
+            dsh_permission_env(Some("safe-yolo"), false),
+            Some("workspace-write")
+        );
         assert_eq!(
             dsh_permission_env(Some("read-only"), true),
             None,

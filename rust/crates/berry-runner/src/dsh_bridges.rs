@@ -900,6 +900,10 @@ pub enum Notice {
         chars: f64,
         elapsed_ms: f64,
     },
+    ToolRunning {
+        name: Option<String>,
+        elapsed_ms: f64,
+    },
 }
 
 /// Parse and validate one wire frame; `None` for anything unexpected.
@@ -986,6 +990,10 @@ fn parse_notice(raw: &Value) -> Option<Notice> {
             elapsed_ms: finite_in_range(raw.get("elapsedMs"), 86_400_000.0)?,
             name: optional_short(raw.get("name"), 120)?,
         },
+        "tool-running" => Notice::ToolRunning {
+            elapsed_ms: finite_in_range(raw.get("elapsedMs"), 86_400_000.0)?,
+            name: optional_short(raw.get("name"), 120)?,
+        },
         "model-retry" => Notice::ModelRetry {
             retry: finite_in_range(raw.get("retry"), 1_000_000.0)?,
             max_retries: finite_in_range(raw.get("maxRetries"), 1_000_000.0)?,
@@ -1005,12 +1013,46 @@ fn pacing(notice: &Notice) -> (&'static str, Duration) {
         Notice::CompactionStart => ("compaction", Duration::from_secs(10)),
         Notice::CompactionEnd { .. } => ("compaction-error", Duration::from_secs(10)),
         Notice::ToolCallPreparing { .. } => ("tool-preparing", Duration::from_secs(5)),
+        Notice::ToolRunning { .. } => ("tool-running", Duration::from_secs(5)),
     }
 }
 
 /// The pacing key of a notice and the least time between two of its kind.
 pub fn notice_pacing(notice: &Notice) -> (&'static str, Duration) {
     pacing(notice)
+}
+
+/// A gateway or transport error as a person can read it: markup (a 502 HTML
+/// page, for example) is dropped, whitespace is collapsed and the result is
+/// bounded. The raw body stays on the wire for transport diagnostics; it is
+/// not useful — and is ugly — in a retry notice.
+fn clean_error_detail(text: &str) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if !in_tag
+            && c == '<'
+            && chars
+                .peek()
+                .is_some_and(|next| next.is_ascii_alphabetic() || matches!(next, '/' | '!' | '?'))
+        {
+            in_tag = true;
+            if !out.is_empty() && !out.chars().last().is_some_and(char::is_whitespace) {
+                out.push(' ');
+            }
+            continue;
+        }
+        if in_tag {
+            if c == '>' {
+                in_tag = false;
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    let joined = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    joined.chars().take(160).collect()
 }
 
 /// A notice as the session is told of it.
@@ -1028,11 +1070,13 @@ pub fn notice_message(notice: &Notice) -> String {
             } else {
                 format!("{retry}")
             };
-            let details: Vec<String> = [code.as_deref(), message.as_deref().map(|m| m.trim())]
+            let code = code.as_deref().map(clean_error_detail);
+            let message = message.as_deref().map(clean_error_detail);
+            let details: Vec<String> = [code.as_deref(), message.as_deref()]
                 .into_iter()
                 .flatten()
                 .filter(|part| !part.is_empty())
-                .map(|part| part.chars().take(160).collect())
+                .map(str::to_string)
                 .collect();
             let detail = if details.is_empty() {
                 String::new()
@@ -1050,7 +1094,17 @@ pub fn notice_message(notice: &Notice) -> String {
             "DSH is compacting the conversation context; replies will resume after it finishes."
                 .to_string()
         }
-        Notice::CompactionEnd { error } => format!("DSH context compaction failed: {error}"),
+        Notice::CompactionEnd { error } => {
+            format!("DSH context compaction failed: {}", clean_error_detail(error))
+        }
+        Notice::ToolRunning { name, elapsed_ms } => format!(
+            "DSH is still running a tool{}: {}s so far without returning.",
+            name.as_deref()
+                .filter(|name| !name.trim().is_empty())
+                .map(|name| format!(" ({name})"))
+                .unwrap_or_default(),
+            (elapsed_ms / 1000.0).round().max(1.0) as i64
+        ),
         Notice::ToolCallPreparing {
             name,
             chars,
@@ -1371,6 +1425,19 @@ mod tests {
                 error: "disk full".into()
             }),
             "DSH context compaction failed: disk full"
+        );
+        assert_eq!(
+            notice_message(&Notice::ModelRetry {
+                retry: 1.0,
+                max_retries: 5.0,
+                delay_ms: 1000.0,
+                code: Some("SERVER".into()),
+                message: Some(
+                    "502 <html>\r\n<head><title>502 Bad Gateway</title></head><body>nginx</body></html>"
+                        .into()
+                ),
+            }),
+            "DSH model request failed (SERVER: 502 502 Bad Gateway nginx); retrying 1/5 in 1s."
         );
         assert_eq!(
             notice_message(&Notice::ToolCallPreparing {

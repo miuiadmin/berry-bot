@@ -389,6 +389,7 @@ impl AcpTurnState {
                 // A visible answer makes an earlier retry or tool notice stale.
                 self.said_at.remove("model-retry");
                 self.said_at.remove("tool-preparing");
+                self.said_at.remove("tool-running");
                 if self.live.over || self.live.closed.contains(&attempt_id) {
                     return;
                 }
@@ -420,26 +421,66 @@ impl AcpTurnState {
                     // The wire may have committed this attempt's text already,
                     // before the bridge showed any of it: what the stream said
                     // is what was shown of it.
+                    let mut late = false;
+                    let mut text_shown = if self.live.text_committed {
+                        self.text.clone()
+                    } else {
+                        String::new()
+                    };
+                    let mut thinking_shown = if self.live.thinking_committed {
+                        self.thinking.clone()
+                    } else {
+                        String::new()
+                    };
+                    if !self.live.text_committed
+                        && !self.live.settled_text.is_empty()
+                        && let Some(snapshot) = text.as_deref()
+                    {
+                        let settled = &self.live.settled_text;
+                        if snapshot == settled || snapshot.starts_with(settled) {
+                            text_shown = settled.clone();
+                            late = snapshot == settled;
+                        } else if settled.starts_with(snapshot) {
+                            text_shown = settled.clone();
+                            late = true;
+                        }
+                    }
+                    if !self.live.thinking_committed
+                        && !self.live.settled_thinking.is_empty()
+                        && let Some(snapshot) = reasoning.as_deref()
+                    {
+                        let settled = &self.live.settled_thinking;
+                        if snapshot == settled || snapshot.starts_with(settled) {
+                            thinking_shown = settled.clone();
+                        } else if settled.starts_with(snapshot) {
+                            thinking_shown = settled.clone();
+                        }
+                    }
+                    self.live.settled_text.clear();
+                    self.live.settled_thinking.clear();
                     self.live.attempt = Some(LiveAttempt {
                         id: attempt_id,
-                        text_shown: if self.live.text_committed {
-                            self.text.clone()
-                        } else {
-                            String::new()
-                        },
-                        thinking_shown: if self.live.thinking_committed {
-                            self.thinking.clone()
-                        } else {
-                            String::new()
-                        },
+                        text_shown,
+                        thinking_shown,
+                        late,
                     });
                 }
                 if let Some(snapshot) = reasoning {
                     let delta = reconcile(self.live.shown(true), &snapshot);
+                    if !delta.is_empty()
+                        && let Some(attempt) = self.live.attempt.as_mut()
+                    {
+                        attempt.late = false;
+                    }
                     self.say_thinking(&delta, events);
                 }
                 if let Some(snapshot) = text {
                     let delta = reconcile(self.live.shown(false), &snapshot);
+                    if !delta.is_empty()
+                        && let Some(attempt) = self.live.attempt.as_mut()
+                    {
+                        attempt.late = false;
+                    }
                     self.say_text(&delta, events);
                 }
             }
@@ -457,10 +498,23 @@ impl AcpTurnState {
                     return;
                 }
                 if committed {
-                    // Its committed chunks are on the ACP wire, and were
-                    // usually said already; if not, snapshots of other
-                    // attempts wait for them (see [`LiveStream::holding`]).
-                    self.live.end_at = Some(now);
+                    // A late snapshot of the stream already settled before a
+                    // boundary has nothing new to show: its committed end
+                    // must not hold the next attempt for chunks that will
+                    // never come.
+                    if self
+                        .live
+                        .attempt
+                        .as_ref()
+                        .is_some_and(|attempt| attempt.late)
+                    {
+                        self.live.settle();
+                    } else {
+                        // Its committed chunks are on the ACP wire, and were
+                        // usually said already; if not, snapshots of other
+                        // attempts wait for them (see [`LiveStream::holding`]).
+                        self.live.end_at = Some(now);
+                    }
                 } else if !self.live.text_committed {
                     // Failed or cancelled, and never on the ACP wire: what it
                     // showed is final, and what comes after is another stream.
@@ -503,6 +557,14 @@ impl AcpTurnState {
             }));
         }
         if open_text || open_thinking {
+            // Keep what was settled so a bridge snapshot that trails the
+            // wire by a whole step cannot replay it on a new stream id.
+            if open_text {
+                self.live.settled_text = self.text.clone();
+            }
+            if open_thinking {
+                self.live.settled_thinking = self.thinking.clone();
+            }
             self.live.segment += 1;
             self.text.clear();
             self.thinking.clear();
@@ -558,6 +620,11 @@ struct LiveStream {
     thinking_committed: bool,
     /// Attempts that are over; a late snapshot of theirs is dropped.
     closed: Vec<String>,
+    /// What the previous stream settled before a boundary; a snapshot that
+    /// trails the wire by a whole step starts from here instead of replaying
+    /// it on the next stream id.
+    settled_text: String,
+    settled_thinking: String,
     /// The turn is over: the bridge's late frames say nothing.
     over: bool,
     /// How many streams before this one closed within the turn.
@@ -571,6 +638,9 @@ struct LiveAttempt {
     /// committed chunks alike.
     text_shown: String,
     thinking_shown: String,
+    /// This attempt is a late preview of text already settled before a
+    /// boundary: it adds nothing and its committed end settles at once.
+    late: bool,
 }
 
 /// How long snapshots of other attempts wait for the on-hand attempt's
@@ -2606,6 +2676,16 @@ impl AgentAdapter for AcpAdapter {
         };
         let reader_handle = spawn_reader(stdout, reader_ctx);
 
+        macro_rules! cancelled_turn {
+            () => {{
+                permission_cancel.cancel();
+                question_cancel.cancel();
+                ctx.unregister_child(child_pid);
+                finish_child(&mut child, reader_handle).await;
+                return AdapterOutcome::cancelled(Some("cancelled".into()));
+            }};
+        }
+
         // 1. initialize
         let init_params = json!({
             "protocolVersion": 1,
@@ -2615,15 +2695,18 @@ impl AgentAdapter for AcpAdapter {
                 "elicitation": {"form": {}}
             }
         });
-        let init_res = match tokio::time::timeout(
+        let init_res = match start_request(
+            &conn,
+            "initialize",
+            init_params,
             Duration::from_secs(30),
-            conn.request("initialize", init_params),
+            &ctx.cancel,
         )
         .await
         {
-            Ok(Ok(v)) => Ok(v),
-            Ok(Err(e)) => Err(format!("initialize failed: {e}")),
-            Err(_) => Err("initialize timed out".into()),
+            Ok(Some(v)) => Ok(v),
+            Ok(None) => cancelled_turn!(),
+            Err(e) => Err(format!("initialize failed: {e}")),
         };
         let init_value = match init_res {
             Ok(v) => v,
@@ -2687,22 +2770,32 @@ impl AgentAdapter for AcpAdapter {
             let resumed = match (resume_supported, load_supported) {
                 (true, _) => Some((
                     "session/resume",
-                    tokio::time::timeout(
+                    start_request(
+                        &conn,
+                        "session/resume",
+                        params.clone(),
                         RESUME_TIMEOUT,
-                        conn.request("session/resume", params.clone()),
+                        &ctx.cancel,
                     )
                     .await,
                 )),
                 (false, true) => Some((
                     "session/load",
-                    tokio::time::timeout(RESUME_TIMEOUT, conn.request("session/load", params))
-                        .await,
+                    start_request(
+                        &conn,
+                        "session/load",
+                        params,
+                        RESUME_TIMEOUT,
+                        &ctx.cancel,
+                    )
+                    .await,
                 )),
                 (false, false) => None,
             };
             receiving_history.store(false, Ordering::SeqCst);
             session_id = match resumed {
-                Some((method, Ok(Ok(value)))) => {
+                Some((_method, Ok(None))) => cancelled_turn!(),
+                Some((method, Ok(Some(value)))) => {
                     new_value = value.clone();
                     let returned = value
                         .get("sessionId")
@@ -2736,7 +2829,7 @@ impl AgentAdapter for AcpAdapter {
                         }
                     }
                 }
-                Some((method, Ok(Err(err)))) => {
+                Some((method, Err(err))) => {
                     if held {
                         no_session!(format!(
                             "the agent could not resume the session this session runs on ({method}: {err}); nothing was sent"
@@ -2748,20 +2841,6 @@ impl AgentAdapter for AcpAdapter {
                         method,
                         error = %err,
                         "acp session resume failed; starting a fresh session/new"
-                    );
-                    None
-                }
-                Some((method, Err(_))) => {
-                    if held {
-                        no_session!(format!(
-                            "the agent did not finish resuming the session this session runs on ({method}) in time; nothing was sent"
-                        ));
-                    }
-                    tracing::warn!(
-                        session_id = %ctx.session_id,
-                        native_session_id = native,
-                        method,
-                        "acp session resume timed out; starting a fresh session/new"
                     );
                     None
                 }
@@ -2782,15 +2861,18 @@ impl AgentAdapter for AcpAdapter {
         }
         if session_id.is_none() {
             let new_params = json!({"cwd": cwd, "mcpServers": []});
-            let new_res = match tokio::time::timeout(
+            let new_res = match start_request(
+                &conn,
+                "session/new",
+                new_params,
                 Duration::from_secs(30),
-                conn.request("session/new", new_params),
+                &ctx.cancel,
             )
             .await
             {
-                Ok(Ok(v)) => Ok(v),
-                Ok(Err(e)) => Err(format!("session/new failed: {e}")),
-                Err(_) => Err("session/new timed out".into()),
+                Ok(Some(v)) => Ok(v),
+                Ok(None) => cancelled_turn!(),
+                Err(e) => Err(format!("session/new failed: {e}")),
             };
             new_value = match new_res {
                 Ok(v) => v,
@@ -3014,6 +3096,21 @@ impl AgentAdapter for AcpAdapter {
             ),
         }
 
+        if ctx.cancel.is_cancelled() {
+            permission_cancel.cancel();
+            question_cancel.cancel();
+            ctx.unregister_child(child_pid);
+            close_session_with_timeout(
+                &conn,
+                &session_id,
+                close_supported,
+                Duration::from_millis(800),
+            )
+            .await;
+            finish_child(&mut child, reader_handle).await;
+            return AdapterOutcome::cancelled(Some("cancelled".into()));
+        }
+
         // 3. session/prompt (cancellable)
         let images_ok = init_value
             .pointer("/agentCapabilities/promptCapabilities/image")
@@ -3024,7 +3121,12 @@ impl AgentAdapter for AcpAdapter {
             "prompt": prompt_content(&prompt, &ctx.history, &ctx.attachments, images_ok, &events)
         });
         let mut cancelled = false;
-        let prompt_result: Result<Value, String> = {
+        let prompt_result: Result<Value, String> = if ctx.cancel.is_cancelled() {
+            // A cancel that arrived while the session was opening means the
+            // prompt is never put on the wire at all.
+            cancelled = true;
+            Err("prompt cancelled".into())
+        } else {
             let fut = conn.request("session/prompt", prompt_params);
             tokio::pin!(fut);
             tokio::select! {
@@ -3095,10 +3197,42 @@ impl AgentAdapter for AcpAdapter {
 
         ctx.unregister_child(child_pid);
         // A durable session is released for the next process (dsh would else
-        // answer the next resume with "already active").
-        close_session(&conn, &session_id, close_supported).await;
+        // answer the next resume with "already active"). A cancelled turn
+        // has already waited a second for the agent: do not hold Stop for the
+        // full close window — killing the child releases the session too.
+        close_session_with_timeout(
+            &conn,
+            &session_id,
+            close_supported,
+            if cancelled {
+                Duration::from_millis(800)
+            } else {
+                Duration::from_secs(15)
+            },
+        )
+        .await;
         finish_child(&mut child, reader_handle).await;
         outcome
+    }
+}
+
+/// A request during session opening, raced against the turn's cancel token:
+/// stopping a turn stuck in a long `session/resume` must not wait for it.
+async fn start_request(
+    conn: &Connection,
+    method: &str,
+    params: Value,
+    limit: Duration,
+    cancel: &CancellationToken,
+) -> Result<Option<Value>, String> {
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Ok(None),
+        result = tokio::time::timeout(limit, conn.request(method, params)) => match result {
+            Ok(Ok(value)) => Ok(Some(value)),
+            Ok(Err(err)) => Err(err),
+            Err(_) => Err("timed out".into()),
+        }
     }
 }
 
@@ -3109,11 +3243,20 @@ const RESUME_TIMEOUT: Duration = Duration::from_secs(120);
 /// Release a durable session for the next process: `session/close` where the
 /// agent offers it (dsh drains what it still runs and releases the session).
 async fn close_session(conn: &Connection, session_id: &str, close_supported: bool) {
+    close_session_with_timeout(conn, session_id, close_supported, Duration::from_secs(15)).await;
+}
+
+async fn close_session_with_timeout(
+    conn: &Connection,
+    session_id: &str,
+    close_supported: bool,
+    limit: Duration,
+) {
     if !close_supported {
         return;
     }
     match tokio::time::timeout(
-        Duration::from_secs(15),
+        limit,
         conn.request("session/close", json!({"sessionId": session_id})),
     )
     .await
@@ -3506,6 +3649,27 @@ mod tests {
             [
                 ("msg-turn_1".to_string(), "Hel".to_string()),
                 ("msg-turn_1-1".to_string(), "lo".to_string())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_late_snapshot_after_a_tool_boundary_does_not_replay_the_settled_step() {
+        let mut probe = StreamProbe::new();
+        probe.message("Let me check.");
+        probe.flush();
+        probe.snapshot("a1", None, Some("Let me check."));
+        probe.end("a1", true);
+        probe.message("Result");
+        probe.flush();
+        let said = probe.said();
+        assert!(said.coherent());
+        assert_eq!(Said::streamed(&said.text), "Let me check.Result");
+        assert_eq!(
+            Said::settled(&said.text),
+            [
+                ("msg-turn_1".to_string(), "Let me check.".to_string()),
+                ("msg-turn_1-1".to_string(), "Result".to_string())
             ]
         );
     }
