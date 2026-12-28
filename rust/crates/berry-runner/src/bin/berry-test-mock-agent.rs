@@ -95,6 +95,9 @@ fn mock_updates(extras: &[Value]) -> Vec<Value> {
     updates
 }
 
+/// A 1×1 PNG, as an agent hands an image over ACP.
+const TINY_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
 fn scenario_updates(flag: &str) -> Vec<Value> {
     match flag {
         "--goal" => vec![
@@ -134,6 +137,22 @@ fn scenario_updates(flag: &str) -> Vec<Value> {
         "--notice" => {
             vec![json!({"sessionUpdate": "notice", "severity": "warning", "message": "heads up"})]
         }
+        // An image the agent shows in its answer: the bare ACP block.
+        "--image" => vec![json!({
+            "sessionUpdate": "agent_message_chunk",
+            "content": {"type": "image", "mimeType": "image/png", "data": TINY_PNG}
+        })],
+        // The same, the way dsh wraps it, then a block that only names a URL.
+        "--image-wrapped" => vec![
+            json!({
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"type": "content", "content": {"type": "image", "data": TINY_PNG, "mime_type": "image/png"}}
+            }),
+            json!({
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"type": "image", "url": "https://example.invalid/x.png"}
+            }),
+        ],
         "--error" => vec![json!({"sessionUpdate": "error", "message": "something broke"})],
         "--rate-limit" => vec![
             json!({"sessionUpdate": "rate_limit", "info": {"status": "rejected", "resetsAt": 1234}}),

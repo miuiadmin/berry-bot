@@ -288,6 +288,62 @@ async fn acp_adapter_emits_expected_event_sequence() {
     }
 }
 
+/// An image the agent shows in its answer (dsh-parity-7): the bare ACP block
+/// and the one dsh wraps each become an `artifact.image` carrying the bytes
+/// inline, for the hub to keep as a file; a block that only names a URL is
+/// dropped, as the old launcher dropped it.
+#[tokio::test]
+async fn an_image_in_the_agents_answer_becomes_an_inline_artifact_image() {
+    use base64::Engine as _;
+    for flag in ["--image", "--image-wrapped"] {
+        let adapter = AcpAdapter::new(vec![mock_agent_path(), flag.to_string()]);
+        let runner = TurnRunner::new("sess-image", Arc::new(adapter));
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = events.clone();
+        runner
+            .run_prompt(
+                "turn_1".to_string(),
+                "hi".to_string(),
+                None,
+                CancellationToken::new(),
+                move |ev| sink.lock().unwrap().push(ev),
+            )
+            .await;
+        let events = events.lock().unwrap().clone();
+        let images: Vec<&BerryEvent> = events
+            .iter()
+            .filter(|e| matches!(e.payload, BerryEventPayload::ArtifactImage { .. }))
+            .collect();
+        assert_eq!(
+            images.len(),
+            1,
+            "{flag}: one image, the URL-only block dropped"
+        );
+        match &images[0].payload {
+            BerryEventPayload::ArtifactImage {
+                image_id,
+                mime_type,
+                source,
+                status,
+                ..
+            } => {
+                assert!(image_id.starts_with("img_"), "{flag}");
+                assert_eq!(mime_type.as_deref(), Some("image/png"), "{flag}");
+                assert_eq!(status.as_deref(), Some("inline"), "{flag}");
+                let source = source.as_ref().expect("the bytes ride inline");
+                assert_eq!(source["type"], "base64", "{flag}");
+                assert_eq!(source["media_type"], "image/png", "{flag}");
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(source["data"].as_str().expect("base64 data"))
+                    .expect("the image decodes");
+                assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "{flag}: a PNG");
+            }
+            other => unreachable!("{other:?}"),
+        }
+        assert_eq!(events.last().unwrap().payload.type_name(), "turn.ended");
+    }
+}
+
 #[tokio::test]
 async fn acp_adapter_cancel_mid_turn_returns_cancelled() {
     let adapter = AcpAdapter::new(vec![
