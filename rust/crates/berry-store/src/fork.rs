@@ -622,6 +622,17 @@ impl Store {
         .bind(session_id)
         .execute(&mut *tx)
         .await?;
+        // A new epoch numbers content from 0 again: a read watermark from the
+        // old epoch above the new content head would make every later
+        // transcript change look read. Keep it inside the new epoch's space;
+        // clear (to_seq=0) lands it at 0.
+        sqlx::query(
+            "UPDATE session_read_state SET last_read_seq = LEAST(last_read_seq, ?) WHERE session_id = ?",
+        )
+        .bind(transcript_seq)
+        .bind(session_id)
+        .execute(&mut *tx)
+        .await?;
         sqlx::query(
             "INSERT INTO session_event_heads (session_id, epoch, last_seq) VALUES (?, ?, ?) \
              ON DUPLICATE KEY UPDATE last_seq = VALUES(last_seq)",
@@ -632,8 +643,7 @@ impl Store {
         .execute(&mut *tx)
         .await?;
         crate::session_state::delete_projection_in_tx(&mut tx, session_id).await?;
-        crate::session_state::save_projection_in_tx(&mut tx, session_id, &projection, now)
-            .await?;
+        crate::session_state::save_projection_in_tx(&mut tx, session_id, &projection, now).await?;
         tx.commit().await?;
 
         session.epoch = new_epoch;

@@ -52,8 +52,10 @@ export function mergeReadState(
 ): SessionReadState | undefined {
     if (!incoming) return current
     if (!current) return incoming
+    if (incoming.version > current.version) return incoming
+    if (incoming.version < current.version) return current
     return {
-        ...(incoming.version > current.version ? incoming : current),
+        ...current,
         readRevision: Math.max(current.readRevision, incoming.readRevision),
     }
 }

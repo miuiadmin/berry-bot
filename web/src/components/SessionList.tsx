@@ -525,6 +525,10 @@ export function filterSessionsForListStatus(
 ): SessionSummary[] {
     if (status === 'all') return sessions
     if (status === 'active') return filterActiveSessionsOnly(sessions, selectedSessionId)
+    if (status === 'archived') return sessions.filter(session =>
+        session.id === selectedSessionId
+        || (session.metadata?.lifecycleState === 'archived' && !hasUnarchivedJob(session))
+    )
     return sessions.filter(session =>
         session.id === selectedSessionId
         || (!session.active && !hasUnarchivedJob(session))

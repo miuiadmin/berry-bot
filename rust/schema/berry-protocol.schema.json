@@ -17115,6 +17115,10 @@
         "metadata": {
           "default": null
         },
+        "metadataPatch": {
+          "default": null,
+          "description": "Top-level metadata keys to merge atomically (`null` removes a key),\nwithout replacing keys other writers own. Takes effect after `metadata`\nwhen both are sent."
+        },
         "model": {
           "default": null,
           "type": [
@@ -18180,6 +18184,15 @@
         },
         "sessionId": {
           "type": "string"
+        },
+        "turnNumber": {
+          "description": "The number the hub gives this turn, past every turn the session ever\nhad. A runner that numbers a session's turns again from 1 at every\nstart makes the id of a turn's answer and of its thinking from that\nnumber, so two lives of the runner gave two answers one id and the\nsecond wrote over the first. A runner that is told a number uses it;\nan older hub sends none, and the runner keeps its own count.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [

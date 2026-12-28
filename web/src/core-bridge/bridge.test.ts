@@ -1013,8 +1013,8 @@ describe('view() projection through the bridge', () => {
         // must keep the values cached from listSessions instead of zeroing readState.
         expect(h.bridge.getSessionDto('s1')).toMatchObject({ unreadCount: 3, lastReadSeq: 4 })
         const projected = h.bridge.view('s1')!
-        expect(projected.summary.readState).toEqual({ readRevision: 4, manualUnread: false, version: 4 })
-        expect(projected.session.readState).toEqual({ readRevision: 4, manualUnread: false, version: 4 })
+        expect(projected.summary.readState).toEqual({ readRevision: 4, manualUnread: false, version: 1000000004 })
+        expect(projected.session.readState).toEqual({ readRevision: 4, manualUnread: false, version: 1000000004 })
         expect(h.bridge.getSessionDto('missing')).toBeNull()
         h.bridge.dispose()
     })

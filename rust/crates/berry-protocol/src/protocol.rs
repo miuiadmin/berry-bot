@@ -383,6 +383,11 @@ pub struct PatchSessionRequest {
     pub epoch: Option<i64>,
     #[serde(default)]
     pub metadata: Option<Value>,
+    /// Top-level metadata keys to merge atomically (`null` removes a key),
+    /// without replacing keys other writers own. Takes effect after `metadata`
+    /// when both are sent.
+    #[serde(default)]
+    pub metadata_patch: Option<Value>,
     /// Pin or unpin the session (B-10). Pinning stamps `pinnedAt`; unpining
     /// clears it.
     #[serde(default)]
@@ -2948,7 +2953,10 @@ mod tests {
         assert!(empty.tag.is_none());
         assert!(empty.new_id.is_none());
 
-        let rewind = RewindSessionRequest { to_seq: Some(2), before_message_id: None };
+        let rewind = RewindSessionRequest {
+            to_seq: Some(2),
+            before_message_id: None,
+        };
         let v = serde_json::to_value(&rewind).unwrap();
         assert_eq!(v["toSeq"], 2);
         assert!(v.get("beforeMessageId").is_none());

@@ -875,42 +875,47 @@ async fn set_session_model(
             .await
             .map_err(ApiError::from_db)?;
     }
-    let mut metadata = session.metadata.clone().unwrap_or_else(|| json!({}));
-    if let Some(object) = metadata.as_object_mut() {
-        if picked.is_some() {
-            match &source_id {
-                Some(source) => {
-                    object.insert("modelSourceId".into(), json!(source));
-                }
-                None => {
-                    object.remove("modelSourceId");
-                }
+    // Patch only the keys this call owns: the metadata column is shared with
+    // runner-stamped native ids and other callers (pin, translate), and a
+    // whole-blob replace could erase any of them. JSON null removes a key.
+    let mut patch = serde_json::Map::new();
+    if picked.is_some() {
+        match &source_id {
+            Some(source) => {
+                patch.insert("modelSourceId".into(), json!(source));
             }
-        }
-        match &request.effort {
-            Some(Some(effort)) => {
-                // Old Web flavors read the effort from different metadata
-                // fields (`modelReasoningEffort` for dsh/codex/opencode,
-                // `effort` for Claude and the other effort-capable agents);
-                // both carry the same chosen level.
-                let value = json!(effort.trim());
-                object.insert("modelReasoningEffort".into(), value.clone());
-                object.insert("effort".into(), value);
+            None => {
+                patch.insert("modelSourceId".into(), Value::Null);
             }
-            Some(None) => {
-                object.remove("modelReasoningEffort");
-                object.remove("effort");
-            }
-            None => {}
         }
     }
-    sqlx::query("UPDATE sessions SET metadata = ?, updated_at = ? WHERE id = ?")
-        .bind(metadata.to_string())
-        .bind(now)
-        .bind(&id)
-        .execute(state.store.pool())
-        .await
-        .map_err(ApiError::from_db)?;
+    match &request.effort {
+        Some(Some(effort)) => {
+            // Old Web flavors read the effort from different metadata fields
+            // (`modelReasoningEffort` for dsh/codex/opencode, `effort` for
+            // Claude and the other effort-capable agents); both carry the same
+            // chosen level. `effortExplicit` remembers that the reader chose a
+            // level — even Default — so the composer's auto-default does not
+            // overwrite it on the next mount.
+            let value = json!(effort.trim());
+            patch.insert("modelReasoningEffort".into(), value.clone());
+            patch.insert("effort".into(), value);
+            patch.insert("effortExplicit".into(), json!(true));
+        }
+        Some(None) => {
+            patch.insert("modelReasoningEffort".into(), Value::Null);
+            patch.insert("effort".into(), Value::Null);
+            patch.insert("effortExplicit".into(), json!(true));
+        }
+        None => {}
+    }
+    if !patch.is_empty() {
+        state
+            .store
+            .patch_session_metadata(&id, &Value::Object(patch))
+            .await
+            .map_err(ApiError::from_store)?;
+    }
     let row = fetch_session_for_caller(&state, &caller, &id).await?;
     let dto = crate::http::decorate_session_dto_for_caller(&state, &caller, &row).await?;
     let response = SetSessionModelResponse {

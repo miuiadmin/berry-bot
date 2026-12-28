@@ -1398,7 +1398,9 @@ function computePromptWait(dto: NormalizedSessionDto, view: NormalizedSessionVie
 
 function readStateOf(dto: NormalizedSessionDto): LegacyReadState {
     const readSeq = dto.lastReadSeq ?? 0
-    return { readRevision: readSeq, manualUnread: false, version: readSeq }
+    // Version higher than any old readSeq so a rewind/clear lowering the
+    // watermark is still recognized as newer by mergeReadState.
+    return { readRevision: readSeq, manualUnread: false, version: dto.epoch * 1_000_000_000 + readSeq }
 }
 
 function contentRevisionOf(dto: NormalizedSessionDto, view: NormalizedSessionView | null): number {

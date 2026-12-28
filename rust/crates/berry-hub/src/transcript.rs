@@ -255,15 +255,55 @@ pub async fn read(
         .await?;
     let read_to_the_limit = tool_rows.len() as i64 >= max_rows;
 
-    let mut folds: BTreeMap<String, ToolFold> = BTreeMap::new();
+    // Group the window's tool events by call, oldest first. A call that
+    // began before the window (`since` lands mid-call) has only its later
+    // events here; read the call's earlier events so its real start, name
+    // and input are folded instead of a nameless card stamped at the
+    // window's boundary.
+    let mut rows_by_call: BTreeMap<String, Vec<&TranscriptEventRow>> = BTreeMap::new();
     for row in tool_rows.iter().rev() {
         let Some(call_id) = payload_call_id(row) else {
             continue;
         };
-        let fold = folds.entry(call_id.clone()).or_default();
-        fold_tool_event(fold, row);
+        rows_by_call.entry(call_id).or_default().push(row);
     }
-    folds.retain(|_, fold| !fold.record.call_id.is_empty());
+    let mut folds: BTreeMap<String, ToolFold> = BTreeMap::new();
+    for (call_id, window_rows) in rows_by_call {
+        let mut earlier: Vec<TranscriptEventRow> = Vec::new();
+        if window_rows
+            .first()
+            .is_some_and(|row| row.event_type != "tool.started")
+            && let Some(first) = window_rows.first()
+            && let Ok(rows) = store
+                .list_tool_call_events_before(session_id, epoch, &call_id, first.seq, 128)
+                .await
+        {
+            earlier = rows;
+        }
+        let mut fold = ToolFold::default();
+        for row in earlier.iter().chain(window_rows.iter().copied()) {
+            fold_tool_event(&mut fold, row);
+        }
+        let named = fold
+            .record
+            .name
+            .as_deref()
+            .is_some_and(|name| !name.trim().is_empty())
+            || fold
+                .record
+                .native_name
+                .as_deref()
+                .is_some_and(|name| !name.trim().is_empty())
+            || fold
+                .record
+                .title
+                .as_deref()
+                .is_some_and(|name| !name.trim().is_empty());
+        if fold.record.call_id.is_empty() || !named {
+            continue;
+        }
+        folds.insert(call_id, fold);
+    }
 
     let mut calls: Vec<ToolFold> = folds.into_values().collect();
     calls.sort_by(|left, right| {

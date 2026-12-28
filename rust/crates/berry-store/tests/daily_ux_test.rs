@@ -398,7 +398,7 @@ async fn read_state_is_per_reader_and_tracks_watermark() {
     );
     assert!(store.get_read_state("r1", "admin").await.unwrap().is_none());
 
-    // Upsert moves the watermark forward (lastReadSeq 0 allowed).
+    // Upsert moves the watermark forward; a stale lower write is ignored.
     let row = store
         .set_read_state("r1", "default", "user:a", Some("a"), 3)
         .await
@@ -408,10 +408,10 @@ async fn read_state_is_per_reader_and_tracks_watermark() {
         .set_read_state("r1", "default", "user:a", Some("a"), 0)
         .await
         .unwrap();
-    assert_eq!(row.last_read_seq, 0);
+    assert_eq!(row.last_read_seq, 3);
 
     let seqs = store.read_state_seqs_for_reader("user:a").await.unwrap();
-    assert_eq!(seqs.get("r1"), Some(&0));
+    assert_eq!(seqs.get("r1"), Some(&3));
     let b = store.read_state_seqs_for_reader("user:b").await.unwrap();
     assert_eq!(b.get("r1"), Some(&3));
 

@@ -230,7 +230,7 @@ describe('projectSessionSummary', () => {
         expect(summary.todoProgress).toEqual({ completed: 1, total: 4 })
         expect(summary.contentRevision).toBe(10)
         expect(summary.hasConversationContent).toBe(true)
-        expect(summary.readState).toEqual({ readRevision: 4, manualUnread: false, version: 4 })
+        expect(summary.readState).toEqual({ readRevision: 4, manualUnread: false, version: 2000000004 })
         expect(summary.pendingRequestsCount).toBe(5)
         expect(summary.pendingRequestKinds).toEqual(['permission', 'input'])
         expect(summary.pendingRequests).toEqual([
@@ -283,7 +283,7 @@ describe('projectSessionSummary', () => {
         expect(summary.promptWait).toBeNull()
         expect(summary.metadata.lifecycleState).toBe('idle')
         expect(summary.model).toBe('gpt-x')
-        expect(summary.readState).toEqual({ readRevision: 4, manualUnread: false, version: 4 })
+        expect(summary.readState).toEqual({ readRevision: 4, manualUnread: false, version: 2000000004 })
         expect(summary.contentRevision).toBe(10)
     })
 
@@ -431,7 +431,7 @@ describe('projectMetadata / projectSession', () => {
         expect(session.metadataVersion).toBe(1400)
         expect(session.agentStateVersion).toBe(10)
         expect(session.contentRevision).toBe(10)
-        expect(session.readState).toEqual({ readRevision: 4, manualUnread: false, version: 4 })
+        expect(session.readState).toEqual({ readRevision: 4, manualUnread: false, version: 2000000004 })
         expect(session.permissionMode).toBe('plan')
         expect(session.collaborationMode).toBe('plan')
         expect(session.serviceTier).toBe('fast')

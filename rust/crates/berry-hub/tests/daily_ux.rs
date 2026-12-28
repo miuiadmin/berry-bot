@@ -29,6 +29,20 @@ fn delta(event_id: &str, session_id: &str, text: &str) -> BerryEvent {
     )
 }
 
+fn notice(event_id: &str, session_id: &str, text: &str) -> BerryEvent {
+    BerryEvent::new(
+        event_id,
+        session_id,
+        Channel::Transcript,
+        BerryEventPayload::Notice {
+            severity: None,
+            title: None,
+            description: None,
+            message: Some(text.to_string()),
+        },
+    )
+}
+
 fn event_frame(id: &str, events: Vec<BerryEvent>) -> Value {
     let params = serde_json::to_value(RunnerEventBatch { events }).expect("batch");
     json!({"id": id, "method": "runner.event", "params": params})
@@ -635,13 +649,13 @@ async fn read_state_is_per_caller_and_unread_is_derived() {
 
     for i in 1..=5 {
         db.store
-            .append_event("read-a", delta(&format!("ra-{i}"), "read-a", "x"))
+            .append_event("read-a", notice(&format!("ra-{i}"), "read-a", "x"))
             .await
             .unwrap();
     }
     for i in 1..=2 {
         db.store
-            .append_event("read-b", delta(&format!("rb-{i}"), "read-b", "x"))
+            .append_event("read-b", notice(&format!("rb-{i}"), "read-b", "x"))
             .await
             .unwrap();
     }
@@ -685,16 +699,25 @@ async fn read_state_is_per_caller_and_unread_is_derived() {
     assert_eq!(list["sessions"][0]["unreadCount"], 0);
     assert_eq!(list["sessions"][0]["lastReadSeq"], 5);
 
-    // New event increments unread again.
+    // A new content event increments unread again; a streaming-only delta
+    // advances lastSeq but not the transcript watermark or unread count.
     db.store
-        .append_event("read-a", delta("ra-6", "read-a", "x"))
+        .append_event("read-a", notice("ra-6", "read-a", "x"))
         .await
         .unwrap();
     let (_, list) = get_json(&client, &hub, "/api/v1/sessions", Some(&alice)).await;
     assert_eq!(list["sessions"][0]["unreadCount"], 1);
     assert_eq!(list["sessions"][0]["lastReadSeq"], 5);
+    db.store
+        .append_event("read-a", delta("ra-7", "read-a", "x"))
+        .await
+        .unwrap();
+    let (_, list) = get_json(&client, &hub, "/api/v1/sessions", Some(&alice)).await;
+    assert_eq!(list["sessions"][0]["unreadCount"], 1);
+    assert_eq!(list["sessions"][0]["lastSeq"], 7);
 
-    // Explicit lastReadSeq within [0, lastSeq] is accepted; out of range 400.
+    // Explicit lastReadSeq within [0, lastSeq] is accepted; a stale lower
+    // value is ignored (writes are monotonic); out of range 400.
     let (status, body) = post_json(
         &client,
         &hub,
@@ -704,9 +727,9 @@ async fn read_state_is_per_caller_and_unread_is_derived() {
     )
     .await;
     assert_eq!(status, 200, "{body}");
-    assert_eq!(body["lastReadSeq"], 3);
-    assert_eq!(body["unreadCount"], 3);
-    for bad in [-1_i64, 7] {
+    assert_eq!(body["lastReadSeq"], 5);
+    assert_eq!(body["unreadCount"], 1);
+    for bad in [-1_i64, 8] {
         let (status, body) = post_json(
             &client,
             &hub,
@@ -776,8 +799,8 @@ async fn read_state_is_per_caller_and_unread_is_derived() {
         Some(&alice),
     )
     .await;
-    assert_eq!(alice_state["lastReadSeq"], 3);
-    assert_eq!(alice_state["unreadCount"], 3);
+    assert_eq!(alice_state["lastReadSeq"], 5);
+    assert_eq!(alice_state["unreadCount"], 1);
 
     hub.abort();
     db.cleanup().await;

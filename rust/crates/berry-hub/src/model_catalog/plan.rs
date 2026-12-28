@@ -1672,7 +1672,7 @@ pub fn claude_picker_rows(
                 is_current: current_target.as_ref().is_some_and(|target| {
                     target.source_id() == entry.source.id && target.claude_model == claude_model
                 }),
-                efforts: Vec::new(),
+                efforts: efforts_of(model),
             }
         };
         for model in models_of(snap, &entry.source.id, "claude") {
@@ -1690,22 +1690,30 @@ pub fn claude_picker_rows(
             && !current_listed
             && target.source_id() == entry.source.id
         {
+            // The unticked current model still carries the levels the catalog
+            // knows for it, so its effort picker is not emptied by the switch.
+            let fallback = models_of(snap, &entry.source.id, "claude")
+                .into_iter()
+                .find(|model| model.claude_model_string(&entry.source) == target.claude_model);
+            let fallback_efforts = fallback.map(efforts_of).unwrap_or_default();
+            let mut row = row_of(&ModelCatalogModel {
+                id: String::new(),
+                source_id: entry.source.id.clone(),
+                model: target.claude_model.clone(),
+                name: None,
+                claude_model: None,
+                dsh_model: None,
+                agents: vec!["claude".into()],
+                shown_in_picker: false,
+                tick_chosen: None,
+                missing: None,
+                origin: None,
+                extra: BTreeMap::new(),
+            });
+            row.efforts = fallback_efforts;
             rows.push(PickerRow {
                 is_current: true,
-                ..row_of(&ModelCatalogModel {
-                    id: String::new(),
-                    source_id: entry.source.id.clone(),
-                    model: target.claude_model.clone(),
-                    name: None,
-                    claude_model: None,
-                    dsh_model: None,
-                    agents: vec!["claude".into()],
-                    shown_in_picker: false,
-                    tick_chosen: None,
-                    missing: None,
-                    origin: None,
-                    extra: BTreeMap::new(),
-                })
+                ..row
             });
         }
     }

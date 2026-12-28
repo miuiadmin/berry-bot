@@ -596,10 +596,12 @@ async fn rewind_advances_epoch_and_keeps_old_events() {
         .map(|event| event.event_id.as_str())
         .collect();
     assert_eq!(ids, ["rw-e1:r1", "rw-e2:r1", "rw-e3:r1"]);
-    assert!(current
-        .events
-        .iter()
-        .all(|event| event.origin == Some(Origin::Replay)));
+    assert!(
+        current
+            .events
+            .iter()
+            .all(|event| event.origin == Some(Origin::Replay))
+    );
     // A cursor from the old epoch asks for a snapshot.
     let stale = store
         .list_events("rw", Some(EventCursor::new(0, 3)), 10)
@@ -705,7 +707,11 @@ async fn fork_copies_only_current_epoch_after_source_rewind() {
     assert_eq!(fork.last_event_at, Some(T + 7000));
     assert_eq!(fork.metadata.as_ref().unwrap()["forkedAtSeq"], 3);
     let page = store.list_events("fork-rw", None, 10).await.unwrap();
-    let copied: Vec<&str> = page.events.iter().map(|event| event.event_id.as_str()).collect();
+    let copied: Vec<&str> = page
+        .events
+        .iter()
+        .map(|event| event.event_id.as_str())
+        .collect();
     assert_eq!(copied, ["old-1:r1", "old-2:r1", "new-1"]);
     assert_eq!(page.events[2].epoch, Some(0));
     assert_eq!(page.events[2].seq, Some(3));
@@ -846,4 +852,45 @@ async fn fork_with_limit_rejects_oversized_copy_without_writing() {
     assert_eq!(unlimited.last_seq, 3);
 
     db.cleanup().await;
+}
+
+#[tokio::test]
+async fn rewind_clamps_read_watermark_to_the_new_transcript_epoch() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let store = &db.store;
+    create_source(store, "rw-read", "rw-read-tag").await;
+    for i in 1..=3 {
+        store
+            .append_event(
+                "rw-read",
+                message_settled(&format!("rw-read-e{i}"), "x", T + i * 1000),
+            )
+            .await
+            .unwrap();
+    }
+    store
+        .set_read_state("rw-read", "ns-a", "admin", None, 3)
+        .await
+        .unwrap();
+    let rewound = store.rewind_session("rw-read", 2).await.unwrap();
+    assert_eq!(rewound.transcript_seq, 2);
+    let state = store
+        .get_read_state("rw-read", "admin")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        state.last_read_seq, 2,
+        "watermark clamped into the new epoch"
+    );
+    // A content event after the rewind is unread again.
+    store
+        .append_event("rw-read", message_settled("rw-read-e4", "y", T + 4000))
+        .await
+        .unwrap();
+    let session = store.get_session("rw-read").await.unwrap().unwrap();
+    assert!(session.transcript_seq > state.last_read_seq);
 }

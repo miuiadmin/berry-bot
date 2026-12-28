@@ -3078,6 +3078,7 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
                             ? resolveCodexModel(codexModelsState.models, props.session.model)?.defaultReasoningEffort
                             : undefined}
                         effort={agentFlavor === 'agy' ? agyCurrentEffort : props.session.effort}
+                        effortExplicit={(props.session.metadata as Record<string, unknown> | undefined)?.effortExplicit === true}
                         agentFlavor={agentFlavor}
                         machineId={sessionMachineId}
                         inputTranslation={inputTranslation.visible ? {

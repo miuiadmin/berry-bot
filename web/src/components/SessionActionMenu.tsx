@@ -7,6 +7,7 @@ import { useAnchoredMenu } from '@/hooks/useAnchoredMenu'
 import { ArchiveIcon, CheckIcon, CopyIcon, ForkIcon, RefreshIcon } from '@/components/icons'
 import { buildSessionWindowPath } from '@/lib/sessionNavigation'
 import { getSessionManualUnreadAt, sessionNeedsReadAction, markListedSessionSeen, markSessionUnread, useSessionLastSeenVersion } from '@/lib/sessionLastSeen'
+import { isCoreModeEnabled } from '@/core-bridge/config'
 import type { SessionSummary } from '@/types/api'
 
 // Keep recovery instructions in the scrolling menu, including on touch screens.
@@ -45,7 +46,7 @@ function ReadAction({ session, className, onClose }: { session: ReadTarget; clas
                 <CheckIcon className="text-[var(--app-hint)]" />
                 {t('session.action.markRead')}
             </button>}
-            {!manual && <button ref={actionRef} type="button" role="menuitem" className={className} onClick={markUnread}>
+            {!manual && !isCoreModeEnabled() && <button ref={actionRef} type="button" role="menuitem" className={className} onClick={markUnread}>
                 <UnreadIcon className="text-[var(--app-hint)]" />
                 {t('session.action.markUnread')}
             </button>}

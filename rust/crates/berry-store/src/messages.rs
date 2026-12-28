@@ -8,6 +8,7 @@ use sqlx::mysql::{MySql, MySqlRow};
 use sqlx::{Row, Transaction};
 
 use crate::models::{MessageDeleteOutcome, MessageRow, MessageStateRow, NewMessage};
+use crate::store::now_ms;
 use crate::{Result, Store};
 
 fn row_to_message(row: &MySqlRow) -> Result<MessageRow> {
@@ -498,7 +499,7 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         lock_session_for_messages(&mut tx, session_id).await?;
         let rows = sqlx::query(
-            "SELECT id, seq FROM messages WHERE session_id = ? ORDER BY seq ASC, id ASC FOR UPDATE",
+            "SELECT id, seq, created_at FROM messages WHERE session_id = ? ORDER BY seq ASC, id ASC FOR UPDATE",
         )
         .bind(session_id)
         .fetch_all(&mut *tx)
@@ -513,68 +514,107 @@ impl Store {
             .filter_map(|row| row.try_get::<String, _>("client_message_id").ok())
             .collect();
 
-        let mut ordered: Vec<(String, i64)> = Vec::with_capacity(rows.len());
+        let mut ordered: Vec<(String, i64, i64)> = Vec::with_capacity(rows.len());
         for row in &rows {
-            ordered.push((row.try_get("id")?, row.try_get("seq")?));
+            ordered.push((
+                row.try_get("id")?,
+                row.try_get("seq")?,
+                row.try_get("created_at")?,
+            ));
         }
-        let Some(target_seq) = ordered
+        let Some((target_seq, target_created_at)) = ordered
             .iter()
-            .find(|(id, _)| id == message_id)
-            .map(|(_, seq)| *seq)
+            .find(|(id, _, _)| id == message_id)
+            .map(|(_, seq, created_at)| (*seq, *created_at))
         else {
             return Ok(None);
         };
+        let target_is_queued = queued_ids.contains(message_id);
 
         // Everything not still in the durable queue keeps its relative order;
         // the target is treated as the head of the queue block (even if the
         // caller has not deleted its queue row yet).
         let mut max_fixed: i64 = 0;
-        let mut queued: Vec<(String, i64)> = Vec::new();
-        for (id, seq) in &ordered {
+        let mut max_fixed_at: i64 = 0;
+        let mut queued: Vec<(String, i64, i64)> = Vec::new();
+        for (id, seq, created_at) in &ordered {
             if id == message_id {
                 continue;
             }
             if queued_ids.contains(id) {
-                queued.push((id.clone(), *seq));
+                queued.push((id.clone(), *seq, *created_at));
             } else {
                 max_fixed = max_fixed.max(*seq);
+                max_fixed_at = max_fixed_at.max(*created_at);
             }
         }
         let queued_increasing = queued.windows(2).all(|w| w[0].1 < w[1].1);
         let already_placed = target_seq > max_fixed
-            && queued.iter().all(|(_, seq)| *seq > target_seq)
+            && queued.iter().all(|(_, seq, _)| *seq > target_seq)
             && queued_increasing;
-        if already_placed {
+        if already_placed && (target_is_queued || target_created_at >= max_fixed_at) {
             return Ok(Some(target_seq));
         }
 
-        let mut updates: Vec<(String, i64)> = Vec::new();
-        let new_seq = max_fixed + 1;
-        let mut prev = new_seq;
-        updates.push((message_id.to_string(), new_seq));
-        for (id, seq) in queued {
-            if seq > prev {
-                prev = seq;
-            } else {
-                prev += 1;
-                updates.push((id, prev));
+        // Position ordering uses `(created_at, seq)`. A queued prompt was
+        // projected at enqueue time; when it is dispatched (or realigned
+        // after the queue changed) it must move to the boundary after every
+        // already-settled row, and its remaining queue rows must follow it in
+        // position order too — bumping `seq` alone left the old `created_at`
+        // behind and an after-cursor that had passed the old position never
+        // saw the dispatch again.
+        let new_at = now_ms().max(max_fixed_at).max(target_created_at);
+        let mut new_seq = target_seq;
+        if !already_placed {
+            let mut updates: Vec<(String, i64)> = Vec::new();
+            new_seq = max_fixed + 1;
+            let mut prev = new_seq;
+            updates.push((message_id.to_string(), new_seq));
+            for (id, seq, _) in &queued {
+                let placed = if *seq > prev { *seq } else { prev + 1 };
+                prev = placed;
+                if placed != *seq {
+                    updates.push((id.clone(), placed));
+                }
             }
-        }
-        for (id, seq) in &updates {
-            sqlx::query("UPDATE messages SET seq = ? WHERE session_id = ? AND id = ?")
+            for (id, seq) in &updates {
+                sqlx::query("UPDATE messages SET seq = ? WHERE session_id = ? AND id = ?")
+                    .bind(seq)
+                    .bind(session_id)
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query(
+                    "UPDATE message_search SET seq = ? WHERE session_id = ? AND message_id = ?",
+                )
                 .bind(seq)
                 .bind(session_id)
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
-            sqlx::query(
-                "UPDATE message_search SET seq = ? WHERE session_id = ? AND message_id = ?",
-            )
-            .bind(seq)
-            .bind(session_id)
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+            }
+        }
+        if target_created_at != new_at {
+            sqlx::query("UPDATE messages SET created_at = ? WHERE session_id = ? AND id = ?")
+                .bind(new_at)
+                .bind(session_id)
+                .bind(message_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        if !target_is_queued || !already_placed {
+            for (id, _, created_at) in &queued {
+                if *created_at != new_at {
+                    sqlx::query(
+                        "UPDATE messages SET created_at = ? WHERE session_id = ? AND id = ?",
+                    )
+                    .bind(new_at)
+                    .bind(session_id)
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+            }
         }
         tx.commit().await?;
         Ok(Some(new_seq))

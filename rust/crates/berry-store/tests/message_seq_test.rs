@@ -426,6 +426,29 @@ async fn resequence_moves_dispatched_prompt_after_settled_timeline() {
     );
     assert_eq!(search_seq(store, &sid, "cm-c").await.unwrap().0, 6);
 
+    // Position order also moves with the dispatch: the dispatched prompt and
+    // the remaining queued rows now sit after the settled assistant row, and
+    // an after-cursor at the assistant row sees the dispatched prompt again.
+    let a1_row = rows.iter().find(|r| r.id == "a1").unwrap();
+    let b_row = rows.iter().find(|r| r.id == "cm-b").unwrap();
+    assert!(b_row.created_at >= a1_row.created_at);
+    let by_pos = store
+        .list_messages_by_position(&sid, 10, None, None, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        by_pos.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        vec!["u1", "a1", "cm-b", "cm-c"]
+    );
+    let after = store
+        .list_messages_by_position(&sid, 10, None, Some((a1_row.created_at, a1_row.seq)), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        after.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        vec!["cm-b", "cm-c"]
+    );
+
     // Idempotent: calling again when already positioned changes nothing.
     assert_eq!(
         store.resequence_queued_prompt(&sid, "cm-b").await.unwrap(),

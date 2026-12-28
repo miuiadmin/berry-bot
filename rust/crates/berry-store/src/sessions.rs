@@ -19,8 +19,7 @@ pub(crate) fn row_to_session(row: &MySqlRow) -> Result<SessionRow> {
     let agent: Option<String> = row.try_get("agent")?;
     // The column, else — for a session brought from the old hub, whose
     // column was never filled — what its metadata says the owner chose.
-    let permission_mode =
-        permission_mode_of_row(row, agent.as_deref(), metadata.as_ref())?;
+    let permission_mode = permission_mode_of_row(row, agent.as_deref(), metadata.as_ref())?;
     Ok(SessionRow {
         id: row.try_get("id")?,
         namespace: row.try_get("namespace")?,
@@ -74,9 +73,7 @@ fn flavor_of(agent: Option<&str>, metadata: Option<&Value>) -> String {
 pub fn permission_mode_said_by(agent: Option<&str>, metadata: Option<&Value>) -> Option<String> {
     let object = metadata?.as_object()?;
     let flavor = flavor_of(agent, metadata);
-    let allowed = |mode: &str| {
-        berry_protocol::permission_modes_for_flavor(&flavor).contains(&mode)
-    };
+    let allowed = |mode: &str| berry_protocol::permission_modes_for_flavor(&flavor).contains(&mode);
     let named = ["permissionMode", "preferredPermissionMode"]
         .iter()
         .filter_map(|key| object.get(*key))
@@ -100,7 +97,8 @@ fn permission_mode_of_row(
     metadata: Option<&Value>,
 ) -> Result<Option<String>> {
     let column: Option<String> = row.try_get("permission_mode")?;
-    Ok(column.filter(|mode| !mode.is_empty())
+    Ok(column
+        .filter(|mode| !mode.is_empty())
         .or_else(|| permission_mode_said_by(agent, metadata)))
 }
 
@@ -115,8 +113,7 @@ impl Store {
         let now = now_ms();
         // The mode the session is created in is the column the whole stack
         // reads (the metadata alone says nothing to a launch plan).
-        let permission_mode =
-            permission_mode_said_by(new.agent.as_deref(), new.metadata.as_ref());
+        let permission_mode = permission_mode_said_by(new.agent.as_deref(), new.metadata.as_ref());
         let metadata_json = match new.metadata {
             Some(v) => Some(serde_json::to_string(&v)?),
             None => None,
@@ -209,17 +206,29 @@ impl Store {
         filter: SessionListFilter,
     ) -> Result<Vec<SessionRow>> {
         let limit = limit.clamp(1, 500);
-        let mut conditions: Vec<&str> = Vec::new();
+        // The old Web's global pin lives in metadata.globalPinned (its project
+        // pin is the column). Both pin scopes sort first and count as pinned
+        // for the API filter, so a global pin is never cut off by the row cap.
+        const GLOBAL_PINNED_SQL: &str = "COALESCE(CASE WHEN metadata IS NOT NULL AND JSON_VALID(metadata) THEN JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.globalPinned')) END, 'false') = 'true'";
+        let mut conditions: Vec<String> = Vec::new();
         if namespace.is_some() {
-            conditions.push("namespace = ?");
+            conditions.push("namespace = ?".to_string());
         }
         match filter.archived {
             SessionArchiveFilter::All => {}
-            SessionArchiveFilter::ArchivedOnly => conditions.push("status = 'archived'"),
-            SessionArchiveFilter::ExcludeArchived => conditions.push("status <> 'archived'"),
+            SessionArchiveFilter::ArchivedOnly => {
+                conditions.push("status = 'archived'".to_string())
+            }
+            SessionArchiveFilter::ExcludeArchived => {
+                conditions.push("status <> 'archived'".to_string())
+            }
         }
         if let Some(pinned) = filter.pinned {
-            conditions.push(if pinned { "pinned = 1" } else { "pinned = 0" });
+            conditions.push(if pinned {
+                format!("(pinned = 1 OR {GLOBAL_PINNED_SQL})")
+            } else {
+                format!("(pinned = 0 AND NOT ({GLOBAL_PINNED_SQL}))")
+            });
         }
         let where_clause = if conditions.is_empty() {
             String::new()
@@ -228,7 +237,7 @@ impl Store {
         };
         let sql = format!(
             "SELECT {SESSION_COLUMNS} FROM sessions{where_clause} \
-             ORDER BY pinned DESC, updated_at DESC, id ASC LIMIT ?"
+             ORDER BY (pinned = 1 OR {GLOBAL_PINNED_SQL}) DESC, updated_at DESC, id ASC LIMIT ?"
         );
         let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
         if let Some(ns) = namespace {
@@ -381,30 +390,46 @@ impl Store {
         key: &str,
         value: Option<Value>,
     ) -> Result<Option<Value>> {
-        let Some(session) = self.get_session(id).await? else {
+        if self.get_session(id).await?.is_none() {
             return Ok(None);
-        };
-        let mut metadata = match session.metadata {
-            Some(Value::Object(map)) => map,
-            _ => serde_json::Map::new(),
-        };
-        match value {
-            Some(value) => {
-                metadata.insert(key.to_string(), value);
-            }
-            None => {
-                metadata.remove(key);
-            }
         }
-        let raw = serde_json::to_string(&Value::Object(metadata))?;
-        sqlx::query("UPDATE sessions SET metadata = ? WHERE id = ?")
-            .bind(raw)
-            .bind(id)
-            .execute(&self.pool)
-            .await?;
+        // Atomic top-level patch (JSON null removes the key): a concurrent
+        // metadata writer (model, effort, another key) must not be overwritten
+        // by a stale read-modify-write of the whole blob.
+        let patch = match value {
+            Some(value) => serde_json::json!({ key: value }),
+            None => serde_json::json!({ key: null }),
+        };
+        let raw = serde_json::to_string(&patch)?;
+        sqlx::query(
+            "UPDATE sessions SET metadata = JSON_MERGE_PATCH(CAST(COALESCE(NULLIF(metadata, ''), '{}') AS JSON), CAST(? AS JSON)) WHERE id = ?",
+        )
+        .bind(raw)
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
         Ok(self
             .get_session(id)
             .await?
             .and_then(|session| session.metadata))
+    }
+
+    /// Merge top-level keys into a session's metadata atomically (JSON null
+    /// removes a key) and touch `updated_at`. Used for caller-made metadata
+    /// changes (pin mode, translation, model/effort) so concurrent writers —
+    /// runners posting native ids, the model catalog — never clobber each
+    /// other's keys.
+    pub async fn patch_session_metadata(&self, id: &str, patch: &Value) -> Result<bool> {
+        let now = now_ms();
+        let raw = serde_json::to_string(patch)?;
+        let res = sqlx::query(
+            "UPDATE sessions SET metadata = JSON_MERGE_PATCH(CAST(COALESCE(NULLIF(metadata, ''), '{}') AS JSON), CAST(? AS JSON)), updated_at = ? WHERE id = ?",
+        )
+        .bind(raw)
+        .bind(now)
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        Ok(res.rows_affected() > 0)
     }
 }

@@ -955,11 +955,10 @@ const routes: RouteDef[] = [
             if (named) hubBody.title = typeof body.name === 'string' ? body.name.trim() : ''
             if (locked) hubBody.titleLocked = body.titleLocked
             if (translated) {
-                const dto = bridge.getSessionDto(sessionId)
-                hubBody.metadata = {
-                    ...(isRecord(dto?.metadata) ? dto.metadata : {}),
-                    translateInput: body.translateInput
-                }
+                // Send only the key being changed: the hub merges it atomically
+                // so a cached (or absent) full metadata blob cannot erase pin
+                // mode, native session ids, model effort, etc.
+                hubBody.metadataPatch = { translateInput: body.translateInput }
             }
             const raw = await coreRequest(ctx, 'PATCH', `/api/v1/sessions/${encodeURIComponent(sessionId)}`, {
                 body: hubBody
@@ -1031,14 +1030,14 @@ const routes: RouteDef[] = [
             const bridge = ctx.facade.ensureBridge(ctx.token)
             // The old Web pins in two scopes: project (the hub's `pinned`)
             // and global (kept in the session's metadata as `globalPinned`);
-            // a mode is exclusive, so picking one clears the other.
-            const dto = await fetchSessionDto(ctx, bridge, sessionId)
-            const metadata = {
-                ...(isRecord(dto.metadata) ? dto.metadata : {}),
-                globalPinned: mode === 'global'
-            }
+            // a mode is exclusive, so picking one clears the other. The hub
+            // merges metadataPatch atomically, so concurrent metadata writers
+            // (model, effort, runner native ids) are never overwritten.
             const raw = await coreRequest(ctx, 'PATCH', `/api/v1/sessions/${encodeURIComponent(sessionId)}`, {
-                body: { pinned: mode === 'project', metadata }
+                body: {
+                    pinned: mode === 'project',
+                    metadataPatch: { globalPinned: mode === 'global' }
+                }
             })
             if (isRecord(raw) && isRecord(raw.session)) bridge.rememberSessionDto(raw.session)
             return { body: { ok: true } }
@@ -1056,22 +1055,28 @@ const routes: RouteDef[] = [
             // seq space; read the fresh head so the clamp never undercuts it.
             const cachedReadSeq = bridge.getSessionDto(sessionId)?.lastReadSeq ?? 0
             const dto = await fetchSessionDto(ctx, bridge, sessionId)
+            const versionOf = (seq: number) => (dto.epoch ?? 0) * 1_000_000_000 + seq
             if (body.type === 'unread') {
-                // The Rust hub has no manual-unread state (G-12): return the
-                // current watermark so the caller does not crash, and count it.
-                ctx.facade.diagnostics.manualUnreadNoop += 1
-                const seq = Math.max(dto.lastReadSeq ?? 0, cachedReadSeq)
-                return { body: { readState: { readRevision: seq, manualUnread: false, version: seq } } }
+                // The Rust hub has no manual-unread state (G-12) and the UI
+                // hides this action in Rust mode; refuse honestly instead of
+                // pretending it was saved.
+                throw new CoreBridgeError(
+                    'HTTP 501 Not Implemented: manual unread is not supported by the Rust hub yet',
+                    { status: 501, code: 'core_route_unmapped', hubMessage: 'manual unread not supported' }
+                )
             }
             const wanted = typeof body.readRevision === 'number' && Number.isFinite(body.readRevision) ? Math.trunc(body.readRevision) : dto.lastSeq
-            const lastReadSeq = clampInt(wanted, 0, Math.max(0, dto.lastSeq))
+            // Reads are monotonic: a queued/stale lower revision must never
+            // pull the server watermark back below what another device read.
+            const floor = Math.max(dto.lastReadSeq ?? 0, cachedReadSeq)
+            const lastReadSeq = clampInt(Math.max(wanted, floor), 0, Math.max(0, dto.lastSeq))
             const raw = await coreRequest(ctx, 'POST', `/api/v1/sessions/${encodeURIComponent(sessionId)}/read`, {
                 body: { lastReadSeq }
             })
             const applied = isRecord(raw) && typeof raw.lastReadSeq === 'number' ? raw.lastReadSeq : lastReadSeq
             const unreadCount = isRecord(raw) && typeof raw.unreadCount === 'number' ? raw.unreadCount : null
             bridge.patchSessionDto(sessionId, { lastReadSeq: applied, ...(unreadCount !== null ? { unreadCount } : {}) })
-            return { body: { readState: { readRevision: applied, manualUnread: false, version: applied } } }
+            return { body: { readState: { readRevision: applied, manualUnread: false, version: versionOf(applied) } } }
         }
     },
     {

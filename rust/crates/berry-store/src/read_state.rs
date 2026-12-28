@@ -58,7 +58,8 @@ impl Store {
              (session_id, namespace, reader, user_id, last_read_seq, last_read_at) \
              VALUES (?, ?, ?, ?, ?, ?) \
              ON DUPLICATE KEY UPDATE namespace = VALUES(namespace), \
-               user_id = VALUES(user_id), last_read_seq = VALUES(last_read_seq), \
+               user_id = VALUES(user_id), \
+               last_read_seq = GREATEST(last_read_seq, VALUES(last_read_seq)), \
                last_read_at = VALUES(last_read_at)",
         )
         .bind(session_id)
@@ -69,13 +70,23 @@ impl Store {
         .bind(now)
         .execute(&self.pool)
         .await?;
+        // Re-read so a stale lower revision reports the watermark that was
+        // actually kept (writes are monotonic; only rewind/clear move it down).
+        let row = sqlx::query(
+            "SELECT last_read_seq, last_read_at FROM session_read_state \
+             WHERE session_id = ? AND reader = ?",
+        )
+        .bind(session_id)
+        .bind(reader)
+        .fetch_one(&self.pool)
+        .await?;
         Ok(SessionReadStateRow {
             session_id: session_id.to_string(),
             namespace: namespace.to_string(),
             reader: reader.to_string(),
             user_id: user_id.map(str::to_string),
-            last_read_seq,
-            last_read_at: now,
+            last_read_seq: row.try_get("last_read_seq")?,
+            last_read_at: row.try_get("last_read_at")?,
         })
     }
 

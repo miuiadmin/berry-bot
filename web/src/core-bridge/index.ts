@@ -1468,11 +1468,20 @@ export class BerryCoreBridge {
         for (const change of changes) {
             if (!isRecord(change)) continue
             if (sessionId && typeof change.sessionId === 'string' && change.sessionId !== sessionId) continue
+            // A live stream whose deltas do not line up with what the core holds
+            // (`stream_offset_mismatch:…` / `stream_desync`) is a stream gap,
+            // not a hole in the event log. It is reported to subscribers as a
+            // gap (see `events.ts` `handleStateChanges`), so the old window
+            // catches its tail up; taking a full snapshot and re-subscribing
+            // for every such delta turned a turn that streamed out of step into
+            // a snapshot + resubscribe loop several times a second, and that
+            // is what made the conversation appear to reload and jump. A
+            // `seq_gap` (events actually missing from the log) still resyncs.
+            if (change.type === 'stream_desync') continue
             if (change.type === 'needs_resync') {
-                return typeof change.reason === 'string' && change.reason.length > 0 ? change.reason : 'needs_resync'
-            }
-            if (change.type === 'stream_desync') {
-                return `stream_desync:${typeof change.streamId === 'string' ? change.streamId : ''}`
+                const reason = typeof change.reason === 'string' && change.reason.length > 0 ? change.reason : 'needs_resync'
+                if (reason.startsWith('stream_offset_mismatch')) continue
+                return reason
             }
         }
         return null

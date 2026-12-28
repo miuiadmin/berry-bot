@@ -281,7 +281,7 @@ describe('legacy route table — read routes', () => {
         const sessions = res.json.sessions as Array<Record<string, unknown>>
         expect(sessions.map((s) => s.id)).toEqual(['s1', 's2'])
         // pinned row projected from the open view carries read state; summary fields present
-        expect(sessions[0]).toMatchObject({ id: 's1', pinned: true, readState: { readRevision: 10, manualUnread: false, version: 10 } })
+        expect(sessions[0]).toMatchObject({ id: 's1', pinned: true, readState: { readRevision: 10, manualUnread: false, version: 7000000010 } })
         expect(sessions[0]!.metadata).toMatchObject({ path: '/work', name: 'Session s1' })
 
         // default namespace when token has no :ns
@@ -858,7 +858,7 @@ describe('legacy route table — writes and permissions', () => {
         }
         const h = createHarness(handler)
         const res = await call(h.facade, 'PUT', '/api/sessions/s1/read-state', { body: { type: 'read', readRevision: 20, expectedVersion: 10 } })
-        expect(res.json).toEqual({ readState: { readRevision: 20, manualUnread: false, version: 20 } })
+        expect(res.json).toEqual({ readState: { readRevision: 20, manualUnread: false, version: 7000000020 } })
         const readReq = h.requests.find((r) => r.path === '/api/v1/sessions/s1/read')!
         expect(readReq.body).toEqual({ lastReadSeq: 20 })
         expect(h.facade.ensureBridge('tok-test').getSessionDto('s1')).toMatchObject({ lastReadSeq: 20, unreadCount: 30 })
@@ -869,9 +869,9 @@ describe('legacy route table — writes and permissions', () => {
 
         h.requests.length = 0
         const unread = await call(h.facade, 'PUT', '/api/sessions/s1/read-state', { body: { type: 'unread' } })
-        expect(unread.json).toEqual({ readState: { readRevision: 20, manualUnread: false, version: 20 } })
+        expect(unread.status).toBe(501)
+        expect(unread.json.code).toBe('core_route_unmapped')
         expect(h.requests.some((r) => r.path.endsWith('/read'))).toBe(false)
-        expect(h.facade.diagnostics.manualUnreadNoop).toBe(1)
     })
 
     it('rename/summary/pin/archive/translate map to PATCH /sessions/:id; unsupported patch fields return 501', async () => {
@@ -899,19 +899,19 @@ describe('legacy route table — writes and permissions', () => {
 
         // The translation switch is kept among the session's own settings.
         await call(h.facade, 'PATCH', '/api/sessions/s1', { body: { translateInput: true } })
-        expect(patches[3]).toMatchObject({ metadata: { translateInput: true } })
+        expect(patches[3]).toEqual({ metadataPatch: { translateInput: true } })
 
         await call(h.facade, 'PATCH', '/api/sessions/s1/summary', { body: { text: 'Summary title', titleLocked: true } })
         expect(patches[4]).toEqual({ title: 'Summary title', titleLocked: true })
 
         await call(h.facade, 'PUT', '/api/sessions/s1/pin', { body: { mode: 'project' } })
-        expect(patches[5]).toEqual({ pinned: true, metadata: { globalPinned: false } })
+        expect(patches[5]).toEqual({ pinned: true, metadataPatch: { globalPinned: false } })
 
         await call(h.facade, 'PUT', '/api/sessions/s1/pin', { body: { mode: 'global' } })
-        expect(patches[6]).toEqual({ pinned: false, metadata: { globalPinned: true } })
+        expect(patches[6]).toEqual({ pinned: false, metadataPatch: { globalPinned: true } })
 
         await call(h.facade, 'PUT', '/api/sessions/s1/pin', { body: { mode: 'none' } })
-        expect(patches[7]).toEqual({ pinned: false, metadata: { globalPinned: false } })
+        expect(patches[7]).toEqual({ pinned: false, metadataPatch: { globalPinned: false } })
 
         await call(h.facade, 'POST', '/api/sessions/s1/archive', { body: {} })
         expect(patches[8]).toEqual({ status: 'archived' })

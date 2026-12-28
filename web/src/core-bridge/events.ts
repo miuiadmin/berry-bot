@@ -168,6 +168,8 @@ export class CoreEventHub {
     private readonly latestError = new Map<string, { errorId: string | null; syntheticId: string }>()
     private readonly compactionSummaries = new Map<string, Map<string, string>>()
     private readonly goalIds = new Map<string, string>()
+    /** Last time an opened session was told about a live stream gap (per session), for throttling. */
+    private readonly streamGapEmittedAt = new Map<string, number>()
     private started = false
     private unsubscribers: Array<() => void> = []
 
@@ -218,6 +220,7 @@ export class CoreEventHub {
 
     markClosed(sessionId: string): void {
         this.openedSessions.delete(sessionId)
+        this.streamGapEmittedAt.delete(sessionId)
         this.streamTexts.delete(sessionId)
         this.seenEvents.delete(sessionId)
         this.settledStreams.delete(sessionId)
@@ -283,6 +286,17 @@ export class CoreEventHub {
                 /* ignore */
             }
         }
+    }
+
+    /** How often one opened session's live stream gap is told to its subscribers. */
+    private static readonly STREAM_GAP_INTERVAL_MS = 1_500
+
+    private emitStreamGapThrottled(sessionId: string): void {
+        const now = this.now()
+        const last = this.streamGapEmittedAt.get(sessionId)
+        if (last !== undefined && now - last < CoreEventHub.STREAM_GAP_INTERVAL_MS) return
+        this.streamGapEmittedAt.set(sessionId, now)
+        this.emitGap(sessionId)
     }
 
     private streamMap(sessionId: string): Map<string, StreamTrackerEntry> {
@@ -429,7 +443,19 @@ export class CoreEventHub {
                 // its tail, as after any gap. It is not emptied for it: emptied
                 // and rebuilt on every notice, the page went blank and came
                 // back for each delta of a stream that stayed out of step.
-                if (this.openedSessions.has(sessionId)) this.emitGap(sessionId)
+                // A live stream that streams out of step tells this on every
+                // delta; the tail ask it causes is the same one, so a stream
+                // gap is announced at most once per interval while a log gap
+                // (`seq_gap`) is announced at once.
+                if (!this.openedSessions.has(sessionId)) continue
+                const reason = typeof change.reason === 'string' ? change.reason : ''
+                const streamGap = change.type === 'stream_desync'
+                    || change.type === 'needs_resync' && reason.startsWith('stream_offset_mismatch')
+                if (streamGap) this.emitStreamGapThrottled(sessionId)
+                else {
+                    this.streamGapEmittedAt.set(sessionId, this.now())
+                    this.emitGap(sessionId)
+                }
                 continue
             }
             if (change.type === 'snapshot_applied') {
@@ -1236,7 +1262,7 @@ export class CoreEventHub {
             // Old Web reads context/token usage from codex `token_count`
             // events (normalizeCodexTokenUsage → latestUsage status bar), so
             // project the new UsageRecord onto that wire shape.
-            this.emitSyntheticMessage(sessionId, 'usage:current', ts, usageTokenCountEnvelope(usage))
+            this.emitSyntheticMessage(sessionId, 'usage:current', ts, usageTokenCountEnvelope(usage, this.bridge.getSessionDto(sessionId)?.agent ?? null))
             return
         }
         if (type === 'usage.round_summary') {
@@ -1536,7 +1562,7 @@ export class CoreEventHub {
             entries.push({
                 at: base,
                 id: 'usage:current',
-                content: usageTokenCountEnvelope(vm.raw.usage as Record<string, unknown>)
+                content: usageTokenCountEnvelope(vm.raw.usage as Record<string, unknown>, this.bridge.getSessionDto(sessionId)?.agent ?? null)
             })
         }
         if (vm.raw.rateLimit !== null && vm.raw.rateLimit !== undefined) {
@@ -1593,14 +1619,22 @@ function formatErrorRecord(err: Record<string, unknown>): string {
  * `normalizeCodexTokenUsage` attaches `usage` and the old status bar's
  * `latestUsage` (context window / token counts) stays populated.
  */
-function usageTokenCountEnvelope(usage: Record<string, unknown>): Record<string, unknown> {
+function usageTokenCountEnvelope(usage: Record<string, unknown>, agent?: string | null): Record<string, unknown> {
     const inputTokens = finiteNumber(usage.inputTokens) ?? finiteNumber(usage.input_tokens) ?? 0
     const outputTokens = finiteNumber(usage.outputTokens) ?? finiteNumber(usage.output_tokens) ?? 0
     const cachedInputTokens = finiteNumber(usage.cacheReadTokens) ?? finiteNumber(usage.cache_read_tokens) ?? finiteNumber(usage.cacheReadInputTokens)
     const cacheCreationInputTokens = finiteNumber(usage.cacheCreationTokens) ?? finiteNumber(usage.cache_creation_tokens) ?? finiteNumber(usage.cacheCreationInputTokens)
-    const contextTokens = finiteNumber(usage.contextTokens) ?? finiteNumber(usage.context_tokens)
+    let contextTokens = finiteNumber(usage.contextTokens) ?? finiteNumber(usage.context_tokens)
     const contextWindow = finiteNumber(usage.contextWindow) ?? finiteNumber(usage.context_window)
     const model = typeof usage.model === 'string' && usage.model.length > 0 ? usage.model : undefined
+    // Claude's usage record carries the call's uncached input beside the cache
+    // it read and wrote; an older runner (or a snapshot written before its
+    // upgrade) left contextTokens null. Derive the call's real context so the
+    // meter shows the ~context size instead of just the uncached input.
+    if (contextTokens === null && (agent === 'claude' || (typeof model === 'string' && /claude/i.test(model)))) {
+        const derived = inputTokens + (cachedInputTokens ?? 0) + (cacheCreationInputTokens ?? 0)
+        if (derived > 0) contextTokens = derived
+    }
     const last: Record<string, unknown> = { inputTokens, outputTokens }
     if (cachedInputTokens !== null) last.cachedInputTokens = cachedInputTokens
     if (cacheCreationInputTokens !== null) last.cacheCreationInputTokens = cacheCreationInputTokens

@@ -435,6 +435,45 @@ impl Store {
         Ok(out)
     }
 
+    /// Earlier tool events of one call id, oldest first, before `before_seq`.
+    /// Used for a call whose first event inside a transcript window is a
+    /// continuation (`tool.updated`/`tool.completed`, started before the
+    /// window began) so its real start, name and input can be folded in.
+    pub async fn list_tool_call_events_before(
+        &self,
+        session_id: &str,
+        epoch: i64,
+        call_id: &str,
+        before_seq: i64,
+        limit: i64,
+    ) -> Result<Vec<TranscriptEventRow>> {
+        let sql = "SELECT seq, `timestamp`, event_type, payload FROM session_events \
+             WHERE session_id = ? AND epoch = ? AND seq < ? AND event_type IN ( \
+               'tool.started', 'tool.updated', 'tool.output', 'tool.diff', \
+               'tool.completed', 'tool.failed', 'tool.cancelled') \
+               AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.tool.callId')) = ? \
+             ORDER BY seq ASC LIMIT ?";
+        let rows = sqlx::query(sql)
+            .bind(session_id)
+            .bind(epoch)
+            .bind(before_seq)
+            .bind(call_id)
+            .bind(limit.clamp(1, 512))
+            .fetch_all(&self.pool)
+            .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let payload: String = row.try_get("payload")?;
+            out.push(TranscriptEventRow {
+                seq: row.try_get("seq")?,
+                timestamp: row.try_get("timestamp")?,
+                event_type: row.try_get("event_type")?,
+                payload: serde_json::from_str(&payload)?,
+            });
+        }
+        Ok(out)
+    }
+
     /// When the reasoning stream `stream_id` first showed its text in the
     /// stretch of the log that leads up to `settled_seq` (the
     /// `thinking.settled` at that seq): the earliest `thinking.delta` of the

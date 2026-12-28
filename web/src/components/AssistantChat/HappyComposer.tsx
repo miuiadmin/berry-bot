@@ -372,6 +372,8 @@ export function HappyComposer(props: {
     onModelEffortChange?: (wireId: string | null) => void
     onModelReasoningEffortChange?: (modelReasoningEffort: string | null) => void
     onEffortChange?: (effort: string | null) => void
+    /** The reader already chose an effort (even Default) for this session. */
+    effortExplicit?: boolean
     /** Codex Fast mode (service tier): current value ('fast' or null/standard). */
     serviceTier?: string | null
     /** When provided, a Fast-mode toggle renders (Codex GPT-5.5 / GPT-5.4 only). */
@@ -488,6 +490,7 @@ export function HappyComposer(props: {
         modelReasoningEffort: rawModelReasoningEffort,
         defaultModelReasoningEffort,
         effort: rawEffort,
+        effortExplicit = false,
         active = true,
         resuming = false,
         allowSendWhenInactive = false,
@@ -1851,7 +1854,7 @@ export function HappyComposer(props: {
     // 用户在这个输入框里亲手选过一次之后就不再插手（可以明确选回 Default）。
     const effortDefaultedRef = useRef(false)
     useEffect(() => {
-        if (effortDefaultedRef.current) return
+        if (effortDefaultedRef.current || effortExplicit) return
         if (showModelReasoningEffortSettings) {
             if (modelReasoningEffort) { effortDefaultedRef.current = true; return }
             const highest = highestEffortLevel(availableModelReasoningEffortOptions?.map((option) => option.value))
@@ -1870,7 +1873,7 @@ export function HappyComposer(props: {
         if (!highest || !onEffortChange || configurationControlsDisabled) return
         effortDefaultedRef.current = true
         onEffortChange(highest)
-    }, [agentFlavor, effort, modelReasoningEffort, showModelReasoningEffortSettings, showEffortSettings,
+    }, [agentFlavor, effort, modelReasoningEffort, effortExplicit, showModelReasoningEffortSettings, showEffortSettings,
         availableModelReasoningEffortOptions, claudeEffortOptions, selectedPiModel, onEffortChange,
         onModelReasoningEffortChange, controlsDisabled, configurationControlsDisabled])
     const showFastModeSettings = Boolean(onServiceTierChange)

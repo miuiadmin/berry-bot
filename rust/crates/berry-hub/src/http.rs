@@ -834,7 +834,11 @@ async fn list_sessions(
     let mut sessions = Vec::with_capacity(rows.len());
     for row in &rows {
         let mut dto = row.to_dto();
-        apply_read_fields(&mut dto, row.last_seq, read_seqs.get(&row.id).copied());
+        apply_read_fields(
+            &mut dto,
+            row.transcript_seq,
+            read_seqs.get(&row.id).copied(),
+        );
         runners.decorate(&mut dto, row);
         if let Some(summary) = task_summaries.iter().find(|s| s.session_id == row.id) {
             dto.active_task_count = Some(summary.active_count);
@@ -894,10 +898,12 @@ fn reader_key(caller: &Caller) -> (String, Option<String>) {
 /// Fill `unreadCount` / `lastReadSeq` on a `SessionDto`.
 /// `unreadCount = max(0, lastSeq - lastReadSeq)`; a caller with no record has
 /// `lastReadSeq = 0` (so every existing event counts as unread).
-fn apply_read_fields(dto: &mut SessionDto, last_seq: i64, last_read: Option<i64>) {
+fn apply_read_fields(dto: &mut SessionDto, transcript_seq: i64, last_read: Option<i64>) {
     let read = last_read.unwrap_or(0);
     dto.last_read_seq = Some(read);
-    dto.unread_count = Some((last_seq - read).max(0));
+    // Only content events move the transcript watermark (migration 0017);
+    // streaming ticks must not report as unread.
+    dto.unread_count = Some((transcript_seq - read).max(0));
 }
 
 pub(crate) async fn decorate_session_dto_for_caller(
@@ -913,7 +919,7 @@ pub(crate) async fn decorate_session_dto_for_caller(
         .map_err(ApiError::from_store)?
         .map(|r| r.last_read_seq);
     let mut dto = row.to_dto();
-    apply_read_fields(&mut dto, row.last_seq, last_read);
+    apply_read_fields(&mut dto, row.transcript_seq, last_read);
     crate::availability::MachineDirectory::snapshot(state)
         .await
         .decorate(&mut dto, row);
@@ -1201,6 +1207,19 @@ async fn patch_session(
             .await
             .map_err(ApiError::from_db)?;
     }
+    if let Some(patch) = &req.metadata_patch {
+        if !patch.is_object() {
+            return Err(ApiError::bad_request(
+                "invalid_metadata",
+                "metadataPatch must be a JSON object",
+            ));
+        }
+        state
+            .store
+            .patch_session_metadata(&id, patch)
+            .await
+            .map_err(ApiError::from_store)?;
+    }
     let row = fetch_session_for_caller(&state, &caller, &id).await?;
     let dto = decorate_session_dto_for_caller(&state, &caller, &row).await?;
     Ok(Json(json!({"session": dto})))
@@ -1307,13 +1326,26 @@ async fn fork_session(
             let (to_seq, cut) = message_cut(&state, &_source, message_id).await?;
             state
                 .store
-                .fork_session_at_message(&id, req.new_id, to_seq, cut.from_seq, req.tag.as_deref(), max_events)
+                .fork_session_at_message(
+                    &id,
+                    req.new_id,
+                    to_seq,
+                    cut.from_seq,
+                    req.tag.as_deref(),
+                    max_events,
+                )
                 .await
                 .map_err(ApiError::from_store)?
         }
         _ => state
             .store
-            .fork_session_with_limit(&id, req.new_id, req.upto_seq, req.tag.as_deref(), max_events)
+            .fork_session_with_limit(
+                &id,
+                req.new_id,
+                req.upto_seq,
+                req.tag.as_deref(),
+                max_events,
+            )
             .await
             .map_err(ApiError::from_store)?,
     };
@@ -1429,12 +1461,14 @@ async fn message_cut(
         .await
         .map_err(ApiError::from_store)?;
     let to_seq = match &cut.prompt {
-        Some(prompt) => state
-            .store
-            .prompt_turn_first_seq(&session.id, session.epoch, prompt)
-            .await
-            .map_err(ApiError::from_store)?
-            - 1,
+        Some(prompt) => {
+            state
+                .store
+                .prompt_turn_first_seq(&session.id, session.epoch, prompt)
+                .await
+                .map_err(ApiError::from_store)?
+                - 1
+        }
         // An answer with no prompt before it: everything the log holds is its turn's.
         None => 0,
     };
@@ -1707,7 +1741,7 @@ async fn mark_session_read(
     Ok(Json(SessionReadStateResponse {
         last_read_seq: row.last_read_seq,
         last_read_at: Some(row.last_read_at),
-        unread_count: (session.last_seq - row.last_read_seq).max(0),
+        unread_count: (session.transcript_seq - row.last_read_seq).max(0),
     }))
 }
 
@@ -1731,7 +1765,7 @@ async fn get_session_read_state(
     Ok(Json(SessionReadStateResponse {
         last_read_seq,
         last_read_at: row.as_ref().map(|r| r.last_read_at),
-        unread_count: (session.last_seq - last_read_seq).max(0),
+        unread_count: (session.transcript_seq - last_read_seq).max(0),
     }))
 }
 
@@ -2817,6 +2851,18 @@ pub(crate) fn session_cwd(session: &SessionRow) -> Option<String> {
     session.cwd.clone().filter(|cwd| !cwd.trim().is_empty())
 }
 
+/// The reasoning effort a session stored, whichever metadata name its agent
+/// flavor's picker writes: `modelReasoningEffort` (dsh/codex/opencode) or
+/// `effort` (Claude and the other effort-field agents).
+fn session_effort_from_metadata(metadata: Option<&Value>) -> Option<String> {
+    ["modelReasoningEffort", "effort"]
+        .iter()
+        .find_map(|key| metadata.and_then(|m| m.get(*key)).and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
 /// What a runner needs to know about a session to run it as it is configured,
 /// sent with every prompt: the agent, the model, the reasoning effort and the
 /// modes as stored. A runner that connected after these were set would
@@ -2833,12 +2879,7 @@ pub(crate) async fn prompt_session_info(
             .map(str::to_string)
     };
     let metadata = session.metadata.as_ref();
-    let reasoning_effort = ["modelReasoningEffort", "effort"]
-        .iter()
-        .find_map(|key| metadata.and_then(|m| m.get(*key)).and_then(Value::as_str))
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string);
+    let reasoning_effort = session_effort_from_metadata(metadata);
     let mut stated = PromptSession {
         agent: non_blank(session.agent.as_deref()),
         model: non_blank(session.model.as_deref()),
@@ -3730,12 +3771,7 @@ async fn list_models(
     let mut session_effort: Option<String> = None;
     if let Some(id) = scope {
         let session = fetch_session_for_caller(&state, &caller, &id).await?;
-        session_effort = session
-            .metadata
-            .as_ref()
-            .and_then(|metadata| metadata.get("modelReasoningEffort"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
+        session_effort = session_effort_from_metadata(session.metadata.as_ref());
         machine = session
             .machine_id
             .clone()
