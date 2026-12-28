@@ -2936,7 +2936,7 @@ impl AcpAdapter {
             "acp warm session reused"
         );
         let events = warm.events.clone();
-        let outcome = drive_acp_prompt(
+        let (outcome, clean) = drive_acp_prompt(
             self.flavor,
             &ctx,
             &prompt,
@@ -2949,10 +2949,7 @@ impl AcpAdapter {
         )
         .await;
         *lock_or_recover(&warm.target) = None;
-        if outcome.outcome == "completed"
-            && !ctx.cancel.is_cancelled()
-            && matches!(warm.child.try_wait(), Ok(None))
-        {
+        if clean && matches!(warm.child.try_wait(), Ok(None)) {
             warm.last_used = std::time::Instant::now();
             self.store_warm(warm);
             return outcome;
@@ -3491,7 +3488,7 @@ impl AgentAdapter for AcpAdapter {
             bridges.set_session(&session_id);
         }
 
-        let outcome = drive_acp_prompt(
+        let (outcome, clean) = drive_acp_prompt(
             self.flavor,
             &ctx,
             &prompt,
@@ -3504,10 +3501,7 @@ impl AgentAdapter for AcpAdapter {
         )
         .await;
         let cancelled = outcome.outcome == "cancelled";
-        let keep_warm = dsh
-            && outcome.outcome == "completed"
-            && !ctx.cancel.is_cancelled()
-            && matches!(child.try_wait(), Ok(None));
+        let keep_warm = dsh && clean && matches!(child.try_wait(), Ok(None));
         if keep_warm {
             let kept_native = session_id.clone();
             tracing::debug!(
@@ -3606,7 +3600,7 @@ async fn drive_acp_prompt(
     session_id: &str,
     init_value: &Value,
     new_value: &Value,
-) -> AdapterOutcome {
+) -> (AdapterOutcome, bool) {
     let session_id = session_id.to_string();
     // What the agent states about its own configuration — its models and
     // their reasoning efforts among the config options — from the
@@ -3798,7 +3792,7 @@ async fn drive_acp_prompt(
     }
 
     if ctx.cancel.is_cancelled() {
-        return AdapterOutcome::cancelled(Some("cancelled".into()));
+        return (AdapterOutcome::cancelled(Some("cancelled".into())), true);
     }
 
     // 3. session/prompt (cancellable)
@@ -3851,6 +3845,7 @@ async fn drive_acp_prompt(
         }
     }
 
+    let clean_cancel = cancelled && prompt_result.is_ok();
     let outcome = if cancelled {
         AdapterOutcome::cancelled(Some("cancelled".into()))
     } else {
@@ -3881,7 +3876,9 @@ async fn drive_acp_prompt(
             }
         }
     };
-    outcome
+    let clean = outcome.outcome == "completed"
+        || (outcome.outcome == "cancelled" && clean_cancel);
+    (outcome, clean)
 }
 
 /// How long an agent has to resume a session it had: it may replay a whole
