@@ -202,6 +202,8 @@ pub struct AppState {
     /// Best-effort outbound notifier (webhook / Telegram / ServerChan);
     /// `None` when no notification sink is configured.
     pub notifier: Option<Arc<Notifier>>,
+    /// What Web Push did since the hub started (`GET /api/v1/notify/status`).
+    pub push_tally: crate::push::PushTally,
     /// Local content-addressed blob store for uploaded files (F-01/F-04).
     pub blobs: Arc<BlobStore>,
     /// Per-username login/register rate limiter.
@@ -325,6 +327,7 @@ impl AppState {
             receipts: Arc::new(crate::receipts::ReceiptTracker::new()),
             session_tokens: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             notifier,
+            push_tally: crate::push::PushTally::default(),
             blobs,
             auth_rate_limit,
             http_rate_limit,

@@ -18,7 +18,7 @@ use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use berry_hub::PushConfig;
+use berry_hub::{NotifyConfig, PushConfig, TurnEndMode};
 use berry_protocol::{
     BerryEvent, BerryEventPayload, Channel, ErrorRecord, PermissionOption, PermissionRequestRecord,
     RunnerEventBatch,
@@ -575,5 +575,239 @@ async fn a_real_push_service_takes_the_hub_request() {
     assert_eq!(status, 200);
     assert_eq!(body["subscriptions"], 1, "{body}");
     assert_eq!(body["sent"], 1, "{body}");
+    db.cleanup().await;
+}
+
+fn turn_failed(session_id: &str, event_id: &str) -> BerryEvent {
+    BerryEvent::new(
+        event_id,
+        session_id,
+        Channel::State,
+        BerryEventPayload::TurnEnded {
+            outcome: "failed".into(),
+            stop_reason: None,
+            num_turns: Some(1),
+            duration_ms: Some(10),
+            error: Some("the gateway answered 502".into()),
+        },
+    )
+}
+
+/// A hub with Web Push and ServerChan, the latter answering through the same
+/// fake service (every path but `/send/*` is ServerChan's).
+async fn hub_with_push_and_serverchan(
+    db: &TempDb,
+    service: &FakePushService,
+    turn_end: TurnEndMode,
+) -> Hub {
+    let hub_key = ES256KeyPair::generate();
+    let mut config = test_config(None);
+    config.push = PushConfig {
+        private_key: Some(URL_SAFE_NO_PAD.encode(hub_key.to_bytes())),
+        subject: Some("mailto:admin@example.com".into()),
+    };
+    config.notify = NotifyConfig {
+        serverchan_sendkey: Some("SCKEY".into()),
+        serverchan_api_base: service.base.clone(),
+        serverchan_daily_cap: 2,
+        turn_end,
+        ..NotifyConfig::default()
+    };
+    Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub with Web Push and ServerChan")
+}
+
+async fn status_until(client: &Client, hub: &Hub, what: &str, expected: i64) -> Value {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let (status, body) = call(
+            client,
+            hub,
+            reqwest::Method::GET,
+            "/api/v1/notify/status",
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        if body.pointer(what).and_then(Value::as_i64) == Some(expected) {
+            return body;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{what} never read {expected}: {body}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// A turn that did not complete is told of through every sink — Web Push
+/// included, which costs no quota — under the one `turn_end` decision, and
+/// `GET /api/v1/notify/status` says what each channel did, naming no key.
+#[tokio::test]
+async fn a_turn_that_did_not_complete_reaches_every_sink_and_the_status_says_so() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skipping: BERRY_TEST_MYSQL_URL is not set");
+        return;
+    };
+    let service = FakePushService::start().await;
+    let hub = hub_with_push_and_serverchan(&db, &service, TurnEndMode::Failed).await;
+    let client = Client::new();
+    let browser = Browser::subscribe_to(&service, "one");
+    let (status, _) = call(
+        &client,
+        &hub,
+        reqwest::Method::PUT,
+        "/api/v1/push/subscriptions",
+        Some(json!({"endpoint": browser.endpoint, "keys": browser.keys()})),
+    )
+    .await;
+    assert_eq!(status, 200);
+
+    // Before anything happened: what is configured, and nothing sent.
+    let (status, body) = call(
+        &client,
+        &hub,
+        reqwest::Method::GET,
+        "/api/v1/notify/status",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["turnEnd"], "failed");
+    assert_eq!(body["webhook"]["configured"], false);
+    assert_eq!(body["telegram"]["configured"], false);
+    assert_eq!(body["serverChan"]["configured"], true);
+    assert_eq!(body["serverChan"]["dailyCap"], 2);
+    assert_eq!(body["serverChan"]["takenToday"], 0);
+    assert_eq!(body["serverChan"]["stoppedBy"], Value::Null);
+    assert_eq!(body["webPush"]["enabled"], true);
+    assert_eq!(body["webPush"]["subscriptions"], 1);
+    assert_eq!(body["webPush"]["subscriptionsDelivered"], 0);
+    assert_eq!(body["webPush"]["sent"], 0, "{body}");
+    assert_eq!(body["webPush"]["lastKind"], Value::Null);
+    assert!(
+        !body.to_string().contains("SCKEY"),
+        "no key is named: {body}"
+    );
+    // A request without a token is refused.
+    let status = client
+        .get(hub.url("/api/v1/notify/status"))
+        .send()
+        .await
+        .expect("unauthenticated status")
+        .status()
+        .as_u16();
+    assert_eq!(status, 401);
+
+    // A failed turn: Web Push and ServerChan each take it.
+    let made = client
+        .post(hub.url("/api/v1/sessions"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({
+            "sessionId": "sess-turn-failed",
+            "machineId": "m1",
+            "agent": "claude",
+            "metadata": {"name": "失败的会话"}
+        }))
+        .send()
+        .await
+        .expect("create session");
+    assert_eq!(made.status(), 200);
+    let mut runner = connect_runner(&hub, "m1").await;
+    send_events(
+        &mut runner,
+        "f1",
+        vec![turn_failed("sess-turn-failed", "evt-fail-1")],
+    )
+    .await;
+    let pushes = service.wait_for_count(2, WAIT).await;
+    let to_browser = pushes
+        .iter()
+        .find(|push| push.path == "/send/one")
+        .expect("the push to the browser");
+    let payload = browser.read(to_browser);
+    assert_eq!(payload["title"], "Turn failed");
+    assert_eq!(
+        payload["body"],
+        "Claude — 失败的会话\nthe gateway answered 502"
+    );
+    assert_eq!(payload["tag"], "turn-ended-sess-turn-failed");
+    assert_eq!(payload["data"]["type"], "turn-ended");
+    assert_eq!(payload["data"]["url"], "/sessions/sess-turn-failed");
+    assert!(
+        pushes.iter().any(|push| push.path == "/SCKEY.send"),
+        "ServerChan was asked too"
+    );
+
+    // The status says what each did (the two sends finish on their own).
+    status_until(&client, &hub, "/serverChan/taken", 1).await;
+    let body = status_until(&client, &hub, "/webPush/subscriptionsDelivered", 1).await;
+    assert_eq!(body["webPush"]["sent"], 1, "{body}");
+    assert_eq!(body["webPush"]["failed"], 0);
+    assert_eq!(body["webPush"]["lastKind"], "turn-ended");
+    assert!(body["webPush"]["lastAt"].as_i64().is_some());
+    assert!(body["webPush"]["lastSuccessAt"].as_i64().is_some());
+    assert_eq!(body["serverChan"]["takenToday"], 1);
+    assert_eq!(body["serverChan"]["last"], "taken");
+    assert!(body["serverChan"]["lastAt"].as_i64().is_some());
+
+    hub.abort();
+    db.cleanup().await;
+}
+
+/// With `BERRY_NOTIFY_TURN_END=off` a turn that did not complete is told of
+/// nowhere — Web Push included: the decision is one, for every sink.
+#[tokio::test]
+async fn a_turn_that_did_not_complete_is_told_of_nowhere_when_turn_end_is_off() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skipping: BERRY_TEST_MYSQL_URL is not set");
+        return;
+    };
+    let service = FakePushService::start().await;
+    let hub = hub_with_push_and_serverchan(&db, &service, TurnEndMode::Off).await;
+    let client = Client::new();
+    let browser = Browser::subscribe_to(&service, "one");
+    let (status, _) = call(
+        &client,
+        &hub,
+        reqwest::Method::PUT,
+        "/api/v1/push/subscriptions",
+        Some(json!({"endpoint": browser.endpoint, "keys": browser.keys()})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (_, body) = call(
+        &client,
+        &hub,
+        reqwest::Method::GET,
+        "/api/v1/notify/status",
+        None,
+    )
+    .await;
+    assert_eq!(body["turnEnd"], "off");
+
+    let made = client
+        .post(hub.url("/api/v1/sessions"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({
+            "sessionId": "sess-turn-off",
+            "machineId": "m1",
+            "agent": "claude"
+        }))
+        .send()
+        .await
+        .expect("create session");
+    assert_eq!(made.status(), 200);
+    let mut runner = connect_runner(&hub, "m1").await;
+    send_events(
+        &mut runner,
+        "o1",
+        vec![turn_failed("sess-turn-off", "evt-off-1")],
+    )
+    .await;
+    service.assert_quiet(0).await;
+
+    hub.abort();
     db.cleanup().await;
 }

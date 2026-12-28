@@ -218,6 +218,7 @@
 | `PUT /api/v1/push/subscriptions` | body `PutPushSubscriptionRequest{endpoint(1–4096), keys:{p256dh, auth}}`（即浏览器 `PushSubscription.toJSON()`）→ 200 `{ok}`。按 `sha256(endpoint)` 幂等 upsert，记在调用者的命名空间下（User 自己的；Admin 为 `default`）。密钥不是能用的公钥 / 16 字节 auth → 400 `invalid_push_subscription`；未配置 → 404 `push_not_configured` |
 | `DELETE /api/v1/push/subscriptions` | body `DeletePushSubscriptionRequest{endpoint}` → 200 `{ok, removed}`；User 只能删自己命名空间的 |
 | `POST /api/v1/push/test` | 向调用者的全部订阅（Admin：全部命名空间）推一条测试通知 → `PushSendResult{sent, failed, subscriptions}`；推送服务答 404/410 的订阅被删除并计入 `failed` |
+| `GET /api/v1/notify/status` | Admin 鉴权 → `NotifyStatus`（§21）：每条通知通道配没配（不写任何密钥）、自启动以来的收下/拒收/失败/留存计数、上次结果与时间；ServerChan 另带 `dailyCap` / `takenToday` / `stoppedBy`，Web Push 另带订阅数、送达过的订阅数、最近一次送达时间 |
 | `GET /api/v1/machines?namespace=` | `{machines:[{id, namespace, name, runnerVersion, capabilities, onlineState, lastSeenAt, createdAt, updatedAt}]}` |
 | `GET /api/v1/machines/{id}` | `{machine}`；404 `machine_not_found` |
 | `POST /api/v1/sessions/{id}/model` | body `SetSessionModelRequest{model?: string\|{provider,modelId}\|null, effort?: string\|null}`（E-08）：`model` 缺省保留会话现有模型，`null` 回到默认；`effort` 同理，存 `metadata.modelReasoningEffort`。选模型按**切换**语义过一遍目录：这台机器用不了的模型 → 409 `{error:{code:"model_unavailable", message, reasonCode, model}, reasonCode, model}`（`reasonCode` ∈ `machine-offline` / `no-key` / `machine-local` / `not-mounted` / `model-missing`…）。成功 200 `{ok, model, sourceId, fallback?, session}`。 |
@@ -749,3 +750,27 @@
   - 游标的 epoch ≠ 会话当前 epoch → 200 `{kind:"snapshot_required", reason:"epoch_changed", epoch, rows:[], …}`（回溯/分叉/清空换 epoch 后调用方应重建窗口）；游标格式非法 → 400 `invalid_cursor`。
 - 鉴权/namespace 同 `/messages`（跨 namespace 404 `session_not_found`）。
 - 旧客户端兼容：`/messages`（含 `order=position`）与 `/transcript` 继续服务。**桥接 `getMessages` 已改为只读本端点**（`836132c1`）：一次请求，行映射回旧壳的行（message 原样；toolCall→`tool-call:<id>`；toolResult→`tool-result:<id>` + `image:<call>:<img>`；reasoning→`live-stream:<id>`），游标/`head`/`hasMore` 直取响应；`BEFORE_ANY_SEQ`、transcript 预算、300 行截断、「没有 transcript 就给消息」均已删；`snapshot_required` → 空 `reset` 页（取新 epoch）；游标时间 clamp 到请求的 `beforeAt`/`afterAt` 使旧窗口的 `(at, seq)` 比较随日志 seq 单调。旧窗口缓存版本已 bump（旧投影 seq 游标一次性丢弃）。
+
+## 21. 通知通道（2026-12-28 晚）
+
+中枢告诉「人」的事情只有三类事件：权限请求、提问、没有完成的回合（`turn.ended` 且 `outcome != "completed"`），加上中枢自己起的告警（`alerts.rs`）。它们走哪些通道由配置决定，**同一个决定对所有通道一致**：
+
+- **要不要说没完成的回合**只由 `BERRY_NOTIFY_TURN_END` 决定（`failed` 默认：失败和取消都说；`all`；`off`）。决定了要说，就进每一条已配置的通道——Web Push 也在内（此前只有 Server酱 / Telegram / webhook，而 Server酱 一天只有 5 条）。
+- Web Push 载荷 `data.type` 多一种 `turn-ended`：`{title:"Turn failed"|"Turn cancelled"|…, body:"<agent> — <会话>[\n<错误>]", tag:"turn-ended-<sessionId>", data:{type, sessionId, url}}`；和 `model-error` 一样页面可见时也推（这是用户明确要被告知的事）。`ready`（回合完成）不受 `turn_end` 影响。
+- Server酱：每发出一条中枢日志一行 `serverchan took the push`；到了每日上限（`BERRY_SERVERCHAN_DAILY_CAP`）或 Server酱 自己回 `code 40001`「发送次数」之后当天不再试。中枢自己的告警永远不走 Server酱。
+- Telegram：中枢主机连不上 Bot API 时，交给一台在线 runner 原样代发（和 Web Push 经机器发 FCM 同一条路），逐台试到成功为止；机器的失败原因不进日志（地址里带着 bot token）。
+- `GET /api/v1/notify/status`（Admin）是「通道到底通没通」的答案：
+
+  ```json
+  {
+    "turnEnd": "failed",
+    "webhook":   {"configured": false, "taken": 0, "refused": 0, "failed": 0, "held": 0, "last": null, "lastAt": null},
+    "telegram":  {"configured": false, "taken": 0, "refused": 0, "failed": 0, "held": 0, "last": null, "lastAt": null},
+    "serverChan": {"configured": true, "taken": 0, "refused": 0, "failed": 0, "held": 0, "last": null, "lastAt": null,
+                   "dailyCap": 2, "takenToday": 0, "stoppedBy": null},
+    "webPush":   {"enabled": true, "subscriptions": 1, "subscriptionsDelivered": 1, "lastSuccessAt": 1798459183468,
+                  "sent": 12, "failed": 0, "lastAt": 1798459183468, "lastKind": "model-error"}
+  }
+  ```
+
+  `taken` = 通道收下；`refused` = 通道答了但不收（密钥错、额度用完、4xx）；`failed` = 请求本身失败；`held` = 没试（当天上限或额度）。计数自中枢启动起；`takenToday` 按北京时间日。

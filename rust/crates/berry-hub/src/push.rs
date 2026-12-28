@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use axum::Router;
@@ -124,7 +124,8 @@ pub struct PushPayload {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PushData {
-    /// `permission-request` | `input-request` | `ready` | `model-error` | `test` | `alert`
+    /// `permission-request` | `input-request` | `ready` | `turn-ended` |
+    /// `model-error` | `test` | `alert`
     #[serde(rename = "type")]
     pub kind: &'static str,
     pub session_id: Option<String>,
@@ -220,8 +221,27 @@ pub fn error_title(kind: &str) -> &'static str {
     }
 }
 
+/// The title of a push for a turn that did not complete: `Turn failed`,
+/// `Turn cancelled`, …
+fn turn_ended_title(outcome: &str) -> String {
+    let outcome = outcome.trim();
+    if outcome.is_empty() {
+        "Turn ended".to_string()
+    } else {
+        format!("Turn {outcome}")
+    }
+}
+
+/// Whether a turn that did not complete is pushed under `turn_end` — the one
+/// decision the notifier follows too (`BERRY_NOTIFY_TURN_END`), so that such
+/// a turn is told of through every sink or through none.
+pub fn turn_end_pushes(mode: crate::notify::TurnEndMode) -> bool {
+    !matches!(mode, crate::notify::TurnEndMode::Off)
+}
+
 /// The push an event calls for, if any: a permission or a question the agent
-/// waits for, a turn that ended and awaits input, or an error.
+/// waits for, a turn that ended (awaiting input, or not having completed), or
+/// an error.
 pub fn message_for(event: &BerryEvent, session: &SessionRow) -> Option<Message> {
     let name = brief(Some(&session_name(session)), NAME_MAX_CHARS);
     let agent = agent_label(session.agent.as_deref());
@@ -291,6 +311,27 @@ pub fn message_for(event: &BerryEvent, session: &SessionRow) -> Option<Message> 
             "ready",
             None,
             false,
+        ),
+        // A turn that did not complete. Whether it is told of is the
+        // notifier's one decision (`turn_end_pushes`), and then it goes to
+        // every sink, this one included: a push costs no quota, where ServerChan
+        // has five a day and a phone saw nothing of a failed turn.
+        BerryEventPayload::TurnEnded { outcome, error, .. } => make(
+            turn_ended_title(outcome),
+            match error
+                .as_deref()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+            {
+                Some(error) => {
+                    format!("{agent} — {name}\n{}", brief(Some(error), BODY_MAX_CHARS))
+                }
+                None => format!("{agent} — {name}"),
+            },
+            format!("turn-ended-{}", session.id),
+            "turn-ended",
+            None,
+            true,
         ),
         BerryEventPayload::ErrorOccurred { error } => make(
             error_title(&error.kind).to_string(),
@@ -551,6 +592,84 @@ async fn send_to(
     }
 }
 
+/// Web Push since the hub started, as `GET /api/v1/notify/status` shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebPushStatus {
+    pub enabled: bool,
+    /// Subscriptions the hub holds, and how many of them took a push at least once.
+    pub subscriptions: u32,
+    pub subscriptions_delivered: u32,
+    /// When a push last was taken (epoch ms).
+    pub last_success_at: Option<i64>,
+    pub sent: u64,
+    pub failed: u64,
+    pub last_at: Option<i64>,
+    pub last_kind: Option<String>,
+}
+
+/// Web Push's tally, kept by the hub that made the pushes (not in a static:
+/// one process may hold more than one hub).
+#[derive(Clone, Default)]
+pub struct PushTally(Arc<Mutex<PushTallyInner>>);
+
+#[derive(Default)]
+struct PushTallyInner {
+    sent: u64,
+    failed: u64,
+    last_at: Option<i64>,
+    last_kind: Option<&'static str>,
+}
+
+impl PushTally {
+    fn note(&self, kind: &'static str, sent: u32, failed: u32) {
+        if sent + failed == 0 {
+            return;
+        }
+        let mut tally = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        tally.sent += u64::from(sent);
+        tally.failed += u64::from(failed);
+        tally.last_at = Some(now_ms());
+        tally.last_kind = Some(kind);
+    }
+}
+
+/// The Web Push half of `GET /api/v1/notify/status`.
+pub async fn status(state: &AppState) -> WebPushStatus {
+    let (subscriptions, delivered, last_success_at) =
+        match state.store.list_push_subscriptions(None).await {
+            Ok(rows) => (
+                rows.len() as u32,
+                rows.iter()
+                    .filter(|row| row.last_success_at.is_some())
+                    .count() as u32,
+                rows.iter().filter_map(|row| row.last_success_at).max(),
+            ),
+            Err(err) => {
+                tracing::warn!(error = %err, "push subscriptions could not be read");
+                (0, 0, None)
+            }
+        };
+    let tally = state
+        .push_tally
+        .0
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    WebPushStatus {
+        enabled: state.config.push.enabled(),
+        subscriptions,
+        subscriptions_delivered: delivered,
+        last_success_at,
+        sent: tally.sent,
+        failed: tally.failed,
+        last_at: tally.last_at,
+        last_kind: tally.last_kind.map(str::to_string),
+    }
+}
+
 /// Push one payload to every subscription of `namespace` (of every namespace
 /// for `None`), all at once.
 pub async fn send_to_namespace(
@@ -585,6 +704,9 @@ pub async fn send_to_namespace(
             Outcome::Failed | Outcome::Gone => result.failed += 1,
         }
     }
+    state
+        .push_tally
+        .note(payload.data.kind, result.sent, result.failed);
     result
 }
 
@@ -612,6 +734,13 @@ pub async fn push_for_event(state: &AppState, event: &BerryEvent) -> Option<Push
         .ok()
         .flatten()?;
     let message = message_for(event, &session)?;
+    if message.payload.data.kind == "turn-ended" && !turn_end_pushes(state.config.notify.turn_end) {
+        tracing::debug!(
+            session_id = %session.id,
+            "push not sent: a turn that did not complete is not told of (notify turn_end is off)"
+        );
+        return None;
+    }
     if message.payload.data.kind == "model-error" && !error_is_due(&session.id, now_ms()) {
         tracing::debug!(
             session_id = %session.id,
@@ -818,8 +947,18 @@ mod tests {
         })
     }
 
+    fn turn_ended_with(outcome: &str, error: Option<&str>) -> BerryEvent {
+        event(BerryEventPayload::TurnEnded {
+            outcome: outcome.to_string(),
+            stop_reason: None,
+            num_turns: None,
+            duration_ms: None,
+            error: error.map(str::to_string),
+        })
+    }
+
     #[test]
-    fn a_completed_turn_is_ready_and_no_other_turn_end_is_anything() {
+    fn a_completed_turn_is_ready() {
         let session = session();
         let ready = message_for(&turn_ended("completed"), &session).expect("ready");
         assert_eq!(ready.payload.title, "Ready for input");
@@ -828,8 +967,42 @@ mod tests {
         assert_eq!(ready.payload.data.kind, "ready");
         assert_eq!(ready.payload.data.url, "/sessions/sess_1");
         assert!(!ready.always);
-        assert!(message_for(&turn_ended("cancelled"), &session).is_none());
-        assert!(message_for(&turn_ended("failed"), &session).is_none());
+    }
+
+    #[test]
+    fn a_turn_that_did_not_complete_is_pushed_whatever_is_on_screen() {
+        let session = session();
+        let failed = message_for(
+            &turn_ended_with("failed", Some("the gateway answered 502")),
+            &session,
+        )
+        .expect("a failed turn is told of");
+        assert_eq!(failed.payload.title, "Turn failed");
+        assert_eq!(
+            failed.payload.body,
+            "Claude — 会话\nthe gateway answered 502"
+        );
+        assert_eq!(failed.payload.tag, "turn-ended-sess_1");
+        assert_eq!(failed.payload.data.kind, "turn-ended");
+        assert_eq!(failed.payload.data.url, "/sessions/sess_1");
+        assert!(failed.always);
+
+        let cancelled = message_for(&turn_ended_with("cancelled", None), &session)
+            .expect("a cancelled turn is told of");
+        assert_eq!(cancelled.payload.title, "Turn cancelled");
+        assert_eq!(cancelled.payload.body, "Claude — 会话");
+        assert_eq!(cancelled.payload.tag, "turn-ended-sess_1");
+
+        let blank = message_for(&turn_ended_with("  ", None), &session).expect("told of");
+        assert_eq!(blank.payload.title, "Turn ended");
+    }
+
+    #[test]
+    fn a_turn_that_did_not_complete_follows_the_notifiers_decision() {
+        use crate::notify::TurnEndMode;
+        assert!(turn_end_pushes(TurnEndMode::Failed));
+        assert!(turn_end_pushes(TurnEndMode::All));
+        assert!(!turn_end_pushes(TurnEndMode::Off));
     }
 
     #[test]

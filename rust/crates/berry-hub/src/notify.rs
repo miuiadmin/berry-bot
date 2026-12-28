@@ -26,6 +26,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+use axum::extract::State;
+use axum::http::HeaderMap;
+use axum::routing::get;
+use axum::{Json, Router};
+
+use crate::auth::require_admin;
+use crate::error::ApiError;
+use crate::http::require_client;
 use crate::state::AppState;
 
 /// Number of recently-notified event ids retained for deduplication.
@@ -88,6 +96,95 @@ pub enum Sinks {
     /// that day's pushes to the host's outage alert, which shares the SendKey.
     NoServerChan,
 }
+
+/// What became of a sink's attempt to carry one message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SinkOutcome {
+    /// The sink took it.
+    Taken,
+    /// The sink answered and would not take it (a bad key, a spent quota, a 4xx).
+    Refused,
+    /// The request itself failed (no answer, a 5xx).
+    Failed,
+    /// Not tried: the day's cap or quota leaves this one to the outage alert.
+    Held,
+}
+
+/// A sink's tally since the hub started. Whether a channel ever worked is read
+/// here, not searched for in the log.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SinkTally {
+    pub taken: u32,
+    pub refused: u32,
+    pub failed: u32,
+    pub held: u32,
+    /// `taken` | `refused` | `failed` | `held` — the last attempt's outcome.
+    pub last: Option<&'static str>,
+    /// When the last attempt was made (epoch ms).
+    pub last_at: Option<i64>,
+}
+
+impl SinkTally {
+    fn note(&mut self, outcome: SinkOutcome, now_ms: i64) {
+        let (count, name) = match outcome {
+            SinkOutcome::Taken => (&mut self.taken, "taken"),
+            SinkOutcome::Refused => (&mut self.refused, "refused"),
+            SinkOutcome::Failed => (&mut self.failed, "failed"),
+            SinkOutcome::Held => (&mut self.held, "held"),
+        };
+        *count = count.saturating_add(1);
+        self.last = Some(name);
+        self.last_at = Some(now_ms);
+    }
+}
+
+/// One sink as `GET /api/v1/notify/status` shows it: whether it is configured
+/// (never how — no key is named), and its tally.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SinkStatus {
+    pub configured: bool,
+    #[serde(flatten)]
+    pub tally: SinkTally,
+}
+
+/// ServerChan's status: the sink, and today's part of its quota.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerChanStatus {
+    #[serde(flatten)]
+    pub sink: SinkStatus,
+    /// Pushes a day the hub may make; 0 = no cap.
+    pub daily_cap: u32,
+    pub taken_today: u32,
+    /// `cap` | `quota` once no more push can be made today.
+    pub stopped_by: Option<&'static str>,
+}
+
+/// The three sinks together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SinkStatuses {
+    pub webhook: SinkStatus,
+    pub telegram: SinkStatus,
+    pub serverchan: ServerChanStatus,
+}
+
+/// `GET /api/v1/notify/status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotifyStatus {
+    /// `failed` | `all` | `off` — whether a turn that did not complete is told of.
+    pub turn_end: &'static str,
+    pub webhook: SinkStatus,
+    pub telegram: SinkStatus,
+    pub server_chan: ServerChanStatus,
+    pub web_push: crate::push::WebPushStatus,
+}
+
+const WEBHOOK: usize = 0;
+const TELEGRAM: usize = 1;
+const SERVERCHAN: usize = 2;
 
 /// Notification sink configuration. Empty `Option`s disable that sink.
 ///
@@ -420,6 +517,8 @@ pub struct Notifier {
     /// state exists ([`Notifier::attach_hub`]) — a copy of it without its
     /// notifier, so the two do not keep each other alive.
     hub: Arc<Mutex<Option<AppState>>>,
+    /// What each sink did, for `GET /api/v1/notify/status`.
+    tallies: Arc<Mutex<[SinkTally; 3]>>,
 }
 
 /// How many pushes the hub may send to ServerChan today.
@@ -540,25 +639,43 @@ fn serverchan_day(now_ms: i64) -> i64 {
 }
 
 /// Send one rendered notification to every sink in `sinks` that is configured,
-/// concurrently. `hub` is the hub for the calls a machine makes for it.
+/// concurrently, and tally what each did. `hub` is the hub for the calls a
+/// machine makes for it.
+#[allow(clippy::too_many_arguments)]
 async fn send_notification_message(
     client: &reqwest::Client,
     config: &NotifyConfig,
     serverchan_budget: &DailyBudget,
+    tallies: &Mutex<[SinkTally; 3]>,
     hub: Option<&AppState>,
     message: &NotificationMessage,
     sinks: Sinks,
 ) {
     let serverchan = sinks == Sinks::All;
-    tokio::join!(
+    let (webhook, telegram, serverchan) = tokio::join!(
         send_webhook(client, config, message),
         send_telegram(client, config, hub, message),
         async {
             if serverchan {
                 send_serverchan(client, config, serverchan_budget, message).await
+            } else {
+                None
             }
         },
     );
+    let now = crate::state::now_ms();
+    let mut tallies = tallies
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for (index, outcome) in [
+        (WEBHOOK, webhook),
+        (TELEGRAM, telegram),
+        (SERVERCHAN, serverchan),
+    ] {
+        if let Some(outcome) = outcome {
+            tallies[index].note(outcome, now);
+        }
+    }
 }
 
 impl Notifier {
@@ -594,6 +711,7 @@ impl Notifier {
             dropped: AtomicU64::new(0),
             serverchan_budget,
             hub: Arc::new(Mutex::new(None)),
+            tallies: Arc::new(Mutex::new(Default::default())),
         };
         notifier.ensure_workers_started();
         notifier
@@ -644,6 +762,7 @@ impl Notifier {
             let config = self.config.clone();
             let serverchan_budget = Arc::clone(&self.serverchan_budget);
             let hub = Arc::clone(&self.hub);
+            let tallies = Arc::clone(&self.tallies);
             handle.spawn(async move {
                 loop {
                     let incoming = {
@@ -661,6 +780,7 @@ impl Notifier {
                         &client,
                         &config,
                         &serverchan_budget,
+                        &tallies,
                         hub.as_ref(),
                         &message,
                         sinks,
@@ -684,6 +804,35 @@ impl Notifier {
 
     pub fn config(&self) -> &NotifyConfig {
         &self.config
+    }
+
+    /// The three sinks as `GET /api/v1/notify/status` shows them.
+    pub fn status(&self) -> SinkStatuses {
+        let tallies = self
+            .tallies
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let now = crate::state::now_ms();
+        let budget = &self.serverchan_budget;
+        SinkStatuses {
+            webhook: SinkStatus {
+                configured: self.config.webhook_enabled(),
+                tally: tallies[WEBHOOK],
+            },
+            telegram: SinkStatus {
+                configured: self.config.telegram_enabled(),
+                tally: tallies[TELEGRAM],
+            },
+            serverchan: ServerChanStatus {
+                sink: SinkStatus {
+                    configured: self.config.serverchan_enabled(),
+                    tally: tallies[SERVERCHAN],
+                },
+                daily_cap: self.config.serverchan_daily_cap,
+                taken_today: budget.taken(now),
+                stopped_by: budget.blocked_by(now),
+            },
+        }
     }
 
     /// Number of detached notifications dropped because the bounded queue was
@@ -729,6 +878,7 @@ impl Notifier {
                 &self.client,
                 &self.config,
                 &self.serverchan_budget,
+                &self.tallies,
                 hub.as_ref(),
                 message,
                 Sinks::All,
@@ -833,6 +983,52 @@ impl Notifier {
     }
 }
 
+/// What the hub would tell a person through, and what became of each channel's
+/// attempts since it started (`GET /api/v1/notify/status`, an administrator's
+/// request). It answers "does the channel work" from what already happened —
+/// no test push, no log search — and names no key: whether a sink is
+/// configured, counts, and times.
+pub async fn notify_status(state: &AppState) -> NotifyStatus {
+    let config = &state.config.notify;
+    let plain = |configured: bool| SinkStatus {
+        configured,
+        tally: SinkTally::default(),
+    };
+    let statuses = state.notifier.as_ref().map_or(
+        SinkStatuses {
+            webhook: plain(config.webhook_enabled()),
+            telegram: plain(config.telegram_enabled()),
+            serverchan: ServerChanStatus {
+                sink: plain(config.serverchan_enabled()),
+                daily_cap: config.serverchan_daily_cap,
+                taken_today: 0,
+                stopped_by: None,
+            },
+        },
+        |notifier| notifier.status(),
+    );
+    NotifyStatus {
+        turn_end: config.turn_end.as_str(),
+        webhook: statuses.webhook,
+        telegram: statuses.telegram,
+        server_chan: statuses.serverchan,
+        web_push: crate::push::status(state).await,
+    }
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new().route("/api/v1/notify/status", get(status))
+}
+
+async fn status(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<NotifyStatus>, ApiError> {
+    let caller = require_client(&state, &headers).await?;
+    require_admin(&caller)?;
+    Ok(Json(notify_status(&state).await))
+}
+
 /// Numbers the hub's own messages, so that two in one millisecond are two.
 static TEXT_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -840,10 +1036,8 @@ async fn send_webhook(
     client: &reqwest::Client,
     config: &NotifyConfig,
     message: &NotificationMessage,
-) {
-    let Some(url) = config.webhook_url.as_deref() else {
-        return;
-    };
+) -> Option<SinkOutcome> {
+    let url = config.webhook_url.as_deref()?;
     let payload = json!({
         "kind": &message.kind,
         "eventId": &message.event_id,
@@ -860,6 +1054,7 @@ async fn send_webhook(
                 event_id = %message.event_id,
                 "webhook took the message"
             );
+            Some(SinkOutcome::Taken)
         }
         Ok(resp) => {
             tracing::warn!(
@@ -868,6 +1063,7 @@ async fn send_webhook(
                 status = resp.status().as_u16(),
                 "notification sink returned non-2xx"
             );
+            Some(SinkOutcome::Refused)
         }
         Err(err) => {
             tracing::warn!(
@@ -876,6 +1072,7 @@ async fn send_webhook(
                 error = %err.without_url(),
                 "notification request failed"
             );
+            Some(SinkOutcome::Failed)
         }
     }
 }
@@ -885,12 +1082,12 @@ async fn send_telegram(
     config: &NotifyConfig,
     hub: Option<&AppState>,
     message: &NotificationMessage,
-) {
+) -> Option<SinkOutcome> {
     let (Some(token), Some(chat_id)) = (
         config.telegram_bot_token.as_deref(),
         config.telegram_chat_id.as_deref(),
     ) else {
-        return;
+        return None;
     };
     // The URL carries the bot token: it never reaches a log line.
     let url = format!(
@@ -927,7 +1124,7 @@ async fn send_telegram(
                     error = %err.without_url(),
                     "notification request failed"
                 );
-                return;
+                return Some(SinkOutcome::Failed);
             };
             let mut headers = BTreeMap::new();
             headers.insert(
@@ -945,24 +1142,30 @@ async fn send_telegram(
                         event_id = %message.event_id,
                         "the hub cannot reach the Bot API, and no online machine could make the call for it"
                     );
-                    return;
+                    return Some(SinkOutcome::Failed);
                 }
             }
         }
     };
     match outcome {
-        Ok(()) => tracing::info!(
-            sink = "telegram",
-            event_id = %message.event_id,
-            via = how,
-            "telegram took the message"
-        ),
-        Err(reason) => tracing::warn!(
-            sink = "telegram",
-            event_id = %message.event_id,
-            status = %reason,
-            "telegram refused the message"
-        ),
+        Ok(()) => {
+            tracing::info!(
+                sink = "telegram",
+                event_id = %message.event_id,
+                via = how,
+                "telegram took the message"
+            );
+            Some(SinkOutcome::Taken)
+        }
+        Err(reason) => {
+            tracing::warn!(
+                sink = "telegram",
+                event_id = %message.event_id,
+                status = %reason,
+                "telegram refused the message"
+            );
+            Some(SinkOutcome::Refused)
+        }
     }
 }
 
@@ -1045,10 +1248,8 @@ async fn send_serverchan(
     config: &NotifyConfig,
     budget: &DailyBudget,
     message: &NotificationMessage,
-) {
-    let Some(sendkey) = config.serverchan_sendkey.as_deref() else {
-        return;
-    };
+) -> Option<SinkOutcome> {
+    let sendkey = config.serverchan_sendkey.as_deref()?;
     let now = crate::state::now_ms();
     if !budget.try_take(now) {
         let cause = budget.blocked_by(now).unwrap_or("cap");
@@ -1060,7 +1261,7 @@ async fn send_serverchan(
                 "serverchan gets nothing more today; the rest of the day's pushes are left to the outage alert (the count resets at Beijing midnight)"
             );
         }
-        return;
+        return Some(SinkOutcome::Held);
     }
     let url = format!(
         "{}/{}.send",
@@ -1073,29 +1274,31 @@ async fn send_serverchan(
         "title": format!("[{}] {}", message.kind, message.title),
         "desp": &message.text,
     });
-    let delivered = match client.post(&url).json(&body).send().await {
-        Ok(resp) => match serverchan_outcome(resp).await {
-            Ok(()) => true,
-            Err(ServerChanRefusal::Quota(reason)) => {
-                budget.refuse_rest_of_day(now);
-                tracing::warn!(
-                    sink = "serverchan",
-                    event_id = %message.event_id,
-                    reason = %reason,
-                    "serverchan refused the push: the day's quota is spent, nothing more is tried before Beijing midnight"
-                );
-                false
+    let mut outcome = SinkOutcome::Failed;
+    match client.post(&url).json(&body).send().await {
+        Ok(resp) => {
+            outcome = SinkOutcome::Refused;
+            match serverchan_outcome(resp).await {
+                Ok(()) => outcome = SinkOutcome::Taken,
+                Err(ServerChanRefusal::Quota(reason)) => {
+                    budget.refuse_rest_of_day(now);
+                    tracing::warn!(
+                        sink = "serverchan",
+                        event_id = %message.event_id,
+                        reason = %reason,
+                        "serverchan refused the push: the day's quota is spent, nothing more is tried before Beijing midnight"
+                    );
+                }
+                Err(ServerChanRefusal::Other(reason)) => {
+                    tracing::warn!(
+                        sink = "serverchan",
+                        event_id = %message.event_id,
+                        reason = %reason,
+                        "serverchan refused the push"
+                    );
+                }
             }
-            Err(ServerChanRefusal::Other(reason)) => {
-                tracing::warn!(
-                    sink = "serverchan",
-                    event_id = %message.event_id,
-                    reason = %reason,
-                    "serverchan refused the push"
-                );
-                false
-            }
-        },
+        }
         Err(err) => {
             tracing::warn!(
                 sink = "serverchan",
@@ -1103,10 +1306,9 @@ async fn send_serverchan(
                 error = %err.without_url(),
                 "notification request failed"
             );
-            false
         }
-    };
-    if delivered {
+    }
+    if outcome == SinkOutcome::Taken {
         tracing::info!(
             sink = "serverchan",
             event_id = %message.event_id,
@@ -1118,7 +1320,9 @@ async fn send_serverchan(
         // Nothing reached the user, so the push does not spend the day's budget.
         budget.give_back(now);
     }
+    Some(outcome)
 }
+
 /// Telegram accepts a numeric chat id as a JSON number and handles such as
 /// `@channel` as strings: numeric values are sent as numbers, everything else
 /// as a string.
@@ -1369,6 +1573,71 @@ mod tests {
     }
 
     // ---- sinks -----------------------------------------------------------
+
+    #[tokio::test]
+    async fn the_tally_says_what_each_sink_did() {
+        // Webhook and Telegram answer "taken"; ServerChan answers that the day's quota is spent.
+        let taking = FakeServer::start_replying(200, r#"{"ok":true}"#).await;
+        let spent =
+            FakeServer::start_replying(200, r#"{"code":40001,"message":"超过当天的发送次数限制"}"#)
+                .await;
+        let notifier = Notifier::new(NotifyConfig {
+            webhook_url: Some(format!("{}/hook", taking.base)),
+            telegram_bot_token: Some("TG_TOKEN".into()),
+            telegram_chat_id: Some("42".into()),
+            telegram_api_base: taking.base.clone(),
+            serverchan_sendkey: Some("SCKEY".into()),
+            serverchan_api_base: spent.base.clone(),
+            serverchan_daily_cap: 2,
+            ..NotifyConfig::default()
+        });
+        let fresh = notifier.status();
+        assert_eq!(
+            fresh.serverchan,
+            ServerChanStatus {
+                sink: SinkStatus {
+                    configured: true,
+                    tally: SinkTally::default(),
+                },
+                daily_cap: 2,
+                taken_today: 0,
+                stopped_by: None,
+            }
+        );
+        assert_eq!(
+            fresh.webhook,
+            SinkStatus {
+                configured: true,
+                tally: SinkTally::default()
+            }
+        );
+
+        notifier
+            .notify_event(&turn_ended_event("evt-tally-1", "failed"))
+            .await;
+        let status = notifier.status();
+        assert_eq!(status.webhook.tally.taken, 1);
+        assert_eq!(status.webhook.tally.last, Some("taken"));
+        assert_eq!(status.telegram.tally.taken, 1);
+        assert_eq!(status.serverchan.sink.tally.refused, 1);
+        assert_eq!(status.serverchan.sink.tally.last, Some("refused"));
+        assert_eq!(status.serverchan.taken_today, 0);
+        assert_eq!(status.serverchan.stopped_by, Some("quota"));
+
+        // The next message: the two that take it take it again; ServerChan is
+        // held without a request being made.
+        notifier
+            .notify_event(&turn_ended_event("evt-tally-2", "failed"))
+            .await;
+        let status = notifier.status();
+        assert_eq!(status.webhook.tally.taken, 2);
+        assert_eq!(status.telegram.tally.taken, 2);
+        assert_eq!(status.serverchan.sink.tally.held, 1);
+        assert_eq!(status.serverchan.sink.tally.last, Some("held"));
+        assert_eq!(status.serverchan.sink.tally.refused, 1);
+        assert!(status.serverchan.sink.tally.last_at.is_some());
+        assert_eq!(spent.requests().len(), 1);
+    }
 
     #[tokio::test]
     async fn webhook_sends_expected_json() {
