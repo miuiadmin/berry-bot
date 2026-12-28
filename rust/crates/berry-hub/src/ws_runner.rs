@@ -693,6 +693,14 @@ async fn handle_hello(
         hello.active_turns.as_deref().unwrap_or(&[]),
     )
     .await;
+    // A `resume` upgrade: this hello on the new build is the moment the turns
+    // the upgrade cut go in again.
+    crate::runner_builds::resume_after_upgrade(
+        state,
+        &machine_id,
+        crate::availability::advertised_build_sha256(hello.capabilities.as_ref()).as_deref(),
+    )
+    .await;
     // The background tasks still listed for its sessions are only as alive as
     // the turns it says it is running; the rest went with whatever the runner
     // went through before this hello (a restart, a lost process). A runner

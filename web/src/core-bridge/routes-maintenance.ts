@@ -187,13 +187,17 @@ export const maintenanceRoutes: RouteDef[] = [
             // hub states, and changes to it at once or when nothing is running.
             const machineId = ctx.params[0]!
             const currentVersion = await runnerBuildLabel(ctx, machineId)
-            // The page's `forced` (or `force`) stops what runs on the machine
-            // first; otherwise the runner waits for a quiet moment.
+            // Three modes: `idle` (default) waits for a quiet moment; `forced`
+            // stops what runs on the machine first; `resume` does the same and
+            // sends the cut turns' prompts again once the runner is on the new
+            // build. `force`/`resume` booleans stay accepted from older pages.
             const request = parseBodyObject(ctx.req)
             const forced = request.mode === 'forced' || request.force === true
+            const resume = request.mode === 'resume' || request.resume === true
+            const mode = resume ? 'resume' : forced ? 'forced' : null
             let raw: unknown
             try {
-                raw = await coreRequest(ctx, 'POST', `/api/v1/machines/${enc(machineId)}/upgrade-runner`, { body: forced ? { mode: 'forced' } : {}, timeoutMs: null })
+                raw = await coreRequest(ctx, 'POST', `/api/v1/machines/${enc(machineId)}/upgrade-runner`, { body: mode ? { mode } : {}, timeoutMs: null })
             } catch (error) {
                 if (isCoreBridgeError(error) && error.status === 401) throw error
                 const reason = error instanceof Error ? error.message : String(error)

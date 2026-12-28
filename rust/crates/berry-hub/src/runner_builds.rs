@@ -535,7 +535,9 @@ fn message_for(state: &str, build: &RunnerBuildRow) -> String {
 pub struct UpgradeRunnerBody {
     /// How the runner takes the build over: `idle` (and an omitted field)
     /// when nothing is running on it; `forced` after its running turns are
-    /// cancelled — the administrator chose interruption over waiting.
+    /// cancelled — the administrator chose interruption over waiting;
+    /// `resume` is `forced` and the interrupted turns' prompts are sent
+    /// again once the runner is back on the new build.
     #[serde(default)]
     pub mode: Option<String>,
 }
@@ -558,10 +560,10 @@ async fn upgrade_runner(
     crate::auth::require_admin(&caller)?;
     let body = crate::http::parse_json(body)?;
     let mode = body.mode.as_deref().map(str::trim).unwrap_or("idle");
-    if !matches!(mode, "idle" | "forced") {
+    if !matches!(mode, "idle" | "forced" | "resume") {
         return Err(ApiError::bad_request(
             "invalid_request",
-            "mode must be idle or forced",
+            "mode must be idle, forced or resume",
         ));
     }
     state
@@ -588,8 +590,11 @@ async fn upgrade_runner(
     };
     // `forced`: what runs on the machine is stopped first, so the runner has
     // nothing to wait for. The prompts are the hub's own to settle after.
+    // `resume` does the same and remembers what each cut turn was asked to
+    // do, to send again once the runner is on the new build.
     let mut cancelled_turns = 0usize;
-    if mode == "forced" {
+    let mut resumes: Vec<crate::state::PendingResume> = Vec::new();
+    if mode == "forced" || mode == "resume" {
         let busy: Vec<String> = state.active_turns.read().await.keys().cloned().collect();
         for session_id in busy {
             let Ok(Some(session)) = state.store.get_session(&session_id).await else {
@@ -598,6 +603,11 @@ async fn upgrade_runner(
             if session.machine_id.as_deref() != Some(id.as_str()) {
                 continue;
             }
+            let resume = if mode == "resume" {
+                resume_of_turn(&state, &session.id, &build.sha256).await
+            } else {
+                None
+            };
             match crate::http::dispatch_cancel(
                 &state,
                 &caller,
@@ -607,7 +617,12 @@ async fn upgrade_runner(
             )
             .await
             {
-                Ok(_) => cancelled_turns += 1,
+                Ok(_) => {
+                    cancelled_turns += 1;
+                    if let Some(resume) = resume {
+                        resumes.push(resume);
+                    }
+                }
                 Err(err) => tracing::warn!(
                     session_id = %session.id,
                     reason = %err.code,
@@ -620,7 +635,28 @@ async fn upgrade_runner(
             tokio::time::sleep(Duration::from_millis(1500)).await;
         }
     }
-    let sent = send_upgrade(&state, &handle, &build).await?;
+    if !resumes.is_empty() {
+        // Recorded before the runner is told: its next hello can follow the
+        // answer within moments and would find nothing to resume otherwise.
+        let mut guard = state
+            .pending_resumes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.entry(id.clone()).or_default().extend(resumes);
+    }
+    let sent = match send_upgrade(&state, &handle, &build).await {
+        Ok(sent) => sent,
+        Err(err) => {
+            if mode == "resume" {
+                state
+                    .pending_resumes
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .remove(&id);
+            }
+            return Err(err);
+        }
+    };
     let message = message_for(&sent.state, &build);
     let _ = state
         .store
@@ -662,6 +698,127 @@ async fn upgrade_runner(
 /// How long the hub waits before it asks a runner again that stayed on its
 /// old build — it had something running and staged the new one.
 const ASK_AGAIN_MS: i64 = 10 * 60 * 1000;
+
+/// How long a turn cut by a `resume` upgrade waits for its runner to come
+/// back on the new build.
+const RESUME_TTL_MS: i64 = 30 * 60 * 1000;
+
+/// What the session's running turn was asked to do — the prompt and its
+/// attachments, read from the projected user message (the active turn's
+/// prompt row while the hub still knows it, the newest user message
+/// otherwise). `None` when the session holds no prompt to send again.
+async fn resume_of_turn(
+    state: &AppState,
+    session_id: &str,
+    target_sha256: &str,
+) -> Option<crate::state::PendingResume> {
+    let prompt_id = state
+        .active_turns
+        .read()
+        .await
+        .get(session_id)
+        .and_then(|turn| turn.prompt_message_id.clone());
+    let mut row = match prompt_id.as_deref() {
+        Some(id) => state.store.get_message(session_id, id).await.ok().flatten(),
+        None => None,
+    };
+    if row.is_none() {
+        row = state
+            .store
+            .list_messages(session_id, 50, None)
+            .await
+            .ok()
+            .and_then(|mut rows| {
+                rows.sort_by_key(|row| row.seq);
+                rows.into_iter()
+                    .rev()
+                    .find(|row| row.role.as_deref() == Some("user"))
+            });
+    }
+    let row = row?;
+    let prompt = row
+        .content
+        .get("text")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)?;
+    let attachments: Vec<berry_protocol::AttachmentRef> = row
+        .content
+        .get("attachments")
+        .cloned()
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default();
+    Some(crate::state::PendingResume {
+        session_id: session_id.to_string(),
+        message_id: Some(row.id.clone()),
+        prompt,
+        attachments,
+        target_sha256: target_sha256.to_string(),
+        requested_at: now_ms(),
+    })
+}
+
+/// The machine's runner said hello: send again the turns a `resume` upgrade
+/// cut, those whose build is the one the runner now reports. A hello from
+/// the old process leaves the entry for the next one; anything kept longer
+/// than [`RESUME_TTL_MS`] is dropped.
+pub async fn resume_after_upgrade(state: &AppState, machine_id: &str, build_sha256: Option<&str>) {
+    let ready: Vec<crate::state::PendingResume> = {
+        let mut guard = state
+            .pending_resumes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let now = now_ms();
+        let Some(list) = guard.get_mut(machine_id) else {
+            return;
+        };
+        let mut ready = Vec::new();
+        let mut rest = Vec::new();
+        for item in list.drain(..) {
+            if now - item.requested_at >= RESUME_TTL_MS {
+                continue;
+            }
+            if build_sha256 == Some(item.target_sha256.as_str()) {
+                ready.push(item);
+            } else {
+                rest.push(item);
+            }
+        }
+        if rest.is_empty() {
+            guard.remove(machine_id);
+        } else {
+            *list = rest;
+        }
+        ready
+    };
+    for item in ready {
+        match crate::http::dispatch_prompt(
+            state,
+            &crate::auth::Caller::Admin,
+            &item.session_id,
+            &item.prompt,
+            None,
+            item.message_id.as_deref(),
+            &item.attachments,
+        )
+        .await
+        {
+            Ok(response) => tracing::info!(
+                machine_id = %machine_id,
+                session_id = %item.session_id,
+                state = %response.state,
+                "a turn cut by the runner upgrade is sent again"
+            ),
+            Err(err) => tracing::warn!(
+                machine_id = %machine_id,
+                session_id = %item.session_id,
+                error = %err.code,
+                "a turn cut by the runner upgrade could not be sent again"
+            ),
+        }
+    }
+}
 
 /// When each machine's runner was last sent to the build it is still not on.
 fn asked() -> &'static std::sync::Mutex<HashMap<String, (String, i64)>> {

@@ -1943,12 +1943,18 @@ export type AgentActivityResponse = {
 export const UpgradeModeSchema = z.enum(['idle', 'forced'])
 export type UpgradeMode = z.infer<typeof UpgradeModeSchema>
 
+/** A runner upgrade's mode: `idle` waits for a quiet moment, `forced` stops
+ * what runs, `resume` stops it and sends the cut turns' prompts again once
+ * the runner is on the new build. */
+export const RunnerUpgradeModeSchema = z.enum(['idle', 'forced', 'resume'])
+export type RunnerUpgradeMode = z.infer<typeof RunnerUpgradeModeSchema>
+
 export const UpgradeRunnerRequestSchema = z.object({
     version: z.string().trim().min(1).max(64).optional(),
     force: z.boolean().optional(),
     check: z.boolean().optional(),
-    /** How the takeover after the install waits: quietly for the agents to go idle, or by stopping their work now. */
-    mode: UpgradeModeSchema.optional(),
+    /** How the takeover after the install waits: quietly for the agents to go idle, by stopping their work now, or by stopping it and resuming the cut turns after. */
+    mode: RunnerUpgradeModeSchema.optional(),
 }).strict()
 
 export type UpgradeRunnerRequest = z.infer<typeof UpgradeRunnerRequestSchema>

@@ -132,6 +132,21 @@ pub struct ActiveTurn {
     pub started: bool,
 }
 
+/// One turn cut by a `resume` upgrade: the prompt is sent again once the
+/// machine's runner is back on the build the upgrade asked for.
+#[derive(Debug, Clone)]
+pub struct PendingResume {
+    pub session_id: String,
+    /// The prompt's own message row (also the client message id sent again).
+    pub message_id: Option<String>,
+    pub prompt: String,
+    pub attachments: Vec<berry_protocol::AttachmentRef>,
+    /// The build the machine was sent to; a hello on another build (the old
+    /// process reconnecting) does not consume the entry.
+    pub target_sha256: String,
+    pub requested_at: i64,
+}
+
 /// A runner's hello that names the turns it still runs, waiting for its
 /// `runner.spool_drained` after the offline spool replay: the turns it does
 /// not name are settled at that signal.
@@ -178,6 +193,9 @@ pub struct AppState {
     /// side (`queue::dispatch_queue_for_machine`), as is any left here for
     /// longer than the hub waits (`queue::SUSPENDED_TURN_MAX_MS`).
     pub suspended_turns: Arc<RwLock<HashMap<String, SuspendedTurn>>>,
+    /// Turns cut by a `resume` upgrade, by machine: sent again once that
+    /// machine's runner comes back on the build that was asked for.
+    pub pending_resumes: Arc<std::sync::Mutex<HashMap<String, Vec<PendingResume>>>>,
     /// The runs of "restart every session" this hub started (in memory).
     pub session_restarts: Arc<crate::session_restarts::RestartRuns>,
     /// For a runner connection whose hello named its running turns and that
@@ -342,6 +360,7 @@ impl AppState {
             active_turns: Arc::new(RwLock::new(HashMap::new())),
             stale_turns: Arc::new(RwLock::new(HashMap::new())),
             suspended_turns: Arc::new(RwLock::new(HashMap::new())),
+            pending_resumes: Arc::new(std::sync::Mutex::new(HashMap::new())),
             session_restarts: Arc::new(crate::session_restarts::RestartRuns::default()),
             awaiting_spool_drain: Arc::new(std::sync::Mutex::new(HashMap::new())),
             turn_prompt_at: Arc::new(std::sync::Mutex::new(HashMap::new())),

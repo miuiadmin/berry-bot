@@ -115,7 +115,7 @@ export function useAgentUpgrade(api: ApiClient | null, machine: Machine) {
         return running && version ? t('settings.machines.ota.running', { version }) : undefined
     }
 
-    async function start(preflight?: () => Promise<'install' | 'checked' | 'available'>, mode: 'idle' | 'forced' = 'idle') {
+    async function start(preflight?: () => Promise<'install' | 'checked' | 'available'>, mode: 'idle' | 'forced' | 'resume' = 'idle') {
         const previous = client.getQueryData<Attempt | null>(key)
         if (!api || blocked || !machine.active || (previous?.generation === current && (
             previous.stage === 'checking' || previous.stage === 'sending'
@@ -150,7 +150,7 @@ export function useAgentUpgrade(api: ApiClient | null, machine: Machine) {
             const sending: Attempt = { ...request, stage: 'sending' }
             write(sending)
             setSubmitting(sending)
-            const result = await api.upgradeMachineRunner(machine.id, mode === 'forced' ? { mode: 'forced' } : {})
+            const result = await api.upgradeMachineRunner(machine.id, mode === 'idle' ? {} : { mode })
             if (result.status === 'error') throw new Error(result.message)
             const stage = result.status === 'up-to-date' ? 'checked' : result.status === 'check' ? 'available' : 'pending'
             write({ ...request, stage, targetVersion: result.targetVersion })
