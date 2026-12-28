@@ -1,0 +1,8 @@
+[Unit]
+Description=Berry Rust hub — nightly backup of MySQL, blobs and hub.env
+
+[Service]
+Type=oneshot
+# 备份脚本自己输出；库约 100 MB、blobs 约 200 MB（压缩后）
+TimeoutStartSec=1800
+ExecStart=/bin/bash /usr/local/sbin/berry-rust-nightly-backup
