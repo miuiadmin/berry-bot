@@ -1911,7 +1911,8 @@ function releaseHub(bridge: BerryCoreBridge, shared: SharedHub): void {
 function dtoFingerprint(dto: NormalizedSessionDto): string {
     return JSON.stringify([
         dto.updatedAt, dto.lastSeq, dto.title, dto.titleLocked, dto.pinned,
-        dto.status, dto.unreadCount, dto.lastReadSeq, dto.permissionMode,
+        dto.status, dto.unreadCount, dto.lastReadSeq, dto.manualUnread ?? null,
+        dto.readStateVersion ?? null, dto.permissionMode,
         dto.interactionMode, dto.lastEventAt, dto.lastUserMessageAt ?? null, dto.model, dto.agent,
         dto.availability?.state, dto.availability?.reason, dto.transcriptSeq ?? null,
         dto.thinking ?? null, dto.activeTurnId ?? null, dto.activeTurnStatus ?? null

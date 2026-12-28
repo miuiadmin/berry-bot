@@ -350,6 +350,11 @@ export function hasUnseenContent(session: SessionInput, readRevision: number): b
 }
 
 export function getSessionLastSeenAt(sessionId: string): number { return effective(readStore()[sessionId]).readRevision }
+/** The read state this page currently holds for a session: the highest
+ * authoritative version it has seen, with a queued operation applied. The
+ * single source for versions handed to the hub — a list summary is only one
+ * input to the store, never the version a write is based on. */
+export function getSessionReadState(sessionId: string): SessionReadState { return effective(readStore()[sessionId]) }
 export function getSessionManualUnreadAt(sessionId: string, serverState?: SessionReadState): number | null {
     return effective(readStore()[sessionId], serverState).manualUnread ? 0 : null
 }

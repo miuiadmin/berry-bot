@@ -1101,22 +1101,37 @@ describe('legacy route table — writes and permissions', () => {
             return sessionHandler()(req)
         }
         const h = createHarness(handler)
-        const res = await call(h.facade, 'PUT', '/api/sessions/s1/read-state', { body: { type: 'read', readRevision: 20, expectedVersion: 10 } })
-        expect(res.json).toEqual({ readState: { readRevision: 20, manualUnread: false, version: 7000000021 } })
-        const readReq = h.requests.find((r) => r.path === '/api/v1/sessions/s1/read-state')!
-        expect(readReq.body).toEqual({ type: 'read', readRevision: 20, expectedVersion: 10 })
-        expect(h.facade.ensureBridge('tok-test').getSessionDto('s1')).toMatchObject({ lastReadSeq: 20, unreadCount: 30, manualUnread: false })
+        const { events, close } = await openEvents(h)
+        try {
+            const res = await call(h.facade, 'PUT', '/api/sessions/s1/read-state', { body: { type: 'read', readRevision: 20, expectedVersion: 10 } })
+            expect(res.json).toEqual({ readState: { readRevision: 20, manualUnread: false, version: 7000000021 } })
+            // The write's acknowledged state reaches the page's summary at once:
+            // its next acknowledgement starts from this version, not a stale poll's.
+            expect(events).toContainEqual({
+                type: 'session-updated',
+                sessionId: 's1',
+                data: { readState: { readRevision: 20, manualUnread: false, version: 7000000021 } }
+            })
+            const readReq = h.requests.find((r) => r.path === '/api/v1/sessions/s1/read-state')!
+            expect(readReq.body).toEqual({ type: 'read', readRevision: 20, expectedVersion: 10 })
+            expect(h.facade.ensureBridge('tok-test').getSessionDto('s1')).toMatchObject({ lastReadSeq: 20, unreadCount: 30, manualUnread: false })
 
-        h.requests.length = 0
-        await call(h.facade, 'PUT', '/api/sessions/s1/read-state', { body: { type: 'read', readRevision: 999 } })
-        expect(h.requests.find((r) => r.path === '/api/v1/sessions/s1/read-state')!.body).toEqual({ type: 'read', readRevision: 50 })
+            h.requests.length = 0
+            await call(h.facade, 'PUT', '/api/sessions/s1/read-state', { body: { type: 'read', readRevision: 999 } })
+            expect(h.requests.find((r) => r.path === '/api/v1/sessions/s1/read-state')!.body).toEqual({ type: 'read', readRevision: 50 })
 
-        h.requests.length = 0
-        const unread = await call(h.facade, 'PUT', '/api/sessions/s1/read-state', { body: { type: 'unread' } })
-        expect(unread.status).toBe(200)
-        expect(unread.json).toEqual({ readState: { readRevision: 20, manualUnread: true, version: 7000000022 } })
-        expect(h.requests.find((r) => r.path === '/api/v1/sessions/s1/read-state')!.body).toEqual({ type: 'unread' })
-        expect(h.facade.ensureBridge('tok-test').getSessionDto('s1')).toMatchObject({ manualUnread: true, readStateVersion: 7000000022 })
+            h.requests.length = 0
+            const unread = await call(h.facade, 'PUT', '/api/sessions/s1/read-state', { body: { type: 'unread' } })
+            expect(unread.status).toBe(200)
+            expect(unread.json).toEqual({ readState: { readRevision: 20, manualUnread: true, version: 7000000022 } })
+            expect(h.requests.find((r) => r.path === '/api/v1/sessions/s1/read-state')!.body).toEqual({ type: 'unread' })
+            expect(h.facade.ensureBridge('tok-test').getSessionDto('s1')).toMatchObject({ manualUnread: true, readStateVersion: 7000000022 })
+            expect(events.at(-1)).toEqual({
+                type: 'session-updated',
+                sessionId: 's1',
+                data: { readState: { readRevision: 20, manualUnread: true, version: 7000000022 } }
+            })
+        } finally { close() }
     })
 
     it('rename/summary/pin/archive/translate map to PATCH /sessions/:id; unsupported patch fields return 501', async () => {

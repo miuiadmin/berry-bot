@@ -1150,13 +1150,28 @@ const routes: RouteDef[] = [
                 ? raw.version
                 : (dto.readStateVersion ?? ((dto.epoch ?? 0) * 1_000_000_000 + applied))
             const unreadCount = isRecord(raw) && typeof raw.unreadCount === 'number' ? raw.unreadCount : null
+            const safeInt = (value: number): number => (
+                Number.isSafeInteger(value) && value >= 0 ? value : Math.max(0, Math.trunc(Number.isFinite(value) ? value : 0))
+            )
+            const readRevision = safeInt(applied)
+            const readStateVersion = safeInt(version)
+            const readState = { readRevision, manualUnread, version: readStateVersion }
             bridge.patchSessionDto(sessionId, {
-                lastReadSeq: applied,
+                lastReadSeq: readRevision,
                 ...(unreadCount !== null ? { unreadCount } : {}),
                 manualUnread,
-                readStateVersion: version
+                readStateVersion
             })
-            return { body: { readState: { readRevision: applied, manualUnread, version } } }
+            // The page's own summary holds the read state it last saw from a
+            // list read; announcing the acknowledged state keeps its version
+            // and manual flag current at once, instead of waiting for the next
+            // poll to catch up with the write it just made.
+            publishBridgeEvent(bridge, {
+                type: 'session-updated',
+                sessionId,
+                data: { readState }
+            } as unknown as SyncEvent)
+            return { body: { readState } }
         }
     },
     {

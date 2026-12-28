@@ -25,7 +25,7 @@ describe('rendered read receipt', () => {
     it('waits for visible rendered tail and uses only its observed revision', async () => {
         setVisibility('hidden')
         const view = viewport()
-        const { rerender } = renderHook(({ revision }) => useSelectedSessionSeen('s', revision, 0, view, content), {
+        const { rerender } = renderHook(({ revision }) => useSelectedSessionSeen('s', revision, view, content), {
             initialProps: { revision: 2 },
         })
         await settle()
@@ -39,7 +39,7 @@ describe('rendered read receipt', () => {
 
     it('a short off-tail glance does not clear unread, but dwelling a second does', async () => {
         const view = viewport(false)
-        const { rerender } = renderHook(({ revision }: { revision?: number }) => useSelectedSessionSeen('s', revision, 0, view, content), {
+        const { rerender } = renderHook(({ revision }: { revision?: number }) => useSelectedSessionSeen('s', revision, view, content), {
             initialProps: { revision: 3 as number | undefined },
         })
         await settle()
@@ -57,7 +57,7 @@ describe('rendered read receipt', () => {
     it('hides output that arrives ahead of the rendered tail only while following it', async () => {
         const view = viewport(true)
         const head = { id: 's', contentRevision: 4 }
-        const { rerender, unmount } = renderHook(({ revision }: { revision?: number }) => useSelectedSessionSeen('s', revision, 0, view, content), {
+        const { rerender, unmount } = renderHook(({ revision }: { revision?: number }) => useSelectedSessionSeen('s', revision, view, content), {
             initialProps: { revision: 3 as number | undefined },
         })
         expect(getUnreadSessionCount([head])).toBe(0)
@@ -81,7 +81,7 @@ describe('rendered read receipt', () => {
 
     it('makes progress during continuous scrolling, DOM mutations and rendered revisions', async () => {
         const view = viewport()
-        const { rerender } = renderHook(({ revision }) => useSelectedSessionSeen('s', revision, 0, view, content), {
+        const { rerender } = renderHook(({ revision }) => useSelectedSessionSeen('s', revision, view, content), {
             initialProps: { revision: 1 },
         })
         for (let revision = 2; revision <= 16; revision++) {
@@ -97,7 +97,7 @@ describe('rendered read receipt', () => {
 
     it('does not lose a newly visible revision on navigation after its own two frames', async () => {
         const view = viewport()
-        const { rerender, unmount } = renderHook(({ revision }) => useSelectedSessionSeen('s', revision, 0, view, content), {
+        const { rerender, unmount } = renderHook(({ revision }) => useSelectedSessionSeen('s', revision, view, content), {
             initialProps: { revision: 41 },
         })
         await act(async () => { await vi.advanceTimersByTimeAsync(20) })
@@ -116,7 +116,7 @@ describe('rendered read receipt', () => {
             disconnect() {}
         })
         const view = viewport(false)
-        renderHook(() => useSelectedSessionSeen('s', 3, 0, view, content))
+        renderHook(() => useSelectedSessionSeen('s', 3, view, content))
         await settle()
         expect(getSessionLastSeenAt('s')).toBe(0)
         expect(observe).toHaveBeenCalledWith(view.current)
@@ -131,18 +131,15 @@ describe('rendered read receipt', () => {
         const messages = viewport()
         vi.spyOn(view.current, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 100, 100))
         vi.spyOn(messages.current, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 20, 100, 180))
-        renderHook(() => useSelectedSessionSeen('s', 3, 0, view, messages))
+        renderHook(() => useSelectedSessionSeen('s', 3, view, messages))
         await settle()
         expect(getSessionLastSeenAt('s')).toBe(3)
     })
 
     it('does not borrow a newer manual-unread version during layout', async () => {
         const view = viewport()
-        const { rerender } = renderHook(({ version }) => useSelectedSessionSeen('s', 3, version, view, content), {
-            initialProps: { version: 0 },
-        })
+        renderHook(() => useSelectedSessionSeen('s', 3, view, content))
         observeSessionReadStates([{ id: 's', readState: { readRevision: 2, version: 1, manualUnread: true } }])
-        rerender({ version: 1 })
         await settle()
         expect(getSessionLastSeenAt('s')).toBe(3)
         expect(getSessionManualUnreadAt('s')).toBe(0)
@@ -151,12 +148,11 @@ describe('rendered read receipt', () => {
     it('keeps the observed version of a revision waiting behind another frame', async () => {
         const view = viewport()
         observeSessionReadStates([{ id: 's', readState: { readRevision: 41, version: 3, manualUnread: false } }])
-        const { rerender } = renderHook(({ revision, version }) => useSelectedSessionSeen('s', revision, version, view, content), {
-            initialProps: { revision: 41, version: 3 },
+        const { rerender } = renderHook(({ revision }) => useSelectedSessionSeen('s', revision, view, content), {
+            initialProps: { revision: 41 },
         })
-        rerender({ revision: 42, version: 3 })
+        rerender({ revision: 42 })
         observeSessionReadStates([{ id: 's', readState: { readRevision: 41, version: 4, manualUnread: true } }])
-        rerender({ revision: 42, version: 4 })
         await settle()
         expect(getSessionLastSeenAt('s')).toBe(42)
         expect(getSessionManualUnreadAt('s')).toBe(0)
@@ -164,7 +160,7 @@ describe('rendered read receipt', () => {
 
     it('keeps a pending check across streaming growth and automatic scroll correction', async () => {
         const view = viewport()
-        renderHook(() => useSelectedSessionSeen('s', 3, 0, view, content))
+        renderHook(() => useSelectedSessionSeen('s', 3, view, content))
         for (let n = 1; n <= 10; n++) {
             Object.defineProperty(view.current, 'scrollHeight', { value: 200 + n * 40 })
             content.current.textContent = String(n)
@@ -178,7 +174,7 @@ describe('rendered read receipt', () => {
 
     it('finishes a mature receipt when the tail is repinned after the animation callbacks', async () => {
         const view = viewport()
-        const { result } = renderHook(() => useSelectedSessionSeen('s', 3, 0, view, content))
+        const { result } = renderHook(() => useSelectedSessionSeen('s', 3, view, content))
         view.current.scrollTop = 0
         await settle()
         expect(getSessionLastSeenAt('s')).toBe(0)
@@ -202,7 +198,7 @@ describe('rendered read receipt', () => {
             return { readState: { readRevision: 41, version: 2, manualUnread: true } }
         })
         try {
-            const { rerender } = renderHook(({ revision }) => useSelectedSessionSeen('s', revision, 0, view, content), {
+            const { rerender } = renderHook(({ revision }) => useSelectedSessionSeen('s', revision, view, content), {
                 initialProps: { revision: 41 },
             })
             await act(async () => { await vi.advanceTimersByTimeAsync(20) })
@@ -223,12 +219,9 @@ describe('rendered read receipt', () => {
 
     it('read-state SSE alone cannot clear a manual unread choice', async () => {
         const view = viewport()
-        const { rerender } = renderHook(({ version }) => useSelectedSessionSeen('s', 3, version, view, content), {
-            initialProps: { version: 0 },
-        })
+        renderHook(() => useSelectedSessionSeen('s', 3, view, content))
         await settle()
         observeSessionReadStates([{ id: 's', readState: { readRevision: 3, version: 2, manualUnread: true } }])
-        rerender({ version: 2 })
         act(() => view.current.dispatchEvent(new Event('scroll')))
         await settle()
         expect(getSessionManualUnreadAt('s')).toBe(0)
@@ -236,7 +229,7 @@ describe('rendered read receipt', () => {
 
     it('dwelling on an open session marks it seen even off-tail', async () => {
         const view = viewport(false)
-        renderHook(() => useSelectedSessionSeen('s', 5, 0, view, content))
+        renderHook(() => useSelectedSessionSeen('s', 5, view, content))
         await act(async () => { await vi.advanceTimersByTimeAsync(900) })
         expect(getSessionLastSeenAt('s')).toBe(0)
         await act(async () => { await vi.advanceTimersByTimeAsync(200) })
@@ -246,33 +239,27 @@ describe('rendered read receipt', () => {
     it('dwelling does not clear a manual unread choice', async () => {
         const view = viewport(false)
         observeSessionReadStates([{ id: 's', readState: { readRevision: 0, version: 1, manualUnread: true } }])
-        renderHook(() => useSelectedSessionSeen('s', 5, 1, view, content))
+        renderHook(() => useSelectedSessionSeen('s', 5, view, content))
         await act(async () => { await vi.advanceTimersByTimeAsync(1_500) })
         expect(getSessionManualUnreadAt('s')).not.toBeNull()
     })
 
-    it('asks again for the same rendered revision after its reads were rejected and a new version arrives', async () => {
+    it('asks again for the same rendered revision when the store rolls back to a newer version', async () => {
         const view = viewport()
         const sent: SessionReadStateRequest[] = []
-        let version = 0
         const disconnect = configureSessionReadState('local-rearm', async (_id, request) => {
             sent.push({ ...request })
             if (sent.length <= 3) {
-                version = request.expectedVersion + 2
-                throw { status: 409, body: JSON.stringify({ readState: { readRevision: 0, version, manualUnread: false } }) }
+                throw { status: 409, body: JSON.stringify({ readState: { readRevision: 0, version: request.expectedVersion + 2, manualUnread: false } }) }
             }
-            version = request.expectedVersion + 1
-            return { readState: { readRevision: 3, version, manualUnread: false } }
+            return { readState: { readRevision: 3, version: request.expectedVersion + 1, manualUnread: false } }
         })
         try {
-            const { rerender } = renderHook(({ next }) => useSelectedSessionSeen('s', 3, next, view, content), {
-                initialProps: { next: 0 },
-            })
+            renderHook(() => useSelectedSessionSeen('s', 3, view, content))
             await act(async () => { await vi.advanceTimersByTimeAsync(100) })
             expect(sent.map(r => r.expectedVersion)).toEqual([0, 2, 4])
-            expect(getSessionLastSeenAt('s')).toBe(0)
-            // The list summary now carries the version the hub kept answering with.
-            rerender({ next: version })
+            // The store now holds the version the hub kept answering with; the
+            // same rendered screen asks once more when the throttle allows.
             await act(async () => { await vi.advanceTimersByTimeAsync(5_100) })
             expect(sent.map(r => r.expectedVersion)).toEqual([0, 2, 4, 6])
             expect(getSessionLastSeenAt('s')).toBe(3)

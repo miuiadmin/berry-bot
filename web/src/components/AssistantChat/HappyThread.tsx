@@ -1097,7 +1097,7 @@ export const HappyThread = memo(function HappyThread(props: {
     const adoptReadingAnchorRef = useRef<() => void>(() => {})
     const checkVisibleReceipt = useSelectedSessionSeen(props.sessionId,
         !props.isSyncingTail && !props.messagesWarning ? props.readThroughRevision : undefined,
-        props.session.readState?.version, viewportRef, messagesRef)
+        viewportRef, messagesRef)
     const atBottomRef = useRef(true)
     const onViewModeChangeRef = useRef(props.onViewModeChange)
     const forceScrollTokenRef = useRef(props.forceScrollToken)

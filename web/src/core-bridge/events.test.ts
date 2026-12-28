@@ -1011,6 +1011,50 @@ describe('subscribeCoreEvents — global list diff + synthetic handshake', () =>
         subscription.dispose()
     })
 
+    it('re-announces a session whose only change is its read state', async () => {
+        // Another device marked the session read/unread: the watermark and
+        // count may stay the same while the manual flag and version move.
+        let sessions: Record<string, unknown>[] = [
+            {
+                id: 's1', namespace: 'default', machineId: 'home', agent: 'claude', title: 'One', epoch: 0, lastSeq: 10,
+                transcriptSeq: 10, lastReadSeq: 10, unreadCount: 0, manualUnread: false, readStateVersion: 5,
+                createdAt: 100, updatedAt: 200, status: 'active', thinking: false,
+                availability: { state: 'ready' }
+            }
+        ]
+        const handler: FakeHttpHandler = (req) => {
+            if (req.path === '/api/v1/sessions') return { body: { sessions, nextCursor: null } }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        }
+        const { bridge, ws } = realBridge(handler, {})
+        await bridge.listSessions({ limit: 500, archived: 'all' })
+        const events: Array<Record<string, unknown>> = []
+        const subscription = subscribeCoreEvents({
+            bridge,
+            scope: 'global',
+            pollIntervalMs: 15,
+            heartbeatMs: 0,
+            onEvent: (event) => { events.push(event as unknown as Record<string, unknown>) }
+        })
+        await waitUntil(() => ws.sockets.length > 0)
+        const socket = ws.sockets[0]!
+        socket.open()
+        const hello = socket.framesByMethod('client.hello')[0]!
+        socket.receive({ id: hello.id, result: { hubVersion: 'hub-1', protocolVersion: 1, apiVersion: 1 } })
+        await waitUntil(() => events.some((event) => event.type === 'connection-changed'))
+
+        sessions = [{ ...sessions[0]!, manualUnread: true, readStateVersion: 6 }]
+        await waitUntil(() => events.some((e) => e.type === 'session-updated'), 300)
+        const updated = events.filter((e) => e.type === 'session-updated')
+        expect(updated).toHaveLength(1)
+        expect(updated[0]).toMatchObject({
+            sessionId: 's1',
+            data: { readState: { readRevision: 10, manualUnread: true, version: 6 } }
+        })
+
+        subscription.dispose()
+    })
+
     const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
     const scopeAck = { method: 'hub.subscribed', params: { scope: 'namespace', namespace: 'default' } }
     const scopeSubscribe = { method: 'client.subscribe', params: { scope: 'namespace', namespace: 'default' } }
