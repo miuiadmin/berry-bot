@@ -820,7 +820,7 @@ async fn list_sessions(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
-) -> Result<Json<SessionListResponse>, ApiError> {
+) -> Result<axum::response::Response, ApiError> {
     let caller = require_client(&state, &headers).await?;
     let requested = query
         .get("namespace")
@@ -874,10 +874,39 @@ async fn list_sessions(
         }
         sessions.push(dto);
     }
-    Ok(Json(SessionListResponse {
+    // Conditional read: the old Web polls the list and sends the ETag back as
+    // `If-None-Match`; an unchanged list answers 304 instead of re-sending
+    // hundreds of rows.
+    let body = serde_json::to_vec(&SessionListResponse {
         sessions,
         next_cursor: None,
-    }))
+    })
+    .map_err(|err| ApiError::internal(format!("failed to serialize sessions: {err}")))?;
+    let etag = format!("\"{}\"", crate::blobs::sha256_hex(&body));
+    if let Some(if_none_match) = headers.get("if-none-match").and_then(|v| v.to_str().ok())
+        && etag_matches(if_none_match, &etag)
+    {
+        return Ok(axum::response::Response::builder()
+            .status(StatusCode::NOT_MODIFIED)
+            .header("etag", etag)
+            .body(axum::body::Body::empty())
+            .map_err(|_| ApiError::internal("failed to build 304 response"))?);
+    }
+    Ok(axum::response::Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "application/json")
+        .header("etag", etag)
+        .body(axum::body::Body::from(body))
+        .map_err(|_| ApiError::internal("failed to build sessions response"))?)
+}
+
+/// Whether an `If-None-Match` header names `etag` (weak validators compare
+/// equal; `*` matches anything).
+fn etag_matches(header: &str, etag: &str) -> bool {
+    header.split(',').any(|candidate| {
+        let candidate = candidate.trim();
+        candidate == "*" || candidate.strip_prefix("W/").unwrap_or(candidate).trim() == etag
+    })
 }
 
 /// Parse `GET /api/v1/sessions?archived=`: `all` (default) / `true|only` /
