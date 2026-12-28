@@ -441,6 +441,45 @@ describe('legacy route table — messages pagination', () => {
         })
     })
 
+    it('a page shows an image a tool returned right after the result row, as the generated-image row of its file', async () => {
+        const base = sessionHandler({ messages: pageRows(4, 1) })
+        const withImage: FakeHttpHandler = (req) => {
+            if (req.path === '/api/v1/sessions/s1/transcript') {
+                return {
+                    body: {
+                        tools: [{
+                            callId: 'call_img', startedAt: 1_015, completedAt: 1_016,
+                            tool: {
+                                callId: 'call_img', name: 'Read', status: 'completed',
+                                output: [
+                                    { type: 'text', text: 'the screenshot' },
+                                    { type: 'image', source: { type: 'file', file_id: 'file_imgabc', media_type: 'image/png' }, image_id: 'file_imgabc', file_name: 'Read-49779094.png' }
+                                ]
+                            }
+                        }],
+                        reasoning: [], toolsTruncated: false, oldestToolAt: null
+                    }
+                }
+            }
+            return base(req)
+        }
+        const h = createHarness(withImage)
+        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20')
+        const rows = res.json.messages as Array<Record<string, unknown>>
+        const at = rows.findIndex((row) => row.id === 'tool-result:call_img')
+        expect(at).toBeGreaterThan(-1)
+        expect(rows[at + 1]).toMatchObject({
+            id: 'image:call_img:file_imgabc',
+            createdAt: 1_017,
+            invokedAt: null,
+            role: 'assistant'
+        })
+        expect((rows[at + 1]!.content as { content: { data: Record<string, unknown> } }).content.data).toMatchObject({
+            type: 'generated-image', imageId: 'file_imgabc', fileName: 'Read-49779094.png', mimeType: 'image/png',
+            source: { ingress: 'tool_result', toolCallId: 'call_img', toolName: 'Read' }
+        })
+    })
+
     it('a page carries the tool calls and thinking blocks of its stretch, each where it happened', async () => {
         // Rows every 10 ms from 1_010; a call between the first two rows, a
         // thinking block before the last answer.

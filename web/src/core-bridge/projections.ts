@@ -1846,9 +1846,15 @@ export function projectToolResultMessage(rawTool: unknown, createdAt: number): L
  * Web shows inline where the result row is. The hub keeps such an image as a
  * file and the call's result names it (`source.type === 'file'`); a block
  * that still carries bytes is not one the page can show by id. One row per
- * call and image, so the same picture read twice is shown twice.
+ * call and image, so the same picture read twice is shown twice. The row sits
+ * a millisecond after the result it belongs to: the old window orders rows of
+ * one moment by id, and `image:` would come before `tool-result:`.
+ *
+ * `payloadType` is the old Web's agent-message envelope type (its
+ * `AGENT_MESSAGE_PAYLOAD_TYPE`): the image branch of its normalizer reads
+ * only that one. This module keeps no imports, so the caller names it.
  */
-export function projectToolImages(rawTool: unknown, createdAt: number): LegacyMessageItem[] {
+export function projectToolImages(rawTool: unknown, resultAt: number, payloadType: string): LegacyMessageItem[] {
     if (!isRecord(rawTool)) return []
     const callId = nonEmptyString((rawTool as ToolCallRecordLike).callId)
     if (!callId || !Array.isArray((rawTool as ToolCallRecordLike).output)) return []
@@ -1867,7 +1873,7 @@ export function projectToolImages(rawTool: unknown, createdAt: number): LegacyMe
             content: {
                 role: 'agent',
                 content: {
-                    type: 'event',
+                    type: payloadType,
                     data: {
                         type: 'generated-image',
                         imageId,
@@ -1879,7 +1885,7 @@ export function projectToolImages(rawTool: unknown, createdAt: number): LegacyMe
                 },
                 meta: { sentFrom: 'cli' }
             },
-            createdAt,
+            createdAt: resultAt + 1,
             invokedAt: null,
             role: 'assistant',
             text: null

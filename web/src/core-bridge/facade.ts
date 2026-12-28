@@ -1636,7 +1636,7 @@ function transcriptRows(page: TranscriptPage, cut: number | null): PageRow[] {
             const resultRow = projectToolResultMessage(call.tool, call.completedAt)
             if (resultRow) rows.push({ ...(resultRow as unknown as PageRow), invokedAt: null })
             // An image the tool returned follows its result row (`image:<call>:<image>`).
-            for (const image of projectToolImages(call.tool, call.completedAt)) {
+            for (const image of projectToolImages(call.tool, call.completedAt, AGENT_MESSAGE_PAYLOAD_TYPE)) {
                 rows.push(image as unknown as PageRow)
             }
         }

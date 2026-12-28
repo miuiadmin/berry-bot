@@ -39,6 +39,7 @@
  * touches the old ApiClient.
  */
 
+import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@berry/protocol'
 import type { SyncEvent } from '@/types/api'
 import {
     isRecord,
@@ -870,7 +871,7 @@ export class CoreEventHub {
         }
         // An image the tool returned follows its result row, by the file the
         // hub keeps it as.
-        for (const image of projectToolImages(toolRecord, timestamp)) {
+        for (const image of projectToolImages(toolRecord, timestamp, AGENT_MESSAGE_PAYLOAD_TYPE)) {
             this.emitSyntheticMessage(sessionId, image.id, image.createdAt, image.content as Record<string, unknown>, { text: null })
         }
     }

@@ -1354,14 +1354,14 @@ describe('a prompt the hub gave up on', () => {
                 { type: 'image', source: { type: 'base64', data: 'iVBORw0KGgo=', media_type: 'image/png' } }
             ]
         }
-        const rows = projectToolImages(tool, 1300)
+        const rows = projectToolImages(tool, 1300, 'codex')
         expect(rows.map((row) => row.id)).toEqual(['image:c9:file_imgabc'])
-        expect(rows[0]!.createdAt).toBe(1300)
+        expect(rows[0]!.createdAt).toBe(1301)
         expect(rows[0]!.invokedAt).toBeNull()
         expect(rows[0]!.content).toEqual({
             role: 'agent',
             content: {
-                type: 'event',
+                type: 'codex',
                 data: {
                     type: 'generated-image',
                     imageId: 'file_imgabc',
@@ -1374,8 +1374,8 @@ describe('a prompt the hub gave up on', () => {
             meta: { sentFrom: 'cli' }
         })
         // The same picture in another call is its own row; no output, no rows.
-        expect(projectToolImages({ ...tool, callId: 'c10' }, 1).map((row) => row.id)).toEqual(['image:c10:file_imgabc'])
-        expect(projectToolImages({ ...tool, output: 'text only' }, 1)).toEqual([])
-        expect(projectToolImages({ callId: 'c11' }, 1)).toEqual([])
+        expect(projectToolImages({ ...tool, callId: 'c10' }, 1, 'codex').map((row) => row.id)).toEqual(['image:c10:file_imgabc'])
+        expect(projectToolImages({ ...tool, output: 'text only' }, 1, 'codex')).toEqual([])
+        expect(projectToolImages({ callId: 'c11' }, 1, 'codex')).toEqual([])
     })
 })
