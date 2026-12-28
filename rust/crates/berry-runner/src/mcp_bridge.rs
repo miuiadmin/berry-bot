@@ -1,8 +1,9 @@
 //! `berry-runner mcp-bridge`: a minimal stdio MCP server for ACP agents that
 //! keep Berry Bot's extra tools off their own protocol (DSH).
 //!
-//! Only `skill_lookup` is served for now: old DSH launchers passed a Berry MCP
-//! bridge whose main DSH-visible tool was loading a `$skill` by exact name.
+//! Serves `skill_lookup` (the main DSH-visible tool old launchers got from a
+//! Berry MCP bridge) and `display_image` (show a local image to the user; the
+//! image travels back as an MCP image block → ACP content → hub file → old Web).
 //! The process speaks newline-delimited JSON-RPC (MCP stdio transport), exits
 //! when stdin closes, and never logs to stdout.
 
@@ -51,12 +52,35 @@ fn tool_list() -> Value {
                     "required": ["name"],
                     "additionalProperties": false
                 }
+            },
+            {
+                "name": "display_image",
+                "title": "Display Image",
+                "description": "Display a local image file to the human user in Berry Bot. The file is shown to the user, not returned to the model for inspection. Use an absolute path (or a path relative to the session working directory).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "description": "Filesystem path of the local image to display to the human user"
+                        },
+                        "title": {
+                            "type": "string",
+                            "description": "Optional display title or filename shown to the human user"
+                        }
+                    },
+                    "required": ["path"],
+                    "additionalProperties": false
+                }
             }
         ]
     })
 }
 
 fn call_tool(name: &str, arguments: &Value, cwd: &Path) -> Value {
+    if name == "display_image" {
+        return display_image(arguments, cwd);
+    }
     if name != "skill_lookup" {
         return json!({
             "content": [{"type": "text", "text": format!("Unknown tool: {name}")}],
@@ -92,6 +116,101 @@ fn call_tool(name: &str, arguments: &Value, cwd: &Path) -> Value {
             "isError": true
         }),
     }
+}
+
+/// Largest image `display_image` will send back inline (the hub keeps tool
+/// images as session files; its inline payload cap is 8 MiB, base64 inflates
+/// by a third).
+const MAX_DISPLAY_IMAGE_BYTES: u64 = 4 * 1024 * 1024;
+
+fn sniff_display_image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return Some("image/png");
+    }
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some("image/jpeg");
+    }
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return Some("image/gif");
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    if bytes.starts_with(b"BM") {
+        return Some("image/bmp");
+    }
+    if bytes.len() >= 12
+        && &bytes[4..8] == b"ftyp"
+        && (&bytes[8..12] == b"avif" || &bytes[8..12] == b"avis")
+    {
+        return Some("image/avif");
+    }
+    None
+}
+
+fn fail(message: impl Into<String>) -> Value {
+    json!({
+        "content": [{"type": "text", "text": message.into()}],
+        "isError": true
+    })
+}
+
+fn display_image(arguments: &Value, cwd: &Path) -> Value {
+    let raw_path = arguments
+        .get("path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|path| !path.is_empty() && path.chars().count() <= 4096);
+    let Some(raw_path) = raw_path else {
+        return fail("An image path is required.");
+    };
+    let candidate = if Path::new(raw_path).is_absolute() {
+        PathBuf::from(raw_path)
+    } else {
+        cwd.join(raw_path)
+    };
+    let Ok(path) = std::fs::canonicalize(&candidate) else {
+        return fail(format!("Failed to display image: file not found: {raw_path}"));
+    };
+    let Ok(metadata) = std::fs::metadata(&path) else {
+        return fail(format!("Failed to display image: cannot read {raw_path}"));
+    };
+    if !metadata.is_file() {
+        return fail("Failed to display image: not a regular file");
+    }
+    if metadata.len() == 0 || metadata.len() > MAX_DISPLAY_IMAGE_BYTES {
+        return fail(format!(
+            "Failed to display image: file must be between 1 byte and {} bytes",
+            MAX_DISPLAY_IMAGE_BYTES
+        ));
+    }
+    let Ok(bytes) = std::fs::read(&path) else {
+        return fail(format!("Failed to display image: cannot read {raw_path}"));
+    };
+    let Some(mime) = sniff_display_image_mime(&bytes) else {
+        return fail("Failed to display image: unsupported image content");
+    };
+    let title = arguments
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .map(String::from);
+    let file_name = title.unwrap_or_else(|| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .map(String::from)
+            .unwrap_or_else(|| "image".to_string())
+    });
+    use base64::Engine as _;
+    let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    json!({
+        "content": [
+            {"type": "text", "text": format!("Displayed image: {file_name}")},
+            {"type": "image", "data": data, "mimeType": mime}
+        ],
+        "isError": false
+    })
 }
 
 fn answer(id: Value, result: Value) -> Value {
