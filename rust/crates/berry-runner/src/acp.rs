@@ -919,9 +919,10 @@ fn suffix_prefix_overlap(base: &str, next: &str) -> usize {
         .unwrap_or(0)
 }
 
-/// The ACP MCP server list for a session. DSH gets Berry's tiny stdio
-/// bridge (today `skill_lookup`); other agents have their own tools.
-fn mcp_servers_for(flavor: Option<&'static str>, cwd: &str) -> Value {
+/// The ACP MCP server list for a session. DSH gets Berry's stdio bridge
+/// (`skill_lookup`, `display_image`, and a bot's tools on its home chat);
+/// other agents have their own tools.
+fn mcp_servers_for(flavor: Option<&'static str>, cwd: &str, ctx: &TurnContext) -> Value {
     if flavor != Some("dsh") {
         return json!([]);
     }
@@ -931,11 +932,30 @@ fn mcp_servers_for(flavor: Option<&'static str>, cwd: &str) -> Value {
     if !exe.is_absolute() {
         return json!([]);
     }
+    let mut args = vec![
+        "mcp-bridge".to_string(),
+        "--cwd".to_string(),
+        cwd.to_string(),
+        "--session".to_string(),
+        ctx.session_id.clone(),
+    ];
+    let mut env: Vec<Value> = Vec::new();
+    if let Some(bot) = ctx.bot.as_ref() {
+        args.push("--bot".to_string());
+        args.push(bot.id.clone());
+        if let Some(origin) = crate::bot_launch::hub_url() {
+            env.push(json!({"name": "BERRY_API_URL", "value": origin}));
+            for (key, value) in crate::bot_launch::agent_env(bot, &ctx.session_id) {
+                env.push(json!({"name": key, "value": value}));
+            }
+            env.push(json!({"name": "BERRY_SESSION_TOKEN", "value": bot.tool_token}));
+        }
+    }
     json!([{
         "name": "berry",
         "command": exe.to_string_lossy(),
-        "args": ["mcp-bridge", "--cwd", cwd],
-        "env": []
+        "args": args,
+        "env": env
     }])
 }
 
@@ -2845,6 +2865,11 @@ impl AcpAdapter {
     /// and routes go: a turn asking for anything else starts a new process.
     fn warm_fingerprint(&self, ctx: &TurnContext) -> String {
         let launch = serde_json::to_string(&ctx.model_launch).unwrap_or_default();
+        let bot = ctx
+            .bot
+            .as_ref()
+            .map(|bot| format!("{}|{}|{}", bot.id, bot.name, bot.tool_token))
+            .unwrap_or_default();
         // `expires_at` slides forward on every prompt; the token and its
         // gateways are what the overlay actually carries.
         let relay = ctx
@@ -2860,7 +2885,7 @@ impl AcpAdapter {
             })
             .unwrap_or_default();
         format!(
-            "{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}",
             self.flavor.unwrap_or(""),
             ctx.session_config
                 .permission_mode
@@ -2871,7 +2896,8 @@ impl AcpAdapter {
                 .map(|path| path.to_string_lossy().to_string())
                 .unwrap_or_default(),
             launch,
-            relay
+            relay,
+            bot
         )
     }
 
@@ -3377,7 +3403,7 @@ impl AgentAdapter for AcpAdapter {
             let params = json!({
                 "sessionId": native,
                 "cwd": cwd,
-                "mcpServers": mcp_servers_for(self.flavor, &cwd),
+                "mcpServers": mcp_servers_for(self.flavor, &cwd, &ctx),
             });
             // Long: an agent may replay a whole transcript before it answers.
             // What it replays is history, not this turn.
@@ -3477,7 +3503,7 @@ impl AgentAdapter for AcpAdapter {
         if session_id.is_none() {
             let new_params = json!({
                 "cwd": cwd,
-                "mcpServers": mcp_servers_for(self.flavor, &cwd),
+                "mcpServers": mcp_servers_for(self.flavor, &cwd, &ctx),
             });
             let new_res = match start_request(
                 &conn,
