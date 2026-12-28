@@ -327,7 +327,10 @@ export default defineConfig({
             injectManifest: {
                 // Exclude legacy `.woff` fonts and lazy KaTeX `.woff2` fonts (cached
                 // via CacheFirst on first math render in src/sw.ts).
-                globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
+                // The wasm core (berry_client_wasm_bg-*.wasm, ~2.4 MB) is precached too
+                // (K2-4): an offline cold start gets it from the SW instead of a network
+                // miss, and it is content-hashed under assets/ like every other entry.
+                globPatterns: ['**/*.{js,css,html,ico,png,svg,wasm}'],
                 // All precached assets under assets/ are content-hashed.
                 dontCacheBustURLsMatching: /^assets\//,
                 // Keep SW install lean on weak networks: exclude heavy on-demand
