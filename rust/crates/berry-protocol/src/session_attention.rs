@@ -159,7 +159,10 @@ pub fn has_unseen_content(content_revision: i64, read_revision: i64, tail_follow
     !tail_followed && content_revision > read_revision
 }
 
-fn manual_unread_effective(summary: &SessionAttentionSummary, manual: ManualUnreadOverride) -> bool {
+fn manual_unread_effective(
+    summary: &SessionAttentionSummary,
+    manual: ManualUnreadOverride,
+) -> bool {
     match manual {
         ManualUnreadOverride::Marked => true,
         ManualUnreadOverride::None => false,
@@ -305,7 +308,10 @@ pub fn session_job_state(
             now,
         ));
     }
-    Some(attached_job_primary_state(summary.attached_job.as_ref(), now))
+    Some(attached_job_primary_state(
+        summary.attached_job.as_ref(),
+        now,
+    ))
 }
 
 pub fn has_running_attached_job(summary: &SessionAttentionSummary) -> bool {
@@ -327,11 +333,13 @@ pub fn has_unarchived_job(summary: &SessionAttentionSummary) -> bool {
 }
 
 pub fn has_in_progress_job_session(summary: &SessionAttentionSummary, now: i64) -> bool {
-    has_unarchived_job(summary) && session_job_state(summary, Some(now)) == Some(JobPrimaryState::Live)
+    has_unarchived_job(summary)
+        && session_job_state(summary, Some(now)) == Some(JobPrimaryState::Live)
 }
 
 pub fn has_stale_attached_job(summary: &SessionAttentionSummary, now: i64) -> bool {
-    has_running_attached_job(summary) && session_job_state(summary, Some(now)) == Some(JobPrimaryState::Stale)
+    has_running_attached_job(summary)
+        && session_job_state(summary, Some(now)) == Some(JobPrimaryState::Stale)
 }
 
 // ---------------------------------------------------------------------------

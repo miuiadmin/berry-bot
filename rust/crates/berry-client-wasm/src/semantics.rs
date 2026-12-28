@@ -81,7 +81,10 @@ pub fn session_attention_json(
 
 /// The row's job verdict as of `now` on the hub's clock: `live`, `stale`,
 /// `none`, or absent (`None`) when there is no clock sample.
-pub fn session_job_state_json(summary_json: &str, now: Option<i64>) -> Result<Option<&'static str>, String> {
+pub fn session_job_state_json(
+    summary_json: &str,
+    now: Option<i64>,
+) -> Result<Option<&'static str>, String> {
     let summary = summary(summary_json)?;
     Ok(session_job_state(&summary, now).map(JobPrimaryState::as_str))
 }
@@ -147,9 +150,10 @@ mod tests {
             {"id": "live", "active": true, "lastUserMessageAt": 100},
             {"id": "stopped", "active": false, "lastUserMessageAt": 500}
         ]);
-        let sorted: Value =
-            serde_json::from_str(&sort_sessions_json(&rows.to_string(), "last-message", true).unwrap())
-                .unwrap();
+        let sorted: Value = serde_json::from_str(
+            &sort_sessions_json(&rows.to_string(), "last-message", true).unwrap(),
+        )
+        .unwrap();
         let ids: Vec<&str> = sorted
             .as_array()
             .unwrap()
@@ -189,7 +193,10 @@ mod tests {
             session_job_state_json(&with_job, Some(10_000)).unwrap(),
             Some("live")
         );
-        assert_eq!(attached_job_claim_json("null", Some(10_000)).unwrap(), Some("none"));
+        assert_eq!(
+            attached_job_claim_json("null", Some(10_000)).unwrap(),
+            Some("none")
+        );
         assert_eq!(attached_job_claim_json("", None).unwrap(), None);
     }
 }
