@@ -718,7 +718,7 @@
   - 思考块 → 它的 `thinking.settled` 事件，`id` 规则同 `/transcript`（同 `streamId` 只有最新一块用裸 id，更早的带 `#<seq>` 后缀）。
   - 行的来源：`messages.event_seq` 列（`0024`）记着事件 seq；**没有 `event_seq` 的旧行**（迁入历史/回滚期间旧构建写的行）在首次读时按「时间戳不晚于它的最后一个可见事件（工具/思考/消息落定/回合边界/队列事件）」定 seq 并写回该列；没有更早事件时为 `0`。同 seq 的行按 `(createdAt, rank, id)` 排（rank：message 0 / toolCall 1 / toolResult 2 / reasoning 3）。
 - **响应**（camelCase；类型在 `berry-hub/src/timeline.rs`，与 `/transcript` 同属中枢输出，不入 protocol schema）：
-  `{kind:"timeline", epoch, rows:[TimelineRow], nextBefore?, nextAfter?, hasMoreBefore, hasMoreAfter, head?:{seq,at}, lastSeq, transcriptSeq}`。
+  `{kind:"timeline", epoch, rows:[TimelineRow], nextBefore?, nextAfter?, hasMoreBefore, hasMoreAfter, head?:{seq,at}, lastSeq, lastEventAt?, transcriptSeq}`。
   `TimelineRow` 是按 `kind` 区分的 tagged union：
   - `{kind:"message", seq, id, localId, role, content, createdAt, invokedAt, deliveryState}`；
   - `{kind:"toolCall", seq, callId, startedAt, tool:ToolCallRecord}`；
@@ -726,7 +726,7 @@
   - `{kind:"reasoning", seq, id, streamId, itemId?, startedAt, settledAt, text}`。
 - **游标**：`before` / `after` 是 `epoch:seq` 字符串，**互斥边界**（不含 seq 等于该值，除非同 seq 组内按 tie 排序的语义——当前端点以整组 seq 为页边界）。两个都不给 → 最新 `limit` 行（行数，工具调用与思考块都算；整组 seq 不拆页，所以一页可能略多于 `limit`）；只给 `before` → 该 seq 之前最新 `limit` 行；只给 `after` → 该 seq 之后最早 `limit` 行；两个都给 → 开区间内最新 `limit` 行。`limit` 默认 50，clamp 1..500。
   - `nextBefore` 是所返回页最旧行的 `epoch:seq`（下次 `before=` 它读到更旧的行）；`nextAfter` 是最新行的 `epoch:seq`（下次 `after=` 它读到更新的行）；`hasMoreBefore` / `hasMoreAfter` 说该方向是否还有行。
-  - `head` 是当前 epoch 最新 **message** 行的 `{seq: event_seq, at: createdAt}`（供客户端头部/同步水位用）。
+  - `head` 是当前 epoch 最新 **message** 行的 `{seq: event_seq, at: createdAt}`（供客户端头部用）；`lastSeq` 是日志头（含 tool/thinking 行），`lastEventAt` 是其时间戳——旧壳的 `snapshotHead` 必须取 `(lastEventAt, lastSeq)`（并覆盖本页游标/行），不能只取 `head`，否则活跃回合的 tool 行会让 `nextAfter > snapshotHead` 被窗口判成越界而反复报「没能加载最新消息」。
   - 游标的 epoch ≠ 会话当前 epoch → 200 `{kind:"snapshot_required", reason:"epoch_changed", epoch, rows:[], …}`（回溯/分叉/清空换 epoch 后调用方应重建窗口）；游标格式非法 → 400 `invalid_cursor`。
 - 鉴权/namespace 同 `/messages`（跨 namespace 404 `session_not_found`）。
 - 旧客户端兼容：`/messages`（含 `order=position`）与 `/transcript` 继续服务。**桥接 `getMessages` 已改为只读本端点**（`836132c1`）：一次请求，行映射回旧壳的行（message 原样；toolCall→`tool-call:<id>`；toolResult→`tool-result:<id>` + `image:<call>:<img>`；reasoning→`live-stream:<id>`），游标/`head`/`hasMore` 直取响应；`BEFORE_ANY_SEQ`、transcript 预算、300 行截断、「没有 transcript 就给消息」均已删；`snapshot_required` → 空 `reset` 页（取新 epoch）；游标时间 clamp 到请求的 `beforeAt`/`afterAt` 使旧窗口的 `(at, seq)` 比较随日志 seq 单调。旧窗口缓存版本已 bump（旧投影 seq 游标一次性丢弃）。

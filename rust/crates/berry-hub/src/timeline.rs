@@ -194,6 +194,12 @@ pub struct TimelineResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub head: Option<TimelineHead>,
     pub last_seq: i64,
+    /// The timestamp of the journal head (`last_seq`), so a reader can pair
+    /// `(last_event_at, last_seq)` as a position that bounds every row of the
+    /// snapshot — the hub's `head` is the newest *message* row only and may
+    /// sit behind tool/thinking rows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_event_at: Option<i64>,
     pub transcript_seq: i64,
 }
 
@@ -221,6 +227,7 @@ fn snapshot_required(session: &SessionRow, reason: &str) -> TimelineResponse {
         has_more_after: false,
         head: None,
         last_seq: session.last_seq,
+        last_event_at: session.last_event_at,
         transcript_seq: session.transcript_seq,
     }
 }
@@ -382,6 +389,7 @@ pub async fn read(
         has_more_after,
         head,
         last_seq: session.last_seq,
+        last_event_at: session.last_event_at,
         transcript_seq: session.transcript_seq,
     })
 }

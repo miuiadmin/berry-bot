@@ -1711,6 +1711,36 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
     const lastProjected = projected.length > 0 ? projected[projected.length - 1]! : null
     const lastProjectedPos = lastProjected ? positionOfMessage(lastProjected) : null
     const headPos = hubHead ?? lastProjectedPos
+    // The old shell compares `(at, seq)` positions and uses `snapshotHead` as
+    // the bound every cursor of this page must stay inside. The hub's
+    // `lastSeq` is the journal head (tool calls / thinking included), while
+    // `head` is only the newest message row; an active turn's later tool rows
+    // put `nextAfter` past the message head and the old catch-up rejected the
+    // page ("Message tail cursor outside snapshot"). Pair `lastSeq` with the
+    // latest event time and include the page's own rows/cursor so the bound
+    // holds whether the mock omitted `lastEventAt` or a row is newer still.
+    const lastEventAt = asFiniteNumber(raw.lastEventAt)
+    const lastSeq = asFiniteNumber(raw.lastSeq)
+    const rowSeqMax = messages.reduce((max, row) => (
+        typeof row.seq === 'number' && Number.isFinite(row.seq) ? Math.max(max, row.seq) : max
+    ), 0)
+    const snapshotSeq = Math.max(
+        0,
+        hubHead?.seq ?? 0,
+        lastProjectedPos?.seq ?? 0,
+        lastSeq ?? 0,
+        nextBeforeSeq ?? 0,
+        nextAfterSeq ?? 0,
+        rowSeqMax
+    )
+    const snapshotAt = Math.max(
+        0,
+        hubHead?.at ?? 0,
+        lastEventAt ?? 0,
+        lastAt ?? 0,
+        afterAt ?? 0
+    )
+    const snapshotHead = snapshotSeq > 0 ? { at: snapshotAt, seq: snapshotSeq } : headPos
 
     if (direction === 'latest') {
         const page = {
@@ -1724,8 +1754,8 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
                 : null,
             nextAfterSeq: null,
             nextAfterAt: null,
-            snapshotHeadSeq: headPos?.seq ?? null,
-            snapshotHeadAt: headPos?.at ?? null,
+            snapshotHeadSeq: snapshotHead?.seq ?? null,
+            snapshotHeadAt: snapshotHead?.at ?? null,
             hasMore: raw.hasMoreBefore === true,
             // A page served at the tail is read through the head it was cut at —
             // the old hub's rule, and the only thing that moves the read
@@ -1749,8 +1779,8 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
                 : null,
             nextAfterSeq: null,
             nextAfterAt: null,
-            snapshotHeadSeq: lastProjectedPos?.seq ?? null,
-            snapshotHeadAt: lastProjectedPos?.at ?? null,
+            snapshotHeadSeq: snapshotHead?.seq ?? null,
+            snapshotHeadAt: snapshotHead?.at ?? null,
             hasMore: raw.hasMoreBefore === true
         }
         return { body: { messages, page } }
@@ -1767,8 +1797,8 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
         nextAfterAt: nextAfterSeq !== null
             ? Math.max(lastAt ?? firstAt ?? 0, afterAt ?? Number.MIN_SAFE_INTEGER)
             : null,
-        snapshotHeadSeq: headPos?.seq ?? null,
-        snapshotHeadAt: headPos?.at ?? null,
+        snapshotHeadSeq: snapshotHead?.seq ?? null,
+        snapshotHeadAt: snapshotHead?.at ?? null,
         hasMore: raw.hasMoreAfter === true
     }
     return { body: { messages, page } }

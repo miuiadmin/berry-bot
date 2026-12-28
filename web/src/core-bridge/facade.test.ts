@@ -405,7 +405,7 @@ describe('legacy route table — messages pagination (timeline cursor)', () => {
             messageRow('m2', 3, 1030, { role: 'assistant', content: { type: 'text', text: '答案' } })
         ]
         const h = createHarness(withTimeline(timelineBody({
-            rows, nextBefore: '7:2', head: { seq: 3, at: 1030 }, hasMoreBefore: true
+            rows, nextBefore: '7:2', head: { seq: 3, at: 1030 }, lastSeq: 3, lastEventAt: 1030, hasMoreBefore: true
         })))
         const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20&withRowHashes=1&minConversation=1')
         const req = h.requests.find((r) => r.path === '/api/v1/sessions/s1/timeline')!
@@ -471,6 +471,26 @@ describe('legacy route table — messages pagination (timeline cursor)', () => {
         })
         expect(page.readThroughRevision).toBeUndefined()
         expect(h.facade.diagnostics.messagesAfterFallback).toBe(0)
+    })
+
+    it('after page snapshot head covers tool rows newer than the newest message row', async () => {
+        const tool = { callId: 'call_late', name: 'Bash', kind: 'execute', status: 'completed', input: { command: 'true' }, output: 'ok' }
+        const rows = [
+            messageRow('m10', 10, 1000),
+            { kind: 'toolCall', seq: 20, callId: 'call_late', startedAt: 2000, tool },
+            { kind: 'toolResult', seq: 30, callId: 'call_late', completedAt: 3000, tool }
+        ]
+        const h = createHarness(withTimeline(timelineBody({
+            rows, nextAfter: '7:30', hasMoreAfter: false,
+            // The hub's `head` is the newest message row only (seq 10), while
+            // the journal head (and the page's nextAfter) is the tool result.
+            head: { seq: 10, at: 1000 }, lastSeq: 30, lastEventAt: 3000
+        })))
+        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?afterAt=900&afterSeq=9&limit=20')
+        expect(res.json.page).toMatchObject({
+            direction: 'after', nextAfterSeq: 30, nextAfterAt: 3000,
+            snapshotHeadSeq: 30, snapshotHeadAt: 3000
+        })
     })
 
     it('maps tool calls, results with their images, and thinking blocks into the old rows', async () => {
