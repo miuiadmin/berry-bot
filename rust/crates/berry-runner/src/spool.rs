@@ -17,7 +17,7 @@
 //! Corruption tolerance: unparseable lines are skipped (and logged) on load;
 //! duplicate event ids collapse to one entry.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
@@ -442,6 +442,10 @@ struct OutboxState {
 pub struct Outbox {
     spool: Option<std::sync::Arc<Spool>>,
     state: Mutex<OutboxState>,
+    /// Command receipts the hub never got because no connection was attached
+    /// (a turn that ended while the hub was away): the latest receipt per
+    /// command, sent on the next connection after hello.
+    pending_receipts: Mutex<HashMap<String, String>>,
     /// Woken whenever a connection is attached again.
     live_again: tokio::sync::Notify,
     /// Woken whenever the attached connection goes away.
@@ -456,9 +460,51 @@ impl Outbox {
                 tx: None,
                 replaying: false,
             }),
+            pending_receipts: Mutex::new(HashMap::new()),
             live_again: tokio::sync::Notify::new(),
             gone: tokio::sync::Notify::new(),
         })
+    }
+
+    /// Send a command receipt frame; when there is no connection (or its
+    /// queue is gone) keep the latest receipt for `command_id` and send it
+    /// once the next connection is up. A turn belongs to the runner across a
+    /// drop, so the hub must still learn how its command ended.
+    pub async fn send_receipt_frame(&self, command_id: &str, text: String) -> bool {
+        let tx = lock_or_recover(&self.state).tx.clone();
+        if let Some(tx) = tx
+            && tx.send(text.clone()).await.is_ok()
+        {
+            lock_or_recover(&self.pending_receipts).remove(command_id);
+            return true;
+        }
+        lock_or_recover(&self.pending_receipts).insert(command_id.to_string(), text);
+        false
+    }
+
+    /// Send receipts kept while disconnected on the attached connection.
+    pub async fn flush_receipt_frames(&self) {
+        loop {
+            let next = {
+                let pending = lock_or_recover(&self.pending_receipts);
+                pending
+                    .iter()
+                    .next()
+                    .map(|(id, text)| (id.clone(), text.clone()))
+            };
+            let Some((id, text)) = next else {
+                break;
+            };
+            let tx = lock_or_recover(&self.state).tx.clone();
+            let sent = match tx {
+                Some(tx) => tx.send(text).await.is_ok(),
+                None => false,
+            };
+            if !sent {
+                break;
+            }
+            lock_or_recover(&self.pending_receipts).remove(&id);
+        }
     }
 
     pub fn spool(&self) -> Option<std::sync::Arc<Spool>> {
