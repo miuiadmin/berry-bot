@@ -15,6 +15,8 @@ const paths = {
     sharedPkg: 'shared/package.json',
     hubPkg: 'hub/package.json',
     webPkg: 'web/package.json',
+    rustCargo: 'rust/Cargo.toml',
+    rustLock: 'rust/Cargo.lock',
 };
 
 describe('updateReleaseVersions', () => {

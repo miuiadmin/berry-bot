@@ -6,16 +6,18 @@ Berry Bot 采用**双轨版本模型**：所有终端与服务端共享同一套
 
 ## 1. 统一应用版本（App Version）
 
-Web、Android、Runner/CLI、Hub、iOS 与共享协议包全部使用统一的语义化版本号（起始版本：`0.1.0`，发布标签：`v0.1.0`）：
+Web、Android、Runner/CLI、Hub、iOS、Rust workspace 与共享协议包全部使用统一的语义化版本号（当前 `0.2.87`；首次发布为 `0.1.0`）：
 
 | 组件 | 版本真相源 | 说明 |
 |---|---|---|
 | Shared (`@berry/protocol`) | `shared/src/buildInfo.ts` (`APP_VERSION`) | 单一代码真相源，Web 构建期自动注入为 `__APP_VERSION__` |
-| Hub (`berry-hub`) | `BERRY_BUILD_TAG` / `hub/package.json` | `/health` 返回 `version` 字段；部署脚本写入 `v0.1.0` |
-| Runner / CLI | `cli/package.json` | `berry-bot --version` 输出 `berry-bot version: 0.1.0 (api v1)` |
+| Hub (`berry-hub`) | `shared/src/buildInfo.ts` (`APP_VERSION`) / `rust/Cargo.toml` | `/health` 返回统一 `version`（`BERRY_HUB_VERSION` 可覆盖）；Rust workspace 版本与 APP_VERSION 同步 |
+| Runner / CLI | `shared/src/buildInfo.ts` (`APP_VERSION`) / `rust/Cargo.toml` / `cli/package.json` | 语义版本与 APP_VERSION 同步；构建身份另由 `BERRY_BUILD_LABEL`（提交短哈希，`buildLabel`/`runnerBuild`）标识，界面显示语义版本、构建名只作构建标记 |
 | Web UI | `shared/src/buildInfo.ts` (`__APP_VERSION__`) | 与 Hub 打包为单二进制内嵌静态资源 |
 | Berry Bot Android 客户端 | `android/gradle.properties` & CI `-PberryVersionName` | `versionName = 0.1.0`；`versionCode` 采用构建 Unix 时间戳（单调递增，保障覆盖升级） |
-| iOS | `ios/Berry.xcodeproj/project.pbxproj` | `MARKETING_VERSION = 0.1.0` |
+| iOS | `ios/Berry.xcodeproj/project.pbxproj` | `MARKETING_VERSION = 0.2.87`，随 release-version 脚本统一更新 |
+
+> 版本门禁：`bun cli/scripts/release-version.ts --check` 会核对 `shared/src/buildInfo.ts`、`cli/shared/hub/web` 的 `package.json`、Android、iOS 以及 `rust/Cargo.toml`（及存在时的 `rust/Cargo.lock` 工作区 crate）；发版递增用 `updateReleaseVersions` 一处改全。
 
 ### 版本号语义（SemVer）
 - 格式为 `MAJOR.MINOR.PATCH`。当前发布线固定为 `0.2.x`，其中 `x` 是补丁号（`PATCH`）。

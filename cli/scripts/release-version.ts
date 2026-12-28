@@ -1,5 +1,8 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+
+/** Every workspace crate in rust/Cargo.lock whose version follows the unified app version. */
+const CARGO_LOCK_CRATE = /(name = "berry-[^"]+"\nversion = ")[^"]+(")/g;
 
 /** Update release versions without changing native build numbers or Gradle overrides. */
 export function updateReleaseVersions(repoRoot: string, version: string, dryRun = false): string {
@@ -49,6 +52,21 @@ export function updateReleaseVersions(repoRoot: string, version: string, dryRun 
             'android/gradle.properties',
             /(^berryVersionName=)[^\r\n]+/m
         ),
+        // The Rust workspace (hub, runner, protocol, store, clients) carries the
+        // same unified app version; build identity stays the commit label.
+        updateVersionFile(
+            'rust/Cargo.toml',
+            /(^version = ")[^"\r\n]+(")/m
+        ),
+        ...(() => {
+            const lockPath = join(repoRoot, 'rust', 'Cargo.lock');
+            if (!existsSync(lockPath)) return [];
+            const before = readFileSync(lockPath, 'utf-8');
+            if ([...before.matchAll(CARGO_LOCK_CRATE)].length === 0) {
+                throw new Error(`Could not find workspace crate versions in rust/Cargo.lock`);
+            }
+            return [{ path: lockPath, content: before.replace(CARGO_LOCK_CRATE, `$1${version}$2`) }];
+        })(),
         // The other workspaces carry the same unified app version.
         ...[
             ['shared/package.json'],
@@ -92,6 +110,17 @@ export function checkReleaseVersions(repoRoot: string): string[] {
     const ios = [...read('ios/Berry.xcodeproj/project.pbxproj').matchAll(/^[ \t]*MARKETING_VERSION\s*=\s*([^;\r\n]+);/gm)].map((match) => match[1]!.trim());
     if (ios.length === 0) problems.push('ios/Berry.xcodeproj/project.pbxproj: no MARKETING_VERSION found');
     for (const value of ios) expect('ios/Berry.xcodeproj/project.pbxproj', value);
+    const cargo = /^version\s*=\s*"([^"]+)"/m.exec(read('rust/Cargo.toml'));
+    expect('rust/Cargo.toml', cargo?.[1]);
+    if (existsSync(join(repoRoot, 'rust', 'Cargo.lock'))) {
+        const locked = [...read('rust/Cargo.lock').matchAll(CARGO_LOCK_CRATE)];
+        if (locked.length === 0) problems.push('rust/Cargo.lock: no workspace crate versions found');
+        for (const match of locked) {
+            const name = /name = "([^"]+)"/.exec(match[0])?.[1] ?? '?';
+            const lockedVersion = /version = "([^"]+)"/.exec(match[0])?.[1];
+            expect(`rust/Cargo.lock:${name}`, lockedVersion);
+        }
+    }
     return problems;
 }
 

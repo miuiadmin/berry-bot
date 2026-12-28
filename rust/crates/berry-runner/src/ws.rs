@@ -548,6 +548,9 @@ async fn run_once_inner(
                     "buildPlatform": crate::upgrade::platform(),
                     "buildSha256": build_sha,
                     "buildLabel": crate::upgrade::build_label(),
+                    // Semantic app version (same unified version as web/hub);
+                    // buildLabel above is the commit build identity.
+                    "cliVersion": env!("CARGO_PKG_VERSION"),
                     "platform": match std::env::consts::OS {
                         "macos" => "darwin",
                         "windows" => "win32",
