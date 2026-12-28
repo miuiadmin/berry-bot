@@ -5,6 +5,7 @@ import {
     normalizeQuestionFields,
     normalizeSessionDto,
     projectAgentState,
+    projectArtifactImage,
     projectCoreMessage,
     projectMessageRow,
     projectMessages,
@@ -1469,5 +1470,31 @@ describe('a prompt the hub gave up on', () => {
         expect(projectToolImages({ ...tool, callId: 'c10' }, 1, 'codex').map((row) => row.id)).toEqual(['image:c10:file_imgabc'])
         expect(projectToolImages({ ...tool, output: 'text only' }, 1, 'codex')).toEqual([])
         expect(projectToolImages({ callId: 'c11' }, 1, 'codex')).toEqual([])
+    })
+})
+
+describe('artifact.image projection', () => {
+    it('shows an assistant image as the generated-image row of the file the hub kept it as', () => {
+        const row = projectArtifactImage(
+            { imageId: 'file_imgabc', fileName: 'image-49779094.png', mimeType: 'image/png', source: { type: 'file', file_id: 'file_imgabc', media_type: 'image/png' } },
+            'codex'
+        )
+        expect(row).toEqual({
+            id: 'image:file_imgabc',
+            content: {
+                role: 'agent',
+                content: {
+                    type: 'codex',
+                    data: { type: 'generated-image', imageId: 'file_imgabc', id: 'file_imgabc', fileName: 'image-49779094.png', mimeType: 'image/png' }
+                },
+                meta: { sentFrom: 'cli' }
+            }
+        })
+        // A media artifact (video/audio) keeps its type: the old card picks the renderer by MIME.
+        expect(projectArtifactImage({ imageId: 'file_vid1', fileName: 'clip.mp4', mimeType: 'video/mp4' }, 'codex')?.content)
+            .toMatchObject({ content: { data: { type: 'generated-image', imageId: 'file_vid1', mimeType: 'video/mp4' } } })
+        // No image id, nothing to show.
+        expect(projectArtifactImage({ fileName: 'x.png' }, 'codex')).toBeNull()
+        expect(projectArtifactImage(null, 'codex')).toBeNull()
     })
 })

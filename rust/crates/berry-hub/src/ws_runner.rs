@@ -126,23 +126,29 @@ fn validate_runner_event(event: &BerryEvent) -> Result<(), (&'static str, String
             format!("payload is not serializable: {err}"),
         )
     })?;
-    let inline_image = matches!(
-        &event.payload,
-        BerryEventPayload::ToolCompleted { tool } | BerryEventPayload::ToolFailed { tool }
-            if tool.output.as_ref().is_some_and(|output| {
+    // An image the runner still carries as bytes — in a tool result or as an
+    // assistant's own `artifact.image` — may exceed the ordinary event limit;
+    // the hub turns those bytes into a session file before it stores anything.
+    let is_inline_source = |source: &Value| {
+        matches!(
+            source.get("type").and_then(Value::as_str),
+            Some("base64") | Some("url")
+        )
+    };
+    let inline_image = match &event.payload {
+        BerryEventPayload::ToolCompleted { tool } | BerryEventPayload::ToolFailed { tool } => {
+            tool.output.as_ref().is_some_and(|output| {
                 matches!(output, Value::Array(blocks) if blocks.iter().any(|block| {
                     block.get("type").and_then(Value::as_str) == Some("image")
-                        && block
-                            .get("source")
-                            .is_some_and(|source| {
-                                matches!(
-                                    source.get("type").and_then(Value::as_str),
-                                    Some("base64") | Some("url")
-                                )
-                            })
+                        && block.get("source").is_some_and(is_inline_source)
                 }))
             })
-    );
+        }
+        BerryEventPayload::ArtifactImage { source, .. } => {
+            source.as_ref().is_some_and(is_inline_source)
+        }
+        _ => false,
+    };
     let max_payload = if inline_image {
         MAX_INLINE_IMAGE_PAYLOAD_BYTES
     } else {

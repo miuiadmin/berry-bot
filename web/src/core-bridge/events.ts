@@ -43,6 +43,7 @@ import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@berry/protocol'
 import type { SyncEvent } from '@/types/api'
 import {
     isRecord,
+    projectArtifactImage,
     projectCoreMessage,
     projectSession,
     projectThreadGoal,
@@ -1367,20 +1368,12 @@ export class CoreEventHub {
         const type = typeof payload.type === 'string' ? payload.type : ''
         const ts = this.eventTimestamp(event)
         if (type === 'artifact.image') {
-            const imageId = nonEmptyString(payload.imageId) ?? nonEmptyString(payload.image_id)
-            if (!imageId) {
+            const row = projectArtifactImage(payload, AGENT_MESSAGE_PAYLOAD_TYPE)
+            if (!row) {
                 this.countNoop(type)
                 return
             }
-            const fileName = nonEmptyString(payload.fileName) ?? nonEmptyString(payload.file_name) ?? imageId
-            const message = `Image generated: ${fileName}`
-            this.emitSyntheticMessage(
-                sessionId,
-                `image:${imageId}`,
-                ts,
-                this.legacyEventEnvelope({ type: 'message', message }),
-                { text: message }
-            )
+            this.emitSyntheticMessage(sessionId, row.id, ts, row.content, { text: null })
             return
         }
         if (type === 'artifact.diff') {
@@ -1537,15 +1530,13 @@ export class CoreEventHub {
 
         vm.raw.images.forEach((rawImage, index) => {
             if (!isRecord(rawImage)) return
-            const imageId = nonEmptyString(rawImage.imageId) ?? nonEmptyString(rawImage.image_id)
-            if (!imageId) return
-            const fileName = nonEmptyString(rawImage.fileName) ?? nonEmptyString(rawImage.file_name) ?? imageId
-            const message = `Image generated: ${fileName}`
+            const row = projectArtifactImage(rawImage, AGENT_MESSAGE_PAYLOAD_TYPE)
+            if (!row) return
             entries.push({
                 at: finiteNumber(rawImage.timestamp) ?? base + index,
-                id: `image:${imageId}`,
-                content: this.legacyEventEnvelope({ type: 'message', message }),
-                text: message
+                id: row.id,
+                content: row.content,
+                text: null
             })
         })
 

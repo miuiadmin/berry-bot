@@ -1910,6 +1910,41 @@ export function projectToolImages(rawTool: unknown, resultAt: number, payloadTyp
 }
 
 /**
+ * An image or media artifact an assistant announced (`artifact.image`) as
+ * the `generated-image` message the old Web shows inline. The hub keeps an
+ * inline image as a file of the session and the event names it
+ * (`imageId` = `file_img…`), which in core mode the page fetches from the
+ * hub's file endpoint. One row per image id, so a live event and the
+ * snapshot replay of the same artifact are one row. `payloadType` is the
+ * old Web's agent-message envelope type; this module keeps no imports.
+ */
+export function projectArtifactImage(
+    rawImage: unknown,
+    payloadType: string
+): { id: string; content: Record<string, unknown> } | null {
+    if (!isRecord(rawImage)) return null
+    const imageId = nonEmptyString(rawImage.imageId) ?? nonEmptyString(rawImage.image_id)
+    if (!imageId) return null
+    const fileName = nonEmptyString(rawImage.fileName) ?? nonEmptyString(rawImage.file_name) ?? imageId
+    const mimeType = nonEmptyString(rawImage.mimeType) ?? nonEmptyString(rawImage.mime_type)
+    const data: Record<string, unknown> = {
+        type: 'generated-image',
+        imageId,
+        id: imageId,
+        fileName
+    }
+    if (mimeType) data.mimeType = mimeType
+    return {
+        id: `image:${imageId}`,
+        content: {
+            role: 'agent',
+            content: { type: payloadType, data },
+            meta: { sentFrom: 'cli' }
+        }
+    }
+}
+
+/**
  * Both synthetic legacy messages for one ToolCallRecord (the call row always,
  * the result row only once it is terminal). Order is call → result.
  */

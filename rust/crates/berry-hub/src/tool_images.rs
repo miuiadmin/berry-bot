@@ -1,13 +1,15 @@
 //! Images a tool returned — the screenshot an agent read, a picture a tool
-//! made — kept as files of the session.
+//! made — and images an assistant put in its own answer, kept as files of
+//! the session.
 //!
-//! A runner reports them as base64 inside a tool result. The hub keeps each
-//! as a content-addressed file (its id made from the content, so the same
-//! picture is one file however often it is read), and the event it forwards
-//! and the transcript it reads name that file instead of carrying the bytes:
-//! the old Web shows such an image by its file id. The log keeps the runner's
-//! own event — the bytes with it — so the same is done, idempotently, for
-//! whatever was logged before.
+//! A runner reports them as base64 inside a tool result or an
+//! `artifact.image` event. The hub keeps each as a content-addressed file
+//! (its id made from the content, so the same picture is one file however
+//! often it is read), and the event it forwards and the transcript it reads
+//! name that file instead of carrying the bytes: the old Web shows such an
+//! image by its file id. The log keeps the runner's own event — the bytes
+//! with it — so the same is done, idempotently, for whatever was logged
+//! before.
 
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
@@ -34,13 +36,15 @@ pub fn file_id_of(sha256: &str) -> String {
     format!("file_img{}", &sha256[..40.min(sha256.len())])
 }
 
-/// Whether an event's tool output holds image blocks at all. Cheap, so the
-/// event path does no more for every other event.
+/// Whether an event carries an image this hub should keep: image blocks in a
+/// tool result, or an `artifact.image` whose source is still inline bytes.
+/// Cheap, so the event path does no more for every other event.
 pub fn event_holds_images(event: &BerryEvent) -> bool {
     match &event.payload {
         BerryEventPayload::ToolCompleted { tool } | BerryEventPayload::ToolFailed { tool } => {
             output_holds_images(tool.output.as_ref())
         }
+        BerryEventPayload::ArtifactImage { source, .. } => source.as_ref().is_some_and(is_inline_source),
         _ => false,
     }
 }
@@ -51,10 +55,19 @@ fn output_holds_images(output: Option<&Value>) -> bool {
         .any(|block| block.get("type").and_then(Value::as_str) == Some("image")))
 }
 
-/// The bytes and MIME type of an image block's source, or `None` when the
-/// block is no image the hub keeps (already a file, not base64, too large).
-fn image_bytes(block: &Value) -> Option<(Vec<u8>, Option<String>)> {
-    let source = block.get("source")?;
+/// A source that still carries the bytes (base64 or a data URL), as opposed
+/// to `{type:"file"}` naming a file that exists, or a `{kind:"viewed"}`
+/// description of a path.
+fn is_inline_source(source: &Value) -> bool {
+    matches!(
+        source.get("type").and_then(Value::as_str),
+        Some("base64") | Some("url")
+    )
+}
+
+/// The bytes and MIME type of a source value — an image block's `source`, or
+/// an `artifact.image`'s.
+fn source_bytes(source: &Value) -> Option<(Vec<u8>, Option<String>)> {
     match source.get("type").and_then(Value::as_str) {
         Some("base64") => {
             let data = source.get("data")?.as_str()?;
@@ -137,6 +150,103 @@ fn remembered() -> std::sync::MutexGuard<'static, HashSet<String>> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// The bytes an inline image carries, checked and named: the MIME type the
+/// source names when it is an image type, else sniffed from the bytes.
+fn bytes_and_mime(source: &Value, what: &str, session_id: &str) -> Option<(Vec<u8>, String)> {
+    let (bytes, named_mime) = source_bytes(source)?;
+    if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
+        tracing::warn!(
+            session_id = %session_id,
+            size = bytes.len(),
+            image = what,
+            "an image is not kept (empty or over 25 MiB)"
+        );
+        return None;
+    }
+    let mime = match named_mime.as_deref().map(str::trim) {
+        Some(named) if named.starts_with("image/") && named.len() <= 128 => named.to_string(),
+        _ => match sniff_mime(&bytes) {
+            Some(sniffed) => sniffed.to_string(),
+            None => {
+                tracing::debug!(
+                    session_id = %session_id,
+                    image = what,
+                    "an image of a type the hub cannot name is not kept"
+                );
+                return None;
+            }
+        },
+    };
+    Some((bytes, mime))
+}
+
+/// One kept image: its file id and the name it got.
+struct StoredImage {
+    id: String,
+    file_name: String,
+}
+
+/// Make the file for one image if it is not there yet. `label` names it in
+/// its file name (`Read-1a2b3c4d.png`); `metadata` says where it came from.
+async fn store_image(
+    state: &AppState,
+    namespace: &str,
+    session_id: &str,
+    label: &str,
+    bytes: &[u8],
+    mime: &str,
+    metadata: Value,
+) -> Option<StoredImage> {
+    let sha256 = crate::blobs::sha256_hex(bytes);
+    let id = file_id_of(&sha256);
+    let label: String = label
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(24)
+        .collect();
+    let file_name = format!(
+        "{}-{}.{}",
+        if label.is_empty() { "image" } else { &label },
+        &sha256[..8],
+        extension_of(mime)
+    );
+    if !is_remembered(&sha256) {
+        match state.store.get_file(&id).await {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                if let Err(err) = state.blobs.put_bytes(bytes).await {
+                    tracing::warn!(error = %err, session_id = %session_id, "an image could not be written");
+                    return None;
+                }
+                let new = NewFile {
+                    id: id.clone(),
+                    namespace: namespace.to_string(),
+                    user_id: None,
+                    session_id: Some(session_id.to_string()),
+                    filename: file_name.clone(),
+                    mime: mime.to_string(),
+                    size: bytes.len() as i64,
+                    sha256: sha256.clone(),
+                    metadata: Some(metadata),
+                };
+                match state.store.insert_file(new).await {
+                    Ok(_) => {}
+                    Err(err) => {
+                        // Another session kept the same picture a moment ago.
+                        tracing::debug!(error = %err, session_id = %session_id, "an image was kept by another write");
+                    }
+                }
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, session_id = %session_id, "an image could not be looked up");
+                return None;
+            }
+        }
+        remember(&sha256);
+    }
+    Some(StoredImage { id, file_name })
+}
+
 /// Keep one image of a tool's result: the file is made if it does not exist,
 /// and the block comes to name it. `None` leaves the block as it was.
 async fn keep_block(
@@ -147,87 +257,62 @@ async fn keep_block(
     tool_name: Option<&str>,
     block: &mut Value,
 ) -> bool {
-    let Some((bytes, named_mime)) = image_bytes(block) else {
+    let Some(source) = block.get("source") else {
         return false;
     };
-    if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
-        tracing::warn!(
-            session_id = %session_id,
-            size = bytes.len(),
-            "a tool returned an image that is not kept (empty or over 25 MiB)"
-        );
+    let Some((bytes, mime)) = bytes_and_mime(source, "tool result", session_id) else {
+        return false;
+    };
+    let metadata = json!({
+        "kind": "tool-image",
+        "callId": call_id,
+        "toolName": tool_name,
+    });
+    let label = tool_name.unwrap_or("image");
+    let Some(kept) = store_image(state, namespace, session_id, label, &bytes, &mime, metadata).await
+    else {
+        return false;
+    };
+    block["source"] = json!({ "type": "file", "file_id": kept.id, "media_type": mime });
+    block["image_id"] = json!(kept.id);
+    block["file_name"] = json!(kept.file_name);
+    true
+}
+
+/// Keep an assistant's own image (`artifact.image`) whose source still holds
+/// the bytes: the file is made, and the event comes to name it. An event
+/// whose source is already a file, or a description of a path, is left as it
+/// is.
+async fn keep_artifact_image(
+    state: &AppState,
+    namespace: &str,
+    session_id: &str,
+    image_id: &mut String,
+    file_name: &mut Option<String>,
+    mime_type: &mut Option<String>,
+    source: &mut Option<Value>,
+) -> bool {
+    let Some(src) = source.as_ref() else {
+        return false;
+    };
+    if !is_inline_source(src) {
         return false;
     }
-    let mime = match named_mime.as_deref().map(str::trim) {
-        Some(named) if named.starts_with("image/") && named.len() <= 128 => named.to_string(),
-        _ => match sniff_mime(&bytes) {
-            Some(sniffed) => sniffed.to_string(),
-            None => {
-                tracing::debug!(
-                    session_id = %session_id,
-                    "a tool returned an image of a type the hub cannot name; not kept"
-                );
-                return false;
-            }
-        },
+    let Some((bytes, mime)) = bytes_and_mime(src, "assistant image", session_id) else {
+        return false;
     };
-    let sha256 = crate::blobs::sha256_hex(&bytes);
-    let id = file_id_of(&sha256);
-    // `Read-1a2b3c4d.png`: the tool that returned it, the start of its
-    // content's hash, its type.
-    let label: String = tool_name
-        .unwrap_or("image")
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .take(24)
-        .collect();
-    let file_name = format!(
-        "{}-{}.{}",
-        if label.is_empty() { "image" } else { &label },
-        &sha256[..8],
-        extension_of(&mime)
-    );
-    if !is_remembered(&sha256) {
-        match state.store.get_file(&id).await {
-            Ok(Some(_)) => {}
-            Ok(None) => {
-                if let Err(err) = state.blobs.put_bytes(&bytes).await {
-                    tracing::warn!(error = %err, session_id = %session_id, "an image of a tool result could not be written");
-                    return false;
-                }
-                let new = NewFile {
-                    id: id.clone(),
-                    namespace: namespace.to_string(),
-                    user_id: None,
-                    session_id: Some(session_id.to_string()),
-                    filename: file_name.clone(),
-                    mime: mime.clone(),
-                    size: bytes.len() as i64,
-                    sha256: sha256.clone(),
-                    metadata: Some(json!({
-                        "kind": "tool-image",
-                        "callId": call_id,
-                        "toolName": tool_name,
-                    })),
-                };
-                match state.store.insert_file(new).await {
-                    Ok(_) => {}
-                    Err(err) => {
-                        // Another session kept the same picture a moment ago.
-                        tracing::debug!(error = %err, session_id = %session_id, "an image of a tool result was kept by another write");
-                    }
-                }
-            }
-            Err(err) => {
-                tracing::warn!(error = %err, session_id = %session_id, "an image of a tool result could not be looked up");
-                return false;
-            }
-        }
-        remember(&sha256);
-    }
-    block["source"] = json!({ "type": "file", "file_id": id, "media_type": mime });
-    block["image_id"] = json!(file_id_of(&sha256));
-    block["file_name"] = json!(file_name);
+    let metadata = json!({
+        "kind": "artifact-image",
+        "sourceImageId": image_id,
+    });
+    let Some(kept) = store_image(state, namespace, session_id, "image", &bytes, &mime, metadata).await
+    else {
+        return false;
+    };
+    *image_id = kept.id.clone();
+    *file_name = Some(kept.file_name);
+    *mime_type = Some(mime.clone());
+    *source = Some(json!({ "type": "file", "file_id": kept.id, "media_type": mime }));
     true
 }
 
@@ -285,6 +370,29 @@ pub async fn keep_for_event(
         BerryEventPayload::ToolCompleted { tool } | BerryEventPayload::ToolFailed { tool } => {
             keep_in_tool(state, namespace, session_id, tool).await
         }
+        BerryEventPayload::ArtifactImage {
+            image_id,
+            file_name,
+            mime_type,
+            source,
+            ..
+        } => {
+            if keep_artifact_image(
+                state,
+                namespace,
+                session_id,
+                image_id,
+                file_name,
+                mime_type,
+                source,
+            )
+            .await
+            {
+                1
+            } else {
+                0
+            }
+        }
         _ => 0,
     }
 }
@@ -318,22 +426,33 @@ mod tests {
             },
         );
         assert!(event_holds_images(&event));
-        let bytes = image_bytes(&block(json!({ "type": "base64", "data": PNG }))).expect("bytes");
+        let bytes = source_bytes(&json!({ "type": "base64", "data": PNG })).expect("bytes");
         assert_eq!(sniff_mime(&bytes.0), Some("image/png"));
         assert!(bytes.1.is_none());
-        let url = image_bytes(&block(
-            json!({ "type": "url", "url": format!("data:image/png;base64,{PNG}") }),
-        ))
-        .expect("bytes from a data url");
+        let url = source_bytes(&json!({ "type": "url", "url": format!("data:image/png;base64,{PNG}") }))
+            .expect("bytes from a data url");
         assert_eq!(url.1.as_deref(), Some("image/png"));
         // Not an image to keep.
-        assert!(image_bytes(&block(json!({ "type": "file", "file_id": "file_img1" }))).is_none());
+        assert!(source_bytes(&json!({ "type": "file", "file_id": "file_img1" })).is_none());
         assert!(
-            image_bytes(&block(
-                json!({ "type": "base64", "data": "%%%not base64%%%" })
-            ))
-            .is_none()
+            source_bytes(&json!({ "type": "base64", "data": "%%%not base64%%%" })).is_none()
         );
+        // An assistant image with inline bytes is one to keep; a file id or
+        // a path description is not.
+        let payload: BerryEventPayload = serde_json::from_value(json!({
+            "type": "artifact.image",
+            "imageId": "img_1",
+            "source": { "type": "base64", "data": PNG }
+        }))
+        .expect("payload");
+        assert!(event_holds_images(&BerryEvent::new("e2", "s1", berry_protocol::Channel::default(), payload)));
+        let payload: BerryEventPayload = serde_json::from_value(json!({
+            "type": "artifact.image",
+            "imageId": "img_2",
+            "source": { "type": "file", "file_id": "file_img1" }
+        }))
+        .expect("payload");
+        assert!(!event_holds_images(&BerryEvent::new("e3", "s1", berry_protocol::Channel::default(), payload)));
     }
 
     #[test]

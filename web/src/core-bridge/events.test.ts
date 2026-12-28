@@ -1426,7 +1426,20 @@ describe('W1.6 extended events — subagent / workflow / artifact / notice / set
         h.setView(rawView({ lastSeq: 1, title: 'T' }))
         h.hub.handleBerryEvent('s1', fixtureBerryEvent(artifactImagePayloadFixture as unknown as Record<string, unknown>, { seq: 1, timestamp: 1_000 }))
         expect(received(h)[0]!.message!.id).toBe('image:img-1')
-        expect(received(h)[0]!.message!.content).toEqual({ role: 'agent', content: { type: 'event', data: { type: 'message', message: 'Image generated: diagram.png' } } })
+        expect(received(h)[0]!.message!.content).toEqual({
+            role: 'agent',
+            content: {
+                type: 'codex',
+                data: {
+                    type: 'generated-image',
+                    imageId: 'img-1',
+                    id: 'img-1',
+                    fileName: 'diagram.png',
+                    mimeType: 'image/png'
+                }
+            },
+            meta: { sentFrom: 'cli' }
+        })
 
         h.hub.handleBerryEvent('s1', fixtureBerryEvent(artifactDiffPayloadFixture as unknown as Record<string, unknown>, { seq: 2, timestamp: 1_100 }))
         expect(received(h)[1]!.message!.id).toBe('artifact:diff:call-1')
