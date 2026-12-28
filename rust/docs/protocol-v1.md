@@ -516,6 +516,7 @@
 - `POST /api/v1/sessions/{id}/read` body `{lastReadSeq?}`：缺省读到当前 `lastSeq`；`lastReadSeq` 必须 `0 <= lastReadSeq <= lastSeq`，否则 400 `invalid_request`；返回 `SessionReadStateResponse{lastReadSeq, lastReadAt, unreadCount}`。
 - `GET /api/v1/sessions/{id}/read-state` → 同形状（无记录：`lastReadSeq:0`, `lastReadAt:null`, `unreadCount:lastSeq`）。
 - `GET /api/v1/sessions` 与 `GET /api/v1/sessions/{id}` 的 `SessionDto` 附 `unreadCount` 与 `lastReadSeq`（按调用者计算）；新事件到达使 `lastSeq` 增长即令 `unreadCount` 重新变大。
+- **客户端看到的 metadata（2026-12-28）**：`SessionDto.metadata` 不含只属于 agent 工具链与旧中枢记账的键（`conversationHistoryEntryIds`、`conversationHistoryTurns`、`conversationHistoryIndexes`、`opencodeHistoryCheckpoint`、`opencodeWorkerProcess`、`happyToolsDir`、`happyLibDir`、`happyHomeDir`、`hostStartMarker`、`titleSuggestionTurn`、`titleSuggestionAutoAttemptedAt`、`jobsAcceptedFromSessionIds`、`jobKeyRedirects`——旧中枢的客户端路由同样不给）；**列表的行**另不含只有会话自己的页面才读的键（`conversationHistoryPoints`、`tools`、`slashCommands`），`GET /api/v1/sessions/{id}` 与 `snapshot` 仍带这三项。规则在 `berry-hub/src/session_view.rs`。背景：73 个会话的列表 572 KB，92% 是 metadata。
 
 ### 15.4 归档 / 恢复 / 清理（B-08）
 

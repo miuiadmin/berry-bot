@@ -210,6 +210,9 @@ export interface SessionsChangedEntry {
 }
 export type SessionsChangedListener = (sessions: SessionsChangedEntry[]) => void
 
+/** Keys of a session's metadata that a row of the list leaves out (see `withPageOnlyMetadata`). */
+const PAGE_ONLY_METADATA_KEYS = ['conversationHistoryPoints', 'tools', 'slashCommands'] as const
+
 export interface CorePromptOptions {
     commandId?: string
     attachments?: Array<{ fileId: string; filename?: string; mime?: string; size?: number }>
@@ -589,10 +592,26 @@ export class BerryCoreBridge {
             if (!isRecord(item)) continue
             sessions.push(projectSessionListItem(item))
             const dto = normalizeSessionDto(item)
-            if (dto.id) this.sessionDtos.set(dto.id, this.withTranscriptSeq(dto))
+            if (dto.id) this.sessionDtos.set(dto.id, this.withTranscriptSeq(this.withPageOnlyMetadata(dto)))
         }
         const nextCursor = typeof raw.nextCursor === 'string' && raw.nextCursor.length > 0 ? raw.nextCursor : null
         return { sessions, nextCursor }
+    }
+
+    /**
+     * A row of the list leaves out what only the session's own reads carry
+     * (`PAGE_ONLY_METADATA_KEYS`: the page reads them, a list reading them for
+     * every row was most of its bytes). What the session's last own read — its
+     * detail or its snapshot — said of them is kept, so a record projected from
+     * the cache for a page that is open does not lose them.
+     */
+    private withPageOnlyMetadata(dto: NormalizedSessionDto): NormalizedSessionDto {
+        const held = this.sessionDtos.get(dto.id)?.metadata
+        if (!dto.metadata || !held) return dto
+        for (const key of PAGE_ONLY_METADATA_KEYS) {
+            if (dto.metadata[key] === undefined && held[key] !== undefined) dto.metadata[key] = held[key]
+        }
+        return dto
     }
 
     async loadSnapshot(sessionId: string, options: CoreSnapshotLoadOptions = {}): Promise<CoreSnapshotLoadResult> {

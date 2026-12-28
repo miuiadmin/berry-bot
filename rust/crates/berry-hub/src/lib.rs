@@ -28,6 +28,7 @@ pub mod runner_builds;
 pub mod session_tasks;
 pub mod session_ops;
 pub mod session_restarts;
+pub mod session_view;
 pub mod session_tasks_http;
 pub mod state;
 pub mod telemetry;

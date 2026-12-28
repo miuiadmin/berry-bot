@@ -1135,3 +1135,35 @@ describe('W1.6 snapshot atomic export + tool timing log', () => {
         h.bridge.dispose()
     })
 })
+
+describe('a row of the list and the metadata only the page reads', () => {
+    it('keeps what the session\'s own read said of the page-only keys when a list row without them is cached', async () => {
+        const rows: Record<string, unknown>[] = [
+            { id: 's1', namespace: 'default', title: 'One', epoch: 1, lastSeq: 1, createdAt: 100, updatedAt: 200, status: 'active', metadata: { name: 'One' } },
+            { id: 's2', namespace: 'default', title: 'Two', epoch: 1, lastSeq: 0, createdAt: 150, updatedAt: 250, status: 'active', metadata: { name: 'Two' } }
+        ]
+        const handler: FakeHttpHandler = (req) => {
+            if (req.path === '/api/v1/sessions') return { body: { sessions: rows, nextCursor: null } }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        }
+        const { bridge } = setup({ handler })
+        // The page's own read of s1 carried what only the page reads.
+        bridge.rememberSessionDto({
+            id: 's1', namespace: 'default', title: 'One old', epoch: 1, lastSeq: 0, createdAt: 100, updatedAt: 100, status: 'active',
+            metadata: { name: 'One old', conversationHistoryPoints: { m1: true }, tools: [{ name: 'Read' }], slashCommands: ['/clear'] }
+        })
+        await bridge.listSessions({ limit: 500, archived: 'all' })
+        const s1 = bridge.getSessionDto('s1')!
+        // The row's own words for what it says; its own read's for what it leaves out.
+        expect(s1.title).toBe('One')
+        expect(s1.metadata).toEqual({
+            name: 'One',
+            conversationHistoryPoints: { m1: true },
+            tools: [{ name: 'Read' }],
+            slashCommands: ['/clear']
+        })
+        // A session never read on its own has only what the row said.
+        expect(bridge.getSessionDto('s2')!.metadata).toEqual({ name: 'Two' })
+        bridge.dispose()
+    })
+})

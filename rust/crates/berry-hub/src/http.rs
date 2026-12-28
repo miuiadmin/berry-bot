@@ -789,7 +789,7 @@ async fn create_session(
     .await;
     crate::list_changes::note(&state, &row.namespace, &row.id, "session").await;
     Ok(Json(CreateSessionResponse {
-        session: row.to_dto(),
+        session: crate::session_view::session_dto(&row, false),
     }))
 }
 
@@ -834,7 +834,8 @@ async fn list_sessions(
         .unwrap_or_default();
     let mut sessions = Vec::with_capacity(rows.len());
     for row in &rows {
-        let mut dto = row.to_dto();
+        // A row of the list leaves out what only the session's page reads.
+        let mut dto = crate::session_view::session_dto(row, true);
         apply_read_fields(
             &mut dto,
             row.transcript_seq,
@@ -936,7 +937,7 @@ pub(crate) async fn decorate_session_dto_for_caller(
         .get_read_state(&row.id, &reader)
         .await
         .map_err(ApiError::from_store)?;
-    let mut dto = row.to_dto();
+    let mut dto = crate::session_view::session_dto(row, false);
     apply_read_fields(&mut dto, row.transcript_seq, row.epoch, read.as_ref());
     crate::availability::MachineDirectory::snapshot(state)
         .await
@@ -1375,7 +1376,7 @@ async fn fork_session(
     crate::session_ops::seed_history(&state, &row.id).await?;
     crate::list_changes::note(&state, &row.namespace, &row.id, "session").await;
     Ok(Json(ForkSessionResponse {
-        session: row.to_dto(),
+        session: crate::session_view::session_dto(&row, false),
     }))
 }
 
@@ -2597,7 +2598,7 @@ async fn set_session_mode(
         interaction_mode: row.interaction_mode.clone(),
     };
     Ok(Json(SetSessionModeResponse {
-        session: row.to_dto(),
+        session: crate::session_view::session_dto(&row, false),
         mode,
         dispatched,
         command_id,
@@ -3810,7 +3811,7 @@ async fn get_snapshot(
         }
     }
     Ok(Json(SnapshotResponse {
-        session: session.to_dto(),
+        session: crate::session_view::session_dto(&session, false),
         cursor,
         recent_events,
         state: projection,
