@@ -1750,7 +1750,7 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
             reset: false,
             nextBeforeSeq,
             nextBeforeAt: nextBeforeSeq !== null
-                ? Math.min(firstAt ?? lastAt ?? 0, beforeAt ?? Number.MAX_SAFE_INTEGER)
+                ? Math.min(firstAt ?? lastAt ?? 0, beforeAt ?? firstAt ?? lastAt ?? 0)
                 : null,
             nextAfterSeq: null,
             nextAfterAt: null,
@@ -1775,7 +1775,7 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
             reset: false,
             nextBeforeSeq,
             nextBeforeAt: nextBeforeSeq !== null
-                ? Math.min(firstAt ?? lastAt ?? 0, beforeAt ?? Number.MAX_SAFE_INTEGER)
+                ? Math.min(firstAt ?? lastAt ?? 0, beforeAt ?? firstAt ?? lastAt ?? 0)
                 : null,
             nextAfterSeq: null,
             nextAfterAt: null,
