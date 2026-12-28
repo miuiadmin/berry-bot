@@ -17,6 +17,7 @@
 #   -h, --help
 # 已打开的页面由 service worker 自己更新到新壳（1d26a1d5 起），不需要用户刷新。
 set -euo pipefail
+export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:/opt/homebrew/bin:$PATH"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUST_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"

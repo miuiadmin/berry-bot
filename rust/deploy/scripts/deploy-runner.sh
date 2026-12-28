@@ -21,6 +21,7 @@
 #   CARGO_TARGET_DIR  默认 ~/.cargo-target-deploy（私有，不和别的会话的构建抢锁）
 #   BERRY_HUB_SSH_HOST / BERRY_HUB_SSH_JUMP / BERRY_HUB_SSH_KEY   见 lib/hub-ssh.sh
 set -euo pipefail
+export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:/opt/homebrew/bin:$PATH"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUST_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
