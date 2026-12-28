@@ -293,6 +293,8 @@ impl AdapterOutcome {
 #[async_trait]
 pub trait AgentAdapter: Send + Sync {
     fn name(&self) -> &'static str;
+    /// Forget anything cached for a session the hub dropped.
+    fn forget_session(&self, _session_id: &str) {}
     async fn run_turn(
         &self,
         ctx: TurnContext,

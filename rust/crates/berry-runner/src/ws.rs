@@ -1019,7 +1019,9 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
                                 )
                             })?;
                         crate::local::handle(request, &|session_id| {
-                            lock_or_recover(&shared.sessions).remove(session_id);
+                            if let Some(runner) = lock_or_recover(&shared.sessions).remove(session_id) {
+                                runner.adapter().forget_session(session_id);
+                            }
                         })
                     })
                     .await

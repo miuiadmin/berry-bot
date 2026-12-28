@@ -357,6 +357,90 @@ async fn acp_resumes_with_session_resume_where_offered_and_releases_the_session(
 }
 
 #[tokio::test]
+async fn a_warm_dsh_session_runs_its_next_turn_on_the_same_process() {
+    let dir = temp_dir("dsh-warm");
+    let store = Arc::new(StateStore::open(dir.join("state")));
+    let spec = spec_with(&dir, "dsh", "--resume");
+    let runner = TurnRunner::new("sess-warm", adapter_for(&spec)).with_state(store.clone());
+
+    let (outcome, events) = run_turn(&runner, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    assert_eq!(
+        events.last().unwrap().source.native_session_id.as_deref(),
+        Some("mock-session-1")
+    );
+    let calls = read_jsonl(&dir.join("rpc.jsonl"));
+    let methods = methods_of(&calls);
+    assert_eq!(methods.iter().filter(|m| **m == "session/new").count(), 1);
+    assert!(!methods.contains(&"session/close"), "kept warm: {methods:?}");
+
+    // Turn 2 stays on the same process: no spawn, no resume, no new session.
+    let (outcome, events) = run_turn(&runner, "turn_2", "again", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    assert_eq!(
+        events.last().unwrap().source.native_session_id.as_deref(),
+        Some("mock-session-1")
+    );
+    let calls = read_jsonl(&dir.join("rpc.jsonl"));
+    let methods = methods_of(&calls);
+    assert_eq!(methods.iter().filter(|m| **m == "session/new").count(), 1);
+    assert_eq!(
+        methods.iter().filter(|m| **m == "session/resume").count(),
+        0,
+        "warmed process was reused: {methods:?}"
+    );
+    assert_eq!(
+        methods.iter().filter(|m| **m == "session/prompt").count(),
+        2,
+        "{methods:?}"
+    );
+    assert!(!methods.contains(&"session/close"), "still warm: {methods:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_warm_dsh_session_keeps_its_bridges_and_stream_events_across_turns() {
+    use berry_protocol::BerryEventPayload;
+    let dir = temp_dir("dsh-warm-bridges");
+    let marker = dir.join("rpc.jsonl");
+    let adapter = berry_runner::acp::AcpAdapter::with_permission_mode(
+        vec![
+            mock_agent_path(),
+            "--stream-bridge-tool-turn".into(),
+            "--rpc-marker".into(),
+            marker.to_string_lossy().to_string(),
+        ],
+        berry_runner::PermissionMode::Defer,
+    )
+    .with_flavor("dsh")
+    .with_dsh_bridges(false, true);
+    let store = Arc::new(StateStore::open(dir.join("state")));
+    let runner = TurnRunner::new("sess-warm-bridges", Arc::new(adapter)).with_state(store);
+
+    let says = |events: &[BerryEvent]| -> bool {
+        events.iter().any(|event| match &event.payload {
+            BerryEventPayload::MessageDelta { delta, .. } => delta.contains("TOOL-OK-1"),
+            BerryEventPayload::MessageSettled { final_text, .. } => {
+                final_text.contains("TOOL-OK-1")
+            }
+            _ => false,
+        })
+    };
+    let (outcome, events) = run_turn(&runner, "turn_1", "hi", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    assert!(says(&events), "turn 1 should say the answer");
+    let (outcome, events) = run_turn(&runner, "turn_2", "again", None).await;
+    assert_eq!(outcome.outcome, "completed");
+    assert!(says(&events), "warm turn 2 should say the answer");
+    let calls = read_jsonl(&marker);
+    let methods = methods_of(&calls);
+    assert_eq!(methods.iter().filter(|m| **m == "session/new").count(), 1);
+    assert_eq!(methods.iter().filter(|m| **m == "session/prompt").count(), 2);
+    assert_eq!(methods.iter().filter(|m| **m == "session/resume").count(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn dsh_is_held_to_its_session() {
     // A dsh session the hub keeps an id for is resumed — or the turn fails
     // with nothing sent. It never runs on a fresh session behind that id's

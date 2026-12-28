@@ -43,7 +43,7 @@ use tokio::process::{ChildStdin, ChildStdout, Command};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use crate::adapter::{AdapterEvent, AdapterOutcome, AgentAdapter, TurnContext};
+use crate::adapter::{AdapterEvent, AdapterOutcome, AgentAdapter, EventSink, TurnContext};
 use crate::config::PermissionMode;
 use crate::permission::{PermissionBroker, PermissionDecision};
 use crate::question::{QuestionBroker, QuestionDecision};
@@ -81,6 +81,10 @@ pub struct AcpAdapter {
     /// this adapter: said outright here, else by the launch's shape and the
     /// environment ([`crate::dsh_bridges::wanted`]) when the flavor is dsh.
     dsh_bridges: Option<(bool, bool)>,
+    /// Warm dsh processes kept between turns of one session: a new turn on
+    /// the same session skips spawning node+dsh and replaying the whole
+    /// session log through `session/resume`.
+    warm: Mutex<HashMap<String, WarmProcess>>,
 }
 
 impl AcpAdapter {
@@ -98,6 +102,7 @@ impl AcpAdapter {
             name: "acp",
             flavor: None,
             dsh_bridges: None,
+            warm: Mutex::new(HashMap::new()),
         }
     }
 
@@ -2631,10 +2636,255 @@ fn spawn_writer(mut stdin: ChildStdin, mut rx: mpsc::UnboundedReceiver<String>) 
     });
 }
 
+/// Let a warm process go: cancel its waiters, ask the agent to release its
+/// durable session, then drop it (which kills the child and removes its
+/// files/record). Async so a session/close can land before the kill.
+fn retire_warm(warm: WarmProcess) {
+    warm.permission_cancel.cancel();
+    warm.question_cancel.cancel();
+    if let Ok(mut target) = warm.target.lock() {
+        *target = None;
+    }
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => {
+            handle.spawn(async move {
+                if warm.close_supported {
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(2),
+                        warm.conn.request(
+                            "session/close",
+                            json!({"sessionId": warm.native_session_id}),
+                        ),
+                    )
+                    .await;
+                }
+                drop(warm);
+            });
+        }
+        Err(_) => drop(warm),
+    }
+}
+
+/// How long a dsh process kept warm between turns stays alive unused.
+const WARM_IDLE: Duration = Duration::from_secs(1800);
+/// The most warm dsh processes one runner connection keeps.
+const WARM_MAX: usize = 4;
+
+/// A dsh process kept alive after a completed turn, so the next prompt of the
+/// same session reuses its ACP connection and loaded session instead of
+/// spawning node+dsh and replaying the session log through `session/resume`.
+/// Everything persists: reader and forwarder tasks, the two sidecar bridges,
+/// the model overlay file, and a turn state that is reset per turn.
+struct WarmProcess {
+    session_id: String,
+    native_session_id: String,
+    child: tokio::process::Child,
+    child_pid: Option<u32>,
+    processes: Option<Arc<crate::process::ProcessTracker>>,
+    conn: Arc<Connection>,
+    state: Arc<Mutex<AcpTurnState>>,
+    events: EventSink,
+    target: Arc<Mutex<Option<EventSink>>>,
+    reader_handle: tokio::task::JoinHandle<()>,
+    forward_handle: tokio::task::JoinHandle<()>,
+    _bridges: Option<crate::dsh_bridges::DshBridges>,
+    _overlay: Option<crate::model_launch::DshOverlay>,
+    init_value: Value,
+    new_value: Value,
+    close_supported: bool,
+    permission_cancel: CancellationToken,
+    question_cancel: CancellationToken,
+    question_turn_id: Arc<Mutex<String>>,
+    fingerprint: String,
+    last_used: std::time::Instant,
+}
+
+impl Drop for WarmProcess {
+    fn drop(&mut self) {
+        self.permission_cancel.cancel();
+        self.question_cancel.cancel();
+        if let Ok(mut target) = self.target.lock() {
+            *target = None;
+        }
+        let _ = self.child.start_kill();
+        self.reader_handle.abort();
+        self.forward_handle.abort();
+        if let (Some(tracker), Some(pid)) = (&self.processes, self.child_pid) {
+            tracker.untrack(pid);
+        }
+    }
+}
+
+impl AcpAdapter {
+    /// What a warm dsh process was started with, as far as its environment
+    /// and routes go: a turn asking for anything else starts a new process.
+    fn warm_fingerprint(&self, ctx: &TurnContext) -> String {
+        let launch = serde_json::to_string(&ctx.model_launch).unwrap_or_default();
+        // `expires_at` slides forward on every prompt; the token and its
+        // gateways are what the overlay actually carries.
+        let relay = ctx
+            .relay
+            .as_ref()
+            .map(|grant| {
+                format!(
+                    "{}|{}|{}",
+                    grant.url_base,
+                    grant.token,
+                    grant.sources.join(",")
+                )
+            })
+            .unwrap_or_default();
+        format!(
+            "{}|{}|{}|{}|{}",
+            self.flavor.unwrap_or(""),
+            ctx.session_config
+                .permission_mode
+                .as_deref()
+                .unwrap_or(""),
+            ctx.cwd
+                .as_ref()
+                .map(|path| path.to_string_lossy().to_string())
+                .unwrap_or_default(),
+            launch,
+            relay
+        )
+    }
+
+    /// Take the session's warm process when it matches this turn and is
+    /// still alive; stale, mismatched or exited ones are dropped.
+    fn take_warm(&self, ctx: &TurnContext, fingerprint: &str) -> Option<WarmProcess> {
+        let now = std::time::Instant::now();
+        let retired: Vec<WarmProcess> = {
+            let mut map = lock_or_recover(&self.warm);
+            let expired: Vec<String> = map
+                .iter()
+                .filter(|(_, warm)| now.duration_since(warm.last_used) >= WARM_IDLE)
+                .map(|(id, _)| id.clone())
+                .collect();
+            let expired = expired
+                .into_iter()
+                .filter_map(|id| map.remove(&id))
+                .collect();
+            drop(map);
+            expired
+        };
+        for warm in retired {
+            retire_warm(warm);
+        }
+        let mut map = lock_or_recover(&self.warm);
+        let Some(mut warm) = map.remove(&ctx.session_id) else {
+            return None;
+        };
+        drop(map);
+        if warm.fingerprint != fingerprint
+            || ctx.native_session_id.as_deref() != Some(warm.native_session_id.as_str())
+            || !matches!(warm.child.try_wait(), Ok(None))
+        {
+            retire_warm(warm);
+            return None;
+        }
+        Some(warm)
+    }
+
+    /// Keep a process for the session's next turn; one already kept for the
+    /// same session is replaced (and its process ended).
+    fn store_warm(&self, warm: WarmProcess) {
+        let old: Vec<WarmProcess> = {
+            let mut map = lock_or_recover(&self.warm);
+            let mut old = Vec::new();
+            if !map.contains_key(&warm.session_id)
+                && map.len() >= WARM_MAX
+                && let Some(oldest) = map
+                    .iter()
+                    .min_by_key(|(_, kept)| kept.last_used)
+                    .map(|(session, _)| session.clone())
+                && let Some(evicted) = map.remove(&oldest)
+            {
+                old.push(evicted);
+            }
+            if let Some(previous) = map.insert(warm.session_id.clone(), warm) {
+                old.push(previous);
+            }
+            old
+        };
+        for warm in old {
+            retire_warm(warm);
+        }
+    }
+
+    /// Continue the session on its warm dsh process: attach this turn's
+    /// event sink, reset the per-turn state and drive the prompt.
+    async fn run_warm_turn(
+        &self,
+        ctx: TurnContext,
+        prompt: String,
+        turn_sink: EventSink,
+        mut warm: WarmProcess,
+    ) -> AdapterOutcome {
+        *lock_or_recover(&warm.target) = Some(turn_sink);
+        {
+            let mut state = lock_or_recover(&warm.state);
+            *state = AcpTurnState::new(ctx.session_id.clone(), ctx.turn_id.clone(), true);
+        }
+        *lock_or_recover(&warm.question_turn_id) = ctx.turn_id.clone();
+        warm.events.set_native_session_id(warm.native_session_id.clone());
+        tracing::info!(
+            session_id = %ctx.session_id,
+            native_session_id = %warm.native_session_id,
+            "acp warm session reused"
+        );
+        let events = warm.events.clone();
+        let outcome = drive_acp_prompt(
+            self.flavor,
+            &ctx,
+            &prompt,
+            &events,
+            &warm.state,
+            &warm.conn,
+            &warm.native_session_id,
+            &warm.init_value,
+            &warm.new_value,
+        )
+        .await;
+        *lock_or_recover(&warm.target) = None;
+        if outcome.outcome == "completed"
+            && !ctx.cancel.is_cancelled()
+            && matches!(warm.child.try_wait(), Ok(None))
+        {
+            warm.last_used = std::time::Instant::now();
+            self.store_warm(warm);
+            return outcome;
+        }
+        let cancelled = outcome.outcome == "cancelled";
+        warm.permission_cancel.cancel();
+        warm.question_cancel.cancel();
+        close_session_with_timeout(
+            &warm.conn,
+            &warm.native_session_id,
+            warm.close_supported,
+            if cancelled {
+                Duration::from_millis(800)
+            } else {
+                Duration::from_secs(15)
+            },
+        )
+        .await;
+        drop(warm);
+        outcome
+    }
+}
+
 #[async_trait]
 impl AgentAdapter for AcpAdapter {
     fn name(&self) -> &'static str {
         self.name
+    }
+
+    fn forget_session(&self, session_id: &str) {
+        let warm = lock_or_recover(&self.warm).remove(session_id);
+        if let Some(warm) = warm {
+            retire_warm(warm);
+        }
     }
 
     async fn run_turn(
@@ -2643,18 +2893,61 @@ impl AgentAdapter for AcpAdapter {
         prompt: String,
         events: mpsc::UnboundedSender<AdapterEvent>,
     ) -> AdapterOutcome {
-        let events = crate::adapter::EventSink::new(events);
+        let turn_sink = crate::adapter::EventSink::new(events);
+        let dsh = self.flavor == Some("dsh");
+        let fingerprint = dsh.then(|| self.warm_fingerprint(&ctx));
+        // A completed dsh turn on this session leaves its process warm: the
+        // next prompt reuses the ACP connection and loaded session.
+        if let Some(fingerprint) = fingerprint.as_deref()
+            && let Some(warm) = self.take_warm(&ctx, fingerprint)
+        {
+            return self.run_warm_turn(ctx, prompt, turn_sink, warm).await;
+        }
+        // For dsh, all events go through one persistent sink and a forwarder
+        // whose target is this turn's sink: a kept process's reader and
+        // bridges keep emitting into the next turn without being rebuilt.
+        let mut warm_target: Option<Arc<Mutex<Option<crate::adapter::EventSink>>>> = None;
+        let mut forward_handle: Option<tokio::task::JoinHandle<()>> = None;
+        let events = if dsh {
+            let (wtx, wrx) = mpsc::unbounded_channel();
+            let sink = crate::adapter::EventSink::new(wtx);
+            let target = Arc::new(Mutex::new(Some(turn_sink.clone())));
+            let target_task = target.clone();
+            let forward = tokio::spawn(async move {
+                let mut rx = wrx;
+                while let Some(mut event) = rx.recv().await {
+                    let sink = lock_or_recover(&target_task).clone();
+                    if let Some(sink) = sink {
+                        if event.native_session_id.is_none() {
+                            event.native_session_id = sink.native_session_id();
+                        }
+                        sink.send(event);
+                    }
+                }
+            });
+            warm_target = Some(target);
+            forward_handle = Some(forward);
+            sink
+        } else {
+            turn_sink.clone()
+        };
         // What the turn accumulates, shared with the reader and — for dsh —
         // with the assistant-stream bridge's server.
         let state = Arc::new(Mutex::new(AcpTurnState::new(
             ctx.session_id.clone(),
             ctx.turn_id.clone(),
-            self.flavor == Some("dsh"),
+            dsh,
         )));
+        let question_turn_id = Arc::new(Mutex::new(ctx.turn_id.clone()));
         // A child token of the turn cancel token: cancelling it when the turn
         // ends wakes the question waiters still parked on the broker, the
-        // question bridge's among them.
-        let question_cancel = ctx.cancel.child_token();
+        // question bridge's among them. A dsh process kept between turns owns
+        // its own tokens, cancelled only when the process is let go.
+        let question_cancel = if dsh {
+            CancellationToken::new()
+        } else {
+            ctx.cancel.child_token()
+        };
         if self.command.is_empty() {
             let message = "acp agent command is empty".to_string();
             emit_error(&events, &ctx.turn_id, &message);
@@ -2669,7 +2962,6 @@ impl AgentAdapter for AcpAdapter {
         if let Some(key) = self.flavor {
             crate::flavors::apply_flavor_env(key, &mut cmd);
         }
-        let dsh = self.flavor == Some("dsh");
         if dsh {
             // The session's permission mode reaches dsh's sandbox only here:
             // dsh reads DSH_PERMISSION_MODE when it starts and has no mode
@@ -2690,7 +2982,7 @@ impl AgentAdapter for AcpAdapter {
         // thrown at the session: it starts without the route table and runs
         // on the machine's own route (the hub's catalog models then fail to
         // switch and roll back), which is better than not starting at all.
-        let _overlay = if dsh {
+        let overlay = if dsh {
             match ctx.model_launch.as_ref() {
                 Some(launch) => match crate::model_launch::write_dsh_overlay(
                     launch,
@@ -2745,7 +3037,7 @@ impl AgentAdapter for AcpAdapter {
                     cancel: question_cancel.clone(),
                     timeout: self.question_timeout,
                     session_id: ctx.session_id.clone(),
-                    turn_id: ctx.turn_id.clone(),
+                    turn_id: question_turn_id.clone(),
                 });
             let on_stream = stream.then(|| {
                 let state = state.clone();
@@ -2843,7 +3135,11 @@ impl AgentAdapter for AcpAdapter {
         // Child tokens of the turn cancel token; cancelling them locally when
         // the turn ends wakes any permission/question waiters still parked on
         // the brokers.
-        let permission_cancel = ctx.cancel.child_token();
+        let permission_cancel = if dsh {
+            CancellationToken::new()
+        } else {
+            ctx.cancel.child_token()
+        };
         let receiving_history = Arc::new(AtomicBool::new(false));
         let reader_ctx = ReaderCtx {
             conn: conn.clone(),
@@ -3093,294 +3389,67 @@ impl AgentAdapter for AcpAdapter {
             bridges.set_session(&session_id);
         }
 
-        // What the agent states about its own configuration — its models and
-        // their reasoning efforts among the config options — from the
-        // session's answer, and afresh from the answer to every set.
-        let mut config = crate::acp_options::ConfigOptions::capture(&new_value);
-        let set_config_option = |config_id: &str, value: &str| {
-            conn.request(
-                "session/set_config_option",
-                json!({"sessionId": session_id, "configId": config_id, "value": value}),
-            )
-        };
-
-        // 2a. H-12 model. dsh has no `session/set_model` (it answers -32601):
-        // its model is a config option whose values are opaque — sent back
-        // exactly as the session stores them. The other agents take
-        // `session/set_model`, as before. Best effort in both: a switch the
-        // agent refuses is said in the session, and the turn runs on the
-        // model the agent has.
-        let model = ctx
-            .model
-            .as_deref()
-            .map(str::trim)
-            .filter(|model| !model.is_empty());
-        let dsh = self.flavor == Some("dsh");
-        let dsh_model_option = dsh
-            .then(|| {
-                config
-                    .as_ref()
-                    .and_then(|config| config.of_category(crate::acp_options::MODEL))
-                    .map(|option| option.id.clone())
-            })
-            .flatten();
-        match (model, dsh_model_option) {
-            (Some(model), Some(config_id)) => {
-                match tokio::time::timeout(
-                    Duration::from_secs(15),
-                    set_config_option(&config_id, model),
-                )
-                .await
-                {
-                    Ok(Ok(answer)) => {
-                        if let Some(fresh) = crate::acp_options::ConfigOptions::capture(&answer) {
-                            config = Some(fresh);
-                        }
-                        tracing::info!(
-                            session_id = %ctx.session_id,
-                            model,
-                            "model set through the agent's model config option"
-                        );
-                    }
-                    Ok(Err(err)) => {
-                        tracing::warn!(
-                            session_id = %ctx.session_id,
-                            model,
-                            error = %err,
-                            "the agent refused the model; the turn runs on the model it has"
-                        );
-                        emit_notice(
-                            &events,
-                            &format!("The agent could not switch to model {model}: {err}"),
-                        );
-                    }
-                    Err(_) => {
-                        tracing::warn!(
-                            session_id = %ctx.session_id,
-                            model,
-                            "the agent did not answer the model switch in time"
-                        );
-                        emit_notice(
-                            &events,
-                            &format!(
-                                "The agent did not answer the switch to model {model} in time."
-                            ),
-                        );
-                    }
-                }
-            }
-            (Some(model), None) if !dsh => {
-                let set_model = conn.request(
-                    "session/set_model",
-                    json!({"sessionId": session_id, "modelId": model}),
-                );
-                match tokio::time::timeout(Duration::from_secs(10), set_model).await {
-                    Ok(Ok(_)) => tracing::info!(
-                        session_id = %ctx.session_id,
-                        model = model,
-                        "model override applied via acp session/set_model"
-                    ),
-                    Ok(Err(err)) => tracing::warn!(
-                        session_id = %ctx.session_id,
-                        model = model,
-                        error = %err,
-                        "acp session/set_model failed; model recorded only"
-                    ),
-                    Err(_) => tracing::warn!(
-                        session_id = %ctx.session_id,
-                        model = model,
-                        "acp session/set_model timed out; model recorded only"
-                    ),
-                }
-            }
-            (Some(_), None) => tracing::warn!(
+        let outcome = drive_acp_prompt(
+            self.flavor,
+            &ctx,
+            &prompt,
+            &events,
+            &state,
+            &conn,
+            &session_id,
+            &init_value,
+            &new_value,
+        )
+        .await;
+        let cancelled = outcome.outcome == "cancelled";
+        let keep_warm = dsh
+            && outcome.outcome == "completed"
+            && !ctx.cancel.is_cancelled()
+            && matches!(child.try_wait(), Ok(None));
+        if keep_warm {
+            let kept_native = session_id.clone();
+            tracing::debug!(
                 session_id = %ctx.session_id,
-                "dsh exposes no model config option; the session's model is recorded only"
-            ),
-            (None, _) => {}
-        }
-
-        // 2c. H-12 reasoning effort for dsh: its "thought level" is a config
-        // option too. What the session asks for may be more than the model
-        // offers (`max`, for many a model): the highest effort the model has
-        // is asked for instead, and the hub is told which one took, so that
-        // the picker shows it. A model switch resets the level, so this
-        // comes after it.
-        if dsh
-            && let Some(requested) = ctx
-                .reasoning_effort
-                .as_deref()
-                .map(str::trim)
-                .filter(|effort| !effort.is_empty())
-        {
-            let wanted = crate::acp_options::effort_wanted(requested);
-            match set_dsh_effort(&conn, config.as_ref(), &session_id, &wanted).await {
-                Ok(Some(effective)) => {
-                    if !wanted.is_empty()
-                        && effective != wanted
-                        && let Some(report) = &ctx.report_effort
-                        && let Err(reason) = report.report(effective.clone()).await
-                    {
-                        tracing::warn!(
-                            session_id = %ctx.session_id,
-                            effort = %effective,
-                            reason = %reason,
-                            "the effort that took could not be told to the hub"
-                        );
-                    }
-                }
-                Ok(None) => {}
-                Err(reason) => {
-                    tracing::warn!(
-                        session_id = %ctx.session_id,
-                        effort = %wanted,
-                        reason = %reason,
-                        "the agent's reasoning effort could not be set"
-                    );
-                    emit_notice(
-                        &events,
-                        &format!("The agent could not set reasoning effort {requested}: {reason}"),
-                    );
-                }
+                native_session_id = %kept_native,
+                "acp warm session kept"
+            );
+            if let Some(target) = &warm_target {
+                *lock_or_recover(target) = None;
             }
-        }
-
-        // 2b. Apply the session mode configuration (`hub.command.session_config`)
-        // through ACP `session/set_mode` before prompting. Best effort: an agent
-        // that does not offer the mode (or answers `-32601`) is logged and the
-        // turn still runs.
-        match crate::commands::acp_mode_selection(self.flavor, &ctx.session_config, &new_value) {
-            Ok(Some(mode_id)) => {
-                let set_mode = conn.request(
-                    "session/set_mode",
-                    json!({"sessionId": session_id, "modeId": mode_id}),
-                );
-                match tokio::time::timeout(Duration::from_secs(10), set_mode).await {
-                    Ok(Ok(_)) => tracing::info!(
-                        session_id = %ctx.session_id,
-                        mode = %mode_id,
-                        "session_config: ACP mode applied via session/set_mode"
-                    ),
-                    Ok(Err(err)) => tracing::warn!(
-                        session_id = %ctx.session_id,
-                        mode = %mode_id,
-                        error = %err,
-                        "session_config: session/set_mode failed; mode recorded but not applied to agent"
-                    ),
-                    Err(_) => tracing::warn!(
-                        session_id = %ctx.session_id,
-                        mode = %mode_id,
-                        "session_config: session/set_mode timed out; mode recorded but not applied to agent"
-                    ),
-                }
-            }
-            Ok(None) => {}
-            Err(reason) => tracing::warn!(
-                session_id = %ctx.session_id,
-                reason = %reason,
-                "session_config: ACP mode not applied to agent"
-            ),
-        }
-
-        if ctx.cancel.is_cancelled() {
-            permission_cancel.cancel();
-            question_cancel.cancel();
-            ctx.unregister_child(child_pid);
-            close_session_with_timeout(
-                &conn,
-                &session_id,
+            let warm = WarmProcess {
+                session_id: ctx.session_id.clone(),
+                native_session_id: session_id.clone(),
+                child,
+                child_pid,
+                processes: ctx.processes.clone(),
+                conn,
+                state,
+                events: events.clone(),
+                target: warm_target.take().expect("dsh warm target"),
+                reader_handle,
+                forward_handle: forward_handle.take().expect("dsh warm forwarder"),
+                _bridges: bridges,
+                _overlay: overlay,
+                init_value,
+                new_value,
                 close_supported,
-                Duration::from_millis(800),
-            )
-            .await;
-            finish_child(&mut child, reader_handle).await;
-            return AdapterOutcome::cancelled(Some("cancelled".into()));
+                permission_cancel,
+                question_cancel,
+                question_turn_id,
+                fingerprint: fingerprint.clone().expect("dsh fingerprint"),
+                last_used: std::time::Instant::now(),
+            };
+            self.store_warm(warm);
+            return outcome;
         }
-
-        // 3. session/prompt (cancellable)
-        let images_ok = init_value
-            .pointer("/agentCapabilities/promptCapabilities/image")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let prompt_params = json!({
-            "sessionId": session_id,
-            "prompt": prompt_content(&prompt, &ctx.history, &ctx.attachments, images_ok, &events)
-        });
-        let mut cancelled = false;
-        let prompt_result: Result<Value, String> = if ctx.cancel.is_cancelled() {
-            // A cancel that arrived while the session was opening means the
-            // prompt is never put on the wire at all.
-            cancelled = true;
-            Err("prompt cancelled".into())
-        } else {
-            let fut = conn.request("session/prompt", prompt_params);
-            tokio::pin!(fut);
-            tokio::select! {
-                // Poll prompt first so the request is on the wire before any
-                // `session/cancel` notification is written.
-                biased;
-                res = &mut fut => res,
-                _ = ctx.cancel.cancelled() => {
-                    cancelled = true;
-                    conn.notify("session/cancel", json!({"sessionId": session_id}));
-                    match tokio::time::timeout(Duration::from_millis(1000), &mut fut).await {
-                        Ok(res) => res,
-                        Err(_) => Err("prompt cancelled".into()),
-                    }
-                }
-            }
-        };
-        if ctx.cancel.is_cancelled() {
-            cancelled = true;
-        }
-        // Wake any permission/question waiters still parked on the brokers.
         permission_cancel.cancel();
         question_cancel.cancel();
-
-        // Settle any open streams in order (message then thinking), then
-        // terminalize projections (open tools hand off to background tasks
-        // before the per-turn child process exits).
-        {
-            let mut st = lock_or_recover(&state);
-            st.finish_streams(&events);
-            let projection_events = flush_acp_turn(&mut st);
-            drop(st);
-            for event in projection_events {
-                let _ = events.send(event);
-            }
+        if let Some(target) = &warm_target {
+            *lock_or_recover(target) = None;
         }
-
-        let outcome = if cancelled {
-            AdapterOutcome::cancelled(Some("cancelled".into()))
-        } else {
-            match prompt_result {
-                Ok(result) => {
-                    let stop_reason = result
-                        .get("stopReason")
-                        .or_else(|| result.get("stop_reason"))
-                        .and_then(|v| v.as_str())
-                        .map(String::from);
-                    if stop_reason.as_deref() == Some("max_tokens") {
-                        emit_notice(
-                            &events,
-                            "Turn truncated: the model hit its output limit before finishing (max_tokens).",
-                        );
-                    }
-                    if stop_reason.as_deref() == Some("cancelled")
-                        || stop_reason.as_deref() == Some("canceled")
-                    {
-                        AdapterOutcome::cancelled(stop_reason)
-                    } else {
-                        AdapterOutcome::completed(stop_reason)
-                    }
-                }
-                Err(message) => {
-                    emit_error(&events, &ctx.turn_id, &message);
-                    AdapterOutcome::failed(message)
-                }
-            }
-        };
-
+        if let Some(forward) = forward_handle {
+            forward.abort();
+        }
         ctx.unregister_child(child_pid);
         // A durable session is released for the next process (dsh would else
         // answer the next resume with "already active"). A cancelled turn
@@ -3420,6 +3489,297 @@ async fn start_request(
             Err(_) => Err("timed out".into()),
         }
     }
+}
+
+/// Apply the prompt's model/effort/mode configuration on an open ACP
+/// session and drive the prompt to its outcome. Shared by a fresh process
+/// and a warm dsh process reused from the previous turn.
+async fn drive_acp_prompt(
+    flavor: Option<&'static str>,
+    ctx: &TurnContext,
+    prompt: &str,
+    events: &crate::adapter::EventSink,
+    state: &Arc<Mutex<AcpTurnState>>,
+    conn: &Arc<Connection>,
+    session_id: &str,
+    init_value: &Value,
+    new_value: &Value,
+) -> AdapterOutcome {
+    let session_id = session_id.to_string();
+    // What the agent states about its own configuration — its models and
+    // their reasoning efforts among the config options — from the
+    // session's answer, and afresh from the answer to every set.
+    let mut config = crate::acp_options::ConfigOptions::capture(new_value);
+    let set_config_option = |config_id: &str, value: &str| {
+        conn.request(
+            "session/set_config_option",
+            json!({"sessionId": session_id, "configId": config_id, "value": value}),
+        )
+    };
+
+    // 2a. H-12 model. dsh has no `session/set_model` (it answers -32601):
+    // its model is a config option whose values are opaque — sent back
+    // exactly as the session stores them. The other agents take
+    // `session/set_model`, as before. Best effort in both: a switch the
+    // agent refuses is said in the session, and the turn runs on the
+    // model the agent has.
+    let model = ctx
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|model| !model.is_empty());
+    let dsh = flavor == Some("dsh");
+    let dsh_model_option = dsh
+        .then(|| {
+            config
+                .as_ref()
+                .and_then(|config| config.of_category(crate::acp_options::MODEL))
+                .map(|option| option.id.clone())
+        })
+        .flatten();
+    match (model, dsh_model_option) {
+        (Some(model), Some(config_id)) => {
+            match tokio::time::timeout(
+                Duration::from_secs(15),
+                set_config_option(&config_id, model),
+            )
+            .await
+            {
+                Ok(Ok(answer)) => {
+                    if let Some(fresh) = crate::acp_options::ConfigOptions::capture(&answer) {
+                        config = Some(fresh);
+                    }
+                    tracing::info!(
+                        session_id = %ctx.session_id,
+                        model,
+                        "model set through the agent's model config option"
+                    );
+                }
+                Ok(Err(err)) => {
+                    tracing::warn!(
+                        session_id = %ctx.session_id,
+                        model,
+                        error = %err,
+                        "the agent refused the model; the turn runs on the model it has"
+                    );
+                    emit_notice(
+                        events,
+                        &format!("The agent could not switch to model {model}: {err}"),
+                    );
+                }
+                Err(_) => {
+                    tracing::warn!(
+                        session_id = %ctx.session_id,
+                        model,
+                        "the agent did not answer the model switch in time"
+                    );
+                    emit_notice(
+                        events,
+                        &format!(
+                            "The agent did not answer the switch to model {model} in time."
+                        ),
+                    );
+                }
+            }
+        }
+        (Some(model), None) if !dsh => {
+            let set_model = conn.request(
+                "session/set_model",
+                json!({"sessionId": session_id, "modelId": model}),
+            );
+            match tokio::time::timeout(Duration::from_secs(10), set_model).await {
+                Ok(Ok(_)) => tracing::info!(
+                    session_id = %ctx.session_id,
+                    model = model,
+                    "model override applied via acp session/set_model"
+                ),
+                Ok(Err(err)) => tracing::warn!(
+                    session_id = %ctx.session_id,
+                    model = model,
+                    error = %err,
+                    "acp session/set_model failed; model recorded only"
+                ),
+                Err(_) => tracing::warn!(
+                    session_id = %ctx.session_id,
+                    model = model,
+                    "acp session/set_model timed out; model recorded only"
+                ),
+            }
+        }
+        (Some(_), None) => tracing::warn!(
+            session_id = %ctx.session_id,
+            "dsh exposes no model config option; the session's model is recorded only"
+        ),
+        (None, _) => {}
+    }
+
+    // 2c. H-12 reasoning effort for dsh: its "thought level" is a config
+    // option too. What the session asks for may be more than the model
+    // offers (`max`, for many a model): the highest effort the model has
+    // is asked for instead, and the hub is told which one took, so that
+    // the picker shows it. A model switch resets the level, so this
+    // comes after it.
+    if dsh
+        && let Some(requested) = ctx
+            .reasoning_effort
+            .as_deref()
+            .map(str::trim)
+            .filter(|effort| !effort.is_empty())
+    {
+        let wanted = crate::acp_options::effort_wanted(requested);
+        match set_dsh_effort(conn, config.as_ref(), &session_id, &wanted).await {
+            Ok(Some(effective)) => {
+                if !wanted.is_empty()
+                    && effective != wanted
+                    && let Some(report) = &ctx.report_effort
+                    && let Err(reason) = report.report(effective.clone()).await
+                {
+                    tracing::warn!(
+                        session_id = %ctx.session_id,
+                        effort = %effective,
+                        reason = %reason,
+                        "the effort that took could not be told to the hub"
+                    );
+                }
+            }
+            Ok(None) => {}
+            Err(reason) => {
+                tracing::warn!(
+                    session_id = %ctx.session_id,
+                    effort = %wanted,
+                    reason = %reason,
+                    "the agent's reasoning effort could not be set"
+                );
+                emit_notice(
+                    events,
+                    &format!("The agent could not set reasoning effort {requested}: {reason}"),
+                );
+            }
+        }
+    }
+
+    // 2b. Apply the session mode configuration (`hub.command.session_config`)
+    // through ACP `session/set_mode` before prompting. Best effort: an agent
+    // that does not offer the mode (or answers `-32601`) is logged and the
+    // turn still runs.
+    match crate::commands::acp_mode_selection(flavor, &ctx.session_config, new_value) {
+        Ok(Some(mode_id)) => {
+            let set_mode = conn.request(
+                "session/set_mode",
+                json!({"sessionId": session_id, "modeId": mode_id}),
+            );
+            match tokio::time::timeout(Duration::from_secs(10), set_mode).await {
+                Ok(Ok(_)) => tracing::info!(
+                    session_id = %ctx.session_id,
+                    mode = %mode_id,
+                    "session_config: ACP mode applied via session/set_mode"
+                ),
+                Ok(Err(err)) => tracing::warn!(
+                    session_id = %ctx.session_id,
+                    mode = %mode_id,
+                    error = %err,
+                    "session_config: session/set_mode failed; mode recorded but not applied to agent"
+                ),
+                Err(_) => tracing::warn!(
+                    session_id = %ctx.session_id,
+                    mode = %mode_id,
+                    "session_config: session/set_mode timed out; mode recorded but not applied to agent"
+                ),
+            }
+        }
+        Ok(None) => {}
+        Err(reason) => tracing::warn!(
+            session_id = %ctx.session_id,
+            reason = %reason,
+            "session_config: ACP mode not applied to agent"
+        ),
+    }
+
+    if ctx.cancel.is_cancelled() {
+        return AdapterOutcome::cancelled(Some("cancelled".into()));
+    }
+
+    // 3. session/prompt (cancellable)
+    let images_ok = init_value
+        .pointer("/agentCapabilities/promptCapabilities/image")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let prompt_params = json!({
+        "sessionId": session_id,
+        "prompt": prompt_content(prompt, &ctx.history, &ctx.attachments, images_ok, events)
+    });
+    let mut cancelled = false;
+    let prompt_result: Result<Value, String> = if ctx.cancel.is_cancelled() {
+        // A cancel that arrived while the session was opening means the
+        // prompt is never put on the wire at all.
+        cancelled = true;
+        Err("prompt cancelled".into())
+    } else {
+        let fut = conn.request("session/prompt", prompt_params);
+        tokio::pin!(fut);
+        tokio::select! {
+            // Poll prompt first so the request is on the wire before any
+            // `session/cancel` notification is written.
+            biased;
+            res = &mut fut => res,
+            _ = ctx.cancel.cancelled() => {
+                cancelled = true;
+                conn.notify("session/cancel", json!({"sessionId": session_id}));
+                match tokio::time::timeout(Duration::from_millis(1000), &mut fut).await {
+                    Ok(res) => res,
+                    Err(_) => Err("prompt cancelled".into()),
+                }
+            }
+        }
+    };
+    if ctx.cancel.is_cancelled() {
+        cancelled = true;
+    }
+    // Wake any permission/question waiters still parked on the brokers.
+    // Settle any open streams in order (message then thinking), then
+    // terminalize projections (open tools hand off to background tasks
+    // before the per-turn child process exits).
+    {
+        let mut st = lock_or_recover(state);
+        st.finish_streams(events);
+        let projection_events = flush_acp_turn(&mut st);
+        drop(st);
+        for event in projection_events {
+            let _ = events.send(event);
+        }
+    }
+
+    let outcome = if cancelled {
+        AdapterOutcome::cancelled(Some("cancelled".into()))
+    } else {
+        match prompt_result {
+            Ok(result) => {
+                let stop_reason = result
+                    .get("stopReason")
+                    .or_else(|| result.get("stop_reason"))
+                    .and_then(|v| v.as_str())
+                    .map(String::from);
+                if stop_reason.as_deref() == Some("max_tokens") {
+                    emit_notice(
+                        events,
+                        "Turn truncated: the model hit its output limit before finishing (max_tokens).",
+                    );
+                }
+                if stop_reason.as_deref() == Some("cancelled")
+                    || stop_reason.as_deref() == Some("canceled")
+                {
+                    AdapterOutcome::cancelled(stop_reason)
+                } else {
+                    AdapterOutcome::completed(stop_reason)
+                }
+            }
+            Err(message) => {
+                emit_error(events, &ctx.turn_id, &message);
+                AdapterOutcome::failed(message)
+            }
+        }
+    };
+    outcome
 }
 
 /// How long an agent has to resume a session it had: it may replay a whole

@@ -62,7 +62,9 @@ pub struct QuestionSide {
     pub cancel: CancellationToken,
     pub timeout: Duration,
     pub session_id: String,
-    pub turn_id: String,
+    /// Updated by a warm dsh process as each new turn starts; the bridge
+    /// lives for the process, not just one turn.
+    pub turn_id: Arc<Mutex<String>>,
 }
 
 /// Applies one assistant-stream event to the turn.
@@ -592,10 +594,11 @@ async fn ask(
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     );
+    let turn_id = side.turn_id.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
     let record = crate::acp::ask_question_record(
         request_id.clone(),
         &side.session_id,
-        &side.turn_id,
+        &turn_id,
         questions,
         tool_call_id.as_deref(),
     );
@@ -1710,7 +1713,7 @@ mod tests {
             cancel: CancellationToken::new(),
             timeout: Duration::from_secs(30),
             session_id: "sess-1".into(),
-            turn_id: "turn_1".into(),
+            turn_id: Arc::new(Mutex::new("turn_1".into())),
         };
         let acp_session: Arc<Mutex<Option<String>>> = Arc::default();
         let body = json!({"sessionId": "native-1", "questions": [{"id": "q1", "question": "Which?", "options": [{"label": "Red"}, {"label": "Blue"}]}], "toolCallId": "call-1"});
