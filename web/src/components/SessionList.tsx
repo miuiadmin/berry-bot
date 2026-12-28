@@ -605,7 +605,6 @@ export function groupSessionsByDirectory(
     order: Pick<SessionListView, 'sort' | 'activeFirst'> = LEGACY_LIST_ORDER,
     settling: SettlingSessions = {}
 ): SessionGroup[] {
-    const compare = createSessionComparator(order)
     const archiving = settling.archiving ?? NO_SESSIONS
     const reopening = settling.reopening ?? NO_SESSIONS
     // With archived rows: an archive in flight is not one yet, a reopen in flight still is.
@@ -635,16 +634,20 @@ export function groupSessionsByDirectory(
 
     return Array.from(groups.entries())
         .map(([key, group]) => {
-            const sortedSessions = [...group.sessions].sort((a, b) => {
+            // Shared row order first (wasm-backed when Berry Core is loaded),
+            // then a stable pass for the group rules: pinned first, archived
+            // sink to the bottom in BOTH sort modes — archiving is an explicit
+            // "I'm done with this" signal, not an activity change.
+            const originalById = new Map(group.sessions.map(session => [session.id, session]))
+            const ranked = sortSessionsForList(group.sessions.map(asRanked), order)
+                .map(session => originalById.get(session.id))
+                .filter((session): session is SessionSummary => session !== undefined)
+            const sortedSessions = ranked.sort((a, b) => {
                 if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1
-                // Archived sessions sink to the bottom of the group in BOTH
-                // sort modes — archiving is an explicit "I'm done with this"
-                // signal, not an activity change (the session may already be
-                // idle, so the active/inactive rank never moves it).
                 const archivedA = withArchived(a)
                 const archivedB = withArchived(b)
                 if (archivedA !== archivedB) return archivedA ? 1 : -1
-                return compare(asRanked(a), asRanked(b))
+                return 0
             })
             // A group's recency is its newest session's sort key; `0` (before any timestamp) is the seed rather than
             // `-Infinity`, which the pitfalls gate flags as a forever value (2026-12-18 review).
