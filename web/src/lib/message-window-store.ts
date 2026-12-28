@@ -402,6 +402,7 @@ const pendingPersistSessionIds = new Set<string>()
 const idbPersistedBytes = new Map<string, number>()
 const preloadedIdbWindows = new Map<string, PersistedMessageWindowState>()
 const hydratingIdbSessionIds = new Set<string>()
+const hydrationPromises = new Map<string, Promise<boolean>>()
 const hydrationTokens = new Map<string, symbol>()
 // A disk read racing a cold HTTP open can paint, but must never look like a
 // concurrent SSE insert when the authoritative response eventually lands.
@@ -442,6 +443,7 @@ onOfflineScopeInvalidated(() => {
     idbPersistedBytes.clear()
     preloadedIdbWindows.clear()
     hydratingIdbSessionIds.clear()
+    hydrationPromises.clear()
     hydrationTokens.clear()
     coldPaint.clear()
 })
@@ -597,6 +599,7 @@ export function resetWindowStorageBookkeepingForTests(): void {
     idbPersistedBytes.clear()
     preloadedIdbWindows.clear()
     hydratingIdbSessionIds.clear()
+    hydrationPromises.clear()
     hydrationTokens.clear()
     coldPaint.clear()
     legacyMigrationStarted = false
@@ -1140,6 +1143,18 @@ export async function hydrateMessageWindowFromIdb(sessionId: string, scope?: str
     }
 }
 
+/**
+ * Wait for the persisted window (IndexedDB) to settle before the open's first
+ * page is requested. Starting the sync first marks the row stream busy, so the
+ * late IDB answer is demoted to a paint-only `coldPaint` seed and the first
+ * page replaces the visible cached rows — the flash on re-entry.
+ */
+export function waitForMessageWindowHydration(sessionId: string): Promise<void> {
+    getState(sessionId)
+    const pending = hydrationPromises.get(sessionId)
+    return pending ? pending.then(() => undefined, () => undefined) : Promise.resolve()
+}
+
 function hydrateState(sessionId: string): InternalState | null {
     const preloaded = preloadedIdbWindows.get(sessionId)
     if (preloaded) {
@@ -1179,9 +1194,11 @@ function getState(sessionId: string): InternalState {
     states.set(sessionId, created)
     if (!hydrated && isIndexedDbAvailable() && !hydratingIdbSessionIds.has(sessionId)) {
         hydratingIdbSessionIds.add(sessionId)
-        void hydrateMessageWindowFromIdb(sessionId).finally(() => {
+        const pending = hydrateMessageWindowFromIdb(sessionId).finally(() => {
             hydratingIdbSessionIds.delete(sessionId)
+            if (hydrationPromises.get(sessionId) === pending) hydrationPromises.delete(sessionId)
         })
+        hydrationPromises.set(sessionId, pending)
     }
     evictExcessInactiveWindows(sessionId)
     return created

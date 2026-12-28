@@ -15,6 +15,7 @@ import {
     setMessageViewMode,
     subscribeMessageWindow,
     syncTailMessages,
+    waitForMessageWindowHydration,
     willPreferLatestOnActivation,
     type MessageViewMode,
     type MessageWindowLoadStatus,
@@ -153,7 +154,6 @@ export function useMessages(
             }
         }
         let active = true
-        const syncStartedAt = Date.now()
         // Open timeline (developer mode): the clock starts at the tap. Once per
         // session visit — a search-target open is not traced at all, and a
         // later re-run of this effect must not pose as a fresh open.
@@ -161,18 +161,24 @@ export function useMessages(
             tracedOpenRef.current = sessionId
             beginSessionOpenTrace(sessionId, getMessageWindowState(sessionId).messages.length > 0)
         }
-        // Read BEFORE the sync starts: activation (the first layout effect)
-        // sets preferLatestOnActivation when a persisted v3 window served a
-        // usable cursor, and the sync's own updates clear it on landing.
-        const cacheHitOnActivate = getMessageWindowState(sessionId).preferLatestOnActivation
-        void syncTailMessages(api, sessionId).then(() => {
+        void (async () => {
+            // Let the persisted window land before the first network page:
+            // otherwise the page is applied to an empty state and replaces the
+            // cached rows (the re-entry flash).
+            await waitForMessageWindowHydration(sessionId)
+            if (!active) return
+            // After hydration the cached rows carry a cursor; mark them the
+            // preferred tail (activation ran before IDB answered).
+            activateMessageWindow(sessionId, { reconcileAfterFirstPage: true })
+            const syncStartedAt = Date.now()
+            const cacheHitOnActivate = getMessageWindowState(sessionId).preferLatestOnActivation
+            await syncTailMessages(api, sessionId)
             if (active) {
                 setInitialSyncReadyKey(sessionId)
             }
             // Observation only: the initial reconcile settled (data_loaded,
             // ux) and its duration against the slow threshold (load_slow,
-            // diag). Emitted even when the page already moved on — the sync
-            // itself really did settle.
+            // diag).
             try {
                 const settledAt = Date.now()
                 const durationMs = settledAt - syncStartedAt
@@ -191,7 +197,7 @@ export function useMessages(
             } catch {
                 // fail-silent
             }
-        })
+        })()
         return () => {
             active = false
             setMessageWindowTargetLock(sessionId, false)
