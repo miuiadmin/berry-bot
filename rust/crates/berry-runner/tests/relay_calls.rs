@@ -189,7 +189,8 @@ fn open_frame(id: &str, call_id: &str, url: &str) -> Value {
 }
 
 /// The next frame of the call's answer, before `deadline` — passing over
-/// what else the socket carries (heartbeats), which each get a moment.
+/// what else the socket carries: heartbeats, and the word that the runner's
+/// spool drained, which it says once the connection is up.
 async fn answer_frame(
     ws: &mut support::Ws,
     deadline: tokio::time::Instant,
@@ -200,8 +201,9 @@ async fn answer_frame(
             .await
             .expect("the answer's next piece within 10s")
             .expect("the socket is open");
-        if frame.method.as_deref() != Some("runner.heartbeat") {
-            return frame;
+        match frame.method.as_deref() {
+            Some("runner.heartbeat") | Some("runner.spool_drained") => {}
+            _ => return frame,
         }
     }
 }
