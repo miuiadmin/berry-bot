@@ -575,27 +575,40 @@ async fn tool_rows(
         };
         rows_by_call.entry(call_id).or_default().push(row);
     }
+    // One lookback for the whole page: a call whose first event inside the
+    // window is not `tool.started` asks for its earlier part — all of them in
+    // one read of the log, not one read per call (a session whose tools were
+    // kept without `tool.started`, as dsh records them, made a page take one
+    // query per call — tens of seconds, 2026-12-29).
+    let lookback: Vec<(String, i64)> = rows_by_call
+        .iter()
+        .filter(|(_, call_events)| {
+            !call_events
+                .first()
+                .is_some_and(|row| row.event_type == "tool.started")
+        })
+        .filter_map(|(call_id, call_events)| {
+            call_events
+                .first()
+                .map(|first| (call_id.clone(), first.seq))
+        })
+        .collect();
+    let earlier_by_call = if lookback.is_empty() {
+        HashMap::new()
+    } else {
+        store
+            .list_tool_call_events_before_many(session_id, epoch, &lookback, CALL_START_LOOKBACK)
+            .await
+            .unwrap_or_default()
+    };
     let mut out = Vec::new();
     for (call_id, mut call_events) in rows_by_call {
         call_events.sort_by_key(|row| row.seq);
         let starts_with_started = call_events
             .first()
             .is_some_and(|row| row.event_type == "tool.started");
-        let mut earlier: Vec<TranscriptEventRow> = Vec::new();
-        if !starts_with_started
-            && let Some(first) = call_events.first()
-            && let Ok(rows) = store
-                .list_tool_call_events_before(
-                    session_id,
-                    epoch,
-                    &call_id,
-                    first.seq,
-                    CALL_START_LOOKBACK,
-                )
-                .await
-        {
-            earlier = rows;
-        }
+        let earlier: Vec<TranscriptEventRow> =
+            earlier_by_call.get(&call_id).cloned().unwrap_or_default();
         let started_in_chain = earlier
             .first()
             .map(|row| row.event_type == "tool.started")

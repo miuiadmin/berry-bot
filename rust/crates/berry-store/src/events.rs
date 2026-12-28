@@ -749,6 +749,77 @@ impl Store {
         Ok(out)
     }
 
+    /// The same lookback for many calls at once. `bounds` pairs each call id
+    /// with the seq its window began at; rows older than that boundary come
+    /// back per call id, oldest first, at most `limit` of each. One read of
+    /// the log serves every call on a page — a session whose tools were kept
+    /// without `tool.started` (dsh: `tool.completed` only) used to cost one
+    /// scan per call, and a page took tens of seconds (2026-12-29).
+    pub async fn list_tool_call_events_before_many(
+        &self,
+        session_id: &str,
+        epoch: i64,
+        bounds: &[(String, i64)],
+        limit: i64,
+    ) -> Result<std::collections::HashMap<String, Vec<TranscriptEventRow>>> {
+        let mut out: std::collections::HashMap<String, Vec<TranscriptEventRow>> =
+            std::collections::HashMap::new();
+        let limit = limit.clamp(1, 512) as usize;
+        for chunk in bounds.chunks(500) {
+            let Some(max_before) = chunk.iter().map(|(_, seq)| *seq).max() else {
+                continue;
+            };
+            let placeholders = vec!["?"; chunk.len()].join(", ");
+            let sql = format!(
+                "SELECT seq, `timestamp`, event_type, payload, \
+                        JSON_UNQUOTE(JSON_EXTRACT(payload, '$.tool.callId')) AS call_id \
+                 FROM session_events \
+                 WHERE session_id = ? AND epoch = ? AND seq < ? AND event_type IN ( \
+                   'tool.started', 'tool.updated', 'tool.output', 'tool.diff', \
+                   'tool.completed', 'tool.failed', 'tool.cancelled') \
+                   AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.tool.callId')) IN ({placeholders}) \
+                 ORDER BY seq ASC"
+            );
+            let mut query = sqlx::query(sqlx::AssertSqlSafe(sql))
+                .bind(session_id)
+                .bind(epoch)
+                .bind(max_before);
+            for (call_id, _) in chunk {
+                query = query.bind(call_id);
+            }
+            let rows = query.fetch_all(&self.pool).await?;
+            let bounds: std::collections::HashMap<&str, i64> = chunk
+                .iter()
+                .map(|(call_id, seq)| (call_id.as_str(), *seq))
+                .collect();
+            for row in &rows {
+                let call_id: Option<String> = row.try_get("call_id")?;
+                let Some(call_id) = call_id else {
+                    continue;
+                };
+                let seq: i64 = row.try_get("seq")?;
+                if bounds.get(call_id.as_str()).is_none_or(|b| seq >= *b) {
+                    continue;
+                }
+                let list = out.entry(call_id).or_default();
+                if list.len() >= limit {
+                    continue;
+                }
+                let payload: String = row.try_get("payload")?;
+                list.push(TranscriptEventRow {
+                    seq,
+                    timestamp: row.try_get("timestamp")?,
+                    event_type: row.try_get("event_type")?,
+                    payload: serde_json::from_str(&payload)?,
+                });
+            }
+        }
+        for list in out.values_mut() {
+            list.sort_by_key(|row| row.seq);
+        }
+        Ok(out)
+    }
+
     /// When the reasoning stream `stream_id` first showed its text in the
     /// stretch of the log that leads up to `settled_seq` (the
     /// `thinking.settled` at that seq): the earliest `thinking.delta` of the
