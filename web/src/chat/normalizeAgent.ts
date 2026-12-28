@@ -447,6 +447,14 @@ function normalizeAssistantOutput(
     const inputTokens = usage ? asNumber(usage.input_tokens) : null
     const outputTokens = usage ? asNumber(usage.output_tokens) : null
     const model = asString(message.model) ?? null
+    // A record whose every figure is zero measured nothing. Older stores
+    // carry migrated assistant rows like this (usage {0, 0, 0, 0} with a
+    // context_window): attached as a measurement, the last such row made the
+    // status bar read "0% · 0 / 960k" whenever no live usage row stood after it.
+    const hasUsage = inputTokens !== null && outputTokens !== null
+        && (inputTokens > 0 || outputTokens > 0
+            || (asNumber(usage?.cache_creation_input_tokens) ?? 0) > 0
+            || (asNumber(usage?.cache_read_input_tokens) ?? 0) > 0)
 
     return {
         id: messageId,
@@ -459,7 +467,7 @@ function normalizeAssistantOutput(
         content: blocks,
         meta,
         agentTimestamp,
-        usage: inputTokens !== null && outputTokens !== null ? {
+        usage: hasUsage ? {
             input_tokens: inputTokens,
             output_tokens: outputTokens,
             cache_creation_input_tokens: asNumber(usage?.cache_creation_input_tokens) ?? undefined,
