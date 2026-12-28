@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build && cp dist/index.html dist/404.html",
+    "build": "VITE_BERRY_CORE_MODE=rust vite build && cp dist/index.html dist/404.html",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "test": "vitest run",

@@ -36,10 +36,28 @@ pub const CLIENT_TOKEN: &str = "client-secret-token";
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Base URL from env, e.g. `mysql://root:root@127.0.0.1:33307/berry_test`.
+///
+/// With `BERRY_TEST_REQUIRE_DB=1` (what `rust/scripts/check.sh` sets) a missing
+/// DSN panics instead of returning `None`, so a run cannot go green with every
+/// MySQL-backed test silently skipped.
 pub fn base_url() -> Option<String> {
-    std::env::var("BERRY_TEST_MYSQL_URL")
+    let value = std::env::var("BERRY_TEST_MYSQL_URL")
         .ok()
-        .filter(|v| !v.trim().is_empty())
+        .filter(|v| !v.trim().is_empty());
+    if value.is_none() && db_required() {
+        panic!(
+            "BERRY_TEST_REQUIRE_DB=1 but BERRY_TEST_MYSQL_URL is unset: \
+             MySQL integration tests must not silently skip"
+        );
+    }
+    value
+}
+
+fn db_required() -> bool {
+    matches!(
+        std::env::var("BERRY_TEST_REQUIRE_DB").ok().as_deref(),
+        Some("1" | "true" | "TRUE" | "yes" | "YES")
+    )
 }
 
 /// Strip the database path and keep the trailing slash: `mysql://u:p@h:3307/`.

@@ -1,0 +1,54 @@
+name: Rust stack
+
+on:
+    push:
+        branches:
+            - rust-rewrite
+            - main
+        paths:
+            - 'rust/**'
+            - '.github/workflows/rust-check.yml'
+    pull_request:
+        paths:
+            - 'rust/**'
+            - '.github/workflows/rust-check.yml'
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: rust-check-${{ github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    check:
+        runs-on: ubuntu-latest
+        timeout-minutes: 45
+        services:
+            mysql:
+                image: mysql:8.0
+                env:
+                    MYSQL_ROOT_PASSWORD: root
+                ports:
+                    - 33307:3306
+                options: >-
+                    --health-cmd="mysqladmin ping -h 127.0.0.1 -proot"
+                    --health-interval=5s
+                    --health-timeout=5s
+                    --health-retries=30
+        env:
+            BERRY_TEST_MYSQL_URL: mysql://root:root@127.0.0.1:33307/berry_test
+        steps:
+            - uses: actions/checkout@v4
+            - uses: dtolnay/rust-toolchain@stable
+              with:
+                  components: rustfmt, clippy
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  workspaces: rust
+            # check.sh fails when no MySQL is reachable, sets BERRY_TEST_REQUIRE_DB=1
+            # so DB-backed tests panic instead of skipping, and runs cargo test with
+            # --no-fail-fast. The only #[ignore] is the manual live Web Push test.
+            - name: check.sh (fmt + schema + clippy + workspace tests with MySQL)
+              run: bash rust/scripts/check.sh

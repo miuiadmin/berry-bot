@@ -3,7 +3,7 @@
 #   1. cargo fmt --all -- --check
 #   2. schema 新鲜度（berry-schema 生成物 vs schema/berry-protocol.schema.json）
 #   3. cargo clippy --workspace --all-targets
-#   4. cargo test --workspace
+#   4. cargo test --workspace --no-fail-fast（必须带库：BERRY_TEST_REQUIRE_DB=1）
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -17,7 +17,7 @@ Berry Rust workspace 统一门禁（可在任意 cwd 运行，脚本内部进入
   1. cargo fmt --all -- --check
   2. schema 新鲜度：berry-schema 输出与 schema/berry-protocol.schema.json 逐字节 diff
   3. cargo clippy --workspace --all-targets（默认不加 -D warnings，exit 0 即通过）
-  4. cargo test --workspace（--quick 时跳过）
+  4. cargo test --workspace --no-fail-fast（--quick 时跳过；必须带库）
 
 选项：
   --quick     只跑 fmt + schema + clippy，跳过 workspace 测试
@@ -26,8 +26,14 @@ Berry Rust workspace 统一门禁（可在任意 cwd 运行，脚本内部进入
 环境变量：
   BERRY_TEST_MYSQL_URL        MySQL 集成测试 DSN；未设置时自动探测本地默认实例
                               （127.0.0.1:33307 → 33306，root:root / berry_test）。
-                              最终仍未设置则照常跑测试（MySQL 测试自动 skip）。
+                              找不到库直接失败（不再静默跳过带库测试）。
+  BERRY_CHECK_ALLOW_NO_DB     设为 1 才允许在没有 MySQL 时跳过带库测试（仅用于临时冒烟；
+                              带库测试会显示绿色却没跑，不能当门禁）。
   BERRY_CHECK_STRICT_CLIPPY   设为 1（或 true/yes）时 clippy 追加 `-- -D warnings`
+
+带库测试用 BERRY_TEST_REQUIRE_DB=1 跑：DSN 缺失时测试直接 panic，而不是打印 skip
+后返回（那样 cargo test 仍报 passed）。只有 tests/push.rs 里对真实推送服务的
+`#[ignore]` 手工用例不参与。
 EOF
 }
 
@@ -109,7 +115,7 @@ echo "ok: clippy 通过"
 if [ "$QUICK" -eq 1 ]; then
     step "--quick: 跳过 4/4 cargo test --workspace"
 else
-    step "4/4 cargo test --workspace"
+    step "4/4 cargo test --workspace --no-fail-fast"
 
     port_open() {
         local port="$1"
@@ -131,14 +137,26 @@ else
     fi
 
     if [ -z "${BERRY_TEST_MYSQL_URL:-}" ]; then
-        echo "BERRY_TEST_MYSQL_URL 未设置且本地默认 MySQL（127.0.0.1:33307/33306）不可用：MySQL 集成测试将自动 skip。"
+        case "${BERRY_CHECK_ALLOW_NO_DB:-}" in
+            1|true|TRUE|yes|YES)
+                echo "⚠ BERRY_TEST_MYSQL_URL 未设置且本地默认 MySQL 不可用；按 BERRY_CHECK_ALLOW_NO_DB 跳过带库测试（不算门禁）。"
+                ;;
+            *)
+                echo "FAIL: 找不到测试用 MySQL（BERRY_TEST_MYSQL_URL 未设置，127.0.0.1:33307/33306 也不通）。" >&2
+                echo "  起一个测试库（例如 docker run --rm -d -p 33307:3306 -e MYSQL_ROOT_PASSWORD=root mysql:8.0），" >&2
+                echo "  或设置 BERRY_TEST_MYSQL_URL=mysql://root:root@127.0.0.1:33307/berry_test。" >&2
+                echo "  带库测试静默跳过仍会显示绿色，所以这里直接失败；临时冒烟可设 BERRY_CHECK_ALLOW_NO_DB=1。" >&2
+                exit 1
+                ;;
+        esac
     else
-        echo "测试使用 BERRY_TEST_MYSQL_URL=$BERRY_TEST_MYSQL_URL"
+        export BERRY_TEST_REQUIRE_DB=1
+        echo "测试使用 BERRY_TEST_MYSQL_URL=$BERRY_TEST_MYSQL_URL（BERRY_TEST_REQUIRE_DB=1：缺库会 panic，不会 skip）"
     fi
 
-    if ! cargo test --workspace; then
+    if ! cargo test --workspace --no-fail-fast; then
         echo "" >&2
-        echo "FAIL: cargo test --workspace 未通过。" >&2
+        echo "FAIL: cargo test --workspace --no-fail-fast 未通过。" >&2
         exit 1
     fi
 fi
@@ -148,5 +166,5 @@ if [ "$QUICK" -eq 1 ]; then
     echo "PASS: check.sh 通过（--quick：fmt + schema + clippy；已跳过 cargo test --workspace）"
 else
     echo ""
-    echo "PASS: check.sh 全部通过（fmt + schema + clippy + cargo test --workspace）"
+    echo "PASS: check.sh 全部通过（fmt + schema + clippy + cargo test --workspace --no-fail-fast）"
 fi

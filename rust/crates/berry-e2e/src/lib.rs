@@ -34,10 +34,27 @@ pub struct TempDb {
 
 impl TempDb {
     /// Returns `None` when `BERRY_TEST_MYSQL_URL` is unset (tests skip).
+    /// With `BERRY_TEST_REQUIRE_DB=1` (what `rust/scripts/check.sh` sets) a
+    /// missing DSN panics instead, so a run cannot go green with every
+    /// MySQL-backed test silently skipped.
     pub async fn new() -> Option<Self> {
         let base = std::env::var("BERRY_TEST_MYSQL_URL")
             .ok()
-            .filter(|v| !v.trim().is_empty())?;
+            .filter(|v| !v.trim().is_empty());
+        let base = match base {
+            Some(base) => base,
+            None if matches!(
+                std::env::var("BERRY_TEST_REQUIRE_DB").ok().as_deref(),
+                Some("1" | "true" | "TRUE" | "yes" | "YES")
+            ) =>
+            {
+                panic!(
+                    "BERRY_TEST_REQUIRE_DB=1 but BERRY_TEST_MYSQL_URL is unset: \
+                     MySQL integration tests must not silently skip"
+                );
+            }
+            None => return None,
+        };
         let admin = admin_url(&base);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)

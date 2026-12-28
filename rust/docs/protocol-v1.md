@@ -80,7 +80,7 @@
 
 1. **顺序**：hub 在单事务内为 `(sessionId, epoch)` 分配单调 `seq`（`session_event_heads` 行 `SELECT … FOR UPDATE` + `UPDATE`）；`epoch` 来自 `sessions.epoch`（rewind/fork/恢复时递增）。
 2. **幂等**：`UNIQUE(session_id, event_id)`。重复提交同 `eventId` 返回原 `(epoch, seq)` 且 `deduplicated=true`（不新增 seq、不重复广播）。
-3. **流式**：`snapshot` 权威、`delta` 优化、`settled` 终态；`StreamRef{streamId, kind}` 标识流，`offset` 为已发长度，`revision` 单调。跳号/乱序 → 客户端重拉快照（`snapshot_required`）。
+3. **流式**：`snapshot` 权威、`delta` 优化、`settled` 终态；`StreamRef{streamId, kind}` 标识流，`offset` 为已发长度，单位是 **Unicode 标量值（`chars().count()`，不是 UTF-8 字节）**，客户端按 `offset` 与累积字符串长度（同样按标量值计）校验；`revision` 单调。跳号/乱序 → 客户端重拉快照（`snapshot_required`）。
 4. **终态结算**：turn 结束前须结算所有未完成 tool/subagent/background/permission；hub 投影/客户端对缺失终态可墓碑化。
 5. **回放**：`origin:"replay"` 的帧不驱动 live 状态/提醒。
 6. **状态投影（B-11 / D-04..D-12）**：hub 在 `Store::append_event*` 的同一事务内把每个事件折进 `session_state` 投影（`GET /sessions/{id}/snapshot` 的 `state` 字段返回同一份数据）；`goal.updated` 到达即反映（`status:"complete"` 立即完成），`goal.cleared` 对不匹配的 `goalId` 视为陈旧并忽略；`background.finished{exitCode!=0}` 隐含 `failed`、`background.attention` 隐含 `needsUserAction:true`+`status:"waiting"`；重复的 `error.occurred`（同 id 或同 `kind+message+code`）/内容相同的 `notice` 在投影里折叠为一条（事件日志仍保留全部原始事件），列表有上限（errors/notices/compactions≤50，turns≤100，goalCommands≤50）。
@@ -161,22 +161,24 @@
 |---|---|
 | `GET /health` | `HealthResponse`（无需鉴权） |
 | `POST /api/v1/sessions` | 创建/获取会话（`CreateSessionRequest`，body 字段 camelCase：`sessionId?`, `namespace?`, `machineId?`, `tag?`, `agent?`, `model?`, `cwd?`, `metadata?`）→ `{session: SessionDto}`；客户端提供的 `sessionId` 必须为 1–64 字符且仅含 `[A-Za-z0-9_.:-]`，否则 400 `invalid_request`（省略则由服务端生成含 8 随机字节的 id） |
-| `GET /api/v1/sessions?namespace=&limit=&archived=&pinned=` | `{sessions, nextCursor?}`。排序：`pinned DESC, updated_at DESC, id ASC`（置顶优先）。`archived=all`（缺省/`false`/`0`，全部状态）、`true`/`only`/`archived`（仅 `status='archived'`）、`exclude`/`active`/`not_archived`（排除归档）；其它值 400 `invalid_query`。`pinned=true`/`1`/`only`（仅置顶）、`false`/`0`（仅未置顶）；其它值 400 `invalid_query`。每个 `SessionDto` 附带调用者视角的 `unreadCount = max(0, lastSeq - lastReadSeq)` 与 `lastReadSeq`（见 §15.3） |
-| `GET /api/v1/sessions/{id}` | `{session}`（含 `unreadCount` / `lastReadSeq` 及 `titleLocked` / `pinned` / `pinnedAt`）；404 `session_not_found` |
+| `GET /api/v1/sessions?namespace=&limit=&archived=&pinned=` | `{sessions, nextCursor?}`。排序：`pinned DESC, updated_at DESC, id ASC`（置顶优先；**项目置顶**是 `sessions.pinned` 列，**全局置顶**是 `metadata.globalPinned=true`——两者都排前、`?pinned=` 过滤时都算置顶，列表行不把全局置顶显示成项目置顶）。`archived=all`（缺省/`false`/`0`，全部状态）、`true`/`only`/`archived`（仅 `status='archived'`）、`exclude`/`active`/`not_archived`（排除归档）；其它值 400 `invalid_query`。`pinned=true`/`1`/`only`（仅置顶）、`false`/`0`（仅未置顶）；其它值 400 `invalid_query`。每个 `SessionDto` 附调用者视角的 `unreadCount = max(0, transcriptSeq - lastReadSeq)` 与 `lastReadSeq`（见 §15.3），以及列表行的运行状态 `thinking` / `activeTurnId?` / `activeTurnStatus?` / `activeTurnStartedAt?` / `availability?` / `activeTaskCount?` / `nextTaskRunAt?`（见 §19.3） |
+| `GET /api/v1/sessions/{id}` | `{session}`（含 `unreadCount` / `lastReadSeq` / `transcriptSeq` / `manualUnread` / `readStateVersion` 及 `titleLocked` / `pinned` / `pinnedAt` / `lastUserMessageAt`；运行状态字段同列表）；404 `session_not_found` |
 | `PATCH /api/v1/sessions/{id}` | `{title?, model?, agent?, status?, epoch?, metadata?, metadataPatch?, pinned?}` → `{session}`。`status` 白名单 `active \| archived \| completed \| failed \| cancelled`，其它值 400 `invalid_status`；`title` trim 后 ≤200 字符（否则 400 `invalid_title`）：非空设置并 `titleLocked=true`（自动标题不再覆盖），空/空白清除为 `null` 并解锁；`pinned` 置顶/取消（置顶写 `pinnedAt=now`，取消清 `null`）。`epoch` 服务端所有（客户端传入忽略，L-04）。`metadata` 与 `metadataPatch` 都是**合并**（RFC 7396，库内原子执行；2026-12-28 起 `metadata` 也是合并，此前整体替换）：点名的键取送来的值，没点名的键保持不变，`null` 删键；`metadataPatch` 在 `metadata` 之后应用；不是对象则 400 `invalid_metadata`。校验先于任何字段更新（见 §15.1/§15.2） |
 | `DELETE /api/v1/sessions/{id}` | 仅允许删除 `status='archived'` 的会话（否则 409 `session_not_archived`）；有排队 prompt 或活跃 turn → 409 `session_busy`；成功 204，级联删除该会话的事件/heads/messages/搜索/state/scratchlist/队列/read state/tombstones/turns/commands/files/observations 与会话行（见 §15.4） |
 | `GET /api/v1/sessions/{id}/events?after=epoch:seq&limit=` | `EventBatchResponse`（`kind: events`；游标失效 `kind: snapshot_required` + `reason`） |
 | `GET /api/v1/sessions/{id}/events/stream?after=epoch:seq` | **SSE**：`text/event-stream`；replay 分页（500/页，≤10 页）后实时推送；每条 `event: berry-event` + `data: <BerryEvent JSON>`；游标不可服务/超页 → `event: snapshot-required` + `data: {"sessionId","reason"}` 并结束流；每 15s `: ping` 心跳；未传 `after` 时读 `Last-Event-ID` 头；`?token=` 可用于鉴权 |
 | `GET /api/v1/sessions/{id}/snapshot?limit=200` | `{session, cursor:{epoch,seq}, recentEvents:[BerryEvent], state: SessionStateProjection}`（cursor 始终非空：无事件时为 `{epoch, seq:0}`；limit clamp 1..500，取当前 epoch 末尾事件；`state` 为持久化的 `session_state` 投影，见 §12：`state/mode/goal/goalCommands/plan/workflows/background/subagents/pendingPermissions/questions/usage/usageRoundSummaries/rateLimit/activeTurn/turns/errors/notices/compactions/prompts/waiting/tools/images/diffs`，与事件日志可重建一致） |
-| `GET /api/v1/sessions/{id}` / 列表 | `SessionDto` 新增 `permissionMode?` / `interactionMode?`（D-03 会话级模式，见 §12）以及 `titleLocked` / `pinned` / `pinnedAt` / `unreadCount?` / `lastReadSeq?`（见 §15） |
+| `GET /api/v1/sessions/{id}` / 列表 | `SessionDto` 新增 `permissionMode?` / `interactionMode?`（D-03 会话级模式，见 §12）以及 `titleLocked` / `pinned` / `pinnedAt` / `unreadCount?` / `lastReadSeq?` / `manualUnread?` / `readStateVersion?` / `transcriptSeq` / `lastUserMessageAt?` / `availability?` / `activeTaskCount?` / `nextTaskRunAt?` / `thinking?` / `activeTurnId?` / `activeTurnStatus?` / `activeTurnStartedAt?`（见 §15 / §19） |
 | `POST /api/v1/sessions/{id}/mode` | body `SetSessionModeRequest{permissionMode?, interactionMode?, commandId?}` → 200 `SetSessionModeResponse{session, mode, dispatched, commandId}`（D-03，见 §12） |
 | `POST /api/v1/sessions/{id}/goal` | body `GoalCommandRequest{command:"set"\|"show"\|"clear"\|"pause"\|"resume", objective?, tokenBudget?（别名 budget）, commandId?}` → 200 `GoalCommandResponse{commandId, command, state, goal?, eventIds}`（D-05，见 §12） |
 | `POST /api/v1/sessions/{id}/plan/approve` | body `PlanResponseRequest{planId, decision:"approve"\|"reject", feedback?, commandId?}` → 202 `PlanResponseResponse{commandId, planId, decision, state, plan?, eventIds}`（D-06，见 §12） |
-| `GET /api/v1/sessions/{id}/messages?limit=&before=` | `{messages:[{id,sessionId,seq,localId,role,content,createdAt,invokedAt,deliveryState}]}` |
+| `GET /api/v1/sessions/{id}/transcript?since=&until=&maxTools=&maxReasoning=` | **工具调用与思考块**（`messages` 行里没有的部分，读自 `session_events`）：`{tools:[{callId, startedAt, completedAt?, tool}], reasoning:[{id, streamId, itemId?, startedAt, settledAt, text}], toolsTruncated, oldestToolAt?}`，各按时间升序。`since`（含）/`until`（不含）是毫秒时间戳（缺省 `since=0`、`until` 开区间；负/非整数 → 400 `invalid_request`）；`maxTools` 默认 150、`maxReasoning` 默认 100，clamp 1..2000，取窗口内**最新**的 N 条，超出时 `toolsTruncated=true` 且 `oldestToolAt` 是返回的最旧一条的开始时刻（更老的一页从它之前读）。同一调用跨窗口时整条记录折叠（按 `callId`，与客户端 `apply_tool_record` 同规则）；同一 `streamId` 在重启后的 runner 上会复用，只有该流最新一条的 `reasoning.id` 等于 `streamId`，更早的带 `#<seq>` 后缀（见 §19.1） |
+| `GET /api/v1/sessions/{id}/messages?limit=&before=&after=` | `{messages:[{id,sessionId,seq,localId,role,content,createdAt,invokedAt,deliveryState}]}`。**按 `seq` 分页**（默认）：`before=<seq>` 取 `seq < before` 的最新 `limit` 条（升序）；`after=<seq>`（别名 `afterSeq`，页面补齐用）只给 `after` 时取 `seq > after` 的最早 `limit` 条，与 `before` 同给时取开区间内最新 `limit` 条；都不给取最新 `limit` 条（尾窗）；`seq` 是投影时分配的单调序号，前后翻页每行恰好访问一次。**`order=position`**（旧 Web 消息窗口用）：按旧时间线位置 `(createdAt, seq)` 排序分页，`beforeAt` / `afterAt` 是位置游标的时间戳部分（`before` / `after` 是其中 `seq` 部分），还可用 `untilAt` + `until`（含端点）截断上界；非整数 → 400 `invalid_before` / `invalid_after` / `invalid_until`（见 §19.2） |
 | `DELETE /api/v1/sessions/{id}/messages/{messageId}` | 删除消息投影并执行闭包（同 `seq` / 同 `localId` 行 + 对应 `message_search` + 匹配的排队 prompt），写 `deleted_messages` 墓碑 → 200 `MessageDeleteResponse{deletedMessageIds, deletedCount, expandedReason?}`；消息不存在 → 404 `message_not_found`。事件日志（`session_events`）不可变、不重写（见 §15.5） |
 | `POST /api/v1/sessions/{id}/messages/truncate` | body `{fromSeq}`（≥0，否则 400 `invalid_request`）→ 200 `MessageDeleteResponse`：删除该会话投影中 `seq >= fromSeq` 的全部消息及搜索索引/匹配队列，写墓碑 |
-| `POST /api/v1/sessions/{id}/read` | body `{lastReadSeq?}`（缺省=当前 `lastSeq`；须 `0 <= lastReadSeq <= lastSeq`，否则 400 `invalid_request`）→ 200 `SessionReadStateResponse{lastReadSeq, lastReadAt?, unreadCount}`（按调用者隔离，见 §15.3） |
-| `GET /api/v1/sessions/{id}/read-state` | → 200 `SessionReadStateResponse`（无记录时 `lastReadSeq:0`, `lastReadAt:null`, `unreadCount:lastSeq`） |
+| `POST /api/v1/sessions/{id}/read` | body `{lastReadSeq?}`（缺省=当前 `lastSeq`；须 `0 <= lastReadSeq <= lastSeq`，否则 400 `invalid_request`）→ 200 `SessionReadStateResponse{lastReadSeq, lastReadAt?, unreadCount, manualUnread, version}`（按调用者隔离，见 §15.3） |
+| `GET /api/v1/sessions/{id}/read-state` | → 200 `SessionReadStateResponse`（无记录时 `lastReadSeq:0`, `lastReadAt:null`, `unreadCount:transcriptSeq`, `manualUnread:false`, `version:initial_read_version(epoch)`） |
+| `PUT /api/v1/sessions/{id}/read-state` | body `SetSessionReadStateRequest{type:"read"\|"unread", readRevision?（别名 lastReadSeq）, expectedVersion?}` → 200 `SessionReadStateResponse`。`unread` 只立手动未读标记、不动水位；`read` 清标记并把水位单调推进到 `readRevision`（缺省=当前 `lastSeq`；须 `0 <= readRevision <= lastSeq` 否则 400 `invalid_request`）。`expectedVersion` 给了且不等于当前 `version` → 409 `read_state_conflict`，错误体 `details.readState = {readRevision, manualUnread, version}` 供客户端合并（见 §19.4） |
 | `POST /api/v1/sessions/{id}/prompt` | body `{prompt, commandId?, clientMessageId?}`（客户端 `cwd` 字段被忽略，`hub.command.prompt.cwd` 恒为 session 的 `cwd`，空则 `null`；H-01）→ 202 `{commandId, state:"dispatched"}`（无活跃 turn：立即派发）或 202 `{commandId, state:"queued"}`（会话有活跃 turn：入队 + `prompt.queued` 事件 + 消息投影 `queued`；同 `clientMessageId` 在队列中幂等返回原 commandId，即使队列已满也不报错）；`prompt` 超过 256 KiB（262144 UTF-8 字节）→ 400 `invalid_request`；`clientMessageId` 超过 64 字符 → 400 `invalid_client_message_id`；无在线 runner/无 `machine_id`/runner namespace 与 session 不符 → 409 `runner_unavailable`；**队列已满（`BERRY_QUEUE_MAX_PER_SESSION`，默认 100）→ 409 `queue_full`，不插入队列行/消息/`prompt.queued` 事件**；`turn.ended` 后自动派发队首（`prompt.consumed` + 消息投影 `dispatched`）；runner 断线清 active、重连 `runner.hello` 自动重试派发 |
 | `POST /api/v1/sessions/{id}/cancel` | body `{commandId?, reason?}` → 202；无在线 runner → 409 |
 | `POST /api/v1/sessions/{id}/fork` | body `ForkSessionRequest{uptoSeq?, tag?, newId?}` → 200 `{"session": SessionDto}`；`newId`（若提供）同 `sessionId` 校验：1–64 字符 `[A-Za-z0-9_.:-]`，非法 400 `invalid_request`；事务内克隆源会话（namespace/machine/agent/model/cwd/元数据 + `forkedFrom`/`forkedAtSeq` lineage；tag 参数覆盖或沿用源 tag；新会话 epoch 0）当前 epoch 事件至 `uptoSeq`（缺省 lastSeq；越界 400 `invalid_request`）；**将复制的事件数超过 `BERRY_FORK_MAX_EVENTS`（默认 100000——2026-12-27 深夜从 2000 调高：长会话动辄几万个事件（每个流式增量都是一个），旧中枢任何会话都能 fork，2000 让它们全都 fork 不了；`0` 不限）→ 400 `fork_too_large`，不写入任何数据**；复制事件保留原 `event_id/seq/timestamp/payload`，`origin="replay"`、`ingested_at=now`；复制对应 messages 投影（新 id、同步 message_search）→ 新会话可独立追加事件不影响源；新 id 冲突 409；不存在/跨 namespace 404 |
@@ -520,10 +522,12 @@
 ### 15.3 已读 / 未读（B-09）
 
 - 存储 `session_read_state(session_id, namespace, reader, user_id?, last_read_seq, last_read_at)`，主键 `(session_id, reader)`。调用者键：`Caller::User` → `user:<userId>`，静态 Admin token → `admin`；不同用户/管理员互不影响，跨 namespace 会话访问仍为 404 `session_not_found`。
-- 未读口径：`unreadCount = max(0, sessions.last_seq - last_read_seq)`；无读取记录视 `last_read_seq = 0`（即 `last_seq` 全为未读）。此处 `last_seq` 为事件日志高水位（runner/事件 `seq`），**不是** `messages` 投影条数。
-- `POST /api/v1/sessions/{id}/read` body `{lastReadSeq?}`：缺省读到当前 `lastSeq`；`lastReadSeq` 必须 `0 <= lastReadSeq <= lastSeq`，否则 400 `invalid_request`；返回 `SessionReadStateResponse{lastReadSeq, lastReadAt, unreadCount}`。
-- `GET /api/v1/sessions/{id}/read-state` → 同形状（无记录：`lastReadSeq:0`, `lastReadAt:null`, `unreadCount:lastSeq`）。
-- `GET /api/v1/sessions` 与 `GET /api/v1/sessions/{id}` 的 `SessionDto` 附 `unreadCount` 与 `lastReadSeq`（按调用者计算）；新事件到达使 `lastSeq` 增长即令 `unreadCount` 重新变大。
+- 未读口径：`unreadCount = max(0, transcriptSeq - last_read_seq)`；无读取记录视 `last_read_seq = 0`（即 `transcriptSeq` 全为未读）。`sessions.transcript_seq` 是**最新一条让可见对话变化的事件的 seq**（消息行、plan/goal/error/notice、权限/问题卡片；流式 thinking/tool/usage 增量不推它）——与 `last_seq`、水位同一套 seq 空间，所以流式输出不会让未读冒出来，页面上新的话是新的未读。`last_seq` 仍是事件日志高水位，**不是** `messages` 投影条数。
+- `POST /api/v1/sessions/{id}/read` body `{lastReadSeq?}`：缺省读到当前 `lastSeq`；`lastReadSeq` 必须 `0 <= lastReadSeq <= lastSeq`，否则 400 `invalid_request`；返回 `SessionReadStateResponse{lastReadSeq, lastReadAt, unreadCount, manualUnread, version}`。
+- `GET /api/v1/sessions/{id}/read-state` → 同形状（无记录：`lastReadSeq:0`, `lastReadAt:null`, `unreadCount:transcriptSeq`, `manualUnread:false`, `version:initial_read_version(epoch)`）。
+- `PUT /api/v1/sessions/{id}/read-state` body `SetSessionReadStateRequest{type:"read"|"unread", readRevision?（别名 lastReadSeq）, expectedVersion?}`：旧 Web 的已读/未读写入——`unread` 只置 `manualUnread=true`（不推水位），`read` 清标记并把水位单调推进；`expectedVersion` 做了乐观并发，不匹配 → 409 `read_state_conflict`（`details.readState` 带当前 `{readRevision, manualUnread, version}`）。
+- `SessionReadStateResponse.manualUnread` / `version` 是每次读写的字段：`version` 单调递增（无记录时由 `initial_read_version(epoch)` 给出）；列表/详情 DTO 上对应 `manualUnread?` / `readStateVersion?`。
+- `GET /api/v1/sessions` 与 `GET /api/v1/sessions/{id}` 的 `SessionDto` 附 `unreadCount`、`lastReadSeq`、`transcriptSeq`（按调用者计算）；新事件推高 `transcriptSeq` 才令 `unreadCount` 变大。`lastUserMessageAt` 是用户最后发消息的时刻（只有 user 角色消息推进；agent 输出/活跃/已读都不动它），用于列表排序，不改未读。
 - **客户端看到的 metadata（2026-12-28）**：`SessionDto.metadata` 不含只属于 agent 工具链与旧中枢记账的键（`conversationHistoryEntryIds`、`conversationHistoryTurns`、`conversationHistoryIndexes`、`opencodeHistoryCheckpoint`、`opencodeWorkerProcess`、`happyToolsDir`、`happyLibDir`、`happyHomeDir`、`hostStartMarker`、`titleSuggestionTurn`、`titleSuggestionAutoAttemptedAt`、`jobsAcceptedFromSessionIds`、`jobKeyRedirects`——旧中枢的客户端路由同样不给）；**列表的行**另不含只有会话自己的页面才读的键（`conversationHistoryPoints`、`tools`、`slashCommands`），`GET /api/v1/sessions/{id}` 与 `snapshot` 仍带这三项。规则在 `berry-hub/src/session_view.rs`。背景：73 个会话的列表 572 KB，92% 是 metadata。
 
 ### 15.4 归档 / 恢复 / 清理（B-08）
@@ -671,3 +675,33 @@
 - **runner**（`bot_launch.rs` / `bot_tools.rs` / `mcp_bridge.rs`）：主聊天的 Claude Code 以 `--mcp-config <文件> --allowedTools mcp__berry__…` 启动，MCP 服务器就是 runner 自己：`<runner> mcp-bridge --cwd <主目录> --session <id> --bot <id>`，环境里有 `BERRY_API_URL`（中枢的 http origin）和 `BERRY_SESSION_TOKEN`；文件 0600、回合结束即删。agent 自己的环境里有 `BERRY_SESSION_ID` / `BERRY_BOT_ID` / `BERRY_BOT_NAME`。工具：`bot_item`、`bot_task`、`list_peers`、`inspect_peer`、`ping_peer`、`spawn_peer`、`answer_peer`——都走中枢的 `/api/v1` REST（持会话令牌），等待回复只有"中枢回执"一种（没有旧栈的进程内等待）。`spawn_peer` 只开 `simple` 会话（worktree 由 worker 自己开）。
 - **旧 bot 迁入**：`berry-importer legacy-bots --sqlite … --mysql …`（`--dry-run` 先看）。主聊天没迁过来的 bot 标成 `failed`；只迁还在等的那部分回执。
 - **回滚**：回到本批之前的中枢要先 `DELETE FROM _sqlx_migrations WHERE version = 20`（表留着无害）。
+
+## 19. 旧 Web 壳补齐（2026-12-28）：工具/思考分页、位置游标、行状态、已读版本
+
+> 迁移：`0017_session_transcript_seq`（`sessions.transcript_seq`）、`0018_session_manual_unread`（`session_read_state.manual_unread` / `version`）、`0021_session_last_user_message`（`sessions.last_user_message_at`）。只增字段/端点，旧事件与游标语义不变。
+
+### 19.1 工具调用与思考块：`GET /api/v1/sessions/{id}/transcript`
+
+旧 Web 以前从 `snapshot` 的最后 200 条事件里捞工具/思考，长会话里一 reconcile 就换成别的切片（工具丢失、思考不见、翻页时列表跳变）。现在它们按**一页消息覆盖的时间段**单独读：`?since=<ms>&until=<ms>&maxTools=&maxReasoning=` → `TranscriptResponse{tools, reasoning, toolsTruncated, oldestToolAt?}`（字段与语义见 §6）。要点：
+- `tools[]` 按 `callId` 折叠该时段内的 `tool.*` 事件（与 `berry-client-core` 的 `apply_tool_record` 同规则：新记录没写的字段保留，状态取声明它的事件），`startedAt` 是该调用在日志里的第一条事件、`completedAt` 是终态事件；按 `startedAt` 升序。
+- `reasoning[]` 是时段内**落定**的思考块（来源 `thinking.*` 事件，按流聚合）：`startedAt` 是该流第一段文本出现的事件时间（按流缓存，每个 hub 进程内只读一次）、`settledAt` 是终态事件时间；`id` 是行的主键——同一 `streamId` 在 runner 重启后可能被复用，所以只有该流最新一块的 `id == streamId`，更早的为 `<streamId>#<seq>`（`seq` 是它落定事件的 seq），两轮思考不会互相顶掉。
+- 超出上限时返回窗口内**最新**的 N 条并置 `toolsTruncated=true`，`oldestToolAt` 给出返回的最旧一条的开始时间，旧一页按 `until=oldestToolAt` 取。
+- 工具返回的图片在此时落到文件（`tool_images::keep_in_tool`）并写进调用的记录。
+
+### 19.2 消息分页：`order=position`
+
+`GET /api/v1/sessions/{id}/messages` 默认按投影 `seq` 分页（见 §6）。旧 Web 的消息窗口按旧时间线位置 `(createdAt, seq)` 分页（排队的 prompt 的 `createdAt` 与插入顺序可以不同）：传 `order=position`，游标 `beforeAt` / `afterAt` 是位置的时间戳部分、`before` / `after` 是同一条的 `seq` 部分；`untilAt`+`until`（含端点）给上界。非整数分别 400 `invalid_before` / `invalid_after` / `invalid_until`。
+
+### 19.3 列表行的运行状态与可用性
+
+`GET /api/v1/sessions` 与详情的每行 `SessionDto`：
+- `thinking: bool` — 有活跃 turn，或已派发、等 runner 接的 prompt（列表不打开会话就能显示转圈）。
+- `activeTurnId?` / `activeTurnStatus?` / `activeTurnStartedAt?` — 活跃 turn 的身份与状态（`running` 等；没有活跃 turn 时缺省）。
+- `availability?: {state:"ready"|"unavailable", reason?}` — 中枢此刻能否把 prompt 路由到这个会话；不能时 `reason` 说为什么。
+- `activeTaskCount?` / `nextTaskRunAt?` — 会话的活跃任务（loop 与 queue）数量和最近一次到期时间。
+- `lastUserMessageAt?` — 用户最后发消息的时刻：只有 user 角色消息推进，对删除/回溯单调；agent 输出、活跃、已读都不动它。旧的 `updatedAt` 近似已被它取代。
+- 列表变化订阅 `client.subscribe{scope:"namespace"}` 的 `hub.sessions.changed` reasons 里这些改变归 `turn`（回合开始/结束）、`session`（会话字段）、`prompt`（排队）、`read`（已读）、`session`（建立/删除/分叉/回溯）、`machine`（机器上下线）；流式增量与工具事件不算（见 §5.2）。
+
+### 19.4 已读 / 未读的版本与手动未读
+
+见 §15.3：`SessionReadStateResponse{lastReadSeq, lastReadAt?, unreadCount, manualUnread, version}`；`unreadCount = max(0, transcriptSeq - lastReadSeq)`，`transcriptSeq` 只在可见对话变化时推进（流式增量不算）。`PUT /api/v1/sessions/{id}/read-state` 的 `type:"unread"` 只置 `manualUnread` 不动水位；`type:"read"` 清标记并单调推进水位；`expectedVersion` 不匹配 → 409 `read_state_conflict`，`details.readState = {readRevision, manualUnread, version}`。列表/详情的 `SessionDto` 带 `manualUnread?` / `readStateVersion?`（`version` 的全名）与 `transcriptSeq`，客户端回写时带 `expectedVersion`。
