@@ -2166,6 +2166,7 @@ async fn a_prompt_carries_the_session_settings_to_a_fresh_runner() {
             native_session_id: None,
             history: None,
             bot: None,
+            tools: None,
         }),
         turn_number: None,
         turn_id: None,

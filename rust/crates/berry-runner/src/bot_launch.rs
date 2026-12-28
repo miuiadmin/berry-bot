@@ -3,7 +3,7 @@
 //! is told of the hub and of the session's token through its environment,
 //! which sits in a file only this user may read, gone when the turn is over.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::OnceLock;
 
 use berry_protocol::BotLaunch;
@@ -35,7 +35,7 @@ pub fn hub_url() -> Option<&'static str> {
 
 /// The server's name in Claude Code's MCP config, and so the first word of
 /// its tools' ids.
-pub const MCP_SERVER: &str = "berry";
+pub use crate::session_tools::MCP_SERVER;
 
 /// The tools of a bot's home chat as the agent is allowed them without a
 /// prompt: the agent runs unattended.
@@ -56,86 +56,37 @@ pub fn agent_env(bot: &BotLaunch, session_id: &str) -> [(String, String); 3] {
     ]
 }
 
-/// The MCP config file of one turn: the bridge as a stdio server, with the
-/// hub and the session's token in its environment. Gone when the turn is
-/// over.
-pub struct BotMcpConfig {
-    path: PathBuf,
-}
+/// The MCP config file of one turn for a bot's home chat: the bridge as a
+/// stdio server, with the hub and the session's token in its environment.
+/// Gone when the turn is over.
+pub type BotMcpConfig = crate::session_tools::McpConfig;
 
-impl BotMcpConfig {
-    /// Write it into `dir`, this user's own only. `None` (with nothing
-    /// written) when the hub's address or this executable is unknown: the
-    /// turn then runs without the bot's tools.
-    pub fn write(
-        dir: &Path,
-        bot: &BotLaunch,
-        session_id: &str,
-        cwd: &Path,
-        hub_url: &str,
-    ) -> std::io::Result<Self> {
-        let exe = std::env::current_exe()?;
-        let mut env = Map::new();
-        let agent_env = agent_env(bot, session_id);
-        for (key, value) in &agent_env {
-            env.insert(key.clone(), Value::String(value.clone()));
-        }
-        env.insert("BERRY_API_URL".to_string(), json!(hub_url));
-        env.insert("BERRY_SESSION_TOKEN".to_string(), json!(bot.tool_token));
-        let mut server = Map::new();
-        server.insert("type".to_string(), json!("stdio"));
-        server.insert("command".to_string(), json!(exe));
-        server.insert(
-            "args".to_string(),
-            json!([
-                "mcp-bridge",
-                "--cwd",
-                cwd,
-                "--session",
-                session_id,
-                "--bot",
-                bot.id
-            ]),
-        );
-        server.insert("env".to_string(), Value::Object(env));
-        let mut servers = Map::new();
-        servers.insert(MCP_SERVER.to_string(), Value::Object(server));
-        let mut config = Map::new();
-        config.insert("mcpServers".to_string(), Value::Object(servers));
-
-        std::fs::create_dir_all(dir)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
-        }
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or_default();
-        let path = dir.join(format!("bot-mcp-{}-{nanos:x}.json", std::process::id()));
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&path)?;
-        serde_json::to_writer(&mut file, &Value::Object(config))?;
-        Ok(Self { path })
+/// Write a bot's home chat its MCP config into `dir`, this user's own only.
+/// `Err` (with nothing written) when this executable is unknown: the turn
+/// then runs without the bot's tools.
+pub fn bot_mcp_config(
+    dir: &Path,
+    bot: &BotLaunch,
+    session_id: &str,
+    cwd: &Path,
+    hub_url: &str,
+) -> std::io::Result<BotMcpConfig> {
+    let mut env = Map::new();
+    for (key, value) in agent_env(bot, session_id) {
+        env.insert(key, Value::String(value));
     }
-
-    /// The file's path, as `--mcp-config` names it.
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for BotMcpConfig {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
+    env.insert("BERRY_API_URL".to_string(), json!(hub_url));
+    env.insert("BERRY_SESSION_TOKEN".to_string(), json!(bot.tool_token));
+    let args = [
+        "mcp-bridge".to_string(),
+        "--cwd".to_string(),
+        cwd.as_os_str().to_string_lossy().to_string(),
+        "--session".to_string(),
+        session_id.to_string(),
+        "--bot".to_string(),
+        bot.id.clone(),
+    ];
+    BotMcpConfig::write(dir, &args, env)
 }
 
 #[cfg(test)]
@@ -159,7 +110,7 @@ mod tests {
             name: "Robin".to_string(),
             tool_token: "t0k3n".to_string(),
         };
-        let config = BotMcpConfig::write(
+        let config = bot_mcp_config(
             &dir,
             &bot,
             "sess-home",

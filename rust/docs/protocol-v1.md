@@ -190,6 +190,7 @@
 | `GET /api/v1/sessions/{id}/snapshot?limit=200` | `{session, cursor:{epoch,seq}, recentEvents:[BerryEvent], state: SessionStateProjection}`（cursor 始终非空：无事件时为 `{epoch, seq:0}`；limit clamp 1..500，取当前 epoch 末尾事件；`state` 为持久化的 `session_state` 投影，见 §12：`state/mode/goal/goalCommands/plan/workflows/background/subagents/pendingPermissions/questions/usage/usageRoundSummaries/rateLimit/activeTurn/turns/errors/notices/compactions/prompts/waiting/tools/images/diffs`，与事件日志可重建一致） |
 | `GET /api/v1/sessions/{id}` / 列表 | `SessionDto` 新增 `permissionMode?` / `interactionMode?`（D-03 会话级模式，见 §12）以及 `titleLocked` / `pinned` / `pinnedAt` / `unreadCount?` / `lastReadSeq?` / `manualUnread?` / `readStateVersion?` / `transcriptSeq` / `lastUserMessageAt?` / `availability?` / `activeTaskCount?` / `nextTaskRunAt?` / `thinking?` / `activeTurnId?` / `activeTurnStatus?` / `activeTurnStartedAt?`（见 §15 / §19） |
 | `POST /api/v1/sessions/{id}/mode` | body `SetSessionModeRequest{permissionMode?, interactionMode?, commandId?}` → 200 `SetSessionModeResponse{session, mode, dispatched, commandId}`（D-03，见 §12） |
+| `PUT /api/v1/sessions/{id}/title` | body `{title}` → 200 `{title, locked, changed}`（§26）：会话自己的工具改名用的。带会话令牌的调用只能改自己（别的会话 → 403 `not_your_session`）；标题被用户锁定 → 409 `title_locked`，什么都不写；空/超长 → 400 `invalid_title`；与现有标题相同 → `changed:false`，不写。成功时追加并广播 `session.title.changed`（source `hub`），**不**加锁 |
 | `POST /api/v1/sessions/{id}/goal` | body `GoalCommandRequest{command:"set"\|"show"\|"clear"\|"pause"\|"resume", objective?, tokenBudget?（别名 budget）, commandId?}` → 200 `GoalCommandResponse{commandId, command, state, goal?, eventIds}`（D-05，见 §12） |
 | `POST /api/v1/sessions/{id}/plan/approve` | body `PlanResponseRequest{planId, decision:"approve"\|"reject", feedback?, commandId?}` → 202 `PlanResponseResponse{commandId, planId, decision, state, plan?, eventIds}`（D-06，见 §12） |
 | `GET /api/v1/sessions/{id}/transcript?since=&until=&maxTools=&maxReasoning=` | **工具调用与思考块**（`messages` 行里没有的部分，读自 `session_events`）：`{tools:[{callId, startedAt, completedAt?, tool}], reasoning:[{id, streamId, itemId?, startedAt, settledAt, text}], toolsTruncated, oldestToolAt?}`，各按时间升序。`since`（含）/`until`（不含）是毫秒时间戳（缺省 `since=0`、`until` 开区间；负/非整数 → 400 `invalid_request`）；`maxTools` 默认 150、`maxReasoning` 默认 100，clamp 1..2000，取窗口内**最新**的 N 条，超出时 `toolsTruncated=true` 且 `oldestToolAt` 是返回的最旧一条的开始时刻（更老的一页从它之前读）。同一调用跨窗口时整条记录折叠（按 `callId`，与客户端 `apply_tool_record` 同规则）；同一 `streamId` 在重启后的 runner 上会复用，只有该流最新一条的 `reasoning.id` 等于 `streamId`，更早的带 `#<seq>` 后缀（见 §19.1） |
@@ -826,3 +827,23 @@
 **中枢**：`GET /api/v1/sessions/{id}/timeline` 多一种行 `{kind:"notice", seq, id:"notice:<epoch>:<seq>", at, severity?, title?, message}`（§20），来自 `session_events` 里 `inTranscript = true` 的 `notice`（`TranscriptKinds::Notices`）；其它 notice 不是行。`transcript_seq` / 未读的算法不变（`notice` 本来就算内容事件）。
 
 **旧壳桥接**（`web/src/core-bridge`）：timeline 的 `notice` 行 → 旧壳的 agent 事件行（`{role:'agent', content:{type:'event', data:{type:'message', message}}}`，旧壳按文本气泡渲染，与旧栈存的行同形），`projectNoticeLine`；live 的 `notice{inTranscript:true}` 走同一条投影落行（`noticeLineId(epoch, seq)` 给出同一个 id），不弹 toast。分页、重开都由 timeline 给出，所以行不会时有时无。
+
+## 26. 会话自己的工具：`change_title`（2026-12-29 凌晨，B-07，runner + 中枢，无迁移）
+
+**背景**：旧栈每个 Claude 会话都由旧 runner 起一个 Berry MCP 服务（`startHappyServer.ts`），里面有 `change_title`；系统提示里加一句指引（`buildTitleSteer`），旧中枢设置 `autoTitlePerTurn=true` 时是「每轮结束前把标题改成当前任务」。旧库 90 天取证：**307 次真实调用，全部来自 Claude 会话**（20 个会话，一个长会话 225 次）；`display_media` / `ask_user_question` / `session_waiting` / `display_video` / `link_pr` / `session_job` 都是 0 次。切到 Rust 栈后 Claude 会话只剩中枢按首条 prompt 截出的标题——列表里看不出对话在做什么。
+
+**能力面（中枢，`berry-hub/src/session_tools.rs`）**：普通会话的 prompt 多带 `PromptSession.tools = {toolToken, titlePerTurn}`（schema 已更新）。
+- `toolToken` 是 `auth_tokens` 里 subject kind `session` 的一枚令牌，scope **`session-tools`**（与 bot 的 `bot-tools` 分开）：它只开**一条**路由——`PUT /api/v1/sessions/{id}/title`。其它所有入口（REST、client WS、terminal WS）见到这个 scope 一律 403 `session_tools_only`，等同没带凭证（`auth::refuse_session_tools`：默认拒绝）。与 bot 的令牌一样 7 天、在用就沿用、换新时旧的作废、会话归档即失效（`bots::tool_token`，缓存按 scope + 会话分开：不再当 bot 主聊的会话不会被交回当 bot 时的令牌）。
+- 哪些会话拿：agent 是 `claude` 的普通会话（Claude 自己没有标题）。codex / pi / ACP 系自己把标题交上来（`session.title.changed`）；bot 主聊的标题是 bot 的名字、主人锁定，不拿（它的令牌在 `bot` 里）。老 hub 不带这个字段、老 runner 忽略它——两端分头升级兼容。
+- `titlePerTurn` 来自中枢配置 `BERRY_HUB_AUTO_TITLE_PER_TURN`（默认**开**，与旧中枢当时的设置一致；`0/false/off/no` 关）：开 = 每轮结束前改写标题；关 = 只在目标明显变化时改一次。
+
+**路由** `PUT /api/v1/sessions/{id}/title` body `{title}` → 200 `{title, locked, changed}`：
+- 谁能调：主人（任意自己的会话）；带会话令牌的会话**只能改自己**（别的 → 403 `not_your_session`；bot 的 `bot-tools` 令牌同理）。
+- 规则就是旧工具的那套，且在库里**一个事务**里成立（`Store::append_agent_rename`）：标题被用户改过（`title_locked`）→ 409 `title_locked`，**什么都不写**——「锁定正好在路上」也不会留下一条说错标题的事件；要的标题已是现在的 → `changed:false`，不写；否则追加并广播 `session.title.changed`（source `hub`，与 agent 自己交上来的标题同一条路），行由 store 在追加时应用。改名**不是**加锁：下一次 agent 的改名、用户的改名照常生效。空/空白、超过 200 字符 → 400 `invalid_title`。
+- 旧壳不用改：它已经处理 `session.title.changed`。
+
+**runner**（`berry-runner/src/session_tools.rs`、`mcp_bridge.rs`、`claude.rs`）：
+- `berry-runner mcp-bridge` 多服务一个工具 `change_title`（`{title}`）——只在环境里有 `BERRY_API_URL` / `BERRY_SESSION_ID` / `BERRY_SESSION_TOKEN`（普通会话的配置写进去的）且不是 `--bot` 时列出。调用 = `PUT …/title`，把中枢的回答翻成旧工具的原话：成功 `Successfully changed chat title to: "<title>"`；锁定 → `Session title is locked by the user. Only the user can unlock it.`；其它 → `Failed to change chat title: <原因>`；空标题 → `Title must not be empty`。工具描述与系统提示的指引**逐字照旧**（`CHANGE_TITLE_DESCRIPTION` / `_PER_TURN`、`title_steer`），按 `BERRY_TITLE_PER_TURN`（runner 写进桥接环境）选。
+- Claude 每轮启动：`--mcp-config <本轮文件>`（0600，回合结束即删，与 bot 的同一套 `McpConfig`）、`--allowedTools mcp__berry__change_title`（改名永远不用确认）、`--append-system-prompt <指引>`。操作者自己的 `--system-prompt` / `--append-system-prompt`（extra args）优先，runner 不再追加。没有 `tools`（老 hub、非 Claude、bot 主聊）→ 启动与之前完全一样。dsh 的 ACP 桥接配置不变（dsh 自己交标题）。
+
+**测试**：`berry-hub/tests/session_tools.rs`（prompt 带令牌、scope 记录、别的路由 403、改名 / 同题不写 / 锁定 409 / 释放 / 主人改名 / 空与超长 400 / 归档 401）、`berry-runner/tests/claude_session_tools.rs`（命令行、配置内容、指引、操作者覆盖、无工具不变）、两边的单元测试。

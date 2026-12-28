@@ -275,9 +275,12 @@ pub async fn call(bridge: &BotBridge, name: &str, arguments: &Value) -> Value {
 // ---------------------------------------------------------------------------
 
 /// What the hub said no with.
-struct Refused {
-    status: u16,
-    message: String,
+pub(crate) struct Refused {
+    pub(crate) status: u16,
+    pub(crate) message: String,
+    /// The hub's own word for it (`title_locked`, `not_your_session`, …),
+    /// when it gave one.
+    pub(crate) code: String,
 }
 
 impl From<Refused> for String {
@@ -306,11 +309,58 @@ fn text_of(value: &Value) -> String {
         .to_string()
 }
 
+/// The hub's code of an error body: under `error`, or at the top.
+pub(crate) fn code_of(value: &Value) -> String {
+    value
+        .get("error")
+        .and_then(|error| error.get("code"))
+        .and_then(Value::as_str)
+        .or_else(|| value.get("code").and_then(Value::as_str))
+        .unwrap_or_default()
+        .to_string()
+}
+
 fn client() -> reqwest::Client {
     reqwest::Client::builder()
         .timeout(HTTP_TIMEOUT)
         .build()
         .unwrap_or_default()
+}
+
+/// One call to the hub's REST API with a session's token, as every tool of
+/// the bridge makes it (the bot's tools and the session's own).
+pub(crate) async fn hub_request(
+    hub: &str,
+    token: &str,
+    method: reqwest::Method,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<Value, Refused> {
+    let mut request = client()
+        .request(method, format!("{hub}{path}"))
+        .bearer_auth(token);
+    if let Some(body) = body {
+        request = request.json(body);
+    }
+    let response = request.send().await.map_err(|err| Refused {
+        status: 0,
+        message: match err.status() {
+            Some(status) => format!("the hub answered HTTP {status}"),
+            None => format!("the hub could not be reached ({err})"),
+        },
+        code: String::new(),
+    })?;
+    let status = response.status().as_u16();
+    let text = response.text().await.unwrap_or_default();
+    let value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    if (200..300).contains(&status) {
+        return Ok(value);
+    }
+    Err(Refused {
+        status,
+        message: text_of(&value),
+        code: code_of(&value),
+    })
 }
 
 impl BotBridge {
@@ -320,29 +370,7 @@ impl BotBridge {
         path: &str,
         body: Option<&Value>,
     ) -> Result<Value, Refused> {
-        let mut request = client()
-            .request(method, format!("{}{path}", self.hub))
-            .bearer_auth(&self.token);
-        if let Some(body) = body {
-            request = request.json(body);
-        }
-        let response = request.send().await.map_err(|err| Refused {
-            status: 0,
-            message: match err.status() {
-                Some(status) => format!("the hub answered HTTP {status}"),
-                None => format!("the hub could not be reached ({err})"),
-            },
-        })?;
-        let status = response.status().as_u16();
-        let text = response.text().await.unwrap_or_default();
-        let value = serde_json::from_str(&text).unwrap_or(Value::Null);
-        if (200..300).contains(&status) {
-            return Ok(value);
-        }
-        Err(Refused {
-            status,
-            message: text_of(&value),
-        })
+        hub_request(&self.hub, &self.token, method, path, body).await
     }
 
     async fn get(&self, path: &str) -> Result<Value, Refused> {

@@ -564,6 +564,9 @@ pub struct SessionRuntimeState {
     /// The bot this session is the home chat of, as the last prompt stated
     /// it (G-05): what gives the turn the bot's tools.
     pub bot: Option<berry_protocol::BotLaunch>,
+    /// The session's own tools, as the last prompt stated them (B-07): what
+    /// gives the turn `change_title`.
+    pub tools: Option<berry_protocol::SessionTools>,
     pub goal: Option<TrackedGoal>,
     pub last_plan: Option<TrackedPlan>,
     pub last_plan_response: Option<RecordedPlanResponse>,

@@ -79,6 +79,11 @@ pub struct TurnContext {
     /// G-05: the bot whose home chat this session is, with the token its
     /// tools call the hub with; `None` for an ordinary session.
     pub bot: Option<berry_protocol::BotLaunch>,
+    /// B-07: the session's own tools as the hub stated them with the prompt
+    /// — `change_title` and the token it calls the hub with — for an agent
+    /// without a title of its own; `None` for a bot's home chat and for an
+    /// agent that renames itself.
+    pub tools: Option<berry_protocol::SessionTools>,
     /// H-16: child-process tracker used by adapters to record spawned agent
     /// pids for orphan cleanup.
     pub processes: Option<Arc<crate::process::ProcessTracker>>,

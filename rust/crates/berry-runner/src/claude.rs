@@ -2315,7 +2315,7 @@ impl ClaudeAdapter {
                     );
                     None
                 }
-                Some(hub) => match crate::bot_launch::BotMcpConfig::write(
+                Some(hub) => match crate::bot_launch::bot_mcp_config(
                     &dir,
                     bot,
                     &ctx.session_id,
@@ -2344,6 +2344,71 @@ impl ClaudeAdapter {
                 },
             }
         });
+        // B-07: an ordinary session is given its own tools — `change_title`
+        // through this runner's MCP bridge, calling the hub with a token that
+        // renames the session and does nothing else — and the words that
+        // point the agent to it. Without the config the turn still runs; the
+        // session then keeps the title it has. An operator's own system
+        // prompt (appended or whole) is left alone: theirs has the final word.
+        let operator_sets_system_prompt = self.extra_args.iter().any(|arg| {
+            arg == "--system-prompt"
+                || arg.starts_with("--system-prompt=")
+                || arg == "--append-system-prompt"
+                || arg.starts_with("--append-system-prompt=")
+        });
+        let session_mcp = if bot_mcp.is_some() {
+            None
+        } else {
+            ctx.tools.as_ref().and_then(|tools| {
+                let dir = self
+                    .launch_settings_dir
+                    .clone()
+                    .unwrap_or_else(crate::model_launch::claude_settings_dir);
+                let home = ctx.cwd.as_deref().map(Path::new).unwrap_or_else(|| Path::new("."));
+                match crate::bot_launch::hub_url().filter(|hub| !hub.is_empty()) {
+                    None => {
+                        tracing::warn!(
+                            session_id = %ctx.session_id,
+                            "the hub's address is unknown; the session's tools are not served this turn"
+                        );
+                        None
+                    }
+                    Some(hub) => {
+                        match crate::session_tools::McpConfig::for_session(
+                            &dir,
+                            &ctx.session_id,
+                            home,
+                            hub,
+                            tools,
+                        ) {
+                            Ok(config) => {
+                                cmd.arg("--mcp-config").arg(config.path());
+                                // A rename never needs a prompt.
+                                let change_title = crate::session_tools::change_title_tool();
+                                cmd.args(["--allowedTools", change_title.as_str()]);
+                                if !operator_sets_system_prompt {
+                                    cmd.arg("--append-system-prompt").arg(
+                                        crate::session_tools::title_steer(
+                                            &change_title,
+                                            tools.title_per_turn,
+                                        ),
+                                    );
+                                }
+                                Some(config)
+                            }
+                            Err(err) => {
+                                tracing::warn!(
+                                    session_id = %ctx.session_id,
+                                    error = %err,
+                                    "the session's MCP config could not be written; the turn runs without its tools"
+                                );
+                                None
+                            }
+                        }
+                    }
+                }
+            })
+        };
         cmd.args(&self.extra_args);
         // Last, after the operator's args: the launch has the final word on
         // where the CLI's calls go.
@@ -2507,8 +2572,8 @@ impl ClaudeAdapter {
             }
         };
         ctx.unregister_child(child_pid);
-        // The agent is gone: the file that held the session's token goes.
-        drop(bot_mcp);
+        // The agent is gone: the files that held the session's tokens go.
+        drop((bot_mcp, session_mcp));
         ClaudeAttempt {
             state,
             cancelled,

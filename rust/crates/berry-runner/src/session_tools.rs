@@ -1,0 +1,450 @@
+//! The tools of an ordinary session (B-07), as `berry-runner mcp-bridge`
+//! serves them to an agent that has no title of its own — Claude:
+//! `change_title`, the words that point the agent to it, and the MCP config
+//! the agent is started with.
+//!
+//! A call goes to the hub over its REST API with the session's own token
+//! (`berry_protocol::SessionTools`, scopes `session-tools`), which there
+//! renames this session and does nothing else. So whether a title is the
+//! user's is the hub's word, not this process's; this process only carries
+//! the hub's answer back to the agent in the words the old tool used.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value, json};
+
+use crate::bot_tools::{Refused, hub_request};
+
+/// The server's name in Claude Code's MCP config, and so the first word of
+/// its tools' ids.
+pub const MCP_SERVER: &str = "berry";
+
+/// The one tool: rename the session the agent is running in.
+pub const CHANGE_TITLE: &str = "change_title";
+
+/// What the bridge is told of the hub's title rule: `1` when the agent is to
+/// rename at the end of every turn.
+pub const TITLE_PER_TURN_ENV: &str = "BERRY_TITLE_PER_TURN";
+
+/// The longest title the hub keeps, as it says on every rename.
+const MAX_TITLE_CHARS: usize = 200;
+
+/// The `change_title` description, as the old tool gave it. When to rename
+/// belongs here, not in every agent's prompt.
+pub const CHANGE_TITLE_DESCRIPTION: &str = "Change the title of the current Berry Bot chat session. \
+     Call once when the user's primary objective is clear; use a concise task title. \
+     Do not rename for routine progress, substeps, implementation details, or slightly better wording. \
+     Rename only when the objective changes substantially and the existing title would be misleading.";
+
+/// The same, when the agent renames at the end of every turn.
+pub const CHANGE_TITLE_DESCRIPTION_PER_TURN: &str = "Change the title of the current Berry Bot chat session. \
+     Per-turn mode is enabled: call this at the end of every user turn with a concise task title \
+     (eight words or fewer, in the conversation's language) reflecting the current focus, \
+     rewriting the title even when the focus has shifted only slightly.";
+
+/// What the agent is told when the title is the user's — the hub's words.
+pub const LOCKED_MESSAGE: &str =
+    "Session title is locked by the user. Only the user can unlock it.";
+
+/// The tool's id as the agent sees it (`mcp__berry__change_title`).
+pub fn change_title_tool() -> String {
+    format!("mcp__{MCP_SERVER}__{CHANGE_TITLE}")
+}
+
+/// The `change_title` description for the rule the hub stated.
+pub fn change_title_description(per_turn: bool) -> &'static str {
+    if per_turn {
+        CHANGE_TITLE_DESCRIPTION_PER_TURN
+    } else {
+        CHANGE_TITLE_DESCRIPTION
+    }
+}
+
+/// The pointer in the agent's system prompt: always on, so an agent that
+/// lists MCP tools by name only has a reason to call this one. In per-turn
+/// mode it says to rewrite the title before finishing every turn.
+pub fn title_steer(tool: &str, per_turn: bool) -> String {
+    if per_turn {
+        format!(
+            "Per-turn title updates are enabled for this hub: before finishing each user turn, \
+             call the tool \"{tool}\" with a concise task title (eight words or fewer, in the \
+             conversation's language) that reflects the current focus of the conversation. \
+             Rewrite the title every turn, even when the focus has shifted only slightly, and do \
+             not skip turns. If a call fails, finish the turn normally without retrying more than \
+             once."
+        )
+    } else {
+        format!(
+            "Set the chat title once with {tool} when the task is clear; rename only if the goal \
+             changes substantially."
+        )
+    }
+}
+
+/// The tools, as MCP lists them.
+pub fn tool_list(per_turn: bool) -> Vec<Value> {
+    vec![json!({
+        "name": CHANGE_TITLE,
+        "title": "Change Chat Title",
+        "description": change_title_description(per_turn),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "title": {
+                    "type": "string",
+                    "description": "The new title for the chat session"
+                }
+            },
+            "required": ["title"],
+            "additionalProperties": false
+        }
+    })]
+}
+
+pub fn is_session_tool(name: &str) -> bool {
+    name == CHANGE_TITLE
+}
+
+/// The title rule the runner put in the bridge's environment.
+pub fn per_turn_from_env() -> bool {
+    per_turn_of(std::env::var(TITLE_PER_TURN_ENV).ok().as_deref())
+}
+
+/// `1` is per-turn, as the runner writes it; nothing, `0`, `false`, `off`
+/// and `no` are not.
+fn per_turn_of(value: Option<&str>) -> bool {
+    let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+        return false;
+    };
+    !matches!(
+        value.to_ascii_lowercase().as_str(),
+        "0" | "false" | "off" | "no"
+    )
+}
+
+/// What a tool call has: the hub and this session, with the token the hub
+/// gave the session for its tools.
+#[derive(Clone)]
+pub struct SessionHub {
+    hub: String,
+    token: String,
+    session_id: String,
+}
+
+impl SessionHub {
+    /// From what the runner put in the bridge's environment: `None` when the
+    /// session was given no tools.
+    pub fn from_env() -> Option<Self> {
+        let var = |name: &str| {
+            std::env::var(name)
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        };
+        Some(Self {
+            hub: var("BERRY_API_URL")?.trim_end_matches('/').to_string(),
+            token: var("BERRY_SESSION_TOKEN")?,
+            session_id: var("BERRY_SESSION_ID")?,
+        })
+    }
+
+    pub fn new(hub: &str, token: &str, session_id: &str) -> Self {
+        Self {
+            hub: hub.trim_end_matches('/').to_string(),
+            token: token.to_string(),
+            session_id: session_id.to_string(),
+        }
+    }
+
+    /// Rename the session to `title` as the hub's route says to.
+    async fn rename(&self, title: &str) -> Result<Value, Refused> {
+        hub_request(
+            &self.hub,
+            &self.token,
+            reqwest::Method::PUT,
+            &format!("/api/v1/sessions/{}/title", self.session_id),
+            Some(&json!({"title": title})),
+        )
+        .await
+    }
+}
+
+fn ok(text: String) -> Value {
+    json!({"content": [{"type": "text", "text": text}], "isError": false})
+}
+
+fn fail(text: String) -> Value {
+    json!({"content": [{"type": "text", "text": text}], "isError": true})
+}
+
+/// Call one of the session's tools.
+pub async fn call(hub: &SessionHub, name: &str, arguments: &Value) -> Value {
+    if !is_session_tool(name) {
+        return fail(format!("Unknown tool: {name}"));
+    }
+    let Some(title) = arguments
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+    else {
+        return fail("Title must not be empty".to_string());
+    };
+    if title.chars().count() > MAX_TITLE_CHARS {
+        return fail(format!(
+            "Failed to change chat title: title must be at most {MAX_TITLE_CHARS} characters"
+        ));
+    }
+    rename_answer(title, hub.rename(title).await)
+}
+
+/// What the agent is told, from what the hub answered: the words of the old
+/// tool — said when the title took, the hub's own word when the title is the
+/// user's, the hub's reason otherwise.
+pub(crate) fn rename_answer(title: &str, answer: Result<Value, Refused>) -> Value {
+    match answer {
+        Ok(_) => ok(format!("Successfully changed chat title to: \"{title}\"")),
+        Err(refused) if refused.code == "title_locked" => fail(LOCKED_MESSAGE.to_string()),
+        Err(refused) if !refused.message.is_empty() => {
+            fail(format!("Failed to change chat title: {}", refused.message))
+        }
+        Err(refused) => fail(format!("Failed to change chat title: {refused}")),
+    }
+}
+
+/// The MCP config file of one turn: the bridge as a stdio server, with what
+/// it needs in its environment (the hub, the session, its token). The file
+/// is this user's own only and goes when the turn is over.
+pub struct McpConfig {
+    path: PathBuf,
+}
+
+impl McpConfig {
+    /// Write a config for the bridge started with `args` and `env`.
+    pub(crate) fn write(
+        dir: &Path,
+        args: &[String],
+        env: Map<String, Value>,
+    ) -> std::io::Result<Self> {
+        let exe = std::env::current_exe()?;
+        let mut server = Map::new();
+        server.insert("type".to_string(), json!("stdio"));
+        server.insert("command".to_string(), json!(exe));
+        server.insert("args".to_string(), json!(args));
+        server.insert("env".to_string(), Value::Object(env));
+        let mut servers = Map::new();
+        servers.insert(MCP_SERVER.to_string(), Value::Object(server));
+        let mut config = Map::new();
+        config.insert("mcpServers".to_string(), Value::Object(servers));
+
+        std::fs::create_dir_all(dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        }
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default();
+        let path = dir.join(format!(
+            "mcp-{args0}-{nanos:x}.json",
+            args0 = std::process::id()
+        ));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&path)?;
+        serde_json::to_writer(&mut file, &Value::Object(config))?;
+        Ok(Self { path })
+    }
+
+    /// The config of an ordinary session's turn: the bridge with the
+    /// session's tools and the token they call the hub with.
+    pub fn for_session(
+        dir: &Path,
+        session_id: &str,
+        cwd: &Path,
+        hub_url: &str,
+        tools: &berry_protocol::SessionTools,
+    ) -> std::io::Result<Self> {
+        let mut env = Map::new();
+        env.insert("BERRY_API_URL".to_string(), json!(hub_url));
+        env.insert("BERRY_SESSION_ID".to_string(), json!(session_id));
+        env.insert("BERRY_SESSION_TOKEN".to_string(), json!(tools.tool_token));
+        env.insert(
+            TITLE_PER_TURN_ENV.to_string(),
+            json!(if tools.title_per_turn { "1" } else { "0" }),
+        );
+        let args = [
+            "mcp-bridge".to_string(),
+            "--cwd".to_string(),
+            cwd.as_os_str().to_string_lossy().to_string(),
+            "--session".to_string(),
+            session_id.to_string(),
+        ];
+        Self::write(dir, &args, env)
+    }
+
+    /// The file's path, as `--mcp-config` names it.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for McpConfig {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_words_are_the_old_ones_and_say_which_rule_is_on() {
+        assert_eq!(
+            title_steer("mcp__berry__change_title", false),
+            "Set the chat title once with mcp__berry__change_title when the task is clear; rename \
+             only if the goal changes substantially."
+        );
+        let per_turn = title_steer("mcp__berry__change_title", true);
+        assert!(per_turn.starts_with("Per-turn title updates are enabled for this hub:"));
+        assert!(per_turn.contains("\"mcp__berry__change_title\""));
+        assert!(per_turn.ends_with("without retrying more than once."));
+        assert!(
+            CHANGE_TITLE_DESCRIPTION
+                .starts_with("Change the title of the current Berry Bot chat session. Call once")
+        );
+        assert!(CHANGE_TITLE_DESCRIPTION_PER_TURN.contains("at the end of every user turn"));
+        assert_eq!(change_title_tool(), "mcp__berry__change_title");
+    }
+
+    #[test]
+    fn the_tool_is_listed_with_the_rule_the_hub_stated() {
+        let tools = tool_list(true);
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0]["name"], "change_title");
+        assert_eq!(tools[0]["inputSchema"]["required"], json!(["title"]));
+        assert_eq!(tools[0]["description"], CHANGE_TITLE_DESCRIPTION_PER_TURN);
+        assert_eq!(tool_list(false)[0]["description"], CHANGE_TITLE_DESCRIPTION);
+        assert!(is_session_tool("change_title"));
+        assert!(!is_session_tool("bot_item"));
+    }
+
+    #[test]
+    fn the_agent_is_told_what_the_hub_said() {
+        let title = "Fix the login loop";
+        assert_eq!(
+            rename_answer(title, Ok(json!({"changed": true}))),
+            ok(format!("Successfully changed chat title to: \"{title}\""))
+        );
+        // The same title on record is still a title that took.
+        assert_eq!(
+            rename_answer(title, Ok(json!({"changed": false})))["isError"],
+            false
+        );
+        let locked = rename_answer(
+            title,
+            Err(Refused {
+                status: 409,
+                message: "Session title is locked by the user. Only the user can unlock it."
+                    .to_string(),
+                code: "title_locked".to_string(),
+            }),
+        );
+        assert_eq!(locked["isError"], true);
+        assert_eq!(locked["content"][0]["text"], LOCKED_MESSAGE);
+        let refused = rename_answer(
+            title,
+            Err(Refused {
+                status: 401,
+                message: "invalid or missing bearer token".to_string(),
+                code: "unauthorized".to_string(),
+            }),
+        );
+        assert_eq!(
+            refused["content"][0]["text"],
+            "Failed to change chat title: invalid or missing bearer token"
+        );
+        let unreachable = rename_answer(
+            title,
+            Err(Refused {
+                status: 0,
+                message: String::new(),
+                code: String::new(),
+            }),
+        );
+        assert_eq!(
+            unreachable["content"][0]["text"],
+            "Failed to change chat title: the hub answered HTTP 0"
+        );
+    }
+
+    #[test]
+    fn the_title_rule_is_off_unless_the_runner_says_otherwise() {
+        assert!(per_turn_of(Some("1")));
+        assert!(per_turn_of(Some(" on ")));
+        for value in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("false"),
+            Some("OFF"),
+            Some(" no "),
+        ] {
+            assert!(!per_turn_of(value), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn a_config_names_the_bridge_with_the_session_and_its_token() {
+        let dir =
+            std::env::temp_dir().join(format!("berry-session-mcp-test-{}", std::process::id()));
+        let tools = berry_protocol::SessionTools {
+            tool_token: "t0k3n".to_string(),
+            title_per_turn: true,
+        };
+        let config = McpConfig::for_session(
+            &dir,
+            "sess-plain",
+            Path::new("/work/here"),
+            "https://hub.example",
+            &tools,
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(config.path()).unwrap();
+        let value: Value = serde_json::from_str(&text).unwrap();
+        let server = &value["mcpServers"]["berry"];
+        assert_eq!(server["type"], "stdio");
+        assert_eq!(server["args"][0], "mcp-bridge");
+        assert_eq!(server["args"][1], "--cwd");
+        assert_eq!(server["args"][2], "/work/here");
+        assert_eq!(server["args"][3], "--session");
+        assert_eq!(server["args"][4], "sess-plain");
+        assert_eq!(server["env"]["BERRY_API_URL"], "https://hub.example");
+        assert_eq!(server["env"]["BERRY_SESSION_ID"], "sess-plain");
+        assert_eq!(server["env"]["BERRY_SESSION_TOKEN"], "t0k3n");
+        assert_eq!(server["env"][TITLE_PER_TURN_ENV], "1");
+        assert!(server["env"].get("BERRY_BOT_ID").is_none());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(config.path())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let path = config.path().to_path_buf();
+        drop(config);
+        assert!(!path.exists(), "the file goes with the turn");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -510,6 +510,12 @@ impl TurnRunner {
         lock_or_recover(&self.runtime).bot = bot;
     }
 
+    /// Record the session's own tools, as the last prompt stated them
+    /// (B-07).
+    pub fn apply_prompt_tools(&self, tools: Option<berry_protocol::SessionTools>) {
+        lock_or_recover(&self.runtime).tools = tools;
+    }
+
     /// Record runner-local model / reasoning effort overrides (H-12).
     pub fn apply_model_config(&self, model: Option<String>, reasoning_effort: Option<String>) {
         lock_or_recover(&self.runtime).apply_model_config(model, reasoning_effort);
@@ -995,7 +1001,16 @@ impl TurnRunner {
             }
         }
 
-        let (session_config, goal, model_launch, relay, bot, bind_native_session, report_effort) = {
+        let (
+            session_config,
+            goal,
+            model_launch,
+            relay,
+            bot,
+            tools,
+            bind_native_session,
+            report_effort,
+        ) = {
             let runtime = lock_or_recover(&self.runtime);
             (
                 runtime.config.clone(),
@@ -1003,6 +1018,7 @@ impl TurnRunner {
                 runtime.model_launch.clone(),
                 runtime.relay.clone(),
                 runtime.bot.clone(),
+                runtime.tools.clone(),
                 self.binder_for_turn(),
                 self.effort_reporter.clone(),
             )
@@ -1025,6 +1041,7 @@ impl TurnRunner {
             model_launch,
             relay,
             bot,
+            tools,
             bind_native_session,
             report_effort,
             processes: self.processes.clone(),

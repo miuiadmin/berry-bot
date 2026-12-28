@@ -185,6 +185,12 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 - **回执**（`receipts.rs`）是中枢的一行记录，不是进程里的等待：child 的 `turn.ended` 结算它，定时看一眼只认证据（离线满 30 分钟、消息被取消、取走后空闲满 2 分钟）。worker 的请求由中枢告知 bot 一次（脱敏摘要），暂停的 bot 不被叫醒。
 - **旧 Web**：`routes-bots.ts` 把 12 条 `/api/bots…` 原样接到中枢；`hub.bots.changed` 翻成 `bots-changed` / `bot-items-changed`。导入器 `legacy-bots`。协议见 `protocol-v1.md` §18。
 
+### 3.9 会话自己的工具：`change_title`（B-07，12-29 补）
+
+- **为什么**：Claude 自己不给会话起标题——旧栈靠 Berry 的 MCP 工具 `change_title`（旧库 90 天 307 次真实调用，全部来自 Claude 会话；旧中枢 `autoTitlePerTurn` 开着，即每轮结束前改写标题）。其它 Berry 工具（`display_media`、`ask_user_question`、`session_waiting`…）90 天 0 次真实调用，不移植。
+- **能力面是窄的**（`session_tools.rs`）：Claude 会话的 prompt 带 `PromptSession.tools{toolToken, titlePerTurn}`；令牌是会话自己的（subject kind `session`，scope `session-tools`），只开一条路由 `PUT /api/v1/sessions/{id}/title`，别的入口（REST、client WS、terminal WS）默认拒绝（`auth::refuse_session_tools`）。规则在库里一个事务内成立：用户锁定的标题永远不被覆盖，锁定时连事件都不留（`Store::append_agent_rename`）。
+- **runner** 只是搬运：MCP 桥接服务 `change_title`，把中枢的回答翻成旧工具的原话；Claude 每轮带 `--mcp-config`、免确认的 `mcp__berry__change_title`、系统提示里的指引（操作者自己的系统提示优先）。协议见 `protocol-v1.md` §26。
+
 ## 4. 环境变量总表
 
 配置只保留必要项（连接 / 凭据 / 路径 / 端口等），旧 244 个 `BERRY_*` **不保留**（见 [`adr/0001-drop-legacy.md`](adr/0001-drop-legacy.md)）。
@@ -213,6 +219,8 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 | `BERRY_VAPID_PRIVATE_KEY` | 未设禁用 | Web Push 的签名私钥（32 字节，base64url 无填充；公钥由它导出）。未设：中枢不发 Web Push，`GET /api/v1/push/key` 答 404 `push_not_configured`。 |
 | `BERRY_VAPID_SUBJECT` | `mailto:admin@berry.ucyy.cn` | Web Push 签名里的联系地址。 |
 | `BERRY_SESSION_TASKS_TICK_MS` | `5000` | 会话任务调度器的间隔；`0` 关掉调度器（任务和记录仍在，只是不再发出，见 §3.3）。 |
+| `BERRY_HUB_TURN_STALL_MS` | `360000` | 中枢替没自带表的 runner 说「回合开着但沉默」的阈值（runner 自己的三分钟的两倍）；`0` 关掉（`protocol-v1.md` §25）。 |
+| `BERRY_HUB_AUTO_TITLE_PER_TURN` | 开 | Claude 通过 `change_title` 改标题的规则：开 = 每轮结束前改写成当前任务（旧中枢当时的设置）；`0/false/off/no` = 只在目标明显变化时改一次。随 prompt 带给 runner（见 §3.9）。 |
 | `RUST_LOG` | `info` | tracing `EnvFilter`。 |
 
 ### Berry Agent（`berry-runner`）

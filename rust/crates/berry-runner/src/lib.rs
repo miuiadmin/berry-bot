@@ -38,6 +38,7 @@ pub mod question;
 pub mod registry;
 pub mod relay_calls;
 pub mod sensitive_paths;
+pub mod session_tools;
 pub mod spool;
 pub mod state;
 pub mod subagent;

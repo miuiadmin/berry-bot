@@ -1969,6 +1969,7 @@ fn apply_prompt_session(runner: &TurnRunner, session_id: &str, session: &PromptS
     // gained a gateway's key — runs the next turn on what is true now.
     runner.apply_model_launch(session.model_launch.clone(), session.relay.clone());
     runner.apply_prompt_bot(session.bot.clone());
+    runner.apply_prompt_tools(session.tools.clone());
 }
 
 fn spawn_prompt(shared: Arc<Shared>, params: PromptCommandParams) {

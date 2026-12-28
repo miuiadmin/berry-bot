@@ -1,14 +1,16 @@
-//! `berry-runner mcp-bridge`: a minimal stdio MCP server for ACP agents that
-//! keep Berry Bot's extra tools off their own protocol (DSH).
+//! `berry-runner mcp-bridge`: a minimal stdio MCP server for the agents that
+//! keep Berry Bot's extra tools off their own protocol.
 //!
 //! Serves `skill_lookup` (the main DSH-visible tool old launchers got from a
-//! Berry MCP bridge) and `display_image` (show a local image to the user; the
-//! image travels back as an MCP image block → ACP content → hub file → old Web).
-//! Started with `--bot <id>` — as a bot's home chat's agent is started
-//! (`bot_launch.rs`) — it also serves that bot's tools (`bot_tools.rs`), which
-//! call the hub with the session's token. The process speaks newline-delimited
-//! JSON-RPC (MCP stdio transport), exits when stdin closes, and never logs to
-//! stdout.
+//! Berry MCP bridge), `display_image` (show a local image to the user; the
+//! image travels back as an MCP image block → ACP content → hub file → old Web)
+//! and — for an ordinary session of an agent without a title of its own
+//! (Claude), started with the session's token in its environment —
+//! `change_title` (`session_tools.rs`). Started with `--bot <id>` — as a
+//! bot's home chat's agent is started (`bot_launch.rs`) — it also serves that
+//! bot's tools (`bot_tools.rs`), which call the hub with the session's token.
+//! The process speaks newline-delimited JSON-RPC (MCP stdio transport), exits
+//! when stdin closes, and never logs to stdout.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -18,12 +20,16 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::bot_tools::{self, BotBridge};
 use crate::local;
+use crate::session_tools::{self, SessionHub};
 
-/// What the bridge was started with: its working directory, and whether it
-/// serves a bot's home chat.
+/// What the bridge was started with: its working directory, the bot's home
+/// chat it serves, and — for an ordinary session — the hub and that session's
+/// token.
 struct Launch {
     cwd: PathBuf,
     bot: Option<BotBridge>,
+    tools: Option<SessionHub>,
+    title_per_turn: bool,
 }
 
 /// Parse `mcp-bridge [--cwd <path>] [--session <id>] [--bot <id>]` from argv.
@@ -52,61 +58,72 @@ fn launch(args: &[String]) -> Launch {
         .filter(|path| !path.as_os_str().is_empty())
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."));
+    let bot = if bot {
+        BotBridge::from_env(cwd.clone())
+    } else {
+        None
+    };
+    // A bot's home chat's title is the bot's name, the owner's to change;
+    // the session's own tools are an ordinary session's.
+    let tools = if bot.is_some() {
+        None
+    } else {
+        SessionHub::from_env()
+    };
     Launch {
-        bot: if bot {
-            BotBridge::from_env(cwd.clone())
-        } else {
-            None
-        },
+        bot,
+        tools,
+        title_per_turn: session_tools::per_turn_from_env(),
         cwd,
     }
 }
 
-fn tool_list(bot: bool) -> Value {
-    let mut list = json!({
-        "tools": [
-            {
-                "name": "skill_lookup",
-                "title": "Look Up Skill",
-                "description": "Load a Berry Bot skill by exact name. When a user message starts with $name, call this tool with that name before acting.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "name": {
-                            "type": "string",
-                            "description": "Exact skill name shown by Berry Bot skill autocomplete"
-                        }
-                    },
-                    "required": ["name"],
-                    "additionalProperties": false
-                }
-            },
-            {
-                "name": "display_image",
-                "title": "Display Image",
-                "description": "Display a local image file to the human user in Berry Bot. The file is shown to the user, not returned to the model for inspection. Use an absolute path (or a path relative to the session working directory).",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "path": {
-                            "type": "string",
-                            "description": "Filesystem path of the local image to display to the human user"
-                        },
-                        "title": {
-                            "type": "string",
-                            "description": "Optional display title or filename shown to the human user"
-                        }
-                    },
-                    "required": ["path"],
-                    "additionalProperties": false
-                }
+fn tool_list(launch: &Launch) -> Value {
+    let mut tools = vec![
+        json!({
+            "name": "skill_lookup",
+            "title": "Look Up Skill",
+            "description": "Load a Berry Bot skill by exact name. When a user message starts with $name, call this tool with that name before acting.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Exact skill name shown by Berry Bot skill autocomplete"
+                    }
+                },
+                "required": ["name"],
+                "additionalProperties": false
             }
-        ]
-    });
-    if bot && let Some(tools) = list["tools"].as_array_mut() {
+        }),
+        json!({
+            "name": "display_image",
+            "title": "Display Image",
+            "description": "Display a local image file to the human user in Berry Bot. The file is shown to the user, not returned to the model for inspection. Use an absolute path (or a path relative to the session working directory).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Filesystem path of the local image to display to the human user"
+                    },
+                    "title": {
+                        "type": "string",
+                        "description": "Optional display title or filename shown to the human user"
+                    }
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            }
+        }),
+    ];
+    if launch.bot.is_some() {
         tools.extend(bot_tools::tool_list());
     }
-    list
+    if launch.tools.is_some() {
+        tools.extend(session_tools::tool_list(launch.title_per_turn));
+    }
+    json!({ "tools": tools })
 }
 
 fn call_tool(name: &str, arguments: &Value, cwd: &Path) -> Value {
@@ -274,15 +291,24 @@ async fn handle(message: &Value, launch: &Launch) -> Option<Value> {
             }))
         }
         "ping" => Some(json!({})),
-        "tools/list" => Some(tool_list(launch.bot.is_some())),
+        "tools/list" => Some(tool_list(launch)),
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
-            Some(match (&launch.bot, bot_tools::is_bot_tool(name)) {
+            Some(match (&launch.bot, &launch.tools, name) {
                 // The bot's tools reach the hub; they take as long as a call.
-                (Some(bridge), true) => bot_tools::call(bridge, name, &arguments).await,
-                (None, true) => fail(format!(
+                (Some(bridge), _, name) if bot_tools::is_bot_tool(name) => {
+                    bot_tools::call(bridge, name, &arguments).await
+                }
+                (None, _, name) if bot_tools::is_bot_tool(name) => fail(format!(
                     "Unknown tool: {name} (the bot's tools are served only to a bot's home chat)"
+                )),
+                // So does the session's own.
+                (None, Some(hub), name) if session_tools::is_session_tool(name) => {
+                    session_tools::call(hub, name, &arguments).await
+                }
+                (_, _, name) if session_tools::is_session_tool(name) => fail(format!(
+                    "Unknown tool: {name} (served only to a session the hub gave its tools)"
                 )),
                 _ => call_tool(name, &arguments, &launch.cwd),
             })
@@ -330,6 +356,16 @@ mod tests {
         Launch {
             cwd: PathBuf::from("."),
             bot: None,
+            tools: None,
+            title_per_turn: false,
+        }
+    }
+
+    fn with_tools(per_turn: bool) -> Launch {
+        Launch {
+            tools: Some(SessionHub::new("https://hub.example", "t0k3n", "sess-1")),
+            title_per_turn: per_turn,
+            ..plain()
         }
     }
 
@@ -362,6 +398,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_session_the_hub_gave_its_tools_is_listed_change_title_under_the_hub_s_rule() {
+        let list = handle(
+            &json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
+            &with_tools(true),
+        )
+        .await
+        .unwrap();
+        let tools = list["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 3);
+        assert_eq!(tools[2]["name"], "change_title");
+        assert_eq!(
+            tools[2]["description"],
+            session_tools::CHANGE_TITLE_DESCRIPTION_PER_TURN
+        );
+        let stock = handle(
+            &json!({"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}),
+            &with_tools(false),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            stock["result"]["tools"][2]["description"],
+            session_tools::CHANGE_TITLE_DESCRIPTION
+        );
+    }
+
+    #[tokio::test]
     async fn the_bot_tools_are_served_only_to_a_bot_s_home_chat() {
         let call = handle(
             &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"bot_item","arguments":{"action":"list"}}}),
@@ -375,6 +438,35 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .contains("only to a bot's home chat")
+        );
+    }
+
+    #[tokio::test]
+    async fn change_title_is_served_only_to_a_session_the_hub_gave_its_tools() {
+        let call = handle(
+            &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"change_title","arguments":{"title":"A title"}}}),
+            &plain(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(call["result"]["isError"], true);
+        assert!(
+            call["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("served only to a session the hub gave its tools")
+        );
+        // With the tools and no title, nothing reaches the hub.
+        let blank = handle(
+            &json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"change_title","arguments":{"title":"  "}}}),
+            &with_tools(true),
+        )
+        .await
+        .unwrap();
+        assert_eq!(blank["result"]["isError"], true);
+        assert_eq!(
+            blank["result"]["content"][0]["text"],
+            "Title must not be empty"
         );
     }
 }
