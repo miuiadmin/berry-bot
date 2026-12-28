@@ -1,0 +1,372 @@
+{
+  "cases": [
+    {
+      "name": "sort key: last user message, else created",
+      "kind": "sort_key",
+      "sort": "last-message",
+      "session": {
+        "id": "s",
+        "createdAt": 100,
+        "lastUserMessageAt": 200
+      },
+      "expected": 200
+    },
+    {
+      "name": "sort key falls back to created before any user message",
+      "kind": "sort_key",
+      "sort": "last-message",
+      "session": {
+        "id": "s",
+        "createdAt": 100
+      },
+      "expected": 100
+    },
+    {
+      "name": "sort key: created ignores last user message",
+      "kind": "sort_key",
+      "sort": "created",
+      "session": {
+        "id": "s",
+        "createdAt": 100,
+        "lastUserMessageAt": 200
+      },
+      "expected": 100
+    },
+    {
+      "name": "created order key ignores user activity",
+      "kind": "created_at_order_key",
+      "session": {
+        "id": "s",
+        "createdAt": 10,
+        "lastUserMessageAt": 999
+      },
+      "expected": 10
+    },
+    {
+      "name": "stopped time: later of activeAt and updatedAt",
+      "kind": "stopped_time",
+      "session": {
+        "id": "s",
+        "createdAt": 0,
+        "activeAt": 600000,
+        "updatedAt": 100
+      },
+      "expected": 600000
+    },
+    {
+      "name": "stopped time: updatedAt when never active",
+      "kind": "stopped_time",
+      "session": {
+        "id": "s",
+        "createdAt": 0,
+        "updatedAt": 300
+      },
+      "expected": 300
+    },
+    {
+      "name": "summaries: newest user activity first; output and connection ignored",
+      "kind": "summary_order",
+      "sessions": [
+        {
+          "id": "old",
+          "createdAt": 10,
+          "lastUserMessageAt": 100,
+          "updatedAt": 900,
+          "active": true
+        },
+        {
+          "id": "new",
+          "createdAt": 20,
+          "lastUserMessageAt": 200,
+          "updatedAt": 200,
+          "active": false
+        }
+      ],
+      "expected": [
+        "new",
+        "old"
+      ]
+    },
+    {
+      "name": "summaries: global pin ahead of project pin ahead of recency",
+      "kind": "summary_order",
+      "sessions": [
+        {
+          "id": "new",
+          "createdAt": 500
+        },
+        {
+          "id": "project",
+          "createdAt": 200,
+          "pinned": true
+        },
+        {
+          "id": "global",
+          "createdAt": 100,
+          "globalPinned": true
+        }
+      ],
+      "expected": [
+        "global",
+        "project",
+        "new"
+      ]
+    },
+    {
+      "name": "summaries: timestamp ties broken by created then id",
+      "kind": "summary_order",
+      "sessions": [
+        {
+          "id": "b",
+          "createdAt": 20,
+          "lastUserMessageAt": 100
+        },
+        {
+          "id": "a",
+          "createdAt": 20,
+          "lastUserMessageAt": 100
+        },
+        {
+          "id": "c",
+          "createdAt": 10,
+          "lastUserMessageAt": 100
+        }
+      ],
+      "expected": [
+        "a",
+        "b",
+        "c"
+      ]
+    },
+    {
+      "name": "summaries: pinned same level falls back to recency",
+      "kind": "summary_order",
+      "sessions": [
+        {
+          "id": "pinned-old",
+          "createdAt": 10,
+          "lastUserMessageAt": 100,
+          "pinned": true
+        },
+        {
+          "id": "pinned-new",
+          "createdAt": 20,
+          "lastUserMessageAt": 250,
+          "pinned": true
+        }
+      ],
+      "expected": [
+        "pinned-new",
+        "pinned-old"
+      ]
+    },
+    {
+      "name": "created desc order ignores later user activity",
+      "kind": "created_desc_order",
+      "sessions": [
+        {
+          "id": "old",
+          "createdAt": 10,
+          "lastUserMessageAt": 500
+        },
+        {
+          "id": "new",
+          "createdAt": 20,
+          "lastUserMessageAt": 100
+        }
+      ],
+      "expected": [
+        "new",
+        "old"
+      ]
+    },
+    {
+      "name": "row order activeFirst: most recently stopped first among stopped",
+      "kind": "row_order",
+      "sort": "last-message",
+      "activeFirst": true,
+      "sessions": [
+        {
+          "id": "stopped-1h-ago",
+          "createdAt": 0,
+          "active": false,
+          "lastUserMessageAt": 12000000,
+          "activeAt": 36000000,
+          "updatedAt": 36000000
+        },
+        {
+          "id": "stopped-2h-ago",
+          "createdAt": 0,
+          "active": false,
+          "lastUserMessageAt": 12600000,
+          "activeAt": 32400000,
+          "updatedAt": 32400000
+        },
+        {
+          "id": "archived-just-now",
+          "createdAt": 0,
+          "active": false,
+          "lastUserMessageAt": 6000000,
+          "activeAt": 43200000,
+          "updatedAt": 43200000
+        },
+        {
+          "id": "live-old-prompt",
+          "createdAt": 0,
+          "active": true,
+          "lastUserMessageAt": 3000000,
+          "activeAt": 43200000,
+          "updatedAt": 43200000
+        },
+        {
+          "id": "live-new-prompt",
+          "createdAt": 0,
+          "active": true,
+          "lastUserMessageAt": 18000000,
+          "activeAt": 42000000,
+          "updatedAt": 42000000
+        }
+      ],
+      "expected": [
+        "live-new-prompt",
+        "live-old-prompt",
+        "archived-just-now",
+        "stopped-1h-ago",
+        "stopped-2h-ago"
+      ]
+    },
+    {
+      "name": "row order without activeFirst keeps chosen sort across all rows",
+      "kind": "row_order",
+      "sort": "last-message",
+      "activeFirst": false,
+      "sessions": [
+        {
+          "id": "stopped-1h-ago",
+          "createdAt": 0,
+          "active": false,
+          "lastUserMessageAt": 12000000,
+          "activeAt": 36000000,
+          "updatedAt": 36000000
+        },
+        {
+          "id": "stopped-2h-ago",
+          "createdAt": 0,
+          "active": false,
+          "lastUserMessageAt": 12600000,
+          "activeAt": 32400000,
+          "updatedAt": 32400000
+        },
+        {
+          "id": "archived-just-now",
+          "createdAt": 0,
+          "active": false,
+          "lastUserMessageAt": 6000000,
+          "activeAt": 43200000,
+          "updatedAt": 43200000
+        },
+        {
+          "id": "live-old-prompt",
+          "createdAt": 0,
+          "active": true,
+          "lastUserMessageAt": 3000000,
+          "activeAt": 43200000,
+          "updatedAt": 43200000
+        },
+        {
+          "id": "live-new-prompt",
+          "createdAt": 0,
+          "active": true,
+          "lastUserMessageAt": 18000000,
+          "activeAt": 42000000,
+          "updatedAt": 42000000
+        }
+      ],
+      "expected": [
+        "live-new-prompt",
+        "stopped-2h-ago",
+        "stopped-1h-ago",
+        "archived-just-now",
+        "live-old-prompt"
+      ]
+    },
+    {
+      "name": "row order stopped time uses later of activeAt and updatedAt",
+      "kind": "row_order",
+      "sort": "last-message",
+      "activeFirst": true,
+      "sessions": [
+        {
+          "id": "expired-just-now",
+          "createdAt": 0,
+          "active": false,
+          "lastUserMessageAt": 6000000,
+          "activeAt": 43200000,
+          "updatedAt": 6000000
+        },
+        {
+          "id": "stopped-earlier",
+          "createdAt": 0,
+          "active": false,
+          "lastUserMessageAt": 12000000,
+          "activeAt": 36000000,
+          "updatedAt": 39000000
+        }
+      ],
+      "expected": [
+        "expired-just-now",
+        "stopped-earlier"
+      ]
+    },
+    {
+      "name": "row order same-minute stops keep chosen sort",
+      "kind": "row_order",
+      "sort": "last-message",
+      "activeFirst": true,
+      "sessions": [
+        {
+          "id": "restart-older-prompt",
+          "createdAt": 0,
+          "active": false,
+          "lastUserMessageAt": 6000000,
+          "activeAt": 54005000,
+          "updatedAt": 54005000
+        },
+        {
+          "id": "restart-newer-prompt",
+          "createdAt": 0,
+          "active": false,
+          "lastUserMessageAt": 12000000,
+          "activeAt": 54001000,
+          "updatedAt": 54001000
+        }
+      ],
+      "expected": [
+        "restart-newer-prompt",
+        "restart-older-prompt"
+      ]
+    },
+    {
+      "name": "row order created sort ignores user messages",
+      "kind": "row_order",
+      "sort": "created",
+      "activeFirst": false,
+      "sessions": [
+        {
+          "id": "a-older-created-newer-prompt",
+          "createdAt": 10,
+          "lastUserMessageAt": 500
+        },
+        {
+          "id": "b-newer-created-older-prompt",
+          "createdAt": 20,
+          "lastUserMessageAt": 100
+        }
+      ],
+      "expected": [
+        "b-newer-created-older-prompt",
+        "a-older-created-newer-prompt"
+      ]
+    }
+  ]
+}
