@@ -258,6 +258,15 @@ export function resolveScrollAnchorTarget(
     // card lists that id among its sources.
     if (rawId && !candidates.includes(`live-stream:${rawId}`)) candidates.push(`live-stream:${rawId}`)
     if (nested && !candidates.includes(`live-stream:${nested}`)) candidates.push(`live-stream:${nested}`)
+    // A tool-group anchor names its boundary call; the ToolCard inside the
+    // group carries `data-berry-source-message-id="tool-call:<callId>"`.
+    for (const id of [nested, rawId]) {
+        if (!id) continue
+        for (const prefix of ['tool-call:', 'tool-result:']) {
+            const candidate = `${prefix}${id}`
+            if (!candidates.includes(candidate)) candidates.push(candidate)
+        }
+    }
 
     // The block itself, when a joined or regrouped row still renders the
     // anchored message with its exact source id: its top is the anchored

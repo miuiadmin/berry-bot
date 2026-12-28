@@ -3221,22 +3221,22 @@ function rowMatchesAnchorId(row: DecryptedMessage, id: string): boolean {
 }
 
 /**
- * How many rows an older-page prepend keeps: the window size, unless the row
- * the reader is anchored to would fall just outside it — then the window
- * keeps everything down to that row, because dropping it leaves the scroll
- * restore without the row the reader is on and the viewport jumps into the
- * older page (the "flung into distant history" report).
+ * How many rows an older-page prepend keeps: all of them. The 800-row trim
+ * ran from the newest end, so whenever the window already held more than the
+ * window size (the reading timeline accumulates rows, and its rendered slice
+ * is taken by `readingSlice`) or the incoming page pushed it over, the trim
+ * dropped the rows the reader was on — the scroll restore then fell back to a
+ * height guess that landed in old history ("scrolled me to long ago"). The
+ * reading timeline already bounds what is rendered (`readingSlice`, 800 rows)
+ * and evicts by byte budget when a window genuinely outgrows memory; a
+ * prepend must keep every row it merged. `resolvePreserveMessageId` stays in
+ * the options for callers, but nothing is trimmed here to protect.
  */
 function olderWindowLimit(
     existing: DecryptedMessage[],
-    incoming: DecryptedMessage[],
-    resolvePreserveMessageId?: () => string | null
+    incoming: DecryptedMessage[]
 ): number {
-    const preserve = resolvePreserveMessageId?.() ?? null
-    if (!preserve) return OLDER_LOAD_WINDOW_SIZE
-    const merged = mergeMessages(existing, incoming.filter(shouldRetainWindowMessage))
-    const anchorIndex = merged.findIndex((row) => rowMatchesAnchorId(row, preserve))
-    return anchorIndex >= OLDER_LOAD_WINDOW_SIZE ? anchorIndex + 1 : OLDER_LOAD_WINDOW_SIZE
+    return mergeMessages(existing, incoming.filter(shouldRetainWindowMessage)).length
 }
 
 export async function fetchOlderMessages(
@@ -3340,9 +3340,17 @@ export async function fetchOlderMessages(
                     warning: null
                 })
             }
+            // Ordinary reading keeps every row an older page brings (the
+            // rendered slice bounds itself; trimming here dropped the reader's
+            // row). A search/context window still evicts newer rows on purpose
+            // so forward paging can resume from what was retained.
+            const searchOrContextWindow = previous.contextNewestAt !== null
+                || messageWindowTargetLocks.has(sessionId)
             const merged = mergeIntoWindow(window, response.messages, {
                 mode: 'prepend',
-                regularLimit: olderWindowLimit(window.messages, response.messages, options.resolvePreserveMessageId)
+                regularLimit: searchOrContextWindow
+                    ? OLDER_LOAD_WINDOW_SIZE
+                    : olderWindowLimit(window.messages, response.messages)
             })
             historyVersion = nextHistoryVersion
             // Cursor clamping and head preservation now happen inside
