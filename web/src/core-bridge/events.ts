@@ -1262,7 +1262,12 @@ export class CoreEventHub {
             // Old Web reads context/token usage from codex `token_count`
             // events (normalizeCodexTokenUsage → latestUsage status bar), so
             // project the new UsageRecord onto that wire shape.
-            this.emitSyntheticMessage(sessionId, 'usage:current', ts, usageTokenCountEnvelope(usage, this.bridge.getSessionDto(sessionId)?.agent ?? null))
+            const envelope = usageTokenCountEnvelope(usage, this.bridge.getSessionDto(sessionId)?.agent ?? null)
+            if (!envelope) {
+                this.countNoop(type)
+                return
+            }
+            this.emitSyntheticMessage(sessionId, 'usage:current', ts, envelope)
             return
         }
         if (type === 'usage.round_summary') {
@@ -1559,11 +1564,8 @@ export class CoreEventHub {
         })
 
         if (vm.raw.usage && isRecord(vm.raw.usage)) {
-            entries.push({
-                at: base,
-                id: 'usage:current',
-                content: usageTokenCountEnvelope(vm.raw.usage as Record<string, unknown>, this.bridge.getSessionDto(sessionId)?.agent ?? null)
-            })
+            const envelope = usageTokenCountEnvelope(vm.raw.usage as Record<string, unknown>, this.bridge.getSessionDto(sessionId)?.agent ?? null)
+            if (envelope) entries.push({ at: base, id: 'usage:current', content: envelope })
         }
         if (vm.raw.rateLimit !== null && vm.raw.rateLimit !== undefined) {
             const projected = projectRateLimitEvent(vm.raw.rateLimit)
@@ -1619,7 +1621,7 @@ function formatErrorRecord(err: Record<string, unknown>): string {
  * `normalizeCodexTokenUsage` attaches `usage` and the old status bar's
  * `latestUsage` (context window / token counts) stays populated.
  */
-function usageTokenCountEnvelope(usage: Record<string, unknown>, agent?: string | null): Record<string, unknown> {
+function usageTokenCountEnvelope(usage: Record<string, unknown>, agent?: string | null): Record<string, unknown> | null {
     const inputTokens = finiteNumber(usage.inputTokens) ?? finiteNumber(usage.input_tokens) ?? 0
     const outputTokens = finiteNumber(usage.outputTokens) ?? finiteNumber(usage.output_tokens) ?? 0
     const cachedInputTokens = finiteNumber(usage.cacheReadTokens) ?? finiteNumber(usage.cache_read_tokens) ?? finiteNumber(usage.cacheReadInputTokens)
@@ -1627,13 +1629,24 @@ function usageTokenCountEnvelope(usage: Record<string, unknown>, agent?: string 
     let contextTokens = finiteNumber(usage.contextTokens) ?? finiteNumber(usage.context_tokens)
     const contextWindow = finiteNumber(usage.contextWindow) ?? finiteNumber(usage.context_window)
     const model = typeof usage.model === 'string' && usage.model.length > 0 ? usage.model : undefined
+    // A context cannot be larger than its window: a runner that fell back to a
+    // long turn's summed cache reads reported tens of millions for a 1M window.
+    // The old Web would fall back to inputTokens and show another turn total;
+    // drop such an unusable record so the meter waits for an accurate turn.
+    if (contextTokens !== null && contextWindow !== null && contextWindow > 0 && contextTokens > contextWindow * 1.1) {
+        return null
+    }
     // Claude's usage record carries the call's uncached input beside the cache
-    // it read and wrote; an older runner (or a snapshot written before its
-    // upgrade) left contextTokens null. Derive the call's real context so the
-    // meter shows the ~context size instead of just the uncached input.
+    // it read and wrote; an older runner left contextTokens null. Derive the
+    // call's context only when the sum is plausible (a turn total for a long
+    // session is not one call's context).
     if (contextTokens === null && (agent === 'claude' || (typeof model === 'string' && /claude/i.test(model)))) {
         const derived = inputTokens + (cachedInputTokens ?? 0) + (cacheCreationInputTokens ?? 0)
-        if (derived > 0) contextTokens = derived
+        const plausible = contextWindow !== null && contextWindow > 0 ? contextWindow : 2_000_000
+        if (derived > 0 && derived <= plausible) contextTokens = derived
+    }
+    if (contextTokens === null && inputTokens > (contextWindow ?? 2_000_000)) {
+        return null
     }
     const last: Record<string, unknown> = { inputTokens, outputTokens }
     if (cachedInputTokens !== null) last.cachedInputTokens = cachedInputTokens
