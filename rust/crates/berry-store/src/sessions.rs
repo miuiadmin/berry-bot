@@ -1,5 +1,6 @@
 //! Session repository.
 
+use berry_protocol::native_session_metadata_key;
 use serde_json::Value;
 use sqlx::Row;
 use sqlx::mysql::MySqlRow;
@@ -9,6 +10,35 @@ use crate::models::{
 };
 use crate::store::{gen_id, now_ms};
 use crate::{Result, Store, StoreError};
+
+/// The reasoning effort a metadata bag says, either key name its agent
+/// flavor's picker writes.
+pub(crate) fn effort_from_metadata(metadata: Option<&Value>) -> Option<String> {
+    ["modelReasoningEffort", "effort"]
+        .iter()
+        .find_map(|key| metadata.and_then(|m| m.get(*key)).and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+/// The agent's own session id a metadata bag holds for `agent`.
+fn native_id_from_metadata(metadata: Option<&Value>, agent: Option<&str>) -> Option<String> {
+    let key = native_session_metadata_key(agent.unwrap_or_default());
+    metadata
+        .and_then(|m| m.get(&key))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+fn global_pinned_from_metadata(metadata: Option<&Value>) -> bool {
+    metadata
+        .and_then(|m| m.get("globalPinned"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
 
 pub(crate) fn row_to_session(row: &MySqlRow) -> Result<SessionRow> {
     let metadata_raw: Option<String> = row.try_get("metadata")?;
@@ -22,6 +52,28 @@ pub(crate) fn row_to_session(row: &MySqlRow) -> Result<SessionRow> {
     // The column, else — for a session brought from the old hub, whose
     // column was never filled — what its metadata says the owner chose.
     let permission_mode = permission_mode_of_row(row, agent.as_deref(), metadata.as_ref())?;
+    // Product columns: the column first; an unfilled one reads the metadata
+    // the old hub wrote (the migration backfills, this covers rows from an
+    // older build written after it).
+    let global_pinned_raw: i8 = row.try_get("global_pinned")?;
+    let global_pinned = global_pinned_raw != 0 || global_pinned_from_metadata(metadata.as_ref());
+    let reasoning_effort = row
+        .try_get::<Option<String>, _>("reasoning_effort")?
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .or_else(|| effort_from_metadata(metadata.as_ref()));
+    let column_native_id: Option<String> = row.try_get("native_session_id")?;
+    let column_native_agent: Option<String> = row.try_get("native_session_agent")?;
+    let native_session_id = match column_native_id {
+        Some(id) if !id.trim().is_empty() && column_native_agent.as_deref() == agent.as_deref() => {
+            Some(id)
+        }
+        _ => native_id_from_metadata(metadata.as_ref(), agent.as_deref()),
+    };
+    let native_session_agent = native_session_id
+        .as_ref()
+        .map(|_| column_native_agent.clone().or_else(|| agent.clone()))
+        .unwrap_or(None);
     Ok(SessionRow {
         id: row.try_get("id")?,
         namespace: row.try_get("namespace")?,
@@ -37,6 +89,10 @@ pub(crate) fn row_to_session(row: &MySqlRow) -> Result<SessionRow> {
         pinned_at: row.try_get("pinned_at")?,
         permission_mode,
         interaction_mode: row.try_get("interaction_mode")?,
+        global_pinned,
+        reasoning_effort,
+        native_session_id,
+        native_session_agent,
         metadata,
         epoch: row.try_get("epoch")?,
         last_seq: row.try_get("last_seq")?,
@@ -105,7 +161,7 @@ fn permission_mode_of_row(
         .or_else(|| permission_mode_said_by(agent, metadata)))
 }
 
-pub(crate) const SESSION_COLUMNS: &str = "id, namespace, machine_id, tag, agent, model, cwd, status, title, title_locked, pinned, pinned_at, permission_mode, interaction_mode, metadata, epoch, last_seq, transcript_seq, last_event_at, last_user_message_at, created_at, updated_at";
+pub(crate) const SESSION_COLUMNS: &str = "id, namespace, machine_id, tag, agent, model, cwd, status, title, title_locked, pinned, pinned_at, permission_mode, interaction_mode, global_pinned, reasoning_effort, native_session_id, native_session_agent, metadata, epoch, last_seq, transcript_seq, last_event_at, last_user_message_at, created_at, updated_at";
 
 impl Store {
     /// Get-or-create by id (or a generated id). Idempotent: an existing
@@ -117,13 +173,20 @@ impl Store {
         // The mode the session is created in is the column the whole stack
         // reads (the metadata alone says nothing to a launch plan).
         let permission_mode = permission_mode_said_by(new.agent.as_deref(), new.metadata.as_ref());
+        // Product columns as the creating metadata says them (a session
+        // brought from the old hub carries them in metadata only).
+        let global_pinned = global_pinned_from_metadata(new.metadata.as_ref());
+        let reasoning_effort = effort_from_metadata(new.metadata.as_ref());
+        let native_session_id =
+            native_id_from_metadata(new.metadata.as_ref(), new.agent.as_deref());
+        let native_session_agent = native_session_id.as_ref().and_then(|_| new.agent.clone());
         let metadata_json = match new.metadata {
             Some(v) => Some(serde_json::to_string(&v)?),
             None => None,
         };
         sqlx::query(
-            "INSERT INTO sessions (id, namespace, machine_id, tag, agent, model, cwd, status, metadata, epoch, last_seq, created_at, updated_at, permission_mode) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, 0, 0, ?, ?, ?) \
+            "INSERT INTO sessions (id, namespace, machine_id, tag, agent, model, cwd, status, metadata, epoch, last_seq, created_at, updated_at, permission_mode, global_pinned, reasoning_effort, native_session_id, native_session_agent) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, 0, 0, ?, ?, ?, ?, ?, ?, ?) \
              ON DUPLICATE KEY UPDATE id = id",
         )
         .bind(&id)
@@ -137,6 +200,10 @@ impl Store {
         .bind(now)
         .bind(now)
         .bind(&permission_mode)
+        .bind(if global_pinned { 1_i8 } else { 0_i8 })
+        .bind(&reasoning_effort)
+        .bind(&native_session_id)
+        .bind(&native_session_agent)
         .execute(&self.pool)
         .await?;
         self.get_session(&id)
@@ -145,25 +212,21 @@ impl Store {
     }
 
     /// The sessions of a machine that are not archived, by the agent's own
-    /// session id each runs on — the value under `key` of its metadata: what
-    /// a listing of that agent's sessions on the machine marks as taken.
-    /// Sessions whose metadata does not say are left out.
+    /// session id each runs on (the `native_session_id` column, owned by
+    /// `agent`): what a listing of that agent's sessions on the machine marks
+    /// as taken. Sessions without one are left out.
     pub async fn sessions_by_native_id(
         &self,
         machine_id: &str,
         agent: &str,
-        key: &str,
     ) -> Result<Vec<(String, String)>> {
-        let path = format!("$.{:?}", key.trim());
         let rows = sqlx::query(
-            "SELECT id, JSON_UNQUOTE(JSON_EXTRACT(metadata, ?)) AS native_id FROM sessions \
+            "SELECT id, native_session_id AS native_id FROM sessions \
              WHERE machine_id = ? AND agent = ? AND status <> 'archived' \
-               AND JSON_EXTRACT(metadata, ?) IS NOT NULL",
+               AND native_session_id IS NOT NULL AND native_session_id <> ''",
         )
-        .bind(&path)
         .bind(machine_id)
         .bind(agent)
-        .bind(&path)
         .fetch_all(self.pool())
         .await?;
         let mut out = Vec::with_capacity(rows.len());
@@ -227,10 +290,10 @@ impl Store {
         filter: SessionListFilter,
     ) -> Result<Vec<SessionRow>> {
         let limit = limit.clamp(1, 500);
-        // The old Web's global pin lives in metadata.globalPinned (its project
-        // pin is the column). Both pin scopes sort first and count as pinned
-        // for the API filter, so a global pin is never cut off by the row cap.
-        const GLOBAL_PINNED_SQL: &str = "COALESCE(CASE WHEN metadata IS NOT NULL AND JSON_VALID(metadata) THEN JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.globalPinned')) END, 'false') = 'true'";
+        // The old Web's global pin (its project pin is the `pinned` column).
+        // Both pin scopes sort first and count as pinned for the API filter,
+        // so a global pin is never cut off by the row cap. Read as a column —
+        // no JSON parsing in the list query.
         let mut conditions: Vec<String> = Vec::new();
         if namespace.is_some() {
             conditions.push("namespace = ?".to_string());
@@ -246,9 +309,9 @@ impl Store {
         }
         if let Some(pinned) = filter.pinned {
             conditions.push(if pinned {
-                format!("(pinned = 1 OR {GLOBAL_PINNED_SQL})")
+                "(pinned = 1 OR global_pinned = 1)".to_string()
             } else {
-                format!("(pinned = 0 AND NOT ({GLOBAL_PINNED_SQL}))")
+                "(pinned = 0 AND global_pinned = 0)".to_string()
             });
         }
         let where_clause = if conditions.is_empty() {
@@ -258,7 +321,7 @@ impl Store {
         };
         let sql = format!(
             "SELECT {SESSION_COLUMNS} FROM sessions{where_clause} \
-             ORDER BY (pinned = 1 OR {GLOBAL_PINNED_SQL}) DESC, updated_at DESC, id ASC LIMIT ?"
+             ORDER BY (pinned = 1 OR global_pinned = 1) DESC, updated_at DESC, id ASC LIMIT ?"
         );
         let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
         if let Some(ns) = namespace {
@@ -435,22 +498,144 @@ impl Store {
             .and_then(|session| session.metadata))
     }
 
+    /// Keep the agent's own session id (the column and its metadata key for
+    /// `agent`); `None` clears both. Returns the metadata as it is now.
+    pub async fn set_session_native_id(
+        &self,
+        id: &str,
+        agent: &str,
+        value: Option<&str>,
+    ) -> Result<Option<Value>> {
+        if self.get_session(id).await?.is_none() {
+            return Ok(None);
+        }
+        let key = native_session_metadata_key(agent);
+        let value = value
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        let patch = match &value {
+            Some(value) => serde_json::json!({ key: value }),
+            None => serde_json::json!({ key: null }),
+        };
+        let raw = serde_json::to_string(&patch)?;
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "UPDATE sessions SET metadata = JSON_MERGE_PATCH(CAST(COALESCE(NULLIF(metadata, ''), '{}') AS JSON), CAST(? AS JSON)), \
+             native_session_id = ?, native_session_agent = ? WHERE id = ?",
+        )
+        .bind(raw)
+        .bind(&value)
+        .bind(value.as_ref().map(|_| agent))
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(self
+            .get_session(id)
+            .await?
+            .and_then(|session| session.metadata))
+    }
+
+    /// Keep the session's reasoning effort (the column and both metadata
+    /// names the old Web reads); `None` clears it. Returns the metadata now.
+    pub async fn set_session_effort(&self, id: &str, value: Option<&str>) -> Result<Option<Value>> {
+        if self.get_session(id).await?.is_none() {
+            return Ok(None);
+        }
+        let value = value
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        let patch = match &value {
+            Some(value) => serde_json::json!({
+                "modelReasoningEffort": value,
+                "effort": value
+            }),
+            None => serde_json::json!({
+                "modelReasoningEffort": null,
+                "effort": null
+            }),
+        };
+        let raw = serde_json::to_string(&patch)?;
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "UPDATE sessions SET metadata = JSON_MERGE_PATCH(CAST(COALESCE(NULLIF(metadata, ''), '{}') AS JSON), CAST(? AS JSON)), \
+             reasoning_effort = ? WHERE id = ?",
+        )
+        .bind(raw)
+        .bind(&value)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(self
+            .get_session(id)
+            .await?
+            .and_then(|session| session.metadata))
+    }
+
     /// Merge top-level keys into a session's metadata atomically (JSON null
     /// removes a key) and touch `updated_at`. Used for caller-made metadata
     /// changes (pin mode, translation, model/effort) so concurrent writers —
     /// runners posting native ids, the model catalog — never clobber each
-    /// other's keys.
+    /// other's keys. Product keys also update their columns (`globalPinned`
+    /// → `global_pinned`, `modelReasoningEffort`/`effort` →
+    /// `reasoning_effort`): the metadata stays mirrored, the columns are the
+    /// ones the list and the reads use.
     pub async fn patch_session_metadata(&self, id: &str, patch: &Value) -> Result<bool> {
         let now = now_ms();
         let raw = serde_json::to_string(patch)?;
+        let object = patch.as_object();
+        let global_pinned: Option<bool> =
+            object
+                .and_then(|o| o.get("globalPinned"))
+                .and_then(|value| match value {
+                    Value::Bool(value) => Some(*value),
+                    Value::String(value) if value == "true" => Some(true),
+                    Value::String(value) if value == "false" => Some(false),
+                    Value::Null => Some(false),
+                    _ => None,
+                });
+        let effort_patch: Option<Option<String>> = object.and_then(|o| {
+            ["modelReasoningEffort", "effort"]
+                .iter()
+                .find_map(|key| o.get(*key))
+                .map(|value| match value {
+                    Value::Null => None,
+                    Value::String(value) => {
+                        let value = value.trim();
+                        (!value.is_empty()).then(|| value.to_string())
+                    }
+                    _ => None,
+                })
+        });
+        let mut tx = self.pool.begin().await?;
         let res = sqlx::query(
             "UPDATE sessions SET metadata = JSON_MERGE_PATCH(CAST(COALESCE(NULLIF(metadata, ''), '{}') AS JSON), CAST(? AS JSON)), updated_at = ? WHERE id = ?",
         )
         .bind(raw)
         .bind(now)
         .bind(id)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
+        if res.rows_affected() > 0 {
+            if let Some(pinned) = global_pinned {
+                sqlx::query("UPDATE sessions SET global_pinned = ? WHERE id = ?")
+                    .bind(if pinned { 1_i8 } else { 0_i8 })
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            if let Some(effort) = &effort_patch {
+                sqlx::query("UPDATE sessions SET reasoning_effort = ? WHERE id = ?")
+                    .bind(effort)
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+        tx.commit().await?;
         Ok(res.rows_affected() > 0)
     }
 

@@ -27,7 +27,7 @@ use berry_protocol::{
     SessionConfigCommandParams, SessionDto, SessionListResponse, SessionModeDto,
     SessionQueueResponse, SessionReadStateResponse, SetSessionModeRequest, SetSessionModeResponse,
     SetSessionReadStateRequest, SourceKind, StreamKind, TruncateMessagesRequest,
-    UsageSummaryResponse, derive_event_id, methods, native_session_metadata_key,
+    UsageSummaryResponse, derive_event_id, methods,
 };
 use berry_store::{
     DeviceRow, FirstUserOutcome, MachineRow, MessageRow, MessageSearchHit, NewMessage, NewSession,
@@ -1569,7 +1569,7 @@ async fn rewind_session(
     if let Some(agent) = session.agent.as_deref() {
         state
             .store
-            .set_session_metadata_key(&id, &native_session_metadata_key(agent), None)
+            .set_session_native_id(&id, agent, None)
             .await
             .map_err(ApiError::from_store)?;
     }
@@ -3144,7 +3144,10 @@ pub(crate) async fn prompt_session_info(
             .map(str::to_string)
     };
     let metadata = session.metadata.as_ref();
-    let reasoning_effort = session_effort_from_metadata(metadata);
+    let reasoning_effort = session
+        .reasoning_effort
+        .clone()
+        .or_else(|| session_effort_from_metadata(metadata));
     let mut stated = PromptSession {
         agent: non_blank(session.agent.as_deref()),
         model: non_blank(session.model.as_deref()),
@@ -3163,15 +3166,17 @@ pub(crate) async fn prompt_session_info(
     // The agent's own session id the hub keeps for this session (H-08), as a
     // runner handed it up: stated so that the runner resumes it — whichever
     // runner of the machine this is — and need not bind it again.
-    stated.native_session_id = non_blank(
-        metadata
-            .and_then(|metadata| {
-                metadata.get(berry_protocol::native_session_metadata_key(
-                    session.agent.as_deref().unwrap_or_default(),
-                ))
-            })
-            .and_then(Value::as_str),
-    );
+    stated.native_session_id = non_blank(session.native_session_id.as_deref()).or_else(|| {
+        non_blank(
+            metadata
+                .and_then(|metadata| {
+                    metadata.get(berry_protocol::native_session_metadata_key(
+                        session.agent.as_deref().unwrap_or_default(),
+                    ))
+                })
+                .and_then(Value::as_str),
+        )
+    });
     // The conversation kept for an agent that begins a native session of its
     // own here (a fork, a rewind back to a message); one that resumes its own
     // session knows it already.
@@ -4137,7 +4142,10 @@ async fn list_models(
     let mut session_effort: Option<String> = None;
     if let Some(id) = scope {
         let session = fetch_session_for_caller(&state, &caller, &id).await?;
-        session_effort = session_effort_from_metadata(session.metadata.as_ref());
+        session_effort = session
+            .reasoning_effort
+            .clone()
+            .or_else(|| session_effort_from_metadata(session.metadata.as_ref()));
         machine = session
             .machine_id
             .clone()

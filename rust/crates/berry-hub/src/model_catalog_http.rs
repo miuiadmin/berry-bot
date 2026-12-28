@@ -939,7 +939,10 @@ async fn set_session_model(
                     .clone()
                     .map(|m| m.trim().to_string())
                     .filter(|m| !m.is_empty()),
-                reasoning_effort: crate::http::session_effort_from_metadata(row.metadata.as_ref()),
+                reasoning_effort: row
+                    .reasoning_effort
+                    .clone()
+                    .or_else(|| crate::http::session_effort_from_metadata(row.metadata.as_ref())),
             };
             if let Ok(value) = serde_json::to_value(&params) {
                 let frame =

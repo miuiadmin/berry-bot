@@ -25,6 +25,13 @@ pub struct SessionRow {
     pub pinned_at: Option<i64>,
     pub permission_mode: Option<String>,
     pub interaction_mode: Option<String>,
+    /// The old Web's global pin (column; metadata `globalPinned` is mirrored).
+    pub global_pinned: bool,
+    /// Reasoning effort (column; metadata `modelReasoningEffort`/`effort` mirrored).
+    pub reasoning_effort: Option<String>,
+    /// The agent's own session id, and the agent that owns it.
+    pub native_session_id: Option<String>,
+    pub native_session_agent: Option<String>,
     pub metadata: Option<Value>,
     pub epoch: i64,
     pub last_seq: i64,

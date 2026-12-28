@@ -484,8 +484,8 @@ impl Store {
             .await?;
         let inserted = sqlx::query(
             "INSERT INTO sessions \
-             (id, namespace, machine_id, tag, agent, model, cwd, status, title, title_locked, permission_mode, interaction_mode, metadata, epoch, last_seq, transcript_seq, last_event_at, last_user_message_at, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
+             (id, namespace, machine_id, tag, agent, model, cwd, status, title, title_locked, permission_mode, interaction_mode, global_pinned, reasoning_effort, native_session_id, native_session_agent, metadata, epoch, last_seq, transcript_seq, last_event_at, last_user_message_at, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, NULL, NULL, ?, 0, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&new_session_id)
         .bind(&source.namespace)
@@ -498,6 +498,8 @@ impl Store {
         .bind(if source.title_locked { 1_i8 } else { 0_i8 })
         .bind(&source.permission_mode)
         .bind(&source.interaction_mode)
+        .bind(if source.global_pinned { 1_i8 } else { 0_i8 })
+        .bind(&source.reasoning_effort)
         .bind(&metadata_json)
         .bind(upto)
         .bind(transcript_seq)
@@ -545,6 +547,10 @@ impl Store {
             pinned_at: None,
             permission_mode: source.permission_mode,
             interaction_mode: source.interaction_mode,
+            global_pinned: source.global_pinned,
+            reasoning_effort: source.reasoning_effort,
+            native_session_id: None,
+            native_session_agent: None,
             metadata: Some(metadata),
             epoch: 0,
             last_seq: upto,

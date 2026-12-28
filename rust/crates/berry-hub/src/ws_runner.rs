@@ -1167,7 +1167,11 @@ async fn handle_session_state(
                 native_session_metadata_key(session.agent.as_deref().unwrap_or_default());
             state
                 .store
-                .set_session_metadata_key(&session.id, &native_key, Some(native))
+                .set_session_native_id(
+                    &session.id,
+                    session.agent.as_deref().unwrap_or_default(),
+                    Some(native),
+                )
                 .await
                 .map_err(|err| ("store_error", err.to_string()))?
                 .ok_or_else(|| ("session_not_found", "no such session".to_string()))?;
@@ -1176,7 +1180,7 @@ async fn handle_session_state(
         if let Some(effort) = effort {
             state
                 .store
-                .set_session_metadata_key(&session.id, "modelReasoningEffort", Some(effort))
+                .set_session_effort(&session.id, Some(effort))
                 .await
                 .map_err(|err| ("store_error", err.to_string()))?
                 .ok_or_else(|| ("session_not_found", "no such session".to_string()))?;

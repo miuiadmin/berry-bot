@@ -8,7 +8,7 @@ use axum::Json;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
-use berry_protocol::{methods, native_session_metadata_key};
+use berry_protocol::methods;
 use berry_store::SessionRow;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -258,7 +258,7 @@ pub(crate) async fn clear_session(
     if let Some(agent) = session.agent.as_deref() {
         state
             .store
-            .set_session_metadata_key(&id, &native_session_metadata_key(agent), None)
+            .set_session_native_id(&id, agent, None)
             .await
             .map_err(ApiError::from_store)?;
     }

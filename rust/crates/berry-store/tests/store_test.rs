@@ -728,3 +728,148 @@ async fn session_row_holds_the_live_turn_with_the_turn_events() {
 
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn product_columns_mirror_metadata_and_the_list_uses_columns() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let store = &db.store;
+    let row = store
+        .create_session(NewSession {
+            tag: Some("product-columns".to_string()),
+            agent: Some("claude".into()),
+            metadata: Some(json!({
+                "globalPinned": true,
+                "modelReasoningEffort": "high",
+                "claudeSessionId": "c-1"
+            })),
+            ..Default::default()
+        })
+        .await
+        .expect("create session");
+    let sid = row.id.clone();
+    assert!(row.global_pinned);
+    assert_eq!(row.reasoning_effort.as_deref(), Some("high"));
+    assert_eq!(row.native_session_id.as_deref(), Some("c-1"));
+    assert_eq!(row.native_session_agent.as_deref(), Some("claude"));
+
+    // The list reads the column: drift the metadata only, and the column
+    // still decides the pin filter and order (no JSON parsing in the list SQL).
+    sqlx::query("UPDATE sessions SET global_pinned = 0 WHERE id = ?")
+        .bind(&sid)
+        .execute(store.pool())
+        .await
+        .unwrap();
+    let pinned_only = store
+        .list_sessions_filtered(
+            None,
+            50,
+            berry_store::SessionListFilter {
+                pinned: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        !pinned_only.iter().any(|row| row.id == sid),
+        "the list read metadata instead of the global_pinned column"
+    );
+
+    // Concurrent patches of two different keys: neither clobbers the other,
+    // and each updates its own column.
+    let store_a = store.clone();
+    let store_b = store.clone();
+    let patch_pin = json!({"globalPinned": true});
+    let patch_effort = json!({"modelReasoningEffort": "low"});
+    let (a, b) = tokio::join!(
+        store_a.patch_session_metadata(&sid, &patch_pin),
+        store_b.patch_session_metadata(&sid, &patch_effort),
+    );
+    a.unwrap();
+    b.unwrap();
+    let row = store.get_session(&sid).await.unwrap().unwrap();
+    assert!(row.global_pinned);
+    assert_eq!(row.reasoning_effort.as_deref(), Some("low"));
+    let metadata = row.metadata.as_ref().unwrap();
+    assert_eq!(metadata["globalPinned"], json!(true));
+    assert_eq!(metadata["modelReasoningEffort"], json!("low"));
+    assert_eq!(
+        metadata["claudeSessionId"],
+        json!("c-1"),
+        "untouched key kept"
+    );
+    let pinned_only = store
+        .list_sessions_filtered(
+            None,
+            50,
+            berry_store::SessionListFilter {
+                pinned: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(pinned_only.iter().any(|row| row.id == sid));
+
+    // Effort setter writes the column and both old-Web metadata names.
+    store
+        .set_session_effort(&sid, Some("medium"))
+        .await
+        .unwrap();
+    let row = store.get_session(&sid).await.unwrap().unwrap();
+    assert_eq!(row.reasoning_effort.as_deref(), Some("medium"));
+    let metadata = row.metadata.as_ref().unwrap();
+    assert_eq!(metadata["modelReasoningEffort"], json!("medium"));
+    assert_eq!(metadata["effort"], json!("medium"));
+    store.set_session_effort(&sid, None).await.unwrap();
+    let row = store.get_session(&sid).await.unwrap().unwrap();
+    assert_eq!(row.reasoning_effort, None);
+
+    // Native session id: the column drives the by-native-id lookup; clearing
+    // removes it from both the column and the metadata key.
+    let found = store.sessions_by_native_id("", "claude").await.unwrap();
+    assert!(found.is_empty(), "no machine -> no rows: {found:?}");
+    sqlx::query("UPDATE sessions SET machine_id = 'm-1' WHERE id = ?")
+        .bind(&sid)
+        .execute(store.pool())
+        .await
+        .unwrap();
+    let found = store.sessions_by_native_id("m-1", "claude").await.unwrap();
+    assert_eq!(found, vec![(sid.clone(), "c-1".to_string())]);
+    store
+        .set_session_native_id(&sid, "claude", Some("c-2"))
+        .await
+        .unwrap();
+    let row = store.get_session(&sid).await.unwrap().unwrap();
+    assert_eq!(row.native_session_id.as_deref(), Some("c-2"));
+    assert_eq!(
+        row.metadata.as_ref().unwrap()["claudeSessionId"],
+        json!("c-2")
+    );
+    store
+        .set_session_native_id(&sid, "claude", None)
+        .await
+        .unwrap();
+    let row = store.get_session(&sid).await.unwrap().unwrap();
+    assert_eq!(row.native_session_id, None);
+    assert_eq!(row.native_session_agent, None);
+    assert!(
+        row.metadata
+            .as_ref()
+            .unwrap()
+            .get("claudeSessionId")
+            .is_none()
+    );
+    assert!(
+        store
+            .sessions_by_native_id("m-1", "claude")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    db.cleanup().await;
+}

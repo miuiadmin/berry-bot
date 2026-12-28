@@ -459,7 +459,7 @@ async fn taken_sessions(
 ) -> Result<HashMap<String, String>, ApiError> {
     let rows = state
         .store
-        .sessions_by_native_id(machine_id, agent, &native_session_metadata_key(agent))
+        .sessions_by_native_id(machine_id, agent)
         .await
         .map_err(ApiError::from_store)?;
     // The store hands up (session id, agent's id) pairs; the agent's id is the one to look a listed session up by.
