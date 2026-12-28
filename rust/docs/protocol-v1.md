@@ -28,7 +28,7 @@
 连接建立后第一帧为 hello（方向按端点）：
 
 - 客户端：`client.hello` params = `HubHello{protocolVersion, apiVersion, clientKind:"client", clientVersion?, capabilities?, token?}` → hub 回 `hub.welcome` params = `HubWelcome{hubVersion, protocolVersion, apiVersion, limits?, capabilities?}`。
-- runner：`runner.hello` params = `RunnerHello{machineId, runnerVersion?, capabilities?, namespace?}` → 响应 `{hubVersion, protocolVersion, apiVersion}`。
+- runner：`runner.hello` params = `RunnerHello{machineId, runnerVersion?, capabilities?, namespace?, activeTurns?}` → 响应 `{hubVersion, protocolVersion, apiVersion}`。新 runner 恒发 `activeTurns`（空数组合法：当前没有回合在跑）并声明 `capabilities.spoolDrained: true`，在离线 spool 重放完成后发 `runner.spool_drained` 通知；hub 收到后立即结束 hello 未认领的回合并标记其后台任务丢失（无此能力的旧 runner 仍走 10 s 固定等待）。`capabilities.acceptedReceipt` 已类型化（旧 runner 的同名 JSON 字段仍可解出，旧 hub 从 extra 仍读到新 runner 的字段）。
 - 版本不兼容：`error.code = "protocol_version_unsupported"` / 关闭连接。
 - 能力位 `capabilities` 由两端声明（agents、streaming、goal、workflow、background、terminal、attachments、voice 等）；服务端按能力下发/裁剪。未知能力忽略。
 
@@ -123,6 +123,7 @@
 | runner→hub | `runner.event` | `RunnerEventBatch{events: [BerryEvent]}` |
 | runner→hub | `runner.command.receipt` | `RunnerCommandReceipt{commandId, state, error?}` |
 | runner→hub | `runner.session.state` | `RunnerSessionStateParams{sessionId, nativeSessionId?, reasoningEffort?}`（H-08 / H-12）。带 `id` 发送即为一问，二者至少其一：`nativeSessionId` 让中枢把 agent 自己的会话 ID 存进会话元数据（键名沿用旧中枢的 `<agent>SessionId`，如 `dshSessionId`、`claudeSessionId`；agent 名不是单个词时为 `nativeSessionId`）；`reasoningEffort` 是这一轮实际生效的推理档位（会话要的档位模型没有、被夹到它最高档时上报），存为 `metadata.modelReasoningEffort`，下一条 prompt 交代的就是它。答 `{ok: true, key?}`（`key` 仅在存了原生会话 ID 时有）；拒绝：`invalid_params`（两者都没有）、`session_not_found`、`session_not_yours`（不是本机本命名空间的会话）、`store_error`。不带 `id` 只上报、同样保存、不回答（旧 runner 的通知）。runner 在 ACP 会话的第一条消息发出前等原生会话 ID 的回答——存不下去就不发；档位的回答不影响发消息。 |
+- runner→hub | `runner.spool_drained` | `{}`（通知）：离线事件 spool 已重放并全部被 hub 接受；hub 据此结算 hello 未认领的回合（`runner_restarted`）与后台丢失。 |
 | hub→runner | `hub.command.prompt` | `PromptCommandParams{commandId, sessionId, prompt, clientMessageId?, cwd?, attachments?, session?}`（`attachments[]` 每项带中枢给的 `downloadToken`，见 §13.5）；`session`（H-12 / E-08）为中枢对这条 prompt 的全部交代：`{agent?, model?, permissionMode?, interactionMode?, reasoningEffort?, modelLaunch?, relay?, nativeSessionId?, history?}`（`history` 见 §16.3）——`nativeSessionId` 是中枢为该会话保存的 agent 原生会话 ID（runner 据此恢复，不再重复上交；缺失时用 runner 自己留的，并在发消息前上交）；`modelLaunch` 是目录算出的启动计划（Claude：`{sourceId, baseUrl, model, env{座席}, keyHere}`；dsh：`{own?, fixed?, routes[], ownRoutes[]}`；不带 key），`relay` 是会话的中继授权 `{urlBase, token, sources["claude:src_…"], expiresAt}`，只在计划里有需要经中枢的网关时才有 |
 | hub→runner | `hub.command.cancel` | `CancelCommandParams{commandId, sessionId, reason?}` |
 | hub→runner | `hub.command.respond_permission` | `RespondPermissionParams{commandId, sessionId, requestId, optionId?, payload?}` |
