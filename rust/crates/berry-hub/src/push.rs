@@ -40,8 +40,14 @@ use crate::error::ApiError;
 use crate::http::{effective_namespace, parse_json, require_client};
 use crate::state::AppState;
 
-/// How long the hub waits on a push service.
+/// How long the hub waits on a push service, and on reaching one.
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// The least time between two error pushes of one session: an agent that
+/// retries can report an error a minute, and one notification a minute is
+/// what a person wants of it.
+const ERROR_PUSH_INTERVAL_MS: i64 = 60_000;
+const ERROR_PUSHED_MAX: usize = 1024;
 /// How long a push service keeps a message for a browser that is offline.
 const MESSAGE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 /// Longest endpoint the hub stores, in characters.
@@ -327,11 +333,41 @@ enum Outcome {
     Gone,
 }
 
+/// By session, when its last error was pushed (epoch ms; in memory).
+static ERROR_PUSHED: OnceLock<Mutex<HashMap<String, i64>>> = OnceLock::new();
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|passed| passed.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// Whether an error of the session is pushed at `now`: the first is, the
+/// next only after [`ERROR_PUSH_INTERVAL_MS`].
+fn error_is_due(session_id: &str, now: i64) -> bool {
+    let mut last = ERROR_PUSHED
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(at) = last.get(session_id)
+        && now - *at < ERROR_PUSH_INTERVAL_MS
+    {
+        return false;
+    }
+    if last.len() >= ERROR_PUSHED_MAX {
+        last.retain(|_, at| now - *at < ERROR_PUSH_INTERVAL_MS);
+    }
+    last.insert(session_id.to_string(), now);
+    true
+}
+
 fn http_client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
         reqwest::Client::builder()
             .timeout(SEND_TIMEOUT)
+            .connect_timeout(CONNECT_TIMEOUT)
             .build()
             .unwrap_or_else(|err| {
                 tracing::warn!(error = %err.without_url(), "push HTTP client; using the default");
@@ -538,6 +574,13 @@ pub async fn push_for_event(state: &AppState, event: &BerryEvent) -> Option<Push
         .ok()
         .flatten()?;
     let message = message_for(event, &session)?;
+    if message.payload.data.kind == "model-error" && !error_is_due(&session.id, now_ms()) {
+        tracing::debug!(
+            session_id = %session.id,
+            "push not sent: this session's last error was pushed a moment ago"
+        );
+        return None;
+    }
     if !message.always && namespace_visible(&session.namespace) {
         tracing::debug!(
             session_id = %session.id,
@@ -905,6 +948,16 @@ mod tests {
         let body = web_push_native::decrypt(request.body().clone(), &browser, &auth)
             .expect("the browser decrypts it");
         assert_eq!(body, b"{\"title\":\"hi\"}");
+    }
+
+    #[test]
+    fn an_error_of_one_session_is_pushed_once_a_minute() {
+        let id = "sess_throttled";
+        assert!(error_is_due(id, 1_000_000));
+        assert!(!error_is_due(id, 1_000_001));
+        assert!(!error_is_due(id, 1_059_999));
+        assert!(error_is_due(id, 1_060_000));
+        assert!(error_is_due("sess_other", 1_060_001));
     }
 
     #[test]

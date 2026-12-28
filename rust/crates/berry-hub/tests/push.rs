@@ -516,3 +516,63 @@ async fn a_hidden_page_is_pushed_what_a_runner_event_calls_for_and_a_visible_one
 
     db.cleanup().await;
 }
+
+/// Against a real push service, from a machine that can reach it: a
+/// subscription the browser gave (`BERRY_TEST_LIVE_SUBSCRIPTION_FILE`, the
+/// JSON of `PushSubscription.toJSON()`) and the hub's own VAPID private key
+/// it was subscribed with (`BERRY_TEST_VAPID_PRIVATE_KEY`). Run by hand.
+#[tokio::test]
+#[ignore]
+async fn a_real_push_service_takes_the_hub_request() {
+    let Ok(subscription) = std::fs::read_to_string(
+        std::env::var("BERRY_TEST_LIVE_SUBSCRIPTION_FILE").expect("subscription file"),
+    ) else {
+        eprintln!("skipping: no subscription file");
+        return;
+    };
+    let Ok(private_key) = std::env::var("BERRY_TEST_VAPID_PRIVATE_KEY") else {
+        eprintln!("skipping: no VAPID private key");
+        return;
+    };
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skipping: BERRY_TEST_MYSQL_URL is not set");
+        return;
+    };
+    let subscription: Value = serde_json::from_str(&subscription).expect("subscription json");
+    let mut config = test_config(None);
+    config.push = PushConfig {
+        private_key: Some(private_key),
+        subject: None,
+    };
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub with Web Push");
+    let client = Client::new();
+    let (status, body) = call(
+        &client,
+        &hub,
+        reqwest::Method::PUT,
+        "/api/v1/push/subscriptions",
+        Some(json!({
+            "endpoint": subscription["endpoint"].as_str().expect("endpoint"),
+            "keys": {
+                "p256dh": subscription["keys"]["p256dh"].as_str().expect("p256dh"),
+                "auth": subscription["keys"]["auth"].as_str().expect("auth")
+            }
+        })),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = call(
+        &client,
+        &hub,
+        reqwest::Method::POST,
+        "/api/v1/push/test",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(body["subscriptions"], 1, "{body}");
+    assert_eq!(body["sent"], 1, "{body}");
+    db.cleanup().await;
+}
