@@ -11,7 +11,7 @@ Berry 有两处会往外推消息，它们的密钥放的位置、触发频率�
 | | 主机停机告警 | 中枢事件通知 |
 |---|---|---|
 | 谁在发 | 主机上的 `rust/deploy/scripts/host/hub-alert.sh`（`berry-rust-alert.timer`，每分钟） | 中枢进程里的 `rust/crates/berry-hub/src/notify.rs` |
-| 推什么 | `/health` 两分钟不通、恢复、根分区不足 5 GB、备份超过 30 小时 | 权限请求、提问，回合失败（`BERRY_NOTIFY_TURN_END`） |
+| 推什么 | `/health` 两分钟不通、恢复、根分区不足 5 GB、备份超过 30 小时 | 权限请求、提问，没完成的回合（`BERRY_NOTIFY_TURN_END`，一个开关管所有通道） |
 | 密钥放哪 | `/etc/berry/alert.env`（模板 `rust/deploy/env/alert.env.example`） | `/etc/berry/hub.env`（模板 `rust/deploy/env/hub.env.example`） |
 | 多久一次 | 极少——但它必须在 | 随会话数走，可能一天几十条 |
 | 改完怎么生效 | 立即，下一次 timer | 中枢重启后读 `hub.env` |
@@ -25,6 +25,8 @@ Berry 有两处会往外推消息，它们的密钥放的位置、触发频率�
 - **因此中枢那边必须设每日上限**（`BERRY_SERVERCHAN_DAILY_CAP`，按北京时间零点重置）。生产上是 2：一次故障的「不通 + 恢复」要 2 条，再给磁盘、备份那两条各留 1 条的余量。用户买了付费档再往上调。
 - **Server酱和 Telegram 拒收时也回 HTTP 200**，结果在 JSON 里（Server酱看 `code` 是否为 0，Telegram 看 `ok`）。只看 curl 的退出码会把「被拒收」当成「发出去了」。两处代码都已按 JSON 判定，并且被拒收的推送不占额度。
 - **中枢主机直连不到 `api.telegram.org`**（大陆）；`sctapi.ftqq.com` 四分之一秒就回。中枢自己的 Telegram 通知在中枢发不出去时交给一台在线 runner 代发（`relay::http_via_machine`，和 Web Push 经机器发 FCM 同一条路）——见最后一节。
+- **通道状态一次看全：`GET /api/v1/notify/status`**（管理员令牌，中枢 `05ea964c` 起）。每条通道配没配、自启动以来收下 / 拒收 / 失败 / 留存各几条、上一次的结果和时间；Server酱 另有 `dailyCap` / `takenToday` / `stoppedBy`，Web Push 另有订阅数、送达过的订阅数、最近送达时间。不带任何密钥。「通道到底通没通」先看它，不用翻日志；要证明 Server酱 真实送达，看 `serverChan.last` 是不是 `taken`（零点后第一个真实事件）。
+- **没完成的回合（失败、被取消）走所有通道，Web Push 也在内**（中枢 `05ea964c` 起；此前只有 Server酱 / Telegram / webhook，一天 2 条的 Server酱 根本盖不住）。要不要说只由 `BERRY_NOTIFY_TURN_END` 决定（`failed` 默认、`all`、`off`），推送到手机的类型是 `turn-ended`。
 - **额度没有查询接口，只能自己数。** 主机告警：今天这台主机发出去几条记在 `/var/lib/berry-hub-alert/serverchan.<YYYYMMDD>`（北京时间，被拒收的不算），每发一条日志（`journalctl -t berry-hub-alert`）里说一遍（`Server酱收下了（今天这台主机发出 N 条…）`），停机告警的正文里也带一句；停机告警发完那一行写明结果——`alert pushed` 还是 `alert NOT pushed`（没有一条通道收下，这次停机也不再重试）。中枢：每发出一条，中枢日志里一行 `serverchan took the push`（`taken` = 当天已发、`cap` = 上限）。
 - **Server酱 说当天额度用完之后（`code 40001`「超过当天的发送次数限制」），中枢当天不再试**，只在停下的那一刻记一行 `serverchan gets nothing more today`（`cause=quota` 或 `cause=cap`）。2026-12-28 那天没有这道闸：17:42 到 20:44 被拒 6 次，20:44 一秒内连试 3 次。
 
@@ -81,6 +83,7 @@ Berry 有两处会往外推消息，它们的密钥放的位置、触发频率�
 2. 中枢只在启动时读环境，所以要重新部署：`bash rust/deploy/scripts/deploy-hub.sh`（唯一入口，带迁移预检、门禁、冒烟和回滚）。不要手工 `install` 中枢二进制。
 3. 验证：
    - 中枢起来了：`curl -s https://berry.ucyy.cn/health`，`dbOk` 为 true、`build` 是刚部署的那个。
+   - 先读 `GET /api/v1/notify/status`：通道配没配、今天发了几条、上次结果（见上）。
    - 中枢日志里没有 `serverchan refused the push`、`serverchan gets nothing more today`：读日志时脱敏过滤必须是管道的第一级（日志里有在用的令牌）：`journalctl -u berry-rust-hub --since -15m | sed -E 's/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/<jwt>/g; s/(token=)[A-Za-z0-9._-]+/\1<redacted>/g; s/(BERRY_[A-Z_]*(KEY|SECRET|PASSWORD|TOKEN)=).*/\1<redacted>/g' | grep -E 'serverchan|telegram|webhook|notification'`。发出去了的凭证是 `serverchan took the push` 这一行（以前发出去了不留痕，所以「通道到底通没通」查不出来）。
    - 只改 `hub.env`、不换二进制时也要重启才生效（中枢只在启动时读环境）：经跳板 `systemctl restart berry-rust-hub`。和换装一样会打断正在进行的模型调用，挑没有回合在跑的时候。
    - 线格式对不对，用中枢实际发的那种请求体直接打一次接口（占一条真实额度，线格式没变就不必重做；在主机上读密钥，不回显）：`k="$(sed -n 's/^BERRY_SERVERCHAN_SENDKEY=//p' /etc/berry/hub.env)"; curl -sS --max-time 10 -X POST "https://sctapi.ftqq.com/${k}.send" -H 'content-type: application/json' -d '{"title":"[permission.requested] 测试","desp":"中枢通知通道测试"}' | python3 -c 'import json,sys; d=json.load(sys.stdin); print("code", d.get("code"), d.get("message"))'`
