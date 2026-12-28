@@ -321,7 +321,7 @@ impl Default for RunnerConfig {
 }
 
 /// Default global concurrent turn limit.
-pub const DEFAULT_MAX_CONCURRENT_TURNS: usize = 4;
+pub const DEFAULT_MAX_CONCURRENT_TURNS: usize = 8;
 
 fn env_nonempty(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.trim().is_empty())

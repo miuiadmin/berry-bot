@@ -1238,7 +1238,15 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
                 }
             }
         }
-        methods::HUB_PING => {}
+        methods::HUB_PING => {
+            // The hub's watchdog counts frames from the runner; a busy one
+            // whose heartbeat ticker is late still answers the ping.
+            let pong = RpcNotification {
+                method: methods::HUB_PONG.to_string(),
+                params: Some(json!({"machineId": shared.config.machine_id})),
+            };
+            send_json(&shared.outbox, &pong).await;
+        }
         other => {
             tracing::debug!(method = %other, "ignoring hub frame");
         }

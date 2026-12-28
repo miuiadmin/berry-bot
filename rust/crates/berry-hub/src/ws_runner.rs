@@ -168,7 +168,11 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
     // re-queued when it reconnects).
     let mut last_rx = Instant::now();
     let ping_period = Duration::from_secs(5);
-    let silence_limit = Duration::from_secs(20);
+    // Runners heartbeat every 15 s; a loaded runner can be late by a few
+    // seconds, and a runner from an older build does not answer hub.ping. 45 s
+    // is three heartbeats — still a quick verdict on a dead socket, without
+    // dropping a live busy runner (which would re-queue its prompts).
+    let silence_limit = Duration::from_secs(45);
     let mut ping = interval_at(Instant::now() + ping_period, ping_period);
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
