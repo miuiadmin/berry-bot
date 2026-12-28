@@ -729,4 +729,4 @@
   - `head` 是当前 epoch 最新 **message** 行的 `{seq: event_seq, at: createdAt}`（供客户端头部/同步水位用）。
   - 游标的 epoch ≠ 会话当前 epoch → 200 `{kind:"snapshot_required", reason:"epoch_changed", epoch, rows:[], …}`（回溯/分叉/清空换 epoch 后调用方应重建窗口）；游标格式非法 → 400 `invalid_cursor`。
 - 鉴权/namespace 同 `/messages`（跨 namespace 404 `session_not_found`）。
-- 旧客户端兼容：`/messages`（含 `order=position`）与 `/transcript` 继续服务；桥接 `getMessages` 改用本端点（一次请求，去掉 `BEFORE_ANY_SEQ`）是 M7.4 第二步。
+- 旧客户端兼容：`/messages`（含 `order=position`）与 `/transcript` 继续服务。**桥接 `getMessages` 已改为只读本端点**（`836132c1`）：一次请求，行映射回旧壳的行（message 原样；toolCall→`tool-call:<id>`；toolResult→`tool-result:<id>` + `image:<call>:<img>`；reasoning→`live-stream:<id>`），游标/`head`/`hasMore` 直取响应；`BEFORE_ANY_SEQ`、transcript 预算、300 行截断、「没有 transcript 就给消息」均已删；`snapshot_required` → 空 `reset` 页（取新 epoch）；游标时间 clamp 到请求的 `beforeAt`/`afterAt` 使旧窗口的 `(at, seq)` 比较随日志 seq 单调。旧窗口缓存版本已 bump（旧投影 seq 游标一次性丢弃）。
