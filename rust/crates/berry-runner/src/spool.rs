@@ -4,13 +4,15 @@
 //! by the cancelled turn (and any other late events) must not be lost. Every
 //! outbound `runner.event` is appended to `<spool_dir>/events.jsonl` first
 //! (bounded by `BERRY_RUNNER_SPOOL_MAX_EVENTS` / `BERRY_RUNNER_SPOOL_MAX_BYTES`;
-//! streaming deltas are evicted first, durable events last), then sent live as a `runner.event`
-//! notification. A live event is removed from the spool only after the frame
-//! was written to the WebSocket socket (`Outbox::confirm_frame`). On reconnect,
-//! after `runner.hello` is accepted, pending spool entries are replayed in
-//! batches of at most 256 (`RUNNER_EVENT_MAX_BATCH`) as `runner.event`
-//! **requests**; the hub's response (`{accepted, duplicates}` or an error)
-//! acknowledges the batch and those events are removed from the spool. The hub
+//! streaming deltas are evicted first, durable events last), then sent live in
+//! small batches (up to 64 events or every 20 ms) as `runner.event`
+//! **requests**. The hub's response (`{accepted, duplicates}` or an error)
+//! acknowledges the batch: only then are those events removed from the spool —
+//! not when the bytes reached the socket, so a half-open connection or a
+//! refused batch keeps them for the next connection. A refused batch of more
+//! than one event is split in half and retried. On reconnect, after
+//! `runner.hello` is accepted, pending spool entries are replayed in batches of
+//! at most 256 (`RUNNER_EVENT_MAX_BATCH`) as `runner.event` requests. The hub
 //! dedupes on `(session_id, event_id)`, so an event that was written just
 //! before a crash is simply re-sent and deduplicated.
 //!
@@ -20,10 +22,14 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
 use berry_protocol::protocol::methods;
-use berry_protocol::{AnyFrame, BerryEvent, BerryEventPayload, RpcNotification, RunnerEventBatch};
+use berry_protocol::{
+    AnyFrame, BerryEvent, BerryEventPayload, RpcError, RpcNotification, RpcRequest,
+    RunnerEventBatch,
+};
 use serde_json::json;
 use tokio::sync::mpsc;
 
@@ -40,6 +46,12 @@ pub const DEFAULT_SPOOL_MAX_EVENTS: usize = 50_000;
 pub const DEFAULT_SPOOL_MAX_BYTES: usize = 64 * 1024 * 1024;
 /// Max events per replayed `runner.event` batch (protocol M-11 limit).
 pub const SPOOL_MAX_BATCH: usize = 256;
+/// Max events one live `runner.event` request carries: the writer flushes a
+/// batch when it reaches this size or every live-batch interval, whichever
+/// first.
+pub const LIVE_BATCH_MAX: usize = 64;
+/// Prefix of a live batch request id (replay ids use `spool-replay-`).
+pub const LIVE_BATCH_ID_PREFIX: &str = "live-batch-";
 pub const SPOOL_FILE_NAME: &str = "events.jsonl";
 
 /// Resolve the spool directory: CLI > env > `<state_dir>/spool` > disabled.
@@ -410,6 +422,18 @@ pub fn encode_event_notification(event: &BerryEvent) -> Option<String> {
     serde_json::to_string(&notif).ok()
 }
 
+/// Encode one live `runner.event` **request** carrying `events` under `id`.
+pub fn encode_event_request(id: &str, events: &[BerryEvent]) -> Option<String> {
+    let request = RpcRequest {
+        id: id.to_string(),
+        method: methods::RUNNER_EVENT.to_string(),
+        params: Some(json!(RunnerEventBatch {
+            events: events.to_vec(),
+        })),
+    };
+    serde_json::to_string(&request).ok()
+}
+
 /// Extract event ids from a serialized `runner.event` frame (either the
 /// notification or a request with an `id`).
 fn event_ids_from_frame(text: &str) -> Vec<String> {
@@ -435,6 +459,8 @@ fn event_ids_from_frame(text: &str) -> Vec<String> {
 struct OutboxState {
     tx: Option<mpsc::Sender<String>>,
     replaying: bool,
+    /// Live events waiting to go out as one `runner.event` request.
+    live_batch: Vec<BerryEvent>,
 }
 
 /// Spool-aware outbound frame sink shared by event emitters, command receipts
@@ -450,6 +476,11 @@ pub struct Outbox {
     live_again: tokio::sync::Notify,
     /// Woken whenever the attached connection goes away.
     gone: tokio::sync::Notify,
+    /// The live batches sent and not yet answered, by request id: the event
+    /// ids leave the spool only when the hub says it accepted them.
+    pending_live: Mutex<HashMap<String, Vec<BerryEvent>>>,
+    /// Nanoseconds-free monotonic counter for live batch request ids.
+    next_batch_id: AtomicU64,
 }
 
 impl Outbox {
@@ -459,10 +490,13 @@ impl Outbox {
             state: Mutex::new(OutboxState {
                 tx: None,
                 replaying: false,
+                live_batch: Vec::new(),
             }),
             pending_receipts: Mutex::new(HashMap::new()),
             live_again: tokio::sync::Notify::new(),
             gone: tokio::sync::Notify::new(),
+            pending_live: Mutex::new(HashMap::new()),
+            next_batch_id: AtomicU64::new(0),
         })
     }
 
@@ -471,6 +505,8 @@ impl Outbox {
     /// once the next connection is up. A turn belongs to the runner across a
     /// drop, so the hub must still learn how its command ended.
     pub async fn send_receipt_frame(&self, command_id: &str, text: String) -> bool {
+        // The events before the receipt go out first, in their own request.
+        self.flush_live_events().await;
         let tx = lock_or_recover(&self.state).tx.clone();
         if let Some(tx) = tx
             && tx.send(text.clone()).await.is_ok()
@@ -558,14 +594,22 @@ impl Outbox {
         let mut state = lock_or_recover(&self.state);
         state.tx = None;
         state.replaying = false;
+        // The spool holds these events; the next connection replays them.
+        state.live_batch.clear();
         drop(state);
+        lock_or_recover(&self.pending_live).clear();
         self.gone.notify_waiters();
     }
 
     /// Fail all in-flight sends while the spool is being replayed: live
     /// events keep appending to the spool and are delivered after the replay.
     pub fn begin_replay(&self) {
-        lock_or_recover(&self.state).replaying = true;
+        let mut state = lock_or_recover(&self.state);
+        state.replaying = true;
+        // Anything unsent is in the spool already and comes back in the replay.
+        state.live_batch.clear();
+        drop(state);
+        lock_or_recover(&self.pending_live).clear();
     }
 
     /// Set `replaying = false` once the spool is empty. Returns `true` when
@@ -589,6 +633,9 @@ impl Outbox {
     /// Send a non-event frame (receipt, terminal output, notification). Not
     /// spooled: when disconnected the frame is dropped with a warning.
     pub async fn send_raw(&self, text: String) -> bool {
+        // Keep ordering: events produced before a frame (a receipt, a reply)
+        // leave as a batch request first.
+        self.flush_live_events().await;
         let tx = lock_or_recover(&self.state).tx.clone();
         match tx {
             Some(tx) => match tx.send(text).await {
@@ -608,51 +655,150 @@ impl Outbox {
     /// Send (or spool) one runner event. Returns `true` when the event was
     /// queued live or durably spooled.
     pub async fn send_event(&self, event: &BerryEvent) -> bool {
+        let mut full_batch: Option<Vec<BerryEvent>> = None;
         if let Some(spool) = &self.spool {
-            let tx = {
-                let state = lock_or_recover(&self.state);
-                // Appending under the state lock keeps ordering with replay.
-                spool.append(event);
-                if state.replaying {
-                    None
-                } else {
-                    state.tx.clone()
-                }
-            };
-            let Some(tx) = tx else {
-                return true; // spooled only
-            };
-            let Some(text) = encode_event_notification(event) else {
-                return true;
-            };
-            match tx.send(text).await {
-                Ok(()) => true,
-                Err(_) => {
-                    // Stays in the spool and is replayed on reconnect.
-                    tracing::warn!(
-                        event_id = %event.event_id,
-                        "outbound queue closed; event kept in spool"
-                    );
-                    false
+            let mut state = lock_or_recover(&self.state);
+            // Appending under the state lock keeps ordering with replay.
+            spool.append(event);
+            if !state.replaying && state.tx.is_some() {
+                state.live_batch.push(event.clone());
+                if state.live_batch.len() >= LIVE_BATCH_MAX {
+                    full_batch = Some(std::mem::take(&mut state.live_batch));
                 }
             }
+            drop(state);
         } else {
-            let tx = lock_or_recover(&self.state).tx.clone();
-            let Some(tx) = tx else {
+            let mut state = lock_or_recover(&self.state);
+            if state.replaying || state.tx.is_none() {
                 tracing::warn!("runner disconnected; dropping event (no spool configured)");
                 return false;
-            };
-            let Some(text) = encode_event_notification(event) else {
-                return false;
-            };
-            match tx.send(text).await {
-                Ok(()) => true,
-                Err(_) => {
-                    tracing::warn!("outbound queue closed; dropping frame");
-                    false
+            }
+            state.live_batch.push(event.clone());
+            if state.live_batch.len() >= LIVE_BATCH_MAX {
+                full_batch = Some(std::mem::take(&mut state.live_batch));
+            }
+            drop(state);
+        }
+        if let Some(batch) = full_batch {
+            self.send_batch(batch).await;
+        }
+        true
+    }
+
+    /// Send the events buffered for the live connection as one `runner.event`
+    /// request (split into chunks of at most [`LIVE_BATCH_MAX`]). Called on
+    /// the writer's interval and before every non-event frame so ordering is
+    /// kept. Detached or replaying, the events stay in the spool only.
+    pub async fn flush_live_events(&self) {
+        for _ in 0..64 {
+            let batch = {
+                let mut state = lock_or_recover(&self.state);
+                if state.replaying || state.tx.is_none() {
+                    state.live_batch.clear();
+                    return;
                 }
+                if state.live_batch.is_empty() {
+                    return;
+                }
+                std::mem::take(&mut state.live_batch)
+            };
+            self.send_batch(batch).await;
+        }
+    }
+
+    /// Send one batch as a `runner.event` request; the event ids stay in the
+    /// spool until [`Outbox::handle_event_response`] hears the hub accepted
+    /// them.
+    async fn send_batch(&self, events: Vec<BerryEvent>) {
+        for chunk in events.chunks(LIVE_BATCH_MAX) {
+            let chunk = chunk.to_vec();
+            let tx = {
+                let state = lock_or_recover(&self.state);
+                if state.replaying || state.tx.is_none() {
+                    return;
+                }
+                state.tx.clone()
+            };
+            let Some(tx) = tx else {
+                return;
+            };
+            let n = self.next_batch_id.fetch_add(1, Ordering::Relaxed) + 1;
+            let id = format!("{LIVE_BATCH_ID_PREFIX}{n}");
+            let Some(text) = encode_event_request(&id, &chunk) else {
+                tracing::warn!("failed to serialize a live event batch");
+                continue;
+            };
+            let tracked = self.spool.is_some();
+            if tracked {
+                lock_or_recover(&self.pending_live).insert(id.clone(), chunk.clone());
+            }
+            if tx.send(text).await.is_err() {
+                if tracked {
+                    lock_or_recover(&self.pending_live).remove(&id);
+                }
+                tracing::warn!(
+                    events = chunk.len(),
+                    "outbound queue closed; live event batch kept in the spool"
+                );
+                return;
             }
         }
+    }
+
+    /// Handle the hub's answer to a live batch request (id `live-batch-*`).
+    /// Returns `false` when `id` is not a live batch request.
+    ///
+    /// On `{accepted, duplicates}` accounting for every event in the batch,
+    /// those ids leave the spool. On an error (or a response that does not
+    /// account for them) a batch of more than one event is split in half and
+    /// sent again; a single event stays in the spool for the next replay
+    /// rather than being lost.
+    pub async fn handle_event_response(
+        &self,
+        id: &str,
+        error: Option<&RpcError>,
+        result: Option<&serde_json::Value>,
+    ) -> bool {
+        if !id.starts_with(LIVE_BATCH_ID_PREFIX) {
+            return false;
+        }
+        let Some(events) = lock_or_recover(&self.pending_live).remove(id) else {
+            return true;
+        };
+        let total = events.len();
+        let accounted = error.is_none()
+            && result
+                .and_then(|r| {
+                    let accepted = r.get("accepted")?.as_u64()?;
+                    let duplicates = r.get("duplicates")?.as_u64()?;
+                    Some(accepted + duplicates >= total as u64)
+                })
+                .unwrap_or(false);
+        if accounted {
+            let ids: Vec<String> = events.iter().map(|e| e.event_id.clone()).collect();
+            self.ack_ids(&ids);
+            return true;
+        }
+        tracing::warn!(
+            request_id = id,
+            events = total,
+            error = ?error,
+            result = ?result,
+            "the hub did not accept a live event batch"
+        );
+        if events.len() > 1 {
+            let mid = events.len() / 2;
+            let (left, right) = events.split_at(mid);
+            self.send_batch(left.to_vec()).await;
+            self.send_batch(right.to_vec()).await;
+        } else if let Some(event) = events.first() {
+            tracing::warn!(
+                event_id = %event.event_id,
+                event_type = event.payload.type_name(),
+                "an event was refused; kept in the spool for replay"
+            );
+        }
+        true
     }
 
     /// Confirm that a frame was written to the WebSocket; if it was a
@@ -863,19 +1009,32 @@ mod tests {
         assert!(outbox.send_event(&e1).await);
         assert_eq!(spool.pending_len(), 1);
         assert!(rx.try_recv().is_err());
-        // Attach: event is sent live AND spooled until confirmed.
+        // Attach: the event is buffered for a live batch and stays spooled.
         outbox.attach(tx);
         let e2 = event("s1", 2);
         assert!(outbox.send_event(&e2).await);
-        let frame = rx.recv().await.expect("live frame");
+        assert!(rx.try_recv().is_err(), "buffered until the batch flushes");
+        outbox.flush_live_events().await;
+        let frame = rx.recv().await.expect("live batch frame");
+        let parsed: AnyFrame = serde_json::from_str(&frame).expect("frame json");
+        let id = parsed
+            .id
+            .clone()
+            .expect("a live batch is a request with an id");
+        assert!(id.starts_with(LIVE_BATCH_ID_PREFIX), "{id}");
         assert!(frame.contains("runner.event"));
         assert_eq!(
             spool.pending_len(),
             2,
-            "unconfirmed live event stays spooled"
+            "events stay spooled until the hub accepts the batch"
         );
-        outbox.confirm_frame(&frame);
-        assert_eq!(spool.pending_len(), 1);
+        let accepted = json!({"accepted": 1, "duplicates": 0});
+        assert!(
+            outbox
+                .handle_event_response(&id, None, Some(&accepted))
+                .await
+        );
+        assert_eq!(spool.pending_len(), 1, "only the accepted event left");
         // Replay mode keeps events in the spool only.
         outbox.begin_replay();
         let e3 = event("s1", 3);
@@ -886,6 +1045,116 @@ mod tests {
             event_ids_from_frame(&encode_event_notification(&e3).unwrap()),
             vec!["evt-s1-3".to_string()]
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn batches_from(frame: &str) -> (String, Vec<String>) {
+        let parsed: AnyFrame = serde_json::from_str(frame).expect("frame json");
+        let id = parsed.id.clone().expect("request id");
+        let params = parsed.params.expect("params");
+        let batch: RunnerEventBatch = serde_json::from_value(params).expect("batch");
+        (id, batch.events.into_iter().map(|e| e.event_id).collect())
+    }
+
+    #[tokio::test]
+    async fn a_refused_live_batch_is_split_and_retried() {
+        let dir = temp_dir("split");
+        let spool = std::sync::Arc::new(Spool::open(&dir, 100, 1_000_000).unwrap());
+        let outbox = Outbox::new(Some(spool.clone()));
+        let (tx, mut rx) = mpsc::channel::<String>(16);
+        outbox.attach(tx);
+        assert!(outbox.send_event(&event("s1", 1)).await);
+        assert!(outbox.send_event(&event("s1", 2)).await);
+        outbox.flush_live_events().await;
+        let frame = rx.recv().await.expect("first batch");
+        let (id, ids) = batches_from(&frame);
+        assert_eq!(ids, vec!["evt-s1-1", "evt-s1-2"]);
+
+        // The hub refuses the two-event batch: both stay spooled and are
+        // sent again as two single-event requests.
+        let err = RpcError::new("invalid_params", "bad batch");
+        assert!(outbox.handle_event_response(&id, Some(&err), None).await);
+        assert_eq!(spool.pending_len(), 2);
+        let left = rx.recv().await.expect("left half");
+        let right = rx.recv().await.expect("right half");
+        let (left_id, left_ids) = batches_from(&left);
+        let (right_id, right_ids) = batches_from(&right);
+        assert_eq!(left_ids, vec!["evt-s1-1"]);
+        assert_eq!(right_ids, vec!["evt-s1-2"]);
+        let ok = json!({"accepted": 1, "duplicates": 0});
+        assert!(
+            outbox
+                .handle_event_response(&left_id, None, Some(&ok))
+                .await
+        );
+        assert!(
+            outbox
+                .handle_event_response(&right_id, None, Some(&ok))
+                .await
+        );
+        assert_eq!(spool.pending_len(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_single_refused_event_stays_in_the_spool() {
+        let dir = temp_dir("refused");
+        let spool = std::sync::Arc::new(Spool::open(&dir, 100, 1_000_000).unwrap());
+        let outbox = Outbox::new(Some(spool.clone()));
+        let (tx, mut rx) = mpsc::channel::<String>(16);
+        outbox.attach(tx);
+        assert!(outbox.send_event(&event("s1", 1)).await);
+        outbox.flush_live_events().await;
+        let frame = rx.recv().await.expect("single batch");
+        let (id, ids) = batches_from(&frame);
+        assert_eq!(ids, vec!["evt-s1-1"]);
+        let err = RpcError::new("invalid_params", "bad event");
+        assert!(outbox.handle_event_response(&id, Some(&err), None).await);
+        assert_eq!(
+            spool.pending_len(),
+            1,
+            "a refused single event is not confirmed out of the spool"
+        );
+        assert!(
+            rx.try_recv().is_err(),
+            "a single event is not split or retried in a loop"
+        );
+        // A response that does not account for every event splits the batch.
+        let dir2 = temp_dir("short");
+        let spool2 = std::sync::Arc::new(Spool::open(&dir2, 100, 1_000_000).unwrap());
+        let outbox2 = Outbox::new(Some(spool2.clone()));
+        let (tx2, mut rx2) = mpsc::channel::<String>(16);
+        outbox2.attach(tx2);
+        assert!(outbox2.send_event(&event("s1", 1)).await);
+        assert!(outbox2.send_event(&event("s1", 2)).await);
+        outbox2.flush_live_events().await;
+        let frame = rx2.recv().await.expect("first batch");
+        let (id, _) = batches_from(&frame);
+        let short = json!({"accepted": 1, "duplicates": 0});
+        assert!(outbox2.handle_event_response(&id, None, Some(&short)).await);
+        assert_eq!(spool2.pending_len(), 2, "not confirmed when unaccounted");
+        assert!(rx2.recv().await.is_some(), "split halves go out again");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir2);
+    }
+
+    #[tokio::test]
+    async fn live_batch_flushes_at_the_batch_limit() {
+        let dir = temp_dir("limit");
+        let spool = std::sync::Arc::new(Spool::open(&dir, 500, 10_000_000).unwrap());
+        let outbox = Outbox::new(Some(spool.clone()));
+        let (tx, mut rx) = mpsc::channel::<String>(16);
+        outbox.attach(tx);
+        for seq in 1..=LIVE_BATCH_MAX {
+            assert!(outbox.send_event(&event("s1", seq as i64)).await);
+        }
+        let frame = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
+            .await
+            .expect("a full batch flushes without the timer")
+            .expect("batch frame");
+        let (_, ids) = batches_from(&frame);
+        assert_eq!(ids.len(), LIVE_BATCH_MAX);
+        assert_eq!(spool.pending_len(), LIVE_BATCH_MAX);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

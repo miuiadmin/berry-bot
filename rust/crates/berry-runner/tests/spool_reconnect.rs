@@ -128,11 +128,14 @@ async fn a_running_turn_outlives_the_connection_and_the_hub_hears_of_it() {
         if frame.method.as_deref() == Some("runner.heartbeat") {
             heartbeats += 1;
         }
-        // A replay frame is a request (answered above); a live one a
-        // notification. The hub may get an event twice across a drop (once
-        // before it, once in the replay): it dedupes by event id, and so does
-        // this account of what it was told.
-        let replay = frame.id.is_some();
+        // Both replay batches and live batches are requests with an id now
+        // (answered above); only the replay ids start with `spool-replay-`.
+        // The hub may get an event twice across a drop (once before it, once
+        // in the replay): it dedupes by event id, and so does this account.
+        let replay = frame
+            .id
+            .as_deref()
+            .is_some_and(|id| !id.starts_with("live-batch-"));
         handle_replay(&frame, &mut ws2, &mut |events| {
             if replay {
                 replayed_seqs.extend(events.iter().filter_map(|e| e.source_seq));
@@ -216,8 +219,18 @@ async fn a_running_turn_outlives_the_connection_and_the_hub_hears_of_it() {
             .expect("frame");
         support::answer_session_state(&mut ws2, &frame).await;
         if let Some(events) = events_from_frame(&frame) {
-            // Live frames are notifications (no id).
-            assert!(frame.id.is_none(), "live events are notifications");
+            // Live events are small batch requests too; the hub answers each
+            // with `{accepted, duplicates}`.
+            let id = frame
+                .id
+                .clone()
+                .expect("a live event batch is a request with an id");
+            assert!(id.starts_with("live-batch-"), "live batch id: {id}");
+            support::send_value(
+                &mut ws2,
+                &json!({"id": id, "result": {"accepted": events.len(), "duplicates": 0}}),
+            )
+            .await;
             live_events.extend(events);
         }
         if let Some((command_id, state, _)) = support::receipt_state(&frame)

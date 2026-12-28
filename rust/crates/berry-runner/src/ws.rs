@@ -4,8 +4,9 @@
 //! - → `runner.hello` (RpcRequest, id `hello-1`) then wait for its RpcResponse
 //! - → `runner.heartbeat` (RpcNotification, params `{machineId}`) every
 //!   `heartbeat_ms`
-//! - → `runner.event` (RpcNotification, params `RunnerEventBatch`) one event
-//!   per notification
+//! - → `runner.event` (RpcRequest with a live-batch id, params
+//!   `RunnerEventBatch`) small batches of live events, acknowledged out of the
+//!   spool by the hub's `{accepted, duplicates}` response
 //! - → `runner.command.receipt` (RpcNotification, params )
 //! - ← `hub.command.prompt` (RpcNotification or any frame with `method`)
 //! - ← `hub.command.cancel`
@@ -861,6 +862,13 @@ where
         Duration::from_secs(5),
     );
     liveness.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // Live events leave in small batches (up to 64 events or every 20 ms) as
+    // `runner.event` requests; the hub's answer confirms them out of the spool.
+    let mut flush_tick = tokio::time::interval_at(
+        tokio::time::Instant::now() + Duration::from_millis(20),
+        Duration::from_millis(20),
+    );
+    flush_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let shutdown_wait = async move {
         match shutdown {
             Some(token) => token.cancelled().await,
@@ -912,17 +920,17 @@ where
             outgoing = out_rx.recv() => {
                 match outgoing {
                     Some(text) => {
-                        sink.send(Message::Text(text.clone().into()))
+                        sink.send(Message::Text(text.into()))
                             .await
                             .map_err(|e| format!("ws send failed: {e}"))?;
-                        // A live runner.event frame that reached the socket is
-                        // acknowledged out of the spool (H-09).
-                        shared.outbox.confirm_frame(&text);
                     }
                     None => {
                         return Ok(());
                     }
                 }
+            }
+            _ = flush_tick.tick() => {
+                shared.outbox.flush_live_events().await;
             }
             _ = ticker.tick() => {
                 let notif = RpcNotification {
@@ -953,6 +961,16 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
         }
     };
     let Some(method) = frame.method else {
+        // The hub's answer to a live event batch: the events leave the spool
+        // only now (or are split and retried when refused).
+        if let Some(id) = frame.id.as_ref()
+            && shared
+                .outbox
+                .handle_event_response(id, frame.error.as_ref(), frame.result.as_ref())
+                .await
+        {
+            return;
+        }
         // The answer to something this runner asked (H-08).
         if let Some(id) = frame.id.as_ref()
             && let Some(tx) = lock_or_recover(&shared.asks).remove(id)
@@ -1416,9 +1434,8 @@ async fn reject_unparsed_command(
 }
 
 async fn emit_runner_event(outbox: &Arc<Outbox>, event: BerryEvent) {
-    // `Outbox::send_event` encodes the single-event `runner.event`
-    // notification, spools it first when configured, and returns whether the
-    // event was queued live or durably spooled.
+    // `Outbox::send_event` spools the event when configured and buffers it for
+    // the next live `runner.event` batch request.
     let _ = outbox.send_event(&event).await;
 }
 
