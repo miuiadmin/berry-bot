@@ -857,7 +857,10 @@ export const HappyThread = memo(function HappyThread(props: {
     /** A context window still has messages between it and the session head. */
     hasMoreNewerMessages?: boolean
     isLoadingMoreMessages: boolean
-    onLoadMore: (onBeforeApply?: (historyVersion: number) => boolean) => Promise<OlderLoadOutcome>
+    onLoadMore: (
+        onBeforeApply?: (historyVersion: number) => boolean,
+        options?: { resolvePreserveMessageId?: () => string | null }
+    ) => Promise<OlderLoadOutcome>
     /** Walk a context window one page forward; resolves true once caught up. */
     onLoadNewer?: (resolvePreserveMessageId?: () => string | null) => Promise<boolean>
     onCancelLoadMore: () => void
@@ -2748,6 +2751,12 @@ export const HappyThread = memo(function HappyThread(props: {
                     pending.targetHistoryVersion = historyVersion
                     historyLoaderRef.current = { ...current, phase: 'awaiting-render' }
                     return true
+                }, {
+                    // The window must keep the row the reader is on when the
+                    // older page is trimmed to fit: without it the row the
+                    // scroll restore names is gone and the viewport falls back
+                    // to a height guess that lands in old history.
+                    resolvePreserveMessageId: () => anchorMessageIdFromAnchor(pendingScrollRef.current?.anchor ?? null)
                 })
             } catch (error) {
                 outcome = {
@@ -3229,13 +3238,20 @@ export const HappyThread = memo(function HappyThread(props: {
             } else {
                 let restoredByAnchor = false
                 if (pending.anchor) {
-                    const target = document.getElementById(pending.anchor.id)
+                    // Prepending older rows can regroup the card the reader
+                    // was on (a lone tool call joins a group, or a card id
+                    // changes): resolve the row by the source ids it carries
+                    // as well as its old id.
+                    const target = resolveScrollAnchorTarget(viewport, pending.anchor)
                     if (target && viewport.contains(target)) {
                         const metrics = pending.prependFirstCardMetrics
                         if (metrics && metrics.height > 0) {
                             const viewportRect = viewport.getBoundingClientRect()
                             const targetRect = target.getBoundingClientRect()
                             if (targetRect.height > metrics.height + 1) {
+                                // The reading card grew upward: keep its bottom
+                                // where the reader's eye was rather than its new
+                                // top (which is now old history's first row).
                                 viewport.scrollTop += targetRect.bottom - viewportRect.top - metrics.bottomOffset
                                 restoredByAnchor = true
                             }

@@ -86,7 +86,10 @@ export function useMessages(
     messagesVersion: number
     historyVersion: number
     tailRevision: number
-    loadMore: (onBeforeApply?: (historyVersion: number) => boolean) => Promise<OlderLoadOutcome>
+    loadMore: (
+        onBeforeApply?: (historyVersion: number) => boolean,
+        options?: { resolvePreserveMessageId?: () => string | null }
+    ) => Promise<OlderLoadOutcome>
     loadNewer: (resolvePreserveMessageId?: () => string | null) => Promise<NewerLoadOutcome>
     loadMessageContext: (messageId: string) => Promise<boolean>
     cancelLoadMore: () => void
@@ -281,11 +284,14 @@ export function useMessages(
     useLayoutEffect(() => {
         if (sessionId && hasRows) noteSessionOpenFirstRow(sessionId)
     }, [sessionId, hasRows])
-    const loadMore = useCallback(async (onBeforeApply?: (historyVersion: number) => boolean) => {
+    const loadMore = useCallback(async (
+        onBeforeApply?: (historyVersion: number) => boolean,
+        options?: { resolvePreserveMessageId?: () => string | null }
+    ) => {
         if (!api || !sessionId) {
             return { kind: 'stopped', reason: 'unavailable' } as const
         }
-        return await fetchOlderMessages(api, sessionId, { onBeforeApply })
+        return await fetchOlderMessages(api, sessionId, { onBeforeApply, ...options })
     }, [api, sessionId])
 
     const loadNewer = useCallback(async (resolvePreserveMessageId?: () => string | null) => {

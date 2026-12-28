@@ -244,15 +244,47 @@ export function resolveScrollAnchorTarget(
     if (byId && viewport.contains(byId)) {
         return byId
     }
+    if (!anchor.id.startsWith('berry-message-')) return null
+    const rowMessageId = anchor.id.slice('berry-message-'.length)
     const rawId = rawMessageIdFromRowId(anchor.id)
-    if (!rawId) return null
-    const escaped = cssEscapeValue(rawId)
-    const hit = viewport.querySelector<HTMLElement>(
-        `[data-berry-source-message-id="${escaped}"],`
-        + ` [data-berry-source-message-ids~="${escaped}"],`
-        + ` [data-berry-source-part-message-ids~="${escaped}"]`
-    )
-    if (!hit) return null
-    const row = hit.closest<HTMLElement>('.happy-thread-messages > [id]')
-    return row ?? hit
+    const candidates: string[] = [rowMessageId]
+    if (rawId) candidates.push(rawId)
+    // A group row's id carries a kind prefix of its own
+    // (`berry-message-tool-group:tool-group:<callId>`): the call id a
+    // regrouped row lists as its source is the part after the last colon.
+    const nested = rowMessageId.slice(rowMessageId.lastIndexOf(':') + 1)
+    if (nested && !candidates.includes(nested)) candidates.push(nested)
+    // A thinking block's store row is `live-stream:<stream id>`: a joined
+    // card lists that id among its sources.
+    if (rawId && !candidates.includes(`live-stream:${rawId}`)) candidates.push(`live-stream:${rawId}`)
+    if (nested && !candidates.includes(`live-stream:${nested}`)) candidates.push(`live-stream:${nested}`)
+
+    // The block itself, when a joined or regrouped row still renders the
+    // anchored message with its exact source id: its top is the anchored
+    // position even when the row around it grew by prepended blocks.
+    for (const candidate of candidates) {
+        const exact = viewport.querySelector<HTMLElement>(
+            `[data-berry-source-message-id="${cssEscapeValue(candidate)}"]`
+        )
+        if (exact) return exact
+    }
+
+    // A row that lists the id among the sources it represents (a merged card
+    // or a regrouped tool group). Joined assistant cards share the union of
+    // their blocks' ids, so prefer the row whose own id names the call.
+    const unionSelector = candidates.flatMap((candidate) => {
+        const escaped = cssEscapeValue(candidate)
+        return [
+            `[data-berry-source-message-ids~="${escaped}"]`,
+            `[data-berry-source-part-message-ids~="${escaped}"]`
+        ]
+    }).join(',')
+    const hits = Array.from(viewport.querySelectorAll<HTMLElement>(unionSelector))
+    if (hits.length === 0) return null
+    const rows = hits.map((hit) => hit.closest<HTMLElement>('.happy-thread-messages > [id]') ?? hit)
+    for (const candidate of candidates) {
+        const own = rows.find((row) => row.id.includes(candidate))
+        if (own) return own
+    }
+    return rows[0]!
 }

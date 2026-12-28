@@ -242,7 +242,8 @@ describe('rawMessageIdFromRowId + resolveScrollAnchorTarget', () => {
         marker.setAttribute('data-berry-source-message-id', 'raw-77')
         row.append(marker)
         list.append(row)
-        expect(resolveScrollAnchorTarget(viewport, { id: 'berry-message-user-text:raw-77' })).toBe(row)
+        // The exact marker is the block's own position inside a possibly huge row.
+        expect(resolveScrollAnchorTarget(viewport, { id: 'berry-message-user-text:raw-77' })).toBe(marker)
 
         const partRow = document.createElement('div')
         partRow.id = 'berry-message-agent:agent-4'

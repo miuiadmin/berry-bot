@@ -3215,11 +3215,43 @@ export function cancelTailSync(sessionId: string): void {
     }), true)
 }
 
+/** The rendered row's source id may be a tool call id while the window's row is `tool-call:<id>` / `tool-result:<id>`. */
+function rowMatchesAnchorId(row: DecryptedMessage, id: string): boolean {
+    return row.id === id || row.localId === id || row.id.endsWith(`:${id}`)
+}
+
+/**
+ * How many rows an older-page prepend keeps: the window size, unless the row
+ * the reader is anchored to would fall just outside it — then the window
+ * keeps everything down to that row, because dropping it leaves the scroll
+ * restore without the row the reader is on and the viewport jumps into the
+ * older page (the "flung into distant history" report).
+ */
+function olderWindowLimit(
+    existing: DecryptedMessage[],
+    incoming: DecryptedMessage[],
+    resolvePreserveMessageId?: () => string | null
+): number {
+    const preserve = resolvePreserveMessageId?.() ?? null
+    if (!preserve) return OLDER_LOAD_WINDOW_SIZE
+    const merged = mergeMessages(existing, incoming.filter(shouldRetainWindowMessage))
+    const anchorIndex = merged.findIndex((row) => rowMatchesAnchorId(row, preserve))
+    return anchorIndex >= OLDER_LOAD_WINDOW_SIZE ? anchorIndex + 1 : OLDER_LOAD_WINDOW_SIZE
+}
+
 export async function fetchOlderMessages(
     api: ApiClient,
     sessionId: string,
     options: {
         onBeforeApply?: (historyVersion: number) => boolean
+        /**
+         * Resolves the row the reader is anchored to, read at apply time
+         * rather than request time: the reader can scroll while a slow page
+         * is out, and the row they are on now must survive the prepend's trim
+         * — dropping it leaves the scroll restore without its row and the
+         * viewport jumps into the older page.
+         */
+        resolvePreserveMessageId?: () => string | null
     } = {}
 ): Promise<OlderLoadOutcome> {
     const initial = getState(sessionId)
@@ -3310,7 +3342,7 @@ export async function fetchOlderMessages(
             }
             const merged = mergeIntoWindow(window, response.messages, {
                 mode: 'prepend',
-                regularLimit: OLDER_LOAD_WINDOW_SIZE
+                regularLimit: olderWindowLimit(window.messages, response.messages, options.resolvePreserveMessageId)
             })
             historyVersion = nextHistoryVersion
             // Cursor clamping and head preservation now happen inside
@@ -3540,7 +3572,7 @@ export async function fetchNewerMessages(
         const { start, end } = readingSlice(initial.messages, visibleStart(initial), OLDER_LOAD_WINDOW_SIZE)
         if (end < initial.messages.length) {
             const anchor = options.resolvePreserveMessageId?.()
-            const index = anchor ? initial.messages.findIndex(row => row.id === anchor || row.localId === anchor) : -1
+            const index = anchor ? initial.messages.findIndex((row) => rowMatchesAnchorId(row, anchor)) : -1
             const offset = Math.min(start + PAGE_SIZE, initial.messages.length - OLDER_LOAD_WINDOW_SIZE,
                 index >= start ? index : Infinity)
             if (offset <= start) return { kind: 'stopped', reason: 'busy' }
@@ -3610,10 +3642,7 @@ export async function fetchNewerMessages(
             // the window longer rather than moving them.
             const preserveMessageId = options.resolvePreserveMessageId?.() ?? null
             const anchorIndex = preserveMessageId
-                ? merged.findIndex((message) => (
-                    message.id === preserveMessageId
-                    || message.localId === preserveMessageId
-                ))
+                ? merged.findIndex((message) => rowMatchesAnchorId(message, preserveMessageId))
                 : -1
             const trimLimit = anchorIndex >= 0
                 ? Math.max(HISTORY_WINDOW_SIZE, merged.length - anchorIndex)

@@ -146,8 +146,11 @@ describe('buildSourceMessageIdsByBlock', () => {
         const user = userText('user-1')
         const sourceIdsByBlock = buildSourceMessageIdsByBlock([firstTool, target, user])
 
-        expect(sourceIdsByBlock.get(firstTool)).toEqual(['raw-target', 'raw-target-stream-update'])
-        expect(sourceIdsByBlock.get(target)).toEqual(['raw-target', 'raw-target-stream-update'])
+        // A tool call's own id rides along too: an older page's prepend can
+        // regroup adjacent calls and rewrite the row id, and the scroll anchor
+        // finds the row it was reading by the call id it represents.
+        expect(sourceIdsByBlock.get(firstTool)).toEqual(['tool-1', 'raw-target', 'raw-target-stream-update'])
+        expect(sourceIdsByBlock.get(target)).toEqual(['tool-1', 'raw-target', 'raw-target-stream-update'])
         expect(sourceIdsByBlock.get(user)).toEqual(['user-1'])
     })
 })

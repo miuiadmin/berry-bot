@@ -742,7 +742,10 @@ type SessionChatProps = {
     tailRevision: number
     onBack: () => void
     onRefresh: () => void | Promise<void>
-    onLoadMore: (onBeforeApply?: (historyVersion: number) => boolean) => Promise<OlderLoadOutcome>
+    onLoadMore: (
+        onBeforeApply?: (historyVersion: number) => boolean,
+        options?: { resolvePreserveMessageId?: () => string | null }
+    ) => Promise<OlderLoadOutcome>
     onLoadNewer?: (resolvePreserveMessageId?: () => string | null) => Promise<boolean>
     onCancelLoadMore: () => void
     // Returns the accepted mutation's attempt id, or false when

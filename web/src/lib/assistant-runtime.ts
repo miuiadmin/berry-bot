@@ -431,6 +431,18 @@ function getSourceMessageIdsForBlock(block: VisibleChatBlock): string[] {
         return [block.id]
     }
 
+    // A tool call's own id rides along as a source id: prepending an older
+    // page can regroup adjacent calls (a lone call joins a group, or the
+    // group's boundary call changes), rewriting the rendered row's id. The
+    // row still carries the ids of the calls it represents, so the scroll
+    // anchor captured before the prepend finds where the reading row went.
+    if (block.kind === 'tool-call') {
+        return [block.id]
+    }
+    if (block.kind === 'tool-group') {
+        return block.tools.map((tool) => tool.id).filter((id) => id.length > 0)
+    }
+
     // Tool-call ids are native tool ids rather than Berry Bot message ids. A
     // neighboring text/reasoning block still contributes its source id to an
     // assistant-ui joined card, which covers the common search-hit path.
