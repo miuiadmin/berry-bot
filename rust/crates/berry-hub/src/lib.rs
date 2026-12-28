@@ -40,6 +40,7 @@ pub mod terminal;
 pub mod timeline;
 pub mod tool_images;
 pub mod transcript;
+pub mod turn_notices;
 pub mod workflow;
 pub mod ws_client;
 pub mod ws_runner;

@@ -51,6 +51,9 @@ pub const DEFAULT_SESSION_TASKS_TICK_MS: u64 = 5_000;
 /// Default interval of the look that brings every machine's runner to the
 /// newest build kept for it (2 min); `0` leaves upgrading to administrators.
 pub const DEFAULT_RUNNER_UPGRADE_TICK_MS: u64 = 120_000;
+/// Twice a runner's own three minutes: a runner that speaks of a silent turn
+/// has done so by then (`turn_notices.rs`).
+pub const DEFAULT_HUB_TURN_STALL_MS: u64 = 360_000;
 /// Default soak of the canary rule (30 min): a platform's newest build goes
 /// to one runner of that platform first and to the rest only after that
 /// runner has been on it this long; `0` sends it to every runner at once.
@@ -224,6 +227,12 @@ pub struct Config {
     /// platform — never interrupting a turn, so the runner changes when it
     /// is idle; `0` disables it and leaves upgrading to administrators.
     pub runner_upgrade_tick_ms: u64,
+    /// `BERRY_HUB_TURN_STALL_MS` (default 360000): how long a turn may stay
+    /// open and quiet, on a runner that has not said so itself, before the hub
+    /// says it as a line of the conversation — then every five minutes, six
+    /// times at most; a turn waiting on the person is not silent. `0` disables
+    /// it (`turn_notices.rs`).
+    pub hub_turn_stall_ms: u64,
     /// `BERRY_RUNNER_UPGRADE_SOAK_MS` (default 1800000): the canary rule of
     /// that look. A platform's newest build is sent to one runner of the
     /// platform first and to the others only after that runner has been on
@@ -340,6 +349,7 @@ impl fmt::Debug for Config {
             .field("delta_ttl_hours", &self.delta_ttl_hours)
             .field("session_tasks_tick_ms", &self.session_tasks_tick_ms)
             .field("runner_upgrade_tick_ms", &self.runner_upgrade_tick_ms)
+            .field("hub_turn_stall_ms", &self.hub_turn_stall_ms)
             .field("runner_upgrade_soak_ms", &self.runner_upgrade_soak_ms)
             .field("runner_canary_machines", &self.runner_canary_machines)
             .field("allowed_origins", &self.allowed_origins)
@@ -471,6 +481,10 @@ impl Config {
             env_non_empty("BERRY_RUNNER_UPGRADE_TICK_MS"),
             DEFAULT_RUNNER_UPGRADE_TICK_MS,
         );
+        let hub_turn_stall_ms = parse_non_negative_u64(
+            env_non_empty("BERRY_HUB_TURN_STALL_MS"),
+            DEFAULT_HUB_TURN_STALL_MS,
+        );
         let runner_upgrade_soak_ms = parse_non_negative_u64(
             env_non_empty("BERRY_RUNNER_UPGRADE_SOAK_MS"),
             DEFAULT_RUNNER_UPGRADE_SOAK_MS,
@@ -558,6 +572,7 @@ impl Config {
             delta_ttl_hours,
             session_tasks_tick_ms,
             runner_upgrade_tick_ms,
+            hub_turn_stall_ms,
             runner_upgrade_soak_ms,
             runner_canary_machines,
             allowed_origins,
@@ -771,6 +786,7 @@ mod tests {
             delta_ttl_hours: DEFAULT_DELTA_TTL_HOURS,
             session_tasks_tick_ms: DEFAULT_SESSION_TASKS_TICK_MS,
             runner_upgrade_tick_ms: DEFAULT_RUNNER_UPGRADE_TICK_MS,
+            hub_turn_stall_ms: DEFAULT_HUB_TURN_STALL_MS,
             runner_upgrade_soak_ms: DEFAULT_RUNNER_UPGRADE_SOAK_MS,
             runner_canary_machines: Vec::new(),
             allowed_origins: Vec::new(),

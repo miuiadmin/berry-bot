@@ -1,0 +1,378 @@
+//! The hub says a turn that stays open and quiet — for a runner that has not
+//! said it itself.
+//!
+//! A runner with the watch says a silent turn after three minutes
+//! (`berry-runner`'s `turn.rs`). For every other process — a runner of an
+//! earlier build, an adapter without the watch — the hub is the one to say it,
+//! twice as late (`BERRY_HUB_TURN_STALL_MS`, six minutes), then every five
+//! minutes, six times at most, provided the runner is still connected: a turn
+//! nobody is driving is not "quietly working", and the session shows as
+//! offline on its own. A permission or a question on screen means the turn
+//! waits on the person: nothing is said. Both sides' lines carry the same
+//! code, so each counts what the other said and a silence is never told twice
+//! over. The words are `berry_protocol::turn_notices`'s; the line is kept in
+//! the conversation (`in_transcript`) like the runner's own.
+//!
+//! (Port of the old hub's `turnNotices.sweep`, 2026-12-29.)
+
+use std::time::Duration;
+
+use berry_protocol::turn_notices::{
+    STALL_CODE, STALL_MAX_NOTICES, STALL_REPEAT, agent_label, stall_notice,
+};
+use berry_protocol::{BerryEventPayload, Channel};
+use std::collections::HashMap;
+
+use crate::state::{ActiveTurn, AppState};
+
+/// How often the hub looks at the turns that are open.
+const TICK: Duration = Duration::from_secs(15);
+
+/// Look every [`TICK`] and say the turns that stay open and quiet; nothing
+/// when `BERRY_HUB_TURN_STALL_MS` is `0`.
+pub fn spawn(state: AppState) {
+    if state.config.hub_turn_stall_ms == 0 {
+        return;
+    }
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(TICK).await;
+            let now = crate::state::now_ms();
+            let said = sweep(&state, now).await;
+            if said > 0 {
+                tracing::info!(count = said, "said of turns that stay open and quiet");
+            }
+        }
+    });
+}
+
+/// What one open turn looks like to the hub's watch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Quiet<'a> {
+    /// `turn.started` was seen; a prompt still on its way is not a silent turn.
+    pub started: bool,
+    /// A permission or a question of the session awaits the person.
+    pub waiting_on_person: bool,
+    /// When the turn began.
+    pub turn_started_at_ms: i64,
+    /// The session's newest event, if any.
+    pub last_event_at_ms: Option<i64>,
+    /// What the turn is called, for the log.
+    pub turn_id: &'a str,
+}
+
+/// Whether the hub speaks of this turn now — and how long it has heard
+/// nothing — under a first notice after `first_ms` and a repeat every
+/// `repeat_ms`, given what was said already: `said` lines, the last at
+/// `last_said_at_ms`. The first waits from whatever came last (the turn's
+/// start or an event); a repeat waits a repeat's worth from whatever came
+/// last — a line said before, or an event after it.
+pub fn due(
+    now_ms: i64,
+    turn: &Quiet<'_>,
+    said: usize,
+    last_said_at_ms: Option<i64>,
+    first_ms: u64,
+    repeat_ms: u64,
+) -> Option<u64> {
+    if !turn.started || turn.waiting_on_person || said >= STALL_MAX_NOTICES {
+        return None;
+    }
+    let activity = turn
+        .last_event_at_ms
+        .unwrap_or(turn.turn_started_at_ms)
+        .max(turn.turn_started_at_ms);
+    let silent_ms = now_ms.saturating_sub(activity);
+    if silent_ms < 0 {
+        return None;
+    }
+    let due_at = if said == 0 {
+        activity.saturating_add(first_ms as i64)
+    } else {
+        last_said_at_ms?
+            .max(activity)
+            .saturating_add(repeat_ms as i64)
+    };
+    (now_ms >= due_at).then_some(silent_ms as u64)
+}
+
+/// One look: for every turn a connected runner holds open, say it if it has
+/// been quiet long enough and nobody has said so. Returns how many were said.
+pub async fn sweep(state: &AppState, now_ms: i64) -> usize {
+    let first_ms = state.config.hub_turn_stall_ms;
+    if first_ms == 0 {
+        return 0;
+    }
+    let open: Vec<(String, ActiveTurn)> = state
+        .active_turns
+        .read()
+        .await
+        .iter()
+        .map(|(session_id, turn)| (session_id.clone(), turn.clone()))
+        .collect();
+    // The rows of record, read once: the map may lag a turn's end by a moment.
+    let Ok(rows) = state.store.list_sessions_with_active_turn().await else {
+        return 0;
+    };
+    let live: HashMap<String, String> = rows
+        .into_iter()
+        .map(|row| (row.session_id, row.active_turn_id))
+        .collect();
+    let mut said = 0;
+    for (session_id, turn) in open {
+        if live
+            .get(&session_id)
+            .is_some_and(|id| Some(id.as_str()) == turn.turn_id.as_deref())
+            && say_if_quiet(state, &session_id, &turn, now_ms, first_ms).await
+        {
+            said += 1;
+        }
+    }
+    said
+}
+
+async fn say_if_quiet(
+    state: &AppState,
+    session_id: &str,
+    turn: &ActiveTurn,
+    now_ms: i64,
+    first_ms: u64,
+) -> bool {
+    let Some(turn_id) = turn.turn_id.as_deref() else {
+        return false;
+    };
+    let Ok(Some(session)) = state.store.get_session(session_id).await else {
+        return false;
+    };
+    let (said, last_said_at_ms) = state
+        .store
+        .turn_stall_notices(session_id, turn_id)
+        .await
+        .unwrap_or((0, None));
+    let waiting_on_person = !crate::bots::pending_requests(state, session_id)
+        .await
+        .is_empty();
+    let quiet = Quiet {
+        started: turn.started,
+        waiting_on_person,
+        turn_started_at_ms: turn.started_at_ms,
+        last_event_at_ms: session.last_event_at,
+        turn_id,
+    };
+    let Some(silent_ms) = due(
+        now_ms,
+        &quiet,
+        said,
+        last_said_at_ms,
+        first_ms,
+        STALL_REPEAT.as_millis() as u64,
+    ) else {
+        return false;
+    };
+    let last = said + 1 >= STALL_MAX_NOTICES;
+    let agent = agent_label(session.agent.as_deref().unwrap_or_default());
+    let mut event = crate::queue::build_hub_event(
+        session_id,
+        "notice",
+        &format!("turn-stalled:{turn_id}:{}", said + 1),
+        BerryEventPayload::Notice {
+            severity: Some("warning".into()),
+            title: None,
+            description: None,
+            message: Some(stall_notice(&agent, silent_ms, last)),
+            code: Some(STALL_CODE.into()),
+            source: Some("hub".into()),
+            data: None,
+            in_transcript: Some(true),
+        },
+    );
+    event.turn_id = Some(turn_id.to_string());
+    event.channel = Channel::Transcript;
+    match crate::queue::append_hub_event(state, session_id, event).await {
+        Ok(()) => {
+            tracing::info!(
+                session_id,
+                turn_id,
+                silent_ms,
+                line = said + 1,
+                "a turn is still open and quiet; the hub says so"
+            );
+            true
+        }
+        Err(err) => {
+            tracing::warn!(session_id, turn_id, error = %err, "could not say a quiet turn");
+            false
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn quiet(
+        started: bool,
+        waiting: bool,
+        started_at: i64,
+        last_event: Option<i64>,
+    ) -> Quiet<'static> {
+        Quiet {
+            started,
+            waiting_on_person: waiting,
+            turn_started_at_ms: started_at,
+            last_event_at_ms: last_event,
+            turn_id: "turn_1",
+        }
+    }
+
+    #[test]
+    fn the_first_line_waits_twice_a_runners_three_minutes_and_counts_from_what_came_last() {
+        let start = 1_000_000;
+        // Not yet started, or on its way: never.
+        assert_eq!(
+            due(
+                start + 10 * 60_000,
+                &quiet(false, false, start, None),
+                0,
+                None,
+                360_000,
+                300_000
+            ),
+            None
+        );
+        // Five minutes: a runner that speaks has not been waited out yet.
+        assert_eq!(
+            due(
+                start + 5 * 60_000,
+                &quiet(true, false, start, None),
+                0,
+                None,
+                360_000,
+                300_000
+            ),
+            None
+        );
+        // Six: said, with the silence so far.
+        assert_eq!(
+            due(
+                start + 6 * 60_000,
+                &quiet(true, false, start, None),
+                0,
+                None,
+                360_000,
+                300_000
+            ),
+            Some(360_000)
+        );
+        // An event moved the clock: counted from it.
+        assert_eq!(
+            due(
+                start + 7 * 60_000,
+                &quiet(true, false, start, Some(start + 2 * 60_000)),
+                0,
+                None,
+                360_000,
+                300_000
+            ),
+            None
+        );
+        assert_eq!(
+            due(
+                start + 8 * 60_000,
+                &quiet(true, false, start, Some(start + 2 * 60_000)),
+                0,
+                None,
+                360_000,
+                300_000
+            ),
+            Some(360_000)
+        );
+    }
+
+    #[test]
+    fn a_person_reading_is_not_a_silent_agent_and_a_silence_is_told_six_times_at_most() {
+        let start = 0;
+        let at = 6 * 60_000;
+        assert_eq!(
+            due(
+                at,
+                &quiet(true, true, start, None),
+                0,
+                None,
+                360_000,
+                300_000
+            ),
+            None
+        );
+        // Said once (by the runner at three minutes): the hub waits a repeat
+        // from that line, not a first from the turn's start.
+        assert_eq!(
+            due(
+                at,
+                &quiet(true, false, start, None),
+                1,
+                Some(start + 3 * 60_000),
+                360_000,
+                300_000
+            ),
+            None
+        );
+        assert_eq!(
+            due(
+                at + 2 * 60_000,
+                &quiet(true, false, start, None),
+                1,
+                Some(start + 3 * 60_000),
+                360_000,
+                300_000
+            ),
+            Some(8 * 60_000)
+        );
+        // Whatever came last counts: an event after the line restarts the wait.
+        assert_eq!(
+            due(
+                at + 2 * 60_000,
+                &quiet(true, false, start, Some(start + 5 * 60_000)),
+                1,
+                Some(start + 3 * 60_000),
+                360_000,
+                300_000
+            ),
+            None
+        );
+        assert_eq!(
+            due(
+                at + 9 * 60_000,
+                &quiet(true, false, start, None),
+                6,
+                Some(at + 8 * 60_000),
+                360_000,
+                300_000
+            ),
+            None
+        );
+        // A repeat is a repeat, as configured: five minutes after the last line.
+        assert_eq!(
+            due(
+                start + 14 * 60_000,
+                &quiet(true, false, start, None),
+                1,
+                Some(start + 10 * 60_000),
+                360_000,
+                300_000
+            ),
+            None
+        );
+        assert_eq!(
+            due(
+                start + 15 * 60_000,
+                &quiet(true, false, start, None),
+                1,
+                Some(start + 10 * 60_000),
+                360_000,
+                300_000
+            ),
+            Some(15 * 60_000)
+        );
+    }
+}

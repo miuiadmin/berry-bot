@@ -174,6 +174,9 @@ struct MockAgentOptions {
     permission_path: Option<String>,
     /// `--permission-allow-always`: the request's allow option means "always" (`allow_always`).
     permission_allow_always: bool,
+    /// `--permission-wait-ms`: how long the request waits for an answer before
+    /// the prompt goes on without it (2000 by default).
+    permission_wait_ms: u64,
     question: bool,
     extras: Vec<Value>,
     /// Native session id returned by `session/new` and `session/load`
@@ -305,6 +308,7 @@ fn parse_args() -> MockAgentOptions {
         permission: false,
         permission_path: None,
         permission_allow_always: false,
+        permission_wait_ms: 2_000,
         question: false,
         extras: Vec::new(),
         session_id: "mock-session-1".to_string(),
@@ -338,6 +342,10 @@ fn parse_args() -> MockAgentOptions {
                 }
             }
             "--permission-allow-always" => options.permission_allow_always = true,
+            "--permission-wait-ms" => {
+                options.permission_wait_ms =
+                    args.next().and_then(|v| v.parse().ok()).unwrap_or(2_000)
+            }
             "--question" => options.question = true,
             "--session-id" => {
                 if let Some(v) = args.next() {
@@ -505,6 +513,7 @@ async fn main() {
         .clone()
         .unwrap_or_else(|| "x.txt".to_string());
     let permission_allow_always = options.permission_allow_always;
+    let permission_wait_ms = options.permission_wait_ms;
     let question = options.question;
     let extras = options.extras;
     let mock_session_id = options.session_id.clone();
@@ -908,7 +917,8 @@ async fn main() {
                             }),
                         )
                         .await;
-                        let _ = tokio::time::timeout(Duration::from_secs(2), rx).await;
+                        let _ = tokio::time::timeout(Duration::from_millis(permission_wait_ms), rx)
+                            .await;
                     }
                     let delay = Duration::from_millis(delay_ms);
                     let mut cancelled = false;

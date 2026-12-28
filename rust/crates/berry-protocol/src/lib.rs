@@ -14,6 +14,7 @@ pub mod session_attention;
 pub mod session_list;
 pub mod session_order;
 pub mod session_search;
+pub mod turn_notices;
 
 pub use event::*;
 pub use event_id::*;

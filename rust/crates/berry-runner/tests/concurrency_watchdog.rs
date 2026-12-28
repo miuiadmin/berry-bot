@@ -283,13 +283,21 @@ async fn turn_stall_emits_bounded_notices_without_cancelling() {
 async fn a_turn_waiting_on_the_person_is_not_called_silent() {
     let broker = Arc::new(berry_runner::PermissionBroker::new());
     let adapter = berry_runner::adapters_from_spec_with_permissions(
-        &format!("acp:{} --permission", support::mock_agent_path()),
+        &format!(
+            "acp:{} --permission --permission-wait-ms 8000",
+            support::mock_agent_path()
+        ),
         berry_runner::PermissionMode::Defer,
     )
     .unwrap();
     let runner = TurnRunner::new("sess-wait", Arc::from(adapter))
         .with_permissions(broker.clone())
-        .with_stall_pacing(Duration::from_millis(150), Duration::from_millis(150), 6);
+        // Well past the mock's start-up: only the person's reading is timed here.
+        .with_stall_pacing(
+            Duration::from_millis(1_500),
+            Duration::from_millis(1_500),
+            6,
+        );
     let events = Arc::new(Mutex::new(Vec::<BerryEvent>::new()));
     let sink = events.clone();
     let handle = tokio::spawn(async move {
@@ -309,7 +317,7 @@ async fn a_turn_waiting_on_the_person_is_not_called_silent() {
         BerryEventPayload::PermissionRequested { request } => request.request_id.clone(),
         other => panic!("expected permission.requested, got {other:?}"),
     };
-    tokio::time::sleep(Duration::from_millis(600)).await;
+    tokio::time::sleep(Duration::from_millis(2_200)).await;
     assert!(
         stall_notices(&events).is_empty(),
         "nothing is said while somebody reads"

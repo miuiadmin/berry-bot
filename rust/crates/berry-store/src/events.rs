@@ -661,6 +661,27 @@ impl Store {
         Ok(out)
     }
 
+    /// How many times the silence of one turn was already spoken of — by the
+    /// runner or by the hub — and when the last of those lines was said.
+    pub async fn turn_stall_notices(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+    ) -> Result<(usize, Option<i64>)> {
+        let row = sqlx::query(
+            "SELECT COUNT(*) AS n, MAX(`timestamp`) AS last_at FROM session_events \
+             WHERE session_id = ? AND turn_id = ? AND event_type = 'notice' \
+               AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.code')) = 'turn.stalled'",
+        )
+        .bind(session_id)
+        .bind(turn_id)
+        .fetch_one(&self.pool)
+        .await?;
+        let n: i64 = row.try_get("n")?;
+        let last_at: Option<i64> = row.try_get("last_at")?;
+        Ok((n.max(0) as usize, last_at))
+    }
+
     /// Earlier tool events of one call id, oldest first, before `before_seq`.
     /// Used for a call whose first event inside a transcript window is a
     /// continuation (`tool.updated`/`tool.completed`, started before the

@@ -500,6 +500,8 @@ pub fn spawn_background_tasks(state: &AppState) {
         let interval = crate::terminal::sweep_interval(shortest);
         crate::terminal::spawn_terminal_idle_sweeper(state.clone(), interval);
     }
+    // The turns that stay open and quiet on a runner that does not say so.
+    crate::turn_notices::spawn(state.clone());
     // A bot left half-made by the hub that stopped is failed, once.
     let bots_state = state.clone();
     tokio::spawn(async move { crate::bots::sweep(&bots_state).await });
