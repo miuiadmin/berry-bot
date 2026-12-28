@@ -956,6 +956,72 @@ mod tests {
         assert!(parse_claude_background_tasks(&json!({"subtype": "init"})).is_none());
     }
 
+    /// A warm process (dsh) keeps its jobs across turns: what the previous
+    /// turn left running is tracked by the next, what it saw to an end is
+    /// not carried again, and the next turn's own snapshot is not folded
+    /// against the previous turn's.
+    #[test]
+    fn a_warm_process_carries_the_jobs_still_running_into_its_next_turn() {
+        let record = |id: &str, status: &str| {
+            let mut task = parse_claude_background_tasks(&json!({
+                "type": "system",
+                "subtype": "background_tasks_changed",
+                "tasks": [{"task_id": id, "task_type": "local_bash", "description": id}]
+            }))
+            .expect("snapshot")
+            .remove(0);
+            task.status = status.to_string();
+            task
+        };
+        let mut previous = BackgroundState::new();
+        let still = ["running", "monitoring", "waiting", "blocked", "unknown"];
+        let over = ["completed", "failed", "lost", "cancelled"];
+        for status in still.into_iter().chain(over) {
+            previous
+                .tasks
+                .insert(status.to_string(), record(status, status));
+        }
+        assert_eq!(
+            previous
+                .snapshot(previous.tasks.values().cloned().collect())
+                .len(),
+            1
+        );
+        previous.handed_off.push("call-1".to_string());
+
+        let mut next = BackgroundState::new();
+        next.carry_running(&mut previous);
+        let mut kept: Vec<&str> = next.tasks.keys().map(String::as_str).collect();
+        kept.sort_unstable();
+        let mut expected: Vec<&str> = still.to_vec();
+        expected.sort_unstable();
+        assert_eq!(kept, expected, "only what is still running is carried");
+        assert!(
+            previous.tasks.is_empty(),
+            "the previous turn holds them no more"
+        );
+        assert!(
+            next.last_snapshot.is_none(),
+            "this turn's snapshot is its own"
+        );
+        assert!(next.handed_off.is_empty(), "this turn hands off anew");
+
+        // Said as this turn's snapshot, and its end reported in this turn.
+        assert_eq!(
+            next.snapshot(next.tasks.values().cloned().collect()).len(),
+            1
+        );
+        assert!(
+            !next
+                .finished("running", "completed", None, None, 1)
+                .is_empty()
+        );
+        assert_eq!(
+            next.tasks["running"].status, "completed",
+            "a job carried is this turn's to end"
+        );
+    }
+
     #[test]
     fn task_frames_and_attention_and_lost() {
         let mut state = BackgroundState::new();
