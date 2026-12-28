@@ -583,6 +583,67 @@ impl Store {
         Ok(out)
     }
 
+    /// Tool / reasoning-settled events whose journal seq lies in an open
+    /// interval (`after` and `before` exclusive), newest first or oldest
+    /// first. The timeline endpoint pages by seq (M7.4) instead of by time.
+    pub async fn list_transcript_events_by_seq(
+        &self,
+        session_id: &str,
+        epoch: i64,
+        kinds: TranscriptKinds,
+        after_excl: Option<i64>,
+        before_excl: Option<i64>,
+        newest_first: bool,
+        max_rows: i64,
+    ) -> Result<Vec<TranscriptEventRow>> {
+        let types = match kinds {
+            TranscriptKinds::Tools => {
+                "('tool.started', 'tool.updated', 'tool.output', 'tool.diff', 'tool.completed', \
+                 'tool.failed', 'tool.cancelled')"
+            }
+            TranscriptKinds::ReasoningSettled => "('thinking.settled')",
+        };
+        let mut sql = format!(
+            "SELECT seq, `timestamp`, event_type, payload FROM session_events \
+             WHERE session_id = ? AND epoch = ? AND event_type IN {types}"
+        );
+        if after_excl.is_some() {
+            sql.push_str(" AND seq > ?");
+        }
+        if before_excl.is_some() {
+            sql.push_str(" AND seq < ?");
+        }
+        sql.push_str(if newest_first {
+            " ORDER BY seq DESC LIMIT ?"
+        } else {
+            " ORDER BY seq ASC LIMIT ?"
+        });
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(session_id)
+            .bind(epoch);
+        if let Some(after) = after_excl {
+            query = query.bind(after);
+        }
+        if let Some(before) = before_excl {
+            query = query.bind(before);
+        }
+        let rows = query
+            .bind(max_rows.clamp(1, 50_000))
+            .fetch_all(&self.pool)
+            .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let payload: String = row.try_get("payload")?;
+            out.push(TranscriptEventRow {
+                seq: row.try_get("seq")?,
+                timestamp: row.try_get("timestamp")?,
+                event_type: row.try_get("event_type")?,
+                payload: serde_json::from_str(&payload)?,
+            });
+        }
+        Ok(out)
+    }
+
     /// Earlier tool events of one call id, oldest first, before `before_seq`.
     /// Used for a call whose first event inside a transcript window is a
     /// continuation (`tool.updated`/`tool.completed`, started before the

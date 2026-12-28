@@ -90,6 +90,10 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/v1/sessions/{id}/events", get(list_events))
         .route("/api/v1/sessions/{id}/transcript", get(session_transcript))
+        .route(
+            "/api/v1/sessions/{id}/timeline",
+            get(crate::timeline::handler),
+        )
         .route("/api/v1/sessions/{id}/events/stream", get(stream_events))
         .route("/api/v1/sessions/{id}/snapshot", get(get_snapshot))
         .route("/api/v1/sessions/{id}/messages", get(list_messages))

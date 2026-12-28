@@ -511,6 +511,7 @@ mod tests {
             created_at: 0,
             invoked_at: invoked,
             delivery_state: String::new(),
+            event_seq: None,
         };
         let rows = vec![
             row("user", Some(1), "taken"),

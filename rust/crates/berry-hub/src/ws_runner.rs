@@ -1064,7 +1064,7 @@ async fn project_event(state: &AppState, session_id: &str, event: &BerryEvent) {
         // the live row could not match (the two would show as two messages).
         let id = item_id.clone().unwrap_or_else(|| stream.stream_id.clone());
         let msg = StoreNewMessage {
-            id,
+            id: id.clone(),
             session_id: session_id.to_string(),
             // Ignored by `insert_message_next_seq` (seq is allocated in the store
             // under the session row lock).
@@ -1076,6 +1076,13 @@ async fn project_event(state: &AppState, session_id: &str, event: &BerryEvent) {
         };
         if let Err(err) = state.store.insert_message_next_seq(msg).await {
             tracing::warn!(error = %err, session_id = %session_id, "failed to project message");
+        } else if let Some(event_seq) = event.seq
+            && let Err(err) = state
+                .store
+                .set_message_event_seq(session_id, &id, event_seq)
+                .await
+        {
+            tracing::warn!(error = %err, session_id = %session_id, "failed to place the answer on the timeline");
         }
     }
 }

@@ -90,11 +90,11 @@ const EVENTS_PER_CALL: usize = 12;
 pub struct StreamStarts(Mutex<HashMap<(String, i64, String, i64), i64>>);
 
 impl StreamStarts {
-    fn get(&self, key: &(String, i64, String, i64)) -> Option<i64> {
+    pub(crate) fn get(&self, key: &(String, i64, String, i64)) -> Option<i64> {
         self.0.lock().ok().and_then(|cache| cache.get(key).copied())
     }
 
-    fn put(&self, key: (String, i64, String, i64), started_at: i64) {
+    pub(crate) fn put(&self, key: (String, i64, String, i64), started_at: i64) {
         if let Ok(mut cache) = self.0.lock() {
             cache.insert(key, started_at);
         }
@@ -105,13 +105,16 @@ impl StreamStarts {
 /// them (`apply_tool_record`): a field the newer record leaves out stays,
 /// and a status is taken from the event that states one.
 #[derive(Clone, Default)]
-struct ToolFold {
-    record: ToolCallRecord,
-    first_seq: i64,
-    started_at: i64,
-    last_seq: i64,
-    last_at: i64,
-    ended_at: Option<i64>,
+pub(crate) struct ToolFold {
+    pub(crate) record: ToolCallRecord,
+    pub(crate) first_seq: i64,
+    pub(crate) started_at: i64,
+    pub(crate) last_seq: i64,
+    pub(crate) last_at: i64,
+    pub(crate) ended_at: Option<i64>,
+    /// Seq of the last event that left the call in a terminal state: where
+    /// its result row sits on the (epoch, seq) timeline.
+    pub(crate) ended_seq: Option<i64>,
 }
 
 fn implied_status(event_type: &str) -> Option<Option<ToolStatus>> {
@@ -134,7 +137,7 @@ fn is_terminal(status: ToolStatus) -> bool {
 
 /// Fold one event's record into a call's fold. Returns whether the event
 /// carried a record of that call at all.
-fn fold_tool_event(fold: &mut ToolFold, row: &TranscriptEventRow) -> bool {
+pub(crate) fn fold_tool_event(fold: &mut ToolFold, row: &TranscriptEventRow) -> bool {
     let Some(implied) = implied_status(&row.event_type) else {
         return false;
     };
@@ -202,6 +205,7 @@ fn fold_tool_event(fold: &mut ToolFold, row: &TranscriptEventRow) -> bool {
     }
     if is_terminal(merged.status) {
         fold.ended_at = Some(row.timestamp);
+        fold.ended_seq = Some(row.seq);
     }
     fold.record = merged;
     fold.last_seq = row.seq;
@@ -209,7 +213,7 @@ fn fold_tool_event(fold: &mut ToolFold, row: &TranscriptEventRow) -> bool {
     true
 }
 
-fn stream_id_of(payload: &Value) -> Option<String> {
+pub(crate) fn stream_id_of(payload: &Value) -> Option<String> {
     payload
         .get("stream")?
         .get("streamId")?
@@ -219,7 +223,7 @@ fn stream_id_of(payload: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
-fn text_of(payload: &Value) -> String {
+pub(crate) fn text_of(payload: &Value) -> String {
     payload
         .get("finalText")
         .or_else(|| payload.get("text"))
@@ -411,7 +415,7 @@ pub async fn read(
     })
 }
 
-fn payload_call_id(row: &TranscriptEventRow) -> Option<String> {
+pub(crate) fn payload_call_id(row: &TranscriptEventRow) -> Option<String> {
     row.payload
         .get("tool")?
         .get("callId")?

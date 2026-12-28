@@ -231,6 +231,11 @@ pub struct MessageRow {
     pub created_at: i64,
     pub invoked_at: Option<i64>,
     pub delivery_state: String,
+    /// The journal seq of the event this row belongs to (0024): the
+    /// `message.settled` event for an answer, `turn.started` for a prompt
+    /// the runner took, `prompt.queued` for one still waiting. `None` for
+    /// rows projected before the column existed / never tied to an event.
+    pub event_seq: Option<i64>,
 }
 
 /// What became of one prompt row, for the Web to settle a message it is

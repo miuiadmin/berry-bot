@@ -1,0 +1,563 @@
+//! The conversation timeline on one cursor (M7.4): messages, tool calls and
+//! thinking blocks in the journal's `(epoch, seq)` order.
+//!
+//! Today the old Web's window reads a page from `/messages` (ordered by the
+//! projection's `(createdAt, seq)`) and a stretch of tool calls and thinking
+//! blocks from `/transcript` (ordered by time), then merges them in the
+//! bridge. The two clocks disagree for queued prompts and delayed events, a
+//! page boundary can fall inside a tool call, and the bridge has to invent a
+//! sentinel cursor (`BEFORE_ANY_SEQ`) whenever the oldest row is not a
+//! message. This endpoint is the single source: every row carries the journal
+//! seq of the event it belongs to, and pages are cut on `(epoch, seq)`.
+//!
+//! Where a row's journal seq comes from (migration 0024):
+//! - an answer: its `message.settled` event;
+//! - a prompt the runner took: the `turn.started` event that invoked it
+//!   (a queued prompt moves here from its `prompt.queued` event at dispatch);
+//! - a prompt still waiting: its `prompt.queued` event;
+//! - a tool call: its first `tool.*` event (usually `tool.started`), its
+//!   result: the terminal event (`tool.completed|failed|cancelled`);
+//! - a thinking block: its `thinking.settled` event.
+//!
+//! Rows projected before the column existed (or by a previous hub after a
+//! rollback) have no event seq; they are placed at the latest event at or
+//! before their timestamp. A tool call that began before the page boundary
+//! contributes only its result row to the page (the call row belongs to the
+//! page holding its `tool.started`); one that began inside the page and has
+//! not ended yet contributes its call row.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
+use berry_protocol::ToolCallRecord;
+use berry_store::{MessageRow, SessionRow, StoreError, TranscriptEventRow, TranscriptKinds};
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::error::ApiError;
+use crate::http::{fetch_session_for_caller, parse_limit, require_client};
+use crate::state::AppState;
+use crate::transcript::{self, ToolFold};
+
+/// `GET /api/v1/sessions/{id}/timeline?limit=&before=epoch:seq&after=epoch:seq`.
+pub async fn handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Result<Json<TimelineResponse>, ApiError> {
+    let caller = require_client(&state, &headers).await?;
+    let session = fetch_session_for_caller(&state, &caller, &id).await?;
+    let cursor = |name: &str| -> Result<Option<(i64, i64)>, ApiError> {
+        match query
+            .get(name)
+            .map(|raw| raw.trim())
+            .filter(|raw| !raw.is_empty())
+        {
+            None => Ok(None),
+            Some(raw) => parse_cursor(raw).map(Some).ok_or_else(|| {
+                ApiError::bad_request("invalid_cursor", format!("{name} must be epoch:seq"))
+            }),
+        }
+    };
+    let before = cursor("before")?;
+    let after = cursor("after")?;
+    let limit = parse_limit(&query, 50);
+    let page = read(&state, &session, before, after, limit)
+        .await
+        .map_err(ApiError::from_store)?;
+    Ok(Json(page))
+}
+
+/// How many tool events one page read may scan; a call's updates are folded
+/// into one row, so the event budget is larger than the row limit.
+const TOOL_EVENT_BUDGET: i64 = 4_000;
+/// Earlier events read to find the start of a call whose first event in the
+/// page is a continuation.
+const CALL_START_LOOKBACK: i64 = 256;
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineHead {
+    /// Journal seq of the newest message row.
+    pub seq: i64,
+    /// Its timeline position timestamp (`createdAt`).
+    pub at: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum TimelineRow {
+    #[serde(rename_all = "camelCase")]
+    Message {
+        seq: i64,
+        id: String,
+        local_id: Option<String>,
+        role: Option<String>,
+        content: Value,
+        created_at: i64,
+        invoked_at: Option<i64>,
+        delivery_state: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    ToolCall {
+        seq: i64,
+        call_id: String,
+        started_at: i64,
+        tool: ToolCallRecord,
+    },
+    #[serde(rename_all = "camelCase")]
+    ToolResult {
+        seq: i64,
+        call_id: String,
+        completed_at: i64,
+        tool: ToolCallRecord,
+    },
+    #[serde(rename_all = "camelCase")]
+    Reasoning {
+        seq: i64,
+        id: String,
+        stream_id: String,
+        item_id: Option<String>,
+        started_at: i64,
+        settled_at: i64,
+        text: String,
+    },
+}
+
+impl TimelineRow {
+    pub fn seq(&self) -> i64 {
+        match self {
+            TimelineRow::Message { seq, .. }
+            | TimelineRow::ToolCall { seq, .. }
+            | TimelineRow::ToolResult { seq, .. }
+            | TimelineRow::Reasoning { seq, .. } => *seq,
+        }
+    }
+
+    /// Order among rows that share one journal seq: message, call, result,
+    /// thinking; then id. (Rows of one event are rare — a legacy row placed
+    /// by timestamp can share a seq with a live one.)
+    fn rank(&self) -> u8 {
+        match self {
+            TimelineRow::Message { .. } => 0,
+            TimelineRow::ToolCall { .. } => 1,
+            TimelineRow::ToolResult { .. } => 2,
+            TimelineRow::Reasoning { .. } => 3,
+        }
+    }
+
+    fn id(&self) -> &str {
+        match self {
+            TimelineRow::Message { id, .. } => id,
+            TimelineRow::ToolCall { call_id, .. } | TimelineRow::ToolResult { call_id, .. } => {
+                call_id
+            }
+            TimelineRow::Reasoning { id, .. } => id,
+        }
+    }
+
+    fn order_key(&self) -> (i64, u8, String) {
+        (self.seq(), self.rank(), self.id().to_string())
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineResponse {
+    /// `timeline`, or `snapshot_required` when a cursor belongs to an old
+    /// epoch (a rewind / fork / clear renumbered the journal).
+    pub kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub epoch: i64,
+    pub rows: Vec<TimelineRow>,
+    /// Opaque `epoch:seq` cursors: pass as `before=` / `after=`. Both are
+    /// exclusive bounds on the journal seq.
+    pub next_before: Option<String>,
+    pub next_after: Option<String>,
+    pub has_more_before: bool,
+    pub has_more_after: bool,
+    /// The newest message row of the session (for a browser's head/sync
+    /// bookkeeping); absent until a message is tied to a journal event.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head: Option<TimelineHead>,
+    pub last_seq: i64,
+    pub transcript_seq: i64,
+}
+
+fn cursor_string(epoch: i64, seq: i64) -> String {
+    format!("{epoch}:{seq}")
+}
+
+/// Parse an `epoch:seq` cursor. `None` for anything else.
+pub fn parse_cursor(raw: &str) -> Option<(i64, i64)> {
+    let (epoch, seq) = raw.trim().split_once(':')?;
+    let epoch = epoch.parse::<i64>().ok()?;
+    let seq = seq.parse::<i64>().ok()?;
+    (epoch >= 0 && seq >= 0).then_some((epoch, seq))
+}
+
+fn snapshot_required(session: &SessionRow, reason: &str) -> TimelineResponse {
+    TimelineResponse {
+        kind: "snapshot_required",
+        reason: Some(reason.to_string()),
+        epoch: session.epoch,
+        rows: Vec::new(),
+        next_before: None,
+        next_after: None,
+        has_more_before: false,
+        has_more_after: false,
+        head: None,
+        last_seq: session.last_seq,
+        transcript_seq: session.transcript_seq,
+    }
+}
+
+/// Read a timeline page.
+///
+/// Mode by cursor: neither → the newest `limit` rows; `before` only → the
+/// newest rows below that seq; `after` only → the earliest rows above it;
+/// both → the newest rows strictly between them. Same epoch as the session
+/// or `snapshot_required`.
+pub async fn read(
+    state: &AppState,
+    session: &SessionRow,
+    before: Option<(i64, i64)>,
+    after: Option<(i64, i64)>,
+    limit: i64,
+) -> Result<TimelineResponse, StoreError> {
+    if let Some((epoch, _)) = before
+        && epoch != session.epoch
+    {
+        return Ok(snapshot_required(session, "epoch_changed"));
+    }
+    if let Some((epoch, _)) = after
+        && epoch != session.epoch
+    {
+        return Ok(snapshot_required(session, "epoch_changed"));
+    }
+    let limit = limit.clamp(1, 500);
+    let epoch = session.epoch;
+    let store = &state.store;
+    let after_seq = after.map(|(_, seq)| seq);
+    let before_seq = before.map(|(_, seq)| seq);
+    let forward = after_seq.is_some() && before_seq.is_none();
+
+    let head = store
+        .newest_message_position(&session.id)
+        .await?
+        .map(|(at, seq)| TimelineHead { seq, at });
+
+    // Fetch each stream with a small margin: a row boundary that lands in a
+    // run of rows sharing one seq is widened to the whole run, and the
+    // margin lets `hasMore` see the row beyond the page.
+    let fetch_margin = 8;
+    let row_fetch = limit + fetch_margin;
+    let null_rows = store.list_messages_without_event_seq(&session.id).await?;
+    let mut fallback_seqs: HashMap<i64, i64> = HashMap::new();
+    for row in &null_rows {
+        if !fallback_seqs.contains_key(&row.created_at) {
+            let seq = store
+                .event_seq_at_or_before(&session.id, epoch, row.created_at)
+                .await?;
+            fallback_seqs.insert(row.created_at, seq);
+        }
+    }
+
+    let message_rows = store
+        .list_messages_by_event_seq(&session.id, after_seq, before_seq, !forward, row_fetch)
+        .await?;
+    let message_truncated = message_rows.len() as i64 >= row_fetch;
+    let reasoning_events = store
+        .list_transcript_events_by_seq(
+            &session.id,
+            epoch,
+            TranscriptKinds::ReasoningSettled,
+            after_seq,
+            before_seq,
+            !forward,
+            row_fetch,
+        )
+        .await?;
+    let reasoning_truncated = reasoning_events.len() as i64 >= row_fetch;
+    let tool_budget = TOOL_EVENT_BUDGET.max(row_fetch);
+    let tool_events = store
+        .list_transcript_events_by_seq(
+            &session.id,
+            epoch,
+            TranscriptKinds::Tools,
+            after_seq,
+            before_seq,
+            !forward,
+            tool_budget,
+        )
+        .await?;
+    let tools_truncated = tool_events.len() as i64 >= tool_budget;
+
+    let mut candidates: Vec<TimelineRow> = Vec::new();
+    for row in message_rows {
+        candidates.push(message_row_to_timeline(row));
+    }
+    for row in null_rows {
+        let seq = fallback_seqs.get(&row.created_at).copied().unwrap_or(0);
+        if in_bounds(seq, after_seq, before_seq) {
+            candidates.push(message_row_to_timeline_at(row, seq));
+        }
+    }
+    candidates.extend(reasoning_rows(state, &reasoning_events, &session.id, epoch).await?);
+    candidates.extend(
+        tool_rows(
+            state,
+            &tool_events,
+            &session.id,
+            epoch,
+            after_seq,
+            before_seq,
+        )
+        .await?,
+    );
+    // The streams were filtered by the bounds in SQL; rows built from a
+    // fold's earlier history can sit outside them — filter once more.
+    candidates.retain(|row| in_bounds(row.seq(), after_seq, before_seq));
+    candidates.sort_by_key(|row| row.order_key());
+
+    let may_truncate = message_truncated || reasoning_truncated || tools_truncated;
+    let (rows, has_more_before, has_more_after, next_before, next_after) = if forward {
+        let (taken, more) = take_forward(candidates, limit as usize);
+        let next_after = taken.last().map(|row| cursor_string(epoch, row.seq()));
+        (taken, false, more || may_truncate, None, next_after)
+    } else {
+        let (taken, more) = take_backward(candidates, limit as usize);
+        let next_before = taken.first().map(|row| cursor_string(epoch, row.seq()));
+        (taken, more || may_truncate, false, next_before, None)
+    };
+
+    Ok(TimelineResponse {
+        kind: "timeline",
+        reason: None,
+        epoch,
+        rows,
+        next_before,
+        next_after,
+        has_more_before,
+        has_more_after,
+        head,
+        last_seq: session.last_seq,
+        transcript_seq: session.transcript_seq,
+    })
+}
+
+fn in_bounds(seq: i64, after: Option<i64>, before: Option<i64>) -> bool {
+    after.is_none_or(|a| seq > a) && before.is_none_or(|b| seq < b)
+}
+
+fn message_row_to_timeline(row: MessageRow) -> TimelineRow {
+    let seq = row.event_seq.unwrap_or(0);
+    message_row_to_timeline_at(row, seq)
+}
+
+fn message_row_to_timeline_at(row: MessageRow, seq: i64) -> TimelineRow {
+    TimelineRow::Message {
+        seq,
+        id: row.id,
+        local_id: row.local_id,
+        role: row.role,
+        content: row.content,
+        created_at: row.created_at,
+        invoked_at: row.invoked_at,
+        delivery_state: row.delivery_state,
+    }
+}
+
+async fn reasoning_rows(
+    state: &AppState,
+    settled: &[TranscriptEventRow],
+    session_id: &str,
+    epoch: i64,
+) -> Result<Vec<TimelineRow>, StoreError> {
+    let store = &state.store;
+    let asked: Vec<String> = settled
+        .iter()
+        .filter_map(|row| transcript::stream_id_of(&row.payload))
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let latest_seqs = store
+        .latest_reasoning_settled_seqs(session_id, epoch, &asked)
+        .await
+        .unwrap_or_default();
+    let mut out = Vec::with_capacity(settled.len());
+    for row in settled {
+        let Some(stream_id) = transcript::stream_id_of(&row.payload) else {
+            continue;
+        };
+        let key = (session_id.to_string(), epoch, stream_id.clone(), row.seq);
+        let started_at = match state.stream_starts.get(&key) {
+            Some(started_at) => started_at,
+            None => {
+                let started_at = store
+                    .thinking_stream_started_at(session_id, epoch, &stream_id, row.seq)
+                    .await
+                    .ok()
+                    .flatten()
+                    .unwrap_or(row.timestamp);
+                state.stream_starts.put(key, started_at);
+                started_at
+            }
+        };
+        let is_latest = latest_seqs
+            .get(&stream_id)
+            .is_none_or(|latest| *latest == row.seq);
+        out.push(TimelineRow::Reasoning {
+            seq: row.seq,
+            id: if is_latest {
+                stream_id.clone()
+            } else {
+                format!("{stream_id}#{}", row.seq)
+            },
+            stream_id,
+            item_id: row
+                .payload
+                .get("itemId")
+                .and_then(Value::as_str)
+                .filter(|id| !id.trim().is_empty())
+                .map(str::to_string),
+            started_at: started_at.min(row.timestamp),
+            settled_at: row.timestamp,
+            text: transcript::text_of(&row.payload),
+        });
+    }
+    Ok(out)
+}
+
+fn named_tool(fold: &ToolFold) -> bool {
+    let record = &fold.record;
+    record
+        .name
+        .as_deref()
+        .is_some_and(|name| !name.trim().is_empty())
+        || record
+            .native_name
+            .as_deref()
+            .is_some_and(|name| !name.trim().is_empty())
+        || record
+            .title
+            .as_deref()
+            .is_some_and(|name| !name.trim().is_empty())
+}
+
+async fn tool_rows(
+    state: &AppState,
+    events: &[TranscriptEventRow],
+    session_id: &str,
+    epoch: i64,
+    after: Option<i64>,
+    before: Option<i64>,
+) -> Result<Vec<TimelineRow>, StoreError> {
+    let store = &state.store;
+    let mut rows_by_call: BTreeMap<String, Vec<&TranscriptEventRow>> = BTreeMap::new();
+    for row in events {
+        let Some(call_id) = transcript::payload_call_id(row) else {
+            continue;
+        };
+        rows_by_call.entry(call_id).or_default().push(row);
+    }
+    let mut out = Vec::new();
+    for (call_id, mut call_events) in rows_by_call {
+        call_events.sort_by_key(|row| row.seq);
+        let starts_with_started = call_events
+            .first()
+            .is_some_and(|row| row.event_type == "tool.started");
+        let mut earlier: Vec<TranscriptEventRow> = Vec::new();
+        if !starts_with_started
+            && let Some(first) = call_events.first()
+            && let Ok(rows) = store
+                .list_tool_call_events_before(
+                    session_id,
+                    epoch,
+                    &call_id,
+                    first.seq,
+                    CALL_START_LOOKBACK,
+                )
+                .await
+        {
+            earlier = rows;
+        }
+        let started_in_chain = earlier
+            .first()
+            .map(|row| row.event_type == "tool.started")
+            .unwrap_or(starts_with_started);
+        let mut fold = ToolFold::default();
+        for row in earlier.iter().chain(call_events.iter().copied()) {
+            transcript::fold_tool_event(&mut fold, row);
+        }
+        if fold.record.call_id.is_empty() || !named_tool(&fold) {
+            continue;
+        }
+        if started_in_chain && in_bounds(fold.first_seq, after, before) {
+            out.push(TimelineRow::ToolCall {
+                seq: fold.first_seq,
+                call_id: fold.record.call_id.clone(),
+                started_at: fold.started_at,
+                tool: fold.record.clone(),
+            });
+        }
+        if let Some(ended_seq) = fold.ended_seq
+            && in_bounds(ended_seq, after, before)
+        {
+            out.push(TimelineRow::ToolResult {
+                seq: ended_seq,
+                call_id: fold.record.call_id.clone(),
+                completed_at: fold.ended_at.unwrap_or(fold.last_at),
+                tool: fold.record.clone(),
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// Take the earliest `limit` rows (widening to the whole seq group the last
+/// row sits in); `true` when older rows remain.
+fn take_forward(sorted_asc: Vec<TimelineRow>, limit: usize) -> (Vec<TimelineRow>, bool) {
+    let mut taken: Vec<TimelineRow> = Vec::new();
+    let mut boundary: Option<i64> = None;
+    for row in sorted_asc {
+        if taken.len() >= limit {
+            let Some(seq) = boundary else { break };
+            if row.seq() != seq {
+                return (taken, true);
+            }
+        } else if taken.len() + 1 == limit {
+            boundary = Some(row.seq());
+        }
+        taken.push(row);
+    }
+    (taken, false)
+}
+
+/// Take the newest `limit` rows (from a list sorted ascending), widening to
+/// the whole seq group; returned ascending. `true` when older rows remain.
+fn take_backward(sorted_asc: Vec<TimelineRow>, limit: usize) -> (Vec<TimelineRow>, bool) {
+    let len = sorted_asc.len();
+    let mut start = len;
+    let mut boundary: Option<i64> = None;
+    let mut count = 0usize;
+    for index in (0..len).rev() {
+        let row = &sorted_asc[index];
+        if count >= limit {
+            let Some(seq) = boundary else { break };
+            if row.seq() != seq {
+                break;
+            }
+        } else if count + 1 == limit {
+            boundary = Some(row.seq());
+        }
+        count += 1;
+        start = index;
+    }
+    let more = start > 0;
+    (sorted_asc[start..].to_vec(), more)
+}

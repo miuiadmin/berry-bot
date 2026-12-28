@@ -24,11 +24,12 @@ fn row_to_message(row: &MySqlRow) -> Result<MessageRow> {
         created_at: row.try_get("created_at")?,
         invoked_at: row.try_get("invoked_at")?,
         delivery_state: row.try_get("delivery_state")?,
+        event_seq: row.try_get("event_seq")?,
     })
 }
 
-const MESSAGE_COLUMNS: &str =
-    "id, session_id, seq, local_id, role, content, created_at, invoked_at, delivery_state";
+const MESSAGE_COLUMNS: &str = "id, session_id, seq, local_id, role, content, created_at, \
+     invoked_at, delivery_state, event_seq";
 
 /// Recursively collect searchable text from a `messages.content` JSON value.
 ///
@@ -320,6 +321,140 @@ impl Store {
         .execute(&self.pool)
         .await?;
         Ok(res.rows_affected() > 0)
+    }
+
+    /// Put a message row at the journal seq of the event it belongs to
+    /// (migration 0024). Called when an answer settles (its `message.settled`
+    /// seq), when a prompt is enqueued (`prompt.queued`), and when the runner
+    /// takes it (`turn.started` seq, which also moves a prompt dispatched
+    /// from the queue forward, as `resequence_queued_prompt` does its
+    /// position).
+    pub async fn set_message_event_seq(
+        &self,
+        session_id: &str,
+        message_id: &str,
+        event_seq: i64,
+    ) -> Result<()> {
+        sqlx::query("UPDATE messages SET event_seq = ? WHERE session_id = ? AND id = ?")
+            .bind(event_seq)
+            .bind(session_id)
+            .bind(message_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Message rows whose journal seq lies in an open interval (`after` and
+    /// `before` exclusive), in `seq` order (newest first when `newest_first`).
+    /// Rows with `event_seq IS NULL` are not part of this read.
+    pub async fn list_messages_by_event_seq(
+        &self,
+        session_id: &str,
+        after_excl: Option<i64>,
+        before_excl: Option<i64>,
+        newest_first: bool,
+        limit: i64,
+    ) -> Result<Vec<MessageRow>> {
+        let mut sql = format!(
+            "SELECT {MESSAGE_COLUMNS} FROM messages \
+             WHERE session_id = ? AND event_seq IS NOT NULL"
+        );
+        if after_excl.is_some() {
+            sql.push_str(" AND event_seq > ?");
+        }
+        if before_excl.is_some() {
+            sql.push_str(" AND event_seq < ?");
+        }
+        sql.push_str(if newest_first {
+            " ORDER BY event_seq DESC, id ASC LIMIT ?"
+        } else {
+            " ORDER BY event_seq ASC, id ASC LIMIT ?"
+        });
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(session_id);
+        if let Some(after) = after_excl {
+            query = query.bind(after);
+        }
+        if let Some(before) = before_excl {
+            query = query.bind(before);
+        }
+        let rows = query
+            .bind(limit.clamp(1, 50_000))
+            .fetch_all(&self.pool)
+            .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            out.push(row_to_message(row)?);
+        }
+        Ok(out)
+    }
+
+    /// The session's message rows not yet tied to a journal event (rows
+    /// projected before migration 0024, or by the previous build after a
+    /// rollback). The timeline places them by the latest event at or before
+    /// their timestamp.
+    pub async fn list_messages_without_event_seq(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<MessageRow>> {
+        let sql = format!(
+            "SELECT {MESSAGE_COLUMNS} FROM messages \
+             WHERE session_id = ? AND event_seq IS NULL ORDER BY created_at ASC, id ASC"
+        );
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(session_id)
+            .fetch_all(&self.pool)
+            .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            out.push(row_to_message(row)?);
+        }
+        Ok(out)
+    }
+
+    /// The journal seq of the latest event in `epoch` at or before
+    /// `timestamp` (`0` when there is none): where an unmapped message row
+    /// sits on the timeline.
+    pub async fn event_seq_at_or_before(
+        &self,
+        session_id: &str,
+        epoch: i64,
+        timestamp: i64,
+    ) -> Result<i64> {
+        let row = sqlx::query(
+            "SELECT seq FROM session_events FORCE INDEX (PRIMARY) \
+             WHERE session_id = ? AND epoch = ? AND `timestamp` <= ? \
+             ORDER BY seq DESC LIMIT 1",
+        )
+        .bind(session_id)
+        .bind(epoch)
+        .bind(timestamp)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row
+            .map(|row| row.try_get::<i64, _>("seq"))
+            .transpose()?
+            .unwrap_or(0))
+    }
+
+    /// The newest message row's timeline position (`(created_at, event_seq)`)
+    /// in the session's current epoch, if any message is tied to an event.
+    pub async fn newest_message_position(&self, session_id: &str) -> Result<Option<(i64, i64)>> {
+        let row = sqlx::query(
+            "SELECT created_at, event_seq FROM messages \
+             WHERE session_id = ? AND event_seq IS NOT NULL \
+             ORDER BY event_seq DESC LIMIT 1",
+        )
+        .bind(session_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(match row {
+            Some(row) => {
+                let at: i64 = row.try_get("created_at")?;
+                let seq: i64 = row.try_get("event_seq")?;
+                Some((at, seq))
+            }
+            None => None,
+        })
     }
 
     /// Insert or update one projected message, assigning the session's next

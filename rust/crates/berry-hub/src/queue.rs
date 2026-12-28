@@ -185,12 +185,24 @@ pub async fn enqueue_prompt_locked(
             text: Some(prompt.to_string()),
         },
     );
-    if let Err(err) = append_hub_event(state, session_id, event).await {
-        // Roll back the queue row so a later retry can enqueue cleanly.
-        if let Err(del_err) = state.store.delete_queued_prompt(session_id, &msg_id).await {
-            tracing::warn!(error = %del_err, session_id = %session_id, "failed to roll back queued prompt row");
+    match append_hub_event_seq(state, session_id, event).await {
+        Ok(Some(event_seq)) => {
+            if let Err(err) = state
+                .store
+                .set_message_event_seq(session_id, &msg_id, event_seq)
+                .await
+            {
+                tracing::warn!(error = %err, session_id = %session_id, "failed to place queued prompt on the timeline");
+            }
         }
-        return Err(err);
+        Ok(None) => {}
+        Err(err) => {
+            // Roll back the queue row so a later retry can enqueue cleanly.
+            if let Err(del_err) = state.store.delete_queued_prompt(session_id, &msg_id).await {
+                tracing::warn!(error = %del_err, session_id = %session_id, "failed to roll back queued prompt row");
+            }
+            return Err(err);
+        }
     }
     Ok(CommandResponse {
         command_id,
@@ -1427,13 +1439,26 @@ async fn observe_turn_event(state: &AppState, session_id: &str, event: &BerryEve
             // The agent took the prompt, and `invoked_at` is that fact (the old
             // hub stamped it on the CLI's `messages-consumed`). First write
             // wins: a replayed `turn.started` never moves a row's place.
-            if let Some(message_id) = prompt_message_id
-                && let Err(err) = state
+            if let Some(message_id) = prompt_message_id {
+                if let Err(err) = state
                     .store
                     .mark_message_invoked(session_id, &message_id, started)
                     .await
-            {
-                tracing::warn!(error = %err, session_id = %session_id, "failed to note the taken prompt");
+                {
+                    tracing::warn!(error = %err, session_id = %session_id, "failed to note the taken prompt");
+                }
+                // The prompt's place on the (epoch, seq) timeline is this
+                // turn.started event (a prompt dispatched from the queue had
+                // been placed at its enqueue event; it moves forward here,
+                // as its projection position does).
+                if let Some(event_seq) = event.seq
+                    && let Err(err) = state
+                        .store
+                        .set_message_event_seq(session_id, &message_id, event_seq)
+                        .await
+                {
+                    tracing::warn!(error = %err, session_id = %session_id, "failed to place the taken prompt on the timeline");
+                }
             }
             false
         }
@@ -1523,12 +1548,14 @@ pub(crate) fn build_hub_event(
     }
 }
 
-/// Store a hub event in the session's log and tell its subscribers.
-pub(crate) async fn append_hub_event(
+/// Store a hub event in the session's log and tell its subscribers; returns
+/// the journal seq the event occupies (`None` for a duplicate the log
+/// already held).
+pub(crate) async fn append_hub_event_seq(
     state: &AppState,
     session_id: &str,
     event: BerryEvent,
-) -> Result<(), ApiError> {
+) -> Result<Option<i64>, ApiError> {
     let outcome = state
         .store
         .append_event(session_id, event)
@@ -1537,6 +1564,16 @@ pub(crate) async fn append_hub_event(
     if !outcome.deduplicated {
         broadcast_event(state, session_id, &outcome.event).await;
     }
+    Ok(outcome.event.seq)
+}
+
+/// Store a hub event in the session's log and tell its subscribers.
+pub(crate) async fn append_hub_event(
+    state: &AppState,
+    session_id: &str,
+    event: BerryEvent,
+) -> Result<(), ApiError> {
+    let _ = append_hub_event_seq(state, session_id, event).await?;
     Ok(())
 }
 
