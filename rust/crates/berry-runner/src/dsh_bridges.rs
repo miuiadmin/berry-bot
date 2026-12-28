@@ -1200,7 +1200,42 @@ pub fn notice_pacing(notice: &Notice) -> (&'static str, Duration) {
 /// page, for example) is dropped, whitespace is collapsed and the result is
 /// bounded. The raw body stays on the wire for transport diagnostics; it is
 /// not useful — and is ugly — in a retry notice.
+/// A gateway or provider often wraps its human-readable line in JSON
+/// (`{"error":{"message":"..."}}` or `{"message":"..."}`) or sends a whole
+/// HTML error page. Say the readable line in the notice; raw gateway ids and
+/// markup stay out of the user's chat. Anything else is cleaned as before.
+fn readable_error_detail(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    if !(trimmed.starts_with('{') || trimmed.starts_with('[')) {
+        return None;
+    }
+    let value: Value = serde_json::from_str(trimmed).ok()?;
+    if let Value::String(s) = &value
+        && !s.trim().is_empty()
+    {
+        return Some(s.trim().to_string());
+    }
+    for pointer in [
+        "/error/message",
+        "/message",
+        "/detail",
+        "/reason",
+        "/error",
+        "/error/detail",
+    ] {
+        if let Some(found) = value.pointer(pointer).and_then(Value::as_str)
+            && !found.trim().is_empty()
+        {
+            return Some(found.trim().to_string());
+        }
+    }
+    None
+}
+
 fn clean_error_detail(text: &str) -> String {
+    if let Some(readable) = readable_error_detail(text) {
+        return clean_detail_limit(&readable, 160);
+    }
     clean_detail_limit(text, 160)
 }
 
@@ -1721,6 +1756,20 @@ mod tests {
                 ),
             }),
             "DSH model request failed (SERVER: 502 502 Bad Gateway nginx); retrying 1/5 in 1s."
+        );
+        // A JSON gateway error says its readable message, not the raw object.
+        assert_eq!(
+            notice_message(&Notice::ModelRetry {
+                retry: 1.0,
+                max_retries: 5.0,
+                delay_ms: 2000.0,
+                code: Some("429".into()),
+                message: Some(
+                    r#"{"error":{"message":"Rate limit exceeded for model gateway key k_123","type":"rate_limit"}}"#
+                        .into()
+                ),
+            }),
+            "DSH model request failed (429: Rate limit exceeded for model gateway key k_123); retrying 1/5 in 2s."
         );
         assert_eq!(
             notice_message(&Notice::ToolCallPreparing {
