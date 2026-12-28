@@ -366,9 +366,9 @@ impl Store {
             sql.push_str(" AND event_seq < ?");
         }
         sql.push_str(if newest_first {
-            " ORDER BY event_seq DESC, id ASC LIMIT ?"
+            " ORDER BY event_seq DESC, created_at DESC, id ASC LIMIT ?"
         } else {
-            " ORDER BY event_seq ASC, id ASC LIMIT ?"
+            " ORDER BY event_seq ASC, created_at ASC, id ASC LIMIT ?"
         });
         let mut query = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(session_id);
         if let Some(after) = after_excl {
@@ -411,29 +411,38 @@ impl Store {
         Ok(out)
     }
 
-    /// The journal seq of the latest event in `epoch` at or before
-    /// `timestamp` (`0` when there is none): where an unmapped message row
-    /// sits on the timeline.
-    pub async fn event_seq_at_or_before(
+    /// `(timestamp, seq)` of the session's timeline-row events in `epoch`
+    /// (tools, thinking/message settled, turn boundaries, prompt queue
+    /// events) sorted by time then seq: where an unmapped message row sits
+    /// on the timeline is the latest of these at or before its timestamp.
+    /// Streaming deltas are left out — they produce no row and would swamp
+    /// a long session's log.
+    pub async fn visible_event_positions(
         &self,
         session_id: &str,
         epoch: i64,
-        timestamp: i64,
-    ) -> Result<i64> {
-        let row = sqlx::query(
-            "SELECT seq FROM session_events FORCE INDEX (PRIMARY) \
-             WHERE session_id = ? AND epoch = ? AND `timestamp` <= ? \
-             ORDER BY seq DESC LIMIT 1",
+    ) -> Result<Vec<(i64, i64)>> {
+        let rows = sqlx::query(
+            "SELECT `timestamp`, seq FROM session_events \
+             WHERE session_id = ? AND epoch = ? AND event_type IN ( \
+               'turn.started', 'turn.ended', 'message.settled', \
+               'thinking.settled', 'tool.started', 'tool.updated', \
+               'tool.output', 'tool.diff', 'tool.completed', 'tool.failed', \
+               'tool.cancelled', 'prompt.queued', 'prompt.consumed', \
+               'prompt.steered', 'prompt.cancelled', 'prompt.requeued') \
+             ORDER BY `timestamp` ASC, seq ASC LIMIT 200000",
         )
         .bind(session_id)
         .bind(epoch)
-        .bind(timestamp)
-        .fetch_optional(&self.pool)
+        .fetch_all(&self.pool)
         .await?;
-        Ok(row
-            .map(|row| row.try_get::<i64, _>("seq"))
-            .transpose()?
-            .unwrap_or(0))
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let ts: i64 = row.try_get("timestamp")?;
+            let seq: i64 = row.try_get("seq")?;
+            out.push((ts, seq));
+        }
+        Ok(out)
     }
 
     /// The newest message row's timeline position (`(created_at, event_seq)`)

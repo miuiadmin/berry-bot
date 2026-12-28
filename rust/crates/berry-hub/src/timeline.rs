@@ -159,8 +159,17 @@ impl TimelineRow {
         }
     }
 
-    fn order_key(&self) -> (i64, u8, String) {
-        (self.seq(), self.rank(), self.id().to_string())
+    fn at(&self) -> i64 {
+        match self {
+            TimelineRow::Message { created_at, .. } => *created_at,
+            TimelineRow::ToolCall { started_at, .. } => *started_at,
+            TimelineRow::ToolResult { completed_at, .. } => *completed_at,
+            TimelineRow::Reasoning { started_at, .. } => *started_at,
+        }
+    }
+
+    fn order_key(&self) -> (i64, i64, u8, String) {
+        (self.seq(), self.at(), self.rank(), self.id().to_string())
     }
 }
 
@@ -254,16 +263,38 @@ pub async fn read(
     // Fetch each stream with a small margin: a row boundary that lands in a
     // run of rows sharing one seq is widened to the whole run, and the
     // margin lets `hasMore` see the row beyond the page.
-    let fetch_margin = 8;
+    let fetch_margin = 64;
     let row_fetch = limit + fetch_margin;
     let null_rows = store.list_messages_without_event_seq(&session.id).await?;
     let mut fallback_seqs: HashMap<i64, i64> = HashMap::new();
-    for row in &null_rows {
-        if !fallback_seqs.contains_key(&row.created_at) {
-            let seq = store
-                .event_seq_at_or_before(&session.id, epoch, row.created_at)
-                .await?;
-            fallback_seqs.insert(row.created_at, seq);
+    let mut persisted_null_ids: HashSet<String> = HashSet::new();
+    if !null_rows.is_empty() {
+        // Rows projected before the column existed (legacy import, or a
+        // previous hub after a rollback) take the latest timeline event at
+        // or before their timestamp — computed once here and written back,
+        // so a long imported history costs this only on its first read.
+        let positions = store.visible_event_positions(&session.id, epoch).await?;
+        for row in &null_rows {
+            let seq = match fallback_seqs.get(&row.created_at) {
+                Some(seq) => *seq,
+                None => {
+                    let at = positions.partition_point(|(ts, _)| *ts <= row.created_at);
+                    let seq = if at == 0 { 0 } else { positions[at - 1].1 };
+                    fallback_seqs.insert(row.created_at, seq);
+                    seq
+                }
+            };
+            match store.set_message_event_seq(&session.id, &row.id, seq).await {
+                Ok(()) => {
+                    persisted_null_ids.insert(row.id.clone());
+                }
+                Err(err) => tracing::warn!(
+                    error = %err,
+                    session_id = %session.id,
+                    message_id = %row.id,
+                    "failed to persist a legacy message's timeline position"
+                ),
+            }
         }
     }
 
@@ -302,6 +333,11 @@ pub async fn read(
         candidates.push(message_row_to_timeline(row));
     }
     for row in null_rows {
+        // Rows whose position was just written are read back below through
+        // `list_messages_by_event_seq`; adding them here too would double them.
+        if persisted_null_ids.contains(&row.id) {
+            continue;
+        }
         let seq = fallback_seqs.get(&row.created_at).copied().unwrap_or(0);
         if in_bounds(seq, after_seq, before_seq) {
             candidates.push(message_row_to_timeline_at(row, seq));
