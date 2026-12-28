@@ -13,7 +13,11 @@ Berry Bot 正在从 TypeScript 栈（`hub/`、`cli/`）迁到 Rust 栈（`rust/c
 
 1. **先做 Web，做到 100%。** 当前唯一目标是让旧 Web 壳在 Rust 底层上功能齐全：把 `core-bridge` 里还没接的（返回 501）和被降级的（返回空、功能消失）旧接口逐个补齐，按用户受影响的程度排序。**Android / iOS 暂停：不做、不规划、不量工作量，除非用户明确要求。** 暂停期间不要求 Android 与 Web 同步功能；恢复时再补。
 2. **移植的是功能，不是代码。** 不照搬、不翻译旧 TypeScript 实现。缺的能力按架构归位重新实现：业务规则进 Rust（中枢的新协议 REST/事件、Runner 的 hub→runner 命令、`berry-client-core`），壳的数据层只做薄传输和纯函数投影。**不在 Rust 中枢上重建旧的 `/api/*`、SSE、Socket.IO 兼容层**，也不以任何形式保留旧线协议。属于外部事实的行为（某个 agent 把 skills 放在哪、第三方工具的格式）照旧，旧代码的结构、命名、捷径不带过来。
-3. **本阶段少做测试，快速上线。** 以快速修补、快速部署为主：不跑全量门禁，靠编译（`cargo build`、`tsc`、`vite build`）加部署后线上只读核对；每批留好回滚件。只有在投递/队列路径、或涉及丢数据、重复执行时才补测试。下文「Verification and Completion」的全量要求在重构期结束后恢复。
+3. **本阶段少做测试、快速上线——少的是上线前的等待，不是正确性。** 以快速修补、快速部署为主：上线前不跑全量门禁，靠编译（`cargo build`、`tsc`、`vite build`）；每批留好回滚件。下面三条不许省（2026-12-28 复盘：少了它们的两天，66 条补丁里有 16 条来自修复与交付的方式本身）：
+   - **部署后在后台跑一次全量**：`bash rust/scripts/check.sh`（带 `BERRY_TEST_MYSQL_URL`）与 Web 的 `vitest` + `tsc`，在单独的干净工作树里跑（私有 `CARGO_TARGET_DIR`；不要在主工作树里跑 cargo；不要同时跑两个 vitest）。红的要么修，要么当场写明原因并记进切流记录——不许当「既有失败」带着走。
+   - **该有测试的地方上线前就有**：投递/队列路径、丢数据、重复执行，加上新写的 SQL 与请求结构体。带库测试必须真的带库：`BERRY_TEST_MYSQL_URL` 没设时它们静默跳过、照样显示绿色，所以 `cargo test` 要带 `--no-fail-fast`，并确认没有跳过。
+   - **部署后的核对要像用户的环境**：持久 profile（带旧 Service Worker 的壳）、中文内容、一台正忙的 runner——打开旧会话、发一条带工具调用的中文、未读清掉、列表 5 秒内变、上翻一页不甩飞。`/health` 200、未登录 401、全新 profile 里的英文会话，都不算核对。
+   重构期何时结束由用户定（判据待定）；定了以后下文「Verification and Completion」的全量要求恢复。复盘与验收标准：`~/code/test/文档/技术调研/Berry-Rust迁移复盘-补丁潮根因与架构优化-2026-12-28.md` §3.4、§5。
 4. **计划和进度写进文档**：Parity 清单与 W0–W4 计划在 `~/code/test/文档/技术调研/Berry-Rust改造Parity清单-2026-12-26.md`、`…全面复盘与旧Web改造计划-2026-12-26.md`，切流与部署记录在 `~/code/test/文档/运维状态/Berry-Rust切流记录-2026-12-27.md`，Rust 栈的设计在 `rust/docs/architecture.md`、`rust/docs/protocol-v1.md`。每落地一批就更新，文档仓库只改不提交。
 5. **部署（2026-12-28 起中枢只有一个入口）**：中枢用 `bash rust/deploy/scripts/deploy-hub.sh`——从 `rust-rewrite` 的当前 tip 开干净工作树构建，换装前对生产库做迁移预检，换完过健康门禁，不过就自动回滚，并写台账。不要手工 `install`/`mv` 中枢二进制，不要从落后于 tip 的工作树出构建。中枢、本机 Runner、Web 三件按需更换；旧中枢（3006）与 nginx 不动。Web 用 `bash rust/deploy/scripts/deploy-web.sh`，同样只从 tip 构建。细则见下文「部署与迁移纪律」与 [rust/deploy/README.md](rust/deploy/README.md)。
 
@@ -21,7 +25,7 @@ Berry Bot 正在从 TypeScript 栈（`hub/`、`cli/`）迁到 Rust 栈（`rust/c
 - **先做 Web，做到 100%**：Web 端（`web/` 壳 + `web/src/core-bridge/` + Rust core/hub/runner 上属于 Web 的能力）是唯一目标；**Android 先不管**（除非用户明确点名要做），不规划、不量工作量、不要求两端同步。
 - **不要照搬旧实现，按架构重构计划移植功能**：用户可见的修复必须落在根因层——业务规则/数据/协议进 Rust（`berry-runner` / `berry-hub` / `berry-store` / `berry-client-core`），旧 Web 壳只留展示与薄投影；**不在旧同步引擎（message-window-store / useSSE / core-bridge 的兜底层）上继续叠补丁**。同一个症状反复出现时，先按「取证 → 根因 → 归位修复」走，不搬旧 TS 逻辑、不为掩盖症状加大兼容层。
 - **先取证再动手**：用户可见症状先看线上证据——nginx access log 对时（用户设备的 IP/UA）、中枢 MySQL（`session_events` / `session_read_state` / `sessions`）、真浏览器（Playwright + 静态 token，必要时抓 WS 帧），确认根因层再改；「本地测试通过」不等于用户设备已看到（Service Worker 旧壳、runner 尚未换新都会让已提交的修复到不了用户）。
-- **少做测试、快速修补、快速上线**：以能上线为优先，靠 `cargo build` / `tsc` / `vite build` + 部署后线上只读核对；只对投递/队列/丢数据/重复执行补测试。每批留回滚件。
+- **少做测试、快速修补、快速上线**：以能上线为优先；口径与三条不许省的安全阀见上面第 3 条（2026-12-28 复盘后修订）。每批留回滚件。
 - 分析报告与结论写进 `~/code/test/文档/技术调研/` 与切流记录（只改不提交到测试库）。
 
 **部署与迁移纪律（多个会话并行改同一个生产，2026-12-28 定）** —— 当天生产中枢因换装停机三次（最长 53 分钟），起因都是「换装这件事靠人小心」：
@@ -30,6 +34,7 @@ Berry Bot 正在从 TypeScript 栈（`hub/`、`cli/`）迁到 Rust 栈（`rust/c
 - **迁移只增不改。** `rust/crates/berry-store/migrations/` 里提交过的文件是历史：不改内容、不换编号、不删除；新变更是新文件、更大的编号、编号唯一，也不能把已打过的内容换个编号再放一遍。生产库的 `_sqlx_migrations` 是事实，目录要和它对齐；拿不准就先跑 `bash rust/deploy/scripts/deploy-hub.sh --check-only`。
 - **迁移要让上一个构建还能跑。** 只加表、加可空列；删列、改名、改类型放到下一次发布（先加后删）。中枢启动时容忍库里多出的迁移，这样换装失败时才退得回去。
 - **只从 tip 构建，Hub 和 Web 都是。** Hub 走 `deploy-hub.sh`，Web 走 `bash rust/deploy/scripts/deploy-web.sh`（主工作树的 `web/`、`shared/` 有未提交改动就不部署；构建时看到的线上入口变了就不换）。换之前 `git rev-parse refs/heads/rust-rewrite`，构建期间 tip 动了就重建，否则会把别人刚上线的改动顶掉。
+- **一条分支同一时间只有一个部署者。** 几个会话并行改 `rust-rewrite` 时，中枢、Web、runner 构建只由其中一方换装；另一方只提交、不换装。提交前看 tip 动没动，不把别人未提交的文件带进自己的提交。2026-12-28 并行会话互盖造成 3 次线上回退，另有一次是从未提交的工作区出了构建（复盘文档 §3.3）。
 - **主机上有护栏，但它兜的不是这些。** 中枢连续 5 次起不来，主机会在约 15 秒内自动换回 `berry-hub.last-good`，失败构建留作 `berry-hub.bad-<时间>`（`journalctl -t berry-hub-rescue`）。它兜的是停机，不兜「换上去的是旧构建」和「起来了但功能不对」。
 
 ---
