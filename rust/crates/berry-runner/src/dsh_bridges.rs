@@ -288,6 +288,12 @@ impl DshBridges {
         })
     }
 
+    /// Remove the patch/plugin files after the dsh process has loaded them;
+    /// the loopback servers stay up for the life of the process.
+    pub fn cleanup_files(&self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+
     /// The overlays to patch the dsh process with, the question bridge's
     /// first.
     pub fn patches(&self) -> Vec<PathBuf> {

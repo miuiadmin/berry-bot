@@ -711,6 +711,12 @@ impl AcpTurnState {
     fn abandon_live_attempt(&mut self, events: &crate::adapter::EventSink) {
         self.live.settle();
         self.flush_streams(events);
+        // An abandoned attempt's text is a half-sentence, not a step that
+        // was committed before a boundary: the next attempt is a new answer
+        // and must not seed from it as if its snapshot merely trailed the
+        // wire.
+        self.live.settled_text.clear();
+        self.live.settled_thinking.clear();
     }
 
     /// Close the streams open now (message, then thinking). What the agent
@@ -2789,7 +2795,6 @@ struct WarmProcess {
     target: Arc<Mutex<Option<EventSink>>>,
     reader_handle: tokio::task::JoinHandle<()>,
     _bridges: Option<crate::dsh_bridges::DshBridges>,
-    _overlay: Option<crate::model_launch::DshOverlay>,
     init_value: Value,
     new_value: Value,
     close_supported: bool,
@@ -3084,7 +3089,7 @@ impl AgentAdapter for AcpAdapter {
         // thrown at the session: it starts without the route table and runs
         // on the machine's own route (the hub's catalog models then fail to
         // switch and roll back), which is better than not starting at all.
-        let overlay = if dsh {
+        let _overlay = if dsh {
             match ctx.model_launch.as_ref() {
                 Some(launch) => match crate::model_launch::write_dsh_overlay(
                     launch,
@@ -3486,9 +3491,12 @@ impl AgentAdapter for AcpAdapter {
         }
         // H-08: every subsequent event carries the native session id.
         events.set_native_session_id(session_id.clone());
-        // dsh's bridges serve this session alone from here on.
+        // dsh's bridges serve this session alone from here on. The plugins
+        // were loaded at process start, so their files can go now: keeping a
+        // warm process only needs the loopback servers alive, not the files.
         if let Some(bridges) = &bridges {
             bridges.set_session(&session_id);
+            bridges.cleanup_files();
         }
 
         let (outcome, clean) = drive_acp_prompt(
@@ -3527,7 +3535,6 @@ impl AgentAdapter for AcpAdapter {
                 target: warm_target.take().expect("dsh warm target"),
                 reader_handle,
                 _bridges: bridges,
-                _overlay: overlay,
                 init_value,
                 new_value,
                 close_supported,

@@ -800,7 +800,8 @@ async fn a_dsh_turn_is_started_with_its_routes_its_keys_and_its_permission_mode(
         (Some("read-only"), Some("read-only")),
         (Some("yolo"), Some("danger-full-access")),
         (None, Some("danger-full-access")),
-        (Some("default"), None),
+        (Some("default"), Some("workspace-write")),
+        (Some("safe-yolo"), Some("workspace-write")),
     ] {
         let dir = temp_dir("dsh-launch");
         let marker = dir.join("launch.jsonl");
@@ -859,7 +860,7 @@ async fn a_dsh_turn_is_started_with_its_routes_its_keys_and_its_permission_mode(
             Some(pinned) => assert_eq!(launch["env"]["DSH_PERMISSION_MODE"], pinned),
             None => assert!(
                 launch["env"].get("DSH_PERMISSION_MODE").is_none(),
-                "default leaves it to dsh: {:?}",
+                "the mode must pin DSH_PERMISSION_MODE: {:?}",
                 launch["env"]
             ),
         }
@@ -1041,9 +1042,17 @@ async fn dshs_live_stream_shows_what_the_model_writes_as_it_writes_it_and_never_
         ],
         "the same thing again at once is not news"
     );
-    // The bridge's files are gone with the turn.
+    // The bridge's files are gone with the turn. Other processes (a live
+    // runner on this machine) use the same shared directory, so count only
+    // this test process's directories.
+    let mine = format!("-{}-", std::process::id());
     let leftovers = std::fs::read_dir(berry_runner::dsh_bridges::bridges_dir())
-        .map(|entries| entries.count())
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.file_name().to_string_lossy().contains(&mine))
+                .count()
+        })
         .unwrap_or(0);
     assert_eq!(
         leftovers,
