@@ -1042,6 +1042,8 @@ export const HappyThread = memo(function HappyThread(props: {
     const pageLatencyEmaRef = useRef(DEFAULT_PAGE_LATENCY_MS)
     /** scrollTop right after the last applied older page: renewed automatic demand must show real upward progress past it. */
     const lastCoverageAppliedScrollTopRef = useRef(0)
+    /** The active wheel gesture's latch, mirrored out of the scroll effect (see `renewCoverageDemand`). */
+    const wheelGestureLatchRef = useRef<{ latched: boolean; until: number }>({ latched: false, until: 0 })
     /** Forward-page demand bookkeeping: `at` + the history version the request was made under. */
     const forwardRequestStateRef = useRef<{ at: number; historyVersion: number | null }>({ at: 0, historyVersion: null })
 
@@ -1609,6 +1611,7 @@ export const HappyThread = memo(function HappyThread(props: {
             }
             if (!deadlinePassed(wheelIntentUntil, Date.now()) && !wheelLatched) {
                 wheelLatched = true
+                wheelGestureLatchRef.current = { latched: true, until: wheelIntentUntil }
                 return true
             }
             return false
@@ -1899,6 +1902,7 @@ export const HappyThread = memo(function HappyThread(props: {
                 wheelIntentUntil = 0
                 wheelBeganOnSkeleton = false
                 skeletonWheelUntil = 0
+                wheelGestureLatchRef.current = { latched: false, until: 0 }
                 syncGesturePark()
                 return
             }
@@ -1923,6 +1927,7 @@ export const HappyThread = memo(function HappyThread(props: {
             }
             lastWheelAt = now
             wheelIntentUntil = now + WHEEL_GESTURE_GAP_MS
+            wheelGestureLatchRef.current = { latched: wheelLatched && !wheelBeganOnSkeleton, until: wheelIntentUntil }
             if (wheelBeganOnSkeleton) {
                 skeletonWheelUntil = now + WHEEL_SKELETON_CONTINUATION_GAP_MS
                 syncGesturePark()
@@ -1934,6 +1939,7 @@ export const HappyThread = memo(function HappyThread(props: {
                 return
             }
             wheelLatched = true
+            wheelGestureLatchRef.current = { latched: true, until: wheelIntentUntil }
             void requestOlderRef.current('user')
         }
 
@@ -2607,6 +2613,15 @@ export const HappyThread = memo(function HappyThread(props: {
     const renewCoverageDemand = useCallback((): boolean => {
         const viewport = viewportRef.current
         if (!viewport) return false
+        // One older page per wheel gesture. A swipe's own ticks stay latched to
+        // the page it asked for; while they are still arriving, the automatic
+        // path must not ask for another. A fling's momentum keeps producing
+        // them, so chaining here carried the reader through page after page of
+        // freshly prepended history — the "it flew me to long ago" top.
+        const gesture = wheelGestureLatchRef.current
+        if (gesture.latched && gesture.until > Date.now()) {
+            return false
+        }
         const budget = shortWindowAutoBudgetRef.current
         const isShortWindow = viewport.scrollHeight <= viewport.clientHeight + 1
         if (budget?.canAutoLoad(isShortWindow)) {
@@ -3246,10 +3261,13 @@ export const HappyThread = memo(function HappyThread(props: {
             // reading, but the residual momentum keeps scrolling from the NEW
             // position — straight through thousands of freshly prepended
             // pixels and deep into old history ("jumps to a distant top").
-            // End the gesture with the page it asked for: user-intent loads
-            // kill the remaining momentum; coverage loads (passive, triggered
-            // while reading near the top with little velocity left) keep it.
-            if (loaderState.source === 'user') {
+            // End the gesture with the page it asked for: an explicit load and
+            // any page that landed while the reader's scroll input is still
+            // recent (the coverage path renews inside the same fling) kill the
+            // remaining momentum; a passive coverage load (no input for a
+            // while, a resize or a render) keeps it.
+            const scrollInputRecent = Date.now() - scrollInputAtRef.current < SCROLL_INPUT_RECENCY_MS
+            if (loaderState.source === 'user' || scrollInputRecent) {
                 cancelResidualScrollMomentum(viewport)
             }
             lastScrollTopRef.current = viewport.scrollTop
