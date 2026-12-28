@@ -218,6 +218,9 @@ impl AdapterEvent {
 pub struct EventSink {
     tx: mpsc::UnboundedSender<AdapterEvent>,
     native_session_id: Arc<std::sync::Mutex<Option<String>>>,
+    /// When set, events go synchronously to whichever turn is attached; a
+    /// kept warm process reuses this sink across turns without a queue.
+    redirect: Option<Arc<std::sync::Mutex<Option<EventSink>>>>,
 }
 
 impl EventSink {
@@ -225,6 +228,17 @@ impl EventSink {
         Self {
             tx,
             native_session_id: Arc::new(std::sync::Mutex::new(None)),
+            redirect: None,
+        }
+    }
+
+    /// A sink whose current destination can be swapped between turns.
+    pub fn redirected(target: Arc<std::sync::Mutex<Option<EventSink>>>) -> Self {
+        let (tx, _unused) = mpsc::unbounded_channel();
+        Self {
+            tx,
+            native_session_id: Arc::new(std::sync::Mutex::new(None)),
+            redirect: Some(target),
         }
     }
 
@@ -244,6 +258,13 @@ impl EventSink {
     /// Send one adapter event (stamped with the known native session id).
     /// Returns `false` when the receiver (the turn) has already closed.
     pub fn send(&self, mut event: AdapterEvent) -> bool {
+        if let Some(redirect) = &self.redirect {
+            if event.native_session_id.is_none() {
+                event.native_session_id = self.native_session_id();
+            }
+            let target = crate::util::lock_or_recover(redirect).clone();
+            return target.is_some_and(|target| target.send(event));
+        }
         if event.native_session_id.is_none() {
             event.native_session_id = self.native_session_id();
         }

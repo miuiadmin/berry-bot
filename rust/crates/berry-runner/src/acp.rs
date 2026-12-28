@@ -2788,7 +2788,6 @@ struct WarmProcess {
     events: EventSink,
     target: Arc<Mutex<Option<EventSink>>>,
     reader_handle: tokio::task::JoinHandle<()>,
-    forward_handle: tokio::task::JoinHandle<()>,
     _bridges: Option<crate::dsh_bridges::DshBridges>,
     _overlay: Option<crate::model_launch::DshOverlay>,
     init_value: Value,
@@ -2810,7 +2809,6 @@ impl Drop for WarmProcess {
         }
         let _ = self.child.start_kill();
         self.reader_handle.abort();
-        self.forward_handle.abort();
         if let (Some(tracker), Some(pid)) = (&self.processes, self.child_pid) {
             tracker.untrack(pid);
         }
@@ -3002,30 +3000,15 @@ impl AgentAdapter for AcpAdapter {
         {
             return self.run_warm_turn(ctx, prompt, turn_sink, warm).await;
         }
-        // For dsh, all events go through one persistent sink and a forwarder
-        // whose target is this turn's sink: a kept process's reader and
-        // bridges keep emitting into the next turn without being rebuilt.
-        let mut warm_target: Option<Arc<Mutex<Option<crate::adapter::EventSink>>>> = None;
-        let mut forward_handle: Option<tokio::task::JoinHandle<()>> = None;
+        // For dsh, all events go through one persistent sink whose current
+        // destination is swapped when a turn starts: a kept process's reader
+        // and bridges keep emitting into the next turn synchronously, with
+        // no queue to drain when the turn ends.
+        let mut warm_target: Option<Arc<Mutex<Option<EventSink>>>> = None;
         let events = if dsh {
-            let (wtx, wrx) = mpsc::unbounded_channel();
-            let sink = crate::adapter::EventSink::new(wtx);
             let target = Arc::new(Mutex::new(Some(turn_sink.clone())));
-            let target_task = target.clone();
-            let forward = tokio::spawn(async move {
-                let mut rx = wrx;
-                while let Some(mut event) = rx.recv().await {
-                    let sink = lock_or_recover(&target_task).clone();
-                    if let Some(sink) = sink {
-                        if event.native_session_id.is_none() {
-                            event.native_session_id = sink.native_session_id();
-                        }
-                        sink.send(event);
-                    }
-                }
-            });
+            let sink = EventSink::redirected(target.clone());
             warm_target = Some(target);
-            forward_handle = Some(forward);
             sink
         } else {
             turn_sink.clone()
@@ -3523,7 +3506,6 @@ impl AgentAdapter for AcpAdapter {
                 events: events.clone(),
                 target: warm_target.take().expect("dsh warm target"),
                 reader_handle,
-                forward_handle: forward_handle.take().expect("dsh warm forwarder"),
                 _bridges: bridges,
                 _overlay: overlay,
                 init_value,
@@ -3542,9 +3524,6 @@ impl AgentAdapter for AcpAdapter {
         question_cancel.cancel();
         if let Some(target) = &warm_target {
             *lock_or_recover(target) = None;
-        }
-        if let Some(forward) = forward_handle {
-            forward.abort();
         }
         ctx.unregister_child(child_pid);
         // A durable session is released for the next process (dsh would else
