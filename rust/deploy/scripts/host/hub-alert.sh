@@ -3,10 +3,16 @@
 # 自愈护栏管的是「中枢起不来」；这里管的是剩下的那些也没人知道——2026-12-28 那次 53 分钟的停机，
 # 是用户第 49 分钟在手机上自己发现的。
 #
-# 推送走哪条路由 /etc/berry/alert.env 决定（都不设 = 只记日志）：
+# 推送走哪条由 /etc/berry/alert.env 决定（都不设 = 只记日志；设了几条就各发一份）：
 #   BERRY_ALERT_SERVERCHAN_SENDKEY=…   Server酱 Turbo（推到微信）。主机在大陆：Telegram 不通，这个通。
+#                                      免费档每天 5 条、按 SendKey 计，和中枢自己的 BERRY_SERVERCHAN_SENDKEY 共用这份额度。
 #   BERRY_ALERT_WEBHOOK_URL=…          任何接收 POST {"text": "…"} 的地址
-# 密钥只在本脚本里读入环境，从不打印。由 berry-rust-alert.timer 每分钟跑；`hub-alert.sh --test` 发一条测试。
+#   BERRY_ALERT_TELEGRAM_BOT_TOKEN=…   Telegram Bot API，和 BERRY_ALERT_TELEGRAM_CHAT_ID 一起设。
+#                                      主机直连 api.telegram.org 不通，要再把 BERRY_ALERT_TELEGRAM_API_BASE
+#                                      指向一个通的 Bot API 入口；不配就只是每次推送多一行「没发出去」。
+# Server酱和 Telegram 拒收时（密钥错、超额度）也回 HTTP 200、结果在返回的 JSON 里，所以两条都看 JSON 不看状态行。
+# 密钥只在本脚本里读入环境，从不打印——curl 的报错里带着 URL、URL 里有密钥，所以 curl 的输出一律不外露。
+# 由 berry-rust-alert.timer 每分钟跑；`hub-alert.sh --test` 发一条测试，退出码 0 = 发出去了。
 #
 # 规则：/health 连续 BERRY_ALERT_AFTER_SECS（默认 120）秒不通 → 推一条（带 nginx、中枢、护栏、磁盘的现状），
 #       恢复时再推一条；根分区剩余不足 5 GB、最近一份备份超过 30 小时 → 各自 12 小时内最多推一条。
@@ -20,17 +26,52 @@ ALERT_AFTER_SECS="${BERRY_ALERT_AFTER_SECS:-120}"
 [ -f "$ENV_FILE" ] && . "$ENV_FILE"
 
 say() { logger -t berry-hub-alert -- "$*" 2>/dev/null || true; echo "berry-hub-alert: $*"; }
-send() {  # send <text>
+send_serverchan() {  # send_serverchan <text>：0 = Server酱收下了
+  local body
+  body="$(curl -fsS --max-time 10 -X POST \
+    "${BERRY_ALERT_SERVERCHAN_API_BASE:-https://sctapi.ftqq.com}/${BERRY_ALERT_SERVERCHAN_SENDKEY}.send" \
+    --data-urlencode "title=Berry 中枢" --data-urlencode "desp=$1" 2>/dev/null)" || return 1
+  python3 -c '
+import json, sys
+try:
+    reply = json.loads(sys.stdin.read())
+except ValueError:
+    sys.exit(1)
+code = reply.get("code", 0)
+if code:
+    sys.stderr.write("Server酱拒收：code %s %s\n" % (code, reply.get("message", "")))
+    sys.exit(1)' <<<"$body"
+}
+send_telegram() {  # send_telegram <text>：0 = Telegram 收下了
+  local body
+  body="$(curl -fsS --max-time 10 -X POST \
+    "${BERRY_ALERT_TELEGRAM_API_BASE:-https://api.telegram.org}/bot${BERRY_ALERT_TELEGRAM_BOT_TOKEN}/sendMessage" \
+    --data-urlencode "chat_id=$BERRY_ALERT_TELEGRAM_CHAT_ID" --data-urlencode "text=$1" 2>/dev/null)" || return 1
+  python3 -c '
+import json, sys
+try:
+    reply = json.loads(sys.stdin.read())
+except ValueError:
+    sys.exit(1)
+if not reply.get("ok"):
+    sys.stderr.write("Telegram拒收：%s\n" % reply.get("description", ""))
+    sys.exit(1)' <<<"$body"
+}
+SENT=0
+send() {  # send <text>：各通道各发一份；SENT = 1 表示至少有一条发出去了
   local text="$1" sent=0
   if [ -n "${BERRY_ALERT_SERVERCHAN_SENDKEY:-}" ]; then
-    curl -sS --max-time 10 -X POST "https://sctapi.ftqq.com/${BERRY_ALERT_SERVERCHAN_SENDKEY}.send" \
-      --data-urlencode "title=Berry 中枢" --data-urlencode "desp=$text" >/dev/null 2>&1 && sent=1 || say "Server酱推送没发出去"
+    send_serverchan "$text" && sent=1 || say "Server酱推送没发出去"
+  fi
+  if [ -n "${BERRY_ALERT_TELEGRAM_BOT_TOKEN:-}" ] && [ -n "${BERRY_ALERT_TELEGRAM_CHAT_ID:-}" ]; then
+    send_telegram "$text" && sent=1 || say "Telegram 推送没发出去（主机直连 api.telegram.org 不通，要配 BERRY_ALERT_TELEGRAM_API_BASE）"
   fi
   if [ -n "${BERRY_ALERT_WEBHOOK_URL:-}" ]; then
     curl -sS --max-time 10 -X POST "$BERRY_ALERT_WEBHOOK_URL" -H 'content-type: application/json' \
       -d "$(python3 -c 'import json,sys; print(json.dumps({"text": sys.argv[1]}))' "$text")" >/dev/null 2>&1 && sent=1 || say "webhook 推送没发出去"
   fi
-  [ "$sent" = 1 ] || say "没有配置推送通道（$ENV_FILE 里设 BERRY_ALERT_SERVERCHAN_SENDKEY 或 BERRY_ALERT_WEBHOOK_URL），只记日志：$text"
+  SENT=$sent
+  [ "$sent" = 1 ] || say "这条没有从任何通道发出去（$ENV_FILE：BERRY_ALERT_SERVERCHAN_SENDKEY / BERRY_ALERT_WEBHOOK_URL / BERRY_ALERT_TELEGRAM_*）：$text"
   return 0
 }
 cooled() {  # cooled <冷却文件> <秒>：距上次足够久返回 0，并把这次记为最近一次
@@ -41,7 +82,7 @@ cooled() {  # cooled <冷却文件> <秒>：距上次足够久返回 0，并把�
 
 if [ "${1:-}" = "--test" ]; then
   send "🔔 测试：Berry 中枢的告警通道是通的。$(date '+%F %T')"
-  exit 0
+  [ "$SENT" = 1 ] && exit 0 || exit 1
 fi
 
 now=$(date +%s)

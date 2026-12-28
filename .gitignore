@@ -53,6 +53,9 @@ e2e-output/
 .xyz-harness
 .agents/
 .pi/
+# 装到主机上的 env 文件带着密钥；仓库里只放 *.example 模板（见 rust/scripts/check-secrets.sh）
+**/hub.env
+**/alert.env
 
 # Xcode / iOS build artifacts
 ios/**/xcuserdata/

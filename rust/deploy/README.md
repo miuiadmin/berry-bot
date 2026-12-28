@@ -15,7 +15,7 @@
 - `scripts/host/hub-smoke.py` — 换装门禁的第二半：中枢起来了还要能用——机器回连、WebSocket 握手、会话列表、建一个临时会话再删掉（不调用模型）；`hub-swap.sh` 换装后自动跑，`hub-swap.sh --smoke` 随时可单独跑
 - `scripts/deploy-runner.sh` — **Runner 构建的发布入口**：从 `rust-rewrite` 的 tip 开干净工作树构建本机 runner（标签 = tip 短哈希）→ 经跳板上传 → 主机 `publish-runner-build.sh` 放到中枢 `runner_builds`；各机器在升级循环空闲时自动换上。`--build-only` 只构建
 - `scripts/deploy-web.sh` — **旧 Web 壳的换装入口**：从 tip 的干净工作树构建（主工作树的 `web/`、`shared/` 有未提交改动就不部署）→ 主机侧 `host/web-swap.sh`（线上入口仍是构建时看到的那个才换；经 nginx 核对，不过就回滚）
-- `scripts/host/hub-alert.sh` — 每分钟看 `/health` 通不通（连续 2 分钟不通才推、恢复再推）、根分区剩余、最近一份备份的新旧；通道在 `/etc/berry/alert.env`（Server酱 SendKey 或 webhook，模板 `env/alert.env.example`；都没配只记日志）。主机在大陆，**Telegram 不通**，Server酱通。`hub-alert.sh --test` 发一条测试
+- `scripts/host/hub-alert.sh` — 每分钟看 `/health` 通不通（连续 2 分钟不通才推、恢复再推）、根分区剩余、最近一份备份的新旧；通道在 `/etc/berry/alert.env`（Server酱 SendKey、webhook 或 Telegram，模板 `env/alert.env.example`；都没配只记日志，退出码 0 = 至少一条发出去了）。主机在大陆，**Telegram 直连不通**（要经 `BERRY_ALERT_TELEGRAM_API_BASE` 指到的入口），Server酱通。`hub-alert.sh --test` 发一条测试。**Server酱免费档每天 5 条、按 SendKey 计**，和中枢自己的 `BERRY_SERVERCHAN_SENDKEY`（`notify.rs`，推权限请求/提问/回合失败）共用——所以中枢那边启用时必须设 `BERRY_SERVERCHAN_DAILY_CAP`（生产上是 2，给告警留 3 条）。Server酱和 Telegram 拒收时也回 HTTP 200，两处都按返回 JSON 里的 `code`/`ok` 判成败，被拒收的不占额度。接通道的做法见 `.zcode/skills/berry-notify-channel/SKILL.md`
 - `scripts/host/nightly-backup.sh` — 每日 03:30 备份 Rust 栈的 MySQL、blobs、hub.env 到 `/root/berry-backups-nightly`（留 7 份；换装时的备份只留 7 份，单独放才不会被挤掉）；`berry-rust-backup.timer`
 - `scripts/host/install-self-heal.sh` — 在主机上装自愈护栏（`host/berry-hub-rescue.sh`、`host/berry-hub-watch.sh`、`systemd/self-heal/`）：中枢连续起不来就换回 last-good
 - `scripts/build-release.sh` — release 构建本机或 Linux musl 交叉产物（→ `rust/dist/`）；其 `rust/dist/web/` 是 web-next 原型打包，**不用于生产**（只发布 Rust 侧可加 `--no-web`）
@@ -49,7 +49,10 @@ bash rust/deploy/scripts/deploy-hub.sh --build-only    # 只构建
 主机上另有两道不依赖任何会话守规矩的东西（`scripts/host/install-self-heal.sh` 装，幂等）：
 
 - `berry-rust-hub-watch.timer` 每分钟把「连续服务满两分钟且 `/health` 正常」的构建存成 `/opt/berry-rust/bin/berry-hub.last-good`，并在 `/dev/null` 被普通文件顶掉时把它重建成字符设备（`install`/`cp`/`mv` 的目标写成 `/dev/null` 就会这样；之后所有带 `PrivateDevices` 的服务都起不来，`status=226/NAMESPACE`）；
-- `berry-rust-hub.service` 带 `StartLimitBurst=5`/`StartLimitIntervalSec=90` 和 `OnFailure=berry-rust-hub-rescue.service`：中枢约 15 秒内连失败 5 次，rescue 把 last-good 换回去、失败构建留作 `berry-hub.bad-<时间>`（`journalctl -t berry-hub-rescue`）。
+- `berry-rust-hub.service` 带 `StartLimitBurst=5`/`StartLimitIntervalSec=90` 和 `OnFailure=berry-rust-hub-rescue.service`：中枢约 15 秒内连失败 5 次，rescue 把 last-good 换回去、失败构建留作 `berry-hub.bad-<时间>`（`journalctl -t berry-hub-rescue`）；
+- `berry-rust-alert.timer` 每分钟跑 `hub-alert.sh`（见上）——三道里唯一会主动找到人的：前两道只保证中枢活着，盘要满、备份停了，只有它会说。
+
+**密钥不进仓库。** 仓库是公开的，密钥进了提交只能去服务商那边作废重发。密钥只放主机上的 `/etc/berry/alert.env`、`/etc/berry/hub.env`（mode 600），仓库里只有 `*.example` 模板（`.gitignore` 挡 `hub.env`/`alert.env`）。机械防线是 `rust/scripts/check-secrets.sh`：`check.sh` 第一步查全部已跟踪文件，`.githooks/pre-commit` 在提交前查暂存区——只报位置不打印内容，自带自检。钩子每个 clone 开一次：`git config core.hooksPath .githooks`。
 
 **runner 有金丝雀**（hub 自 `canary` 这次提交起）：中枢的自动升级循环不再把最新构建同时发给每台机器——先只发给一台（`BERRY_RUNNER_CANARY_MACHINES` 指定的；不填就是连接最久的那台），等它在目标构建上跑满 `BERRY_RUNNER_UPGRADE_SOAK_MS`（默认 30 分钟）再发给其余机器。会把 runner 弄坏的构建到不了第二台机器。管理员在页面上点「升级这台」不受此限。发布用 `deploy-runner.sh`。
 

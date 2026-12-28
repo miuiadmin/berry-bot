@@ -29,6 +29,9 @@ pub const DEFAULT_NOTIFY_TIMEOUT_MS: u64 = 5000;
 pub const NOTIFY_QUEUE_CAPACITY: usize = 256;
 /// Fixed number of detached notification worker tasks (bounded concurrency).
 pub const NOTIFY_WORKERS: usize = 4;
+/// ServerChan's quota resets on Beijing time (UTC+8).
+const SERVERCHAN_DAY_OFFSET_MS: i64 = 8 * 60 * 60 * 1000;
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// When `turn.ended` events should produce a notification
 /// (`BERRY_NOTIFY_TURN_END`).
@@ -81,6 +84,9 @@ pub struct NotifyConfig {
     pub serverchan_sendkey: Option<String>,
     /// `BERRY_SERVERCHAN_API_BASE` (default `https://sctapi.ftqq.com`).
     pub serverchan_api_base: String,
+    /// `BERRY_SERVERCHAN_DAILY_CAP`: pushes the hub may send to ServerChan per
+    /// day; 0 (the default) is no cap.
+    pub serverchan_daily_cap: u32,
     /// `BERRY_NOTIFY_TIMEOUT_MS` (default 5000).
     pub timeout_ms: u64,
     /// `BERRY_NOTIFY_TURN_END` (`failed` | `all` | `off`, default `failed`).
@@ -96,6 +102,7 @@ impl Default for NotifyConfig {
             telegram_api_base: DEFAULT_TELEGRAM_API_BASE.to_string(),
             serverchan_sendkey: None,
             serverchan_api_base: DEFAULT_SERVERCHAN_API_BASE.to_string(),
+            serverchan_daily_cap: 0,
             timeout_ms: DEFAULT_NOTIFY_TIMEOUT_MS,
             turn_end: TurnEndMode::Failed,
         }
@@ -112,6 +119,7 @@ impl std::fmt::Debug for NotifyConfig {
             .field("telegram_api_base", &self.telegram_api_base)
             .field("serverchan_sendkey", &redacted(&self.serverchan_sendkey))
             .field("serverchan_api_base", &self.serverchan_api_base)
+            .field("serverchan_daily_cap", &self.serverchan_daily_cap)
             .field("timeout_ms", &self.timeout_ms)
             .field("turn_end", &self.turn_end)
             .finish()
@@ -133,6 +141,9 @@ impl NotifyConfig {
             telegram_api_base,
             serverchan_sendkey: env_non_empty("BERRY_SERVERCHAN_SENDKEY"),
             serverchan_api_base,
+            serverchan_daily_cap: parse_serverchan_daily_cap(env_non_empty(
+                "BERRY_SERVERCHAN_DAILY_CAP",
+            )),
             timeout_ms: parse_timeout_ms(env_non_empty("BERRY_NOTIFY_TIMEOUT_MS")),
             turn_end: TurnEndMode::parse(env_non_empty("BERRY_NOTIFY_TURN_END").as_deref()),
         }
@@ -165,6 +176,10 @@ fn env_non_empty(key: &str) -> Option<String> {
         .ok()
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
+}
+
+fn parse_serverchan_daily_cap(raw: Option<String>) -> u32 {
+    raw.and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(0)
 }
 
 fn parse_timeout_ms(raw: Option<String>) -> u64 {
@@ -370,18 +385,77 @@ pub struct Notifier {
     queue_rx: Mutex<Option<mpsc::Receiver<NotificationMessage>>>,
     workers_started: AtomicBool,
     dropped: AtomicU64,
+    serverchan_budget: Arc<DailyBudget>,
+}
+
+/// How many pushes one sink may still send today.
+///
+/// ServerChan's free tier allows five pushes a day per SendKey, and the hub
+/// host's outage alert (`rust/deploy/scripts/host/hub-alert.sh`) sends through
+/// the same SendKey: a day of permission requests from the hub would leave an
+/// outage with no channel. So the hub stops at its cap and leaves the rest of
+/// the day to the alert. The day rolls over on Beijing time, which is when
+/// ServerChan resets its count.
+#[derive(Debug)]
+struct DailyBudget {
+    cap: u32,
+    /// `(day, taken)` — the day as [`serverchan_day`] numbers it.
+    state: Mutex<(i64, u32)>,
+}
+
+impl DailyBudget {
+    fn new(cap: u32) -> Self {
+        Self {
+            cap,
+            state: Mutex::new((0, 0)),
+        }
+    }
+
+    /// Take one push from today's budget; `false` once the cap is spent.
+    fn try_take(&self, now_ms: i64) -> bool {
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let day = serverchan_day(now_ms);
+        if guard.0 != day {
+            *guard = (day, 0);
+        }
+        if self.cap != 0 && guard.1 >= self.cap {
+            return false;
+        }
+        guard.1 = guard.1.saturating_add(1);
+        true
+    }
+
+    /// Hand back a push ServerChan did not accept, so a refused request does
+    /// not spend the day's budget.
+    fn give_back(&self, now_ms: i64) {
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.0 == serverchan_day(now_ms) && guard.1 > 0 {
+            guard.1 -= 1;
+        }
+    }
+}
+
+fn serverchan_day(now_ms: i64) -> i64 {
+    (now_ms + SERVERCHAN_DAY_OFFSET_MS).div_euclid(DAY_MS)
 }
 
 /// Send one rendered notification to every configured sink concurrently.
 async fn send_notification_message(
     client: &reqwest::Client,
     config: &NotifyConfig,
+    serverchan_budget: &DailyBudget,
     message: &NotificationMessage,
 ) {
     tokio::join!(
         send_webhook(client, config, message),
         send_telegram(client, config, message),
-        send_serverchan(client, config, message),
+        send_serverchan(client, config, serverchan_budget, message),
     );
 }
 
@@ -407,6 +481,7 @@ impl Notifier {
                 reqwest::Client::new()
             });
         let (queue_tx, queue_rx) = mpsc::channel::<NotificationMessage>(capacity.max(1));
+        let serverchan_budget = Arc::new(DailyBudget::new(config.serverchan_daily_cap));
         let notifier = Self {
             client,
             config,
@@ -415,6 +490,7 @@ impl Notifier {
             queue_rx: Mutex::new(Some(queue_rx)),
             workers_started: AtomicBool::new(false),
             dropped: AtomicU64::new(0),
+            serverchan_budget,
         };
         notifier.ensure_workers_started();
         notifier
@@ -447,6 +523,7 @@ impl Notifier {
             let rx = Arc::clone(&rx);
             let client = self.client.clone();
             let config = self.config.clone();
+            let serverchan_budget = Arc::clone(&self.serverchan_budget);
             handle.spawn(async move {
                 loop {
                     let message = {
@@ -456,7 +533,7 @@ impl Notifier {
                     let Some(message) = message else {
                         break;
                     };
-                    send_notification_message(&client, &config, &message).await;
+                    send_notification_message(&client, &config, &serverchan_budget, &message).await;
                 }
             });
         }
@@ -515,7 +592,8 @@ impl Notifier {
             }
         }
         for message in &messages {
-            send_notification_message(&self.client, &self.config, message).await;
+            send_notification_message(&self.client, &self.config, &self.serverchan_budget, message)
+                .await;
         }
     }
 
@@ -659,14 +737,55 @@ async fn send_telegram(
     }
 }
 
+/// ServerChan answers HTTP 200 with a non-zero `code` when it refuses a push
+/// (unknown key, over quota), so the status line alone cannot tell whether the
+/// message left: the body's `code` can.
+async fn serverchan_outcome(resp: reqwest::Response) -> Result<(), String> {
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    let body = serde_json::from_str::<Value>(&text).ok();
+    let code = body
+        .as_ref()
+        .and_then(|v| v.get("code"))
+        .and_then(Value::as_i64);
+    match code {
+        Some(0) => Ok(()),
+        Some(code) => {
+            let detail = body
+                .as_ref()
+                .and_then(|v| v.get("message"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            Err(if detail.is_empty() {
+                format!("code {code}")
+            } else {
+                format!("code {code}: {detail}")
+            })
+        }
+        // Not the shape we know: go by the status line.
+        None if status.is_success() => Ok(()),
+        None => Err(format!("status {}", status.as_u16())),
+    }
+}
+
 async fn send_serverchan(
     client: &reqwest::Client,
     config: &NotifyConfig,
+    budget: &DailyBudget,
     message: &NotificationMessage,
 ) {
     let Some(sendkey) = config.serverchan_sendkey.as_deref() else {
         return;
     };
+    if !budget.try_take(crate::state::now_ms()) {
+        tracing::warn!(
+            sink = "serverchan",
+            event_id = %message.event_id,
+            cap = budget.cap,
+            "serverchan daily cap reached; notification not sent (the rest of the day is left to the outage alert)"
+        );
+        return;
+    }
     let url = format!(
         "{}/{}.send",
         config.serverchan_api_base.trim_end_matches('/'),
@@ -678,16 +797,19 @@ async fn send_serverchan(
         "title": format!("[{}] {}", message.kind, message.title),
         "desp": &message.text,
     });
-    match client.post(&url).json(&body).send().await {
-        Ok(resp) if resp.status().is_success() => {}
-        Ok(resp) => {
-            tracing::warn!(
-                sink = "serverchan",
-                event_id = %message.event_id,
-                status = resp.status().as_u16(),
-                "notification sink returned non-2xx"
-            );
-        }
+    let delivered = match client.post(&url).json(&body).send().await {
+        Ok(resp) => match serverchan_outcome(resp).await {
+            Ok(()) => true,
+            Err(reason) => {
+                tracing::warn!(
+                    sink = "serverchan",
+                    event_id = %message.event_id,
+                    reason = %reason,
+                    "serverchan refused the push"
+                );
+                false
+            }
+        },
         Err(err) => {
             tracing::warn!(
                 sink = "serverchan",
@@ -695,10 +817,14 @@ async fn send_serverchan(
                 error = %err.without_url(),
                 "notification request failed"
             );
+            false
         }
+    };
+    if !delivered {
+        // Nothing reached the user, so the push does not spend the day's budget.
+        budget.give_back(crate::state::now_ms());
     }
 }
-
 /// Telegram accepts a numeric chat id as a JSON number and handles such as
 /// `@channel` as strings: numeric values are sent as numbers, everything else
 /// as a string.
@@ -747,6 +873,8 @@ mod tests {
         requests: Arc<Mutex<Vec<CapturedRequest>>>,
         status: u16,
         delay_ms: u64,
+        /// Response body; `None` answers "ok".
+        reply: Option<String>,
     }
 
     async fn fake_handler(
@@ -775,7 +903,8 @@ mod tests {
             });
         let status =
             StatusCode::from_u16(state.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        (status, "ok").into_response()
+        let reply = state.reply.clone().unwrap_or_else(|| "ok".to_string());
+        (status, reply).into_response()
     }
 
     /// Local fake HTTP sink capturing every request (any method, any path).
@@ -790,12 +919,22 @@ mod tests {
             Self::start_with(200, 0).await
         }
 
+        /// A sink that answers every request with `status` and `reply`.
+        async fn start_replying(status: u16, reply: &str) -> Self {
+            Self::start_full(status, 0, Some(reply.to_string())).await
+        }
+
         async fn start_with(status: u16, delay_ms: u64) -> Self {
+            Self::start_full(status, delay_ms, None).await
+        }
+
+        async fn start_full(status: u16, delay_ms: u64, reply: Option<String>) -> Self {
             let requests = Arc::new(Mutex::new(Vec::new()));
             let state = FakeState {
                 requests: Arc::clone(&requests),
                 status,
                 delay_ms,
+                reply,
             };
             let app = Router::new().fallback(fake_handler).with_state(state);
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -927,6 +1066,7 @@ mod tests {
             telegram_api_base: shared_base.to_string(),
             serverchan_sendkey: Some("SCKEY".into()),
             serverchan_api_base: shared_base.to_string(),
+            serverchan_daily_cap: 0,
             timeout_ms: 2000,
             turn_end: TurnEndMode::Failed,
         }
@@ -1060,6 +1200,110 @@ mod tests {
         assert!(desp.contains("stopReason: end_turn"), "desp: {desp}");
         assert!(desp.contains("error: boom"), "desp: {desp}");
         assert!(desp.contains("turnId: turn-9"), "desp: {desp}");
+    }
+
+    fn serverchan_reply(status: u16, body: &str) -> reqwest::Response {
+        reqwest::Response::from(
+            axum::http::Response::builder()
+                .status(status)
+                .body(reqwest::Body::from(body.to_string()))
+                .expect("build response"),
+        )
+    }
+
+    #[test]
+    fn daily_budget_stops_at_cap_gives_back_and_rolls_over() {
+        let budget = DailyBudget::new(2);
+        let day = 1_700_000_000_000_i64;
+        assert!(budget.try_take(day));
+        assert!(budget.try_take(day + 1));
+        assert!(!budget.try_take(day + 2), "the cap is spent for the day");
+        budget.give_back(day + 3);
+        assert!(budget.try_take(day + 4), "a refused push frees its place");
+        assert!(!budget.try_take(day + 5));
+        assert!(
+            budget.try_take(day + DAY_MS),
+            "the budget returns with the day"
+        );
+        // Beijing midnight: 16:00 UTC.
+        let utc_noon = day / DAY_MS * DAY_MS + 12 * 60 * 60 * 1000;
+        let fresh = DailyBudget::new(1);
+        assert!(fresh.try_take(utc_noon));
+        assert!(!fresh.try_take(utc_noon + 3 * 60 * 60 * 1000));
+        assert!(fresh.try_take(utc_noon + 4 * 60 * 60 * 1000 + 1));
+        assert!(DailyBudget::new(0).try_take(day), "a cap of 0 is no cap");
+    }
+
+    #[tokio::test]
+    async fn serverchan_judges_by_the_bodys_code_not_the_status_line() {
+        let accepted = r#"{"code":0,"message":"","data":{"pushid":"1"}}"#;
+        assert!(
+            serverchan_outcome(serverchan_reply(200, accepted))
+                .await
+                .is_ok()
+        );
+        let refused = r#"{"code":40001,"message":"[AUTH]no such user","data":{}}"#;
+        assert_eq!(
+            serverchan_outcome(serverchan_reply(200, refused)).await,
+            Err("code 40001: [AUTH]no such user".to_string())
+        );
+        assert_eq!(
+            serverchan_outcome(serverchan_reply(502, "bad gateway")).await,
+            Err("status 502".to_string())
+        );
+        assert!(serverchan_outcome(serverchan_reply(204, "")).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn serverchan_stops_at_its_daily_cap() {
+        let fake = FakeServer::start().await;
+        let config = NotifyConfig {
+            serverchan_sendkey: Some("SCKEY".into()),
+            serverchan_api_base: fake.base.clone(),
+            serverchan_daily_cap: 1,
+            ..NotifyConfig::default()
+        };
+        let notifier = Notifier::new(config);
+
+        notifier
+            .notify_event(&turn_ended_event("evt-cap-1", "failed"))
+            .await;
+        notifier
+            .notify_event(&turn_ended_event("evt-cap-2", "failed"))
+            .await;
+
+        assert_eq!(
+            fake.requests().len(),
+            1,
+            "the second push of the day is not sent"
+        );
+    }
+
+    #[tokio::test]
+    async fn serverchan_push_refused_with_http_200_frees_its_place() {
+        let refusing = FakeServer::start_replying(
+            200,
+            r#"{"code":40001,"message":"[AUTH]no such user","data":{}}"#,
+        )
+        .await;
+        let config = NotifyConfig {
+            serverchan_sendkey: Some("SCKEY".into()),
+            serverchan_api_base: refusing.base.clone(),
+            serverchan_daily_cap: 1,
+            ..NotifyConfig::default()
+        };
+        let notifier = Notifier::new(config);
+        notifier
+            .notify_event(&turn_ended_event("evt-refused-1", "failed"))
+            .await;
+        notifier
+            .notify_event(&turn_ended_event("evt-refused-2", "failed"))
+            .await;
+        assert_eq!(
+            refusing.requests().len(),
+            2,
+            "a push ServerChan refused does not spend the day's budget"
+        );
     }
 
     #[tokio::test]

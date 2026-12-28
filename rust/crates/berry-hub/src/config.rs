@@ -876,6 +876,7 @@ mod tests {
             "BERRY_TELEGRAM_API_BASE",
             "BERRY_SERVERCHAN_SENDKEY",
             "BERRY_SERVERCHAN_API_BASE",
+            "BERRY_SERVERCHAN_DAILY_CAP",
             "BERRY_NOTIFY_TIMEOUT_MS",
             "BERRY_NOTIFY_TURN_END",
             "BERRY_BLOB_DIR",
@@ -900,6 +901,7 @@ mod tests {
         restore.set("BERRY_TELEGRAM_API_BASE", "  "); // blank -> default
         restore.set("BERRY_SERVERCHAN_SENDKEY", "sct-key");
         restore.set("BERRY_SERVERCHAN_API_BASE", "http://127.0.0.1:9999/");
+        restore.set("BERRY_SERVERCHAN_DAILY_CAP", " 3 ");
         restore.set("BERRY_NOTIFY_TIMEOUT_MS", " 1234 ");
         restore.set("BERRY_NOTIFY_TURN_END", " ALL ");
         restore.set("BERRY_AUTH_RATE_LIMIT_MAX", " 7 ");
@@ -999,6 +1001,7 @@ mod tests {
         assert_eq!(config.notify.telegram_api_base, "https://api.telegram.org");
         assert_eq!(config.notify.serverchan_sendkey.as_deref(), Some("sct-key"));
         assert_eq!(config.notify.serverchan_api_base, "http://127.0.0.1:9999/");
+        assert_eq!(config.notify.serverchan_daily_cap, 3);
         assert_eq!(config.notify.timeout_ms, 1234);
         assert_eq!(config.notify.turn_end, crate::notify::TurnEndMode::All);
         assert!(config.notify.has_any_sink());
@@ -1011,6 +1014,7 @@ mod tests {
         restore.set("BERRY_TELEGRAM_API_BASE", "");
         restore.set("BERRY_SERVERCHAN_SENDKEY", " ");
         restore.set("BERRY_SERVERCHAN_API_BASE", " ");
+        restore.set("BERRY_SERVERCHAN_DAILY_CAP", "nope");
         restore.set("BERRY_NOTIFY_TIMEOUT_MS", "not-a-number");
         restore.set("BERRY_NOTIFY_TURN_END", "");
         restore.set("BERRY_AUTH_RATE_LIMIT_MAX", "0");
@@ -1113,6 +1117,7 @@ mod tests {
         assert_eq!(config.notify.telegram_api_base, "https://api.telegram.org");
         assert_eq!(config.notify.serverchan_sendkey, None);
         assert_eq!(config.notify.serverchan_api_base, "https://sctapi.ftqq.com");
+        assert_eq!(config.notify.serverchan_daily_cap, 0);
         assert_eq!(
             config.notify.timeout_ms,
             crate::notify::DEFAULT_NOTIFY_TIMEOUT_MS
@@ -1126,6 +1131,7 @@ mod tests {
         restore.remove("BERRY_TELEGRAM_BOT_TOKEN");
         restore.remove("BERRY_TELEGRAM_CHAT_ID");
         restore.remove("BERRY_SERVERCHAN_SENDKEY");
+        restore.remove("BERRY_SERVERCHAN_DAILY_CAP");
         let config = Config::from_env().expect("config from env (unset notify)");
         assert!(!config.notify.has_any_sink());
     }

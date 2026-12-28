@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# 提交前查一遍暂存的内容里有没有密钥（rust/scripts/check-secrets.sh）。
+# 这个文件随仓库走，但 git 只在设了 hooks 路径的 clone 里运行它——每个 clone 一次：
+#   git config core.hooksPath .githooks
+# 非要绕过是 git commit --no-verify。仓库是公开的，密钥一旦推上去只能作废重发，所以别绕。
+exec bash rust/scripts/check-secrets.sh --staged

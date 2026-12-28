@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Berry Rust workspace 统一门禁（可在任意 cwd 运行）。
+#   0. 密钥形状：已跟踪的文件里不得有 Server酱 SendKey、Telegram bot token、私钥、JWT、BERRY_* 密钥赋值
 #   1. cargo fmt --all -- --check
 #   2. schema 新鲜度（berry-schema 生成物 vs schema/berry-protocol.schema.json）
 #   3. cargo clippy --workspace --all-targets
@@ -14,6 +15,7 @@ usage() {
 用法: bash rust/scripts/check.sh [--quick] [--help]
 
 Berry Rust workspace 统一门禁（可在任意 cwd 运行，脚本内部进入 rust/）：
+  0. 密钥形状（rust/scripts/check-secrets.sh；仓库是公开的，提交前钩子查的是同一套规则）
   1. cargo fmt --all -- --check
   2. schema 新鲜度：berry-schema 输出与 schema/berry-protocol.schema.json 逐字节 diff
   3. cargo clippy --workspace --all-targets（默认不加 -D warnings，exit 0 即通过）
@@ -61,9 +63,19 @@ step() {
 }
 
 # ---------------------------------------------------------------------------
+# 0. 密钥形状
+# ---------------------------------------------------------------------------
+step "0/5 密钥形状（rust/scripts/check-secrets.sh）"
+if ! bash "$SCRIPT_DIR/check-secrets.sh"; then
+    echo "" >&2
+    echo "FAIL: 已跟踪的文件里有密钥形状。只删文件不够——已经提交过的密钥去服务商那边作废重发。" >&2
+    exit 1
+fi
+
+# ---------------------------------------------------------------------------
 # 1. rustfmt
 # ---------------------------------------------------------------------------
-step "1/4 cargo fmt --all -- --check"
+step "1/5 cargo fmt --all -- --check"
 if ! cargo fmt --all -- --check; then
     echo "" >&2
     echo "FAIL: 代码格式不符合 rustfmt。修复：cargo fmt --all" >&2
@@ -74,7 +86,7 @@ echo "ok: rustfmt 通过"
 # ---------------------------------------------------------------------------
 # 2. schema 新鲜度
 # ---------------------------------------------------------------------------
-step "2/4 schema 新鲜度（berry-schema vs schema/berry-protocol.schema.json）"
+step "2/5 schema 新鲜度（berry-schema vs schema/berry-protocol.schema.json）"
 if ! cargo run -q --locked -p berry-protocol --bin berry-schema > "$TMP_SCHEMA"; then
     echo "" >&2
     echo "FAIL: berry-schema 生成失败。" >&2
@@ -91,7 +103,7 @@ echo "ok: schema 与生成器一致"
 # ---------------------------------------------------------------------------
 # 3. clippy
 # ---------------------------------------------------------------------------
-step "3/4 cargo clippy --workspace --all-targets"
+step "3/5 cargo clippy --workspace --all-targets"
 CLIPPY_CMD=(cargo clippy --locked --workspace --all-targets)
 case "${BERRY_CHECK_STRICT_CLIPPY:-}" in
     1|true|TRUE|yes|YES)
@@ -113,9 +125,9 @@ echo "ok: clippy 通过"
 # 4. tests
 # ---------------------------------------------------------------------------
 if [ "$QUICK" -eq 1 ]; then
-    step "--quick: 跳过 4/4 cargo test --workspace"
+    step "--quick: 跳过 4/5 cargo test --workspace"
 else
-    step "4/4 cargo test --workspace --no-fail-fast"
+    step "4/5 cargo test --workspace --no-fail-fast"
 
     port_open() {
         local port="$1"

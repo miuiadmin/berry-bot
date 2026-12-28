@@ -53,6 +53,6 @@ systemctl show berry-rust-hub.service -p StartLimitBurst -p StartLimitIntervalUS
 systemctl is-active berry-rust-hub-watch.timer | sed 's/^/watch timer: /'
 systemctl is-active berry-rust-backup.timer | sed 's/^/backup timer: /'
 systemctl is-active berry-rust-alert.timer | sed 's/^/alert timer: /'
-if [ -f /etc/berry/alert.env ]; then echo "告警通道：/etc/berry/alert.env（$(grep -cE '^BERRY_ALERT_(SERVERCHAN_SENDKEY|WEBHOOK_URL)=' /etc/berry/alert.env) 项已配）"; else echo "告警通道：还没配（只记日志）——把 rust/deploy/env/alert.env.example 抄到 /etc/berry/alert.env 并填上 Server酱 SendKey 或 webhook，然后 /usr/local/sbin/berry-hub-alert --test"; fi
+if [ -f /etc/berry/alert.env ]; then echo "告警通道：/etc/berry/alert.env（$(grep -cE '^BERRY_ALERT_(SERVERCHAN_SENDKEY|WEBHOOK_URL|TELEGRAM_BOT_TOKEN)=' /etc/berry/alert.env) 项已配）"; else echo "告警通道：还没配（只记日志）——把 rust/deploy/env/alert.env.example 抄到 /etc/berry/alert.env 并填上 Server酱 SendKey、webhook 或 Telegram（主机直连不到 Telegram），然后 /usr/local/sbin/berry-hub-alert --test；密钥不进仓库"; fi
 systemctl list-timers berry-rust-backup.timer --no-pager 2>/dev/null | sed -n '2p' | awk '{print "  下一次备份：" $1, $2, $3}'
 ls -la --time-style='+%F %T' /opt/berry-rust/bin/berry-hub.last-good 2>/dev/null || echo "（还没有 last-good：等正在跑的构建服务满两分钟）"
