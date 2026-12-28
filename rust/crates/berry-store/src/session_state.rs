@@ -189,6 +189,12 @@ pub(crate) async fn project_event_in_tx(
     session_interaction_mode: Option<&str>,
     now: i64,
 ) -> Result<()> {
+    // Timeline-only events (a thinking delta, a settled message, a title
+    // change, ...) do not change the projection; loading and rewriting the
+    // whole state row for each of them is pure overhead on the hot path.
+    if !crate::projection::projection_affected(&event.payload) {
+        return Ok(());
+    }
     let mut projection = load_projection_in_tx(tx, session_id)
         .await?
         .unwrap_or_default();

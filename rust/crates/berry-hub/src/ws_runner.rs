@@ -731,13 +731,38 @@ async fn handle_events(
     // `hub.error{code:"session_not_owned"}`.
     let mut valid: Vec<(String, BerryEvent)> = Vec::new();
     let mut session_namespaces: HashMap<String, String> = HashMap::new();
+    #[derive(Clone)]
+    enum CachedSession {
+        Found {
+            machine_id: Option<String>,
+            namespace: String,
+        },
+        Missing,
+        Failed,
+    }
+    let mut session_cache: HashMap<String, CachedSession> = HashMap::new();
     for event in batch.events {
         let session_id = event.session_id.clone();
-        match state.store.get_session(&session_id).await {
-            Err(err) => {
-                tracing::warn!(error = %err, session_id = %session_id, "failed to look up session for event");
+        let cached = match session_cache.entry(session_id.clone()) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.get().clone(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let looked_up = match state.store.get_session(&session_id).await {
+                    Err(err) => {
+                        tracing::warn!(error = %err, session_id = %session_id, "failed to look up session for event");
+                        CachedSession::Failed
+                    }
+                    Ok(None) => CachedSession::Missing,
+                    Ok(Some(session)) => CachedSession::Found {
+                        machine_id: session.machine_id.clone(),
+                        namespace: session.namespace.clone(),
+                    },
+                };
+                entry.insert(looked_up).clone()
             }
-            Ok(None) => {
+        };
+        match cached {
+            CachedSession::Failed => {}
+            CachedSession::Missing => {
                 tracing::warn!(
                     session_id = %session_id,
                     event_id = %event.event_id,
@@ -753,24 +778,27 @@ async fn handle_events(
                 );
                 return send_value(out_tx, &n).await;
             }
-            Ok(Some(session)) => {
-                let machine_match = match (machine_id, session.machine_id.as_deref()) {
+            CachedSession::Found {
+                machine_id: owner_machine,
+                namespace: session_namespace,
+            } => {
+                let machine_match = match (machine_id, owner_machine.as_deref()) {
                     (Some(conn_machine), Some(owner)) => {
                         !owner.trim().is_empty() && owner == conn_machine
                     }
                     _ => false,
                 };
                 let namespace_match = match namespace {
-                    Some(conn_namespace) => conn_namespace == session.namespace.as_str(),
+                    Some(conn_namespace) => conn_namespace == session_namespace.as_str(),
                     None => false,
                 };
                 if !machine_match || !namespace_match {
                     tracing::warn!(
                         session_id = %session_id,
                         event_id = %event.event_id,
-                        session_machine = ?session.machine_id,
+                        session_machine = ?owner_machine,
                         conn_machine = ?machine_id,
-                        session_namespace = %session.namespace,
+                        session_namespace = %session_namespace,
                         conn_namespace = ?namespace,
                         "event rejected: session not owned by this runner connection"
                     );
@@ -791,7 +819,7 @@ async fn handle_events(
                 }
                 session_namespaces
                     .entry(session_id.clone())
-                    .or_insert_with(|| session.namespace.clone());
+                    .or_insert(session_namespace);
                 valid.push((session_id, event));
             }
         }

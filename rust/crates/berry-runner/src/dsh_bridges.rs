@@ -186,16 +186,20 @@ impl DshBridges {
         question: Option<QuestionSide>,
         on_stream: Option<OnStream>,
     ) -> Result<Self, String> {
-        std::fs::create_dir_all(&dir).map_err(|err| format!("{}: {err}", dir.display()))?;
-        let acp_session: Arc<Mutex<Option<String>>> = Arc::default();
-        let stop = CancellationToken::new();
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
+        // Each turn owns its own directory under the shared parent: dropping
+        // one turn's bridges must never remove another concurrent turn's
+        // plugin files.
+        let owned = dir.join(format!("turn-{}-{nanos:x}", std::process::id()));
+        std::fs::create_dir_all(&owned).map_err(|err| format!("{}: {err}", owned.display()))?;
+        let acp_session: Arc<Mutex<Option<String>>> = Arc::default();
+        let stop = CancellationToken::new();
         let question = match question {
             Some(side) => {
-                let bridge_dir = dir.join(format!("questions-{}-{nanos:x}", std::process::id()));
+                let bridge_dir = owned.join(format!("questions-{}-{nanos:x}", std::process::id()));
                 let patch_path = write_plugin(
                     &bridge_dir,
                     "answerer.mjs",
@@ -228,7 +232,7 @@ impl DshBridges {
         };
         let stream = match on_stream {
             Some(on_stream) => {
-                let bridge_dir = dir.join(format!("stream-{}-{nanos:x}", std::process::id()));
+                let bridge_dir = owned.join(format!("stream-{}-{nanos:x}", std::process::id()));
                 let patch_path = write_plugin(
                     &bridge_dir,
                     "streamer.mjs",
@@ -274,7 +278,7 @@ impl DshBridges {
             None => None,
         };
         Ok(Self {
-            dir,
+            dir: owned,
             question,
             stream,
             acp_session,
@@ -932,19 +936,26 @@ pub fn parse_stream_event(raw: &Value) -> Option<StreamEvent> {
     }
 }
 
+/// What the plugin's JavaScript measures: `String.length` counts UTF-16 code
+/// units, not UTF-8 bytes. A string the JS side cut at 64K units may be up to
+/// three times that many bytes.
+fn utf16_len(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
 fn bounded(value: &Value, max: usize) -> Option<String> {
     value
         .as_str()
-        .filter(|value| !value.is_empty() && value.len() <= max)
+        .filter(|value| !value.is_empty() && utf16_len(value) <= max)
         .map(String::from)
 }
 
-/// A string within `max`, or absent; a longer one, or of another kind, is
-/// nothing valid.
+/// A string within `max` (UTF-16 units), or absent; a longer one, or of
+/// another kind, is nothing valid.
 fn optional_bounded(value: Option<&Value>, max: usize) -> Option<Option<String>> {
     match value {
         None => Some(None),
-        Some(Value::String(text)) if text.len() <= max => Some(Some(text.clone())),
+        Some(Value::String(text)) if utf16_len(text) <= max => Some(Some(text.clone())),
         Some(_) => None,
     }
 }
@@ -959,7 +970,7 @@ fn optional_short(value: Option<&Value>, max: usize) -> Option<Option<String>> {
     match value {
         None => Some(None),
         Some(Value::Null) => None,
-        Some(Value::String(text)) if text.len() <= max => Some(Some(text.clone())),
+        Some(Value::String(text)) if utf16_len(text) <= max => Some(Some(text.clone())),
         Some(_) => None,
     }
 }
@@ -1235,6 +1246,18 @@ mod tests {
         );
         assert_eq!(
             parse_stream_event(
+                &json!({"type": "notice", "sessionId": "s1", "notice": {"kind": "compaction-end", "error": ""}})
+            ),
+            Some(StreamEvent::Notice {
+                session_id: "s1".into(),
+                notice: Notice::CompactionEnd {
+                    error: String::new(),
+                },
+            }),
+            "a compaction that finished is reported with an empty error"
+        );
+        assert_eq!(
+            parse_stream_event(
                 &json!({"type": "notice", "sessionId": "s1", "notice": {"kind": "model-retry", "retry": 2, "maxRetries": 3, "delayMs": 5000, "code": "ECONNRESET", "message": " socket hang up "}})
             ),
             Some(StreamEvent::Notice {
@@ -1248,6 +1271,67 @@ mod tests {
                 },
             })
         );
+    }
+
+    #[test]
+    fn bridge_text_limits_count_utf16_units_as_the_plugin_does() {
+        // 64K CJK characters are 64K UTF-16 units (what the plugin's
+        // `String.length` counts) but 192K UTF-8 bytes.
+        let at_limit = "汉".repeat(SNAPSHOT_MAX);
+        assert_eq!(at_limit.len(), SNAPSHOT_MAX * 3);
+        assert!(
+            parse_stream_event(&json!({
+                "type": "snapshot", "sessionId": "s1", "attemptId": "a1", "text": at_limit
+            }))
+            .is_some()
+        );
+        let over = "汉".repeat(SNAPSHOT_MAX + 1);
+        assert!(
+            parse_stream_event(&json!({
+                "type": "snapshot", "sessionId": "s1", "attemptId": "a1", "text": over
+            }))
+            .is_none()
+        );
+        // An emoji is one code point but two UTF-16 units.
+        let emoji = "😀".repeat(SNAPSHOT_MAX / 2);
+        assert!(utf16_len(&emoji) <= SNAPSHOT_MAX);
+        assert!(
+            parse_stream_event(&json!({
+                "type": "snapshot", "sessionId": "s1", "attemptId": "a1", "text": emoji
+            }))
+            .is_some()
+        );
+    }
+
+    #[tokio::test]
+    async fn dropping_one_turns_bridges_keeps_another_turns_files() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let parent = std::env::temp_dir().join(format!(
+            "berry-dsh-bridges-test-{}-{nanos:x}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&parent).unwrap();
+        let on_stream = || Arc::new(|_: StreamEvent| {}) as OnStream;
+        let first = DshBridges::start(parent.clone(), None, Some(on_stream()))
+            .await
+            .unwrap();
+        let second = DshBridges::start(parent.clone(), None, Some(on_stream()))
+            .await
+            .unwrap();
+        let second_patch = second.stream.as_ref().unwrap().patch_path.clone();
+        let second_dir = second_patch.parent().unwrap().to_path_buf();
+        assert_ne!(first.dir, second.dir);
+        drop(first);
+        assert!(
+            second_patch.exists(),
+            "another concurrent turn's bridge files must survive"
+        );
+        drop(second);
+        assert!(!second_dir.exists());
+        let _ = std::fs::remove_dir_all(&parent);
     }
 
     #[test]

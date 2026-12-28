@@ -333,7 +333,9 @@ impl AcpTurnState {
                 self.said_at.insert(kind, now);
                 // dsh says its compaction as a notice; the canonical events
                 // are said of it too, so it is shown as compaction everywhere.
-                match &notice {
+                // A successful end is only the canonical completed event: the
+                // failure notice is for an actual error.
+                let notice_text = match &notice {
                     crate::dsh_bridges::Notice::CompactionStart => {
                         let id = format!(
                             "dsh-compaction-{}",
@@ -350,6 +352,7 @@ impl AcpTurnState {
                             })
                             .with_item(format!("{id}-start")),
                         );
+                        Some(notice_message(&notice))
                     }
                     crate::dsh_bridges::Notice::CompactionEnd { error } => {
                         let id = self.dsh_compaction.take();
@@ -369,10 +372,13 @@ impl AcpTurnState {
                             AdapterEvent::new(ended)
                                 .with_item(format!("{}-end", id.unwrap_or_default())),
                         );
+                        (!error.is_empty()).then(|| notice_message(&notice))
                     }
-                    _ => {}
+                    _ => Some(notice_message(&notice)),
+                };
+                if let Some(text) = notice_text {
+                    emit_notice(events, &text);
                 }
-                emit_notice(events, &notice_message(&notice));
             }
             StreamEvent::Snapshot {
                 attempt_id,

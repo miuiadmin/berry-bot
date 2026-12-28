@@ -355,6 +355,27 @@ pub struct SessionStateProjection {
     pub diffs: Vec<DiffEntry>,
 }
 
+/// Whether an event can change the persisted `session_state` projection.
+/// Timeline-only events (stream snapshots/deltas, settled messages, title
+/// changes, task notices, unknown) are no-ops in
+/// [`SessionStateProjection::apply`]; the append path skips the projection
+/// load/save for them — a streaming delta burst must not rewrite a
+/// megabyte-sized state row for every delta.
+pub fn projection_affected(payload: &BerryEventPayload) -> bool {
+    !matches!(
+        payload,
+        BerryEventPayload::SessionTitleChanged { .. }
+            | BerryEventPayload::MessageSnapshot { .. }
+            | BerryEventPayload::MessageDelta { .. }
+            | BerryEventPayload::MessageSettled { .. }
+            | BerryEventPayload::ThinkingSnapshot { .. }
+            | BerryEventPayload::ThinkingDelta { .. }
+            | BerryEventPayload::ThinkingSettled { .. }
+            | BerryEventPayload::SessionTasksChanged { .. }
+            | BerryEventPayload::Unknown
+    )
+}
+
 impl SessionStateProjection {
     /// Fold the events of a session's current epoch (ascending `seq` order).
     pub fn rebuild_from_events<'a>(events: impl IntoIterator<Item = &'a BerryEvent>) -> Self {

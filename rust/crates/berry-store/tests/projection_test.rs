@@ -1007,7 +1007,13 @@ async fn projection_ignores_irrelevant_and_unknown_payloads() {
         )
         .await
         .unwrap();
-    let state = store.get_session_state(&sid).await.unwrap().unwrap();
+    // The state row is only written when an event actually changes the
+    // projection; reading it reads as the empty projection either way.
+    let state = store
+        .get_session_state(&sid)
+        .await
+        .unwrap()
+        .unwrap_or_default();
     assert!(state.goal.is_none());
     assert!(state.plan.is_none());
     assert!(state.workflows.is_empty());

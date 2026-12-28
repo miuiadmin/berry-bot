@@ -11,6 +11,16 @@ export function apply(ctx) {
 
     const INTERVAL_MS = 200
     const MAX_CHARS = 64 * 1024
+    // Text on the wire is measured and cut in UTF-16 code units (`String.length`
+    // and `slice`), as the runner also validates it; never leave half of a
+    // surrogate pair at the cut.
+    function clip(value) {
+        if (value.length <= MAX_CHARS) return value
+        let cut = value.slice(0, MAX_CHARS)
+        const last = cut.charCodeAt(cut.length - 1)
+        if (last >= 0xD800 && last <= 0xDBFF) cut = cut.slice(0, -1)
+        return cut
+    }
     // A tool-call argument stream never produces visible text, so a large or
     // degenerate one would otherwise be minutes of silence in Berry Bot while
     // DSH itself is still streaming. Speak once after it has been generating
@@ -193,12 +203,12 @@ export function apply(ctx) {
                 let touched = false
                 if (chunk.type === 'reasoning-delta' && typeof chunk.text === 'string' && chunk.text) {
                     if (current.reasoning.length < MAX_CHARS) {
-                        current.reasoning = (current.reasoning + chunk.text).slice(0, MAX_CHARS)
+                        current.reasoning = clip(current.reasoning + chunk.text)
                     }
                     touched = true
                 } else if (chunk.type === 'text-delta' && typeof chunk.text === 'string' && chunk.text) {
                     if (current.text.length < MAX_CHARS) {
-                        current.text = (current.text + chunk.text).slice(0, MAX_CHARS)
+                        current.text = clip(current.text + chunk.text)
                     }
                     touched = true
                 } else if (chunk.type === 'block-end') {
@@ -260,8 +270,12 @@ export function apply(ctx) {
             } else if (event.type === 'compaction/start') {
                 enqueue({ type: 'notice', sessionId, notice: { kind: 'compaction-start' } })
             } else if (event.type === 'compaction/end') {
-                const error = data.error === undefined ? '' : String(data.error && data.error.message ? data.error.message : data.error).slice(0, 400)
-                if (error) enqueue({ type: 'notice', sessionId, notice: { kind: 'compaction-end', error } })
+                const error = data.error === undefined || data.error === null
+                    ? ''
+                    : String(data.error && data.error.message ? data.error.message : data.error).slice(0, 400)
+                // Always said: an empty error means the compaction finished
+                // (the runner turns it into context.compaction.completed).
+                enqueue({ type: 'notice', sessionId, notice: { kind: 'compaction-end', error } })
             }
         } catch {}
     })
