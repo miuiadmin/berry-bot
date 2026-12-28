@@ -3,8 +3,8 @@
 //! While a runner turn is running and the hub WebSocket drops, events produced
 //! by the cancelled turn (and any other late events) must not be lost. Every
 //! outbound `runner.event` is appended to `<spool_dir>/events.jsonl` first
-//! (bounded by `BERRY_RUNNER_SPOOL_MAX_EVENTS` / `BERRY_RUNNER_SPOOL_MAX_BYTES`,
-//! oldest entries dropped first), then sent live as a `runner.event`
+//! (bounded by `BERRY_RUNNER_SPOOL_MAX_EVENTS` / `BERRY_RUNNER_SPOOL_MAX_BYTES`;
+//! streaming deltas are evicted first, durable events last), then sent live as a `runner.event`
 //! notification. A live event is removed from the spool only after the frame
 //! was written to the WebSocket socket (`Outbox::confirm_frame`). On reconnect,
 //! after `runner.hello` is accepted, pending spool entries are replayed in
@@ -23,7 +23,7 @@ use std::sync::Mutex;
 use std::time::SystemTime;
 
 use berry_protocol::protocol::methods;
-use berry_protocol::{AnyFrame, BerryEvent, RpcNotification, RunnerEventBatch};
+use berry_protocol::{AnyFrame, BerryEvent, BerryEventPayload, RpcNotification, RunnerEventBatch};
 use serde_json::json;
 use tokio::sync::mpsc;
 
@@ -31,11 +31,12 @@ use crate::util::lock_or_recover;
 
 /// Override the spool directory (`<state_dir>/spool` otherwise).
 pub const SPOOL_DIR_ENV: &str = "BERRY_RUNNER_SPOOL_DIR";
-/// Maximum number of events kept in the spool (default 5000).
+/// Maximum number of events kept in the spool (default 50000; the byte cap
+/// still bounds the file and memory).
 pub const SPOOL_MAX_EVENTS_ENV: &str = "BERRY_RUNNER_SPOOL_MAX_EVENTS";
 /// Maximum approximate bytes kept in the spool (default 64 MiB).
 pub const SPOOL_MAX_BYTES_ENV: &str = "BERRY_RUNNER_SPOOL_MAX_BYTES";
-pub const DEFAULT_SPOOL_MAX_EVENTS: usize = 5000;
+pub const DEFAULT_SPOOL_MAX_EVENTS: usize = 50_000;
 pub const DEFAULT_SPOOL_MAX_BYTES: usize = 64 * 1024 * 1024;
 /// Max events per replayed `runner.event` batch (protocol M-11 limit).
 pub const SPOOL_MAX_BATCH: usize = 256;
@@ -89,7 +90,23 @@ impl SpoolInner {
         while self.entries.len() > self.max_events
             || (self.approx_bytes > self.max_bytes && !self.entries.is_empty())
         {
-            if let Some(ev) = self.entries.pop_front() {
+            // A streaming delta is reconstructible from the settled text;
+            // settled messages, tool records, turn boundaries and the rest
+            // are not. Evict the oldest delta first, and only touch other
+            // events when no delta is left.
+            let index = self
+                .entries
+                .iter()
+                .position(|ev| {
+                    matches!(
+                        ev.payload,
+                        BerryEventPayload::MessageDelta { .. }
+                            | BerryEventPayload::ThinkingDelta { .. }
+                    )
+                })
+                .or_else(|| (!self.entries.is_empty()).then_some(0));
+            let Some(index) = index else { break };
+            if let Some(ev) = self.entries.remove(index) {
                 self.ids.remove(&ev.event_id);
                 self.approx_bytes = self.approx_bytes.saturating_sub(event_size(&ev));
                 self.dropped += 1;
