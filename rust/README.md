@@ -58,6 +58,7 @@ bash rust/scripts/check.sh --help   # 用法
 - 可在任意 cwd 运行（脚本内部 `cd` 到 `rust/`）。
 - **密钥形状**：`rust/scripts/check-secrets.sh`（同 `.githooks/pre-commit`）。
 - **迁移唯一**：`rust/scripts/check-migrations.sh` 查 `crates/berry-store/migrations/` 的 `NNNN_名称.sql` 编号唯一、从 1 连续、不换号不重号（2026-12-28 两个 `0020` 撞号让中枢 crash-loop 的教训）；换装前对生产库逐条比 SHA-384 的预检在 `deploy/scripts/host/hub-swap.sh`。
+- **迁移只增不改（CI）**：`rust/scripts/check-migration-history.sh` 相对 `HEAD^1` 查迁移目录没有已提交文件被修改/删除/改名（有就红；浅克隆跳过）；自测 `--self-test`。
 - **fmt**：`cargo fmt --all -- --check`；失败提示运行 `cargo fmt --all`。
 - **schema 新鲜度**：重新运行 `berry-schema` 到临时文件并与提交的 `schema/berry-protocol.schema.json` `diff -u`；失败提示重生成命令 `cargo run -q -p berry-protocol --bin berry-schema > schema/berry-protocol.schema.json`。
 - **clippy**：`cargo clippy --workspace --all-targets`，默认**不加** `-D warnings`（既有风格 warning 不阻断，exit 0 即通过）；需要严格时设 `BERRY_CHECK_STRICT_CLIPPY=1`（追加 `-- -D warnings`）。

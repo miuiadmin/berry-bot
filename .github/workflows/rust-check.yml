@@ -41,6 +41,9 @@ jobs:
             BERRY_TEST_MYSQL_URL: mysql://root:root@127.0.0.1:33307/berry_test
         steps:
             - uses: actions/checkout@v4
+              with:
+                  # HEAD^1 用作「迁移只增不改」检查的基线（浅克隆只有 1 个提交时会跳过）
+                  fetch-depth: 2
             - uses: dtolnay/rust-toolchain@stable
               with:
                   components: rustfmt, clippy
@@ -52,6 +55,11 @@ jobs:
             # --no-fail-fast. The only #[ignore] is the manual live Web Push test.
             - name: check.sh (fmt + schema + clippy + workspace tests with MySQL)
               run: bash rust/scripts/check.sh
+            # 迁移只增不改的历史检查（K3-6）：相对 HEAD^1 没有已提交的迁移被修改/删除/改名；自带自检。
+            - name: migrations are add-only (committed migration files unmodified)
+              run: |
+                  bash rust/scripts/check-migration-history.sh --self-test
+                  bash rust/scripts/check-migration-history.sh --base HEAD^1
             # 部署/迁移脚本的沙盒自测（假 systemctl/curl/mysql；不需要 docker）：backup 裁剪不删根、
             # hub-swap 迁移预检的四种拒绝、web-swap 回滚、hub-rollback 迁移快照对账与回滚成功。
             - name: deploy / migration script self-tests (sandbox)
