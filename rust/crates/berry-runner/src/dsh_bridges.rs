@@ -551,9 +551,12 @@ async fn respond(stream: &mut TcpStream, reply: Reply) -> std::io::Result<()> {
 // ---------------------------------------------------------------------------
 
 /// Answer one `POST /question`: the body is `{sessionId, questions,
-/// toolCallId?}`. Anything else, or another session than the one this process
-/// serves, is refused; a cancelled question is an error, which the plugin
-/// takes as "nobody answered" — a denial is an answer.
+/// toolCallId?}`. Anything else is refused, as is any question before this
+/// process has opened its session. A subagent child asks under its own session
+/// id; the bridge is process-scoped and its token lives only inside this dsh,
+/// so any established session of the process is accepted into the main
+/// session's question channel. A cancelled question is an error, which the
+/// plugin takes as "nobody answered" — a denial is an answer.
 async fn answer_question(
     side: QuestionSide,
     acp_session: Arc<Mutex<Option<String>>>,
@@ -572,11 +575,13 @@ async fn answer_question(
     let (Some(session), Some(questions)) = (session, questions) else {
         return Reply::status(400);
     };
+    if session.is_empty() || session.len() > ID_MAX {
+        return Reply::status(400);
+    }
     if acp_session
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .as_deref()
-        != Some(session)
+        .is_none()
     {
         return Reply::status(400);
     }
