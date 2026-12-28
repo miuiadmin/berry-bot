@@ -52,3 +52,7 @@ jobs:
             # --no-fail-fast. The only #[ignore] is the manual live Web Push test.
             - name: check.sh (fmt + schema + clippy + workspace tests with MySQL)
               run: bash rust/scripts/check.sh
+            # 部署/迁移脚本的沙盒自测（假 systemctl/curl/mysql；不需要 docker）：backup 裁剪不删根、
+            # hub-swap 迁移预检的四种拒绝、web-swap 回滚、hub-rollback 迁移快照对账与回滚成功。
+            - name: deploy / migration script self-tests (sandbox)
+              run: bash rust/deploy/scripts/selftest.sh

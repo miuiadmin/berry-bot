@@ -16,17 +16,18 @@
 #         3 迁移预检不过（没有换）；4 另一个换装正在进行；5 参数或文件不对。
 set -euo pipefail
 
-BIN_DIR=/opt/berry-rust/bin
-UNIT=berry-rust-hub.service
-RESCUE_UNIT=berry-rust-hub-rescue.service
-ENV_FILE=/etc/berry/hub.env
+# 默认值是生产主机上的路径；BERRY_HUB_* 覆盖只给 selftest.sh（沙盒）用。
+BIN_DIR="${BERRY_HUB_BIN_DIR:-/opt/berry-rust/bin}"
+UNIT="${BERRY_HUB_UNIT:-berry-rust-hub.service}"
+RESCUE_UNIT="${BERRY_HUB_RESCUE_UNIT:-berry-rust-hub-rescue.service}"
+ENV_FILE="${BERRY_HUB_ENV_FILE:-/etc/berry/hub.env}"
 HEALTH_URL="${BERRY_HUB_HEALTH_URL:-http://127.0.0.1:8787/health}"
 PUBLIC_URL="${BERRY_HUB_PUBLIC_URL:-https://berry.ucyy.cn}"
-MYSQL=/opt/mysql-berry/bin/mysql
-LEDGER=/opt/berry-rust/deploys.log
-LOCK=/run/berry-hub-swap.lock
-GATE_SECS=30      # 最多等这么久看到健康
-GATE_SOAK=8       # 并且要连续健康这么久，才算过了门禁
+MYSQL="${BERRY_HUB_MYSQL:-/opt/mysql-berry/bin/mysql}"
+LEDGER="${BERRY_HUB_LEDGER:-/opt/berry-rust/deploys.log}"
+LOCK="${BERRY_HUB_LOCK:-/run/berry-hub-swap.lock}"
+GATE_SECS="${BERRY_HUB_GATE_SECS:-30}"      # 最多等这么久看到健康
+GATE_SOAK="${BERRY_HUB_GATE_SOAK:-8}"       # 并且要连续健康这么久，才算过了门禁
 # 令牌先抹掉再看日志（web 的 JWT、websocket 的 token=、hub.env 里的 URL/密钥）
 REDACT='s/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/<jwt>/g; s/(token=)[A-Za-z0-9._-]+/\1<redacted>/g; s/(BERRY_[A-Z_]*(KEY|SECRET|PASSWORD|TOKEN|URL)=).*/\1<redacted>/g'
 

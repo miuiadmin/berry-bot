@@ -33,8 +33,8 @@ MYSQL="${BERRY_HUB_MYSQL:-/opt/mysql-berry/bin/mysql}"
 LEDGER="${BERRY_HUB_LEDGER:-/opt/berry-rust/deploys.log}"
 LOCK="${BERRY_HUB_LOCK:-/run/berry-hub-swap.lock}"
 MIG_ROOT="${BERRY_HUB_MIGRATIONS_ROOT:-/opt/berry-rust/migrations}"
-GATE_SECS=30
-GATE_SOAK=8
+GATE_SECS="${BERRY_HUB_GATE_SECS:-30}"
+GATE_SOAK="${BERRY_HUB_GATE_SOAK:-8}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REDACT='s/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/<jwt>/g; s/(token=)[A-Za-z0-9._-]+/\1<redacted>/g; s/(BERRY_[A-Z_]*(KEY|SECRET|PASSWORD|TOKEN|URL)=).*/\1<redacted>/g'
 
