@@ -2,6 +2,7 @@ import { AssistantRuntimeProvider, useLocalRuntime, useAuiState, type AssistantR
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { SortableComposerAttachments } from './SortableComposerAttachments'
+import { I18nProvider } from '@/lib/i18n-context'
 import { reconcileAttachmentOrder } from '@/lib/attachmentOrder'
 
 const previewUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP1sAAAAASUVORK5CYII='
@@ -39,7 +40,11 @@ function Attachments(props: HarnessProps) {
 function Harness(props: HarnessProps) {
     const runtime = useLocalRuntime(model, { adapters: { attachments: attachmentAdapter } })
     props.runtimeRef.current = runtime
-    return <AssistantRuntimeProvider runtime={runtime}><Attachments {...props} /></AssistantRuntimeProvider>
+    return (
+        <I18nProvider>
+            <AssistantRuntimeProvider runtime={runtime}><Attachments {...props} /></AssistantRuntimeProvider>
+        </I18nProvider>
+    )
 }
 
 async function setup() {

@@ -199,7 +199,13 @@ describe('useMessages telemetry', () => {
 
         const slow = eventsOf('load_slow')
         expect(slow).toHaveLength(1)
-        expect(slow[0]).toMatchObject({ phase: 'session-detail', durationMs: 3_500, fromCache: false })
+        // The observation settles on the store's publication (next frame) or
+        // the 500 ms poll, so the duration is quantized at/after the 3.5 s
+        // response rather than exactly 3,500 ms.
+        expect(slow[0]).toMatchObject({ phase: 'session-detail', fromCache: false })
+        const durationMs = (slow[0] as { durationMs?: number }).durationMs ?? 0
+        expect(durationMs).toBeGreaterThanOrEqual(3_500)
+        expect(durationMs).toBeLessThan(4_500)
         expectSchemaValid('load_slow', slow[0])
     })
 
