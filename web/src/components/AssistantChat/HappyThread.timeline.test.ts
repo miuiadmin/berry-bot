@@ -48,6 +48,32 @@ describe('reading anchor drift compensation wiring', () => {
         expect(compensator).toContain('tracker.compensationFor(')
         expect(compensator).toContain('if (pendingScrollRef.current) return')
         expect(compensator).toContain("if (historyLoaderRef.current.phase === 'awaiting-render') return")
+        expect(compensator).toContain('if (tailScrollInProgressRef.current || searchTargetHistoryLockRef.current) return')
+    })
+
+    it('a window that lands on a reader who is not at the tail keeps their place', () => {
+        const keeper = sliceFrom(
+            'const keepTheReaderPlace = useCallback((',
+            'useLayoutEffect(() => {\n        const forwardAnchor'
+        )
+        expect(keeper).toContain('readingAnchorShiftPx(')
+        expect(keeper).toContain('scrollTopAtDistanceFromTail(')
+        expect(keeper).toContain('scrollInputAtRef.current >= leftTail.appliedAt')
+
+        const applied = sliceFrom(
+            'const leftTail = tailWindowRef.current',
+            'appliedMessagesVersion,\n        appliedHistoryVersion,'
+        )
+        expect(applied).toContain('else {\n            keepTheReaderPlace(viewport, leftTail)\n        }')
+        expect(applied).toContain('tailWindowRef.current = {\n                appliedAt: Date.now(),')
+        // The thread's own placements (both ends of an older-page restore) are recorded as the reader's
+        // place, so the keeper does not read its own doing as drift and move the viewport twice.
+        expect(applied.match(/adoptReadingAnchorRef\.current\(\)/g)).toHaveLength(2)
+        const forward = sliceFrom(
+            'const forwardAnchor = pendingForwardAnchorRef.current',
+            '}, [appliedHistoryVersion])'
+        )
+        expect(forward).toContain('adoptReadingAnchorRef.current()')
     })
 
     it('resolves anchors through the source-message fallback (cross-page group merges)', () => {

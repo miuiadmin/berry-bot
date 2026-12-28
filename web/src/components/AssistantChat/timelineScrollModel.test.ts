@@ -12,7 +12,9 @@ import {
     nextLatencyEma,
     predictivePreloadMarginPx,
     rawMessageIdFromRowId,
-    resolveScrollAnchorTarget
+    readingAnchorShiftPx,
+    resolveScrollAnchorTarget,
+    scrollTopAtDistanceFromTail
 } from './timelineScrollModel'
 
 afterEach(() => {
@@ -40,11 +42,30 @@ describe('ReadingAnchorTracker', () => {
         expect(tracker.compensationFor({ id: 'row-8', topOffset: 120 }, 900, { viewportHeight: 600 })).toBe(-300)
     })
 
-    it('never fights a reader who scrolled since the record', () => {
+    it('takes the reader\'s own movement out: a fling still running when the rows land is not drift', () => {
+        const tracker = new ReadingAnchorTracker()
+        // Measured 2026-12-28 on a phone-like open: the finger had lifted, its fling still creeping
+        // (5318 → 5276), when two rows landed 637 px above the row being read.
+        tracker.record({ id: 'row-8', topOffset: -825 }, 5318)
+        expect(tracker.compensationFor({ id: 'row-8', topOffset: -146 }, 5276, { viewportHeight: 725 })).toBe(637)
+        // The reader scrolled up 250 px and an image above the row added 50 more: only the 50 is the content's.
+        tracker.record({ id: 'row-8', topOffset: 120 }, 900)
+        expect(tracker.compensationFor({ id: 'row-8', topOffset: 420 }, 650, { viewportHeight: 600 })).toBe(50)
+    })
+
+    it('adopts a position the reader moved to when the content did not change', () => {
         const tracker = new ReadingAnchorTracker()
         tracker.record({ id: 'row-8', topOffset: 120 }, 900)
-        // The reader moved (or any programmatic scroll ran): adopt, don't drag.
-        expect(tracker.compensationFor({ id: 'row-8', topOffset: 420 }, 650, { viewportHeight: 600 })).toBeNull()
+        // Up 250 px: the row sits 250 px lower in the viewport, and nothing else moved.
+        expect(tracker.compensationFor({ id: 'row-8', topOffset: 370 }, 650, { viewportHeight: 600 })).toBeNull()
+    })
+
+    it('does not compensate across more movement than a gesture accounts for', () => {
+        const tracker = new ReadingAnchorTracker()
+        tracker.record({ id: 'row-8', topOffset: 120 }, 900)
+        // More than a viewport since the record is a scroll the thread itself made (a page restore that
+        // did not record again), not the reader: guessing would move them twice.
+        expect(tracker.compensationFor({ id: 'row-8', topOffset: 420 }, 200, { viewportHeight: 600 })).toBeNull()
     })
 
     it('ignores drift for a different row and sub-pixel noise', () => {
@@ -67,9 +88,30 @@ describe('ReadingAnchorTracker', () => {
         tracker.record({ id: 'row-8', topOffset: 120 }, 900)
         tracker.record(null, 900)
         expect(tracker.anchorId).toBeNull()
+        expect(tracker.peek()).toBeNull()
         tracker.record({ id: 'row-9', topOffset: 10 }, 50)
+        expect(tracker.peek()).toEqual({ id: 'row-9', topOffset: 10, scrollTop: 50 })
         tracker.reset()
         expect(tracker.anchorId).toBeNull()
+    })
+
+    it('readingAnchorShiftPx: the row\'s place in the content, the viewport\'s movement taken out', () => {
+        // Same numbers as the fling case above, read one way: where the row sits in the content went
+        // from 5318 − 825 = 4493 to 5276 − 146 = 5130.
+        expect(readingAnchorShiftPx({ topOffset: -825, scrollTop: 5318 }, -146, 5276)).toBe(637)
+        // No content change, reader moved: 900 + 120 = 650 + 370.
+        expect(readingAnchorShiftPx({ topOffset: 120, scrollTop: 900 }, 370, 650)).toBe(0)
+        // Rows removed above the row.
+        expect(readingAnchorShiftPx({ topOffset: 420, scrollTop: 900 }, 120, 900)).toBe(-300)
+    })
+
+    it('scrollTopAtDistanceFromTail: the same distance above a new tail, never above its top', () => {
+        // The open's first page: 789 px of rows in a 725 px viewport, read 53 px up from its end (scrollTop 11);
+        // the reconcile's window is 6355 px. The reader is put 53 px above the new tail, not at its top.
+        expect(scrollTopAtDistanceFromTail(789, 725, 53)).toBe(11)
+        expect(scrollTopAtDistanceFromTail(6355, 725, 53)).toBe(5577)
+        expect(scrollTopAtDistanceFromTail(6355, 725, 20_000)).toBe(0)
+        expect(scrollTopAtDistanceFromTail(6355, 725, -4)).toBe(5630)
     })
 })
 

@@ -20,6 +20,12 @@
 export const READING_ANCHOR_COMPENSATE_MIN_PX = 1
 /** Drift larger than this many viewport heights is a replaced window, not layout churn. */
 export const READING_ANCHOR_COMPENSATE_MAX_VIEWPORTS = 4
+/**
+ * Viewport movement since the record that still reads as the reader's own (the tail of a released finger's
+ * fling, a wheel tick still arriving). More is a scroll the thread itself made or a swapped window, and the
+ * record says nothing about it.
+ */
+export const READING_ANCHOR_MOVE_MAX_VIEWPORTS = 1
 /** Base preload margin (the previous fixed trigger distance). */
 export const HISTORY_PRELOAD_MARGIN_PX = 200
 /** Cap for the predictive preload margin: roughly one screen. */
@@ -38,8 +44,10 @@ export type ReadingAnchorSample = { id: string; topOffset: number } | null
 /**
  * Holds the last reading anchor (the row the reader is looking at, and its
  * offset from the viewport top) together with the scrollTop it was captured
- * at. `compensationFor` then distinguishes "content above moved" (compensate)
- * from "the user scrolled" (adopt the new position, never fight the reader).
+ * at. `compensationFor` then tells how far the row's own place in the
+ * content moved — what appeared above it — with the reader's movement
+ * since taken out, so that the reader is kept on their row whether or not
+ * a fling of theirs was still running when the content changed.
  */
 export class ReadingAnchorTracker {
     private sample: { id: string; topOffset: number; scrollTop: number } | null = null
@@ -47,6 +55,11 @@ export class ReadingAnchorTracker {
     /** The row currently pinned, or null while the tail is being followed. */
     get anchorId(): string | null {
         return this.sample?.id ?? null
+    }
+
+    /** The last record as it stands: the row, its offset and the scrollTop it was read at. */
+    peek(): { id: string; topOffset: number; scrollTop: number } | null {
+        return this.sample
     }
 
     record(anchor: ReadingAnchorSample, scrollTop: number): void {
@@ -62,12 +75,13 @@ export class ReadingAnchorTracker {
     }
 
     /**
-     * The scrollTop delta that would restore the recorded anchor to its
-     * recorded offset, or null when the change must not be compensated:
-     * no recorded anchor, the anchor row is gone, a scroll happened since
-     * the record (user or programmatic — both are the reader's move), the
-     * drift is sub-pixel noise, or the drift is too large to be layout
-     * churn (the window was replaced; guessing would jump the reader).
+     * The scrollTop delta that keeps the recorded row where the reader's
+     * own movement since the record leaves it, or null when the change must
+     * not be compensated: no recorded anchor, another row is the one being
+     * read now, the viewport moved more than a gesture accounts for since
+     * the record, the row did not move in the content, or it moved too far
+     * to be layout churn (the window was replaced; guessing would jump the
+     * reader).
      */
     compensationFor(
         measured: ReadingAnchorSample,
@@ -76,12 +90,40 @@ export class ReadingAnchorTracker {
     ): number | null {
         const sample = this.sample
         if (!sample || !measured || measured.id !== sample.id) return null
-        if (currentScrollTop !== sample.scrollTop) return null
-        const delta = measured.topOffset - sample.topOffset
+        const moved = currentScrollTop - sample.scrollTop
+        if (Math.abs(moved) > Math.max(1, options.viewportHeight) * READING_ANCHOR_MOVE_MAX_VIEWPORTS) return null
+        const delta = readingAnchorShiftPx(sample, measured.topOffset, currentScrollTop)
         if (Math.abs(delta) < READING_ANCHOR_COMPENSATE_MIN_PX) return null
         if (Math.abs(delta) > Math.max(1, options.viewportHeight) * READING_ANCHOR_COMPENSATE_MAX_VIEWPORTS) return null
         return delta
     }
+}
+
+/**
+ * How far a row's own place in the content moved since it was recorded:
+ * what appeared or vanished above its top, with the viewport's movement
+ * since (the reader's scroll) taken out. Adding it to scrollTop keeps
+ * whatever the reader had scrolled to on that row.
+ */
+export function readingAnchorShiftPx(
+    sample: { topOffset: number; scrollTop: number },
+    rowTopOffset: number,
+    currentScrollTop: number
+): number {
+    return (currentScrollTop - sample.scrollTop) + (rowTopOffset - sample.topOffset)
+}
+
+/**
+ * The scrollTop that puts a viewport `fromTail` px above the end of a
+ * window: a reader who left the tail by that much is kept that far from
+ * the next window's tail.
+ */
+export function scrollTopAtDistanceFromTail(
+    scrollHeight: number,
+    clientHeight: number,
+    fromTail: number
+): number {
+    return Math.max(0, scrollHeight - clientHeight - Math.max(0, fromTail))
 }
 
 /** Tracks recent scrollTop samples to estimate upward scroll velocity. */

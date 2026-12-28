@@ -48,13 +48,17 @@ import {
     HISTORY_PRELOAD_MARGIN_PX,
     MAX_PRELOAD_MARGIN_PX,
     MIN_COVERAGE_PROGRESS_PX,
+    READING_ANCHOR_COMPENSATE_MIN_PX,
+    READING_ANCHOR_MOVE_MAX_VIEWPORTS,
     ReadingAnchorTracker,
     ShortWindowAutoPageBudget,
     UpwardVelocityTracker,
     forwardPageRequestAllowed,
     nextLatencyEma,
     predictivePreloadMarginPx,
-    resolveScrollAnchorTarget
+    readingAnchorShiftPx,
+    resolveScrollAnchorTarget,
+    scrollTopAtDistanceFromTail
 } from './timelineScrollModel'
 import { useSessionInputTranslation } from '@/hooks/useSessionInputTranslation'
 import { useMinuteTick } from '@/hooks/useMinuteTick'
@@ -1085,6 +1089,12 @@ export const HappyThread = memo(function HappyThread(props: {
     const needsViewportCoverageRef = useRef<(options?: { includePreloadMargin?: boolean }) => boolean>(() => false)
     /** Re-evaluates the gesture park; assigned by the scroll-tracking effect. */
     const syncGestureParkRef = useRef<() => void>(() => {})
+    /**
+     * Records where the viewport is as the reader's own place (the row in view and the scrollTop) for the
+     * reading anchor keeper; assigned by the resize-tracking effect. The thread calls it after it places the
+     * viewport itself — a page restore, a kept place — so that the keeper does not read its doing as drift.
+     */
+    const adoptReadingAnchorRef = useRef<() => void>(() => {})
     const checkVisibleReceipt = useSelectedSessionSeen(props.sessionId,
         !props.isSyncingTail && !props.messagesWarning ? props.readThroughRevision : undefined,
         props.session.readState?.version, viewportRef, messagesRef)
@@ -1096,6 +1106,11 @@ export const HappyThread = memo(function HappyThread(props: {
     const scrollInputAtRef = useRef(0)
     /** When the thread last put the viewport at the tail itself, or applied a new window. */
     const tailPinnedAtRef = useRef(0)
+    /**
+     * The last window this thread put at the tail, and when. A reader who scrolls away from it before the
+     * next window lands is kept the same distance from that window's tail (`keepTheReaderPlace`).
+     */
+    const tailWindowRef = useRef<{ appliedAt: number; maxScrollTop: number } | null>(null)
     const sessionIdRef = useRef(props.sessionId)
     const userCancelledInitialTailRef = useRef(false)
     const initialTargetMessageIdRef = useRef(Boolean(props.initialTargetMessageId?.trim()))
@@ -2160,6 +2175,7 @@ export const HappyThread = memo(function HappyThread(props: {
         setShowScrollToBottom(false)
         autoScrollEnabledRef.current = true
         tailScrollInProgressRef.current = false
+        tailWindowRef.current = null
         lastScrollTopRef.current = viewportRef.current?.scrollTop ?? 0
         atBottomRef.current = true
         if (hasInitialSearchTarget) {
@@ -3049,6 +3065,11 @@ export const HappyThread = memo(function HappyThread(props: {
         let anchor = captureReadingAnchor()
         let lastWidth = content.getBoundingClientRect().width
         let scrollFrame: number | null = null
+        // The thread's own placements (a page restore, a kept place) become the reader's place.
+        adoptReadingAnchorRef.current = () => {
+            anchor = captureReadingAnchor()
+            readingAnchorTrackerRef.current?.record(anchor, viewport.scrollTop)
+        }
         const handleScroll = () => {
             if (scrollFrame !== null) return
             scrollFrame = requestAnimationFrame(() => {
@@ -3085,6 +3106,8 @@ export const HappyThread = memo(function HappyThread(props: {
             // lands; anything it does is not reading drift.
             if (pendingScrollRef.current) return
             if (historyLoaderRef.current.phase === 'awaiting-render') return
+            // A smooth jump to the tail is on its way; a search jump owns the viewport.
+            if (tailScrollInProgressRef.current || searchTargetHistoryLockRef.current) return
             const target = resolveScrollAnchorTarget(viewport, { id: anchorId })
             if (!target) return
             const viewportRect = viewport.getBoundingClientRect()
@@ -3199,7 +3222,73 @@ export const HappyThread = memo(function HappyThread(props: {
             viewport.removeEventListener('scroll', handleScroll)
             if (scrollFrame !== null) cancelAnimationFrame(scrollFrame)
             if (resizeFrame !== null) cancelAnimationFrame(resizeFrame)
+            adoptReadingAnchorRef.current = () => {}
         }
+    }, [])
+
+    /**
+     * A window landed while the reader is not following the tail. Browser scroll anchoring is off for the
+     * rows, so nothing else keeps what they are looking at:
+     *
+     *  - content that appeared above their row, however much, is taken out again while they are scrolling:
+     *    a reconcile page prepending older rows, a tool group and a stretch of reasoning that render a
+     *    moment after the page they belong to (2026-12-28: a reader whose released finger's fling was still
+     *    creeping was carried 637 px off what they were reading — the reading anchor keeper read the
+     *    fling as the reader's own move and stood aside);
+     *  - a tail that moved away below them is not left at that distance: the open's first page is a short
+     *    preview of the tail (a few event cards) and its reconcile puts the real tail thousands of px
+     *    lower. A reader who had scrolled up from the preview stayed where the preview's top was — parked
+     *    at the top of the loaded history, 6267 px from the newest. They are kept the distance from the
+     *    tail they chose.
+     *
+     * Whatever this does is recorded again as the reader's own place, so the keeper does not add to it.
+     */
+    const keepTheReaderPlace = useCallback((
+        viewport: HTMLElement,
+        leftTail: { appliedAt: number; maxScrollTop: number } | null
+    ) => {
+        // A search jump owns the viewport; a smooth jump to the tail is on its way there.
+        if (searchTargetHistoryLockRef.current || tailScrollInProgressRef.current) return
+        const settle = () => {
+            lastScrollTopRef.current = viewport.scrollTop
+            adoptReadingAnchorRef.current()
+        }
+        const sample = readingAnchorTrackerRef.current?.peek()
+        const target = sample ? resolveScrollAnchorTarget(viewport, { id: sample.id }) : null
+        if (sample && target) {
+            const moved = viewport.scrollTop - sample.scrollTop
+            if (Math.abs(moved) > Math.max(1, viewport.clientHeight) * READING_ANCHOR_MOVE_MAX_VIEWPORTS) {
+                // More movement than a gesture accounts for since the row was recorded: a scroll the thread
+                // itself made. It stands.
+                settle()
+                return
+            }
+            const shift = readingAnchorShiftPx(
+                sample,
+                target.getBoundingClientRect().top - viewport.getBoundingClientRect().top,
+                viewport.scrollTop
+            )
+            if (shift !== 0) {
+                if (Date.now() - scrollInputAtRef.current < SCROLL_INPUT_RECENCY_MS) {
+                    viewport.scrollTop += shift
+                    settle()
+                }
+                // Otherwise the row's move is the keeper's to judge, on its own frame: its record stands.
+                return
+            }
+        }
+        if (leftTail && scrollInputAtRef.current >= leftTail.appliedAt) {
+            const fromTail = leftTail.maxScrollTop - viewport.scrollTop
+            // Below that tail (a negative distance) the numbers are not the reader's: nothing to keep.
+            if (fromTail >= 0) {
+                viewport.scrollTop = scrollTopAtDistanceFromTail(
+                    viewport.scrollHeight,
+                    viewport.clientHeight,
+                    fromTail
+                )
+            }
+        }
+        settle()
     }, [])
 
     useLayoutEffect(() => {
@@ -3210,6 +3299,8 @@ export const HappyThread = memo(function HappyThread(props: {
                 lastScrollTopRef.current = forwardViewport.scrollTop
             }
             pendingForwardAnchorRef.current = null
+            // The thread itself placed the viewport: that is the reader's place now, not drift.
+            adoptReadingAnchorRef.current()
         }
     }, [appliedHistoryVersion])
 
@@ -3222,6 +3313,9 @@ export const HappyThread = memo(function HappyThread(props: {
         // A new window is in the DOM: whatever moves the viewport from here,
         // without the reader's input, moves it as the content's doing.
         tailPinnedAtRef.current = Date.now()
+        // The tail the reader may have left is the one the last application put them at, this one's until now.
+        const leftTail = tailWindowRef.current
+        tailWindowRef.current = null
         if (pending) {
             if (
                 pending.targetHistoryVersion === null
@@ -3269,6 +3363,8 @@ export const HappyThread = memo(function HappyThread(props: {
             const loaderState = historyLoaderRef.current
             if (loaderState.runId !== pending.runId || loaderState.phase !== 'awaiting-render') {
                 pendingScrollRef.current = null
+                // The thread placed the viewport for this page: the reader's place now, not drift.
+                adoptReadingAnchorRef.current()
                 return
             }
             // A fast fling that hit the old edge of the window can still carry
@@ -3283,6 +3379,8 @@ export const HappyThread = memo(function HappyThread(props: {
             if (loaderState.source === 'user') {
                 cancelResidualScrollMomentum(viewport)
             }
+            // The thread placed the viewport for this page: the reader's place now, not drift.
+            adoptReadingAnchorRef.current()
             lastScrollTopRef.current = viewport.scrollTop
             // Renewed automatic demand must show upward progress past this
             // position (see renewCoverageDemand): momentum scrolling does,
@@ -3303,19 +3401,25 @@ export const HappyThread = memo(function HappyThread(props: {
             settlePendingLoad('loaded')
             return
         }
-        if (
-            !searchTargetHistoryLockRef.current
+        const followsTail = !searchTargetHistoryLockRef.current
             && atBottomRef.current
             && autoScrollEnabledRef.current
             && !hasBlockingScrollRestore()
-        ) {
+        if (followsTail) {
             scrollToBottomInstant()
+            tailWindowRef.current = {
+                appliedAt: Date.now(),
+                maxScrollTop: viewport.scrollHeight - viewport.clientHeight,
+            }
+        } else {
+            keepTheReaderPlace(viewport, leftTail)
         }
     }, [
         appliedMessagesVersion,
         appliedHistoryVersion,
         scrollToBottomInstant,
         hasBlockingScrollRestore,
+        keepTheReaderPlace,
         settlePendingLoad,
         clearFailureRetryTimer
     ])
@@ -3359,6 +3463,10 @@ export const HappyThread = memo(function HappyThread(props: {
             && !hasBlockingScrollRestore()
         ) {
             scrollToBottomInstant()
+            tailWindowRef.current = {
+                appliedAt: Date.now(),
+                maxScrollTop: viewport.scrollHeight - viewport.clientHeight,
+            }
         }
         const list = messageListRef.current
         if (!list || row.dataset.berryLocalSend !== 'true' || arrivalsPlayed.current.has(row)) return
