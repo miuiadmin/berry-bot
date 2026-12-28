@@ -6531,6 +6531,27 @@
       "title": "ClientSubscribeParams",
       "type": "object"
     },
+    "ClientSubscribeScopeParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`client.subscribe` for a scope rather than for one session: the sessions\nof a namespace (`scope: \"namespace\"`). An administrator that names no\nnamespace is told of every namespace's; another caller is told only of its\nown, whichever it names.",
+      "properties": {
+        "namespace": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scope": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "title": "ClientSubscribeScopeParams",
+      "type": "object"
+    },
     "CommandRequest": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
@@ -14947,6 +14968,43 @@
       "title": "HubHello",
       "type": "object"
     },
+    "HubSessionsChanged": {
+      "$defs": {
+        "SessionListChange": {
+          "properties": {
+            "reasons": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "sessionId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sessionId",
+            "reasons"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`hub.sessions.changed`: the sessions of the subscriber's scope whose row\nin a session list changed since the last such notice, and how — a turn\nbegan or ended, a title, a pin, a prompt, the session itself made or\nremoved. The client reads their rows again.",
+      "properties": {
+        "sessions": {
+          "items": {
+            "$ref": "#/$defs/SessionListChange"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "sessions"
+      ],
+      "title": "HubSessionsChanged",
+      "type": "object"
+    },
     "HubSettingsDto": {
       "$defs": {
         "PeerSpawnDefaults": {
@@ -17113,11 +17171,12 @@
           ]
         },
         "metadata": {
-          "default": null
+          "default": null,
+          "description": "A JSON merge patch (RFC 7396) of the session's metadata, merged in the\nstore: each named key takes the value sent and every other key stays as\nit is; `null` removes a key, and an object is merged into the one held\nunder its name. A writer that names one key never takes the others."
         },
         "metadataPatch": {
           "default": null,
-          "description": "Top-level metadata keys to merge atomically (`null` removes a key),\nwithout replacing keys other writers own. Takes effect after `metadata`\nwhen both are sent."
+          "description": "The same merge under its own name, for a caller that says it is\npatching; applied after `metadata` when both are sent."
         },
         "model": {
           "default": null,

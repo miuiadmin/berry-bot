@@ -1,7 +1,9 @@
 //! Client WebSocket endpoint (`/ws/v1/client`).
 //!
-//! `client.hello`, `client.subscribe` (replay + live), `client.unsubscribe`,
-//! `client.ping`, and optional `client.prompt` / `client.cancel`.
+//! `client.hello`, `client.subscribe` (replay + live; or, with `scope:
+//! "namespace"`, told of a scope's session changes — `crate::list_changes`),
+//! `client.unsubscribe`, `client.ping`, and optional `client.prompt` /
+//! `client.cancel`.
 
 use std::collections::HashMap;
 
@@ -10,8 +12,8 @@ use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use berry_protocol::{
-    AnyFrame, ClientSubscribeParams, EventBatchKind, HubEventNotification, HubSnapshotRequired,
-    methods,
+    AnyFrame, ClientSubscribeParams, ClientSubscribeScopeParams, EventBatchKind,
+    HubEventNotification, HubSnapshotRequired, methods,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
@@ -19,6 +21,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::auth::{Caller, bearer_from_headers, resolve_caller};
+use crate::list_changes::{self, ListScope, ListWatcher};
 use crate::state::{
     AppState, CONNECTION_BUFFER, SUBSCRIBER_BUFFER, Subscriber, remove_subscription,
 };
@@ -31,6 +34,8 @@ const REPLAY_MAX_PAGES: usize = 10;
 /// Maximum number of distinct session subscriptions one client WS connection
 /// may hold at once (M-12).
 const MAX_SUBSCRIPTIONS_PER_CONNECTION: usize = 64;
+/// Maximum number of scopes one client WS connection may be told of at once.
+const MAX_SCOPE_SUBSCRIPTIONS_PER_CONNECTION: usize = 4;
 
 pub async fn client_ws_handler(
     State(state): State<AppState>,
@@ -87,8 +92,13 @@ async fn handle_client_socket(state: AppState, caller: Caller, socket: WebSocket
         }
     }
 
-    for (session_id, sub_id) in subs.drain(..) {
-        let _ = remove_subscription(&state, &session_id, sub_id).await;
+    for (key, sub_id) in subs.drain(..) {
+        match list_changes::scope_of_key(&key) {
+            Some(scope) => list_changes::remove_watcher(&state, &scope, sub_id).await,
+            None => {
+                let _ = remove_subscription(&state, &key, sub_id).await;
+            }
+        }
     }
     drop(out_tx);
     writer.abort();
@@ -120,9 +130,14 @@ async fn handle_frame(
     match method.as_str() {
         methods::CLIENT_HELLO => handle_hello(state, out_tx, id).await,
         methods::CLIENT_SUBSCRIBE => {
+            if is_scope_subscribe(&params) {
+                return handle_scope_subscribe(state, caller, out_tx, subs, id, params).await;
+            }
             handle_subscribe(state, caller, out_tx, subs, id, params).await
         }
-        methods::CLIENT_UNSUBSCRIBE => handle_unsubscribe(state, out_tx, subs, id, params).await,
+        methods::CLIENT_UNSUBSCRIBE => {
+            handle_unsubscribe(state, caller, out_tx, subs, id, params).await
+        }
         methods::CLIENT_PING => {
             let n = notification(methods::HUB_PONG, json!({}));
             if !send_value(out_tx, &n).await {
@@ -347,6 +362,136 @@ async fn handle_subscribe(
     }
 }
 
+/// Whether a `client.subscribe` / `client.unsubscribe` names a scope rather
+/// than a session.
+fn is_scope_subscribe(params: &Value) -> bool {
+    params.get("scope").and_then(Value::as_str) == Some("namespace")
+}
+
+/// The scope a caller is told of by a subscription that names `namespace`:
+/// that namespace when it may (an administrator any, another caller only its
+/// own); a caller that names none is told of its own's — an administrator of
+/// every namespace's.
+fn resolve_scope(caller: &Caller, namespace: Option<&str>) -> Result<ListScope, &'static str> {
+    match namespace.map(str::trim).filter(|ns| !ns.is_empty()) {
+        Some(namespace) if !caller.can_access_namespace(namespace) => Err("forbidden_namespace"),
+        Some(namespace) => Ok(Some(namespace.to_string())),
+        None => Ok(caller.namespace().map(str::to_string)),
+    }
+}
+
+/// `client.subscribe` with `scope: "namespace"`: from now on the connection
+/// is told (`hub.sessions.changed`) when a session of the scope changes in a
+/// way a list's row shows. Acknowledged as `hub.subscribed` with the scope.
+async fn handle_scope_subscribe(
+    state: &AppState,
+    caller: &Caller,
+    out_tx: &mpsc::Sender<String>,
+    subs: &mut Vec<(String, u64)>,
+    id: Option<String>,
+    params: Value,
+) -> bool {
+    let parsed: ClientSubscribeScopeParams = match serde_json::from_value(params) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            return match id {
+                Some(id) => {
+                    send_value(out_tx, &rpc_error(&id, "invalid_params", &err.to_string())).await
+                }
+                None => true,
+            };
+        }
+    };
+    let scope = match resolve_scope(caller, parsed.namespace.as_deref()) {
+        Ok(scope) => scope,
+        Err(code) => {
+            let n = notification(
+                methods::HUB_ERROR,
+                json!({"code": code, "message": "the scope cannot be subscribed to"}),
+            );
+            return send_value(out_tx, &n).await;
+        }
+    };
+    let key = list_changes::scope_key(&scope);
+    let held = subs
+        .iter()
+        .filter(|(k, _)| list_changes::scope_of_key(k).is_some())
+        .count();
+    if !subs.iter().any(|(k, _)| k == &key) && held >= MAX_SCOPE_SUBSCRIPTIONS_PER_CONNECTION {
+        let n = notification(
+            methods::HUB_ERROR,
+            json!({
+                "code": "too_many_subscriptions",
+                "message": format!(
+                    "a connection may be told of at most {MAX_SCOPE_SUBSCRIPTIONS_PER_CONNECTION} scopes"
+                ),
+            }),
+        );
+        return send_value(out_tx, &n).await;
+    }
+    // A connection keeps at most one subscription to a scope.
+    let previous: Vec<u64> = subs
+        .iter()
+        .filter(|(k, _)| k == &key)
+        .map(|(_, sub_id)| *sub_id)
+        .collect();
+    subs.retain(|(k, _)| k != &key);
+    for old_id in &previous {
+        list_changes::remove_watcher(state, &scope, *old_id).await;
+    }
+    let sub_id = state.next_sub_id();
+    list_changes::add_watcher(
+        state,
+        &scope,
+        sub_id,
+        ListWatcher {
+            conn_tx: out_tx.clone(),
+        },
+    )
+    .await;
+    subs.push((key, sub_id));
+    let acknowledged = json!({"scope": "namespace", "namespace": scope});
+    let n = notification(methods::HUB_SUBSCRIBED, acknowledged.clone());
+    if !send_value(out_tx, &n).await {
+        return false;
+    }
+    match id {
+        Some(id) => send_value(out_tx, &rpc_result(&id, acknowledged)).await,
+        None => true,
+    }
+}
+
+async fn handle_scope_unsubscribe(
+    state: &AppState,
+    caller: &Caller,
+    out_tx: &mpsc::Sender<String>,
+    subs: &mut Vec<(String, u64)>,
+    id: Option<String>,
+    params: Value,
+) -> bool {
+    let parsed: ClientSubscribeScopeParams =
+        serde_json::from_value(params).unwrap_or(ClientSubscribeScopeParams {
+            scope: "namespace".to_string(),
+            namespace: None,
+        });
+    if let Ok(scope) = resolve_scope(caller, parsed.namespace.as_deref()) {
+        let key = list_changes::scope_key(&scope);
+        let previous: Vec<u64> = subs
+            .iter()
+            .filter(|(k, _)| k == &key)
+            .map(|(_, sub_id)| *sub_id)
+            .collect();
+        subs.retain(|(k, _)| k != &key);
+        for sub_id in &previous {
+            list_changes::remove_watcher(state, &scope, *sub_id).await;
+        }
+    }
+    match id {
+        Some(id) => send_value(out_tx, &rpc_result(&id, json!({"ok": true}))).await,
+        None => true,
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UnsubscribeParams {
@@ -355,11 +500,15 @@ struct UnsubscribeParams {
 
 async fn handle_unsubscribe(
     state: &AppState,
+    caller: &Caller,
     out_tx: &mpsc::Sender<String>,
     subs: &mut Vec<(String, u64)>,
     id: Option<String>,
     params: Value,
 ) -> bool {
+    if is_scope_subscribe(&params) {
+        return handle_scope_unsubscribe(state, caller, out_tx, subs, id, params).await;
+    }
     let p: UnsubscribeParams = match serde_json::from_value(params) {
         Ok(p) => p,
         Err(err) => {

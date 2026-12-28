@@ -787,6 +787,7 @@ async fn create_session(
         })),
     )
     .await;
+    crate::list_changes::note(&state, &row.namespace, &row.id, "session").await;
     Ok(Json(CreateSessionResponse {
         session: row.to_dto(),
     }))
@@ -1081,6 +1082,19 @@ async fn patch_session(
             ));
         }
     }
+    // A metadata that is not an object names no keys: refused before any field
+    // is written, with the rest.
+    for (field, metadata) in [
+        ("metadata", req.metadata.as_ref()),
+        ("metadataPatch", req.metadata_patch.as_ref()),
+    ] {
+        if metadata.is_some_and(|metadata| !metadata.is_object()) {
+            return Err(ApiError::bad_request(
+                "invalid_metadata",
+                format!("{field} must be an object"),
+            ));
+        }
+    }
     let now = now_ms();
 
     // Manual rename / clear updates the session row directly (no event is
@@ -1195,33 +1209,22 @@ async fn patch_session(
     // `epoch` body field is intentionally ignored and never written back.
     // (Rewinding an epoch backwards would resurrect superseded events.)
     let _ = req.epoch;
-    if let Some(metadata) = &req.metadata {
-        let raw = serde_json::to_string(metadata).map_err(|_| {
-            ApiError::bad_request("invalid_metadata", "metadata is not serializable")
-        })?;
-        sqlx::query("UPDATE sessions SET metadata = ?, updated_at = ? WHERE id = ?")
-            .bind(raw)
-            .bind(now)
-            .bind(&id)
-            .execute(state.store.pool())
-            .await
-            .map_err(ApiError::from_db)?;
-    }
-    if let Some(patch) = &req.metadata_patch {
-        if !patch.is_object() {
-            return Err(ApiError::bad_request(
-                "invalid_metadata",
-                "metadataPatch must be a JSON object",
-            ));
-        }
+    // A patch of metadata changes the keys it names and leaves the rest as
+    // they are — the old hub merged what a writer sent into what it held, and
+    // a writer that sends one key must not take the others with it. The merge
+    // is the store's own, so writers at the same time keep each other's keys;
+    // a key set to null is removed. `metadataPatch` is the same merge for a
+    // caller that says so, and is applied after `metadata` when both are sent.
+    for metadata in [&req.metadata, &req.metadata_patch].into_iter().flatten() {
         state
             .store
-            .patch_session_metadata(&id, patch)
+            .patch_session_metadata(&id, metadata)
             .await
             .map_err(ApiError::from_store)?;
     }
     let row = fetch_session_for_caller(&state, &caller, &id).await?;
     let dto = decorate_session_dto_for_caller(&state, &caller, &row).await?;
+    crate::list_changes::note(&state, &row.namespace, &row.id, "session").await;
     Ok(Json(json!({"session": dto})))
 }
 
@@ -1279,6 +1282,7 @@ async fn delete_session(
     // a later session made under the same id. Best effort: the runner keeps
     // nothing once it is gone.
     crate::session_ops::drop_runner_session(&state, &session).await;
+    crate::list_changes::note(&state, &session.namespace, &id, "session").await;
     state
         .store
         .delete_session_cascade(&id)
@@ -1352,6 +1356,7 @@ async fn fork_session(
     // The fork begins a native session of its own: the agent is told the
     // conversation the fork kept with its first prompt.
     crate::session_ops::seed_history(&state, &row.id).await?;
+    crate::list_changes::note(&state, &row.namespace, &row.id, "session").await;
     Ok(Json(ForkSessionResponse {
         session: row.to_dto(),
     }))
@@ -1439,6 +1444,7 @@ async fn rewind_session(
         crate::session_ops::seed_history(&state, &id).await?;
     }
     crate::state::broadcast_snapshot_required(&state, &id, "epoch_changed").await;
+    crate::list_changes::note(&state, &session.namespace, &id, "session").await;
     Ok(Json(RewindSessionResponse {
         session: decorate_session_dto_for_caller(&state, &caller, &row).await?,
     }))
@@ -1738,6 +1744,7 @@ async fn mark_session_read(
         )
         .await
         .map_err(ApiError::from_store)?;
+    crate::list_changes::note(&state, &session.namespace, &id, "read").await;
     Ok(Json(SessionReadStateResponse {
         last_read_seq: row.last_read_seq,
         last_read_at: Some(row.last_read_at),

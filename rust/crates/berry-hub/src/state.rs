@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use berry_protocol::{
@@ -206,6 +206,24 @@ pub struct AppState {
     /// answer and thinking is made from that number. Held across the seed
     /// read, so two prompts of one session are never handed one number.
     pub turn_numbers: Arc<tokio::sync::Mutex<HashMap<String, u64>>>,
+    /// Clients told when the sessions of a scope change — the rows of a
+    /// session list ([`crate::list_changes`]): per scope, by subscription id
+    /// (in memory; lost on hub restart).
+    pub list_watchers: Arc<
+        RwLock<
+            HashMap<crate::list_changes::ListScope, HashMap<u64, crate::list_changes::ListWatcher>>,
+        >,
+    >,
+    /// What changed in a scope's sessions since its watchers were last told.
+    /// A short synchronous `std::sync::Mutex`: never held across an `.await`.
+    pub list_changes: Arc<std::sync::Mutex<crate::list_changes::ListChanges>>,
+    /// Wakes the teller of list changes.
+    pub list_changes_wake: Arc<Notify>,
+    /// Whether the teller of list changes runs: the first watcher starts it.
+    pub list_teller_running: Arc<AtomicBool>,
+    /// Each session's namespace as the hub last saw it (in memory): a journal
+    /// event knows its session, not its namespace.
+    pub session_namespaces: Arc<RwLock<HashMap<String, String>>>,
     next_sub_id: Arc<AtomicU64>,
     next_conn_id: Arc<AtomicU64>,
     id_counter: Arc<AtomicU64>,
@@ -278,6 +296,11 @@ impl AppState {
             )),
             stream_starts: Arc::new(crate::transcript::StreamStarts::default()),
             turn_numbers: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            list_watchers: Arc::new(RwLock::new(HashMap::new())),
+            list_changes: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            list_changes_wake: Arc::new(Notify::new()),
+            list_teller_running: Arc::new(AtomicBool::new(false)),
+            session_namespaces: Arc::new(RwLock::new(HashMap::new())),
             next_sub_id: Arc::new(AtomicU64::new(1)),
             next_conn_id: Arc::new(AtomicU64::new(1)),
             id_counter: Arc::new(AtomicU64::new(0)),
@@ -495,7 +518,12 @@ pub async fn remove_subscription(
 /// Never blocks: each subscriber gets a non-blocking `try_send`; a full or
 /// closed queue drops that subscription and (for a full queue) attempts to
 /// push `hub.snapshot-required` onto the owning connection.
+///
+/// An event that changes what a list's row of the session shows is also noted
+/// for the clients told of a scope's sessions ([`crate::list_changes`]), with
+/// or without subscribers of this session.
 pub async fn broadcast_event(state: &AppState, session_id: &str, event: &BerryEvent) {
+    crate::list_changes::note_event(state, session_id, event.payload.type_name()).await;
     let params = match serde_json::to_value(HubEventNotification {
         session_id: session_id.to_string(),
         event: event.clone(),

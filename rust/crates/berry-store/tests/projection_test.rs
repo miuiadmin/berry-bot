@@ -814,7 +814,7 @@ async fn background_snapshot_attention_and_lost_projection() {
 }
 
 #[tokio::test]
-async fn fork_copies_projection_and_rewind_clears_it() {
+async fn fork_copies_projection_and_rewind_folds_what_it_keeps() {
     let Some(db) = TempDb::new().await else {
         eprintln!("{SKIP}");
         return;
@@ -888,13 +888,21 @@ async fn fork_copies_projection_and_rewind_clears_it() {
         serde_json::to_value(store.rebuild_session_state("fork-proj").await.unwrap()).unwrap()
     );
 
-    // Rewind clears the source projection but retains session mode columns.
+    // Rewind makes the source projection the fold of what it keeps of the log
+    // (what a rebuild from that log gives), and retains session mode columns.
     store.rewind_session(&sid, 3).await.unwrap();
-    assert!(store.get_session_state(&sid).await.unwrap().is_none());
+    let rewound = store.get_session_state(&sid).await.unwrap();
+    assert_eq!(
+        rewound
+            .as_ref()
+            .map(|state| serde_json::to_value(state).unwrap()),
+        Some(serde_json::to_value(store.rebuild_session_state(&sid).await.unwrap()).unwrap())
+    );
     let source = store.get_session(&sid).await.unwrap().unwrap();
     assert_eq!(source.permission_mode.as_deref(), Some("plan"));
     assert_eq!(source.interaction_mode.as_deref(), Some("default"));
-    // New epoch starts fresh.
+    // What the kept log says stays said — all three events are before the cut —
+    // and a new event folds in after them.
     append(
         store,
         &sid,
@@ -905,9 +913,11 @@ async fn fork_copies_projection_and_rewind_clears_it() {
     )
     .await;
     let fresh = store.get_session_state(&sid).await.unwrap().unwrap();
-    assert!(fresh.goal.is_none());
+    assert_eq!(fresh.goal.as_ref().unwrap().objective, "contains me");
+    assert_eq!(fresh.plan.as_ref().unwrap().plan_id, "p-1");
+    assert_eq!(fresh.background.len(), 1);
     assert_eq!(fresh.state.as_deref(), Some("active"));
-    db.cleanup().await;
+    db.cleanup().await
 }
 
 #[tokio::test]

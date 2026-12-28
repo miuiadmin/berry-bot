@@ -132,18 +132,20 @@
 | 方向 | method | params |
 |---|---|---|
 | client→hub | `client.hello` | `HubHello` |
-| client→hub | `client.subscribe` | `ClientSubscribeParams{sessionId, after?}` |
-| client→hub | `client.unsubscribe` | `{sessionId}` |
+| client→hub | `client.subscribe` | `ClientSubscribeParams{sessionId, after?}`；或 `ClientSubscribeScopeParams{scope:"namespace", namespace?}` |
+| client→hub | `client.unsubscribe` | `{sessionId}`；或 `{scope:"namespace"}` |
 | client→hub | `client.ping` | `{}` |
 | hub→client | `hub.welcome` | `HubWelcome` |
 | hub→client | `hub.event` | `HubEventNotification{sessionId, event}` |
-| hub→client | `hub.subscribed` | `{sessionId, cursor}` |
+| hub→client | `hub.subscribed` | `{sessionId, cursor}`；或 `{scope:"namespace", namespace}` |
 | hub→client | `hub.snapshot-required` | `HubSnapshotRequired{sessionId, reason}` |
 | hub→client | `hub.event-gap` | `{sessionId, ...}` |
+| hub→client | `hub.sessions.changed` | `HubSessionsChanged{sessions:[{sessionId, reasons}]}` |
 | hub→client | `hub.pong` | `{}` |
 | hub→client | `hub.error` | `{code, message}` |
 
 - `client.subscribe`：先 replay（分页 `list_events(after, 500)` 至 `hasMore=false`）；游标失效则只发 `hub.snapshot-required` 不注册订阅；replay 完成后注册实时订阅（有界队列，满则发 `snapshot-required` 并移除订阅）。每连接最多同时订阅 **64** 个不同 session（重新 subscribe 已订阅的 session 视为替换，不占新名额）；超过时立即回 `hub.error{code:"too_many_subscriptions", sessionId}` 且不 replay。`client.prompt` 的 `cwd` 字段被忽略（一律使用 session 的 `cwd`；prompt ≤ 256 KiB UTF-8 字节，`clientMessageId` ≤ 64 字符，见 §6）。
+- `client.subscribe{scope:"namespace"}`（订阅一个范围的**列表变化**，2026-12-28）：`namespace` 省略时取调用者自己的命名空间（管理员的客户端令牌即全部命名空间）；给了别的命名空间则回 `hub.error{code:"forbidden_namespace"}`。中枢确认回 `hub.subscribed{scope:"namespace", namespace}`（给了请求 id 时另回 RPC 结果），此后约 300 ms 汇总一次推 `hub.sessions.changed`：`sessions[]` 列出列表一行看得出变化的会话——回合开始/结束（`turn`）、回答落定（`answer`）、标题/置顶/模式等会话字段（`session`）、prompt 排队与状态（`prompt`）、已读（`read`）、会话建立/删除/分叉/回溯（`session`）、机器上线/下线（`machine`）。流式增量与工具事件**不算**列表变化。客户端收到后重新读列表（`GET /api/v1/sessions`），通知只说"变了"不带行。订阅随连接：断线重连后需重新订阅；连接的发送队列满到放不下通知时该条通知丢弃，由客户端的兜底轮询补齐。每连接最多 4 个范围订阅（重新订阅同一范围视为替换）。建议客户端以 **notification**（不带 id）发送范围订阅，这样不认识 `scope` 的旧中枢静默忽略、不回错误。
 
 ### 5.3 SSE（客户端降级通道）
 
@@ -159,7 +161,7 @@
 | `POST /api/v1/sessions` | 创建/获取会话（`CreateSessionRequest`，body 字段 camelCase：`sessionId?`, `namespace?`, `machineId?`, `tag?`, `agent?`, `model?`, `cwd?`, `metadata?`）→ `{session: SessionDto}`；客户端提供的 `sessionId` 必须为 1–64 字符且仅含 `[A-Za-z0-9_.:-]`，否则 400 `invalid_request`（省略则由服务端生成含 8 随机字节的 id） |
 | `GET /api/v1/sessions?namespace=&limit=&archived=&pinned=` | `{sessions, nextCursor?}`。排序：`pinned DESC, updated_at DESC, id ASC`（置顶优先）。`archived=all`（缺省/`false`/`0`，全部状态）、`true`/`only`/`archived`（仅 `status='archived'`）、`exclude`/`active`/`not_archived`（排除归档）；其它值 400 `invalid_query`。`pinned=true`/`1`/`only`（仅置顶）、`false`/`0`（仅未置顶）；其它值 400 `invalid_query`。每个 `SessionDto` 附带调用者视角的 `unreadCount = max(0, lastSeq - lastReadSeq)` 与 `lastReadSeq`（见 §15.3） |
 | `GET /api/v1/sessions/{id}` | `{session}`（含 `unreadCount` / `lastReadSeq` 及 `titleLocked` / `pinned` / `pinnedAt`）；404 `session_not_found` |
-| `PATCH /api/v1/sessions/{id}` | `{title?, model?, agent?, status?, epoch?, metadata?, pinned?}` → `{session}`。`status` 白名单 `active \| archived \| completed \| failed \| cancelled`，其它值 400 `invalid_status`；`title` trim 后 ≤200 字符（否则 400 `invalid_title`）：非空设置并 `titleLocked=true`（自动标题不再覆盖），空/空白清除为 `null` 并解锁；`pinned` 置顶/取消（置顶写 `pinnedAt=now`，取消清 `null`）。`epoch` 服务端所有（客户端传入忽略，L-04）。校验先于任何字段更新（见 §15.1/§15.2） |
+| `PATCH /api/v1/sessions/{id}` | `{title?, model?, agent?, status?, epoch?, metadata?, metadataPatch?, pinned?}` → `{session}`。`status` 白名单 `active \| archived \| completed \| failed \| cancelled`，其它值 400 `invalid_status`；`title` trim 后 ≤200 字符（否则 400 `invalid_title`）：非空设置并 `titleLocked=true`（自动标题不再覆盖），空/空白清除为 `null` 并解锁；`pinned` 置顶/取消（置顶写 `pinnedAt=now`，取消清 `null`）。`epoch` 服务端所有（客户端传入忽略，L-04）。`metadata` 与 `metadataPatch` 都是**合并**（RFC 7396，库内原子执行；2026-12-28 起 `metadata` 也是合并，此前整体替换）：点名的键取送来的值，没点名的键保持不变，`null` 删键；`metadataPatch` 在 `metadata` 之后应用；不是对象则 400 `invalid_metadata`。校验先于任何字段更新（见 §15.1/§15.2） |
 | `DELETE /api/v1/sessions/{id}` | 仅允许删除 `status='archived'` 的会话（否则 409 `session_not_archived`）；有排队 prompt 或活跃 turn → 409 `session_busy`；成功 204，级联删除该会话的事件/heads/messages/搜索/state/scratchlist/队列/read state/tombstones/turns/commands/files/observations 与会话行（见 §15.4） |
 | `GET /api/v1/sessions/{id}/events?after=epoch:seq&limit=` | `EventBatchResponse`（`kind: events`；游标失效 `kind: snapshot_required` + `reason`） |
 | `GET /api/v1/sessions/{id}/events/stream?after=epoch:seq` | **SSE**：`text/event-stream`；replay 分页（500/页，≤10 页）后实时推送；每条 `event: berry-event` + `data: <BerryEvent JSON>`；游标不可服务/超页 → `event: snapshot-required` + `data: {"sessionId","reason"}` 并结束流；每 15s `: ping` 心跳；未传 `after` 时读 `Last-Event-ID` 头；`?token=` 可用于鉴权 |

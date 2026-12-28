@@ -243,6 +243,7 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
                 None,
             )
             .await;
+            crate::list_changes::note_machine(&state, &mid).await;
             // No runner is online for this machine anymore: clear its sessions'
             // active-turn tracking (unless a newer connection took over and
             // reported the turns it still runs). Queued prompts stay in the
@@ -509,6 +510,7 @@ async fn handle_hello(
         Some(json!({"runnerVersion": hello.runner_version})),
     )
     .await;
+    crate::list_changes::note_machine(state, &hello.machine_id).await;
     let welcome = serde_json::to_value(hub_welcome(state)).unwrap_or_else(|_| json!({}));
     let keep = match id {
         Some(id) => send_value(out_tx, &rpc_result(&id, welcome)).await,

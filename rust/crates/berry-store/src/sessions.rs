@@ -174,6 +174,24 @@ impl Store {
         Ok(out)
     }
 
+    /// The id and namespace of every session a machine runs, oldest id first.
+    pub async fn session_ids_of_machine(&self, machine_id: &str) -> Result<Vec<(String, String)>> {
+        let rows =
+            sqlx::query("SELECT id, namespace FROM sessions WHERE machine_id = ? ORDER BY id")
+                .bind(machine_id)
+                .fetch_all(&self.pool)
+                .await?;
+        rows.iter()
+            .map(|row| {
+                Ok((
+                    row.try_get("id")?,
+                    row.try_get::<Option<String>, _>("namespace")?
+                        .unwrap_or_else(|| "default".to_string()),
+                ))
+            })
+            .collect()
+    }
+
     pub async fn get_session(&self, id: &str) -> Result<Option<SessionRow>> {
         let sql = format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE id = ?");
         let row = sqlx::query(sqlx::AssertSqlSafe(sql))

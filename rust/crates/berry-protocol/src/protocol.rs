@@ -79,6 +79,7 @@ pub mod methods {
     pub const HUB_EVENT: &str = "hub.event";
     pub const HUB_SUBSCRIBED: &str = "hub.subscribed";
     pub const HUB_SNAPSHOT_REQUIRED: &str = "hub.snapshot-required";
+    pub const HUB_SESSIONS_CHANGED: &str = "hub.sessions.changed";
     pub const HUB_EVENT_GAP: &str = "hub.event-gap";
     pub const HUB_PONG: &str = "hub.pong";
     pub const HUB_ERROR: &str = "hub.error";
@@ -381,11 +382,14 @@ pub struct PatchSessionRequest {
     pub status: Option<String>,
     #[serde(default)]
     pub epoch: Option<i64>,
+    /// A JSON merge patch (RFC 7396) of the session's metadata, merged in the
+    /// store: each named key takes the value sent and every other key stays as
+    /// it is; `null` removes a key, and an object is merged into the one held
+    /// under its name. A writer that names one key never takes the others.
     #[serde(default)]
     pub metadata: Option<Value>,
-    /// Top-level metadata keys to merge atomically (`null` removes a key),
-    /// without replacing keys other writers own. Takes effect after `metadata`
-    /// when both are sent.
+    /// The same merge under its own name, for a caller that says it is
+    /// patching; applied after `metadata` when both are sent.
     #[serde(default)]
     pub metadata_patch: Option<Value>,
     /// Pin or unpin the session (B-10). Pinning stamps `pinnedAt`; unpining
@@ -1343,6 +1347,35 @@ pub struct HubEventNotification {
 pub struct HubSnapshotRequired {
     pub session_id: String,
     pub reason: String,
+}
+
+/// `client.subscribe` for a scope rather than for one session: the sessions
+/// of a namespace (`scope: "namespace"`). An administrator that names no
+/// namespace is told of every namespace's; another caller is told only of its
+/// own, whichever it names.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientSubscribeScopeParams {
+    pub scope: String,
+    #[serde(default)]
+    pub namespace: Option<String>,
+}
+
+/// `hub.sessions.changed`: the sessions of the subscriber's scope whose row
+/// in a session list changed since the last such notice, and how — a turn
+/// began or ended, a title, a pin, a prompt, the session itself made or
+/// removed. The client reads their rows again.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HubSessionsChanged {
+    pub sessions: Vec<SessionListChange>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionListChange {
+    pub session_id: String,
+    pub reasons: Vec<String>,
 }
 
 // ---------------------------------------------------------------------------
