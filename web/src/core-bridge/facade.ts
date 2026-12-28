@@ -45,6 +45,15 @@ import { maintenanceRoutes } from './routes-maintenance'
 import { sessionOpsRoutes } from './routes-session-ops'
 import { agentSessionRoutes } from './routes-agent-sessions'
 import { taskRoutes } from './routes-tasks'
+import {
+    ScheduledSends,
+    oneShotTaskBody,
+    pendingScheduledTasks,
+    readScheduledSend,
+    scheduledMessageId,
+    scheduledRow,
+    taskIdOfScheduledMessage
+} from './scheduled-send'
 import { botRoutes } from './routes-bots'
 import {
     BerryCoreBridge,
@@ -399,6 +408,8 @@ export class CoreFacade implements LegacyTransport {
     readonly config: CoreConfig
     readonly auth: CoreAuth
     readonly diagnostics: CoreFacadeDiagnostics
+    /** The scheduled sends this page made, by session and pending row (`./scheduled-send`). */
+    readonly scheduledSends = new ScheduledSends()
 
     private readonly fetchImpl: FetchLike | undefined
     private readonly webSocketFactory: ((url: string) => WebSocketLike) | undefined
@@ -1155,14 +1166,33 @@ const routes: RouteDef[] = [
         handler: async (ctx) => {
             const sessionId = ctx.params[0]!
             const body = parseBodyObject(ctx.req)
-            if (body.scheduledAt !== undefined && body.scheduledAt !== null) {
-                throw badRequest('unsupported_scheduled_message', 'Scheduled messages are not supported by the Rust hub yet')
-            }
+            const scheduled = readScheduledSend(body, ctx.facade.now())
+            if (!scheduled.ok) throw badRequest('invalid_request', scheduled.message)
             const text = typeof body.text === 'string' ? body.text : ''
             if (!text) throw badRequest('invalid_request', 'text must be a non-empty string')
             const localId = typeof body.localId === 'string' && body.localId.length > 0 ? body.localId : undefined
-            const attachments = normalizeAttachmentRefs(body.attachments)
             const bridge = ctx.facade.ensureBridge(ctx.token)
+            if (scheduled.scheduledAt !== null) {
+                // A message for a time of the person's own is a task that runs
+                // once, on the hub's schedule (`./scheduled-send`). Until its
+                // time it is the pending row `getMessages` reads off the task
+                // list; this page's client id is kept for that row, so it takes
+                // the place of the optimistic one.
+                const created = await coreRequest(ctx, 'POST', `/api/v1/sessions/${encodeURIComponent(sessionId)}/tasks`, {
+                    body: oneShotTaskBody(text, scheduled.scheduledAt)
+                })
+                const taskId = isRecord(created) && isRecord(created.task) && typeof created.task.id === 'string'
+                    ? created.task.id
+                    : null
+                if (taskId && localId) {
+                    ctx.facade.scheduledSends.remember(sessionId, scheduledMessageId(taskId), {
+                        localId,
+                        scheduledAt: scheduled.scheduledAt
+                    })
+                }
+                return { body: {} }
+            }
+            const attachments = normalizeAttachmentRefs(body.attachments)
             const commandId = typeof body.commandId === 'string' && body.commandId.length > 0 ? body.commandId : undefined
             const command = await bridge.sendPrompt(sessionId, text, localId, {
                 ...(attachments.length > 0 ? { attachments } : {}),
@@ -1229,6 +1259,15 @@ const routes: RouteDef[] = [
             const invokedLocalMessages: Array<{ localId: string; invokedAt: number }> = []
             const cancelledLocalIds: string[] = []
             for (const localId of localIds) {
+                if (
+                    taskIdOfScheduledMessage(localId) !== null
+                    || ctx.facade.scheduledSends.messageIdForLocalId(sessionId, localId) !== null
+                ) {
+                    // A scheduled send still waiting for its time: the hub's
+                    // task holds it, not the prompt queue.
+                    queuedLocalIds.push(localId)
+                    continue
+                }
                 const state = states.get(localId)
                 if (state && state.invokedAt !== null) {
                     invokedLocalMessages.push({ localId, invokedAt: state.invokedAt })
@@ -1267,6 +1306,26 @@ const routes: RouteDef[] = [
         handler: async (ctx) => {
             const sessionId = ctx.params[0]!
             const messageId = ctx.params[1]!
+            // A scheduled send still waiting for its time is the hub's task:
+            // cancelling it deletes the task. (404 once it has fired — then
+            // the prompt's own row is cancelled like any other below.)
+            const scheduledId = taskIdOfScheduledMessage(messageId) !== null
+                ? messageId
+                : ctx.facade.scheduledSends.messageIdForLocalId(sessionId, messageId)
+            const scheduledTaskId = scheduledId ? taskIdOfScheduledMessage(scheduledId) : null
+            if (scheduledId && scheduledTaskId) {
+                let removed = true
+                try {
+                    await coreRequest(ctx, 'DELETE', `/api/v1/sessions/${encodeURIComponent(sessionId)}/tasks/${encodeURIComponent(scheduledTaskId)}`)
+                } catch (error) {
+                    if (!isCoreBridgeError(error) || error.status !== 404) throw error
+                    removed = false
+                }
+                if (removed) {
+                    ctx.facade.scheduledSends.forget(sessionId, scheduledId)
+                    return { body: { status: 'cancelled', localId: messageId } }
+                }
+            }
             // The hub answers for the row itself — queued, left behind with no
             // queue row, taken by the agent (409 `not_queued`) or unknown (404
             // `queued_prompt_not_found`) — so cancelling always ends in an
@@ -1678,6 +1737,12 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
     const viewSettled = direction === 'latest' && limit <= FIRST_PAINT_PAGE_LIMIT
         ? bridge.whenSnapshotApplied(sessionId).catch(() => false)
         : Promise.resolve(true)
+    // The scheduled sends still waiting for their time are the hub's tasks;
+    // read alongside the page they are shown on, so the page does not wait
+    // for them (and a failure to read them hides the schedules, not the page).
+    const scheduledTasks = direction === 'latest'
+        ? coreRequest(ctx, 'GET', `/api/v1/sessions/${encodeURIComponent(sessionId)}/tasks`).catch(() => null)
+        : Promise.resolve(null)
     const raw = await coreRequest(ctx, 'GET', `/api/v1/sessions/${encodeURIComponent(sessionId)}/timeline`, { query: hubQuery })
     await viewSettled
     if (!isRecord(raw)) {
@@ -1765,7 +1830,13 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
             // would never count as read.
             readThroughRevision: Math.max(0, Math.trunc(lastSeq ?? dto.lastSeq))
         }
-        return { body: { messages, page } }
+        // After the page's own arithmetic: a row that is only a schedule has
+        // no journal position and must not move the page's bounds. Its id is
+        // the one the sent row will have, so the row is replaced in place.
+        const scheduled = pendingScheduledTasks(await scheduledTasks).map((task) =>
+            scheduledRow(task, ctx.facade.scheduledSends.localIdFor(sessionId, scheduledMessageId(task.taskId)))
+        ) as unknown as PageRow[]
+        return { body: { messages: [...messages, ...scheduled], page } }
     }
 
     if (direction === 'before') {

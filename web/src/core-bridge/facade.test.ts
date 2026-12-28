@@ -590,8 +590,33 @@ describe('legacy route table — writes and permissions', () => {
         })
     }
 
-    it('POST /api/sessions/:id/messages maps text/localId/attachments to /prompt; scheduledAt → 400', async () => {
-        const h = createHarness(sessionHandler())
+    /** The hub's task as a scheduled send: active, one run, not yet out. */
+    const oneShot = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+        id: 'task-1', sessionId: 's1', kind: 'repeat', state: 'active', items: ['later'], intervalMs: 60_000,
+        maxRuns: 1, runCount: 0, nextRunAt: 2_000_000, startAt: 2_000_000, pendingLocalId: null, createdAt: 1_000,
+        ...over
+    })
+
+    /** The hub's task routes over the session handler; what was deleted is kept. */
+    function withTasks(tasks: unknown[], inner: FakeHttpHandler = sessionHandler()): { handler: FakeHttpHandler; deleted: string[] } {
+        const deleted: string[] = []
+        const handler: FakeHttpHandler = (req) => {
+            if (req.path === '/api/v1/sessions/s1/tasks' && req.method === 'GET') return { body: { tasks } }
+            if (req.path === '/api/v1/sessions/s1/tasks' && req.method === 'POST') return { body: { task: oneShot() } }
+            const one = /^\/api\/v1\/sessions\/s1\/tasks\/([^/]+)$/.exec(req.path)
+            if (one && req.method === 'DELETE') {
+                deleted.push(decodeURIComponent(one[1]!))
+                return { body: { ok: true } }
+            }
+            if (req.path === '/api/v1/sessions/s1/queue' && req.method === 'GET') return { body: { items: [] } }
+            if (req.path === '/api/v1/sessions/s1/messages/states' && req.method === 'POST') return { body: { states: [] } }
+            return inner(req)
+        }
+        return { handler, deleted }
+    }
+
+    it('POST /api/sessions/:id/messages maps text/localId/attachments to /prompt; a scheduled one is a task that runs once', async () => {
+        const h = createHarness(withTasks([]).handler)
         makeS1View(h.views)
         const res = await call(h.facade, 'POST', '/api/sessions/s1/messages', {
             body: {
@@ -611,13 +636,106 @@ describe('legacy route table — writes and permissions', () => {
             attachments: [{ fileId: 'file-1', filename: 'a.txt', mime: 'text/plain', size: 3 }]
         })
 
+        // A message for a time of the person's own: the hub's schedule, not a prompt now.
         h.requests.length = 0
         const scheduled = await call(h.facade, 'POST', '/api/sessions/s1/messages', {
-            body: { text: 'later', scheduledAt: 1_900_000_000_000 }
+            body: { text: 'later', localId: 'l-later', scheduledAt: 2_000_000 }
         })
-        expect(scheduled.status).toBe(400)
-        expect(scheduled.json.code).toBe('unsupported_scheduled_message')
+        expect(scheduled.status).toBe(200)
+        expect(scheduled.json).toEqual({})
+        const taskReq = h.requests.find((r) => r.path === '/api/v1/sessions/s1/tasks')!
+        expect(taskReq.method).toBe('POST')
+        expect(taskReq.body).toEqual({ kind: 'repeat', text: 'later', intervalMs: 60_000, maxRuns: 1, startAt: 2_000_000 })
         expect(h.requests.some((r) => r.path.endsWith('/prompt'))).toBe(false)
+
+        // As the old Web's schema had it: a client id, no attachments, not a steer, at most a week ahead.
+        for (const body of [
+            { text: 'later', scheduledAt: 2_000_000 },
+            { text: 'later', localId: 'x', scheduledAt: 2_000_000, attachments: [{ id: 'f', filename: 'a', mimeType: 'text/plain', size: 1 }] },
+            { text: 'later', localId: 'x', scheduledAt: 2_000_000, deliveryMode: 'steer' },
+            { text: 'later', localId: 'x', scheduledAt: 1_111 + 7 * 24 * 60 * 60 * 1000 + 1 },
+            { text: 'later', localId: 'x', scheduledAt: 1.5 }
+        ]) {
+            h.requests.length = 0
+            const refused = await call(h.facade, 'POST', '/api/sessions/s1/messages', { body })
+            expect(refused.status).toBe(400)
+            expect(refused.json.code).toBe('invalid_request')
+            expect(h.requests.some((r) => r.path.endsWith('/tasks') || r.path.endsWith('/prompt'))).toBe(false)
+        }
+    })
+
+    it('a scheduled send is the pending row of the hub\'s one-shot task, and cancelling it deletes the task', async () => {
+        const tasks = withTasks([oneShot()])
+        const h = createHarness(tasks.handler)
+        makeS1View(h.views)
+        // From a page that did not send it: the hub's own id.
+        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20')
+        const messages = res.json.messages as Array<Record<string, unknown>>
+        expect(messages).toHaveLength(1)
+        expect(messages[0]).toMatchObject({
+            id: 'berry-task:task-1:1', localId: 'berry-task:task-1:1', role: 'user', text: 'later', seq: null,
+            createdAt: 1_000, invokedAt: null, status: 'queued', scheduledAt: 2_000_000
+        })
+        // The page's bounds are the hub's own: a schedule moves nothing.
+        expect((res.json.page as Record<string, unknown>).snapshotHeadSeq).toBe(50)
+
+        // The page that sent it: the row carries the client id it made.
+        const sent = await call(h.facade, 'POST', '/api/sessions/s1/messages', {
+            body: { text: 'later', localId: 'l-later', scheduledAt: 2_000_000 }
+        })
+        expect(sent.status).toBe(200)
+        const again = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20')
+        expect((again.json.messages as Array<Record<string, unknown>>)[0]).toMatchObject({
+            id: 'berry-task:task-1:1', localId: 'l-later'
+        })
+
+        // Only a page's latest page reads the task list; a catch-up page does not grow one.
+        h.requests.length = 0
+        await call(h.facade, 'GET', '/api/sessions/s1/messages?afterSeq=40&limit=20')
+        expect(h.requests.some((r) => r.path === '/api/v1/sessions/s1/tasks')).toBe(false)
+
+        // Cancelled by the id this page knows: the hub's task is deleted, the prompt queue is not asked.
+        h.requests.length = 0
+        const cancelled = await call(h.facade, 'DELETE', '/api/sessions/s1/messages/l-later')
+        expect(cancelled.status).toBe(200)
+        expect(cancelled.json).toEqual({ status: 'cancelled', localId: 'l-later' })
+        expect(tasks.deleted).toEqual(['task-1'])
+        expect(h.requests.some((r) => r.path.includes('/queue/'))).toBe(false)
+
+        // From another tab, by the hub's own id.
+        const other = await call(h.facade, 'DELETE', '/api/sessions/s1/messages/berry-task:task-1:1')
+        expect(other.json).toEqual({ status: 'cancelled', localId: 'berry-task:task-1:1' })
+        expect(tasks.deleted).toEqual(['task-1', 'task-1'])
+
+        // The task list says it is still waiting: so the page keeps it as queued.
+        const state = await call(h.facade, 'POST', '/api/sessions/s1/messages/queued-state', {
+            body: { localIds: ['berry-task:task-1:1'] }
+        })
+        expect(state.json.queuedLocalIds).toEqual(['berry-task:task-1:1'])
+    })
+
+    it('a task that already sent, repeats, or is no scheduled send is no pending row', async () => {
+        const tasks = withTasks([
+            oneShot({ id: 'task-out', pendingLocalId: 'berry-task:task-out:1' }),
+            oneShot({ id: 'task-many', maxRuns: 3 }),
+            oneShot({ id: 'task-queue', kind: 'queue' }),
+            oneShot({ id: 'task-paused', state: 'paused' }),
+            oneShot({ id: 'task-run', runCount: 1 }),
+            { id: 'not-a-task' }
+        ])
+        const h = createHarness(tasks.handler)
+        makeS1View(h.views)
+        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20')
+        expect(res.status).toBe(200)
+        expect(res.json.messages).toEqual([])
+    })
+
+    it('when the task list cannot be read, the page is served without its schedules', async () => {
+        const h = createHarness(sessionHandler())
+        makeS1View(h.views)
+        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20')
+        expect(res.status).toBe(200)
+        expect(res.json.messages).toEqual([])
     })
 
     it('POST /api/sessions/:id/messages publishes messages-consumed when the hub dispatches immediately', async () => {

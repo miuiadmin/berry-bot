@@ -553,6 +553,8 @@ export interface LegacyMessageItem {
     content: unknown
     createdAt: number
     invokedAt: number | null
+    /** On a user row that is a scheduled send still waiting for its time: when it is to go out. */
+    scheduledAt?: number | null
     status?: 'queued' | 'sending' | 'sent' | 'failed'
     deliveryState?: 'indeterminate'
     /** With `deliveryState: 'indeterminate'`: what the hub could establish. */
