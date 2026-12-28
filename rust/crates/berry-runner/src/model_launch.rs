@@ -29,6 +29,24 @@ use berry_protocol::{
 /// reject dsh's adapter-wide default (observed 1210 out of range).
 const DSH_FALLBACK_MAX_TOKENS: i64 = 131_072;
 
+/// Claude Code's auto-compaction window, in tokens: it compacts the conversation
+/// once its context nears this size.
+///
+/// The gateway counts input tokens and `max_tokens` against one context limit
+/// (1048576 for glm-5.4) and refuses the request when their sum is over it,
+/// while Claude Code sends `max_tokens = 32000` on every request and starts
+/// compacting only at the window's edge. A conversation that grew to ~1M could
+/// then neither get an answer nor compact itself - the compaction request is
+/// refused the same way - and the session was stuck (2026-12-29, several
+/// sessions, all with a model name the per-model `modelSettings` entries did
+/// not match: the catalog starts Claude Code with `src_xxx:model[1m]`).
+///
+/// `CLAUDE_CODE_AUTO_COMPACT_WINDOW` takes precedence over the settings
+/// files' per-model entries and names no model. 900 000 leaves room for the
+/// 32000 output tokens plus a good deal of context growth before compaction.
+pub const CLAUDE_AUTO_COMPACT_WINDOW: &str = "900000";
+pub const CLAUDE_AUTO_COMPACT_WINDOW_ENV: &str = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+
 /// The model Claude Code is started with for a turn: the plan's when there
 /// is one (empty = default, the seats decide), else what the session stores.
 pub fn claude_model<'a>(
@@ -97,7 +115,7 @@ pub fn claude_env_in(
         "ANTHROPIC_API_KEY"
     };
     let (base_url, key) = if claude.key_here {
-        let key = local_claude_key_in(settings, process_env, &claude.base_url)?;
+        let key = local_claude_key_in(settings, &process_env, &claude.base_url)?;
         (claude.base_url.clone(), key)
     } else {
         let relay = relay?;
@@ -112,6 +130,17 @@ pub fn claude_env_in(
     };
     env.insert("ANTHROPIC_BASE_URL".to_string(), base_url);
     env.insert(auth_var.to_string(), key);
+    // [auto-compact window] keep compaction reachable inside the 1M context even when the
+    // machine's own settings name no window (or name no model this CLI recognises). The
+    // machine's own value, in its settings or in the runner's environment, wins.
+    if !settings.contains_key(CLAUDE_AUTO_COMPACT_WINDOW_ENV)
+        && process_env(CLAUDE_AUTO_COMPACT_WINDOW_ENV).is_none()
+    {
+        env.insert(
+            CLAUDE_AUTO_COMPACT_WINDOW_ENV.to_string(),
+            CLAUDE_AUTO_COMPACT_WINDOW.to_string(),
+        );
+    }
     Some(env)
 }
 
@@ -964,6 +993,7 @@ mod tests {
                 "ANTHROPIC_AUTH_TOKEN": "session-token",
                 "ANTHROPIC_BASE_URL": "https://hub.test/api/v1/relay/claude/src_aaaaaaaa",
                 "ANTHROPIC_MODEL": "glm-5.4",
+                "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "900000",
             }})
         );
         #[cfg(unix)]
@@ -1004,8 +1034,46 @@ mod tests {
         assert_eq!(stated["ANTHROPIC_BASE_URL"], "https://gw.example.com");
         assert_eq!(stated["ANTHROPIC_API_KEY"], "");
         assert_eq!(stated["ANTHROPIC_MODEL"], "glm-5.4");
+        assert_eq!(stated["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "900000");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_auto_compact_window_is_given_unless_the_machine_names_its_own() {
+        // Nothing in the machine's settings: the launch names 900000 (the model name the
+        // catalog starts Claude Code with, `src_xxx:model[1m]`, cannot match a per-model
+        // `modelSettings` entry).
+        let env = claude_env_in(
+            &plan(false, "https://gw.example.com"),
+            Some(&relay()),
+            &Map::new(),
+            |_| None,
+        )
+        .expect("an environment");
+        assert_eq!(
+            env[CLAUDE_AUTO_COMPACT_WINDOW_ENV],
+            CLAUDE_AUTO_COMPACT_WINDOW
+        );
+
+        // A machine that already sets a window of its own keeps it.
+        let machine = Map::from([(
+            CLAUDE_AUTO_COMPACT_WINDOW_ENV.to_string(),
+            "800000".to_string(),
+        )]);
+        let env = claude_env_in(
+            &plan(false, "https://gw.example.com"),
+            Some(&relay()),
+            &machine,
+            |_| None,
+        )
+        .expect("an environment");
+        assert!(!env.contains_key(CLAUDE_AUTO_COMPACT_WINDOW_ENV));
+        assert_eq!(
+            claude_settings_env(&plan(false, "https://gw.example.com"), &env)
+                .get(CLAUDE_AUTO_COMPACT_WINDOW_ENV),
+            None
+        );
     }
 
     #[test]

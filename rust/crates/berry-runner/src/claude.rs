@@ -2294,6 +2294,19 @@ impl ClaudeAdapter {
                 None => None,
             }
         });
+        // [auto-compact window] A turn without a launch plan (or whose settings file could not be
+        // written) still carries the window in its environment. Claude Code applies the `env` of
+        // the machine's own settings.json over what it inherited, so a machine that names its own
+        // window there keeps it.
+        if std::env::var_os(crate::model_launch::CLAUDE_AUTO_COMPACT_WINDOW_ENV).is_none()
+            && !crate::collect::claude_settings_env()
+                .contains_key(crate::model_launch::CLAUDE_AUTO_COMPACT_WINDOW_ENV)
+        {
+            cmd.env(
+                crate::model_launch::CLAUDE_AUTO_COMPACT_WINDOW_ENV,
+                crate::model_launch::CLAUDE_AUTO_COMPACT_WINDOW,
+            );
+        }
         if let Some(resume) = &resume_flag {
             cmd.args(["--resume", resume]);
         }
@@ -2458,13 +2471,22 @@ impl ClaudeAdapter {
             .take()
             .map(|stdin| Arc::new(tokio::sync::Mutex::new(stdin)));
         if let Some(stdin) = &stdin_handle {
+            // The SDK's user message (Claude Agent SDK, `query()`): content is a
+            // block array, `parent_tool_use_id` is null. A bare string content is
+            // taken as a plain prompt — the CLI does not run a local slash
+            // command such as `/compact` from it (it answers `command_lifecycle
+            // completed` and compacts nothing; 2026-12-29, the UI stayed on
+            // Thinking). With the block-form content the same message starts the
+            // command: `system/status compacting`, the summary request, then
+            // `compact_boundary` on stdout, which this adapter already reads.
             let user_message = json!({
                 "type": "user",
+                "session_id": "",
                 "message": {
                     "role": "user",
-                    "content": prompt,
+                    "content": [{"type": "text", "text": prompt}],
                 },
-                "uuid": "berry-user-1",
+                "parent_tool_use_id": null,
             });
             let mut guard = stdin.lock().await;
             if let Err(err) = guard

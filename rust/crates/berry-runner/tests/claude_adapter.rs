@@ -678,7 +678,16 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"num_turns"
     .unwrap();
     assert_eq!(first["type"], "user");
     assert_eq!(first["message"]["role"], "user");
-    assert_eq!(first["message"]["content"], "hi");
+    // The SDK's user message: content in blocks, `parent_tool_use_id` null. A
+    // bare string content is taken as a plain prompt and the CLI will not run a
+    // local command like `/compact` from it (it settles `command_lifecycle`
+    // and compacts nothing).
+    assert_eq!(
+        first["message"]["content"],
+        serde_json::json!([{"type": "text", "text": "hi"}])
+    );
+    assert_eq!(first["session_id"], "");
+    assert!(first["parent_tool_use_id"].is_null());
 
     let response: serde_json::Value = serde_json::from_str(
         std::fs::read_to_string(dir.join("control-response.txt"))
