@@ -2466,10 +2466,10 @@ impl ClaudeAdapter {
             }
         };
 
-        let stdin_handle = child
-            .stdin
-            .take()
-            .map(|stdin| Arc::new(tokio::sync::Mutex::new(stdin)));
+        let mut stdin_handle = child.stdin.take().map(|stdin| {
+            Arc::new(tokio::sync::Mutex::new(stdin))
+                as Arc<tokio::sync::Mutex<tokio::process::ChildStdin>>
+        });
         if let Some(stdin) = &stdin_handle {
             // The SDK's user message (Claude Agent SDK, `query()`): content is a
             // block array, `parent_tool_use_id` is null. A bare string content is
@@ -2519,37 +2519,44 @@ impl ClaudeAdapter {
                             lines_seen += 1;
                             let trimmed = line_buf.trim();
                             let mut control = false;
+                            let mut result_seen = false;
                             if trimmed.starts_with('{')
                                 && let Ok(frame) = serde_json::from_str::<Value>(trimmed)
-                                && str_at(&frame, "type") == Some("control_request")
                             {
-                                control = true;
-                                let request_id = str_at(&frame, "request_id")
-                                    .unwrap_or_default()
-                                    .to_string();
-                                if let Some(permission) = parse_claude_tool_permission(&frame) {
-                                    if let Some(stdin) = stdin_handle.clone() {
-                                        let handle = spawn_claude_permission(
-                                            permission,
-                                            &ctx,
-                                            events.clone(),
-                                            stdin,
-                                            attempt_cancel.clone(),
-                                        );
-                                        crate::util::lock_or_recover(&control_tasks).push(handle);
+                                if str_at(&frame, "type") == Some("control_request") {
+                                    control = true;
+                                    let request_id = str_at(&frame, "request_id")
+                                        .unwrap_or_default()
+                                        .to_string();
+                                    if let Some(permission) =
+                                        parse_claude_tool_permission(&frame)
+                                    {
+                                        if let Some(stdin) = stdin_handle.clone() {
+                                            let handle = spawn_claude_permission(
+                                                permission,
+                                                &ctx,
+                                                events.clone(),
+                                                stdin,
+                                                attempt_cancel.clone(),
+                                            );
+                                            crate::util::lock_or_recover(&control_tasks)
+                                                .push(handle);
+                                        }
+                                    } else if !request_id.is_empty()
+                                        && let Some(stdin) = stdin_handle.clone()
+                                    {
+                                        let rid = request_id.clone();
+                                        tokio::spawn(async move {
+                                            write_claude_control_error(
+                                                &stdin,
+                                                &rid,
+                                                "unsupported control request",
+                                            )
+                                            .await;
+                                        });
                                     }
-                                } else if !request_id.is_empty()
-                                    && let Some(stdin) = stdin_handle.clone()
-                                {
-                                    let rid = request_id.clone();
-                                    tokio::spawn(async move {
-                                        write_claude_control_error(
-                                            &stdin,
-                                            &rid,
-                                            "unsupported control request",
-                                        )
-                                        .await;
-                                    });
+                                } else if str_at(&frame, "type") == Some("result") {
+                                    result_seen = true;
                                 }
                             }
                             if !control {
@@ -2559,6 +2566,17 @@ impl ClaudeAdapter {
                                 if let Some(native) = state.native_session_id.clone() {
                                     events.set_native_session_id(native);
                                 }
+                            }
+                            // The reply is in. On an input that stays open the CLI
+                            // prints its `result` and then waits for the next
+                            // message, as the SDK's long-lived process does; this
+                            // runner gives a process one prompt, so its input ends
+                            // here — the CLI exits once its background work is
+                            // done (2026-12-29: every Claude turn stayed open
+                            // until the person cancelled it).
+                            if result_seen {
+                                attempt_cancel.cancel();
+                                stdin_handle = None;
                             }
                         }
                         Err(err) => {

@@ -169,6 +169,43 @@ EOF
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
+/// The real CLI prints its `result` and then waits for the next message as long
+/// as its input is open — the SDK's long-lived process. This runner gives a
+/// process one prompt, so the turn ends there: the input is closed and the CLI
+/// exits, instead of the turn staying open until the person cancels it
+/// (2026-12-29: every Claude turn on the Rust runner did).
+#[tokio::test]
+async fn a_cli_that_waits_for_more_input_after_its_result_ends_the_turn() {
+    let script = r#"#!/bin/sh
+cat <<'EOF'
+{"type":"system","subtype":"init","session_id":"s1"}
+{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"Hello world"}],"stop_reason":"end_turn","usage":{"input_tokens":7,"output_tokens":3}}}
+{"type":"result","subtype":"success","is_error":false,"num_turns":1,"duration_ms":42,"usage":{"input_tokens":7,"output_tokens":3}}
+EOF
+# As the real CLI does on an open input: stay up until the input ends.
+cat > /dev/null
+"#;
+    let path = write_fake_claude(script);
+    let adapter = ClaudeAdapter::from_spec(&format!("claude:{}", path.display()));
+    let runner = TurnRunner::new("sess-claude-lingering", Arc::new(adapter));
+    let outcome = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        runner.run_prompt(
+            "turn_1".to_string(),
+            "hi".to_string(),
+            None,
+            CancellationToken::new(),
+            |_| {},
+        ),
+    )
+    .await
+    .expect("the turn ends without a cancel");
+    assert_eq!(outcome.outcome, "completed");
+    assert_eq!(outcome.stop_reason.as_deref(), Some("end_turn"));
+    assert!(outcome.error.is_none(), "{:?}", outcome.error);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
 #[tokio::test]
 async fn claude_adapter_spawn_failure_fails_turn() {
     let adapter = ClaudeAdapter::new(Some("/definitely/not/a/real/claude-binary".to_string()));
