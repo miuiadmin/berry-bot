@@ -160,6 +160,21 @@ async fn a_running_turn_outlives_the_connection_and_the_hub_hears_of_it() {
         receipts["cmd-1"], "applied",
         "the turn was not failed or cancelled by the drop"
     );
+    // The connection stays live after the replay. The final receipt can
+    // arrive before the first heartbeat tick after it, so wait for one.
+    if heartbeats == 0 {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let frame = tokio::time::timeout_at(deadline, support::next_frame(&mut ws2))
+                .await
+                .expect("a heartbeat after the replay")
+                .expect("frame");
+            if frame.method.as_deref() == Some("runner.heartbeat") {
+                heartbeats += 1;
+                break;
+            }
+        }
+    }
     assert!(heartbeats >= 1, "the connection is live after the replay");
     assert!(
         all_events.iter().any(|e| !seen_ids.contains(&e.event_id)),

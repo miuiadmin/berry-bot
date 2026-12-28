@@ -1219,6 +1219,20 @@ fn default_channels_for_new_event_families() {
 }
 
 fn mock_bin(name: &str) -> String {
+    // Cargo sets `CARGO_BIN_EXE_<name>` for integration tests: that path is
+    // where the binary really landed (the CI build-dir layout differs from
+    // `target/debug/<name>`). Fall back to the old lookup for a plain build.
+    let built = match name {
+        "berry-test-mock-agent" => option_env!("CARGO_BIN_EXE_berry-test-mock-agent"),
+        "berry-test-mock-codex" => option_env!("CARGO_BIN_EXE_berry-test-mock-codex"),
+        "berry-test-mock-pi" => option_env!("CARGO_BIN_EXE_berry-test-mock-pi"),
+        _ => None,
+    };
+    if let Some(path) = built
+        && std::path::Path::new(path).exists()
+    {
+        return path.to_string();
+    }
     let exe = std::env::current_exe().expect("current exe");
     let deps = exe.parent().expect("deps dir");
     let debug = deps.parent().expect("debug dir");

@@ -33,13 +33,20 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 fn bin_path(env_key: &str, name: &str) -> String {
-    if let Some(path) = option_env!("CARGO_BIN_EXE_berry-test-mock-agent")
-        && env_key == "mock-agent"
+    // Cargo sets `CARGO_BIN_EXE_<name>` for integration tests: that path is
+    // where the binary really landed (the CI build-dir layout differs from
+    // `target/debug/<name>`). Fall back to the old lookup for a plain build.
+    let built = match env_key {
+        "mock-agent" => option_env!("CARGO_BIN_EXE_berry-test-mock-agent"),
+        "mock-codex" => option_env!("CARGO_BIN_EXE_berry-test-mock-codex"),
+        "mock-pi" => option_env!("CARGO_BIN_EXE_berry-test-mock-pi"),
+        _ => None,
+    };
+    if let Some(path) = built
         && Path::new(path).exists()
     {
         return path.to_string();
     }
-    let _ = env_key;
     let exe = std::env::current_exe().expect("current exe");
     let deps = exe.parent().expect("deps dir");
     let debug = deps.parent().expect("debug dir");
@@ -53,13 +60,6 @@ fn bin_path(env_key: &str, name: &str) -> String {
 }
 
 fn mock_agent_path() -> String {
-    for key in [
-        "CARGO_BIN_EXE_berry-test-mock-agent",
-        "CARGO_BIN_EXE_berry-test-mock-codex",
-        "CARGO_BIN_EXE_berry-test-mock-pi",
-    ] {
-        let _ = key;
-    }
     bin_path("mock-agent", "berry-test-mock-agent")
 }
 
