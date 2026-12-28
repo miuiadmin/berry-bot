@@ -1338,6 +1338,22 @@ fn parse_notice(raw: &Value) -> Option<Notice> {
     })
 }
 
+/// How long a tool has to run (or a tool call's arguments to stream) before
+/// "still at it" is worth saying, and how often it is said then.
+pub const LONG_TOOL_NOTICE_AFTER_MS: i64 = 30_000;
+pub const LONG_TOOL_NOTICE_EVERY: Duration = Duration::from_secs(30);
+
+/// Whether a "still running / still composing" notice has run long enough to
+/// be news; everything else is, at its own pace.
+pub fn notice_worth_saying_yet(notice: &Notice) -> bool {
+    match notice {
+        Notice::ToolCallPreparing { elapsed_ms, .. } | Notice::ToolRunning { elapsed_ms, .. } => {
+            *elapsed_ms >= LONG_TOOL_NOTICE_AFTER_MS as f64
+        }
+        _ => true,
+    }
+}
+
 /// Which notices are said how often at most: the same thing happening again
 /// is not news for a while.
 fn pacing(notice: &Notice) -> (&'static str, Duration) {
@@ -1354,8 +1370,11 @@ fn pacing(notice: &Notice) -> (&'static str, Duration) {
         Notice::ToolResultMeta { .. } => ("tool-result-meta", Duration::ZERO),
         Notice::TurnEnd { .. } => ("turn-end", Duration::ZERO),
         Notice::CommandStart { .. } => ("command-start", Duration::ZERO),
-        Notice::ToolCallPreparing { .. } => ("tool-preparing", Duration::from_secs(5)),
-        Notice::ToolRunning { .. } => ("tool-running", Duration::from_secs(5)),
+        // A tool that takes a while is worth a word once it has, and then
+        // every half minute at most — not from its fifth second, which is
+        // how long an ordinary command takes (`notice_worth_saying_yet`).
+        Notice::ToolCallPreparing { .. } => ("tool-preparing", LONG_TOOL_NOTICE_EVERY),
+        Notice::ToolRunning { .. } => ("tool-running", LONG_TOOL_NOTICE_EVERY),
         // State snapshots, not repeated chatter: each write is the new state.
         Notice::TodoList { .. } => ("todo-list", Duration::ZERO),
         Notice::PlanMode { .. } => ("plan-mode", Duration::ZERO),
@@ -2098,6 +2117,34 @@ mod tests {
             }),
             "DSH is still composing a tool call (write_file): 1,234,567 characters of arguments streamed over 8s without committing yet."
         );
+        // A tool is "still at it" only once it has run long, and then every
+        // half minute: an ordinary command's fifth second is not news.
+        let running = |elapsed_ms| Notice::ToolRunning {
+            elapsed_ms,
+            name: Some("bash".into()),
+        };
+        assert!(!notice_worth_saying_yet(&running(5_000.0)));
+        assert!(!notice_worth_saying_yet(&running(29_999.0)));
+        assert!(notice_worth_saying_yet(&running(30_000.0)));
+        assert_eq!(
+            notice_pacing(&running(30_000.0)),
+            ("tool-running", Duration::from_secs(30))
+        );
+        assert_eq!(
+            notice_pacing(&Notice::ToolCallPreparing {
+                name: None,
+                chars: 1.0,
+                elapsed_ms: 30_000.0
+            })
+            .1,
+            Duration::from_secs(30)
+        );
+        assert!(notice_worth_saying_yet(&Notice::CommandStart {
+            command_id: "c1".into(),
+            name: "npm".into(),
+            args: None,
+            source: None
+        }));
         assert_eq!(
             notice_pacing(&Notice::CompactionStart {
                 compaction_id: None,

@@ -361,10 +361,11 @@ impl AcpTurnState {
         match event {
             StreamEvent::Notice { notice, .. } => {
                 let (kind, least) = notice_pacing(&notice);
-                if self
-                    .said_at
-                    .get(kind)
-                    .is_some_and(|said| now.duration_since(*said) < least)
+                if !crate::dsh_bridges::notice_worth_saying_yet(&notice)
+                    || self
+                        .said_at
+                        .get(kind)
+                        .is_some_and(|said| now.duration_since(*said) < least)
                 {
                     return;
                 }
