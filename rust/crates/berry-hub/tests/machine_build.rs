@@ -1,0 +1,108 @@
+//! `GET /api/v1/machines` says beside a machine what build its connected
+//! runner said it is on — what tells a fleet's state apart from the semver.
+
+mod common;
+
+use berry_store::NewRunnerBuild;
+use common::*;
+use reqwest::Client;
+use serde_json::{Value, json};
+
+async fn connect_runner_on(hub: &Hub, machine_id: &str, sha256: &str) -> Ws {
+    let mut ws = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
+        .await
+        .expect("connect runner ws");
+    send_json(
+        &mut ws,
+        &json!({
+            "id": "h1",
+            "method": "runner.hello",
+            "params": {
+                "machineId": machine_id,
+                "runnerVersion": "0.2.87",
+                "capabilities": {"buildPlatform": "darwin-arm64", "buildSha256": sha256}
+            }
+        }),
+    )
+    .await;
+    let resp = recv_response(&mut ws, "h1", std::time::Duration::from_secs(5))
+        .await
+        .expect("runner.hello response");
+    assert!(resp.get("error").is_none(), "runner.hello failed: {resp}");
+    ws
+}
+
+#[tokio::test]
+async fn a_machine_shows_the_build_its_runner_said_it_is_on() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let kept = "c".repeat(64);
+    db.store
+        .insert_runner_build(&NewRunnerBuild {
+            id: None,
+            platform: "darwin-arm64".into(),
+            version: "49529b23".into(),
+            sha256: kept.clone(),
+            size: 18_322_096,
+        })
+        .await
+        .expect("a build the hub keeps");
+    let _on_kept = connect_runner_on(&hub, "m-on-build", &kept).await;
+    // A runner on a build the hub no longer keeps: no build to name.
+    let _on_unknown = connect_runner_on(&hub, "m-old-build", &"d".repeat(64)).await;
+
+    let one: Value = client
+        .get(hub.url("/api/v1/machines/m-on-build"))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .expect("GET machine")
+        .json()
+        .await
+        .expect("machine json");
+    assert_eq!(one["machine"]["runnerVersion"], "0.2.87");
+    assert_eq!(
+        one["machine"]["runnerBuild"],
+        json!({
+            "id": one["machine"]["runnerBuild"]["id"],
+            "platform": "darwin-arm64",
+            "version": "49529b23",
+            "sha256": kept
+        })
+    );
+
+    let list: Value = client
+        .get(hub.url("/api/v1/machines"))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .expect("GET machines")
+        .json()
+        .await
+        .expect("machines json");
+    let machines = list["machines"].as_array().expect("machines");
+    let build_of = |id: &str| {
+        machines
+            .iter()
+            .find(|machine| machine["id"] == id)
+            .and_then(|machine| machine.get("runnerBuild"))
+            .cloned()
+    };
+    assert_eq!(
+        build_of("m-on-build")
+            .as_ref()
+            .and_then(|b| b["version"].as_str()),
+        Some("49529b23")
+    );
+    assert_eq!(
+        build_of("m-old-build"),
+        None,
+        "a build the hub keeps no longer is not named"
+    );
+
+    db.cleanup().await;
+}

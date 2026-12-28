@@ -75,6 +75,10 @@ pub struct RunnerHandle {
     /// Whether the runner said in its hello that it takes the body of a
     /// model call compressed (`capabilities.relayBodyZstd`).
     pub relay_zstd: bool,
+    /// The build the runner said it is on (`capabilities.buildSha256`), when
+    /// it said: what the machines API shows beside it, resolved against the
+    /// builds the hub keeps (`runner_builds::builds_of_connected`).
+    pub build_sha256: Option<String>,
 }
 
 impl RunnerHandle {

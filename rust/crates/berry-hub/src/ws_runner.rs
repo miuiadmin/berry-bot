@@ -664,6 +664,7 @@ async fn handle_hello(
             hello.capabilities.as_ref(),
         ),
         relay_zstd: crate::availability::advertised_relay_zstd(hello.capabilities.as_ref()),
+        build_sha256: crate::availability::advertised_build_sha256(hello.capabilities.as_ref()),
     };
     let old = {
         let mut guard = state.runners.write().await;

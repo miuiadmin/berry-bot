@@ -60,6 +60,13 @@ pub fn advertised_relay_zstd(capabilities: Option<&RunnerCapabilities>) -> bool 
     capabilities.is_some_and(|capabilities| capabilities.relay_body_zstd)
 }
 
+/// The hash of the build the runner said it is on, when it said.
+pub fn advertised_build_sha256(capabilities: Option<&RunnerCapabilities>) -> Option<String> {
+    capabilities
+        .and_then(|capabilities| capabilities.build_sha256.clone())
+        .filter(|sha| !sha.trim().is_empty())
+}
+
 /// The runners connected at the moment of the snapshot, by machine id.
 #[derive(Clone, Default)]
 pub struct MachineDirectory {
@@ -126,6 +133,7 @@ mod tests {
             steers: false,
             awaits_prompt_receipt: false,
             relay_zstd: false,
+            build_sha256: None,
         }
     }
 

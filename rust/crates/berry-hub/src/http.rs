@@ -31,7 +31,7 @@ use berry_protocol::{
 };
 use berry_store::{
     DeviceRow, FirstUserOutcome, MachineRow, MessageRow, MessageSearchHit, NewMessage, NewSession,
-    SessionArchiveFilter, SessionListFilter, SessionReadStateRow, SessionRow,
+    RunnerBuildRow, SessionArchiveFilter, SessionListFilter, SessionReadStateRow, SessionRow,
     SessionStateProjection, StoreError, UsageFilter,
 };
 use serde::Serialize;
@@ -4028,6 +4028,33 @@ pub(crate) struct MachineDto {
     last_seen_at: Option<i64>,
     created_at: i64,
     updated_at: i64,
+    /// The build the connected runner said it is on (`buildSha256` of its
+    /// hello, resolved against `runner-builds`): what tells a fleet's state
+    /// apart from the semver, which every build shares. Absent when the
+    /// runner is away, named no hash, or runs a build the hub keeps no longer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    runner_build: Option<MachineBuildDto>,
+}
+
+/// One row of `runner-builds` as a machine shows it.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MachineBuildDto {
+    id: String,
+    platform: String,
+    version: String,
+    sha256: String,
+}
+
+impl From<RunnerBuildRow> for MachineBuildDto {
+    fn from(row: RunnerBuildRow) -> Self {
+        Self {
+            id: row.id,
+            platform: row.platform,
+            version: row.version,
+            sha256: row.sha256,
+        }
+    }
 }
 
 impl From<MachineRow> for MachineDto {
@@ -4042,8 +4069,21 @@ impl From<MachineRow> for MachineDto {
             last_seen_at: row.last_seen_at,
             created_at: row.created_at,
             updated_at: row.updated_at,
+            runner_build: None,
         }
     }
+}
+
+/// Say beside each machine what its connected runner said it runs.
+async fn with_runner_builds(state: &AppState, machines: Vec<MachineDto>) -> Vec<MachineDto> {
+    let builds = crate::runner_builds::builds_of_connected(state).await;
+    machines
+        .into_iter()
+        .map(|mut machine| {
+            machine.runner_build = builds.get(&machine.id).cloned().map(MachineBuildDto::from);
+            machine
+        })
+        .collect()
 }
 
 #[derive(Debug, Serialize)]
@@ -4058,7 +4098,9 @@ pub(crate) struct MachineResponse {
 
 /// `GET /api/v1/machines[?namespace=]` -> `{"machines": [MachineDto...]}`.
 /// Each machine: `id, namespace, name, runnerVersion, capabilities,
-/// onlineState, lastSeenAt, createdAt, updatedAt` (camelCase). Users only see
+/// onlineState, lastSeenAt, createdAt, updatedAt, runnerBuild?` (camelCase;
+/// `runnerBuild` is `{id, platform, version, sha256}` of the build the
+/// connected runner said it is on). Users only see
 /// machines in their own namespace; admins see all (or filter by `namespace`).
 async fn list_machines(
     State(state): State<AppState>,
@@ -4076,8 +4118,9 @@ async fn list_machines(
         .list_machines(namespace.as_deref())
         .await
         .map_err(ApiError::from_store)?;
+    let machines = rows.into_iter().map(MachineDto::from).collect();
     Ok(Json(MachineListResponse {
-        machines: rows.into_iter().map(MachineDto::from).collect(),
+        machines: with_runner_builds(&state, machines).await,
     }))
 }
 
@@ -4098,8 +4141,12 @@ async fn get_machine(
         .ok_or_else(|| {
             ApiError::not_found("machine_not_found", format!("machine {id} not found"))
         })?;
+    let machines = with_runner_builds(&state, vec![MachineDto::from(row)]).await;
     Ok(Json(MachineResponse {
-        machine: MachineDto::from(row),
+        machine: machines
+            .into_iter()
+            .next()
+            .expect("one machine in, one machine out"),
     }))
 }
 

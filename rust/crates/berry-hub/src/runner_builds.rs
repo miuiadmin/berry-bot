@@ -361,6 +361,41 @@ fn runner_build(capabilities: Option<&Value>) -> RunnerBuild {
     }
 }
 
+/// What every connected runner that named its build is on, by machine: the
+/// row of `runner_builds` with the hash its hello named. A runner that is
+/// away, said no hash, or runs a build the hub no longer keeps is absent.
+pub async fn builds_of_connected(state: &AppState) -> HashMap<String, RunnerBuildRow> {
+    let named: Vec<(String, String)> = {
+        let runners = state.runners.read().await;
+        runners
+            .iter()
+            .filter_map(|(machine_id, handle)| {
+                handle
+                    .build_sha256
+                    .clone()
+                    .filter(|sha| !sha.is_empty())
+                    .map(|sha| (machine_id.clone(), sha))
+            })
+            .collect()
+    };
+    if named.is_empty() {
+        return HashMap::new();
+    }
+    let Ok(keeps) = state.store.list_runner_builds().await else {
+        return HashMap::new();
+    };
+    named
+        .into_iter()
+        .filter_map(|(machine_id, sha)| {
+            keeps
+                .iter()
+                .find(|build| build.sha256 == sha)
+                .cloned()
+                .map(|build| (machine_id, build))
+        })
+        .collect()
+}
+
 /// A runner of a build that cannot upgrade itself (it predates `runner.upgrade`).
 fn runner_predates_upgrade() -> ApiError {
     ApiError::new(
