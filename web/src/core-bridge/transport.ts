@@ -11,6 +11,7 @@
 
 import type { CommandResponseLike, EventCursor, HealthResponseLike, SessionListResponseLike, SnapshotResponseLike } from './projections'
 import { isRecord } from './projections'
+import { attachWebDiagnosticSink, recordHttpDiagnostic } from '@/lib/webDiagnostics'
 
 export const DEFAULT_READ_TIMEOUT_MS = 25_000
 export const DEFAULT_WRITE_TIMEOUT_MS = 30_000
@@ -362,10 +363,12 @@ export class CoreRest {
         this.fetchImpl = options.fetchImpl ?? (typeof fetch === 'function' ? fetch.bind(globalThis) : undefined)
         this.readTimeoutMs = options.readTimeoutMs ?? DEFAULT_READ_TIMEOUT_MS
         this.writeTimeoutMs = options.writeTimeoutMs ?? DEFAULT_WRITE_TIMEOUT_MS
+        attachWebDiagnosticSink(this.hubBaseUrl, this.token)
     }
 
     setToken(token: string | null): void {
         this.token = typeof token === 'string' && token.length > 0 ? token : null
+        attachWebDiagnosticSink(this.hubBaseUrl, this.token)
     }
 
     hasToken(): boolean {
@@ -426,6 +429,10 @@ export class CoreRest {
         }
 
         const displayRequest = `${upperMethod} ${path}`
+        const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
+        let responseStatus = 0
+        let responseBytes = 0
+        let outcome = 'ok'
         try {
             const response = await fetchImpl(url, {
                 method: upperMethod,
@@ -434,18 +441,22 @@ export class CoreRest {
                 signal: controller.signal,
                 cache: 'no-store'
             })
+            responseStatus = response.status
             const etag = typeof response.headers?.get === 'function' ? response.headers.get('etag') : null
             if (response.status === 304) {
+                outcome = 'not_modified'
                 return { status: 304, etag, data: undefined }
             }
             if (!response.ok) {
                 const text = await response.text().catch(() => '')
+                responseBytes = text.length
                 throw buildHttpError(response, text)
             }
             if (response.status === 204) {
                 return { status: 204, etag, data: undefined }
             }
             const text = await response.text()
+            responseBytes = text.length
             if (!text) {
                 return { status: response.status, etag, data: undefined }
             }
@@ -459,6 +470,7 @@ export class CoreRest {
                 })
             }
         } catch (error) {
+            outcome = error instanceof CoreBridgeError ? error.code : 'error'
             if (error instanceof CoreBridgeError) throw error
             if (timedOut) {
                 throw new CoreBridgeError(`Request timed out after ${waitMs}ms: ${displayRequest}`, {
@@ -485,6 +497,17 @@ export class CoreRest {
         } finally {
             if (timer !== null) clearTimeout(timer)
             if (outerSignal && outerAbortHandler) outerSignal.removeEventListener('abort', outerAbortHandler)
+            recordHttpDiagnostic({
+                method: upperMethod,
+                path,
+                status: responseStatus,
+                durationMs: (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt,
+                outcome,
+                responseBytes,
+                requestBytes: body?.length ?? 0,
+                timeout: timedOut,
+                hidden: typeof document !== 'undefined' && document.visibilityState === 'hidden'
+            })
         }
     }
 

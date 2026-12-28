@@ -26,6 +26,7 @@ import {
 } from '@/lib/message-window-store'
 import { telemetryClient } from '@/lib/telemetryClient'
 import { beginSessionOpenTrace, endSessionOpenTrace, noteSessionOpenFirstRow } from '@/lib/sessionOpenTrace'
+import { recordSessionOpenDiagnostic } from '@/lib/webDiagnostics'
 
 /**
  * load_slow thresholds (diag, observation only). The aTrust round-trip tax is
@@ -127,6 +128,46 @@ export function useMessages(
         || (sessionId ? willPreferLatestOnActivation(sessionId) : false))
         && state.viewMode === 'tail'
         && !state.requiresLatestReset
+    // Always-on P0 diagnostics: measure mount -> first row and -> tail ready
+    // without depending on the legacy opt-in telemetry level.
+    const openDiagRef = useRef<{ sessionId: string | null; startedAt: number; first: boolean; ready: boolean }>({
+        sessionId: null,
+        startedAt: 0,
+        first: false,
+        ready: false
+    })
+    useEffect(() => {
+        openDiagRef.current = {
+            sessionId,
+            startedAt: typeof performance !== 'undefined' ? performance.now() : Date.now(),
+            first: false,
+            ready: false
+        }
+    }, [sessionId])
+    useEffect(() => {
+        const open = openDiagRef.current
+        if (!api || !sessionId || options.skipInitialTailSync || open.sessionId !== sessionId) return
+        const elapsed = (): number => Math.round(
+            (typeof performance !== 'undefined' ? performance.now() : Date.now()) - open.startedAt
+        )
+        if (!open.first && state.messages.length > 0) {
+            open.first = true
+            recordSessionOpenDiagnostic('session_open_first_row', elapsed(), {
+                rows: state.messages.length,
+                cached: state.epoch !== null && !state.isSyncingTail,
+                syncing: state.isSyncingTail,
+                hidden: typeof document !== 'undefined' && document.visibilityState === 'hidden'
+            })
+        }
+        if (open.first && !open.ready && !state.isSyncingTail && state.epoch !== null
+            && state.warning === null && !state.pendingGapRecovery) {
+            open.ready = true
+            recordSessionOpenDiagnostic('session_open_ready', elapsed(), {
+                rows: state.messages.length,
+                cached: state.epoch !== null && !state.isSyncingTail
+            })
+        }
+    }, [api, sessionId, options.skipInitialTailSync, state.messages.length, state.isSyncingTail, state.epoch, state.warning, state.pendingGapRecovery])
     useLayoutEffect(() => {
         if (sessionId && !options.skipInitialTailSync) {
             // The open reconciles by itself once its first page has landed,

@@ -18,6 +18,7 @@ import { installScrollRestorationGuard } from './lib/scrollStorageGuard'
 import { installVitePreloadErrorHandler } from './lib/lazyWithRetry'
 import { installTelemetry, TelemetryErrorBoundary } from './lib/telemetry'
 import { resolveLiveBaseUrl } from './lib/telemetry/device'
+import { recordBootDiagnostic } from './lib/webDiagnostics'
 
 
 // Telemetry SDK first (详细日志模式 P0): the authProxy fetch wrapper and the
@@ -63,13 +64,19 @@ async function bootstrap() {
     // so the first render already has full translations ready.
     const isTelegram = isTelegramEnvironment()
     document.documentElement.dataset.telegramApp = isTelegram ? 'true' : 'false'
+    let localeMs = 0
+    let telegramSdkMs = 0
+    const localeStarted = performance.now()
     const initialLocalePromise = loadLocaleDictionary(detectInitialLocale()).catch(() => {})
     if (isTelegram) {
+        const telegramStarted = performance.now()
         await loadTelegramSdk()
+        telegramSdkMs = Math.round(performance.now() - telegramStarted)
         await loadLocaleDictionary(detectInitialLocale()).catch(() => {})
     } else {
         await initialLocalePromise
     }
+    localeMs = Math.round(performance.now() - localeStarted)
 
     // Handle GitHub Pages 404 redirect for SPA routing
     // When GitHub Pages can't find a path (e.g. /sessions/xxx), it serves 404.html
@@ -83,6 +90,7 @@ async function bootstrap() {
         : undefined
     const router = createAppRouter(history)
 
+    const renderStarted = performance.now()
     ReactDOM.createRoot(document.getElementById('root')!).render(
         <React.StrictMode>
             <I18nProvider>
@@ -95,6 +103,17 @@ async function bootstrap() {
             </I18nProvider>
         </React.StrictMode>
     )
+    const renderMs = Math.round(performance.now() - renderStarted)
+    const recordBoot = () => recordBootDiagnostic({
+        locale_ms: localeMs,
+        telegram_sdk_ms: telegramSdkMs,
+        render_ms: renderMs
+    })
+    if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => requestAnimationFrame(recordBoot))
+    } else {
+        setTimeout(recordBoot, 0)
+    }
 }
 
 if (window.location.pathname === PASSKEY_CALLBACK_PATH) {

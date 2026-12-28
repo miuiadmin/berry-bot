@@ -10,6 +10,7 @@ import {
     type ShellMessage,
 } from '@/lib/shellUpdate'
 import { hardResetPwa } from '@/lib/pwaReset'
+import { flushWebDiagnostics, recordShellUpdateDiagnostic } from '@/lib/webDiagnostics'
 
 export const PWA_UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000
 export const PWA_UPDATE_VISIBILITY_COOLDOWN_MS = 5 * 60 * 1000
@@ -176,17 +177,29 @@ export function usePwaUpdate() {
             const data = event.data as { type?: unknown; entry?: unknown } | null
             if (!data || typeof data !== 'object') return
             if (data.type === SHELL_PING) {
+                recordShellUpdateDiagnostic({ action: 'ping', visibility: document.visibilityState })
                 event.ports?.[0]?.postMessage({ type: SHELL_PONG, entry: runningShellEntry() } satisfies ShellMessage)
                 return
             }
             if (data.type !== SHELL_ACTIVATED) return
+            const running = runningShellEntry()
+            const visibility = document.visibilityState
+            const composing = personIsComposing()
             const reaction = decideShellReaction({
                 entry: typeof data.entry === 'string' ? data.entry : null,
-                running: runningShellEntry(),
-                visibility: document.visibilityState,
-                composing: personIsComposing(),
+                running,
+                visibility,
+                composing,
+            })
+            recordShellUpdateDiagnostic({
+                action: reaction,
+                entryChanged: typeof data.entry === 'string' && running !== null && data.entry !== running,
+                visibility,
+                composing,
+                answered: true
             })
             if (reaction === 'reload') {
+                void flushWebDiagnostics(true)
                 window.location.reload()
             } else if (reaction === 'ask') {
                 setNeedRefresh(true)

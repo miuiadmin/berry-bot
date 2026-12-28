@@ -58,6 +58,7 @@ import type {
 } from './projections'
 import { noteTranscriptEventsFromSnapshot, transcriptSeqIn } from './transcript'
 import { loadBerryCore } from './wasm'
+import { recordWebDiagnostic } from '@/lib/webDiagnostics'
 import type { CoreHandle, LoadedCore } from './wasm'
 
 export const CORE_BRIDGE_CLIENT_VERSION = 'berry-web-core-bridge/0.1'
@@ -1324,6 +1325,7 @@ export class BerryCoreBridge {
         }
         socket.onclose = (event) => {
             if (generation !== this.generation || this.disposed) return
+            const wasWelcomed = this.wsWelcomed
             if (this.ws === socket) this.ws = null
             this.wsWelcomed = false
             this.listScopeAcked = false
@@ -1335,6 +1337,11 @@ export class BerryCoreBridge {
             }
             this.lastError = this.redact(`WebSocket closed (${describeClose(event)})`)
             this.setConnectionState('reconnecting')
+            recordWebDiagnostic('ws_close', 1, {
+                was_welcomed: wasWelcomed,
+                attempt: this.reconnectAttempt,
+                hidden: typeof document !== 'undefined' && document.visibilityState === 'hidden'
+            })
             this.scheduleReconnect()
         }
     }
@@ -1369,6 +1376,7 @@ export class BerryCoreBridge {
         if (this.reconnectTimer !== null) return
         if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
             // A hidden page reconnects on the visibility handler when it returns.
+            recordWebDiagnostic('ws_reconnect_deferred', 1, { attempt: this.reconnectAttempt })
             return
         }
         const attempt = this.reconnectAttempt
@@ -1632,6 +1640,7 @@ export class BerryCoreBridge {
 
     private onWelcome(welcome: Record<string, unknown>): void {
         const wasWelcomed = this.wsWelcomed
+        const attempts = this.reconnectAttempt
         this.wsWelcomed = true
         this.reconnectAttempt = 0
         this.hubVersion = typeof welcome.hubVersion === 'string' ? welcome.hubVersion : null
@@ -1639,6 +1648,7 @@ export class BerryCoreBridge {
         this.apiVersion = finiteNumber(welcome.apiVersion)
         this.lastError = null
         this.setConnectionState('connected')
+        if (attempts > 0) recordWebDiagnostic('ws_reconnected', attempts, { attempts })
         if (!wasWelcomed) {
             for (const sessionId of [...this.openSessions]) {
                 const override = this.subscribeOverrides.get(sessionId)
