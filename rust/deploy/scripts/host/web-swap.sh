@@ -8,14 +8,14 @@
 # 退出码：0 换好并核对通过；1 换了但核对不过、已回滚；2 主机异常，需要人看；3 线上入口变了或参数不对，没有换。
 set -euo pipefail
 
-ROOT=/opt/berry
+ROOT="${BERRY_WEB_ROOT:-/opt/berry}"
 LIVE="$ROOT/web"
 URL="${BERRY_HUB_PUBLIC_URL:-https://berry.ucyy.cn}"
-LEDGER=/opt/berry-rust/deploys.log
-LOCK=/run/berry-web-swap.lock
+LEDGER="${BERRY_WEB_LEDGER:-/opt/berry-rust/deploys.log}"
+LOCK="${BERRY_WEB_LOCK:-/run/berry-web-swap.lock}"
 
 fail() { echo "✗ $2"; exit "$1"; }
-entry_of() { grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' "$1/index.html" 2>/dev/null | head -1 | sed 's|.*/||'; }
+entry_of() { grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' "$1/index.html" 2>/dev/null | head -1; }   # 站点根下的相对路径
 ledger() { mkdir -p "$(dirname "$LEDGER")"; printf '%s web label=%s commit=%s entry=%s result=%s\n' "$(date '+%F %T')" "$LABEL" "${COMMIT:-unknown}" "$NEW_ENTRY" "$1" >> "$LEDGER"; }
 
 DIR=; LABEL=; COMMIT=; EXPECT=

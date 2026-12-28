@@ -36,7 +36,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 die() { echo "✗ $*" >&2; exit "${2:-5}"; }
-entry_of() { grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' "$1" | head -1 | sed 's|.*/||'; }
+entry_of() { grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' "$1" | head -1; }   # 与主机侧 web-swap.sh 同一种写法：站点根下的相对路径
 
 TIP=$(hub_tip "$REPO_DIR") || die "在 $REPO_DIR 里找不到分支 rust-rewrite"
 [ -n "$LABEL" ] || LABEL=$(git -C "$REPO_DIR" rev-parse --short "$TIP")
@@ -52,7 +52,7 @@ $DIRTY"
 [ -d "$REPO_DIR/web/node_modules" ] || die "主工作树里没有 web/node_modules（先在 $REPO_DIR 跑 bun install）"
 
 hub_ssh_setup
-EXPECT_ENTRY=$("${HUB_SSH[@]}" "grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' /opt/berry/web/index.html | head -1 | sed 's|.*/||'")
+EXPECT_ENTRY=$("${HUB_SSH[@]}" "grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' /opt/berry/web/index.html | head -1")
 echo "== tip：$TIP（$LABEL）；线上入口：${EXPECT_ENTRY:-<读不到>}"
 
 echo "== 构建 web（工作树 $WT）"
