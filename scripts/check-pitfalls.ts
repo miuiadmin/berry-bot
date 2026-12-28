@@ -297,6 +297,23 @@ export const RULES: Rule[] = [
         },
     },
     {
+        id: 'no-bridge-protocol-approximation',
+        why: 'K1-3: the core bridge reads protocol fields (SessionDto / SessionView / timeline rows) and must not re-derive them from an older field — lastUserMessageAt from updatedAt or lastEventAt, contentRevision from lastSeq, or a made-up BEFORE_ANY_SEQ cursor. A protocol field that does not exist yet is added to the protocol, not approximated in the bridge',
+        dirs: ['web/src/core-bridge'],
+        extensions: ['.ts', '.tsx'],
+        matches: (line) => {
+            // The retired cursor sentinel of the two-request message page (M7.4 replaced it with the journal seq cursor).
+            if (/\bBEFORE_ANY_SEQ\b/.test(line)) return true
+            // A protocol clock re-derived from a different one. Reading both in one fingerprint list is fine — the
+            // approximation is an assignment of one as the other (`lastUserMessageAt: dto.lastUserMessageAt ?? updatedAt`).
+            if (/\blastUserMessageAt\s*[:=]\s*[^\n]*\b(updatedAt|lastEventAt|createdAt)\b/.test(line)) return true
+            // The content revision (the unread clock) taken from the event-log head instead of transcriptSeq.
+            if (/\bcontentRevision\s*[:=]\s*[^\n]*\.lastSeq\b/.test(line)) return true
+            return false
+        },
+        except: (file) => isTest(file),
+    },
+    {
         id: 'no-else-on-prompt-wait-reason',
         why: 'a `when` over the reasons a queued prompt waits ended in `else ->`, so a reason the hub started sending fell through to the sentence about a stuck session — the very sentence these reasons exist to replace (2026-12-25)',
         dirs: ['android/app/src/main/kotlin', 'android/core'],

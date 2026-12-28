@@ -237,6 +237,21 @@ describe('no-else-on-prompt-wait-reason', () => {
     })
 })
 
+describe('no-bridge-protocol-approximation', () => {
+    it('catches a protocol clock re-derived from an older field, and the retired cursor sentinel', () => {
+        expect(hits('no-bridge-protocol-approximation', 'web/src/core-bridge/projections.ts', 'lastUserMessageAt: dto.lastUserMessageAt ?? dto.updatedAt,')).toHaveLength(1)
+        expect(hits('no-bridge-protocol-approximation', 'web/src/core-bridge/projections.ts', 'contentRevision: dto.lastSeq,')).toHaveLength(1)
+        expect(hits('no-bridge-protocol-approximation', 'web/src/core-bridge/facade.ts', 'nextBeforeSeq = BEFORE_ANY_SEQ')).toHaveLength(1)
+    })
+
+    it('accepts the protocol field read directly, and a test fixture', () => {
+        expect(hits('no-bridge-protocol-approximation', 'web/src/core-bridge/projections.ts', 'lastUserMessageAt: dto.lastUserMessageAt ?? undefined,')).toHaveLength(0)
+        expect(hits('no-bridge-protocol-approximation', 'web/src/core-bridge/events.ts', 'dto.interactionMode, dto.lastEventAt, dto.lastUserMessageAt ?? null, dto.model,')).toHaveLength(0)
+        expect(hits('no-bridge-protocol-approximation', 'web/src/core-bridge/projections.ts', 'contentRevision: contentRevisionOf(dto, view),')).toHaveLength(0)
+        expect(hits('no-bridge-protocol-approximation', 'web/src/core-bridge/projections.test.ts', 'lastUserMessageAt: dto.updatedAt,')).toHaveLength(0)
+    })
+})
+
 describe('no-new-legacy-hapi-identifier', () => {
     it('catches a new launchd label, unit name or data path spelled with the pre-rename hapi name', () => {
         expect(hits('no-new-legacy-hapi-identifier', 'cli/src/runner/newThing.ts', "const label = 'com.hapi.watchdog'")).toHaveLength(1)
