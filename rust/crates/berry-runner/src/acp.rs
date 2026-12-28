@@ -2850,6 +2850,25 @@ impl AcpAdapter {
         )
     }
 
+    /// Drop warm processes whose idle time is up. Cheap enough to run as any
+    /// turn starts (not only a dsh turn), so abandoned processes and their
+    /// bridge servers do not linger when a session is never prompted again.
+    fn sweep_warm(&self) {
+        let now = std::time::Instant::now();
+        let expired: Vec<WarmProcess> = {
+            let mut map = lock_or_recover(&self.warm);
+            let ids: Vec<String> = map
+                .iter()
+                .filter(|(_, warm)| now.duration_since(warm.last_used) >= WARM_IDLE)
+                .map(|(id, _)| id.clone())
+                .collect();
+            ids.into_iter().filter_map(|id| map.remove(&id)).collect()
+        };
+        for warm in expired {
+            retire_warm(warm);
+        }
+    }
+
     /// Take the session's warm process when it matches this turn and is
     /// still alive; stale, mismatched or exited ones are dropped.
     fn take_warm(&self, ctx: &TurnContext, fingerprint: &str) -> Option<WarmProcess> {
@@ -2992,6 +3011,7 @@ impl AgentAdapter for AcpAdapter {
     ) -> AdapterOutcome {
         let turn_sink = crate::adapter::EventSink::new(events);
         let dsh = self.flavor == Some("dsh");
+        self.sweep_warm();
         let fingerprint = dsh.then(|| self.warm_fingerprint(&ctx));
         // A completed dsh turn on this session leaves its process warm: the
         // next prompt reuses the ACP connection and loaded session.
