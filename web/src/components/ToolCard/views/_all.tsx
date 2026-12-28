@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react'
+import { useTranslation } from '@/lib/use-translation'
 import type { ChatToolCall, ToolCallBlock } from '@/chat/types'
 import type { SessionMetadataSummary } from '@/types/api'
 import { CodexDiffCompactView, CodexDiffFullView } from '@/components/ToolCard/views/CodexDiffView'
@@ -33,12 +34,13 @@ export type ToolViewProps = {
 export type ToolViewComponent = ComponentType<ToolViewProps>
 
 const SkillFullView: ToolViewComponent = ({ block }: ToolViewProps) => {
+    const { t } = useTranslation()
     // Capitalized Skill sends {skill}; DSH lowercase skill sends {name} —
     // read both so either flavor resolves the name.
     const skillName = getInputStringAny(block.tool.input, ['skill', 'name'])
     return (
         <div className="text-sm text-[var(--app-fg)]">
-            {skillName ?? 'Unknown skill'}
+            {skillName ?? t('tool.result.unknownSkill')}
         </div>
     )
 }
