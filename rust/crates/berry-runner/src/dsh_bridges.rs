@@ -1963,8 +1963,14 @@ mod tests {
             "text": big, "reasoning": big
         });
         let bytes = serde_json::to_vec(&frame).expect("json").len();
-        assert!(bytes < STREAM_BODY_MAX, "snapshot {bytes} B fits STREAM_BODY_MAX");
-        assert!(bytes < 2 * 1024 * 1024, "snapshot {bytes} B fits the hub 2 MiB event limit");
+        assert!(
+            bytes < STREAM_BODY_MAX,
+            "snapshot {bytes} B fits STREAM_BODY_MAX"
+        );
+        assert!(
+            bytes < 2 * 1024 * 1024,
+            "snapshot {bytes} B fits the hub 2 MiB event limit"
+        );
         assert!(parse_stream_event(&frame).is_some());
     }
 
