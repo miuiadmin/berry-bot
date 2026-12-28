@@ -551,6 +551,9 @@ async fn run_once_inner(
                     // DSH's stream plugin exposes agent.steer; hub.steer may
                     // put a prompt into a running turn's next step.
                     "steer": true,
+                    // A model call the hub hands over may come with its body
+                    // compressed (`bodyZstdB64`): it is megabytes of text.
+                    "relayBodyZstd": true,
                     // This runner can be brought to a build the hub keeps
                     // (`runner.upgrade`): the platform it runs on, the hash
                     // of the executable it is, and what its build was called.

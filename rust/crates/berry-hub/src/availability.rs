@@ -53,6 +53,16 @@ pub fn advertised_steer(capabilities: Option<&Value>) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether a runner takes the body of a model call the hub hands it
+/// compressed (`capabilities.relayBodyZstd`): the hub then sends a large
+/// one as zstd (`bodyZstdB64`) instead of megabytes of text.
+pub fn advertised_relay_zstd(capabilities: Option<&Value>) -> bool {
+    capabilities
+        .and_then(|capabilities| capabilities.get("relayBodyZstd"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
 /// The runners connected at the moment of the snapshot, by machine id.
 #[derive(Clone, Default)]
 pub struct MachineDirectory {
@@ -117,6 +127,7 @@ mod tests {
             relays: false,
             local: false,
             steers: false,
+            relay_zstd: false,
         }
     }
 

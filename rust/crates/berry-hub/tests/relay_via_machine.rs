@@ -30,6 +30,11 @@ fn b64(text: &str) -> String {
 /// whether it makes calls for the hub (the gateway with the hub-held key is
 /// seeded separately, so the machine does not hold it and the call is relayed).
 async fn connect_runner(hub: &Hub, relays: bool) -> Ws {
+    connect_runner_with(hub, relays, json!({})).await
+}
+
+/// As [`connect_runner`], with more said in the runner's capabilities.
+async fn connect_runner_with(hub: &Hub, relays: bool, more: Value) -> Ws {
     let mut ws = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
         .await
         .expect("connect runner ws");
@@ -38,6 +43,9 @@ async fn connect_runner(hub: &Hub, relays: bool) -> Ws {
         "runnerVersion": "test-runner-0.1.0",
         "capabilities": {"agents": ["claude"], "modelSetup": true}
     });
+    for (name, value) in more.as_object().expect("capabilities are an object") {
+        hello["capabilities"][name] = value.clone();
+    }
     if relays {
         hello["relaysModelCalls"] = json!(true);
     }
@@ -408,6 +416,100 @@ async fn a_gateway_the_hub_cannot_reach_is_called_through_the_session_machine() 
     let rows = recorded(&client, &hub, 3).await;
     assert_eq!(rows[0]["end"], "cancelled");
     db.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_runner_that_takes_bodies_packed_gets_a_large_one_as_zstd_and_a_small_one_as_it_came() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    seed_office_gateway(&db).await;
+    let mut config = test_config(None);
+    config.secret_key = Some("test-secret".to_string());
+    config.public_url = Some("https://hub.test".to_string());
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let client = reqwest::Client::new();
+    let mut runner = connect_runner_with(&hub, true, json!({"relayBodyZstd": true})).await;
+    hand_key_to_hub(&client, &hub).await;
+    let source = wait_for_gateway(&client, &hub).await;
+    let token = session_token(&client, &hub, &mut runner).await;
+    // A conversation's worth of text: well past the size worth packing.
+    let long: String = "a line of a long conversation.\n".repeat(2_000);
+    let large = format!(
+        r#"{{"model":"glm-5.4","max_tokens":16,"stream":true,"messages":[{{"role":"user","content":{long:?}}}]}}"#,
+        long = long
+    );
+    assert!(large.len() > berry_protocol::RELAY_COMPRESS_ABOVE_BYTES);
+
+    // The large body comes alone, packed: nothing of it in the clear.
+    let call = tokio::spawn(relay_call(
+        hub.url(""),
+        source.clone(),
+        token.clone(),
+        large.clone(),
+    ));
+    let open = recv_until_method(&mut runner, "hub.relay_open", WAIT)
+        .await
+        .expect("the hub hands the call to the machine");
+    let params = &open["params"];
+    assert_eq!(params["url"], format!("{OFFICE}/v1/messages?beta=true"));
+    assert!(params.get("body").is_none(), "not in the clear");
+    assert!(params.get("bodyB64").is_none(), "not in the clear, encoded");
+    let packed = params["bodyZstdB64"].as_str().expect("packed as zstd");
+    let packed = base64::engine::general_purpose::STANDARD
+        .decode(packed)
+        .expect("base64");
+    let unpacked = zstd::stream::decode_all(&packed[..]).expect("zstd");
+    assert_eq!(unpacked, large.as_bytes(), "the body as it came");
+    assert!(
+        packed.len() * 4 < large.len(),
+        "the hop carries a fraction of it: {} of {}",
+        packed.len(),
+        large.len()
+    );
+    let call_id = params["callId"].as_str().unwrap().to_string();
+    send_json(
+        &mut runner,
+        &json!({"id": open["id"], "result": {"status": 200, "headers": {}}}),
+    )
+    .await;
+    send_json(
+        &mut runner,
+        &json!({"method": "runner.relay_end", "params": {"callId": call_id}}),
+    )
+    .await;
+    let (status, _, _) = call.await.expect("the call task");
+    assert_eq!(status, 200);
+
+    // A small body is not worth it, and goes as it came.
+    let small = r#"{"model":"glm-5.4","max_tokens":16,"stream":true,"messages":[]}"#.to_string();
+    let call = tokio::spawn(relay_call(
+        hub.url(""),
+        source.clone(),
+        token.clone(),
+        small.clone(),
+    ));
+    let open = recv_until_method(&mut runner, "hub.relay_open", WAIT)
+        .await
+        .expect("the hub hands the small call to the machine");
+    assert_eq!(open["params"]["body"], small, "the small body as it came");
+    assert!(open["params"].get("bodyZstdB64").is_none());
+    let call_id = open["params"]["callId"].as_str().unwrap().to_string();
+    send_json(
+        &mut runner,
+        &json!({"id": open["id"], "result": {"status": 200, "headers": {}}}),
+    )
+    .await;
+    send_json(
+        &mut runner,
+        &json!({"method": "runner.relay_end", "params": {"callId": call_id}}),
+    )
+    .await;
+    let (status, _, _) = call.await.expect("the small call task");
+    assert_eq!(status, 200);
 }
 
 #[tokio::test]

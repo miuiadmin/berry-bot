@@ -1975,6 +1975,10 @@ pub struct RunnerTerminalError {
 /// in `runner.relay_chunk` frames and `runner.relay_end`; a call that
 /// cannot be made is answered with an error. The body is text (`body`) when
 /// it is valid UTF-8, else base64 (`bodyB64`); neither for a bodyless call.
+/// To a runner that said so in its capabilities (`relayBodyZstd`) a large
+/// body comes compressed instead, alone: zstd, base64 (`bodyZstdB64`). A
+/// model call's body is megabytes of text that packs many times over, and
+/// the hop to the machine is the slow one.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RunnerRelayOpenParams {
@@ -1987,7 +1991,12 @@ pub struct RunnerRelayOpenParams {
     pub body: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body_b64: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_zstd_b64: Option<String>,
 }
+
+/// From how large a body on the hop to a machine is worth compressing.
+pub const RELAY_COMPRESS_ABOVE_BYTES: usize = 32 * 1024;
 
 /// The answer to `hub.relay_open` (runner -> hub): the head of what the
 /// gateway answered. The headers are those the hub may pass back (the runner
@@ -3212,6 +3221,7 @@ mod tests {
             ]),
             body: None,
             body_b64: Some("aGk=".into()),
+            body_zstd_b64: None,
         };
         let v = serde_json::to_value(&open).unwrap();
         assert_eq!(v["callId"], "rc_1");
@@ -3222,8 +3232,29 @@ mod tests {
             v.get("body").is_none(),
             "a body that is not text is not sent as text"
         );
+        assert!(
+            v.get("bodyZstdB64").is_none(),
+            "a body sent plain is not also sent compressed, and a hub that knows nothing of it says nothing"
+        );
         let back: RunnerRelayOpenParams = serde_json::from_value(v).unwrap();
         assert_eq!(back, open);
+
+        // The compressed form is a field of its own: a frame from a hub that
+        // compresses reads back with it, and one from a hub that does not
+        // reads back without it.
+        let compressed = RunnerRelayOpenParams {
+            body_zstd_b64: Some("KLUvSQE=".into()),
+            ..open.clone()
+        };
+        let v = serde_json::to_value(&compressed).unwrap();
+        assert_eq!(v["bodyZstdB64"], "KLUvSQE=");
+        let back: RunnerRelayOpenParams = serde_json::from_value(v).unwrap();
+        assert_eq!(back, compressed);
+        let plain: RunnerRelayOpenParams = serde_json::from_value(json!({
+            "callId": "rc_2", "method": "POST", "url": "https://g.test/", "body": "hi"
+        }))
+        .unwrap();
+        assert_eq!(plain.body_zstd_b64, None);
 
         // A runner built before this call says nothing of it: the hub reads
         // that as "cannot".

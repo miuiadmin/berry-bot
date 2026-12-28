@@ -33,8 +33,9 @@ use axum::http::{HeaderMap, HeaderName, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use berry_protocol::{
-    ModelCallAuditRow, RunnerRelayAbortParams, RunnerRelayChunk, RunnerRelayEnd, RunnerRelayFailed,
-    RunnerRelayHead, RunnerRelayOpenParams, dsh_route_address, methods,
+    ModelCallAuditRow, RELAY_COMPRESS_ABOVE_BYTES, RunnerRelayAbortParams, RunnerRelayChunk,
+    RunnerRelayEnd, RunnerRelayFailed, RunnerRelayHead, RunnerRelayOpenParams, dsh_route_address,
+    methods,
 };
 use berry_store::RelayTokenRow;
 use bytes::Bytes;
@@ -369,6 +370,14 @@ impl Drop for CallRecord {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/// A body for the hop to a machine that takes it compressed: zstd, base64.
+/// `None` when it would not compress — the body then goes as it came, which
+/// is never wrong, only slower.
+fn pack_body(body: &[u8]) -> Option<String> {
+    let packed = zstd::stream::encode_all(body, 3).ok()?;
+    Some(base64::engine::general_purpose::STANDARD.encode(packed))
+}
 
 /// Read the request body whole (it is forwarded as it came), up to the limit.
 async fn read_body(body: Body, bytes_in: Arc<AtomicI64>) -> Result<Vec<u8>, Response> {
@@ -1180,15 +1189,28 @@ async fn open_via_machine(
         call_id: call_id.clone(),
         closed: closed.clone(),
     };
+    // To a machine that takes it compressed, a large body goes as zstd: the
+    // body of a model call is megabytes of text, and this hop is the slow one.
+    let body_zstd_b64 = (handle.relay_zstd && body.len() >= RELAY_COMPRESS_ABOVE_BYTES)
+        .then(|| pack_body(body))
+        .flatten();
+    let plain = body_zstd_b64.is_none();
     let params = RunnerRelayOpenParams {
         call_id,
         method: method.as_str().to_string(),
         url: url.to_string(),
         headers,
-        body: std::str::from_utf8(body).ok().map(str::to_string),
-        body_b64: std::str::from_utf8(body)
-            .err()
-            .map(|_| base64::engine::general_purpose::STANDARD.encode(body)),
+        body: plain
+            .then(|| std::str::from_utf8(body).ok().map(str::to_string))
+            .flatten(),
+        body_b64: plain
+            .then(|| {
+                std::str::from_utf8(body)
+                    .err()
+                    .map(|_| base64::engine::general_purpose::STANDARD.encode(body))
+            })
+            .flatten(),
+        body_zstd_b64,
     };
     let Ok(params) = serde_json::to_value(&params) else {
         record.finish(
@@ -1475,6 +1497,8 @@ async fn machine_http(
         body_b64: std::str::from_utf8(body)
             .err()
             .map(|_| base64::engine::general_purpose::STANDARD.encode(body)),
+        // The hub's own small calls (a probe, a collect) go as they are.
+        body_zstd_b64: None,
     };
     let Ok(params) = serde_json::to_value(&params) else {
         stop(state);
@@ -1772,6 +1796,28 @@ fn protocol_of<'a>(agent: &str, entry: &'a SourceEntry) -> &'a str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_large_body_is_packed_many_times_over_and_reads_back_the_same() {
+        // The body of a model call: a long conversation as JSON text.
+        let body: String = (0..20_000)
+            .map(|i| format!("{{\"role\":\"user\",\"content\":\"line {i} of a long conversation that repeats itself\"}}\n"))
+            .collect();
+        let body = body.into_bytes();
+        let packed = pack_body(&body).expect("text always compresses");
+        let packed_bytes = base64::engine::general_purpose::STANDARD
+            .decode(packed.as_bytes())
+            .expect("the packed body is base64");
+        let unpacked = zstd::stream::decode_all(&packed_bytes[..]).expect("the packed body is zstd");
+        assert_eq!(unpacked, body);
+        assert!(
+            packed.len() * 5 < body.len(),
+            "a conversation packs several times over: {} → {}",
+            body.len(),
+            packed.len()
+        );
+        assert!(RELAY_COMPRESS_ABOVE_BYTES < body.len());
+    }
 
     #[test]
     fn buckets_refill_and_burst() {

@@ -68,6 +68,9 @@ pub struct RunnerHandle {
     /// Whether the runner said in its hello that it can steer a running turn
     /// (`capabilities.steer`) instead of only cancelling it.
     pub steers: bool,
+    /// Whether the runner said in its hello that it takes the body of a
+    /// model call compressed (`capabilities.relayBodyZstd`).
+    pub relay_zstd: bool,
 }
 
 impl RunnerHandle {

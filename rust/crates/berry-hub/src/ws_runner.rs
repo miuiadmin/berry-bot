@@ -584,6 +584,7 @@ async fn handle_hello(
         relays: hello.relays_model_calls.unwrap_or(false),
         local: crate::availability::advertised_local(hello.capabilities.as_ref()),
         steers: crate::availability::advertised_steer(hello.capabilities.as_ref()),
+        relay_zstd: crate::availability::advertised_relay_zstd(hello.capabilities.as_ref()),
     };
     let old = {
         let mut guard = state.runners.write().await;

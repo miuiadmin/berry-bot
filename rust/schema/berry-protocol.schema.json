@@ -24419,7 +24419,7 @@
     },
     "RunnerRelayOpenParams": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`hub.relay_open` params (hub -> runner): a model call to make on the\nhub's behalf, to a gateway the hub itself cannot reach — sent exactly as\nthe hub would have sent it, the gateway's key already where the gateway\nreads it. The runner answers `RunnerRelayHead`, then the gateway's bytes\nin `runner.relay_chunk` frames and `runner.relay_end`; a call that\ncannot be made is answered with an error. The body is text (`body`) when\nit is valid UTF-8, else base64 (`bodyB64`); neither for a bodyless call.",
+      "description": "`hub.relay_open` params (hub -> runner): a model call to make on the\nhub's behalf, to a gateway the hub itself cannot reach — sent exactly as\nthe hub would have sent it, the gateway's key already where the gateway\nreads it. The runner answers `RunnerRelayHead`, then the gateway's bytes\nin `runner.relay_chunk` frames and `runner.relay_end`; a call that\ncannot be made is answered with an error. The body is text (`body`) when\nit is valid UTF-8, else base64 (`bodyB64`); neither for a bodyless call.\nTo a runner that said so in its capabilities (`relayBodyZstd`) a large\nbody comes compressed instead, alone: zstd, base64 (`bodyZstdB64`). A\nmodel call's body is megabytes of text that packs many times over, and\nthe hop to the machine is the slow one.",
       "properties": {
         "body": {
           "type": [
@@ -24428,6 +24428,12 @@
           ]
         },
         "bodyB64": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bodyZstdB64": {
           "type": [
             "string",
             "null"

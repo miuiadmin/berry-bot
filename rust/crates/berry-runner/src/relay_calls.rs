@@ -7,6 +7,7 @@
 //! and nothing of any of it is logged.
 
 use std::collections::{BTreeMap, HashMap};
+use std::io::Read;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -155,13 +156,7 @@ fn build(params: &RunnerRelayOpenParams) -> Result<reqwest::RequestBuilder, Stri
         .map_err(|_| format!("{} is not a method", params.method))?;
     let url = reqwest::Url::parse(&params.url)
         .map_err(|err| format!("the gateway's address is not a URL: {err}"))?;
-    let body = match (&params.body, &params.body_b64) {
-        (Some(text), _) => text.as_bytes().to_vec(),
-        (None, Some(encoded)) => base64::engine::general_purpose::STANDARD
-            .decode(encoded)
-            .map_err(|err| format!("the body did not decode: {err}"))?,
-        (None, None) => Vec::new(),
-    };
+    let body = body_of(params)?;
     let mut request = http().request(method, url).body(body);
     for (name, value) in &params.headers {
         let name = reqwest::header::HeaderName::from_bytes(name.as_bytes())
@@ -171,6 +166,40 @@ fn build(params: &RunnerRelayOpenParams) -> Result<reqwest::RequestBuilder, Stri
         request = request.header(name, value);
     }
     Ok(request)
+}
+
+/// The most a body the hub hands over unpacks to: as much as the hub takes
+/// of a request body.
+const MAX_UNPACKED_BODY_BYTES: usize = 32 * 1024 * 1024;
+
+/// The body of the call, as the gateway is to get it: unpacked when the hub
+/// sent it compressed (`bodyZstdB64`, to a runner that said it takes it so),
+/// else text or base64 as before; empty for a bodyless call.
+fn body_of(params: &RunnerRelayOpenParams) -> Result<Vec<u8>, String> {
+    if let Some(packed) = &params.body_zstd_b64 {
+        let packed = base64::engine::general_purpose::STANDARD
+            .decode(packed)
+            .map_err(|err| format!("the packed body did not decode: {err}"))?;
+        let decoder = zstd::stream::read::Decoder::new(&packed[..])
+            .map_err(|err| format!("the packed body did not unpack: {err}"))?;
+        // Read no further than a body can be large, whatever the frame says.
+        let mut body = Vec::new();
+        decoder
+            .take(MAX_UNPACKED_BODY_BYTES as u64 + 1)
+            .read_to_end(&mut body)
+            .map_err(|err| format!("the packed body did not unpack: {err}"))?;
+        if body.len() > MAX_UNPACKED_BODY_BYTES {
+            return Err("the packed body is larger than any the hub takes".to_string());
+        }
+        return Ok(body);
+    }
+    Ok(match (&params.body, &params.body_b64) {
+        (Some(text), _) => text.as_bytes().to_vec(),
+        (None, Some(encoded)) => base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(|err| format!("the body did not decode: {err}"))?,
+        (None, None) => Vec::new(),
+    })
 }
 
 /// The client calls go out with: no timeout of its own (each phase is timed
@@ -370,6 +399,55 @@ pub fn abort_params(params: serde_json::Value) -> Result<RunnerRelayAbortParams,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A `hub.relay_open` with the body fields of `body` (`body`, `bodyB64`, `bodyZstdB64`).
+    fn open_params(body: serde_json::Value) -> RunnerRelayOpenParams {
+        let mut value = serde_json::json!({
+            "callId": "rc_1", "method": "POST", "url": "https://gateway.test/v1/messages"
+        });
+        for (key, field) in body.as_object().expect("an object") {
+            value[key] = field.clone();
+        }
+        serde_json::from_value(value).expect("a call")
+    }
+
+    #[test]
+    fn a_body_the_hub_sent_compressed_is_what_the_gateway_gets() {
+        let text: String = (0..5_000)
+            .map(|i| {
+                format!("{{\"role\":\"user\",\"content\":\"line {i} of a long conversation\"}}\n")
+            })
+            .collect();
+        let packed = zstd::stream::encode_all(text.as_bytes(), 3).expect("packs");
+        let params = open_params(serde_json::json!({
+            "bodyZstdB64": base64::engine::general_purpose::STANDARD.encode(packed)
+        }));
+        assert_eq!(body_of(&params).expect("unpacks"), text.into_bytes());
+
+        // A frame that is not base64 or not zstd is refused by name, not read as something else.
+        let not_b64 = open_params(serde_json::json!({"bodyZstdB64": "***"}));
+        assert!(body_of(&not_b64).unwrap_err().contains("did not decode"));
+        let not_zstd = open_params(serde_json::json!({"bodyZstdB64": "aGVsbG8="}));
+        assert!(body_of(&not_zstd).unwrap_err().contains("did not unpack"));
+    }
+
+    #[test]
+    fn a_body_sent_as_before_is_read_as_before() {
+        let text = open_params(serde_json::json!({"body": "hello"}));
+        assert_eq!(body_of(&text).expect("read"), b"hello".to_vec());
+        let encoded = open_params(serde_json::json!({"bodyB64": "aGk="}));
+        assert_eq!(body_of(&encoded).expect("read"), b"hi".to_vec());
+        assert_eq!(
+            body_of(&open_params(serde_json::json!({}))).expect("read"),
+            Vec::<u8>::new()
+        );
+        // A compressed body wins over the plain fields, which the hub then leaves out.
+        let both = open_params(serde_json::json!({
+            "body": "hello",
+            "bodyZstdB64": base64::engine::general_purpose::STANDARD.encode(zstd::stream::encode_all(b"hi".as_slice(), 3).expect("packs"))
+        }));
+        assert_eq!(body_of(&both).expect("unpacks"), b"hi".to_vec());
+    }
 
     #[test]
     fn holds_and_reads_as_the_hub_says() {
