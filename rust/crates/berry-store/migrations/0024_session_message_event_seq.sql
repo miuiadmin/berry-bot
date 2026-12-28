@@ -4,7 +4,9 @@
 -- space (the same (epoch, seq) as session_events / last_seq / read_state):
 -- the `message.settled` event for an answer, the `turn.started` event for a
 -- prompt the runner took (the same moment `invoked_at` records), the
--- `prompt.queued` event for a prompt still waiting. The timeline endpoint
+-- `prompt.queued` event for a prompt still waiting (rows the previous build
+-- or a failed match leave without one are placed on first read by their
+-- timestamp and written back). The timeline endpoint
 -- pages messages, tool calls and thinking blocks together with one
 -- (epoch, seq) cursor using this column.
 --
@@ -37,15 +39,3 @@ JOIN `sessions` s
   ON s.id = m.session_id AND s.epoch = e.epoch
 SET m.event_seq = e.seq
 WHERE m.role = 'user' AND m.event_seq IS NULL AND m.invoked_at IS NOT NULL;
-
--- User prompts still waiting in the queue (or cancelled before a turn):
--- their enqueue event names the client message id.
-UPDATE `messages` m
-JOIN `session_events` e
-  ON e.session_id = m.session_id
- AND e.event_type = 'prompt.queued'
- AND JSON_UNQUOTE(JSON_EXTRACT(e.payload, '$.clientMessageId')) = m.id
-JOIN `sessions` s
-  ON s.id = m.session_id AND s.epoch = e.epoch
-SET m.event_seq = e.seq
-WHERE m.role = 'user' AND m.event_seq IS NULL;
