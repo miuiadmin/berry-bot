@@ -3,7 +3,12 @@
 //! rules align to; `rust/schema/session-list-golden.json` pins the cases both
 //! sides run.
 
+use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
+
 use serde::{Deserialize, Serialize};
+
+use crate::session_order::{SessionOrderFields, compare_session_rows, get_session_sort_key};
 
 use crate::session_attention::{
     AttachedJobFields, PinInProgressMode, SessionAttentionSummary, has_agent_foreground_work,
@@ -304,6 +309,292 @@ pub fn filter_working_session_ids(rows: &[SessionListRow], selected: Option<&str
         .collect()
 }
 
+// ---------------------------------------------------------------------------
+// Directory / machine grouping (K1-2 `groupSessionsByDirectory`,
+// `groupByMachine`)
+// ---------------------------------------------------------------------------
+
+/// The machine key used when a row names no machine.
+pub const UNKNOWN_MACHINE_ID: &str = "__unknown__";
+
+/// One row as the sidebar grouping reads it. The shell resolves `path`
+/// (worktrees to their base, `"Other"` when none) and `archived`
+/// (`metadata.lifecycleState === 'archived'`) before handing rows over.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionGroupRow {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub machine_id: Option<String>,
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub archived: bool,
+    #[serde(default)]
+    pub created_at: i64,
+    #[serde(default)]
+    pub last_user_message_at: Option<i64>,
+    #[serde(default)]
+    pub active_at: Option<i64>,
+    #[serde(default)]
+    pub updated_at: Option<i64>,
+}
+
+/// One directory group and its ordered sessions.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionGroup {
+    pub key: String,
+    pub directory: String,
+    pub machine_id: Option<String>,
+    pub session_ids: Vec<String>,
+    pub latest_order_at: i64,
+    pub has_active_session: bool,
+    pub has_pinned_session: bool,
+    pub archived_only: bool,
+}
+
+/// One machine's groups, as `groupByMachine` presents them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionMachineGroup {
+    pub machine_id: Option<String>,
+    pub group_keys: Vec<String>,
+    pub total_sessions: usize,
+    pub has_active_session: bool,
+    pub has_pinned_session: bool,
+    pub latest_order_at: i64,
+}
+
+fn group_order_fields(row: &SessionGroupRow, archiving: bool, reopening: bool) -> SessionOrderFields {
+    SessionOrderFields {
+        id: row.id.clone(),
+        created_at: Some(row.created_at),
+        last_user_message_at: row.last_user_message_at,
+        pinned: row.pinned,
+        global_pinned: false,
+        // A settling row is ranked as what it was before the click.
+        active: if archiving {
+            true
+        } else if reopening {
+            false
+        } else {
+            row.active
+        },
+        active_at: row.active_at,
+        updated_at: row.updated_at,
+    }
+}
+
+fn with_archived(row: &SessionGroupRow, archiving: &HashSet<String>, reopening: &HashSet<String>) -> bool {
+    if archiving.contains(&row.id) {
+        false
+    } else {
+        reopening.contains(&row.id) || row.archived
+    }
+}
+
+/// Descending `order`, ascending `key` as the tiebreak.
+pub fn compare_desc_with_key_tiebreak(a_order: i64, a_key: &str, b_order: i64, b_key: &str) -> Ordering {
+    match b_order.cmp(&a_order) {
+        Ordering::Equal => a_key.cmp(b_key),
+        other => other,
+    }
+}
+
+/// `groupSessionsByDirectory`: groups by `(machineId ?? UNKNOWN)::path` in
+/// first-appearance order, then sorts rows in each group (shared row order
+/// with settling rows ranked as they were, then pinned first and archived
+/// last), and sorts groups (pinned session first; in `created` without
+/// active-first an archived-only group sinks; active-first floats active
+/// groups; then latest order key desc, key asc).
+pub fn group_session_rows(
+    rows: &[SessionGroupRow],
+    sort: &str,
+    active_first: bool,
+    archiving: &HashSet<String>,
+    reopening: &HashSet<String>,
+) -> Vec<SessionGroup> {
+    struct Pending<'a> {
+        key: String,
+        directory: String,
+        machine_id: Option<String>,
+        rows: Vec<&'a SessionGroupRow>,
+    }
+    let mut order: Vec<String> = Vec::new();
+    let mut pending: HashMap<String, Pending<'_>> = HashMap::new();
+    for row in rows {
+        let key = format!(
+            "{}::{}",
+            row.machine_id.as_deref().unwrap_or(UNKNOWN_MACHINE_ID),
+            row.path
+        );
+        if !pending.contains_key(&key) {
+            order.push(key.clone());
+            pending.insert(
+                key.clone(),
+                Pending {
+                    key: key.clone(),
+                    directory: row.path.clone(),
+                    machine_id: row.machine_id.clone(),
+                    rows: Vec::new(),
+                },
+            );
+        }
+        if let Some(group) = pending.get_mut(&key) {
+            group.rows.push(row);
+        }
+    }
+    let mut groups: Vec<SessionGroup> = order
+        .into_iter()
+        .filter_map(|key| pending.remove(&key))
+        .map(|group| {
+            let mut ranked: Vec<&SessionGroupRow> = group.rows.clone();
+            let order_fields = |row: &SessionGroupRow| {
+                group_order_fields(
+                    row,
+                    archiving.contains(&row.id),
+                    reopening.contains(&row.id),
+                )
+            };
+            ranked.sort_by(|a, b| {
+                compare_session_rows(&order_fields(a), &order_fields(b), sort, active_first)
+                    .cmp(&0)
+            });
+            ranked.sort_by(|a, b| {
+                if a.pinned != b.pinned {
+                    return if a.pinned { Ordering::Less } else { Ordering::Greater };
+                }
+                let archived_a = with_archived(a, archiving, reopening);
+                let archived_b = with_archived(b, archiving, reopening);
+                if archived_a != archived_b {
+                    return if archived_a { Ordering::Greater } else { Ordering::Less };
+                }
+                Ordering::Equal
+            });
+            let latest_order_at = group.rows.iter().fold(0i64, |max, row| {
+                max.max(get_session_sort_key(
+                    &group_order_fields(row, false, false),
+                    sort,
+                ))
+            });
+            let runs = |row: &SessionGroupRow| {
+                archiving.contains(&row.id) || (row.active && !reopening.contains(&row.id))
+            };
+            let has_active_session = group.rows.iter().any(|row| runs(row));
+            let has_pinned_session = group.rows.iter().any(|row| row.pinned);
+            let archived_only = group
+                .rows
+                .iter()
+                .all(|row| with_archived(row, archiving, reopening) && !runs(row));
+            SessionGroup {
+                key: group.key,
+                directory: group.directory,
+                machine_id: group.machine_id,
+                session_ids: ranked.iter().map(|row| row.id.clone()).collect(),
+                latest_order_at,
+                has_active_session,
+                has_pinned_session,
+                archived_only,
+            }
+        })
+        .collect();
+    groups.sort_by(|a, b| {
+        if a.has_pinned_session != b.has_pinned_session {
+            return if a.has_pinned_session {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            };
+        }
+        if sort == "created" && !active_first && a.archived_only != b.archived_only {
+            return if a.archived_only {
+                Ordering::Greater
+            } else {
+                Ordering::Less
+            };
+        }
+        if active_first && a.has_active_session != b.has_active_session {
+            return if a.has_active_session {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            };
+        }
+        compare_desc_with_key_tiebreak(
+            a.latest_order_at,
+            &a.key,
+            b.latest_order_at,
+            &b.key,
+        )
+    });
+    groups
+}
+
+/// `groupByMachine`: groups by machine in first-appearance order, then
+/// pinned machine first and latest order key desc, machine key asc.
+pub fn group_session_machines(groups: &[SessionGroup]) -> Vec<SessionMachineGroup> {
+    let mut order: Vec<String> = Vec::new();
+    let mut machines: HashMap<String, SessionMachineGroup> = HashMap::new();
+    for group in groups {
+        let key = group
+            .machine_id
+            .clone()
+            .unwrap_or_else(|| UNKNOWN_MACHINE_ID.to_string());
+        if !machines.contains_key(&key) {
+            order.push(key.clone());
+            machines.insert(
+                key.clone(),
+                SessionMachineGroup {
+                    machine_id: group.machine_id.clone(),
+                    ..SessionMachineGroup::default()
+                },
+            );
+        }
+        if let Some(machine) = machines.get_mut(&key) {
+            machine.group_keys.push(group.key.clone());
+            machine.total_sessions += group.session_ids.len();
+            if group.has_active_session {
+                machine.has_active_session = true;
+            }
+            if group.has_pinned_session {
+                machine.has_pinned_session = true;
+            }
+            if group.latest_order_at > machine.latest_order_at {
+                machine.latest_order_at = group.latest_order_at;
+            }
+        }
+    }
+    let mut out: Vec<SessionMachineGroup> = order
+        .into_iter()
+        .filter_map(|key| machines.remove(&key))
+        .collect();
+    out.sort_by(|a, b| {
+        if a.has_pinned_session != b.has_pinned_session {
+            return if a.has_pinned_session {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            };
+        }
+        let a_key = a
+            .machine_id
+            .clone()
+            .unwrap_or_else(|| UNKNOWN_MACHINE_ID.to_string());
+        let b_key = b
+            .machine_id
+            .clone()
+            .unwrap_or_else(|| UNKNOWN_MACHINE_ID.to_string());
+        compare_desc_with_key_tiebreak(a.latest_order_at, &a_key, b.latest_order_at, &b_key)
+    });
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -416,6 +707,49 @@ mod tests {
                 }
                 other => panic!("unknown golden kind {other}"),
             }
+        }
+    }
+
+    #[test]
+    fn golden_session_group_cases_match() {
+        const GROUPS: &str = include_str!("../../../schema/session-groups-golden.json");
+        let golden: Value = serde_json::from_str(GROUPS).expect("groups golden json");
+        let cases = golden["cases"].as_array().expect("cases");
+        assert!(!cases.is_empty());
+        for case in cases {
+            let name = case["name"].as_str().unwrap_or("case");
+            let rows: Vec<SessionGroupRow> =
+                serde_json::from_value(case["rows"].clone()).expect("group rows");
+            let order = &case["order"];
+            let sort = order["sort"].as_str().unwrap_or("last-message");
+            let active_first = order["activeFirst"].as_bool().unwrap_or(false);
+            let archiving: HashSet<String> =
+                serde_json::from_value(case["archiving"].clone()).unwrap_or_default();
+            let reopening: HashSet<String> =
+                serde_json::from_value(case["reopening"].clone()).unwrap_or_default();
+            let groups = group_session_rows(&rows, sort, active_first, &archiving, &reopening);
+            let expected: Vec<SessionGroup> =
+                serde_json::from_value(case["expected"].clone()).expect("expected groups");
+            assert_eq!(groups, expected, "{name}");
+            let machines = group_session_machines(&groups);
+            let mut total = 0usize;
+            for machine in &machines {
+                total += machine.total_sessions;
+            }
+            assert_eq!(total, rows.len(), "{name}: machines cover every row once");
+            let machine_keys: Vec<String> = machines
+                .iter()
+                .map(|machine| {
+                    machine
+                        .machine_id
+                        .clone()
+                        .unwrap_or_else(|| UNKNOWN_MACHINE_ID.to_string())
+                })
+                .collect();
+            let mut unique = machine_keys.clone();
+            unique.sort();
+            unique.dedup();
+            assert_eq!(unique.len(), machine_keys.len(), "{name}: one machine group each");
         }
     }
 }

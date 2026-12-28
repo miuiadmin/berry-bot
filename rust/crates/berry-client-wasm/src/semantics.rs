@@ -207,8 +207,10 @@ mod tests {
 
 use berry_protocol::session_list::{
     SessionListRow, bucket_running_session_ids, deduplicate_session_ids,
+    group_session_machines,
     filter_session_ids_for_list_status, filter_working_session_ids, is_sidebar_empty_session_stub,
-    prepare_sidebar_session_ids, session_dedup_key, should_show_session_in_sidebar,
+    SessionGroup, SessionGroupRow, prepare_sidebar_session_ids, session_dedup_key,
+    should_show_session_in_sidebar, group_session_rows,
 };
 
 fn list_row(row_json: &str) -> Result<SessionListRow, String> {
@@ -321,4 +323,37 @@ pub fn session_search_matches_json(row_json: &str, query: &str) -> Result<bool, 
     let row: SessionSearchRow =
         serde_json::from_str(row_json).map_err(|err| format!("session search row: {err}"))?;
     Ok(session_matches_query(&row, query))
+}
+
+// ---------------------------------------------------------------------------
+// Sidebar grouping (K1-2: session_list groups)
+// ---------------------------------------------------------------------------
+
+use std::collections::HashSet;
+
+/// `groupSessionsByDirectory`: groups and their ordered session ids as JSON.
+/// `archiving_json` / `reopening_json` are JSON string arrays of settling ids.
+pub fn group_sessions_json(
+    rows_json: &str,
+    sort: &str,
+    active_first: bool,
+    archiving_json: &str,
+    reopening_json: &str,
+) -> Result<String, String> {
+    let rows: Vec<SessionGroupRow> =
+        serde_json::from_str(rows_json).map_err(|err| format!("session group rows: {err}"))?;
+    let archiving: HashSet<String> = serde_json::from_str(archiving_json)
+        .map_err(|err| format!("session group archiving: {err}"))?;
+    let reopening: HashSet<String> = serde_json::from_str(reopening_json)
+        .map_err(|err| format!("session group reopening: {err}"))?;
+    let groups = group_session_rows(&rows, sort, active_first, &archiving, &reopening);
+    serde_json::to_string(&groups).map_err(|err| err.to_string())
+}
+
+/// `groupByMachine`: machine groups (in order) from directory groups as JSON.
+pub fn group_session_machines_json(groups_json: &str) -> Result<String, String> {
+    let groups: Vec<SessionGroup> = serde_json::from_str(groups_json)
+        .map_err(|err| format!("session groups: {err}"))?;
+    let machines = group_session_machines(&groups);
+    serde_json::to_string(&machines).map_err(|err| err.to_string())
 }

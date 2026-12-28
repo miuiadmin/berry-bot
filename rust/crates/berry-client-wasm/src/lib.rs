@@ -375,6 +375,31 @@ mod web {
         crate::semantics::session_search_matches_json(row_json, query).map_err(to_js_msg)
     }
 
+    /// Directory groups (`{key, directory, machineId, sessionIds, ...}`) as JSON.
+    #[wasm_bindgen(js_name = groupSessionsJson)]
+    pub fn group_sessions_json(
+        rows_json: &str,
+        sort: &str,
+        active_first: bool,
+        archiving_json: &str,
+        reopening_json: &str,
+    ) -> Result<String, JsValue> {
+        crate::semantics::group_sessions_json(
+            rows_json,
+            sort,
+            active_first,
+            archiving_json,
+            reopening_json,
+        )
+        .map_err(to_js_msg)
+    }
+
+    /// Machine groups (in order) from directory groups as JSON.
+    #[wasm_bindgen(js_name = groupSessionMachinesJson)]
+    pub fn group_session_machines_json(groups_json: &str) -> Result<String, JsValue> {
+        crate::semantics::group_session_machines_json(groups_json).map_err(to_js_msg)
+    }
+
     /// The In progress buckets (`jobs` / `working` / `pending`) as JSON id arrays.
     #[wasm_bindgen(js_name = bucketRunningSessionsJson)]
     pub fn bucket_running_sessions_json(

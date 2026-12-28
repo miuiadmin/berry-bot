@@ -140,6 +140,16 @@ export function filterSessionsStatusJson(rows_json: string, status: string, sele
 export function filterWorkingSessionsJson(rows_json: string, selected?: string | null): string;
 
 /**
+ * Machine groups (in order) from directory groups as JSON.
+ */
+export function groupSessionMachinesJson(groups_json: string): string;
+
+/**
+ * Directory groups (`{key, directory, machineId, sessionIds, ...}`) as JSON.
+ */
+export function groupSessionsJson(rows_json: string, sort: string, active_first: boolean, archiving_json: string, reopening_json: string): string;
+
+/**
  * Row ids kept by `prepareSidebarSessions`.
  */
 export function prepareSidebarSessionsJson(rows_json: string, selected?: string | null): string;
@@ -220,6 +230,8 @@ export interface InitOutput {
     readonly deduplicateSessionsJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly filterSessionsStatusJson: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly filterWorkingSessionsJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly groupSessionMachinesJson: (a: number, b: number) => [number, number, number, number];
+    readonly groupSessionsJson: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number, number];
     readonly prepareSidebarSessionsJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly protocolVersion: () => number;
     readonly sessionAttentionJson: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];

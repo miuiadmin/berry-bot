@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionSummary } from '@/types/api'
 import { registerWasmSemantics, resetWasmSemantics } from './semantics'
 import { buildSessionSearchScoreIndex, sessionMatchesQuery } from './sessionListSearch'
+import { groupSessionsByDirectory } from '@/components/SessionList'
 import { sortSessionsForList, sortSessionSummaries } from './sessionListOrder'
 import { classifySessionAttention, sessionIsUnread } from './sessionAttention'
 import { sessionJobState } from './attachedJob'
@@ -71,6 +72,23 @@ const fakeWasm = () => ({
         })
     }),
     sessionSearchMatchesJson: vi.fn((rowJson: string) => (JSON.parse(rowJson) as { id: string }).id === 'b'),
+    groupSessionsJson: vi.fn((rowsJson: string) => {
+        const rows = JSON.parse(rowsJson) as Array<{ id: string; path: string; machineId: string | null }>
+        const map = new Map<string, { key: string; directory: string; machineId: string | null; sessionIds: string[] }>()
+        for (const row of rows) {
+            const key = `${row.machineId ?? '__unknown__'}::${row.path}`
+            if (!map.has(key)) map.set(key, { key, directory: row.path, machineId: row.machineId, sessionIds: [] })
+            map.get(key)!.sessionIds.push(row.id)
+        }
+        return JSON.stringify([...map.values()].map((group) => ({
+            ...group,
+            latestOrderAt: 1,
+            hasActiveSession: false,
+            hasPinnedSession: false,
+            archivedOnly: false
+        })))
+    }),
+    groupSessionMachinesJson: vi.fn(() => JSON.stringify([])),
     sessionInProgressJson: vi.fn(() => JSON.stringify({
         hasRunningJob: true,
         hasUnarchivedJob: true,
@@ -135,6 +153,11 @@ describe('shell semantics call the registered wasm exports (K1-2)', () => {
         expect(sessionMatchesQuery(b, 'home', 'm')).toBe(true)
         expect(wasm.sessionSearchIndexJson).toHaveBeenCalledWith(expect.any(String), 'home')
         expect(wasm.sessionSearchMatchesJson).toHaveBeenCalled()
+
+        // Directory grouping (session_list groups): the registered wasm answers win.
+        const groups = groupSessionsByDirectory([a, b])
+        expect(groups.map((group) => group.sessions.map((session) => session.id))).toEqual([['a', 'b']])
+        expect(wasm.groupSessionsJson).toHaveBeenCalled()
     })
 
     it('falls back to the TS implementation without a registered wasm', () => {

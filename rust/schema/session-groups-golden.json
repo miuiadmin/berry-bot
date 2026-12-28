@@ -1,0 +1,561 @@
+{
+  "cases": [
+    {
+      "name": "two directories, recency order",
+      "order": {
+        "sort": "last-message",
+        "activeFirst": false
+      },
+      "archiving": [],
+      "reopening": [],
+      "rows": [
+        {
+          "id": "a1",
+          "path": "/repo/a",
+          "machineId": "m1",
+          "active": false,
+          "pinned": false,
+          "archived": false,
+          "createdAt": 100,
+          "lastUserMessageAt": 100,
+          "activeAt": null,
+          "updatedAt": 0
+        },
+        {
+          "id": "b1",
+          "path": "/repo/b",
+          "machineId": "m1",
+          "active": false,
+          "pinned": false,
+          "archived": false,
+          "createdAt": 200,
+          "lastUserMessageAt": 300,
+          "activeAt": null,
+          "updatedAt": 0
+        },
+        {
+          "id": "a2",
+          "path": "/repo/a",
+          "machineId": "m1",
+          "active": false,
+          "pinned": false,
+          "archived": false,
+          "createdAt": 50,
+          "lastUserMessageAt": 250,
+          "activeAt": null,
+          "updatedAt": 0
+        },
+        {
+          "id": "b2",
+          "path": "/repo/b",
+          "machineId": "m1",
+          "active": false,
+          "pinned": false,
+          "archived": false,
+          "createdAt": 10,
+          "lastUserMessageAt": null,
+          "activeAt": null,
+          "updatedAt": 0
+        }
+      ],
+      "expected": [
+        {
+          "key": "m1::/repo/b",
+          "directory": "/repo/b",
+          "machineId": "m1",
+          "sessionIds": [
+            "b1",
+            "b2"
+          ],
+          "latestOrderAt": 300,
+          "hasActiveSession": false,
+          "hasPinnedSession": false,
+          "archivedOnly": false
+        },
+        {
+          "key": "m1::/repo/a",
+          "directory": "/repo/a",
+          "machineId": "m1",
+          "sessionIds": [
+            "a2",
+            "a1"
+          ],
+          "latestOrderAt": 250,
+          "hasActiveSession": false,
+          "hasPinnedSession": false,
+          "archivedOnly": false
+        }
+      ]
+    },
+    {
+      "name": "pinned session floats its group and row",
+      "order": {
+        "sort": "last-message",
+        "activeFirst": false
+      },
+      "archiving": [],
+      "reopening": [],
+      "rows": [
+        {
+          "id": "a1",
+          "path": "/repo/a",
+          "machineId": "m1",
+          "active": false,
+          "pinned": false,
+          "archived": false,
+          "createdAt": 100,
+          "lastUserMessageAt": 900,
+          "activeAt": null,
+          "updatedAt": 0
+        },
+        {
+          "id": "a2",
+          "path": "/repo/a",
+          "machineId": "m1",
+          "active": false,
+          "pinned": true,
+          "archived": false,
+          "createdAt": 90,
+          "lastUserMessageAt": 90,
+          "activeAt": null,
+          "updatedAt": 0
+        },
+        {
+          "id": "b1",
+          "path": "/repo/b",
+          "machineId": "m1",
+          "active": false,
+          "pinned": false,
+          "archived": false,
+          "createdAt": 200,
+          "lastUserMessageAt": 500,
+          "activeAt": null,
+          "updatedAt": 0
+        }
+      ],
+      "expected": [
+        {
+          "key": "m1::/repo/a",
+          "directory": "/repo/a",
+          "machineId": "m1",
+          "sessionIds": [
+            "a2",
+            "a1"
+          ],
+          "latestOrderAt": 900,
+          "hasActiveSession": false,
+          "hasPinnedSession": true,
+          "archivedOnly": false
+        },
+        {
+          "key": "m1::/repo/b",
+          "directory": "/repo/b",
+          "machineId": "m1",
+          "sessionIds": [
+            "b1"
+          ],
+          "latestOrderAt": 500,
+          "hasActiveSession": false,
+          "hasPinnedSession": false,
+          "archivedOnly": false
+        }
+      ]
+    },
+    {
+      "name": "created order: archived-only group sinks",
+      "order": {
+        "sort": "created",
+        "activeFirst": false
+      },
+      "archiving": [],
+      "reopening": [],
+      "rows": [
+        {
+          "id": "old1",
+          "path": "/repo/old",
+          "machineId": "m1",
+          "active": false,
+          "pinned": false,
+          "archived": true,
+          "createdAt": 900,
+          "lastUserMessageAt": null,
+          "activeAt": null,
+          "updatedAt": 0
+        },
+        {
+          "id": "old2",
+          "path": "/repo/old",
+          "machineId": "m1",
+          "active": false,
+          "pinned": false,
+          "archived": true,
+          "createdAt": 890,
+          "lastUserMessageAt": null,
+          "activeAt": null,
+          "updatedAt": 0
+        },
+        {
+          "id": "live1",
+          "path": "/repo/live",
+          "machineId": "m1",
+          "active": true,
+          "pinned": false,
+          "archived": false,
+          "createdAt": 100,
+          "lastUserMessageAt": null,
+          "activeAt": null,
+          "updatedAt": 0
+        }
+      ],
+      "expected": [
+        {
+          "key": "m1::/repo/live",
+          "directory": "/repo/live",
+          "machineId": "m1",
+          "sessionIds": [
+            "live1"
+          ],
+          "latestOrderAt": 100,
+          "hasActiveSession": true,
+          "hasPinnedSession": false,
+          "archivedOnly": false
+        },
+        {
+          "key": "m1::/repo/old",
+          "directory": "/repo/old",
+          "machineId": "m1",
+          "sessionIds": [
+            "old1",
+            "old2"
+          ],
+          "latestOrderAt": 900,
+          "hasActiveSession": false,
+          "hasPinnedSession": false,
+          "archivedOnly": true
+        }
+      ]
+    },
+    {
+      "name": "created order active first: active group floats",
+      "order": {
+        "sort": "created",
+        "activeFirst": true
+      },
+      "archiving": [],
+      "reopening": [],
+      "rows": [
+        {
+          "id": "idle1",
+          "path": "/repo/idle",
+          "machineId": "m1",
+          "active": false,
+          "pinned": false,
+          "archived": false,
+          "createdAt": 500,
+          "lastUserMessageAt": null,
+          "activeAt": null,
+          "updatedAt": 0
+        },
+        {
+          "id": "run1",
+          "path": "/repo/run",
+          "machineId": "m1",
+          "active": true,
+          "pinned": false,
+          "archived": false,
+          "createdAt": 100,
+          "lastUserMessageAt": null,
+          "activeAt": 100,
+          "updatedAt": 0
+        },
+        {
+          "id": "arch1",
+          "path": "/repo/arch",
+          "machineId": "m1",
+          "active": false,
+          "pinned": false,
+          "archived": true,
+          "createdAt": 900,
+          "lastUserMessageAt": null,
+          "activeAt": null,
+          "updatedAt": 0
+        }
+      ],
+      "expected": [
+        {
+          "key": "m1::/repo/run",
+          "directory": "/repo/run",
+          "machineId": "m1",
+          "sessionIds": [
+            "run1"
+          ],
+          "latestOrderAt": 100,
+          "hasActiveSession": true,
+          "hasPinnedSession": false,
+          "archivedOnly": false
+        },
+        {
+          "key": "m1::/repo/arch",
+          "directory": "/repo/arch",
+          "machineId": "m1",
+          "sessionIds": [
+            "arch1"
+          ],
+          "latestOrderAt": 900,
+          "hasActiveSession": false,
+          "hasPinnedSession": false,
+          "archivedOnly": true
+        },
+        {
+          "key": "m1::/repo/idle",
+          "directory": "/repo/idle",
+          "machineId": "m1",
+          "sessionIds": [
+            "idle1"
+          ],
+          "latestOrderAt": 500,
+          "hasActiveSession": false,
+          "hasPinnedSession": false,
+          "archivedOnly": false
+        }
+      ]
+    },
+    {
+      "name": "settling rows rank as they were",
+      "order": {
+        "sort": "last-message",
+        "activeFirst": true
+      },
+      "archiving": [
+        "archiving1"
+      ],
+      "reopening": [
+        "reopen1"
+      ],
+      "rows": [
+        {
+          "id": "archiving1",
+          "path": "/repo/x",
+          "machineId": "m1",
+          "active": false,
+          "pinned": false,
+          "archived": false,
+          "createdAt": 100,
+          "lastUserMessageAt": 100,
+          "activeAt": null,
+          "updatedAt": 0
+        },
+        {
+          "id": "reopen1",
+          "path": "/repo/y",
+          "machineId": "m1",
+          "active": true,
+          "pinned": false,
+          "archived": true,
+          "createdAt": 200,
+          "lastUserMessageAt": 50,
+          "activeAt": null,
+          "updatedAt": 0
+        },
+        {
+          "id": "other1",
+          "path": "/repo/x",
+          "machineId": "m1",
+          "active": false,
+          "pinned": false,
+          "archived": false,
+          "createdAt": 300,
+          "lastUserMessageAt": 300,
+          "activeAt": null,
+          "updatedAt": 0
+        }
+      ],
+      "expected": [
+        {
+          "key": "m1::/repo/x",
+          "directory": "/repo/x",
+          "machineId": "m1",
+          "sessionIds": [
+            "archiving1",
+            "other1"
+          ],
+          "latestOrderAt": 300,
+          "hasActiveSession": true,
+          "hasPinnedSession": false,
+          "archivedOnly": false
+        },
+        {
+          "key": "m1::/repo/y",
+          "directory": "/repo/y",
+          "machineId": "m1",
+          "sessionIds": [
+            "reopen1"
+          ],
+          "latestOrderAt": 50,
+          "hasActiveSession": false,
+          "hasPinnedSession": false,
+          "archivedOnly": true
+        }
+      ]
+    },
+    {
+      "name": "tie on latest order key breaks by group key",
+      "order": {
+        "sort": "last-message",
+        "activeFirst": false
+      },
+      "archiving": [],
+      "reopening": [],
+      "rows": [
+        {
+          "id": "z1",
+          "path": "/repo/z",
+          "machineId": "m1",
+          "active": false,
+          "pinned": false,
+          "archived": false,
+          "createdAt": 100,
+          "lastUserMessageAt": 500,
+          "activeAt": null,
+          "updatedAt": 0
+        },
+        {
+          "id": "a1",
+          "path": "/repo/a",
+          "machineId": "m1",
+          "active": false,
+          "pinned": false,
+          "archived": false,
+          "createdAt": 100,
+          "lastUserMessageAt": 500,
+          "activeAt": null,
+          "updatedAt": 0
+        },
+        {
+          "id": "n1",
+          "path": "/repo/n",
+          "machineId": null,
+          "active": false,
+          "pinned": false,
+          "archived": false,
+          "createdAt": 100,
+          "lastUserMessageAt": 500,
+          "activeAt": null,
+          "updatedAt": 0
+        }
+      ],
+      "expected": [
+        {
+          "key": "__unknown__::/repo/n",
+          "directory": "/repo/n",
+          "machineId": null,
+          "sessionIds": [
+            "n1"
+          ],
+          "latestOrderAt": 500,
+          "hasActiveSession": false,
+          "hasPinnedSession": false,
+          "archivedOnly": false
+        },
+        {
+          "key": "m1::/repo/a",
+          "directory": "/repo/a",
+          "machineId": "m1",
+          "sessionIds": [
+            "a1"
+          ],
+          "latestOrderAt": 500,
+          "hasActiveSession": false,
+          "hasPinnedSession": false,
+          "archivedOnly": false
+        },
+        {
+          "key": "m1::/repo/z",
+          "directory": "/repo/z",
+          "machineId": "m1",
+          "sessionIds": [
+            "z1"
+          ],
+          "latestOrderAt": 500,
+          "hasActiveSession": false,
+          "hasPinnedSession": false,
+          "archivedOnly": false
+        }
+      ]
+    },
+    {
+      "name": "worktree groups under its base path and unknown machine key",
+      "order": {
+        "sort": "last-message",
+        "activeFirst": false
+      },
+      "archiving": [],
+      "reopening": [],
+      "rows": [
+        {
+          "id": "w1",
+          "path": "/repo/main",
+          "machineId": "m1",
+          "active": false,
+          "pinned": false,
+          "archived": false,
+          "createdAt": 100,
+          "lastUserMessageAt": 400,
+          "activeAt": null,
+          "updatedAt": 0
+        },
+        {
+          "id": "m2",
+          "path": "/repo/main",
+          "machineId": "m1",
+          "active": false,
+          "pinned": false,
+          "archived": false,
+          "createdAt": 90,
+          "lastUserMessageAt": 300,
+          "activeAt": null,
+          "updatedAt": 0
+        },
+        {
+          "id": "u1",
+          "path": "Other",
+          "machineId": null,
+          "active": false,
+          "pinned": false,
+          "archived": false,
+          "createdAt": 50,
+          "lastUserMessageAt": 200,
+          "activeAt": null,
+          "updatedAt": 0
+        }
+      ],
+      "expected": [
+        {
+          "key": "m1::/repo/main",
+          "directory": "/repo/main",
+          "machineId": "m1",
+          "sessionIds": [
+            "w1",
+            "m2"
+          ],
+          "latestOrderAt": 400,
+          "hasActiveSession": false,
+          "hasPinnedSession": false,
+          "archivedOnly": false
+        },
+        {
+          "key": "__unknown__::Other",
+          "directory": "Other",
+          "machineId": null,
+          "sessionIds": [
+            "u1"
+          ],
+          "latestOrderAt": 200,
+          "hasActiveSession": false,
+          "hasPinnedSession": false,
+          "archivedOnly": false
+        }
+      ]
+    }
+  ]
+}

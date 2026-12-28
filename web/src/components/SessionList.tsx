@@ -708,6 +708,22 @@ const LEGACY_LIST_ORDER: Pick<SessionListView, 'sort' | 'activeFirst'> = { sort:
 export type SettlingSessions = { archiving?: ReadonlySet<string>; reopening?: ReadonlySet<string> }
 const NO_SESSIONS: ReadonlySet<string> = new Set()
 
+function sessionGroupRowForWasm(session: SessionSummary): Record<string, unknown> {
+    const metadata = session.metadata
+    return {
+        id: session.id,
+        path: getSessionProjectPath(metadata) ?? 'Other',
+        machineId: metadata?.machineId ?? null,
+        active: session.active === true,
+        pinned: Boolean(session.pinned),
+        archived: metadata?.lifecycleState === 'archived',
+        createdAt: session.createdAt ?? 0,
+        lastUserMessageAt: session.lastUserMessageAt ?? null,
+        activeAt: session.activeAt ?? null,
+        updatedAt: session.updatedAt ?? null
+    }
+}
+
 export function groupSessionsByDirectory(
     sessions: SessionSummary[],
     order: Pick<SessionListView, 'sort' | 'activeFirst'> = LEGACY_LIST_ORDER,
@@ -715,6 +731,58 @@ export function groupSessionsByDirectory(
 ): SessionGroup[] {
     const archiving = settling.archiving ?? NO_SESSIONS
     const reopening = settling.reopening ?? NO_SESSIONS
+    // Shared grouping rules (K1-2 `session_list`) once the Berry Core wasm is loaded.
+    const wasm = getWasmSemantics()
+    if (wasm && typeof wasm.groupSessionsJson === 'function') {
+        try {
+            const out = JSON.parse(wasm.groupSessionsJson(
+                JSON.stringify(sessions.map(sessionGroupRowForWasm)),
+                order.sort === 'created' ? 'created' : 'last-message',
+                order.activeFirst,
+                JSON.stringify([...archiving]),
+                JSON.stringify([...reopening])
+            )) as Array<{
+                key?: unknown
+                directory?: unknown
+                machineId?: unknown
+                sessionIds?: unknown
+                latestOrderAt?: unknown
+                hasActiveSession?: unknown
+                hasPinnedSession?: unknown
+                archivedOnly?: unknown
+            }>
+            if (Array.isArray(out)) {
+                const byId = new Map(sessions.map((session) => [session.id, session]))
+                const groups: SessionGroup[] = []
+                for (const group of out) {
+                    if (typeof group.key !== 'string' || !Array.isArray(group.sessionIds)) {
+                        throw new Error('group shape')
+                    }
+                    const members: SessionSummary[] = []
+                    for (const id of group.sessionIds) {
+                        const session = typeof id === 'string' ? byId.get(id) : undefined
+                        if (!session) throw new Error('group member missing')
+                        members.push(session)
+                    }
+                    const directory = typeof group.directory === 'string' ? group.directory : 'Other'
+                    groups.push({
+                        key: group.key,
+                        directory,
+                        displayName: getSessionProjectLabel(directory),
+                        machineId: typeof group.machineId === 'string' ? group.machineId : null,
+                        sessions: members,
+                        latestOrderAt: typeof group.latestOrderAt === 'number' ? group.latestOrderAt : 0,
+                        hasActiveSession: group.hasActiveSession === true,
+                        hasPinnedSession: group.hasPinnedSession === true,
+                        archivedOnly: group.archivedOnly === true
+                    })
+                }
+                if (groups.length === out.length) return groups
+            }
+        } catch {
+            /* fall back to the TS rule */
+        }
+    }
     // With archived rows: an archive in flight is not one yet, a reopen in flight still is.
     const withArchived = (session: SessionSummary) => archiving.has(session.id)
         ? false
@@ -838,6 +906,54 @@ function groupByMachine(
     groups: SessionGroup[],
     resolveMachineLabel: (id: string | null) => string
 ): MachineGroup[] {
+    const wasm = getWasmSemantics()
+    if (wasm && typeof wasm.groupSessionMachinesJson === 'function') {
+        try {
+            const out = JSON.parse(wasm.groupSessionMachinesJson(JSON.stringify(groups.map((group) => ({
+                key: group.key,
+                directory: group.directory,
+                machineId: group.machineId,
+                sessionIds: group.sessions.map((session) => session.id),
+                latestOrderAt: group.latestOrderAt,
+                hasActiveSession: group.hasActiveSession,
+                hasPinnedSession: group.hasPinnedSession,
+                archivedOnly: group.archivedOnly
+            }))))) as Array<{
+                machineId?: unknown
+                groupKeys?: unknown
+                totalSessions?: unknown
+                hasActiveSession?: unknown
+                hasPinnedSession?: unknown
+                latestOrderAt?: unknown
+            }>
+            if (Array.isArray(out)) {
+                const byKey = new Map(groups.map((group) => [group.key, group]))
+                const result: MachineGroup[] = []
+                for (const machine of out) {
+                    if (!Array.isArray(machine.groupKeys)) throw new Error('machine group shape')
+                    const projectGroups: SessionGroup[] = []
+                    for (const key of machine.groupKeys) {
+                        const group = typeof key === 'string' ? byKey.get(key) : undefined
+                        if (!group) throw new Error('machine group missing')
+                        projectGroups.push(group)
+                    }
+                    const machineId = typeof machine.machineId === 'string' ? machine.machineId : null
+                    result.push({
+                        machineId,
+                        label: resolveMachineLabel(machineId),
+                        projectGroups,
+                        totalSessions: typeof machine.totalSessions === 'number' ? machine.totalSessions : 0,
+                        hasActiveSession: machine.hasActiveSession === true,
+                        hasPinnedSession: machine.hasPinnedSession === true,
+                        latestOrderAt: typeof machine.latestOrderAt === 'number' ? machine.latestOrderAt : 0
+                    })
+                }
+                if (result.length === out.length) return result
+            }
+        } catch {
+            /* fall back to the TS rule */
+        }
+    }
     const map = new Map<string, MachineGroup>()
     for (const g of groups) {
         const key = g.machineId ?? UNKNOWN_MACHINE_ID

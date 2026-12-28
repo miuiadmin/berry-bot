@@ -44,6 +44,10 @@ export interface WasmSemantics {
     sessionSearchIndexJson?(rowsJson: string, query: string): string
     /** Whether one row matches a search query. */
     sessionSearchMatchesJson?(rowJson: string, query: string): boolean
+    /** Directory groups (K1-2 `groupSessionsByDirectory`) as JSON. */
+    groupSessionsJson?(rowsJson: string, sort: string, activeFirst: boolean, archivingJson: string, reopeningJson: string): string
+    /** Machine groups (K1-2 `groupByMachine`) from directory groups as JSON. */
+    groupSessionMachinesJson?(groupsJson: string): string
 }
 
 let wasmSemantics: WasmSemantics | null = null
