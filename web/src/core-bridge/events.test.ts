@@ -125,17 +125,22 @@ interface HubHarness {
     patchCalls: Array<{ sessionId: string; patch: Record<string, unknown> }>
     setToolTimings: (next: Iterable<[string, { firstSeen: number; lastSeen: number }]>) => void
     fireState: (changes: StateChange[]) => void
+    /** A live event as the bridge hands it over, with what the core answered for its frame. */
+    fireBerry: (sessionId: string, event: Record<string, unknown>, applied?: StateChange[]) => void
+    /** How many times the hub read the whole session view. */
+    readonly viewReads: number
 }
 
 function createHubHarness(): HubHarness {
     let dto = dtoOf()
     let raw = rawView()
     let toolTimings = new Map<string, { firstSeen: number; lastSeen: number }>()
-    const berryListeners = new Set<(sessionId: string, event: Record<string, unknown>) => void>()
+    const berryListeners = new Set<(sessionId: string, event: Record<string, unknown>, applied?: StateChange[]) => void>()
+    let viewReads = 0
     const stateListeners = new Set<(changes: StateChange[]) => void>()
     const patchCalls: Array<{ sessionId: string; patch: Record<string, unknown> }> = []
     const bridge = {
-        onBerryEvent(listener: (sessionId: string, event: Record<string, unknown>) => void) {
+        onBerryEvent(listener: (sessionId: string, event: Record<string, unknown>, applied?: StateChange[]) => void) {
             berryListeners.add(listener)
             return () => berryListeners.delete(listener)
         },
@@ -145,6 +150,7 @@ function createHubHarness(): HubHarness {
         },
         view(sessionId: string): CoreSessionViewModel | null {
             if (sessionId !== 's1') return null
+            viewReads += 1
             return projectView(raw, dto)
         },
         patchSessionDto(sessionId: string, patch: Record<string, unknown>) {
@@ -176,7 +182,11 @@ function createHubHarness(): HubHarness {
         setDto(nextDto) { dto = nextDto },
         patchCalls,
         setToolTimings(next) { toolTimings = new Map(next) },
-        fireState(changes) { for (const listener of [...stateListeners]) listener(changes) }
+        fireState(changes) { for (const listener of [...stateListeners]) listener(changes) },
+        fireBerry(sessionId: string, event: Record<string, unknown>, applied?: StateChange[]) {
+            for (const listener of [...berryListeners]) listener(sessionId, event, applied)
+        },
+        get viewReads() { return viewReads }
     }
 }
 
@@ -202,6 +212,69 @@ function berryEvent(payload: Record<string, unknown>, seq: number, timestamp: nu
 }
 
 describe('CoreEventHub — streams (UTF-16 delta projection)', () => {
+    it('a delta the core says it took is announced from the tracker, without reading the view', () => {
+        const h = createHubHarness()
+        const view = rawView({ lastSeq: 2, streams: [{ streamId: 'st1', kind: 'text', text: 'hi 😀' }] })
+        h.setView(view)
+        h.fireBerry('s1', berryEvent({
+            type: 'message.snapshot',
+            stream: { streamId: 'st1', kind: 'text' },
+            offset: 0,
+            revision: 1,
+            text: 'hi 😀'
+        }, 1))
+        expect(h.events[0]).toMatchObject({ type: 'stream-baseline', streamId: 'st1', text: 'hi 😀' })
+        const readsAfterBaseline = h.viewReads
+
+        // The frame's answer names the stream and the delta the core appended.
+        h.fireBerry('s1', berryEvent({
+            type: 'message.delta',
+            stream: { streamId: 'st1', kind: 'text' },
+            offset: 4,
+            delta: ' 你好'
+        }, 2), [
+            { type: 'stream_delta', sessionId: 's1', streamId: 'st1', kind: 'text', offset: 6, delta: ' 你好', revision: 1 }
+        ])
+        expect(h.events[1]).toMatchObject({
+            type: 'stream-delta',
+            sessionId: 's1',
+            streamId: 'st1',
+            offset: 'hi 😀'.length,
+            delta: ' 你好'
+        })
+        // A second delta carries on from what was announced before.
+        h.fireBerry('s1', berryEvent({
+            type: 'message.delta',
+            stream: { streamId: 'st1', kind: 'text' },
+            offset: 6,
+            delta: '！'
+        }, 3), [
+            { type: 'stream_delta', sessionId: 's1', streamId: 'st1', kind: 'text', offset: 7, delta: '！', revision: 1 }
+        ])
+        expect(h.events[2]).toMatchObject({ type: 'stream-delta', streamId: 'st1', offset: 'hi 😀 你好'.length, delta: '！' })
+        expect(h.viewReads).toBe(readsAfterBaseline)
+
+        // A frame the core took nothing of announces nothing.
+        h.fireBerry('s1', berryEvent({
+            type: 'message.delta',
+            stream: { streamId: 'st1', kind: 'text' },
+            offset: 99,
+            delta: ' 丢失'
+        }, 4), [])
+        expect(h.events).toHaveLength(3)
+
+        // Another session's stream of the same name is not this one's delta.
+        h.fireBerry('s1', berryEvent({
+            type: 'message.delta',
+            stream: { streamId: 'st1', kind: 'text' },
+            offset: 7,
+            delta: 'x'
+        }, 5), [
+            { type: 'stream_delta', sessionId: 's2', streamId: 'st1', kind: 'text', offset: 8, delta: 'x', revision: 1 }
+        ])
+        expect(h.events).toHaveLength(3)
+    })
+
     it('emits stream-baseline then a UTF-16-recomputed stream-delta for emoji/CJK text', () => {
         const h = createHubHarness()
         h.setView(rawView({
@@ -635,6 +708,18 @@ function realBridge(handler: FakeHttpHandler, views: Record<string, unknown>) {
                 const view = views.s1 as { streams?: Array<{ streamId: string; kind: string; text: string }> } | undefined
                 if (view && stream?.streamId) {
                     view.streams = [{ streamId: stream.streamId, kind: 'text', text: 'hi 😀 你好' }]
+                }
+                // The real core answers a delta frame with the delta it took.
+                if (stream?.streamId) {
+                    return [{
+                        type: 'stream_delta',
+                        sessionId: 's1',
+                        streamId: stream.streamId,
+                        kind: 'text',
+                        offset: 0,
+                        delta: typeof payload.delta === 'string' ? payload.delta : '',
+                        revision: 1
+                    }]
                 }
             }
             return []

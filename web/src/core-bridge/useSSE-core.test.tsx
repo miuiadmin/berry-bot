@@ -95,6 +95,16 @@ function createCoreHarness(overrideHandler?: FakeHttpHandler) {
             if (payload?.type === 'message.delta') {
                 const view = views.s1 as { streams?: unknown[] }
                 view.streams = [{ streamId: 'st1', kind: 'text', text: 'hi 😀 你好' }]
+                // The real core answers a delta frame with the delta it took.
+                return [{
+                    type: 'stream_delta',
+                    sessionId: 's1',
+                    streamId: 'st1',
+                    kind: 'text',
+                    offset: 0,
+                    delta: typeof payload.delta === 'string' ? payload.delta : '',
+                    revision: 1
+                }]
             }
             if (typeof payload?.type === 'string' && payload.type.startsWith('tool.') && payload.type !== 'tool.diff') {
                 const view = views.s1 as { tools?: Array<Record<string, unknown>> }

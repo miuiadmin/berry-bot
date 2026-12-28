@@ -198,8 +198,10 @@ export interface CoreRespondQuestionOptions {
 
 export type StateChangeListener = (events: StateChange[]) => void
 export type ConnectionChangeListener = (info: BridgeConnectionInfo) => void
-/** Live `hub.event` listener (W1.5 events.ts); receives the parsed BerryEvent envelope. */
-export type BerryEventListener = (sessionId: string, event: Record<string, unknown>) => void
+/** Live `hub.event` listener (W1.5 events.ts); receives the parsed BerryEvent envelope and
+ *  what the core answered for its frame — the changes it made. A listener that can work from
+ *  those need not read the whole view, which is written out and parsed again on every read. */
+export type BerryEventListener = (sessionId: string, event: Record<string, unknown>, applied?: StateChange[]) => void
 
 export interface CorePromptOptions {
     commandId?: string
@@ -1424,7 +1426,7 @@ export class BerryCoreBridge {
             if (sessionId && cursor) this.advanceCursor(sessionId, cursor)
         }
         const changes = this.ingestRawFrame(text)
-        if (event && sessionId) this.emitBerryEvent(sessionId, event)
+        if (event && sessionId) this.emitBerryEvent(sessionId, event, changes)
         this.emitStateChanges(changes)
         if (sessionId) {
             const reason = this.resyncReasonFromChanges(changes, sessionId)
@@ -1518,11 +1520,11 @@ export class BerryCoreBridge {
     // Resync helpers / listeners
     // -----------------------------------------------------------------------
 
-    private emitBerryEvent(sessionId: string, event: Record<string, unknown>): void {
+    private emitBerryEvent(sessionId: string, event: Record<string, unknown>, applied: StateChange[]): void {
         if (this.berryEventListeners.size === 0 || this.disposed) return
         for (const listener of [...this.berryEventListeners]) {
             try {
-                listener(sessionId, event)
+                listener(sessionId, event, applied)
             } catch {
                 /* listener errors must not break the transport */
             }

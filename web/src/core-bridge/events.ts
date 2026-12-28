@@ -101,6 +101,16 @@ function streamKindOf(value: unknown): 'text' | 'reasoning' {
     return value === 'reasoning' ? 'reasoning' : 'text'
 }
 
+/** The delta the core says it took of `streamId` among the changes it answered for one frame. */
+function streamDeltaTaken(applied: StateChange[], sessionId: string, streamId: string): string | undefined {
+    for (const change of applied) {
+        if (!isRecord(change) || change.type !== 'stream_delta' || change.streamId !== streamId) continue
+        if (typeof change.sessionId === 'string' && change.sessionId !== sessionId) continue
+        return typeof change.delta === 'string' ? change.delta : ''
+    }
+    return undefined
+}
+
 function todoFromEntry(entry: PlanEntryLike): LegacyTodoItem {
     const rawStatus = typeof entry.status === 'string' ? entry.status : ''
     const status: LegacyTodoItem['status'] = rawStatus === 'in_progress' || rawStatus === 'completed' || rawStatus === 'pending'
@@ -170,8 +180,8 @@ export class CoreEventHub {
         if (this.started) return
         this.started = true
         this.unsubscribers = [
-            this.bridge.onBerryEvent((sessionId, event) => {
-                this.handleBerryEvent(sessionId, event)
+            this.bridge.onBerryEvent((sessionId, event, applied) => {
+                this.handleBerryEvent(sessionId, event, applied)
             }),
             this.bridge.onStateChange((changes) => {
                 this.handleStateChanges(changes)
@@ -440,7 +450,7 @@ export class CoreEventHub {
     // Raw BerryEvent path
     // -----------------------------------------------------------------------
 
-    handleBerryEvent(sessionId: string, event: Record<string, unknown>): void {
+    handleBerryEvent(sessionId: string, event: Record<string, unknown>, applied?: StateChange[]): void {
         if (!sessionId || !isRecord(event)) return
         const payload = isRecord(event.payload) ? event.payload : null
         if (!payload || typeof payload.type !== 'string') return
@@ -468,7 +478,7 @@ export class CoreEventHub {
                     return
                 case 'message.delta':
                 case 'thinking.delta':
-                    this.handleStreamDelta(sessionId, payload, event)
+                    this.handleStreamDelta(sessionId, payload, event, applied)
                     return
                 case 'message.settled':
                 case 'thinking.settled':
@@ -610,7 +620,12 @@ export class CoreEventHub {
         } as unknown as SyncEvent)
     }
 
-    private handleStreamDelta(sessionId: string, payload: Record<string, unknown>, event: Record<string, unknown>): void {
+    private handleStreamDelta(
+        sessionId: string,
+        payload: Record<string, unknown>,
+        event: Record<string, unknown>,
+        applied?: StateChange[]
+    ): void {
         const stream = isRecord(payload.stream) ? payload.stream : {}
         const streamId = nonEmptyString(stream.streamId)
         if (!streamId) return
@@ -622,9 +637,22 @@ export class CoreEventHub {
             // reopen a live bubble in the old window.
             return
         }
-        const vm = this.viewFor(sessionId)
-        const viewStream = vm?.raw.streams.find((entry) => entry.streamId === streamId) ?? null
-        const fullText = viewStream && typeof viewStream.text === 'string' ? viewStream.text : null
+        // What the core holds of the stream now. The core answers each frame with what it took
+        // of it (`stream_delta`), and then the text is what was announced plus that delta: read
+        // so, a delta costs nothing of the view, which is written out and parsed whole on every
+        // read (645 KB for a heavy session, and a turn asks thousands of times). A frame whose
+        // answer has no delta of this stream changed nothing and says nothing. Only a caller
+        // that brings no answer at all has the view read for it.
+        const taken = applied === undefined ? undefined : streamDeltaTaken(applied, sessionId, streamId)
+        if (applied !== undefined && taken === undefined) return
+        let fullText: string | null
+        if (taken === undefined) {
+            const viewStream = this.viewFor(sessionId)?.raw.streams
+                .find((entry) => entry.streamId === streamId) ?? null
+            fullText = viewStream && typeof viewStream.text === 'string' ? viewStream.text : null
+        } else {
+            fullText = (previous?.text ?? '') + taken
+        }
 
         if (fullText !== null) {
             if (!previous) {
