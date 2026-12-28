@@ -1278,3 +1278,243 @@ async fn hub_runner_question_roundtrip() {
 
     db.cleanup().await;
 }
+
+/// Send a prompt until a runner is online to take it (recording 409s while
+/// the runner connects). Panics if it never becomes accepted.
+async fn send_prompt_until_accepted(
+    http: &reqwest::Client,
+    base_http: &str,
+    sid: &str,
+    prompt: &str,
+    client_message_id: &str,
+    command_id: &str,
+) {
+    for _ in 0..80 {
+        let resp = http
+            .post(format!("{base_http}/api/v1/sessions/{sid}/prompt"))
+            .bearer_auth(CLIENT_TOKEN)
+            .json(&json!({
+                "prompt": prompt,
+                "clientMessageId": client_message_id,
+                "commandId": command_id
+            }))
+            .send()
+            .await
+            .expect("POST prompt");
+        let status = resp.status();
+        if status == reqwest::StatusCode::ACCEPTED {
+            return;
+        }
+        assert!(
+            status == reqwest::StatusCode::CONFLICT || status == reqwest::StatusCode::OK,
+            "unexpected prompt status {status}"
+        );
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+    panic!("prompt {command_id} never dispatched (runner stayed offline?)");
+}
+
+/// Read `hub.event` frames from the client WS into `events` until a
+/// `turn.ended` arrives.
+async fn collect_until_turn_ended(client_ws: &mut berry_e2e::Ws, events: &mut Vec<Value>) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while tokio::time::Instant::now() < deadline {
+        let Some(frame) = recv_json(client_ws, Duration::from_secs(10)).await else {
+            panic!("client ws closed before turn.ended");
+        };
+        if frame["method"] != "hub.event" {
+            continue;
+        }
+        let event = frame["params"]["event"].clone();
+        let ty = event["payload"]["type"].as_str().unwrap_or("").to_string();
+        let ended = ty == "turn.ended";
+        events.push(event);
+        if ended {
+            return;
+        }
+    }
+    panic!("no turn.ended within 30s");
+}
+
+/// Wait until the hub lists `machine` as online (or not) — the machine row
+/// carries `onlineState`.
+async fn wait_machine_state(http: &reqwest::Client, base_http: &str, machine: &str, online: bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let machines: Value = http
+            .get(format!("{base_http}/api/v1/machines"))
+            .bearer_auth(CLIENT_TOKEN)
+            .send()
+            .await
+            .expect("GET machines")
+            .json()
+            .await
+            .expect("machines json");
+        let found = machines["machines"]
+            .as_array()
+            .map(|list| {
+                list.iter()
+                    .any(|m| m["id"] == machine && (m["onlineState"] == "online") == online)
+            })
+            .unwrap_or(false);
+        if found {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "machine {machine} never became online={online}: {machines}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// A runner that restarts does not reuse the identity of the turn it already
+/// ran: the hub numbers each turn, and the second runner's first turn is the
+/// hub's next number, so neither the turn ids nor the two answers collide.
+#[tokio::test]
+async fn hub_runner_restart_keeps_both_turns_and_their_answers() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL is not set");
+        return;
+    };
+    let Some(bins) = locate_binaries() else {
+        eprintln!("skip: binaries not built; run `cargo build --workspace` first");
+        db.cleanup().await;
+        return;
+    };
+
+    let port = free_port();
+    let _hub = spawn_hub(&bins, port, &db.url);
+    let base_http = format!("http://127.0.0.1:{port}");
+    if let Err(err) = wait_health(&base_http, Duration::from_secs(30)).await {
+        panic!("hub did not become healthy: {err}");
+    }
+    let http = reqwest::Client::new();
+    let created: Value = http
+        .post(format!("{base_http}/api/v1/sessions"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"machineId": "m-restart", "agent": "mock", "tag": "e2e-restart"}))
+        .send()
+        .await
+        .expect("POST /sessions")
+        .json()
+        .await
+        .expect("session json");
+    let sid = created["session"]["id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+
+    let ws_url = format!("ws://127.0.0.1:{port}/ws/v1/client?token={CLIENT_TOKEN}");
+    let mut client_ws = ws_connect(&ws_url).await;
+    send_json(
+        &mut client_ws,
+        &json!({"id": "sub-1", "method": "client.subscribe", "params": {"sessionId": sid}}),
+    )
+    .await;
+    let mut subscribed = false;
+    for _ in 0..25 {
+        if let Some(frame) = recv_json(&mut client_ws, Duration::from_millis(300)).await {
+            if frame["method"] == "hub.subscribed" {
+                subscribed = true;
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+    assert!(subscribed, "client did not receive hub.subscribed");
+
+    // Turn 1 on runner A.
+    let mut first_runner = Some(spawn_runner(&bins, port, "m-restart"));
+    send_prompt_until_accepted(&http, &base_http, &sid, "first turn", "cm-1", "cmd-1").await;
+    let mut events: Vec<Value> = Vec::new();
+    collect_until_turn_ended(&mut client_ws, &mut events).await;
+    assert_eq!(
+        events.last().unwrap()["payload"]["outcome"],
+        "completed",
+        "first turn completes: {events:?}"
+    );
+
+    // The runner goes away after the turn was answered; a fresh runner
+    // process starts at turn number 1 of its own. Wait for the hub to see
+    // the machine go offline before starting the new one, and for the new
+    // one to be online before sending the next prompt (a runner that is
+    // being replaced is not the one to send to).
+    if let Some(mut runner) = first_runner.take() {
+        let _ = runner.0.kill();
+        let _ = runner.0.wait();
+    }
+    wait_machine_state(&http, &base_http, "m-restart", false).await;
+    let _second_runner = spawn_runner(&bins, port, "m-restart");
+    wait_machine_state(&http, &base_http, "m-restart", true).await;
+    // The hello's own post-registration step (turn recovery, queue dispatch)
+    // runs right after the handle appears; give it a moment.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // Turn 2 on runner B (the list stays; the new runner connects as m-restart).
+    send_prompt_until_accepted(&http, &base_http, &sid, "second turn", "cm-2", "cmd-2").await;
+    collect_until_turn_ended(&mut client_ws, &mut events).await;
+    assert_eq!(
+        events.last().unwrap()["payload"]["outcome"],
+        "completed",
+        "second turn completes: {events:?}"
+    );
+
+    // Two turns, each with the hub's own id, each ended once.
+    let starts: Vec<&Value> = events
+        .iter()
+        .filter(|e| e["payload"]["type"] == "turn.started")
+        .collect();
+    assert_eq!(starts.len(), 2, "two turns start: {events:?}");
+    let turn_ids: HashSet<&str> = starts.iter().filter_map(|e| e["turnId"].as_str()).collect();
+    assert_eq!(
+        turn_ids.len(),
+        2,
+        "the restarted runner's turn gets a new id, not runner A's: {starts:?}"
+    );
+    let ends: Vec<&Value> = events
+        .iter()
+        .filter(|e| e["payload"]["type"] == "turn.ended")
+        .collect();
+    assert_eq!(ends.len(), 2, "each turn ends once: {events:?}");
+    for end in &ends {
+        assert_eq!(end["payload"]["outcome"], "completed", "{end}");
+    }
+    let settled: Vec<&Value> = events
+        .iter()
+        .filter(|e| e["payload"]["type"] == "message.settled")
+        .collect();
+    assert_eq!(settled.len(), 2, "both answers settle: {events:?}");
+
+    // The message projection keeps both answers, with distinct ids.
+    let msgs: Value = http
+        .get(format!(
+            "{base_http}/api/v1/sessions/{sid}/messages?limit=100"
+        ))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .expect("GET messages")
+        .json()
+        .await
+        .expect("messages json");
+    let assistant: Vec<&Value> = msgs["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .filter(|m| m["role"] == "assistant")
+        .collect();
+    assert_eq!(assistant.len(), 2, "both answers are projected: {msgs}");
+    let message_ids: HashSet<&str> = assistant.iter().filter_map(|m| m["id"].as_str()).collect();
+    assert_eq!(
+        message_ids.len(),
+        2,
+        "the second turn's answer did not overwrite the first: {msgs}"
+    );
+    for message in &assistant {
+        assert_eq!(message["content"]["text"], "Hello world", "{message}");
+    }
+
+    db.cleanup().await;
+}
