@@ -327,10 +327,12 @@ export default defineConfig({
             injectManifest: {
                 // Exclude legacy `.woff` fonts and lazy KaTeX `.woff2` fonts (cached
                 // via CacheFirst on first math render in src/sw.ts).
-                // The wasm core (berry_client_wasm_bg-*.wasm, ~2.4 MB) is precached too
-                // (K2-4): an offline cold start gets it from the SW instead of a network
-                // miss, and it is content-hashed under assets/ like every other entry.
-                globPatterns: ['**/*.{js,css,html,ico,png,svg,wasm}'],
+                // The wasm core (berry_client_wasm_bg-*.wasm, now ~3.3 MB) is NOT
+                // precached: every shell update would otherwise make every phone
+                // download it during SW install (blocking activation on weak links,
+                // and exceeding Workbox's 2 MB default). It is content-hashed and
+                // cached on first use by the runtime CacheFirst route in sw.ts.
+                globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
                 // All precached assets under assets/ are content-hashed.
                 dontCacheBustURLsMatching: /^assets\//,
                 // Keep SW install lean on weak networks: exclude heavy on-demand

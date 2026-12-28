@@ -89,6 +89,20 @@ registerRoute(
     }),
 )
 
+// The content-hashed wasm core is cached on first use rather than precached:
+// it is >3 MB and changes with the core wasm rebuild, so precaching it made
+// every phone download it during service-worker install (blocking shell
+// activation on weak links) and tripped Workbox's 2 MB precache limit.
+registerRoute(
+    ({ url }) => url.origin === self.location.origin && /\/assets\/[^/]+\.wasm$/.test(url.pathname),
+    new CacheFirst({
+        cacheName: 'core-wasm',
+        plugins: [
+            new ExpirationPlugin({ maxEntries: 4, maxAgeSeconds: 60 * 60 * 24 * 30 }),
+        ],
+    }),
+)
+
 // On-demand fonts (e.g. legacy .woff fallback or lazy KaTeX fonts).
 registerRoute(
     ({ url }) => url.origin === self.location.origin && /\.(?:woff2?|ttf)$/.test(url.pathname),
