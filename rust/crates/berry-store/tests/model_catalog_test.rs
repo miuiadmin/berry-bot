@@ -350,7 +350,11 @@ async fn model_calls_are_listed_newest_first_and_pruned_by_age() {
     let all = store.recent_model_calls(500, None).await.unwrap();
     assert_eq!(all.len(), 4);
     assert_eq!(all[0].at, 2_000);
-    assert_eq!(all[0].first_byte_ms, Some(12), "the gateway's first byte is on record");
+    assert_eq!(
+        all[0].first_byte_ms,
+        Some(12),
+        "the gateway's first byte is on record"
+    );
     assert_eq!(all[0].outcome, "refused");
     assert_eq!(all[1].bytes_out, 20);
     assert_eq!(all[1].status, Some(200));
