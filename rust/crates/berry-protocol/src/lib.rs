@@ -10,6 +10,7 @@ pub mod modes;
 pub mod protocol;
 pub mod records;
 pub mod schema;
+pub mod session_attention;
 pub mod session_order;
 
 pub use event::*;
@@ -18,4 +19,5 @@ pub use model_launch::*;
 pub use modes::*;
 pub use protocol::*;
 pub use records::*;
+pub use session_attention::*;
 pub use session_order::*;

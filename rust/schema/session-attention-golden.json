@@ -1,0 +1,1303 @@
+{
+  "cases": [
+    {
+      "kind": "unread",
+      "name": "unread-newer-content",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": false,
+        "contentRevision": 5000,
+        "readState": {
+          "readRevision": 0,
+          "manualUnread": false
+        },
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "lastSeenAt": 1000,
+      "expected": true
+    },
+    {
+      "kind": "unread",
+      "name": "unread-already-seen",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": false,
+        "contentRevision": 1000,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "lastSeenAt": 5000,
+      "expected": false
+    },
+    {
+      "kind": "unread",
+      "name": "unread-thinking",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": true,
+        "contentRevision": 5000,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "lastSeenAt": 1000,
+      "expected": true
+    },
+    {
+      "kind": "unread",
+      "name": "unread-inactive-stale-thinking",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": true,
+        "contentRevision": 5000,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "lastSeenAt": 1000,
+      "expected": true
+    },
+    {
+      "kind": "unread",
+      "name": "unread-permission-not-unread",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": false,
+        "contentRevision": 1000,
+        "readState": null,
+        "pendingRequestKinds": [
+          "permission"
+        ],
+        "pendingRequestsCount": 1,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "lastSeenAt": 1000,
+      "expected": false
+    },
+    {
+      "kind": "unread",
+      "name": "unread-background-newer",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": false,
+        "contentRevision": 9000,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 3,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "lastSeenAt": 1000,
+      "expected": true
+    },
+    {
+      "kind": "unread",
+      "name": "unread-tail-followed-no-unread",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": false,
+        "contentRevision": 5000,
+        "readState": {
+          "readRevision": 0,
+          "manualUnread": false
+        },
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "lastSeenAt": 1000,
+      "tailFollowed": true,
+      "expected": false
+    },
+    {
+      "kind": "unread",
+      "name": "unread-tail-followed-manual-unread",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": false,
+        "contentRevision": 5000,
+        "readState": {
+          "readRevision": 0,
+          "manualUnread": true
+        },
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "lastSeenAt": 1000,
+      "tailFollowed": true,
+      "manualUnreadAt": 0,
+      "expected": true
+    },
+    {
+      "kind": "unread",
+      "name": "unread-state-manual-unread",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": false,
+        "contentRevision": 1000,
+        "readState": {
+          "readRevision": 0,
+          "manualUnread": true
+        },
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "lastSeenAt": 5000,
+      "expected": true
+    },
+    {
+      "kind": "unread",
+      "name": "unread-server-watermark",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": false,
+        "contentRevision": 5000,
+        "readState": {
+          "readRevision": 5000,
+          "manualUnread": false
+        },
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "lastSeenAt": 0,
+      "expected": false
+    },
+    {
+      "kind": "unread",
+      "name": "unread-explicit-null-override",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": false,
+        "contentRevision": 1000,
+        "readState": {
+          "readRevision": 0,
+          "manualUnread": true
+        },
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "lastSeenAt": 5000,
+      "manualUnreadAt": null,
+      "expected": false
+    },
+    {
+      "kind": "attention",
+      "name": "attention-permission",
+      "summary": {
+        "id": "s",
+        "active": true,
+        "thinking": false,
+        "contentRevision": 0,
+        "readState": null,
+        "pendingRequestKinds": [
+          "permission"
+        ],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "lastSeenAt": 0,
+      "expected": "permission"
+    },
+    {
+      "kind": "attention",
+      "name": "attention-input",
+      "summary": {
+        "id": "s",
+        "active": true,
+        "thinking": false,
+        "contentRevision": 0,
+        "readState": null,
+        "pendingRequestKinds": [
+          "input"
+        ],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "lastSeenAt": 0,
+      "expected": "input"
+    },
+    {
+      "kind": "attention",
+      "name": "attention-manual-unread-selected",
+      "summary": {
+        "id": "s",
+        "active": true,
+        "thinking": false,
+        "contentRevision": 5000,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "lastSeenAt": 5000,
+      "manualUnreadAt": 5000,
+      "expected": "unread"
+    },
+    {
+      "kind": "attention",
+      "name": "attention-manual-unread-thinking",
+      "summary": {
+        "id": "s",
+        "active": true,
+        "thinking": true,
+        "contentRevision": 5000,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "lastSeenAt": 5000,
+      "manualUnreadAt": 5000,
+      "expected": "unread"
+    },
+    {
+      "kind": "attention",
+      "name": "attention-unread-content-selected",
+      "summary": {
+        "id": "s",
+        "active": true,
+        "thinking": false,
+        "contentRevision": 5000,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "lastSeenAt": 1000,
+      "expected": "unread"
+    },
+    {
+      "kind": "attention",
+      "name": "attention-manual-unread-newer-activity",
+      "summary": {
+        "id": "s",
+        "active": true,
+        "thinking": false,
+        "contentRevision": 6000,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "lastSeenAt": 5000,
+      "manualUnreadAt": 5000,
+      "expected": "unread"
+    },
+    {
+      "kind": "attention",
+      "name": "attention-permission-over-unread",
+      "summary": {
+        "id": "s",
+        "active": true,
+        "thinking": false,
+        "contentRevision": 5000,
+        "readState": null,
+        "pendingRequestKinds": [
+          "permission"
+        ],
+        "pendingRequestsCount": 1,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "lastSeenAt": 0,
+      "expected": "permission"
+    },
+    {
+      "kind": "attention",
+      "name": "attention-inactive-permission-ignored",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": false,
+        "contentRevision": 5000,
+        "readState": null,
+        "pendingRequestKinds": [
+          "permission"
+        ],
+        "pendingRequestsCount": 1,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "lastSeenAt": 5000,
+      "expected": null
+    },
+    {
+      "kind": "attention",
+      "name": "attention-seen-null",
+      "summary": {
+        "id": "s",
+        "active": true,
+        "thinking": false,
+        "contentRevision": 1000,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "lastSeenAt": 5000,
+      "expected": null
+    },
+    {
+      "kind": "attention",
+      "name": "attention-background",
+      "summary": {
+        "id": "s",
+        "active": true,
+        "thinking": false,
+        "contentRevision": 5000,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 2,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "lastSeenAt": 5000,
+      "expected": "background"
+    },
+    {
+      "kind": "attention",
+      "name": "attention-unread-before-background",
+      "summary": {
+        "id": "s",
+        "active": true,
+        "thinking": false,
+        "contentRevision": 5000,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 2,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "lastSeenAt": 0,
+      "expected": "unread"
+    },
+    {
+      "kind": "attention",
+      "name": "attention-inactive-unread",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": false,
+        "contentRevision": 5000,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "lastSeenAt": 1000,
+      "expected": "unread"
+    },
+    {
+      "kind": "attention",
+      "name": "attention-inactive-background-ignored",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": false,
+        "contentRevision": 1000,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 2,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "lastSeenAt": 1000,
+      "expected": null
+    },
+    {
+      "kind": "attention",
+      "name": "attention-followed-null",
+      "summary": {
+        "id": "s",
+        "active": true,
+        "thinking": false,
+        "contentRevision": 5000,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "lastSeenAt": 1000,
+      "tailFollowed": true,
+      "expected": null
+    },
+    {
+      "kind": "attention",
+      "name": "attention-followed-manual",
+      "summary": {
+        "id": "s",
+        "active": true,
+        "thinking": false,
+        "contentRevision": 5000,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "lastSeenAt": 1000,
+      "tailFollowed": true,
+      "manualUnreadAt": 0,
+      "expected": "unread"
+    },
+    {
+      "kind": "job_claim",
+      "name": "claim-fresh",
+      "job": {
+        "status": "running",
+        "heartbeatAt": 1699999940000,
+        "startedAt": 1,
+        "updatedAt": 1,
+        "key": "k",
+        "label": "L"
+      },
+      "now": 1700000000000,
+      "expected": "live"
+    },
+    {
+      "kind": "job_claim",
+      "name": "claim-exactly-15min",
+      "job": {
+        "status": "running",
+        "heartbeatAt": 1699999100000,
+        "startedAt": 1,
+        "updatedAt": 1,
+        "key": "k",
+        "label": "L"
+      },
+      "now": 1700000000000,
+      "expected": "live"
+    },
+    {
+      "kind": "job_claim",
+      "name": "claim-1ms-past",
+      "job": {
+        "status": "running",
+        "heartbeatAt": 1699999099999,
+        "startedAt": 1,
+        "updatedAt": 1,
+        "key": "k",
+        "label": "L"
+      },
+      "now": 1700000000000,
+      "expected": "stale"
+    },
+    {
+      "kind": "job_claim",
+      "name": "claim-fresh-sibling",
+      "job": {
+        "status": "running",
+        "heartbeatAt": 1699999099999,
+        "startedAt": 1,
+        "updatedAt": 1,
+        "key": "k",
+        "label": "L",
+        "latestRunningHeartbeatAt": 1699999940000
+      },
+      "now": 1700000000000,
+      "expected": "live"
+    },
+    {
+      "kind": "job_claim",
+      "name": "claim-missing-latest-fresh",
+      "job": {
+        "status": "running",
+        "heartbeatAt": 1699999940000,
+        "startedAt": 1,
+        "updatedAt": 1,
+        "key": "k",
+        "label": "L"
+      },
+      "now": 1700000000000,
+      "expected": "live"
+    },
+    {
+      "kind": "job_claim",
+      "name": "claim-missing-latest-stopped",
+      "job": {
+        "status": "running",
+        "heartbeatAt": 1699999099999,
+        "startedAt": 1,
+        "updatedAt": 1,
+        "key": "k",
+        "label": "L"
+      },
+      "now": 1700000000000,
+      "expected": "stale"
+    },
+    {
+      "kind": "job_claim",
+      "name": "claim-completed-fresh",
+      "job": {
+        "status": "completed",
+        "heartbeatAt": 1699999999000,
+        "startedAt": 1,
+        "updatedAt": 1,
+        "key": "k",
+        "label": "L"
+      },
+      "now": 1700000000000,
+      "expected": "none"
+    },
+    {
+      "kind": "job_claim",
+      "name": "claim-failed-fresh",
+      "job": {
+        "status": "failed",
+        "heartbeatAt": 1699999999000,
+        "startedAt": 1,
+        "updatedAt": 1,
+        "key": "k",
+        "label": "L"
+      },
+      "now": 1700000000000,
+      "expected": "none"
+    },
+    {
+      "kind": "job_claim",
+      "name": "claim-unknown-status",
+      "job": {
+        "status": "paused",
+        "heartbeatAt": 1699999999000,
+        "startedAt": 1,
+        "updatedAt": 1,
+        "key": "k",
+        "label": "L"
+      },
+      "now": 1700000000000,
+      "expected": "none"
+    },
+    {
+      "kind": "job_claim",
+      "name": "claim-no-job",
+      "job": null,
+      "now": 1700000000000,
+      "expected": "none"
+    },
+    {
+      "kind": "job_claim",
+      "name": "claim-no-sample-fresh",
+      "job": {
+        "status": "running",
+        "heartbeatAt": 1699999940000,
+        "startedAt": 1,
+        "updatedAt": 1,
+        "key": "k",
+        "label": "L"
+      },
+      "now": null,
+      "expected": null
+    },
+    {
+      "kind": "job_claim",
+      "name": "claim-no-sample-stale",
+      "job": {
+        "status": "running",
+        "heartbeatAt": 1699999099999,
+        "startedAt": 1,
+        "updatedAt": 1,
+        "key": "k",
+        "label": "L"
+      },
+      "now": null,
+      "expected": null
+    },
+    {
+      "kind": "job_claim",
+      "name": "claim-no-sample-no-job",
+      "job": null,
+      "now": null,
+      "expected": null
+    },
+    {
+      "kind": "job_verdict",
+      "name": "verdict-hub-stale-contradicts-fresh-row",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": false,
+        "contentRevision": 0,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": {
+          "status": "running",
+          "heartbeatAt": 1699999940000,
+          "startedAt": 1,
+          "updatedAt": 1,
+          "key": "k",
+          "label": "L"
+        },
+        "attachedJobState": "stale",
+        "attachedJobLiveUntil": null
+      },
+      "now": 1700000000000,
+      "expected": "stale"
+    },
+    {
+      "kind": "job_verdict",
+      "name": "verdict-hub-live-with-old-row",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": false,
+        "contentRevision": 0,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": {
+          "status": "running",
+          "heartbeatAt": 1,
+          "startedAt": 1,
+          "updatedAt": 1,
+          "key": "k",
+          "label": "L"
+        },
+        "attachedJobState": "live",
+        "attachedJobLiveUntil": 1700000060000
+      },
+      "now": 1700000000000,
+      "expected": "live"
+    },
+    {
+      "kind": "job_verdict",
+      "name": "verdict-live-at-deadline",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": false,
+        "contentRevision": 0,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": {
+          "status": "running",
+          "heartbeatAt": 1700000000000,
+          "startedAt": 1,
+          "updatedAt": 1,
+          "key": "k",
+          "label": "L"
+        },
+        "attachedJobState": "live",
+        "attachedJobLiveUntil": 1700000060000
+      },
+      "now": 1700000060000,
+      "expected": "live"
+    },
+    {
+      "kind": "job_verdict",
+      "name": "verdict-stale-past-deadline",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": false,
+        "contentRevision": 0,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": {
+          "status": "running",
+          "heartbeatAt": 1700000000000,
+          "startedAt": 1,
+          "updatedAt": 1,
+          "key": "k",
+          "label": "L"
+        },
+        "attachedJobState": "live",
+        "attachedJobLiveUntil": 1700000060000
+      },
+      "now": 1700000060001,
+      "expected": "stale"
+    },
+    {
+      "kind": "job_verdict",
+      "name": "verdict-absent-uses-local-predicate",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": false,
+        "contentRevision": 0,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": {
+          "status": "running",
+          "heartbeatAt": 1699999940000,
+          "startedAt": 1,
+          "updatedAt": 1,
+          "key": "k",
+          "label": "L"
+        }
+      },
+      "now": 1700000000000,
+      "expected": "live"
+    },
+    {
+      "kind": "job_verdict",
+      "name": "verdict-none-with-no-row",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": false,
+        "contentRevision": 0,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": null,
+        "attachedJobState": "none",
+        "attachedJobLiveUntil": null
+      },
+      "now": 1700000000000,
+      "expected": "none"
+    },
+    {
+      "kind": "job_verdict",
+      "name": "verdict-no-clock-no-claim",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": false,
+        "contentRevision": 0,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": {
+          "status": "running",
+          "heartbeatAt": 1699999940000,
+          "startedAt": 1,
+          "updatedAt": 1,
+          "key": "k",
+          "label": "L"
+        }
+      },
+      "now": null,
+      "expected": null
+    },
+    {
+      "kind": "in_progress",
+      "name": "prog-running-fresh",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": false,
+        "contentRevision": 0,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": {
+          "status": "running",
+          "heartbeatAt": 35940000,
+          "startedAt": 1,
+          "updatedAt": 1,
+          "key": "k",
+          "label": "L"
+        }
+      },
+      "now": 36000000,
+      "expected": {
+        "hasRunningJob": true,
+        "hasUnarchivedJob": true,
+        "inProgressJob": true,
+        "staleJob": false,
+        "foregroundThinking": false,
+        "foregroundWork": false,
+        "pinnedOff": false,
+        "pinnedJobs": true,
+        "pinnedAll": true
+      }
+    },
+    {
+      "kind": "in_progress",
+      "name": "prog-running-zombie",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": false,
+        "contentRevision": 0,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": {
+          "status": "running",
+          "heartbeatAt": 35040000,
+          "startedAt": 1,
+          "updatedAt": 1,
+          "key": "k",
+          "label": "L"
+        }
+      },
+      "now": 36000000,
+      "expected": {
+        "hasRunningJob": true,
+        "hasUnarchivedJob": true,
+        "inProgressJob": false,
+        "staleJob": true,
+        "foregroundThinking": false,
+        "foregroundWork": false,
+        "pinnedOff": false,
+        "pinnedJobs": false,
+        "pinnedAll": false
+      }
+    },
+    {
+      "kind": "in_progress",
+      "name": "prog-running-completed-job",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": false,
+        "contentRevision": 0,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": {
+          "status": "completed",
+          "heartbeatAt": 35940000,
+          "startedAt": 1,
+          "updatedAt": 1,
+          "key": "k",
+          "label": "L"
+        }
+      },
+      "now": 36000000,
+      "expected": {
+        "hasRunningJob": false,
+        "hasUnarchivedJob": false,
+        "inProgressJob": false,
+        "staleJob": false,
+        "foregroundThinking": false,
+        "foregroundWork": false,
+        "pinnedOff": false,
+        "pinnedJobs": false,
+        "pinnedAll": false
+      }
+    },
+    {
+      "kind": "in_progress",
+      "name": "prog-archived-keeps-meter-not-in-progress",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": false,
+        "contentRevision": 0,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": {
+          "path": "/p",
+          "lifecycleState": "archived"
+        },
+        "attachedJob": {
+          "status": "running",
+          "heartbeatAt": 35940000,
+          "startedAt": 1,
+          "updatedAt": 1,
+          "key": "k",
+          "label": "L"
+        }
+      },
+      "now": 36000000,
+      "expected": {
+        "hasRunningJob": true,
+        "hasUnarchivedJob": false,
+        "inProgressJob": false,
+        "staleJob": false,
+        "foregroundThinking": false,
+        "foregroundWork": false,
+        "pinnedOff": false,
+        "pinnedJobs": false,
+        "pinnedAll": false
+      }
+    },
+    {
+      "kind": "in_progress",
+      "name": "prog-fresh-sibling",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": false,
+        "contentRevision": 0,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": {
+          "status": "running",
+          "heartbeatAt": 1,
+          "startedAt": 1,
+          "updatedAt": 1,
+          "key": "k",
+          "label": "L",
+          "latestRunningHeartbeatAt": 35940000
+        }
+      },
+      "now": 36000000,
+      "expected": {
+        "hasRunningJob": true,
+        "hasUnarchivedJob": true,
+        "inProgressJob": true,
+        "staleJob": false,
+        "foregroundThinking": false,
+        "foregroundWork": false,
+        "pinnedOff": false,
+        "pinnedJobs": true,
+        "pinnedAll": true
+      }
+    },
+    {
+      "kind": "in_progress",
+      "name": "prog-thinking-with-job",
+      "summary": {
+        "id": "s",
+        "active": true,
+        "thinking": true,
+        "contentRevision": 0,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": {
+          "status": "running",
+          "heartbeatAt": 35940000,
+          "startedAt": 1,
+          "updatedAt": 1,
+          "key": "k",
+          "label": "L"
+        }
+      },
+      "now": 36000000,
+      "expected": {
+        "hasRunningJob": true,
+        "hasUnarchivedJob": true,
+        "inProgressJob": true,
+        "staleJob": false,
+        "foregroundThinking": true,
+        "foregroundWork": true,
+        "pinnedOff": false,
+        "pinnedJobs": true,
+        "pinnedAll": true
+      }
+    },
+    {
+      "kind": "in_progress",
+      "name": "prog-pending-defers-thinking",
+      "summary": {
+        "id": "s",
+        "active": true,
+        "thinking": true,
+        "contentRevision": 0,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 1,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": {
+          "status": "running",
+          "heartbeatAt": 35940000,
+          "startedAt": 1,
+          "updatedAt": 1,
+          "key": "k",
+          "label": "L"
+        }
+      },
+      "now": 36000000,
+      "expected": {
+        "hasRunningJob": true,
+        "hasUnarchivedJob": true,
+        "inProgressJob": true,
+        "staleJob": false,
+        "foregroundThinking": false,
+        "foregroundWork": false,
+        "pinnedOff": false,
+        "pinnedJobs": true,
+        "pinnedAll": true
+      }
+    },
+    {
+      "kind": "in_progress",
+      "name": "prog-pending-only-pins-all",
+      "summary": {
+        "id": "s",
+        "active": true,
+        "thinking": false,
+        "contentRevision": 0,
+        "readState": null,
+        "pendingRequestKinds": [
+          "permission"
+        ],
+        "pendingRequestsCount": 1,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "now": 36000000,
+      "expected": {
+        "hasRunningJob": false,
+        "hasUnarchivedJob": false,
+        "inProgressJob": false,
+        "staleJob": false,
+        "foregroundThinking": false,
+        "foregroundWork": false,
+        "pinnedOff": false,
+        "pinnedJobs": false,
+        "pinnedAll": true
+      }
+    },
+    {
+      "kind": "in_progress",
+      "name": "prog-background-tasks-are-foreground-work",
+      "summary": {
+        "id": "s",
+        "active": true,
+        "thinking": false,
+        "contentRevision": 0,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 2,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "now": 36000000,
+      "expected": {
+        "hasRunningJob": false,
+        "hasUnarchivedJob": false,
+        "inProgressJob": false,
+        "staleJob": false,
+        "foregroundThinking": false,
+        "foregroundWork": true,
+        "pinnedOff": false,
+        "pinnedJobs": false,
+        "pinnedAll": true
+      }
+    },
+    {
+      "kind": "in_progress",
+      "name": "prog-hub-verdict-stale-contradicts-fresh-row",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": false,
+        "contentRevision": 0,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": {
+          "status": "running",
+          "heartbeatAt": 35940000,
+          "startedAt": 1,
+          "updatedAt": 1,
+          "key": "k",
+          "label": "L"
+        },
+        "attachedJobState": "stale",
+        "attachedJobLiveUntil": null
+      },
+      "now": 36000000,
+      "expected": {
+        "hasRunningJob": true,
+        "hasUnarchivedJob": true,
+        "inProgressJob": false,
+        "staleJob": true,
+        "foregroundThinking": false,
+        "foregroundWork": false,
+        "pinnedOff": false,
+        "pinnedJobs": false,
+        "pinnedAll": false
+      }
+    },
+    {
+      "kind": "in_progress",
+      "name": "prog-hub-verdict-live-with-old-row",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": false,
+        "contentRevision": 0,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": {
+          "status": "running",
+          "heartbeatAt": 1,
+          "startedAt": 1,
+          "updatedAt": 1,
+          "key": "k",
+          "label": "L"
+        },
+        "attachedJobState": "live",
+        "attachedJobLiveUntil": 36060000
+      },
+      "now": 36000000,
+      "expected": {
+        "hasRunningJob": true,
+        "hasUnarchivedJob": true,
+        "inProgressJob": true,
+        "staleJob": false,
+        "foregroundThinking": false,
+        "foregroundWork": false,
+        "pinnedOff": false,
+        "pinnedJobs": true,
+        "pinnedAll": true
+      }
+    },
+    {
+      "kind": "in_progress",
+      "name": "prog-hub-verdict-ages-past-deadline",
+      "summary": {
+        "id": "s",
+        "active": false,
+        "thinking": false,
+        "contentRevision": 0,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": {
+          "status": "running",
+          "heartbeatAt": 36000000,
+          "startedAt": 1,
+          "updatedAt": 1,
+          "key": "k",
+          "label": "L"
+        },
+        "attachedJobState": "live",
+        "attachedJobLiveUntil": 36060000
+      },
+      "now": 36060001,
+      "expected": {
+        "hasRunningJob": true,
+        "hasUnarchivedJob": true,
+        "inProgressJob": false,
+        "staleJob": true,
+        "foregroundThinking": false,
+        "foregroundWork": false,
+        "pinnedOff": false,
+        "pinnedJobs": false,
+        "pinnedAll": false
+      }
+    },
+    {
+      "kind": "in_progress",
+      "name": "prog-quiet-connected-never-floats",
+      "summary": {
+        "id": "s",
+        "active": true,
+        "thinking": false,
+        "contentRevision": 0,
+        "readState": null,
+        "pendingRequestKinds": [],
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "now": 36000000,
+      "expected": {
+        "hasRunningJob": false,
+        "hasUnarchivedJob": false,
+        "inProgressJob": false,
+        "staleJob": false,
+        "foregroundThinking": false,
+        "foregroundWork": false,
+        "pinnedOff": false,
+        "pinnedJobs": false,
+        "pinnedAll": false
+      }
+    }
+  ]
+}
