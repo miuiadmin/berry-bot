@@ -131,6 +131,41 @@ describe('bounded short-window fill and renewed coverage demand', () => {
     })
 })
 
+describe('one older page per wheel gesture', () => {
+    const source = readFileSync(resolve(__dirname, 'HappyThread.tsx'), 'utf8')
+
+    const sliceFrom = (start: string, end: string): string => {
+        const startIndex = source.indexOf(start)
+        expect(startIndex, `expected marker: ${start}`).toBeGreaterThan(-1)
+        const endIndex = source.indexOf(end, startIndex)
+        expect(endIndex, `expected marker after ${start}: ${end}`).toBeGreaterThan(startIndex)
+        return source.slice(startIndex, endIndex)
+    }
+
+    it('refuses to chain automatic coverage while a wheel gesture is still latched', () => {
+        const gate = sliceFrom('const renewCoverageDemand = useCallback', 'const scheduleCoverageAfterSettling = useCallback')
+        expect(gate).toContain('wheelGestureLatchRef.current')
+        expect(gate).toContain('gesture.latched && gesture.until > Date.now()')
+        expect(gate).toContain('return false')
+    })
+
+    it('latches the gesture when the wheel burst asks for its older page', () => {
+        const wheel = sliceFrom("if (event.deltaY >= 0) {", "void requestOlderRef.current('user')")
+        expect(wheel).toContain('wheelIntentUntil = now + WHEEL_GESTURE_GAP_MS')
+        expect(wheel).toContain('wheelGestureLatchRef.current = { latched: true, until: wheelIntentUntil }')
+        expect(wheel).toContain('wheelGestureLatchRef.current = { latched: false, until: 0 }')
+    })
+
+    it('ends the remaining fling with the page the reader asked for', () => {
+        const restore = sliceFrom(
+            '// End the gesture with the page it asked for',
+            'lastScrollTopRef.current = viewport.scrollTop\n            // Renewed automatic demand'
+        )
+        expect(restore).toContain("loaderState.source === 'user'")
+        expect(restore).toContain('cancelResidualScrollMomentum(viewport)')
+    })
+})
+
 describe('predictive preloading wiring', () => {
     const source = readFileSync(resolve(__dirname, 'HappyThread.tsx'), 'utf8')
 
