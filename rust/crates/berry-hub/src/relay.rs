@@ -1360,6 +1360,148 @@ pub fn runner_went_away(state: &AppState, conn_id: u64) {
     });
 }
 
+/// Largest body [`http_via_machine`] keeps from a machine's answer.
+const HTTP_VIA_MAX_BODY: usize = 256 * 1024;
+/// How long one machine's attempt at such a call may take.
+const HTTP_VIA_TIMEOUT: Duration = Duration::from_secs(25);
+
+/// Send one small HTTP request through a machine that can reach `url` — the
+/// hub itself cannot (a push service the hub's network blocks). It goes
+/// through the same `hub.relay_open` path a gateway call takes: the runner
+/// makes the request exactly as given and carries the answer back. Tries
+/// each runner that said it makes such calls, the given namespace first.
+/// Returns the status and the (bounded) body; the error names why the last
+/// attempt failed.
+pub async fn http_via_machine(
+    state: &AppState,
+    method: &str,
+    url: &str,
+    headers: BTreeMap<String, String>,
+    body: &[u8],
+    namespace: &str,
+) -> Result<(u16, Vec<u8>), String> {
+    let handles: Vec<RunnerHandle> = {
+        let runners = state.runners.read().await;
+        let mut same: Vec<RunnerHandle> = Vec::new();
+        let mut other: Vec<RunnerHandle> = Vec::new();
+        for handle in runners.values().filter(|handle| handle.relays) {
+            if handle.namespace == namespace {
+                same.push(handle.clone());
+            } else {
+                other.push(handle.clone());
+            }
+        }
+        same.extend(other);
+        same
+    };
+    if handles.is_empty() {
+        return Err("no machine can make calls for the hub".to_string());
+    }
+    let mut last = "no machine answered".to_string();
+    for handle in handles {
+        match machine_http(state, &handle, method, url, &headers, body).await {
+            Ok(answer) => return Ok(answer),
+            Err(reason) => last = reason,
+        }
+    }
+    Err(last)
+}
+
+async fn machine_http(
+    state: &AppState,
+    handle: &RunnerHandle,
+    method: &str,
+    url: &str,
+    headers: &BTreeMap<String, String>,
+    body: &[u8],
+) -> Result<(u16, Vec<u8>), String> {
+    let call_id = state.gen_id("http");
+    let answer = AnswerBuffer::new(&call_id, handle.tx.clone());
+    let closed: Arc<Mutex<Option<CallClosed>>> = Arc::new(Mutex::new(None));
+    state
+        .relay_calls
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(
+            call_id.clone(),
+            RelayCallSlot {
+                call_id: call_id.clone(),
+                conn_id: handle.conn_id,
+                answer: answer.clone(),
+                closed: closed.clone(),
+            },
+        );
+    let stop = |state: &AppState| {
+        if let Some(slot) = take_slot(state, &call_id) {
+            slot.answer.abort();
+        }
+    };
+    let params = RunnerRelayOpenParams {
+        call_id: call_id.clone(),
+        method: method.to_string(),
+        url: url.to_string(),
+        headers: headers.clone(),
+        body: std::str::from_utf8(body).ok().map(str::to_string),
+        body_b64: std::str::from_utf8(body)
+            .err()
+            .map(|_| base64::engine::general_purpose::STANDARD.encode(body)),
+    };
+    let Ok(params) = serde_json::to_value(&params) else {
+        stop(state);
+        return Err("the call could not be written".to_string());
+    };
+    let head = match crate::state::runner_request(
+        state,
+        handle,
+        methods::HUB_RELAY_OPEN,
+        params,
+        HTTP_VIA_TIMEOUT,
+    )
+    .await
+    {
+        Ok(value) => serde_json::from_value::<RunnerRelayHead>(value)
+            .map_err(|err| format!("the machine's answer could not be read: {err}")),
+        Err(rpc) => Err(format!("{}: {}", rpc.code, rpc.message)),
+    };
+    let head = match head {
+        Ok(head) => head,
+        Err(reason) => {
+            stop(state);
+            return Err(reason);
+        }
+    };
+    let mut body_out: Vec<u8> = Vec::new();
+    let deadline = Instant::now() + HTTP_VIA_TIMEOUT;
+    loop {
+        while let Some(bytes) = answer.pop() {
+            if body_out.len() + bytes.len() > HTTP_VIA_MAX_BODY {
+                stop(state);
+                return Err("the machine's answer was larger than this call keeps".to_string());
+            }
+            body_out.extend_from_slice(&bytes);
+        }
+        let how = closed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(how) = how {
+            return match how {
+                CallClosed::Ended => Ok((head.status, body_out)),
+                CallClosed::Broke(reason, code) => Err(format!("{code}: {reason}")),
+            };
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            stop(state);
+            return Err("the machine did not finish the call in time".to_string());
+        }
+        tokio::select! {
+            _ = answer.changed.notified() => {}
+            _ = tokio::time::sleep(deadline - now) => {}
+        }
+    }
+}
+
 /// Try every gateway the hub holds a key for, from the hub itself, and hold
 /// what came of each: which calls the hub makes itself and which it hands to
 /// a machine. Only connecting is asked of a gateway — whether it answers at

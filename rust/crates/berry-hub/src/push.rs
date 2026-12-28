@@ -437,8 +437,8 @@ async fn send_to(
     subscription: &PushSubscriptionRow,
     payload: &PushPayload,
 ) -> Outcome {
-    let body = serde_json::to_string(payload).unwrap_or_else(|_| "{}".to_string());
-    let request = match build_request(&state.config.push, vapid, subscription, &body) {
+    let payload_body = serde_json::to_string(payload).unwrap_or_else(|_| "{}".to_string());
+    let request = match build_request(&state.config.push, vapid, subscription, &payload_body) {
         Ok(request) => request,
         Err(reason) => {
             // Keys the hub cannot use never become usable: the row goes.
@@ -454,7 +454,7 @@ async fn send_to(
             return Outcome::Failed;
         }
     };
-    let (parts, body) = request.into_parts();
+    let (parts, _body) = request.into_parts();
     let mut outgoing = http_client().post(parts.uri.to_string());
     for (name, value) in parts.headers.iter() {
         // reqwest states the length of the body it is given.
@@ -463,19 +463,55 @@ async fn send_to(
         }
         outgoing = outgoing.header(name.as_str(), value.as_bytes());
     }
-    let status = match outgoing.body(body).send().await {
+    let status = match outgoing.body(payload_body.clone()).send().await {
         Ok(response) => response.status().as_u16(),
         Err(err) => {
-            let _ = state
-                .store
-                .push_subscription_failed(&subscription.endpoint_hash)
-                .await;
-            tracing::warn!(
-                subscription = subscription_label(subscription),
-                error = %err.without_url(),
-                "push service could not be reached"
-            );
-            return Outcome::Failed;
+            // The hub's own network may not reach the push service (FCM is
+            // unreachable from the hub host; the machines reach it). A
+            // machine that can makes the same request through the relay's
+            // machine-call path: the hub's status is what the push service
+            // answered there.
+            let mut headers = std::collections::BTreeMap::new();
+            for (name, value) in parts.headers.iter() {
+                if name == header::CONTENT_LENGTH {
+                    continue;
+                }
+                if let Ok(text) = value.to_str() {
+                    headers.insert(name.as_str().to_string(), text.to_string());
+                }
+            }
+            match crate::relay::http_via_machine(
+                state,
+                "POST",
+                &parts.uri.to_string(),
+                headers,
+                payload_body.as_bytes(),
+                &subscription.namespace,
+            )
+            .await
+            {
+                Ok((status, _)) => {
+                    tracing::info!(
+                        subscription = subscription_label(subscription),
+                        status,
+                        "push sent through a machine (the hub could not reach the push service)"
+                    );
+                    status
+                }
+                Err(reason) => {
+                    let _ = state
+                        .store
+                        .push_subscription_failed(&subscription.endpoint_hash)
+                        .await;
+                    tracing::warn!(
+                        subscription = subscription_label(subscription),
+                        error = %err.without_url(),
+                        via_machine = %reason,
+                        "push service could not be reached"
+                    );
+                    return Outcome::Failed;
+                }
+            }
         }
     };
     match status {
