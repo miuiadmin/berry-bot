@@ -43,6 +43,7 @@
 //!
 //! Legacy decoding is allowed to live ONLY here (ADR 0001).
 
+pub mod bots;
 pub mod catalog;
 pub mod claude_transcript;
 pub mod codex_transcript;
@@ -145,6 +146,24 @@ pub struct ImportReport {
     pub task_runs_total: u64,
     #[serde(default)]
     pub task_runs_imported: u64,
+    /// Rows in the legacy `bots`, `bot_items`, `bot_item_events` and
+    /// `session_receipts` tables (`legacy-bots` only), and those written.
+    #[serde(default)]
+    pub bots_total: u64,
+    #[serde(default)]
+    pub bots_imported: u64,
+    #[serde(default)]
+    pub bot_items_total: u64,
+    #[serde(default)]
+    pub bot_items_imported: u64,
+    #[serde(default)]
+    pub bot_item_events_total: u64,
+    #[serde(default)]
+    pub bot_item_events_imported: u64,
+    #[serde(default)]
+    pub receipts_total: u64,
+    #[serde(default)]
+    pub receipts_imported: u64,
     /// Human-readable diagnostics (aggregated; never one line per row).
     pub warnings: Vec<String>,
     /// Number of transcript files discovered by local-transcript importers
@@ -182,3 +201,4 @@ pub use pi_transcript::{
     scan_pi_sessions,
 };
 pub use tasks::{import_legacy_tasks, import_legacy_tasks_async};
+pub use bots::{import_legacy_bots, import_legacy_bots_async};

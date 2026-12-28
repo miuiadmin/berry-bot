@@ -21,8 +21,8 @@ use berry_importer::pi_transcript::default_pi_root;
 use berry_importer::{
     CatalogImportReport, ImportError, ImportReport, LegacyOptions, import_catalog,
     import_claude_transcripts, import_codex_transcripts, import_cursor_sessions,
-    import_legacy_sqlite_with, import_legacy_tasks, import_opencode_transcripts,
-    import_pi_transcripts, register_legacy_machines_with,
+    import_legacy_bots, import_legacy_sqlite_with, import_legacy_tasks,
+    import_opencode_transcripts, import_pi_transcripts, register_legacy_machines_with,
 };
 
 #[derive(Debug, Parser)]
@@ -110,6 +110,20 @@ enum Command {
         /// runner is stopped.
         #[arg(long)]
         resume_active: bool,
+    },
+    /// Import the old hub's bots (G-05, H-15): the bots, the ledger of their
+    /// work with its log, and the receipts still waited on. A bot keeps its
+    /// name; one whose home chat was not imported is marked failed.
+    LegacyBots {
+        /// Path to the legacy SQLite database file.
+        #[arg(long, env = "BERRY_IMPORTER_SQLITE")]
+        sqlite: PathBuf,
+        /// MySQL connection URL, e.g. mysql://user:pass@host:3306/db.
+        #[arg(long, env = "BERRY_IMPORTER_MYSQL")]
+        mysql: String,
+        /// Read/count the legacy database only; do not touch MySQL.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Import the old hub's model catalog: gateways, models and what each
     /// machine uses (the `modelCatalog` of its settings.json) (E-08). The old
@@ -260,6 +274,20 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Command::LegacyBots {
+            sqlite,
+            mysql,
+            dry_run,
+        } => {
+            let dry_run = dry_run || env_truthy("BERRY_IMPORTER_DRY_RUN");
+            match run_legacy_bots(&sqlite, &mysql, dry_run) {
+                Ok(_) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    ExitCode::from(1)
+                }
+            }
+        }
         Command::Catalog {
             settings,
             mysql,
@@ -380,6 +408,12 @@ fn run_legacy_tasks(
     resume_active: bool,
 ) -> Result<ImportReport, ImportError> {
     let report = import_legacy_tasks(sqlite, mysql, dry_run, resume_active)?;
+    emit_report(&report)?;
+    Ok(report)
+}
+
+fn run_legacy_bots(sqlite: &Path, mysql: &str, dry_run: bool) -> Result<ImportReport, ImportError> {
+    let report = import_legacy_bots(sqlite, mysql, dry_run)?;
     emit_report(&report)?;
     Ok(report)
 }

@@ -561,6 +561,9 @@ pub struct SessionRuntimeState {
     /// stated it with the last prompt (E-08), and the session's relay token.
     pub model_launch: Option<berry_protocol::ModelLaunchPlan>,
     pub relay: Option<berry_protocol::RelayGrant>,
+    /// The bot this session is the home chat of, as the last prompt stated
+    /// it (G-05): what gives the turn the bot's tools.
+    pub bot: Option<berry_protocol::BotLaunch>,
     pub goal: Option<TrackedGoal>,
     pub last_plan: Option<TrackedPlan>,
     pub last_plan_response: Option<RecordedPlanResponse>,

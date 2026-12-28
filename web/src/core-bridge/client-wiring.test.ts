@@ -373,6 +373,9 @@ describe('ApiClient + real CoreFacade — W1.6 legacy methods', () => {
             if (req.path === '/api/v1/sessions/s1/tasks' && req.method === 'GET') {
                 return { body: { tasks: [{ id: 't1', sessionId: 's1', kind: 'repeat', state: 'active', items: ['loop'], intervalMs: 600_000, runCount: 2, nextRunAt: 900 }] } }
             }
+            if (req.path === '/api/v1/bots' && req.method === 'GET') {
+                return { body: { bots: [{ id: 'b1', name: 'Robin', machineOnline: true, counts: { needsYou: 0, working: 0, workers: 0 } }] } }
+            }
             return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
         }
         const recorder = createFetchRecorder(handler)
@@ -426,7 +429,9 @@ describe('ApiClient + real CoreFacade — W1.6 legacy methods', () => {
         expect(models.success).toBe(true)
         expect(models.availableModels?.[0]).toMatchObject({ value: 'sonnet', displayName: 'Sonnet' })
 
-        expect(await api.listBots()).toEqual({ bots: [] })
+        // Bots are the hub's (G-05): its rows, under the old route.
+        expect(await api.listBots()).toMatchObject({ bots: [{ id: 'b1', name: 'Robin', counts: { needsYou: 0 } }] })
+        expect(recorder.requests.some((r) => r.path === '/api/v1/bots' && r.method === 'GET')).toBe(true)
         expect(await api.getSlashCommands('s1')).toEqual({ success: true, commands: [] })
         expect(await api.getSkills('s1')).toEqual({ success: true, skills: [] })
         expect(await api.listSessionTasks('s1')).toEqual({

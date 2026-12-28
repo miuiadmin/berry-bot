@@ -651,6 +651,47 @@ fn decode_zstd_blob(bytes: &[u8]) -> Result<(Value, bool), ImportError> {
     }
 }
 
+impl LegacyReader {
+    /// Every row of a table of the old database, oldest first, as its
+    /// columns name to value — for a table that comes over as it was. Empty
+    /// when the old database has no such table.
+    pub fn read_table(
+        &self,
+        table: &str,
+    ) -> Result<Vec<serde_json::Map<String, Value>>, ImportError> {
+        if !table_exists(&self.conn, table)? {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self
+            .conn
+            .prepare(&format!("SELECT * FROM \"{table}\" ORDER BY rowid"))?;
+        let names: Vec<String> = (0..stmt.column_count())
+            .map(|index| stmt.column_name(index).map(str::to_string))
+            .collect::<Result<_, _>>()?;
+        let column_count = names.len();
+        let mut rows = stmt.query([])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            let mut record = serde_json::Map::with_capacity(column_count);
+            for (index, name) in names.iter().enumerate() {
+                let name = name.clone();
+                let value = match row.get_ref(index)? {
+                    ValueRef::Null => Value::Null,
+                    ValueRef::Integer(n) => Value::from(n),
+                    ValueRef::Real(n) => Value::from(n),
+                    ValueRef::Text(text) => {
+                        Value::String(String::from_utf8_lossy(text).into_owned())
+                    }
+                    ValueRef::Blob(bytes) => Value::String(format!("<{} bytes>", bytes.len())),
+                };
+                record.insert(name, value);
+            }
+            out.push(record);
+        }
+        Ok(out)
+    }
+}
+
 fn table_exists(conn: &Connection, table: &str) -> Result<bool, ImportError> {
     let found: i64 = conn.query_row(
         "SELECT COUNT(*) FROM sqlite_master WHERE type IN ('table', 'view') AND name = ?1",

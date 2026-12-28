@@ -4,8 +4,11 @@
 //! Serves `skill_lookup` (the main DSH-visible tool old launchers got from a
 //! Berry MCP bridge) and `display_image` (show a local image to the user; the
 //! image travels back as an MCP image block → ACP content → hub file → old Web).
-//! The process speaks newline-delimited JSON-RPC (MCP stdio transport), exits
-//! when stdin closes, and never logs to stdout.
+//! Started with `--bot <id>` — as a bot's home chat's agent is started
+//! (`bot_launch.rs`) — it also serves that bot's tools (`bot_tools.rs`), which
+//! call the hub with the session's token. The process speaks newline-delimited
+//! JSON-RPC (MCP stdio transport), exits when stdin closes, and never logs to
+//! stdout.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -13,29 +16,54 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+use crate::bot_tools::{self, BotBridge};
 use crate::local;
 
-/// Parse `mcp-bridge [--cwd <path>]` from argv.
-fn bridge_cwd(args: &[String]) -> PathBuf {
+/// What the bridge was started with: its working directory, and whether it
+/// serves a bot's home chat.
+struct Launch {
+    cwd: PathBuf,
+    bot: Option<BotBridge>,
+}
+
+/// Parse `mcp-bridge [--cwd <path>] [--session <id>] [--bot <id>]` from argv.
+fn launch(args: &[String]) -> Launch {
     let mut cwd = None;
+    let mut bot = false;
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         if arg == "--cwd" {
             cwd = iter.next().map(PathBuf::from);
-            break;
+            continue;
         }
         if let Some(rest) = arg.strip_prefix("--cwd=") {
             cwd = Some(PathBuf::from(rest));
-            break;
+            continue;
+        }
+        if arg == "--bot" {
+            bot = iter.next().is_some_and(|id| !id.trim().is_empty());
+            continue;
+        }
+        if arg.starts_with("--bot=") {
+            bot = arg.len() > "--bot=".len();
         }
     }
-    cwd.filter(|path| !path.as_os_str().is_empty())
+    let cwd = cwd
+        .filter(|path| !path.as_os_str().is_empty())
         .or_else(|| std::env::current_dir().ok())
-        .unwrap_or_else(|| PathBuf::from("."))
+        .unwrap_or_else(|| PathBuf::from("."));
+    Launch {
+        bot: if bot {
+            BotBridge::from_env(cwd.clone())
+        } else {
+            None
+        },
+        cwd,
+    }
 }
 
-fn tool_list() -> Value {
-    json!({
+fn tool_list(bot: bool) -> Value {
+    let mut list = json!({
         "tools": [
             {
                 "name": "skill_lookup",
@@ -74,7 +102,11 @@ fn tool_list() -> Value {
                 }
             }
         ]
-    })
+    });
+    if bot && let Some(tools) = list["tools"].as_array_mut() {
+        tools.extend(bot_tools::tool_list());
+    }
+    list
 }
 
 fn call_tool(name: &str, arguments: &Value, cwd: &Path) -> Value {
@@ -170,7 +202,9 @@ fn display_image(arguments: &Value, cwd: &Path) -> Value {
         cwd.join(raw_path)
     };
     let Ok(path) = std::fs::canonicalize(&candidate) else {
-        return fail(format!("Failed to display image: file not found: {raw_path}"));
+        return fail(format!(
+            "Failed to display image: file not found: {raw_path}"
+        ));
     };
     let Ok(metadata) = std::fs::metadata(&path) else {
         return fail(format!("Failed to display image: cannot read {raw_path}"));
@@ -221,7 +255,7 @@ fn error(id: Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
 
-fn handle(message: &Value, cwd: &Path) -> Option<Value> {
+async fn handle(message: &Value, launch: &Launch) -> Option<Value> {
     let method = message.get("method")?.as_str()?;
     // Notifications have no id and get no answer.
     let id = message.get("id").cloned();
@@ -240,11 +274,18 @@ fn handle(message: &Value, cwd: &Path) -> Option<Value> {
             }))
         }
         "ping" => Some(json!({})),
-        "tools/list" => Some(tool_list()),
+        "tools/list" => Some(tool_list(launch.bot.is_some())),
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
-            Some(call_tool(name, &arguments, cwd))
+            Some(match (&launch.bot, bot_tools::is_bot_tool(name)) {
+                // The bot's tools reach the hub; they take as long as a call.
+                (Some(bridge), true) => bot_tools::call(bridge, name, &arguments).await,
+                (None, true) => fail(format!(
+                    "Unknown tool: {name} (the bot's tools are served only to a bot's home chat)"
+                )),
+                _ => call_tool(name, &arguments, &launch.cwd),
+            })
         }
         "resources/list" => Some(json!({"resources": []})),
         "prompts/list" => Some(json!({"prompts": []})),
@@ -259,7 +300,7 @@ fn handle(message: &Value, cwd: &Path) -> Option<Value> {
 
 /// Serve MCP over stdin/stdout until the client closes stdin.
 pub async fn run(args: &[String]) -> io::Result<()> {
-    let cwd = bridge_cwd(args);
+    let launch = launch(args);
     let mut reader = BufReader::new(tokio::io::stdin()).lines();
     let mut stdout = tokio::io::stdout();
     while let Some(line) = reader.next_line().await? {
@@ -270,7 +311,7 @@ pub async fn run(args: &[String]) -> io::Result<()> {
         let Ok(message) = serde_json::from_str::<Value>(trimmed) else {
             continue;
         };
-        let Some(reply) = handle(&message, &cwd) else {
+        let Some(reply) = handle(&message, &launch).await else {
             continue;
         };
         let mut text = serde_json::to_string(&reply).unwrap_or_else(|_| "{}".to_string());
@@ -285,25 +326,55 @@ pub async fn run(args: &[String]) -> io::Result<()> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn initialize_echoes_the_client_protocol_and_lists_skill_lookup() {
+    fn plain() -> Launch {
+        Launch {
+            cwd: PathBuf::from("."),
+            bot: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn initialize_echoes_the_client_protocol_and_lists_skill_lookup() {
         let init = handle(
             &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}),
-            Path::new("."),
+            &plain(),
         )
+        .await
         .unwrap();
         assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
         assert!(init["result"]["capabilities"]["tools"].is_object());
         let list = handle(
             &json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
-            Path::new("."),
+            &plain(),
         )
+        .await
         .unwrap();
         assert_eq!(list["result"]["tools"][0]["name"], "skill_lookup");
-        assert!(handle(
-            &json!({"jsonrpc":"2.0","method":"notifications/initialized","params":{}}),
-            Path::new("."),
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 2);
+        assert!(
+            handle(
+                &json!({"jsonrpc":"2.0","method":"notifications/initialized","params":{}}),
+                &plain(),
+            )
+            .await
+            .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn the_bot_tools_are_served_only_to_a_bot_s_home_chat() {
+        let call = handle(
+            &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"bot_item","arguments":{"action":"list"}}}),
+            &plain(),
         )
-        .is_none());
+        .await
+        .unwrap();
+        assert_eq!(call["result"]["isError"], true);
+        assert!(
+            call["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("only to a bot's home chat")
+        );
     }
 }

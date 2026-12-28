@@ -716,11 +716,48 @@ describe('W1.6 settings / usage / model catalog / maintenance safe routes', () =
     })
 })
 
-describe('W1.6 degraded empty states (bots, voice, passkeys)', () => {
+describe('bots (G-05) are the hub\'s', () => {
+    it('passes the old routes to the hub and its refusals back as they are', async () => {
+        const h = createHarness(basicHub(async (req) => {
+            if (req.path === '/api/v1/bots' && req.method === 'POST') {
+                return { status: 409, body: { error: { code: 'name_taken', message: 'a bot named Robin already exists' } } }
+            }
+            if (req.path === '/api/v1/bots/b1/items' && req.method === 'GET') return { body: { items: [{ id: 'i1', number: 1 }] } }
+            if (req.path === '/api/v1/bots/b1/items/i1/ask' && req.method === 'POST') return { body: { item: { id: 'i1', status: 'needs_you' }, event: { kind: 'ask' } } }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        }))
+        const items = await call(h, 'GET', '/api/bots/b1/items')
+        expect(items.status).toBe(200)
+        expect(items.json).toEqual({ items: [{ id: 'i1', number: 1 }] })
+        const asked = await call(h, 'POST', '/api/bots/b1/items/i1/ask', { body: { question: 'Which?', fromSessionId: 'sess-home' } })
+        expect(asked.json).toMatchObject({ event: { kind: 'ask' } })
+        const sent = h.requests.find((r) => r.path === '/api/v1/bots/b1/items/i1/ask')!
+        expect(sent.body).toEqual({ question: 'Which?', fromSessionId: 'sess-home' })
+        const made = await call(h, 'POST', '/api/bots', { body: { name: 'Robin', machineId: 'm1' } })
+        expect(made.status).toBe(409)
+        // In the old Web's envelope: the code, and the message twice over.
+        expect(made.json).toEqual({
+            code: 'name_taken',
+            error: 'a bot named Robin already exists',
+            message: 'a bot named Robin already exists'
+        })
+        for (const [method, legacyPath, hubPath] of [
+            ['GET', '/api/bots/b1/needs-you', '/api/v1/bots/b1/needs-you'],
+            ['GET', '/api/bots/b1/workers', '/api/v1/bots/b1/workers'],
+            ['GET', '/api/bots/b1/items/i1/events', '/api/v1/bots/b1/items/i1/events'],
+            ['PATCH', '/api/bots/b1', '/api/v1/bots/b1'],
+            ['DELETE', '/api/bots/b1', '/api/v1/bots/b1']
+        ] as const) {
+            await call(h, method, legacyPath)
+            expect(h.requests.some((r) => r.method === method && r.path === hubPath), `${method} ${hubPath}`).toBe(true)
+        }
+    })
+})
+
+describe('W1.6 degraded empty states (voice, passkeys)', () => {
     it('returns the legacy empty/default shapes without touching the hub', async () => {
         const h = createHarness(basicHub())
         const expectations: Array<[string, string, Record<string, unknown> | null, number?]> = [
-            ['GET', '/api/bots', { bots: [] }],
             ['GET', '/api/voice/voices', { voices: [] }],
             ['GET', '/api/voice/transcription/providers', { providers: [] }],
             ['POST', '/api/voice/telemetry', { ok: true }],

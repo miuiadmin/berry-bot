@@ -781,7 +781,7 @@ pub struct PromptSession {
 }
 
 /// What a runner needs to give a bot's home chat its powers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BotLaunch {
     pub id: String,
@@ -790,6 +790,17 @@ pub struct BotLaunch {
     /// scopes `bot-tools`): what the bot's tools call the hub with, so the hub
     /// tells the bot's writes from its owner's. It ends with the session.
     pub tool_token: String,
+}
+
+/// The token is never printed.
+impl std::fmt::Debug for BotLaunch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BotLaunch")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("tool_token", &"<redacted>")
+            .finish()
+    }
 }
 
 /// One message of the conversation a prompt carries for the agent's context

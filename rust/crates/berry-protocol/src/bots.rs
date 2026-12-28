@@ -176,7 +176,7 @@ pub fn format_request_notice_message(
         .unwrap_or_default();
     format!(
         "[berry request] Worker {link} is waiting on a request ({tool}{about}; id {request_id}) and cannot continue until it is answered. \
-Decide: if it is yours to decide, answer it with `berry-bot peer-answer`; if it is your owner's call, put an item to them. \
+Decide: if it is yours to decide, answer it with the `answer_peer` tool; if it is your owner's call, put an item to them. \
 The request is also listed under \"Needs you\"."
     )
 }

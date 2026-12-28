@@ -2165,6 +2165,22 @@ export function subscribeCoreEvents(options: CoreEventSubscriptionOptions): Core
         }, options.namespace)
         cleanups.push(stopNotices)
 
+        // The bots' lists are told the same way: one notice says which bots
+        // and which items moved, in the old Web's two events.
+        const stopBotNotices = bridge.onBotsChanged((changes) => {
+            if (disposed) return
+            for (const change of changes) {
+                emitNet({ type: 'bots-changed', botId: change.botId } as unknown as SyncEvent)
+                emitNet({
+                    type: 'bot-items-changed',
+                    botId: change.botId,
+                    sessionId: change.sessionId ?? undefined,
+                    itemId: change.itemIds.length === 1 ? change.itemIds[0] : undefined
+                } as unknown as SyncEvent)
+            }
+        })
+        cleanups.push(stopBotNotices)
+
         if (pollIntervalMs > 0) {
             const scheduleFallback = (): void => {
                 if (disposed) return

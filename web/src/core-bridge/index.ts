@@ -210,6 +210,14 @@ export interface SessionsChangedEntry {
 }
 export type SessionsChangedListener = (sessions: SessionsChangedEntry[]) => void
 
+/** One bot of a `hub.bots.changed` notice: the bot, its home chat, and the items of its ledger that moved. */
+export interface BotsChangedEntry {
+    botId: string
+    sessionId: string | null
+    itemIds: string[]
+}
+export type BotsChangedListener = (changes: BotsChangedEntry[]) => void
+
 /** Keys of a session's metadata that a row of the list leaves out (see `withPageOnlyMetadata`). */
 const PAGE_ONLY_METADATA_KEYS = ['conversationHistoryPoints', 'tools', 'slashCommands'] as const
 
@@ -371,6 +379,7 @@ export class BerryCoreBridge {
     private readonly connectionListeners = new Set<ConnectionChangeListener>()
     private readonly berryEventListeners = new Set<BerryEventListener>()
     private readonly sessionsChangedListeners = new Set<SessionsChangedListener>()
+    private readonly botsChangedListeners = new Set<BotsChangedListener>()
     // How many listeners want the hub's notices of list changes, and whether
     // the hub acknowledged the scope subscription on this connection.
     private listWants = 0
@@ -547,6 +556,20 @@ export class BerryCoreBridge {
      * last one's leaving unsubscribes. A hub without the notices stays silent,
      * and [sessionsNotices] stays false.
      */
+    /**
+     * Told which bots changed in a way their lists show (the hub's
+     * `hub.bots.changed`): the bot's row and counts, and the items of its
+     * ledger that moved. The notices ride the list scope's subscription (see
+     * [onSessionsChanged]), so a listener has no subscription of its own; a
+     * hub without them stays silent.
+     */
+    onBotsChanged(listener: BotsChangedListener): () => void {
+        this.botsChangedListeners.add(listener)
+        return () => {
+            this.botsChangedListeners.delete(listener)
+        }
+    }
+
     onSessionsChanged(listener: SessionsChangedListener, namespace?: string | null): () => void {
         this.sessionsChangedListeners.add(listener)
         this.listWants += 1
@@ -1474,6 +1497,33 @@ export class BerryCoreBridge {
             for (const listener of [...this.sessionsChangedListeners]) {
                 try {
                     listener(sessions)
+                } catch {
+                    /* listener errors must not break the transport */
+                }
+            }
+            return
+        }
+
+        if (method === 'hub.bots.changed') {
+            // Not a journal frame either: it names bots and the items of
+            // their ledgers that moved.
+            const params = isRecord(frame.params) ? frame.params : {}
+            const changes: BotsChangedEntry[] = []
+            for (const change of Array.isArray(params.changes) ? params.changes : []) {
+                if (!isRecord(change)) continue
+                const botId = nonEmptyString(change.botId)
+                if (!botId) continue
+                changes.push({
+                    botId,
+                    sessionId: nonEmptyString(change.sessionId),
+                    itemIds: Array.isArray(change.itemIds)
+                        ? change.itemIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+                        : []
+                })
+            }
+            for (const listener of [...this.botsChangedListeners]) {
+                try {
+                    listener(changes)
                 } catch {
                     /* listener errors must not break the transport */
                 }

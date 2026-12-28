@@ -652,3 +652,22 @@
 - **中枢自己把机器带上去**（`bring_runners_to_builds`）：放上一份构建时立刻、之后每 `BERRY_RUNNER_UPGRADE_TICK_MS`（默认 120 秒，`0` 关掉）看一遍——每台连着的、会升级自己的、不在它那个平台最新构建上的 runner，发 `runner.upgrade`（只等空闲、不打断在跑的回合）；runner 因为有回合在跑而停在旧构建上的，隔 10 分钟再问一次，不是每一轮都问；不会升级的旧构建留给管理员；日志里记 `a runner brought to the newest build kept for it` / `could not be brought`。runner 那边：要的构建已经在可执行文件旁边且完整，就不再取一遍（`upgrade.rs` 的 `staged_hash`）。
 - **不做**：旧栈那套发布流水线（GitHub Release、签名清单）。页面的「升级」按钮目前只走等空闲那一种（`useAgentUpgrade` 有 `forced` 参数但没有入口调用它），要立刻换就用接口传 `{mode:"forced"}`。
 - **回滚**：回到本批之前的中枢要先 `DELETE FROM _sqlx_migrations WHERE version = 16`（表留着无害）。机器上的 runner 回滚：把 `<exe>.prev` 改回去再重启。
+
+## 18. Bots：主聊天、台账、回执与工具（G-05 / H-15，2026-12-28，迁移 `0020_bots`）
+
+一个 bot 是**一个主聊天会话**加上一条说"哪个会话是它的主聊天"的记录；它的工具随每一条 prompt 下发给 runner。业务规则都在中枢：谁能替 bot 写台账、哪一步算结案、回执在什么证据下才算结算，都在中枢；runner 只负责把工具服务给 agent、把 token 交给它。
+
+- **表**（`0020_bots`，列是旧中枢的，旧 bot 原样迁入）：`bots`（`home_chat_session_id` 唯一；`state` = `creating` / `active` / `paused` / `archived` / `failed`；`paused_tasks` 是暂停时主聊天的日程快照）、`bot_items`（台账：一个交付物 / 一个决定一条，`number` 每个 bot 从 1 数；`status` = `planned` / `working` / `waiting` / `needs_you` / `done` / `canceled`）、`bot_item_events`（台账的流水，与变更同事务写入）、`session_receipts`（回执）。
+- **REST**（客户端鉴权 Admin/User；会话令牌见下）：
+  - `GET /api/v1/bots` → `{bots:[BotSummary]}`；`POST /api/v1/bots` `{name, purpose?, machineId, homeDir?, agent?, model?, permissionMode?}` → 201 `{bot}`。建 bot：先在机器上准备主目录（`hub.local` 的 `prepareBotHome`，见 §5.1），再开主聊天会话、发第一条消息（`clientMessageId = berry-bot-kickoff:<botId>`，带 bot 的身份和工具用的 token）。名字在活着的 bot（`creating` / `active` / `paused`）之间不分大小写唯一（409 `name_taken`）；bot 只能是 `claude`（400 `unknown_agent`）；机器不在线 503 `machine_offline`；目录准备不了 502 `home_prepare_failed`。
+  - `GET/PATCH/DELETE /api/v1/bots/{botId}`：`PATCH {purpose?, paused?}`——暂停 = 记下主聊天的日程并停掉它们，恢复 = 把没被改过的日程按原时间放回去（409 `bot_not_pausable`）；`DELETE` = 归档（主聊天与 worker 会话保留）。
+  - `GET/POST /api/v1/bots/{botId}/items`、`PATCH /api/v1/bots/{botId}/items/{itemId}`（`itemId` 是编号或 id）、`POST …/items/{itemId}/ask`、`POST …/items/{itemId}/comments`、`GET …/items/{itemId}/events`。写入带 `fromSessionId`：等于主聊天 → 记为 bot 写的（`actor: "bot"`）；不带 → 主人写的；别的会话 403 `not_bot_home_chat`。`ask` 只能是 bot 发（403 `bot_only`）；`needs_you` 不能用 PATCH 直接设（400）；已结案的不能再开（409 `item_closed`）。主人对 `needs_you` / `waiting` 条目的评论会把条目放回 `working`，并以一条新消息（`berry-item-comment:<eventId>`）转述进主聊天。
+  - `GET /api/v1/bots/{botId}/needs-you` → `{entries}`（先 worker 的请求，后 bot 的提问）；`GET /api/v1/bots/{botId}/workers`。
+  - `POST /api/v1/machines/{machineId}/bot-home` `{path, name}`：只在机器上准备目录（页面预览用）。
+- **通知**：`hub.bots.changed` `HubBotsChanged{changes:[{botId, sessionId, itemIds}]}`，走 §5.2 的列表范围订阅（`client.subscribe{scope:"namespace"}`），约 300 ms 汇总一次。旧 Web 桥接把它翻成 `bots-changed{botId}` 与 `bot-items-changed{botId, sessionId, itemId?}`。
+- **会话令牌**：主聊天的每条 prompt 都带 `PromptSession.bot = {id, name, toolToken}`。`toolToken` 是 `auth_tokens` 里 subject kind 为 `session` 的一枚令牌（scope `bot-tools`，7 天，换新时旧的作废）：REST 鉴权把它认成 `Caller::User{user_id: "session:<id>", scopes}`，于是 bot 的工具写台账时中枢分得出是 bot 写的还是主人写的；它只能替自己这个会话登记回执（`parentSessionId` 必须是自己）。
+- **回执**：`POST /api/v1/sessions/{childId}/receipts` `{parentSessionId, taskLocalId, kind: "turn_end"}` → 200 `{receipt}`，同一 `(child, parent, message)` 幂等，一个父会话最多 50 条在等（409 `too_many_pending_receipts`）。**中枢**在 child 的 `turn.ended` 之后（先做完回合切换、记下 prompt 已被取走）看它这一轮写了什么，把最后一条回答引用进父会话，消息 id 是 `berry-receipt:<receiptId>`。定时看一眼（60 s）本身不下结论，只认证据：child 的机器离线满 30 分钟、那条消息已被取消、或 child 取走消息后空闲满 2 分钟。暂停的 bot 不被回执叫醒，恢复时补送；7 天没送到就 `expired`；会话删除时它的回执两头都关掉。
+- **worker 的请求**：worker 会话发出 `permission.requested` / `question.requested` 时，等着它的每个 bot（台账里挂着它的条目，或主聊天在等它的回执）都被告知一次（消息 id `berry-worker-request:<hash>`，内容带工具名和一行脱敏过的摘要——旧 `redactSecrets` 的规则）；同时给主人推 `hub.bots.changed`。暂停的 bot 不被叫醒，请求留在「Needs you」。
+- **runner**（`bot_launch.rs` / `bot_tools.rs` / `mcp_bridge.rs`）：主聊天的 Claude Code 以 `--mcp-config <文件> --allowedTools mcp__berry__…` 启动，MCP 服务器就是 runner 自己：`<runner> mcp-bridge --cwd <主目录> --session <id> --bot <id>`，环境里有 `BERRY_API_URL`（中枢的 http origin）和 `BERRY_SESSION_TOKEN`；文件 0600、回合结束即删。agent 自己的环境里有 `BERRY_SESSION_ID` / `BERRY_BOT_ID` / `BERRY_BOT_NAME`。工具：`bot_item`、`bot_task`、`list_peers`、`inspect_peer`、`ping_peer`、`spawn_peer`、`answer_peer`——都走中枢的 `/api/v1` REST（持会话令牌），等待回复只有"中枢回执"一种（没有旧栈的进程内等待）。`spawn_peer` 只开 `simple` 会话（worktree 由 worker 自己开）。
+- **旧 bot 迁入**：`berry-importer legacy-bots --sqlite … --mysql …`（`--dry-run` 先看）。主聊天没迁过来的 bot 标成 `failed`；只迁还在等的那部分回执。
+- **回滚**：回到本批之前的中枢要先 `DELETE FROM _sqlx_migrations WHERE version = 20`（表留着无害）。

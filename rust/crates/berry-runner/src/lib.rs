@@ -8,6 +8,8 @@ pub mod acp_options;
 pub mod adapter;
 pub mod auth;
 pub mod background;
+pub mod bot_launch;
+pub mod bot_tools;
 pub mod claude;
 pub mod cli;
 pub mod codex;

@@ -76,6 +76,9 @@ pub struct TurnContext {
     /// (`crate::model_launch`); the others ignore it.
     pub model_launch: Option<berry_protocol::ModelLaunchPlan>,
     pub relay: Option<berry_protocol::RelayGrant>,
+    /// G-05: the bot whose home chat this session is, with the token its
+    /// tools call the hub with; `None` for an ordinary session.
+    pub bot: Option<berry_protocol::BotLaunch>,
     /// H-16: child-process tracker used by adapters to record spawned agent
     /// pids for orphan cleanup.
     pub processes: Option<Arc<crate::process::ProcessTracker>>,

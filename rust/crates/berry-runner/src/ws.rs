@@ -468,6 +468,8 @@ pub async fn run_forever(config: RunnerConfig, shutdown: CancellationToken) -> R
 
 /// Serve exactly one connection and return when it ends (the runner is done).
 pub async fn run_once(config: &RunnerConfig) -> Result<(), String> {
+    // A bot's tools call the hub's REST API from this machine's bridge.
+    crate::bot_launch::set_hub_url(&config.hub_url);
     crate::machine_id::check_no_legacy_runner(&config.machine_id)?;
     startup_cleanup(config);
     let outbox = Outbox::new(open_spool(config));
@@ -1835,6 +1837,7 @@ fn apply_prompt_session(runner: &TurnRunner, session_id: &str, session: &PromptS
     // every prompt, so a session that changed its model — or a hub that
     // gained a gateway's key — runs the next turn on what is true now.
     runner.apply_model_launch(session.model_launch.clone(), session.relay.clone());
+    runner.apply_prompt_bot(session.bot.clone());
 }
 
 fn spawn_prompt(shared: Arc<Shared>, params: PromptCommandParams) {

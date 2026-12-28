@@ -9,9 +9,9 @@
  * delete) do so; the rest are documented as gaps in the W1.6 report.
  *
  * Skills, slash commands, workspace files, Git, delivery verification, the
- * drafts and Web Push left this table once the hub served them
+ * drafts, Web Push and bots left this table once the hub served them
  * (`routes-machine.ts`, `routes-session-ops.ts`, `routes-drafts.ts`,
- * `routes-push.ts`).
+ * `routes-push.ts`, `routes-bots.ts`).
  */
 
 import { isCoreBridgeError, isRecord } from './index'
@@ -97,13 +97,7 @@ async function handleUploadDelete(ctx: RouteContext): Promise<HandlerResult> {
 // ---------------------------------------------------------------------------
 
 export const degradeRoutes: RouteDef[] = [
-    // Bots: never used by the Rust hub; the sidebar renders an empty Bots section.
-    {
-        method: 'GET',
-        pattern: /^\/api\/bots$/,
-        name: 'listBots',
-        handler: async () => ({ body: { bots: [] } })
-    },
+    // Bots live on the Rust hub (`routes-bots.ts`).
 
     // Voice: the hub has no voice backend; every read answers the disabled shape.
     {

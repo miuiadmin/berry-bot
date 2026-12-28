@@ -1085,6 +1085,45 @@ describe('subscribeCoreEvents — global list diff + synthetic handshake', () =>
         subscription.dispose()
     })
 
+    it('tells the old Web of a bot change in its two events', async () => {
+        const sessions: Record<string, unknown>[] = []
+        const handler: FakeHttpHandler = (req) => {
+            if (req.path === '/api/v1/sessions') return { body: { sessions, nextCursor: null } }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        }
+        const { bridge, ws } = realBridge(handler, {})
+        const events: Array<Record<string, unknown>> = []
+        const subscription = subscribeCoreEvents({
+            bridge,
+            scope: 'global',
+            pollIntervalMs: 0,
+            noticeDelayMs: 5,
+            heartbeatMs: 0,
+            onEvent: (event) => { events.push(event as unknown as Record<string, unknown>) }
+        })
+        await waitUntil(() => ws.sockets.length > 0)
+        const socket = ws.sockets[0]!
+        socket.open()
+        const hello = socket.framesByMethod('client.hello')[0]!
+        socket.receive({ id: hello.id, result: { hubVersion: 'hub-1', protocolVersion: 1, apiVersion: 1 } })
+        await waitUntil(() => events.some((event) => event.type === 'connection-changed'))
+
+        // The hub names the bots that changed and the items of their ledgers that moved.
+        socket.receive({
+            method: 'hub.bots.changed',
+            params: { changes: [{ botId: 'b1', sessionId: 'sess-home', itemIds: ['i9'] }, { botId: 'b2', sessionId: 'sess-home-2', itemIds: [] }] }
+        })
+        await waitUntil(() => events.filter((event) => event.type === 'bots-changed').length === 2, 300)
+        expect(events.find((event) => event.type === 'bots-changed')).toMatchObject({ botId: 'b1' })
+        expect(events.find((event) => event.type === 'bot-items-changed')).toMatchObject({ botId: 'b1', sessionId: 'sess-home', itemId: 'i9' })
+        const second = events.filter((event) => event.type === 'bot-items-changed')[1]
+        expect(second).toMatchObject({ botId: 'b2', sessionId: 'sess-home-2' })
+        expect(second.itemId).toBeUndefined()
+        // Not a journal frame: the core is not asked about it, and the list is not re-read for it.
+        expect(events.filter((event) => event.type === 'session-updated')).toHaveLength(0)
+        subscription.dispose()
+    })
+
     it('reads the list every poll interval until the hub says it tells, and then only now and then', async () => {
         const sessions: Record<string, unknown>[] = [
             { id: 's1', namespace: 'default', title: 'One', epoch: 1, lastSeq: 1, createdAt: 100, updatedAt: 200, status: 'active' }

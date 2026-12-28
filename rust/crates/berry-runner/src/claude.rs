@@ -5,7 +5,7 @@
 //! unit tested with fixture lines without a real `claude` binary.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -1141,6 +1141,53 @@ impl ClaudeAdapter {
         if let Some(resume) = &resume_flag {
             cmd.args(["--resume", resume]);
         }
+        // G-05: a bot's home chat is given its tools — this runner's MCP
+        // bridge, started by the agent, calling the hub with the session's
+        // own token. Without the config the turn still runs; it just has no
+        // ledger and no peers.
+        let bot_mcp = ctx.bot.as_ref().and_then(|bot| {
+            let dir = self
+                .launch_settings_dir
+                .clone()
+                .unwrap_or_else(crate::model_launch::claude_settings_dir);
+            let home = ctx.cwd.as_deref().map(Path::new).unwrap_or_else(|| Path::new("."));
+            match crate::bot_launch::hub_url().filter(|hub| !hub.is_empty()) {
+                None => {
+                    tracing::warn!(
+                        session_id = %ctx.session_id,
+                        "the hub's address is unknown; the bot's tools are not served this turn"
+                    );
+                    None
+                }
+                Some(hub) => match crate::bot_launch::BotMcpConfig::write(
+                    &dir,
+                    bot,
+                    &ctx.session_id,
+                    home,
+                    hub,
+                ) {
+                    Ok(config) => {
+                        cmd.arg("--mcp-config").arg(config.path());
+                        cmd.args([
+                            "--allowedTools",
+                            &crate::bot_launch::allowed_tools().join(","),
+                        ]);
+                        for (key, value) in crate::bot_launch::agent_env(bot, &ctx.session_id) {
+                            cmd.env(key, value);
+                        }
+                        Some(config)
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            session_id = %ctx.session_id,
+                            error = %err,
+                            "the bot's MCP config could not be written; the turn runs without the bot's tools"
+                        );
+                        None
+                    }
+                },
+            }
+        });
         cmd.args(&self.extra_args);
         // Last, after the operator's args: the launch has the final word on
         // where the CLI's calls go.
@@ -1228,6 +1275,8 @@ impl ClaudeAdapter {
             }
         };
         ctx.unregister_child(child_pid);
+        // The agent is gone: the file that held the session's token goes.
+        drop(bot_mcp);
         ClaudeAttempt {
             state,
             cancelled,

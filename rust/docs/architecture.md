@@ -177,6 +177,13 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 
 - agent 读过的图（`Read` 一张截图）、工具产出的图，runner 以 base64 放在 tool 结果块里上报。中枢把它留成会话的文件（`tool_images.rs`）：按内容哈希定 id（`file_img` + SHA-256 前 40 位，同一张图读多少次都是一个文件），存 blob 与 `files` 行，转发给页面、做投影用的那份事件里该块改为引用文件（`source.type = "file"`，带 `file_id` / `file_name`），不再带字节；事件日志仍保留 runner 的原话。旧 Web 的图片消息按 `imageId` 到 `GET /api/v1/files/{id}/content?inline=1` 取图，桥接在 tool 结果行之后给每个图片块一行 `generated-image`（实时与分页同一套行 id）。切换前已入库的事件由 transcript 读取时补做（幂等）。单张上限 25 MiB，类型取 source 的声明或从字节判断（jpeg/png/gif/webp/bmp）。
 
+### 3.8 Bots：主聊天、台账、回执与工具（G-05 / H-15，12-28 补）
+
+- **一个 bot = 一个主聊天会话 + 一条记录**（`bots`，迁移 `0020`）。主人建它时中枢让机器准备主目录（`hub.local` 的 `prepareBotHome`：不能是家目录或其上级、空目录或它自己的目录，写入 `AGENTS.md` / `CLAUDE.md`），开主聊天，发第一条消息。台账（`bot_items` / `bot_item_events`）、提问、主人评论的转述、暂停与恢复都在中枢（`bots.rs`）；业务规则不进壳。
+- **工具**随 prompt 下发（`PromptSession.bot`，带一枚只属于这个会话的令牌），runner 把自己的 MCP bridge（`mcp-bridge --bot <id>`）作为服务器写进 Claude 的 `--mcp-config`，工具（`bot_tools.rs`）用这枚令牌调中枢的 `/api/v1`：中枢凭令牌分得出"是 bot 写的"。令牌只在那份 0600 的文件里，回合结束即删，不进日志（`BotLaunch` 的 `Debug` 不印它）。
+- **回执**（`receipts.rs`）是中枢的一行记录，不是进程里的等待：child 的 `turn.ended` 结算它，定时看一眼只认证据（离线满 30 分钟、消息被取消、取走后空闲满 2 分钟）。worker 的请求由中枢告知 bot 一次（脱敏摘要），暂停的 bot 不被叫醒。
+- **旧 Web**：`routes-bots.ts` 把 12 条 `/api/bots…` 原样接到中枢；`hub.bots.changed` 翻成 `bots-changed` / `bot-items-changed`。导入器 `legacy-bots`。协议见 `protocol-v1.md` §18。
+
 ## 4. 环境变量总表
 
 配置只保留必要项（连接 / 凭据 / 路径 / 端口等），旧 244 个 `BERRY_*` **不保留**（见 [`adr/0001-drop-legacy.md`](adr/0001-drop-legacy.md)）。
@@ -238,6 +245,7 @@ CLI 参数（`--hub` / `--token` / `--machine-id` / `--agent` / `--cwd` / `--hea
 |---|---|
 | `BERRY_IMPORTER_SQLITE` | `legacy` / `legacy-machines` / `legacy-tasks` 子命令：旧 Berry SQLite 路径。`legacy-tasks` 把旧的循环/队列任务连同运行记录迁入：活动任务默认迁成**暂停**（旧中枢还在跑它们，两边不能同时跑一个任务），旧 Runner 停掉后用 `--resume-active` 迁成活动的、立即到期。 |
 | `BERRY_IMPORTER_MYSQL` | 各子命令：目标 MySQL DSN。 |
+| （同上两项）`legacy-bots` | 把旧中枢的 bots、台账与流水、还在等的回执原样迁入（G-05）。主聊天没迁过来的 bot 标成 `failed`，还在建一半的也是。 |
 | `BERRY_IMPORTER_MACHINE_ALIASES` | `legacy` / `legacy-machines`：`旧id=新id`，逗号分隔（命令行 `--machine-alias`，可重复）。同一台机器更早一次安装用过的 id：它的会话写成新的 id，旧 id 不再登记成一台永远离线的机器（本机就是 `3d1c0075…=9713add0…`）。 |
 | `BERRY_IMPORTER_EXISTING_ONLY` | `legacy`（命令行 `--existing-only`）：只更新这里已经有的会话和消息——这里删掉的消息不带回，这里也没有的会话不新建。旧中枢不再是记录方之后的再导入用它；旧侧新建的会话要带过来时不能用它。导入时消息行的 `invoked_at` / `delivery_state` 原样带过来（第一版导入器丢了这两列，历史消息全成了"等 agent 接收"）。这里删掉的**会话**不看这个开关：见下一行。 |
 | （仅命令行）`--bring-deleted` | `legacy`：把这里删掉的会话带回来。中枢删会话（`DELETE /sessions/{id}`、归档清理）时在 `deleted_sessions`（迁移 `0014`）留一行墓碑，导入器任何模式下都跳过这些会话（报告 `sessions_tombstoned`）——人在新这边删掉的旧会话，旧库再导一遍也不会复活，最终导入用普通模式也不用担心。带回来之后墓碑抹掉，之后的导入照常更新它。 |

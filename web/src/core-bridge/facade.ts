@@ -42,6 +42,7 @@ import { maintenanceRoutes } from './routes-maintenance'
 import { sessionOpsRoutes } from './routes-session-ops'
 import { agentSessionRoutes } from './routes-agent-sessions'
 import { taskRoutes } from './routes-tasks'
+import { botRoutes } from './routes-bots'
 import {
     BerryCoreBridge,
     CoreBridgeError,
@@ -1374,6 +1375,8 @@ const routes: RouteDef[] = [
     ...sessionRoutes,
     // Session tasks (C-06, H-14): the hub's scheduler behind the old routes.
     ...taskRoutes,
+    // Bots (G-05, H-15): the hub's own routes under the old names.
+    ...botRoutes,
     // W2.3 the model catalog: the Rust hub's own routes under their old names.
     ...catalogRoutes,
     // W1.6 settings / usage / maintenance safe routes.
