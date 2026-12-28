@@ -238,7 +238,12 @@ async fn run(
             reply(
                 &outbox,
                 &id,
-                (code, format!("the gateway could not be reached: {err}")),
+                // Without the URL: a call's address can carry a token (a Bot API
+                // URL does), and this line travels back to the hub.
+                (
+                    code,
+                    format!("the gateway could not be reached: {}", err.without_url()),
+                ),
             )
             .await;
             return;

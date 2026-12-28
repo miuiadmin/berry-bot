@@ -6,8 +6,10 @@
 //! matching `turn.ended` (and no turn the hub still tracks), events reaching
 //! MySQL more than five seconds after their timestamp, and an HTTP 5xx ratio
 //! over five percent in the last minute. Each fires at most once per
-//! cooldown, is logged at WARN, and is sent as a Web Push to the owner's
-//! subscriptions (namespace `default`) when the hub has a VAPID key.
+//! cooldown, is logged at WARN, is sent as a Web Push to the owner's
+//! subscriptions (namespace `default`) when the hub has a VAPID key, and goes
+//! to the hub's webhook and Telegram sinks (`notify.rs`). Never to ServerChan:
+//! its five pushes a day are what the host's outage alert depends on.
 //!
 //! The host watchdog (`rust/deploy/scripts/host/hub-alert.sh`) covers what is
 //! visible from outside: `/health` through the public URL, disk space and the
@@ -357,9 +359,18 @@ fn http_5xx(state: &AppState, memory: &mut AlertMemory, now: i64, alerts: &mut V
     });
 }
 
-/// Log and push one alert to the owner's subscriptions (`default` namespace).
+/// Log one alert, push it to the owner's subscriptions (`default` namespace)
+/// and hand it to the hub's webhook and Telegram sinks.
 pub async fn notify(state: &AppState, alert: &Alert) {
     tracing::warn!(key = %alert.key, title = %alert.title, "{}", alert.body);
+    if let Some(notifier) = state.notifier.as_ref() {
+        notifier.notify_text_detached(
+            crate::notify::Sinks::NoServerChan,
+            "alert",
+            &alert.title,
+            &alert.body,
+        );
+    }
     if !state.config.push.enabled() {
         return;
     }

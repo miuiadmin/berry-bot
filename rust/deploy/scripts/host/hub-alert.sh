@@ -11,6 +11,8 @@
 #                                      主机直连 api.telegram.org 不通，要再把 BERRY_ALERT_TELEGRAM_API_BASE
 #                                      指向一个通的 Bot API 入口；不配就只是每次推送多一行「没发出去」。
 # Server酱和 Telegram 拒收时（密钥错、超额度）也回 HTTP 200、结果在返回的 JSON 里，所以两条都看 JSON 不看状态行。
+# Server酱没有查额度的接口：这台主机今天发出去几条，记在 /var/lib/berry-hub-alert/ 下（按北京时间的日期，被拒收的不算），
+# 每发一条就随日志说一遍——这是那 5 条里唯一看得见的一半；另一半是中枢自己的（看中枢日志里的 serverchan）。
 # 密钥只在本脚本里读入环境，从不打印——curl 的报错里带着 URL、URL 里有密钥，所以 curl 的输出一律不外露。
 # 由 berry-rust-alert.timer 每分钟跑；`hub-alert.sh --test` 发一条测试，退出码 0 = 发出去了。
 #
@@ -20,12 +22,25 @@ set -u
 URL="${BERRY_HUB_PUBLIC_URL:-https://berry.ucyy.cn}"
 ENV_FILE=/etc/berry/alert.env
 STATE="${BERRY_ALERT_STATE:-/run/berry-hub-alert.state}"      # 「down 自 <epoch>」「已推送 0/1」
+COUNT_DIR="${BERRY_ALERT_COUNT_DIR:-/var/lib/berry-hub-alert}"  # serverchan.<YYYYMMDD>：这一天从这台主机发出去几条
 COOL_DISK="${BERRY_ALERT_STATE:-/run/berry-hub-alert.state}.cool.disk"
 COOL_BACKUP="${BERRY_ALERT_STATE:-/run/berry-hub-alert.state}.cool.backup"
 ALERT_AFTER_SECS="${BERRY_ALERT_AFTER_SECS:-120}"
 [ -f "$ENV_FILE" ] && . "$ENV_FILE"
 
 say() { logger -t berry-hub-alert -- "$*" 2>/dev/null || true; echo "berry-hub-alert: $*"; }
+serverchan_today() {  # 今天（北京时间）这台主机发出去几条；serverchan_today inc 再记一条
+  local f="$COUNT_DIR/serverchan.$(TZ=Asia/Shanghai date +%Y%m%d)" n=0
+  [ -f "$f" ] && n=$(tr -dc '0-9' < "$f" 2>/dev/null)
+  n=${n:-0}
+  if [ "${1:-}" = inc ]; then
+    n=$((n + 1))
+    if mkdir -p "$COUNT_DIR" 2>/dev/null && echo "$n" > "$f"; then
+      find "$COUNT_DIR" -maxdepth 1 -name 'serverchan.*' -mtime +2 -delete 2>/dev/null || true
+    fi
+  fi
+  echo "$n"
+}
 send_serverchan() {  # send_serverchan <text>：0 = Server酱收下了
   local body
   body="$(curl -fsS --max-time 10 -X POST \
@@ -61,7 +76,12 @@ SENT=0
 send() {  # send <text>：各通道各发一份；SENT = 1 表示至少有一条发出去了
   local text="$1" sent=0
   if [ -n "${BERRY_ALERT_SERVERCHAN_SENDKEY:-}" ]; then
-    send_serverchan "$text" && sent=1 || say "Server酱推送没发出去"
+    if send_serverchan "$text"; then
+      sent=1
+      say "Server酱收下了（今天这台主机发出 $(serverchan_today inc) 条；免费档一天 5 条，中枢自己的另计）"
+    else
+      say "Server酱推送没发出去"
+    fi
   fi
   if [ -n "${BERRY_ALERT_TELEGRAM_BOT_TOKEN:-}" ] && [ -n "${BERRY_ALERT_TELEGRAM_CHAT_ID:-}" ]; then
     send_telegram "$text" && sent=1 || say "Telegram 推送没发出去（主机直连 api.telegram.org 不通，要配 BERRY_ALERT_TELEGRAM_API_BASE）"
@@ -101,6 +121,7 @@ else
     if [ "$alerted" != 1 ] && [ $(( now - since )) -ge "$ALERT_AFTER_SECS" ]; then
       send "🔴 不通：$URL/health 已经 $(( (now - since) / 60 )) 分钟没有应答。
 nginx=$(systemctl is-active nginx)　中枢=$(systemctl is-active berry-rust-hub)（重启 $(systemctl show berry-rust-hub -p NRestarts --value) 次）　根分区剩余 $(df -h / | awk 'NR==2{print $4}')
+Server酱：今天这台主机已发 $(serverchan_today) 条（免费档一天 5 条，这一条算下一条）
 $(journalctl -t berry-hub-rescue --no-pager -o short-iso -n 3 2>/dev/null | cut -c1-170)"
       echo "$since 1" > "$STATE"; say "alert sent: down for $(( (now - since) / 60 )) min"
     fi

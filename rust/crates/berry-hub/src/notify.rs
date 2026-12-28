@@ -1,12 +1,23 @@
 //! Outbound event notifications (webhook / Telegram / ServerChan).
 //!
 //! Notifications are strictly outbound HTTP calls made by the hub on selected
-//! events (permission requests, questions, and optionally `turn.ended`). They
-//! are best-effort: failures are logged at `warn` and never affect event
+//! events (permission requests, questions, and optionally `turn.ended`), and on
+//! the hub's own alerts (`alerts.rs`, to every sink but ServerChan). They are
+//! best-effort: failures are logged at `warn` and never affect event
 //! persistence or broadcasting. No protocol frame or stored state is involved.
+//!
+//! Two facts about the network and the quota shape this module (2026-12-28):
+//!
+//! - The Bot API is unreachable from the hub's host. When the hub's own call
+//!   gets no answer, an online machine makes the same call for it
+//!   ([`crate::relay::http_via_machine`], the path Web Push takes).
+//! - ServerChan's free tier is five pushes a day per SendKey, and the host's
+//!   outage alert sends through the same key. The hub keeps to its daily cap,
+//!   and when ServerChan itself refuses a push for the day's quota being spent
+//!   it tries nothing more that day.
 
-use std::collections::{HashSet, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -14,6 +25,8 @@ use berry_protocol::{BerryEvent, BerryEventPayload};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
+
+use crate::state::AppState;
 
 /// Number of recently-notified event ids retained for deduplication.
 pub const SEEN_CAPACITY: usize = 1024;
@@ -64,6 +77,16 @@ impl TurnEndMode {
             Self::Off => "off",
         }
     }
+}
+
+/// Which sinks one message goes to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sinks {
+    /// Every sink that is configured.
+    All,
+    /// Every sink but ServerChan: an alert the hub raises about itself leaves
+    /// that day's pushes to the host's outage alert, which shares the SendKey.
+    NoServerChan,
 }
 
 /// Notification sink configuration. Empty `Option`s disable that sink.
@@ -164,6 +187,13 @@ impl NotifyConfig {
 
     pub fn has_any_sink(&self) -> bool {
         self.webhook_enabled() || self.telegram_enabled() || self.serverchan_enabled()
+    }
+
+    /// Whether anything is configured among the sinks in `sinks`.
+    pub fn has_sink(&self, sinks: Sinks) -> bool {
+        self.webhook_enabled()
+            || self.telegram_enabled()
+            || (sinks == Sinks::All && self.serverchan_enabled())
     }
 
     pub fn timeout(&self) -> Duration {
@@ -378,29 +408,40 @@ pub struct Notifier {
     client: reqwest::Client,
     config: NotifyConfig,
     seen: Mutex<BoundedSeen>,
-    queue_tx: mpsc::Sender<NotificationMessage>,
+    queue_tx: mpsc::Sender<(NotificationMessage, Sinks)>,
     /// Receiver stolen exactly once when the worker pool starts; kept here so
     /// a `Notifier` constructed outside a tokio runtime can start lazily on the
     /// first detached notification.
-    queue_rx: Mutex<Option<mpsc::Receiver<NotificationMessage>>>,
+    queue_rx: Mutex<Option<mpsc::Receiver<(NotificationMessage, Sinks)>>>,
     workers_started: AtomicBool,
     dropped: AtomicU64,
     serverchan_budget: Arc<DailyBudget>,
+    /// The hub, for the calls a machine makes for it; attached once the hub
+    /// state exists ([`Notifier::attach_hub`]) — a copy of it without its
+    /// notifier, so the two do not keep each other alive.
+    hub: Arc<Mutex<Option<AppState>>>,
 }
 
-/// How many pushes one sink may still send today.
+/// How many pushes the hub may send to ServerChan today.
 ///
 /// ServerChan's free tier allows five pushes a day per SendKey, and the hub
 /// host's outage alert (`rust/deploy/scripts/host/hub-alert.sh`) sends through
 /// the same SendKey: a day of permission requests from the hub would leave an
 /// outage with no channel. So the hub stops at its cap and leaves the rest of
 /// the day to the alert. The day rolls over on Beijing time, which is when
-/// ServerChan resets its count.
+/// ServerChan resets its count. When ServerChan itself refuses a push for the
+/// day's quota being spent (`code 40001`), the rest of that day is not tried
+/// either: each attempt was one more refused request in the log.
 #[derive(Debug)]
 struct DailyBudget {
     cap: u32,
     /// `(day, taken)` — the day as [`serverchan_day`] numbers it.
     state: Mutex<(i64, u32)>,
+    /// The day ServerChan refused for the spent quota (0 = no day).
+    refused_day: AtomicI64,
+    /// The standstill last said in the log, `(day, cause)`, so that it is said
+    /// once a day and not with every notification.
+    announced: Mutex<(i64, &'static str)>,
 }
 
 impl DailyBudget {
@@ -408,10 +449,13 @@ impl DailyBudget {
         Self {
             cap,
             state: Mutex::new((0, 0)),
+            refused_day: AtomicI64::new(0),
+            announced: Mutex::new((0, "")),
         }
     }
 
-    /// Take one push from today's budget; `false` once the cap is spent.
+    /// Take one push from today's budget; `false` once the cap is spent or
+    /// ServerChan has refused the rest of the day.
     fn try_take(&self, now_ms: i64) -> bool {
         let mut guard = self
             .state
@@ -422,6 +466,9 @@ impl DailyBudget {
             *guard = (day, 0);
         }
         if self.cap != 0 && guard.1 >= self.cap {
+            return false;
+        }
+        if self.refused_day.load(Ordering::Acquire) == day {
             return false;
         }
         guard.1 = guard.1.saturating_add(1);
@@ -439,23 +486,78 @@ impl DailyBudget {
             guard.1 -= 1;
         }
     }
+
+    /// How many pushes were taken today.
+    fn taken(&self, now_ms: i64) -> u32 {
+        let guard = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.0 == serverchan_day(now_ms) {
+            guard.1
+        } else {
+            0
+        }
+    }
+
+    /// ServerChan refused a push because the day's quota is spent.
+    fn refuse_rest_of_day(&self, now_ms: i64) {
+        self.refused_day
+            .store(serverchan_day(now_ms), Ordering::Release);
+    }
+
+    /// Why no push can be taken — `"cap"` or `"quota"` — when one cannot.
+    fn blocked_by(&self, now_ms: i64) -> Option<&'static str> {
+        let day = serverchan_day(now_ms);
+        if self.refused_day.load(Ordering::Acquire) == day {
+            return Some("quota");
+        }
+        let guard = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        (self.cap != 0 && guard.0 == day && guard.1 >= self.cap).then_some("cap")
+    }
+
+    /// Whether the standstill `cause` was not said today yet (and notes that
+    /// it is being said now).
+    fn first_time_saying(&self, now_ms: i64, cause: &'static str) -> bool {
+        let mut guard = self
+            .announced
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let day = serverchan_day(now_ms);
+        if *guard == (day, cause) {
+            return false;
+        }
+        *guard = (day, cause);
+        true
+    }
 }
 
 fn serverchan_day(now_ms: i64) -> i64 {
     (now_ms + SERVERCHAN_DAY_OFFSET_MS).div_euclid(DAY_MS)
 }
 
-/// Send one rendered notification to every configured sink concurrently.
+/// Send one rendered notification to every sink in `sinks` that is configured,
+/// concurrently. `hub` is the hub for the calls a machine makes for it.
 async fn send_notification_message(
     client: &reqwest::Client,
     config: &NotifyConfig,
     serverchan_budget: &DailyBudget,
+    hub: Option<&AppState>,
     message: &NotificationMessage,
+    sinks: Sinks,
 ) {
+    let serverchan = sinks == Sinks::All;
     tokio::join!(
         send_webhook(client, config, message),
-        send_telegram(client, config, message),
-        send_serverchan(client, config, serverchan_budget, message),
+        send_telegram(client, config, hub, message),
+        async {
+            if serverchan {
+                send_serverchan(client, config, serverchan_budget, message).await
+            }
+        },
     );
 }
 
@@ -480,7 +582,7 @@ impl Notifier {
                 );
                 reqwest::Client::new()
             });
-        let (queue_tx, queue_rx) = mpsc::channel::<NotificationMessage>(capacity.max(1));
+        let (queue_tx, queue_rx) = mpsc::channel::<(NotificationMessage, Sinks)>(capacity.max(1));
         let serverchan_budget = Arc::new(DailyBudget::new(config.serverchan_daily_cap));
         let notifier = Self {
             client,
@@ -491,9 +593,26 @@ impl Notifier {
             workers_started: AtomicBool::new(false),
             dropped: AtomicU64::new(0),
             serverchan_budget,
+            hub: Arc::new(Mutex::new(None)),
         };
         notifier.ensure_workers_started();
         notifier
+    }
+
+    /// Say which hub this notifier belongs to, for the calls a machine makes
+    /// for the hub (Telegram). Called once the hub state exists.
+    pub fn attach_hub(&self, hub: AppState) {
+        *self
+            .hub
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(hub);
+    }
+
+    fn hub(&self) -> Option<AppState> {
+        self.hub
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     /// Start the fixed worker pool once, if a tokio runtime is available.
@@ -524,16 +643,29 @@ impl Notifier {
             let client = self.client.clone();
             let config = self.config.clone();
             let serverchan_budget = Arc::clone(&self.serverchan_budget);
+            let hub = Arc::clone(&self.hub);
             handle.spawn(async move {
                 loop {
-                    let message = {
+                    let incoming = {
                         let mut guard = rx.lock().await;
                         guard.recv().await
                     };
-                    let Some(message) = message else {
+                    let Some((message, sinks)) = incoming else {
                         break;
                     };
-                    send_notification_message(&client, &config, &serverchan_budget, &message).await;
+                    let hub = hub
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .clone();
+                    send_notification_message(
+                        &client,
+                        &config,
+                        &serverchan_budget,
+                        hub.as_ref(),
+                        &message,
+                        sinks,
+                    )
+                    .await;
                 }
             });
         }
@@ -591,9 +723,17 @@ impl Notifier {
                 return;
             }
         }
+        let hub = self.hub();
         for message in &messages {
-            send_notification_message(&self.client, &self.config, &self.serverchan_budget, message)
-                .await;
+            send_notification_message(
+                &self.client,
+                &self.config,
+                &self.serverchan_budget,
+                hub.as_ref(),
+                message,
+                Sinks::All,
+            )
+            .await;
         }
     }
 
@@ -635,7 +775,42 @@ impl Notifier {
             return;
         }
         for message in &messages {
-            match self.queue_tx.try_send(message.clone()) {
+            self.enqueue(message, Sinks::All);
+        }
+    }
+
+    /// A message of the hub's own — an alert it raised about itself — to the
+    /// sinks in `sinks`, queued like an event's notification. With
+    /// [`Sinks::NoServerChan`] it never spends a push the outage alert may need.
+    pub fn notify_text_detached(&self, sinks: Sinks, kind: &str, title: &str, text: &str) {
+        if !self.config.has_sink(sinks) {
+            return;
+        }
+        let now = crate::state::now_ms();
+        let message = NotificationMessage {
+            kind: kind.to_string(),
+            event_id: format!(
+                "hub:{kind}:{now}:{}",
+                TEXT_SEQ.fetch_add(1, Ordering::Relaxed)
+            ),
+            session_id: "-".to_string(),
+            title: truncate_chars(title, MAX_TEXT_CHARS),
+            text: truncate_chars(text, MAX_TEXT_CHARS),
+            timestamp: now,
+        };
+        {
+            let mut seen = self
+                .seen
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            seen.insert(message.event_id.clone());
+        }
+        self.enqueue(&message, sinks);
+    }
+
+    fn enqueue(&self, message: &NotificationMessage, sinks: Sinks) {
+        {
+            match self.queue_tx.try_send((message.clone(), sinks)) {
                 Ok(()) => {}
                 Err(mpsc::error::TrySendError::Full(_)) => {
                     self.dropped.fetch_add(1, Ordering::Relaxed);
@@ -658,6 +833,9 @@ impl Notifier {
     }
 }
 
+/// Numbers the hub's own messages, so that two in one millisecond are two.
+static TEXT_SEQ: AtomicU64 = AtomicU64::new(1);
+
 async fn send_webhook(
     client: &reqwest::Client,
     config: &NotifyConfig,
@@ -676,7 +854,13 @@ async fn send_webhook(
         "source": "berry-hub",
     });
     match client.post(url).json(&payload).send().await {
-        Ok(resp) if resp.status().is_success() => {}
+        Ok(resp) if resp.status().is_success() => {
+            tracing::info!(
+                sink = "webhook",
+                event_id = %message.event_id,
+                "webhook took the message"
+            );
+        }
         Ok(resp) => {
             tracing::warn!(
                 sink = "webhook",
@@ -699,6 +883,7 @@ async fn send_webhook(
 async fn send_telegram(
     client: &reqwest::Client,
     config: &NotifyConfig,
+    hub: Option<&AppState>,
     message: &NotificationMessage,
 ) {
     let (Some(token), Some(chat_id)) = (
@@ -707,40 +892,118 @@ async fn send_telegram(
     ) else {
         return;
     };
+    // The URL carries the bot token: it never reaches a log line.
     let url = format!(
         "{}/bot{}/sendMessage",
         config.telegram_api_base.trim_end_matches('/'),
         token
     );
-    let body = json!({
+    let body = serde_json::to_vec(&json!({
         "chat_id": telegram_chat_id_value(chat_id),
         "text": format!("[{}] {}\n{}", message.kind, message.title, message.text),
-    });
-    match client.post(&url).json(&body).send().await {
-        Ok(resp) if resp.status().is_success() => {}
+    }))
+    .unwrap_or_default();
+    let direct = client
+        .post(&url)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(body.clone())
+        .send()
+        .await;
+    let (outcome, how) = match direct {
         Ok(resp) => {
-            tracing::warn!(
-                sink = "telegram",
-                event_id = %message.event_id,
-                status = resp.status().as_u16(),
-                "notification sink returned non-2xx"
-            );
+            let status = resp.status().as_u16();
+            let bytes = resp.bytes().await.unwrap_or_default();
+            (telegram_outcome(status, &bytes), "direct")
         }
         Err(err) => {
-            tracing::warn!(
-                sink = "telegram",
-                event_id = %message.event_id,
-                error = %err.without_url(),
-                "notification request failed"
+            // No answer at all. The hub's host has no way to the Bot API; a
+            // machine that does makes the same call through the relay's
+            // machine-call path (as a push to FCM goes), the hub's answer being
+            // what the Bot API answered there.
+            let Some(hub) = hub else {
+                tracing::warn!(
+                    sink = "telegram",
+                    event_id = %message.event_id,
+                    error = %err.without_url(),
+                    "notification request failed"
+                );
+                return;
+            };
+            let mut headers = BTreeMap::new();
+            headers.insert(
+                reqwest::header::CONTENT_TYPE.as_str().to_string(),
+                "application/json".to_string(),
             );
+            match crate::relay::http_via_machine(hub, "POST", &url, headers, &body, "default").await
+            {
+                Ok((status, bytes)) => (telegram_outcome(status, &bytes), "machine"),
+                Err(_) => {
+                    // A machine's reason may name the URL it was asked to call,
+                    // and the URL carries the token: the reason is not logged.
+                    tracing::warn!(
+                        sink = "telegram",
+                        event_id = %message.event_id,
+                        "the hub cannot reach the Bot API, and no online machine could make the call for it"
+                    );
+                    return;
+                }
+            }
         }
+    };
+    match outcome {
+        Ok(()) => tracing::info!(
+            sink = "telegram",
+            event_id = %message.event_id,
+            via = how,
+            "telegram took the message"
+        ),
+        Err(reason) => tracing::warn!(
+            sink = "telegram",
+            event_id = %message.event_id,
+            status = %reason,
+            "telegram refused the message"
+        ),
     }
+}
+
+/// What the Bot API answered: it took the message, or it refused it — the
+/// status is not 2xx and `ok` is false, with a `description`.
+fn telegram_outcome(status: u16, body: &[u8]) -> Result<(), String> {
+    let reply = serde_json::from_slice::<Value>(body).ok();
+    if let Some(reply) = reply.as_ref() {
+        if reply.get("ok").and_then(Value::as_bool) == Some(true) && (200..300).contains(&status) {
+            return Ok(());
+        }
+        let description = reply
+            .get("description")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        return Err(if description.is_empty() {
+            format!("status {status}")
+        } else {
+            format!("status {status}: {description}")
+        });
+    }
+    if (200..300).contains(&status) {
+        Ok(())
+    } else {
+        Err(format!("status {status}"))
+    }
+}
+
+/// Why ServerChan did not take a push.
+#[derive(Debug, PartialEq, Eq)]
+enum ServerChanRefusal {
+    /// The day's quota is spent: nothing more is tried today.
+    Quota(String),
+    Other(String),
 }
 
 /// ServerChan answers HTTP 200 with a non-zero `code` when it refuses a push
 /// (unknown key, over quota), so the status line alone cannot tell whether the
-/// message left: the body's `code` can.
-async fn serverchan_outcome(resp: reqwest::Response) -> Result<(), String> {
+/// message left: the body's `code` can. The spent quota is `code 40001` saying
+/// so ("超过当天的发送次数限制"); the same code with other words is another fault.
+async fn serverchan_outcome(resp: reqwest::Response) -> Result<(), ServerChanRefusal> {
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     let body = serde_json::from_str::<Value>(&text).ok();
@@ -756,15 +1019,24 @@ async fn serverchan_outcome(resp: reqwest::Response) -> Result<(), String> {
                 .and_then(|v| v.get("message"))
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            Err(if detail.is_empty() {
+            let reason = if detail.is_empty() {
                 format!("code {code}")
             } else {
                 format!("code {code}: {detail}")
+            };
+            let spent_quota = code == 40001 && detail.contains("发送次数");
+            Err(if spent_quota {
+                ServerChanRefusal::Quota(reason)
+            } else {
+                ServerChanRefusal::Other(reason)
             })
         }
         // Not the shape we know: go by the status line.
         None if status.is_success() => Ok(()),
-        None => Err(format!("status {}", status.as_u16())),
+        None => Err(ServerChanRefusal::Other(format!(
+            "status {}",
+            status.as_u16()
+        ))),
     }
 }
 
@@ -777,13 +1049,17 @@ async fn send_serverchan(
     let Some(sendkey) = config.serverchan_sendkey.as_deref() else {
         return;
     };
-    if !budget.try_take(crate::state::now_ms()) {
-        tracing::warn!(
-            sink = "serverchan",
-            event_id = %message.event_id,
-            cap = budget.cap,
-            "serverchan daily cap reached; notification not sent (the rest of the day is left to the outage alert)"
-        );
+    let now = crate::state::now_ms();
+    if !budget.try_take(now) {
+        let cause = budget.blocked_by(now).unwrap_or("cap");
+        if budget.first_time_saying(now, cause) {
+            tracing::warn!(
+                sink = "serverchan",
+                cap = budget.cap,
+                cause,
+                "serverchan gets nothing more today; the rest of the day's pushes are left to the outage alert (the count resets at Beijing midnight)"
+            );
+        }
         return;
     }
     let url = format!(
@@ -800,7 +1076,17 @@ async fn send_serverchan(
     let delivered = match client.post(&url).json(&body).send().await {
         Ok(resp) => match serverchan_outcome(resp).await {
             Ok(()) => true,
-            Err(reason) => {
+            Err(ServerChanRefusal::Quota(reason)) => {
+                budget.refuse_rest_of_day(now);
+                tracing::warn!(
+                    sink = "serverchan",
+                    event_id = %message.event_id,
+                    reason = %reason,
+                    "serverchan refused the push: the day's quota is spent, nothing more is tried before Beijing midnight"
+                );
+                false
+            }
+            Err(ServerChanRefusal::Other(reason)) => {
                 tracing::warn!(
                     sink = "serverchan",
                     event_id = %message.event_id,
@@ -820,9 +1106,17 @@ async fn send_serverchan(
             false
         }
     };
-    if !delivered {
+    if delivered {
+        tracing::info!(
+            sink = "serverchan",
+            event_id = %message.event_id,
+            taken = budget.taken(now),
+            cap = budget.cap,
+            "serverchan took the push"
+        );
+    } else {
         // Nothing reached the user, so the push does not spend the day's budget.
-        budget.give_back(crate::state::now_ms());
+        budget.give_back(now);
     }
 }
 /// Telegram accepts a numeric chat id as a JSON number and handles such as
@@ -1245,13 +1539,69 @@ mod tests {
         let refused = r#"{"code":40001,"message":"[AUTH]no such user","data":{}}"#;
         assert_eq!(
             serverchan_outcome(serverchan_reply(200, refused)).await,
-            Err("code 40001: [AUTH]no such user".to_string())
+            Err(ServerChanRefusal::Other(
+                "code 40001: [AUTH]no such user".to_string()
+            ))
+        );
+        // What the live account answered on 2026-12-28 once its five pushes were used.
+        let spent =
+            r#"{"code":40001,"message":"[AUTH]超过当天的发送次数限制[5]，请稍后再试","data":{}}"#;
+        assert_eq!(
+            serverchan_outcome(serverchan_reply(200, spent)).await,
+            Err(ServerChanRefusal::Quota(
+                "code 40001: [AUTH]超过当天的发送次数限制[5]，请稍后再试".to_string()
+            ))
         );
         assert_eq!(
             serverchan_outcome(serverchan_reply(502, "bad gateway")).await,
-            Err("status 502".to_string())
+            Err(ServerChanRefusal::Other("status 502".to_string()))
         );
         assert!(serverchan_outcome(serverchan_reply(204, "")).await.is_ok());
+    }
+
+    #[test]
+    fn telegram_is_judged_by_ok_not_the_status_line() {
+        assert_eq!(telegram_outcome(200, br#"{"ok":true,"result":{}}"#), Ok(()));
+        assert_eq!(
+            telegram_outcome(401, br#"{"ok":false,"description":"Unauthorized"}"#),
+            Err("status 401: Unauthorized".to_string())
+        );
+        assert_eq!(
+            telegram_outcome(200, br#"{"ok":false,"description":"chat not found"}"#),
+            Err("status 200: chat not found".to_string())
+        );
+        assert_eq!(
+            telegram_outcome(502, b"<html>bad gateway</html>"),
+            Err("status 502".to_string())
+        );
+    }
+
+    #[test]
+    fn a_refused_quota_stops_the_day_and_is_said_once() {
+        let budget = DailyBudget::new(0);
+        let day = 1_700_000_000_000_i64;
+        assert!(budget.try_take(day), "no cap: the first push goes");
+        assert_eq!(budget.blocked_by(day), None);
+        budget.refuse_rest_of_day(day);
+        assert!(
+            !budget.try_take(day + 1),
+            "ServerChan refused the rest of the day"
+        );
+        assert_eq!(budget.blocked_by(day + 1), Some("quota"));
+        assert!(
+            budget.first_time_saying(day + 1, "quota"),
+            "said the first time"
+        );
+        assert!(!budget.first_time_saying(day + 2, "quota"), "not again");
+        assert!(budget.try_take(day + DAY_MS), "and again with the next day");
+
+        let capped = DailyBudget::new(1);
+        assert!(capped.try_take(day));
+        assert!(!capped.try_take(day));
+        assert_eq!(capped.blocked_by(day), Some("cap"));
+        assert_eq!(capped.taken(day), 1);
+        assert!(capped.first_time_saying(day, "cap"));
+        assert!(!capped.first_time_saying(day, "cap"));
     }
 
     #[tokio::test]
@@ -1303,6 +1653,58 @@ mod tests {
             refusing.requests().len(),
             2,
             "a push ServerChan refused does not spend the day's budget"
+        );
+    }
+
+    #[tokio::test]
+    async fn serverchan_spent_quota_stops_the_days_pushes() {
+        let refusing = FakeServer::start_replying(
+            200,
+            r#"{"code":40001,"message":"[AUTH]超过当天的发送次数限制[5]，请稍后再试","data":{}}"#,
+        )
+        .await;
+        let config = NotifyConfig {
+            serverchan_sendkey: Some("SCKEY".into()),
+            serverchan_api_base: refusing.base.clone(),
+            ..NotifyConfig::default()
+        };
+        let notifier = Notifier::new(config);
+        for id in ["evt-quota-1", "evt-quota-2", "evt-quota-3"] {
+            notifier.notify_event(&turn_ended_event(id, "failed")).await;
+        }
+        assert_eq!(
+            refusing.requests().len(),
+            1,
+            "once ServerChan says the day's quota is spent, nothing more is tried that day"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_hub_alert_never_reaches_serverchan() {
+        let fake = FakeServer::start().await;
+        let config = NotifyConfig {
+            webhook_url: Some(format!("{}/hook", fake.base)),
+            serverchan_sendkey: Some("SCKEY".into()),
+            serverchan_api_base: fake.base.clone(),
+            ..NotifyConfig::default()
+        };
+        let notifier = Notifier::new(config);
+        notifier.notify_text_detached(
+            Sinks::NoServerChan,
+            "alert",
+            "Berry 中枢：runner 离线",
+            "机器「公司」已离线 2 分钟。",
+        );
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let requests = fake.requests();
+        assert_eq!(requests.len(), 1, "the webhook alone");
+        assert_eq!(requests[0].path, "/hook");
+        assert_eq!(requests[0].json()["kind"], "alert");
+        assert!(
+            !requests
+                .iter()
+                .any(|request| request.path.contains("SCKEY")),
+            "an alert of the hub's own leaves the day's pushes to the outage alert"
         );
     }
 

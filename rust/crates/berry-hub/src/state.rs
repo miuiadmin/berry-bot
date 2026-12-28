@@ -504,6 +504,13 @@ pub fn spawn_background_tasks(state: &AppState) {
     // Every connected runner is brought to the newest build kept for it, by
     // the clock (`0` leaves that to administrators).
     crate::runner_builds::spawn_runner_upgrades(state.clone());
+    // The hub's notifier may need a machine to reach the Bot API for it.
+    if let Some(notifier) = state.notifier.as_ref() {
+        // A copy without the notifier itself, so the two do not keep each other alive.
+        let mut relay_state = state.clone();
+        relay_state.notifier = None;
+        notifier.attach_hub(relay_state);
+    }
     // Offline runners, prompts nobody took, unpaired turns, event lag, 5xx.
     crate::alerts::spawn(state.clone());
 }
