@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Berry Rust workspace 统一门禁（可在任意 cwd 运行）。
 #   0. 密钥形状：已跟踪的文件里不得有 Server酱 SendKey、Telegram bot token、私钥、JWT、BERRY_* 密钥赋值
-#   1. 迁移目录：编号唯一、从 1 连续、不换号、不重号（2026-12-28 两个 0020 撞号停机 53 分钟的教训）
+#   1. 迁移目录：编号唯一、不换号、不重号（空档只提示；2026-12-28 两个 0020 撞号停机 53 分钟的教训）
 #   2. cargo fmt --all -- --check
 #   3. schema 新鲜度（berry-schema 生成物 vs schema/berry-protocol.schema.json）
 #   4. cargo clippy --workspace --all-targets
@@ -17,7 +17,7 @@ usage() {
 
 Berry Rust workspace 统一门禁（可在任意 cwd 运行，脚本内部进入 rust/）：
   0. 密钥形状（rust/scripts/check-secrets.sh；仓库是公开的，提交前钩子查的是同一套规则）
-  1. 迁移目录（rust/scripts/check-migrations.sh：编号唯一、从 1 连续、不重号不换号；换装前还有
+  1. 迁移目录（rust/scripts/check-migrations.sh：编号唯一、不重号不换号，空档只提示；换装前还有
      deploy/scripts/host/hub-swap.sh 对生产库逐条比 SHA-384）
   2. cargo fmt --all -- --check
   3. schema 新鲜度：berry-schema 输出与 schema/berry-protocol.schema.json 逐字节 diff
@@ -81,7 +81,7 @@ fi
 step "1/6 迁移编号唯一（rust/scripts/check-migrations.sh）"
 if ! bash "$SCRIPT_DIR/check-migrations.sh"; then
     echo "" >&2
-    echo "FAIL: 迁移目录不合规（重号/缺号/换号/文件名）。迁移只增不改、不换号、不删除；新迁移取 MAX+1。" >&2
+    echo "FAIL: 迁移目录不合规（重号/换号/文件名）。迁移只增不改、不换号、不删除；新迁移取 MAX+1。" >&2
     exit 1
 fi
 

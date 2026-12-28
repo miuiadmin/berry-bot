@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Berry Rust 迁移目录检查：编号唯一、命名规范、不重号、不换号、不删号。
+# Berry Rust 迁移目录检查：编号唯一、命名规范、不重号、不换号（编号空档只提示、不拦）。
 #
 #   bash rust/scripts/check-migrations.sh                检查 rust/crates/berry-store/migrations/
 #   bash rust/scripts/check-migrations.sh --dir <目录>   检查指定目录（演练 / 自测）
-#   bash rust/scripts/check-migrations.sh --self-test    自检：造出重号、缺号、换号、坏名字，确认都会报错
+#   bash rust/scripts/check-migrations.sh --self-test    自检：造出重号、换号、坏名字，确认都会报错
 #
 # 为什么要有这一步：2026-12-28 两条并行线各建了一个 0020_*.sql（bots 与 session 列），
 # 生产中枢启动时 sqlx 报 "migration 20 was previously applied but has been modified"，
@@ -84,15 +84,16 @@ check_dir() (
         done <<< "$dups"
     fi
 
-    # 2) 缺号：编号从 1 起连续。缺一个号意味着曾存在过的迁移被删了或改了号 ——
-    #    sqlx 对已应用但树里没有的版本报 VersionMissing，中枢起不来。
+    # 2) 空档：编号跳过某个数不算错——sqlx 按版本号记已应用的迁移，空档不影响库
+    #    （并行线预留号、撤回未发布的号都会留下空档）。真正要拦的是「库里已应用的
+    #    版本在树里不见了（被删/被改号）」，那只有换装前 hub-swap.sh 对生产库逐条
+    #    SHA-384 对账时才知道；这里只提示，不拦。
     missing="$(awk -F'\t' '!seen[$1]++ { print $1 }' "$tmp" | sort -n | awk '{ if (NR == 1) { for (i = 1; i < $1; i++) print i } else { for (i = prev + 1; i < $1; i++) print i } prev = $1 }')"
     if [ -n "$missing" ]; then
-        bad=1
         ranges="$(printf '%s\n' "$missing" | awk '
             { if (s == "") { s = $1; e = $1 } else if ($1 == e + 1) { e = $1 } else { printf "%04d", s; if (e != s) printf "..%04d", e; printf ", "; s = $1; e = $1 } }
             END { if (s != "") { printf "%04d", s; if (e != s) printf "..%04d", e } printf "\n" }')"
-        echo "FAIL: 迁移编号不连续，缺 $ranges —— 迁移只增不改、不换号、不删除（删号会让 sqlx 报 VersionMissing）" >&2
+        echo "note: 迁移编号有空档，缺 $ranges（不算失败；换装前 hub-swap.sh 会逐条对生产库 _sqlx_migrations）"
     fi
 
     # 3) 换号：不同编号、内容完全一样（同一个迁移换个号再放一遍）——
@@ -109,7 +110,7 @@ check_dir() (
 
     count="${#files[@]}"
     maxver="$(sort -n -k1,1 "$tmp" | tail -1 | cut -f1)"
-    printf 'ok: %d 个迁移，编号 1..%04d 唯一且连续，无同内容换号\n' "$count" "$maxver"
+    printf 'ok: %d 个迁移，编号唯一（最大 %04d），无同内容换号\n' "$count" "$maxver"
 )
 
 self_test() (
@@ -136,19 +137,38 @@ self_test() (
 
     printf 'CREATE TABLE z (id INT);\n' > "$root/zero/0000_zero.sql"
 
-    for d in ok dup gap same name zero; do
+    for d in ok gap dup same name zero; do
         case "$d" in
-            ok) expect=0 ;;
-            *) expect=1 ;;
+            ok)
+                expect=0
+                want="" ;;
+            gap)
+                # 空档只提示、不拦（并行线预留号/撤回未发布的号会留空档）。
+                expect=0
+                want="空档" ;;
+            *)
+                expect=1
+                want="" ;;
         esac
         rc=0
-        bash "${BASH_SOURCE[0]}" --dir "$root/$d" >/dev/null 2>&1 || rc=$?
+        out="$(bash "${BASH_SOURCE[0]}" --dir "$root/$d" 2>&1)" || rc=$?
         if [ "$rc" -ne "$expect" ]; then
             echo "FAIL: 自检 $d 期望 exit=$expect 实际 exit=$rc（守卫坏了）" >&2
+            printf '%s\n' "$out" >&2
             exit 1
         fi
+        if [ -n "$want" ]; then
+            case "$out" in
+                *"$want"*) ;;
+                *)
+                    echo "FAIL: 自检 $d 的提示里没有「$want」" >&2
+                    printf '%s\n' "$out" >&2
+                    exit 1
+                    ;;
+            esac
+        fi
     done
-    echo "ok: check-migrations 自检通过（合规 1 种放行；重号/缺号/换号/坏名/0 号 5 种拒绝）"
+    echo "ok: check-migrations 自检通过（合规与空档 2 种放行；重号/换号/坏名/0 号 4 种拒绝）"
 )
 
 MODE=check
