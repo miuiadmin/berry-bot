@@ -54,6 +54,8 @@ export type AgentEvent =
     | { type: 'compact'; trigger: string; preTokens: number }
     // Structured compaction outcome with optional native identity and token facts.
     | { type: 'compact-summary'; summary: string; compactionId?: string; tokensBefore?: number; tokensAfter?: number; estimatedTokensAfter?: number }
+    // A compaction running right now; the outcome replaces this line.
+    | { type: 'compaction-started'; compactionId?: string }
     // Claude Code's automatic away-summary recap (TUI window blur 5min+, then focus).
     | { type: 'recap'; text: string }
     | { type: 'thread-goal-updated'; goal: ThreadGoal; threadId?: string; turnId?: string }

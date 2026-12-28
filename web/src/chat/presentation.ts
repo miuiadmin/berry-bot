@@ -341,6 +341,9 @@ export function getEventPresentation(event: AgentEvent): EventPresentation {
     if (event.type === 'compact') {
         return { icon: '📦', text: 'Conversation compacted' }
     }
+    if (event.type === 'compaction-started') {
+        return { icon: '📦', text: 'Compacting context…' }
+    }
     if (event.type === 'compact-summary') {
         // The chat renders the full summary as a dedicated block; this label
         // only feeds compact contexts (outline anchors, tool traces).

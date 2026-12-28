@@ -1232,8 +1232,15 @@ export class CoreEventHub {
         const compactionId = nonEmptyString(payload.compactionId) ?? 'current'
         const id = `compaction:${compactionId}`
         if (type === 'context.compaction.started') {
-            // The start is meta-only; the old Web renders nothing for it.
-            this.countNoop(type)
+            // A compaction running is said in the conversation — one status
+            // line under the live turn, replaced by its outcome when the
+            // boundary lands (the old Web showed nothing until it ended).
+            this.emitSyntheticMessage(
+                sessionId,
+                `compaction-started:${compactionId}`,
+                ts,
+                this.legacyEventEnvelope({ type: 'compaction-started', compactionId })
+            )
             return
         }
         if (type === 'context.compaction.summary') {
@@ -1248,6 +1255,7 @@ export class CoreEventHub {
             return
         }
         if (type === 'context.compaction.completed') {
+            this.clearCompactionStarted(sessionId, compactionId)
             const summary = this.compactionMap(sessionId).get(compactionId) ?? ''
             const data: Record<string, unknown> = { type: 'compact-summary', compactionId, summary }
             const tokensBefore = finiteNumber(payload.tokensBefore)
@@ -1258,6 +1266,7 @@ export class CoreEventHub {
             return
         }
         if (type === 'context.compaction.failed') {
+            this.clearCompactionStarted(sessionId, compactionId)
             const error = nonEmptyString(payload.error) ?? 'unknown error'
             this.emitSyntheticMessage(
                 sessionId,
@@ -1266,6 +1275,19 @@ export class CoreEventHub {
                 this.legacyEventEnvelope({ type: 'error', message: `Context compaction failed: ${error}` })
             )
         }
+    }
+
+    /** The outcome is in: take the running line out of the conversation. */
+    private clearCompactionStarted(sessionId: string, compactionId: string): void {
+        const startedId = `compaction-started:${compactionId}`
+        if (!this.syntheticMap(sessionId).has(startedId)) return
+        this.syntheticMap(sessionId).delete(startedId)
+        this.syntheticCreatedMap(sessionId).delete(startedId)
+        this.emit({
+            type: 'message-cancelled',
+            sessionId,
+            messageId: startedId
+        } as unknown as SyncEvent)
     }
 
     private handleUsageEvent(sessionId: string, payload: Record<string, unknown>, event: Record<string, unknown>): void {
@@ -1537,6 +1559,14 @@ export class CoreEventHub {
                     at,
                     id: `compaction:${compId}`,
                     content: this.legacyEventEnvelope({ type: 'error', message: `Context compaction failed: ${error ?? 'unknown error'}` })
+                })
+                return
+            }
+            if (status === 'started') {
+                entries.push({
+                    at,
+                    id: `compaction-started:${compId}`,
+                    content: this.legacyEventEnvelope({ type: 'compaction-started', compactionId: compId })
                 })
                 return
             }

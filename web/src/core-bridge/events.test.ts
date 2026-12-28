@@ -1327,25 +1327,32 @@ describe('W1.6 extended events — goal / error / compaction / usage', () => {
     it('context.compaction.* builds one compact-summary row and folds failures', () => {
         const h = createHubHarness()
         h.hub.handleBerryEvent('s1', fixtureBerryEvent({ type: 'context.compaction.started', compactionId: 'cmp-1' }, { seq: 1, timestamp: 1_000 }))
-        expect(emitted(h)).toHaveLength(0)
-        expect(h.hub.diagnostics.noopEventTypes.get('context.compaction.started')).toBe(1)
+        // The start is said in the conversation: one status line, replaced
+        // by the outcome when the boundary lands.
+        expect(received(h)).toHaveLength(1)
+        expect(received(h)[0]!.message!.id).toBe('compaction-started:cmp-1')
+        expect(received(h)[0]!.message!.content).toEqual({
+            role: 'agent',
+            content: { type: 'event', data: { type: 'compaction-started', compactionId: 'cmp-1' } }
+        })
 
         h.hub.handleBerryEvent('s1', fixtureBerryEvent(compactionSummaryPayloadFixture as unknown as Record<string, unknown>, { seq: 2, timestamp: 1_100 }))
-        expect(received(h)[0]!.message).toMatchObject({ id: 'compaction:cmp-1' })
-        expect(received(h)[0]!.message!.content).toEqual({
+        expect(received(h)[1]!.message).toMatchObject({ id: 'compaction:cmp-1' })
+        expect(received(h)[1]!.message!.content).toEqual({
             role: 'agent',
             content: { type: 'event', data: { type: 'compact-summary', compactionId: 'cmp-1', summary: 'Earlier turns summarized' } }
         })
 
         h.hub.handleBerryEvent('s1', fixtureBerryEvent(compactionCompletedPayloadFixture as unknown as Record<string, unknown>, { seq: 3, timestamp: 1_200 }))
-        expect(received(h)[1]!.message!.content).toEqual({
+        expect(emitted(h)).toContainEqual({ type: 'message-cancelled', sessionId: 's1', messageId: 'compaction-started:cmp-1' })
+        expect(received(h)[2]!.message!.content).toEqual({
             role: 'agent',
             content: { type: 'event', data: { type: 'compact-summary', compactionId: 'cmp-1', summary: 'Earlier turns summarized', tokensBefore: 9_000, tokensAfter: 2_000 } }
         })
 
         h.hub.handleBerryEvent('s1', fixtureBerryEvent({ type: 'context.compaction.failed', compactionId: 'cmp-2', error: 'boom' }, { seq: 4, timestamp: 1_300 }))
-        expect(received(h)[2]!.message).toMatchObject({ id: 'compaction:cmp-2' })
-        expect(received(h)[2]!.message!.content).toEqual({
+        expect(received(h)[3]!.message).toMatchObject({ id: 'compaction:cmp-2' })
+        expect(received(h)[3]!.message!.content).toEqual({
             role: 'agent',
             content: { type: 'event', data: { type: 'error', message: 'Context compaction failed: boom' } }
         })
