@@ -6,14 +6,15 @@
 #       冒烟不过也是回滚：「起来了但会话建不出来」不该等用户去发现（host/hub-smoke.py，不调用模型）。
 #
 # 用法：
-#   hub-swap.sh --dir <目录> --label <标签> [--commit <sha>] [--no-backup] [--no-smoke] [--dry-run]
+#   hub-swap.sh --dir <目录> --label <标签> [--commit <sha>] [--expect-live <构建>] [--no-backup] [--no-smoke] [--dry-run]
 #   hub-swap.sh --status        现状：在跑的构建、last-good、库里最大的迁移、台账
 #   hub-swap.sh --smoke         只对正在跑的中枢做一轮 API 冒烟（随时可用）
 #   <目录> 里要有：berry-hub、SHA256SUMS、migrations/（与二进制同一个提交的迁移文件，deploy-hub.sh 会放进去）、
 #   berry-importer（可选，有就一并换）、backup.sh（可选，缺了就不备份）、host/hub-smoke.py（可选，缺了就不做冒烟）。
 #   --dry-run 只做预检：没有 berry-hub 也可以，用来在构建之前先看一份迁移目录能不能上生产。
+#   --expect-live <构建>  拿到锁之后核对的线上构建（deploy-hub.sh 上传前从 /health 读到的）：对不上就不换。
 # 退出码：0 换好并健康；1 新构建没过门禁、已回滚；2 回滚后仍不健康，或主机/数据库异常，需要人看；
-#         3 迁移预检不过（没有换）；4 另一个换装正在进行；5 参数或文件不对。
+#         3 迁移预检不过，或换装开始后线上构建变了（没有换）；4 另一个换装正在进行；5 参数或文件不对。
 set -euo pipefail
 
 # 默认值是生产主机上的路径；BERRY_HUB_* 覆盖只给 selftest.sh（沙盒）用。
@@ -104,16 +105,17 @@ if [ "${1:-}" = "--smoke" ]; then
 fi
 
 # ---------- arguments ----------
-DIR=; LABEL=; COMMIT=; BACKUP=1; DRY=0; SMOKE=1; NEW_SHA=unknown
+DIR=; LABEL=; COMMIT=; BACKUP=1; DRY=0; SMOKE=1; NEW_SHA=unknown; EXPECT_LIVE=
 while [ $# -gt 0 ]; do
   case "$1" in
     --dir) DIR="${2:?}"; shift 2 ;;
     --label) LABEL="${2:?}"; shift 2 ;;
     --commit) COMMIT="${2:?}"; shift 2 ;;
+    --expect-live) EXPECT_LIVE="${2:?}"; shift 2 ;;
     --no-backup) BACKUP=0; shift ;;
     --no-smoke) SMOKE=0; shift ;;
     --dry-run) DRY=1; shift ;;
-    -h|--help) sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) fail 5 "未知参数：$1" ;;
   esac
 done
@@ -133,6 +135,21 @@ T_START=$(date +%s)
 # ---------- the lock: one swap at a time ----------
 exec 9>"$LOCK" || fail 2 "打不开锁 $LOCK"
 flock -n 9 || fail 4 "另一个换装正在进行（$LOCK）"
+
+# ---------- the live build is the one this deploy started from ----------
+# deploy-hub.sh 把上传前 /health 报的构建传进来（--expect-live）。上传要一分钟，这期间另一个换装可能已经
+# 完成：那时这里带来的构建落后于线上，换上去就是把别人刚上的改动顶掉。对不上就不换。
+# 中枢不回答 /health 时不拦（停机中的换装必须能走）；线上已经是这次要上的提交也不拦（走下面的「已在跑」）。
+running_build() { curl -fsS -m 3 "$HEALTH_URL" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("build") or "")' 2>/dev/null || echo ""; }
+if [ -n "$EXPECT_LIVE" ]; then
+  RUNNING_BUILD=$(running_build)
+  if [ -z "$RUNNING_BUILD" ]; then
+    echo "⚠ 中枢不回答 $HEALTH_URL，无法核对换装开始时的构建（$EXPECT_LIVE）"
+  elif [ "$RUNNING_BUILD" != "$EXPECT_LIVE" ] && { [ -z "${COMMIT:-}" ] || case "$COMMIT" in "$RUNNING_BUILD"*) false ;; *) true ;; esac; }; then
+    ledger refused "live-build-changed expected=$EXPECT_LIVE running=$RUNNING_BUILD"
+    fail 3 "换装开始后线上构建变了：开始时是 $EXPECT_LIVE，现在是 $RUNNING_BUILD——另一个换装先完成了，这次带来的构建可能落后于它。没有换：重新运行 deploy-hub.sh，从新的 tip 构建。"
+  fi
+fi
 
 load_db_env || fail 2 "读不到 $ENV_FILE 里的 BERRY_HUB_MYSQL_URL"
 APPLIED=$(db "select version, HEX(checksum) from _sqlx_migrations where success = 1 order by version") || fail 2 "连不上数据库或读不到 _sqlx_migrations"

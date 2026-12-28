@@ -5,7 +5,9 @@
 # 自己的工作树出构建、手工 install + restart、换完不看日志：构建落后于数据库、带重复的迁移编号、
 # 或者从落后于 tip 的树出构建把别人的改动顶掉。这个脚本把这件事收成一条命令：
 #   1. 只从 refs/heads/rust-rewrite 的当前 tip 开一个干净的工作树构建（不带任何未提交改动）；
-#   2. 构建期间 tip 动了就停（除非 --allow-stale）——别人刚部署的东西不能被旧构建顶掉；
+#   2. tip 动了就停（构建之后、上传之后各看一次；除非 --allow-stale），并且线上的构建必须是这次要上的提交的
+#      祖先、换装时主机侧拿到锁后再核对一次线上没被别人换过（hub-swap.sh --expect-live）——
+#      别人刚部署的东西不能被旧构建顶掉；
 #   3. 主机侧 hub-swap.sh：迁移预检（对生产库逐条比 SHA-384，不过就不换）→ 锁 → 备份 →
 #      留回滚件 → 换 → 健康门禁（本机 /health、公网 /health、401、库里的迁移号）→ API 冒烟（机器回连、
 #      WebSocket 握手、会话列表、建一个临时会话再删掉；不调用模型）→ 不过就回滚 → 台账。
@@ -29,6 +31,7 @@
 # 环境变量：
 #   CARGO_TARGET_DIR  默认 ~/.cargo-target-deploy（私有，不和别的会话的构建抢锁）
 #   BERRY_HUB_SSH_HOST / BERRY_HUB_SSH_JUMP / BERRY_HUB_SSH_KEY   见 lib/hub-ssh.sh
+#   BERRY_HUB_PUBLIC_URL   读线上构建用的站点地址（默认 https://berry.ucyy.cn）
 set -euo pipefail
 export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:/opt/homebrew/bin:$PATH"
 
@@ -37,6 +40,8 @@ RUST_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 REPO_DIR="$(cd "$RUST_DIR/.." && pwd)"
 # shellcheck source=lib/hub-ssh.sh
 . "$SCRIPT_DIR/lib/hub-ssh.sh"
+# shellcheck source=lib/deploy-guard.sh
+. "$SCRIPT_DIR/lib/deploy-guard.sh"
 
 LABEL=; CHECK_ONLY=0; BUILD_ONLY=0; BACKUP=1; SMOKE=1; ALLOW_STALE=0
 ROLLBACK=0; TO=""; LIST=0; DRY_RUN=0; NOTE=""
@@ -55,7 +60,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY_RUN=1; shift ;;
     --note) NOTE="${2:?}"; shift 2 ;;
     --note=*) NOTE="${1#*=}"; shift ;;
-    -h|--help) sed -n '2,37p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,34p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "未知参数：$1" >&2; exit 2 ;;
   esac
 done
@@ -152,23 +157,32 @@ if [ "$BUILD_ONLY" = 1 ]; then
   echo "✔ 只构建：$D（berry-hub、migrations/、BUILD_INFO）"; trap - EXIT; cleanup; exit 0
 fi
 
-# ---------- 构建期间 tip 动了？ ----------
-NOW_TIP=$(hub_tip "$REPO_DIR")
-if [ "$NOW_TIP" != "$TIP" ]; then
-  [ "$ALLOW_STALE" = 1 ] || die "构建期间分支 tip 动了（$TIP → $NOW_TIP）：重新运行，从新的 tip 构建；明知会顶掉别人的改动才用 --allow-stale"
-  echo "  ⚠ 分支 tip 已是 $NOW_TIP，按 --allow-stale 仍部署 $TIP"
-fi
+# ---------- tip 动了？（构建之后、上传之后各看一次：上传要一分钟，还断过） ----------
+tip_moved() {  # tip_moved <哪一步之后>
+  local now_tip; now_tip=$(hub_tip "$REPO_DIR")
+  [ "$now_tip" = "$TIP" ] && return 0
+  [ "$ALLOW_STALE" = 1 ] || die "$1分支 tip 动了（$TIP → $now_tip）：重新运行，从新的 tip 构建；明知会顶掉别人的改动才用 --allow-stale"
+  echo "  ⚠ $1分支 tip 已是 $now_tip，按 --allow-stale 仍部署 $TIP"
+}
+tip_moved "构建期间"
+
+# ---------- 线上的构建必须是这次要上的提交的祖先（上传之前读 /health，换装时主机侧再核对一次） ----------
+LIVE_BUILD=$(live_build "${BERRY_HUB_PUBLIC_URL:-https://berry.ucyy.cn}")
+live_build_is_ancestor "$REPO_DIR" "$LIVE_BUILD" "$TIP" || die "没有上传、没有换：先把线上构建的来历看清楚（上面说了怎么看）"
 
 # ---------- 上传 + 换装 ----------
 hub_ssh_setup
 STAGE="/root/berry-stage/deploy-$LABEL-$STAMP"
 echo "== 上传到 $STAGE"
 hub_tar_to "$D" "$STAGE"
-# 主机侧脚本和备份脚本与构建一起走：换装用的永远是这次提交里的那一份
-mkdir -p "$OUT/scripts/host"; cp "$SCRIPT_DIR/host/hub-swap.sh" "$SCRIPT_DIR/host/hub-smoke.py" "$OUT/scripts/host/"; cp "$SCRIPT_DIR/backup.sh" "$OUT/scripts/"
+# 主机侧脚本和备份脚本与构建一起走：换装用的永远是这次提交（tip 工作树）里的那一份，不是运行这个脚本的目录里的
+TIP_SCRIPTS="$WT/rust/deploy/scripts"
+mkdir -p "$OUT/scripts/host"; cp "$TIP_SCRIPTS/host/hub-swap.sh" "$TIP_SCRIPTS/host/hub-smoke.py" "$OUT/scripts/host/"; cp "$TIP_SCRIPTS/backup.sh" "$OUT/scripts/"
 hub_tar_to "$OUT/scripts" "$STAGE"
 FLAGS=(); [ "$BACKUP" = 1 ] || FLAGS+=(--no-backup); [ "$SMOKE" = 1 ] || FLAGS+=(--no-smoke)
-echo "== 换装（主机侧 hub-swap.sh）"
+if [ -n "$LIVE_BUILD" ]; then FLAGS+=(--expect-live "$LIVE_BUILD"); fi
+tip_moved "上传期间"
+echo "== 换装（主机侧 hub-swap.sh；线上现在是 ${LIVE_BUILD:-不回答 /health}）"
 set +e
 "${HUB_SSH[@]}" "bash '$STAGE/host/hub-swap.sh' --dir '$STAGE' --label '$LABEL' --commit '$TIP' ${FLAGS[*]:-}"
 rc=$?
@@ -177,7 +191,9 @@ set -e
 case "$rc" in
   0) echo "✔ 中枢已是 $LABEL（$TIP）。回滚件 berry-hub.prev-$LABEL，台账 /opt/berry-rust/deploys.log"; rm -rf "$OUT" ;;
   1) echo "✗ 新构建没有过门禁，已回滚；中枢日志见上。修好后重新运行。" ;;
-  3) echo "✗ 迁移预检不过，没有换。修迁移目录（迁移只增不改：不改内容、不换编号、不删文件），提交后重新运行。" ;;
+  3) echo "✗ 主机侧拒绝换装、没有换：迁移预检不过（迁移只增不改：不改内容、不换编号、不删文件），或上传期间线上构建被别人换了（重新运行，从新的 tip 构建）。原因见上面那一行。" ;;
+  4) echo "✗ 另一个换装正在进行，稍后再试。" ;;
+  5) echo "✗ 上传的目录或参数不对，没有换。" ;;
   *) echo "✗ 退出码 $rc，需要人看主机：journalctl -u berry-rust-hub -n 50" ;;
 esac
 exit "$rc"

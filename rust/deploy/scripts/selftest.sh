@@ -5,10 +5,12 @@
 #
 # 覆盖（2026-12-28 复盘里「部署脚本没有自测」的欠账）：
 #   1) backup.sh        清单 SHA256SUMS 可验；备份根目录名以 berry- 开头时裁剪不删根（12-27 删根事故回归）
-#   2) host/hub-swap.sh 迁移预检（--dry-run）：对得上放行；重号 / 改内容 / 库里有而构建没有 / 同内容换号 → 退出码 3
+#   2) host/hub-swap.sh 迁移预检（--dry-run）：对得上放行；重号 / 改内容 / 库里有而构建没有 / 同内容换号 → 退出码 3；
+#                      真换一遍（假 systemctl/curl/mysql）：--expect-live 与线上一致 → 换好（0）；上传期间线上构建变了 → 拒绝（3，没有换）
 #   3) host/web-swap.sh 换装成功；线上入口变了拒绝（3）；换后核对不过自动回滚（1）
 #   4) host/hub-rollback.sh  迁移快照对账（不一致拒绝 3）；回滚成功换二进制、留 rollback-from、写台账
 #   5) restore-drill.sh 参数校验（真演练要 docker，由它自己挡）
+#   6) lib/deploy-guard.sh  线上构建必须是待上提交的祖先（临时 git 仓库）：祖先放行；别的分支上的拒绝；对不上提交的只提示
 #
 # 需要 GNU coreutils（sha384sum、flock）与 python3——CI 的 ubuntu job 与主机上跑；macOS 上 hub-swap 的
 # sha384sum 用例会被跳过（主机脚本本来也只在主机上跑）。
@@ -140,6 +142,62 @@ EOF
   applied_row "$t/e/migrations/0001_one.sql" 1 > "$t/applied.tsv"
   expect_rc 3 "同内容换号（旧的打过、新的再来一遍）→ 拒绝" hs --dir "$t/e" --label e --dry-run
 
+  # F) 真换一遍（不 --dry-run）：假的 systemctl / journalctl / curl（/health 报 FAKE_HUB_BUILD）/
+  #    mysql（max(version) 答 2，其余吐已应用行）。
+  make_stage "$t/f"
+  printf 'CREATE TABLE a (id INT);\n' > "$t/f/migrations/0001_a.sql"
+  printf 'CREATE TABLE b (id INT);\n' > "$t/f/migrations/0002_b.sql"
+  { applied_row "$t/f/migrations/0001_a.sql" 1; applied_row "$t/f/migrations/0002_b.sql" 2; } > "$t/applied.tsv"
+  printf '#!/usr/bin/env bash\ncase "${1:-}" in\n  is-active) echo active ;;\n  show) echo 0 ;;\n  *) exit 0 ;;\nesac\n' > "$t/fake/systemctl"
+  printf '#!/usr/bin/env bash\necho "(fake log)"\n' > "$t/fake/journalctl"
+  cat > "$t/fake/mysql" <<MYEOF
+#!/usr/bin/env bash
+case "\$*" in
+  *max\\(version\\)*) echo 2 ;;
+  *description*) echo b ;;
+  *) cat "$t/applied.tsv" ;;
+esac
+MYEOF
+  cat > "$t/fake/curl" <<'CURL'
+#!/usr/bin/env bash
+has_w=0; is_post=0
+for a in "$@"; do case "$a" in *http_code*) has_w=1 ;; POST) is_post=1 ;; esac; done
+if [ "$has_w" = 1 ]; then
+  if [ "$is_post" = 1 ]; then echo 401; else echo 200; fi
+else
+  echo "{\"status\":\"ok\",\"version\":\"x\",\"dbOk\":true,\"build\":\"${FAKE_HUB_BUILD:-bbbb2222}\"}"
+fi
+CURL
+  chmod +x "$t/fake/"*
+  hsw() {  # 真换：跳过备份和冒烟（沙盒里没有 backup.sh / hub-smoke.py）
+    env PATH="$t/fake:$PATH" FAKE_HUB_BUILD="${FAKE_HUB_BUILD:-bbbb2222}" BERRY_HUB_BIN_DIR="$t/bin" BERRY_HUB_UNIT=berry-rust-hub.service \
+      BERRY_HUB_ENV_FILE="$t/hub.env" BERRY_HUB_MYSQL="$t/fake/mysql" BERRY_HUB_LEDGER="$t/deploys.log" \
+      BERRY_HUB_LOCK="$t/swap.lock" BERRY_HUB_HEALTH_URL="http://127.0.0.1:1/health" \
+      BERRY_HUB_PUBLIC_URL="http://127.0.0.1:1" BERRY_HUB_GATE_SECS=5 BERRY_HUB_GATE_SOAK=1 BERRY_HUB_MIGRATIONS_ROOT="$t/mig" \
+      bash "$SCRIPT_DIR/host/hub-swap.sh" --no-backup --no-smoke "$@"
+  }
+  FAKE_HUB_BUILD=aaaa1111
+  expect_rc 3 "上传期间线上构建变了（开始时 bbbb2222，现在 aaaa1111）→ 拒绝，没有换（exit 3）" \
+    hsw --dir "$t/f" --label f1 --commit cccc3333 --expect-live bbbb2222
+  if [ "$(cat "$t/bin/berry-hub")" = "live-build" ]; then ok "被拒绝的那次没有动二进制"; else bad "被拒绝的那次动了二进制"; fi
+  if [ "$(ls "$t/bin" | grep -vc '^berry-hub$')" = 0 ]; then ok "被拒绝的那次没有留回滚件"; else bad "被拒绝的那次留了回滚件：$(ls "$t/bin")"; fi
+  if grep -q "label=f1 .*result=refused live-build-changed" "$t/deploys.log" 2>/dev/null; then ok "台账记了 refused live-build-changed"; else bad "台账没有 refused 行"; fi
+
+  FAKE_HUB_BUILD=bbbb2222
+  expect_rc 0 "--expect-live 与线上一致 → 换好并通过门禁（exit 0）" hsw --dir "$t/f" --label f2 --commit bbbb2222 --expect-live bbbb2222
+  if [ "$(cat "$t/bin/berry-hub")" = "fake hub binary $t/f" ]; then ok "live 换成了新构建"; else bad "live 没换成新构建"; fi
+  if [ "$(cat "$t/bin/berry-hub.prev-f2" 2>/dev/null)" = "live-build" ]; then ok "旧构建留作 berry-hub.prev-f2"; else bad "没有留 berry-hub.prev-f2"; fi
+  if grep -q "label=f2 .*result=ok" "$t/deploys.log" 2>/dev/null; then ok "台账记了 ok"; else bad "台账没有 ok 行"; fi
+
+  # 上传期间别人把同一个提交先上了：线上已是这次要上的构建 → 不算「变了」，走下面的「已在跑，不换」
+  expect_rc 0 "线上已经是这次要上的提交 → 不拦，已在跑不换（exit 0）" hsw --dir "$t/f" --label f3 --commit bbbb2222 --expect-live aaaa1111
+  if [ "$(cat "$t/bin/berry-hub")" = "fake hub binary $t/f" ] && [ ! -e "$t/bin/berry-hub.prev-f3" ]; then ok "同一个提交先被别人上了时什么都没动"; else bad "同一个提交的重复换装动了东西"; fi
+
+  # 中枢不回答 /health（停机中）：无法核对，不拦；换上去后沙盒里等不到健康 → 门禁不过 → 换回原构建（exit 2）
+  rm -f "$t/fake/curl"; printf '#!/usr/bin/env bash\nexit 7\n' > "$t/fake/curl"; chmod +x "$t/fake/curl"
+  expect_rc 2 "中枢不回答 /health：不拦换装（沙盒里等不到健康 → exit 2），二进制没丢" hsw --dir "$t/f" --label f4 --commit bbbb2222 --expect-live aaaa1111
+  if [ "$(cat "$t/bin/berry-hub")" = "fake hub binary $t/f" ]; then ok "停机中的换装没被拦住，二进制还是完整的"; else bad "二进制丢了：$(cat "$t/bin/berry-hub")"; fi
+
   rm -rf "$t"
 }
 
@@ -268,12 +326,40 @@ test_restore_drill() {
   rm -rf "$t"
 }
 
+
+# ------------------------------------------------------ 6) lib/deploy-guard.sh
+test_deploy_guard() {
+  echo "== 6) lib/deploy-guard.sh（线上构建必须是待上提交的祖先；临时 git 仓库）"
+  # shellcheck source=lib/deploy-guard.sh
+  . "$SCRIPT_DIR/lib/deploy-guard.sh"
+  local t; t="$(mktemp -d "${TMPDIR:-/tmp}/berry-selftest-guard.XXXXXX")"
+  local g; g=(git -C "$t" -c user.name=selftest -c user.email=selftest@local)
+  git -C "$t" init -q -b rust-rewrite 2>/dev/null || git -C "$t" init -q
+  "${g[@]}" commit -q --allow-empty -m c1
+  "${g[@]}" commit -q --allow-empty -m c2
+  local c1 c2; c2=$(git -C "$t" rev-parse --short=8 HEAD); c1=$(git -C "$t" rev-parse --short=8 HEAD~1)
+  "${g[@]}" checkout -q -b side
+  "${g[@]}" commit -q --allow-empty -m s1
+  local side; side=$(git -C "$t" rev-parse --short=8 HEAD)
+  "${g[@]}" checkout -q rust-rewrite
+  "${g[@]}" commit -q --allow-empty -m c3
+  local tip; tip=$(git -C "$t" rev-parse HEAD)
+  expect_rc 0 "线上是 tip 的祖先（$c1）→ 放行" live_build_is_ancestor "$t" "$c1" "$tip"
+  expect_rc 0 "线上是 tip 的直接前一个（$c2）→ 放行" live_build_is_ancestor "$t" "$c2" "$tip"
+  expect_rc 0 "线上构建在仓库里对不上提交（旧标签）→ 只提示，不拦" live_build_is_ancestor "$t" zzzz0000 "$tip"
+  expect_rc 0 "中枢不回答 /health（空）→ 不拦" live_build_is_ancestor "$t" "" "$tip"
+  expect_rc 1 "线上的构建在别的分支上（$side）→ 拒绝" live_build_is_ancestor "$t" "$side" "$tip"
+  expect_rc 2 "待上提交在仓库里不存在 → 2" live_build_is_ancestor "$t" "$c1" 0000000000000000000000000000000000000000
+  rm -rf "$t"
+}
+
 echo "== 部署 / 迁移脚本自测（沙盒）"
 test_backup
 test_hub_swap
 test_web_swap
 test_hub_rollback
 test_restore_drill
+test_deploy_guard
 echo ""
 if [ "$FAILED" = 0 ]; then
   echo "PASS: selftest $PASSED 项通过"
