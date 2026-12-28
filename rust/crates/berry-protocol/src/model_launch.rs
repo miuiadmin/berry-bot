@@ -1080,6 +1080,10 @@ pub struct ModelCallAuditRow {
     pub bytes_in: i64,
     pub bytes_out: i64,
     pub ms: i64,
+    /// How long the call waited for the gateway's first byte — the first
+    /// token on a stream; `None` when no byte came.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_byte_ms: Option<i64>,
 }
 
 /// `GET /api/v1/model-catalog/calls`.

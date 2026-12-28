@@ -804,3 +804,7 @@
 - **ACP `auto` 模式也过阀**：不在阀内的照旧自动放行（`resolvedBy: "runner_auto"`），阀内的改为问人。
 - 每个会话最多 300 条规则（旧的先去）；`PermissionBroker::with_state_dir` 才落盘（线上 runner 的 ws 路径），`new()` 只在内存里（测试、裸 TurnRunner）。
 - 规则跟着机器走：会话在哪台机器跑，规则就在哪台机器的 runner 里；换机器（交接）不带走。
+
+## 24. 调用审计记首字节（2026-12-29 凌晨，迁移 `0029_model_call_first_byte`）
+
+`model_call_audit` 多一列 `first_byte_ms`（`ModelCallAuditRow.firstByteMs`，`GET /api/v1/model-catalog/calls` 原样带出）：从中枢转发开始，到网关回第一个 body 字节（流式就是首 token）的毫秒数；没等到任何字节的调用（拒转、没答出来就断）为空。`ms` 仍是整次调用的时长——此前分不出「网关首 token 慢」和「流本身长」。不足 1 ms 就答完的调用记 0（内部用 -1 表示「还没来」）。空的 200/404（`count_tokens` 的 optional-miss）没有字节，也为空。residual-latency-9 到此关掉。

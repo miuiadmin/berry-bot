@@ -285,6 +285,9 @@ struct CallRecord {
     started: Instant,
     bytes_in: Arc<AtomicI64>,
     bytes_out: Arc<AtomicI64>,
+    /// Ms to the gateway's first byte; -1 until one came (a call can be
+    /// answered in under a millisecond, so 0 is a real time).
+    first_byte: AtomicI64,
     written: Mutex<bool>,
     /// A call to an interface a gateway may simply not have (Claude Code's
     /// `count_tokens`): a 404 to it is recorded as an optional miss, not a
@@ -318,10 +321,12 @@ impl CallRecord {
                 bytes_in: 0,
                 bytes_out: 0,
                 ms: 0,
+                first_byte_ms: None,
             },
             started: Instant::now(),
             bytes_in,
             bytes_out,
+            first_byte: AtomicI64::new(-1),
             written: Mutex::new(false),
             optional_interface: false,
         }
@@ -347,6 +352,8 @@ impl CallRecord {
         row.bytes_in = self.bytes_in.load(Ordering::Relaxed);
         row.bytes_out = self.bytes_out.load(Ordering::Relaxed);
         row.ms = self.started.elapsed().as_millis() as i64;
+        let first_byte = self.first_byte.load(Ordering::Relaxed);
+        row.first_byte_ms = (first_byte >= 0).then_some(first_byte);
         let store = self.store.clone();
         tokio::spawn(async move {
             if let Err(err) = store.insert_model_call(&row).await {
@@ -1768,6 +1775,14 @@ fn answer_body(mut pieces: Pin<Box<dyn Stream<Item = Piece> + Send>>, record: Ca
                     record
                         .bytes_out
                         .fetch_add(bytes.len() as i64, Ordering::Relaxed);
+                    // The first byte is the one that says how long the gateway
+                    // made the model wait; the rest is the stream's own length.
+                    let _ = record.first_byte.compare_exchange(
+                        -1,
+                        record.started.elapsed().as_millis() as i64,
+                        Ordering::Relaxed,
+                        Ordering::Relaxed,
+                    );
                     Poll::Ready(Some(Ok(bytes)))
                 }
                 Poll::Ready(Some(Piece::Ended)) => {

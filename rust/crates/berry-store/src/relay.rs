@@ -71,6 +71,7 @@ fn call_from_row(row: &MySqlRow) -> Result<ModelCallAuditRow> {
         bytes_in: row.try_get("bytes_in")?,
         bytes_out: row.try_get("bytes_out")?,
         ms: row.try_get("ms")?,
+        first_byte_ms: row.try_get("first_byte_ms")?,
     })
 }
 
@@ -173,8 +174,8 @@ impl Store {
 
     pub async fn insert_model_call(&self, call: &ModelCallAuditRow) -> Result<()> {
         sqlx::query(
-            "INSERT INTO model_call_audit (at_ms, session_id, caller, provider, gateway, model, outcome, reason, reason_code, status, bytes_in, bytes_out, ms) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO model_call_audit (at_ms, session_id, caller, provider, gateway, model, outcome, reason, reason_code, status, bytes_in, bytes_out, ms, first_byte_ms) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(call.at)
         .bind(call.session_id.as_deref())
@@ -189,6 +190,7 @@ impl Store {
         .bind(call.bytes_in)
         .bind(call.bytes_out)
         .bind(call.ms)
+        .bind(call.first_byte_ms)
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -205,7 +207,7 @@ impl Store {
         let rows = match machine.map(str::trim).filter(|m| !m.is_empty()) {
             Some(machine) => {
                 sqlx::query(
-                    "SELECT at_ms, session_id, caller, provider, gateway, model, outcome, reason, reason_code, status, bytes_in, bytes_out, ms \
+                    "SELECT at_ms, session_id, caller, provider, gateway, model, outcome, reason, reason_code, status, bytes_in, bytes_out, ms, first_byte_ms \
                      FROM model_call_audit WHERE caller = ? ORDER BY id DESC LIMIT ?",
                 )
                 .bind(machine)
@@ -215,7 +217,7 @@ impl Store {
             }
             None => {
                 sqlx::query(
-                    "SELECT at_ms, session_id, caller, provider, gateway, model, outcome, reason, reason_code, status, bytes_in, bytes_out, ms \
+                    "SELECT at_ms, session_id, caller, provider, gateway, model, outcome, reason, reason_code, status, bytes_in, bytes_out, ms, first_byte_ms \
                      FROM model_call_audit ORDER BY id DESC LIMIT ?",
                 )
                 .bind(limit)

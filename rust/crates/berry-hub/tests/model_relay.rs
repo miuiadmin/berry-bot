@@ -806,6 +806,35 @@ async fn a_session_reaches_its_gateway_through_the_relay_with_its_token() {
         !rows.iter().any(|row| row["reasonCode"] == "bad-request"),
         "a broken body is not a bad request"
     );
+    // An answered call says when the gateway's first byte came — not later
+    // than the call itself; one refused before any gateway was asked does not.
+    let answered = rows
+        .iter()
+        .filter(|row| row["end"] == "ok" && row["bytesOut"].as_i64().unwrap_or(0) > 0)
+        .collect::<Vec<_>>();
+    assert!(
+        !answered.is_empty(),
+        "an answered call is on record: {rows:?}"
+    );
+    for row in &answered {
+        let first = row["firstByteMs"]
+            .as_i64()
+            .unwrap_or_else(|| panic!("an answered call says when its first byte came: {row}"));
+        assert!(first <= row["ms"].as_i64().unwrap(), "{row}");
+    }
+    // An answer with no body (count_tokens' 404) had no byte to time.
+    assert!(
+        rows.iter()
+            .filter(|row| row["end"] == "ok" && row["bytesOut"].as_i64() == Some(0))
+            .all(|row| row["firstByteMs"].is_null()),
+        "an empty answer has no first byte: {rows:?}"
+    );
+    for row in rows.iter().filter(|row| row["end"] == "refused") {
+        assert!(
+            row["firstByteMs"].is_null(),
+            "a refused call got no byte: {row}"
+        );
+    }
     let count_tokens = rows
         .iter()
         .find(|row| row["reasonCode"] == "optional-miss")
