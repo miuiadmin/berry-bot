@@ -1642,14 +1642,13 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
             ? 'before'
             : (afterSeq !== null || afterAt !== null ? 'after' : 'latest')
     const bridge = ctx.facade.ensureBridge(ctx.token)
-    // Latest pages move the read watermark, so they must cut at a fresh head:
-    // a cached DTO's `lastSeq` can lag behind the page and the old Web would
-    // take the session as read only up to where it was already read.
-    const dto = direction === 'latest'
-        ? await fetchSessionDto(ctx, bridge, sessionId)
-        : await ensureSessionDto(ctx, bridge, sessionId)
+    // Use the cached DTO when one exists: a fresh GET /sessions/{id} on every
+    // latest page was one serial round trip before the timeline page on every
+    // cold/warm open. The timeline response itself carries the fresh epoch and
+    // journal head; `readThroughRevision` is taken from its `lastSeq` below.
+    const dto = await ensureSessionDto(ctx, bridge, sessionId)
     const vm = viewFor(bridge, sessionId)
-    const epoch = dto.epoch || vm?.raw.epoch || 0
+    let epoch = dto.epoch || vm?.raw.epoch || 0
     const now = ctx.facade.now()
 
     // A position-only cursor from before the timeline (or a caller without a
@@ -1703,6 +1702,8 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
         if (hash) message.rowHash = hash
     }
 
+    const responseEpoch = asFiniteNumber(raw.epoch)
+    if (responseEpoch !== null) epoch = responseEpoch
     const nextBeforeSeq = timelineCursorSeq(raw.nextBefore)
     const nextAfterSeq = timelineCursorSeq(raw.nextAfter)
     const firstAt = messages.length > 0 ? timelineAt(messages[0]!) : null
@@ -1762,7 +1763,7 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
             // watermark on. The watermark itself is never the receipt: handed
             // back, a session could be opened for ever and its new activity
             // would never count as read.
-            readThroughRevision: Math.max(0, Math.trunc(dto.lastSeq))
+            readThroughRevision: Math.max(0, Math.trunc(lastSeq ?? dto.lastSeq))
         }
         return { body: { messages, page } }
     }

@@ -49,12 +49,9 @@ describe('a page told that another shell is now served', () => {
         expect(decideShellReaction({ entry: null, running, visibility: 'visible', composing: false })).toBe('stay')
     })
 
-    it('reloads itself when the person is not looking or not writing', () => {
+    it('reloads itself only when the person is not looking, and asks when the page is in view', () => {
         expect(decideShellReaction({ entry: NEW, running, visibility: 'hidden', composing: true })).toBe('reload')
-        expect(decideShellReaction({ entry: NEW, running, visibility: 'visible', composing: false })).toBe('reload')
-    })
-
-    it('asks while the person is writing', () => {
+        expect(decideShellReaction({ entry: NEW, running, visibility: 'visible', composing: false })).toBe('ask')
         expect(decideShellReaction({ entry: NEW, running, visibility: 'visible', composing: true })).toBe('ask')
     })
 
@@ -81,8 +78,10 @@ describe('the activated worker and its pages', () => {
         expect(decideClientAction({ visibilityState: 'visible', current: true, answered: true })).toBe('leave')
         expect(decideClientAction({ visibilityState: 'hidden', current: false, answered: true })).toBe('reload')
         expect(decideClientAction({ visibilityState: 'visible', current: false, answered: true })).toBe('tell')
-        // A page that does not answer the ping cannot be told anything: reload it through the worker even in view.
-        expect(decideClientAction({ visibilityState: 'visible', current: false, answered: false })).toBe('reload')
+        // A page that does not answer the ping cannot be told anything. A hidden one is brought
+        // over; a visible one is left alone — force-navigating it restarted the app under a busy
+        // main thread (possibly already on the new shell).
+        expect(decideClientAction({ visibilityState: 'visible', current: false, answered: false })).toBe('leave')
         expect(decideClientAction({ visibilityState: 'hidden', current: false, answered: false })).toBe('reload')
     })
 
@@ -120,11 +119,10 @@ describe('the activated worker and its pages', () => {
             made('legacy-visible', 'visible', null),
         ]
         const result = await announceActivatedShell({ clients: { matchAll: async () => clients }, entry: NEW, answerWaitMs: 50 })
-        expect(result).toEqual({ reloaded: 2, told: 1 })
+        expect(result).toEqual({ reloaded: 1, told: 1 })
         expect(pings.sort()).toEqual(['current', 'legacy-visible', 'old-hidden', 'old-visible'])
         expect(navigations).toEqual([
             'old-hidden → https://berry.example/sessions/old-hidden',
-            'legacy-visible → https://berry.example/sessions/legacy-visible',
         ])
         expect(told).toEqual(['old-visible'])
     })

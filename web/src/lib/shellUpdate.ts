@@ -66,7 +66,9 @@ export function personIsComposing(doc: Document = document): boolean {
 export type ShellReaction = 'stay' | 'reload' | 'ask'
 
 /** What an open page does on `berry:shell-activated`: nothing when it already runs that shell; it reloads
- *  itself when the person is not looking or not writing, and asks otherwise. */
+ *  itself when the person is not looking, and asks when the page is in view. A visible page may be in the
+ *  middle of reading, opening a session or waiting on a turn — an automatic reload there reads as the app
+ *  refreshing under the reader, and on mobile a deploy landing mid-use used to repeat that reload. */
 export function decideShellReaction(context: {
     entry: string | null
     running: string | null
@@ -76,7 +78,7 @@ export function decideShellReaction(context: {
     if (context.entry === null) return 'stay'
     if (context.entry === context.running) return 'stay'
     if (context.visibility === 'hidden') return 'reload'
-    return context.composing ? 'ask' : 'reload'
+    return 'ask'
 }
 
 export type ClientAction = 'leave' | 'reload' | 'tell'
@@ -85,12 +87,16 @@ export type PageVisibility = 'hidden' | 'visible'
 
 /** What the activated worker does with one open page: nothing to one that already runs its shell; a page
  *  nobody is looking at is brought over by the worker itself; a page in view is told, and decides for itself.
- *  A page that did not answer the ping (`answered: false`) is one from before this protocol — it has no listener
- *  for `berry:shell-activated`, so telling it would be talking to nobody; the worker navigates it itself, whether
- *  it is in view or not. That page cannot be running the new shell and is already talking to the new hub. */
+ *  A page that did not answer the ping (`answered: false`) is one from before this protocol OR a page whose
+ *  main thread was busy past the answer wait: a hidden one is brought over by the worker itself; a visible one
+ *  is left alone (never force-navigated). An unanswered visible page may already be running the new shell —
+ *  navigating it then restarted the app under the person — and one from an older generation gets the new
+ *  shell on its next navigation. */
 export function decideClientAction(client: { visibilityState: PageVisibility; current: boolean; answered?: boolean }): ClientAction {
     if (client.current) return 'leave'
-    if (client.answered === false) return 'reload'
+    if (client.answered === false) {
+        return client.visibilityState === 'hidden' ? 'reload' : 'leave'
+    }
     return client.visibilityState === 'hidden' ? 'reload' : 'tell'
 }
 

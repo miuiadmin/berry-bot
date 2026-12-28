@@ -141,14 +141,11 @@ self.addEventListener('message', (event) => {
 // the ping listener), and tells a page in view, which reloads itself unless the
 // person is writing (lib/shellUpdate).
 self.addEventListener('activate', (event) => {
-    event.waitUntil(self.clients.claim())
-    // The pages are brought over once this generation is active, not inside the
-    // activate event: a navigation started while the worker is still activating
-    // is answered by the previous worker's cache-first handler, which hands the
-    // old shell back — the page we meant to bring over never moves.
-    setTimeout(() => {
-        void bringPagesOver()
-    }, 0)
+    // Claim the pages, then bring them over inside the activate lifetime. A bare
+    // setTimeout outside waitUntil can be killed with the worker before it runs
+    // (iOS/Safari), silently leaving open pages on the old shell. Navigations
+    // are network-first now, so answering after `claim()` is safe.
+    event.waitUntil(self.clients.claim().then(() => bringPagesOver()))
 })
 
 async function bringPagesOver(): Promise<void> {

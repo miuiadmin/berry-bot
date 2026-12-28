@@ -151,9 +151,14 @@ describe('useSessionTailFallback', () => {
             await act(async () => { await vi.advanceTimersByTimeAsync(ms) })
         }
 
-        it.each([true, false])('checks a busy session every 5s regardless of SSE health (%s)', async connected => {
+        it('checks a busy session every 5s when the stream is down, and leaves a live stream alone', async () => {
             queryClient.setQueryData(queryKeys.sessions, sessionRow(true, true))
-            render('sess-1', connected)
+            const live = render('sess-1', true)
+            await tick(30_000)
+            expect(syncTailMessages).not.toHaveBeenCalled()
+            live.unmount()
+
+            render('sess-1', false)
             await tick(4_999)
             expect(syncTailMessages).not.toHaveBeenCalled()
             await tick(10_001)
@@ -162,13 +167,21 @@ describe('useSessionTailFallback', () => {
             expect(recoverWindowAfterGapResume).not.toHaveBeenCalled()
         })
 
-        it.each([true, false])('checks an idle session every 15s without latest-page refresh (active=%s)', async active => {
+        it.each([true, false])('checks an idle session every 15s without latest-page refresh when the stream is down (active=%s)', async active => {
             queryClient.setQueryData(queryKeys.sessions, sessionRow(active, false))
-            render('sess-1', true)
+            render('sess-1', false)
             await tick(14_999)
             expect(syncTailMessages).not.toHaveBeenCalled()
             await tick(15_001)
             expect(syncTailMessages).toHaveBeenCalledTimes(2)
+            expect(recoverWindowAfterGapResume).not.toHaveBeenCalled()
+        })
+
+        it('does not poll an idle session while the live stream is connected', async () => {
+            queryClient.setQueryData(queryKeys.sessions, sessionRow(true, false))
+            render('sess-1', true)
+            await tick(60_000)
+            expect(syncTailMessages).not.toHaveBeenCalled()
             expect(recoverWindowAfterGapResume).not.toHaveBeenCalled()
         })
 
@@ -195,7 +208,7 @@ describe('useSessionTailFallback', () => {
             const observer = new QueryObserver(queryClient, { queryKey: key, queryFn, staleTime: Infinity })
             const stop = observer.subscribe(() => {})
             try {
-                render('sess-1', true)
+                render('sess-1', false)
                 await tick(SESSION_TAIL_BUSY_TICK_MS + 500)
                 expect(queryFn).toHaveBeenCalledTimes(1)
                 expect(queryClient.getQueryData(key)).toEqual(fresh)
@@ -258,7 +271,7 @@ describe('useSessionTailFallback', () => {
             queryClient.setQueryData(key, detail(true))
             const hook = render('sess-1')
             queryClient.setQueryData(key, detail(false))
-            hook.rerender({ id: 'sess-2', connected: true })
+            hook.rerender({ id: 'sess-2', connected: false })
             await tick(SESSION_TAIL_IDLE_MIN_GAP_MS)
             expect(recoverWindowAfterGapResume).not.toHaveBeenCalled()
             expect(syncTailMessages).toHaveBeenCalledExactlyOnceWith(api, 'sess-2')
@@ -269,7 +282,7 @@ describe('useSessionTailFallback', () => {
         })
 
         it('restarts the cadence on a bfcache wake, not an initial pageshow', async () => {
-            render('sess-1', true)
+            render('sess-1', false)
             window.dispatchEvent(new PageTransitionEvent('pageshow'))
             await tick(2_100)
             expect(syncTailMessages).not.toHaveBeenCalled()

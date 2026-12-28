@@ -37,10 +37,10 @@ export function useSessionTailFallback(options: {
     api: ApiClient | null
     sessionId: string | null
     queryClient: QueryClient
-    /** Stream health no longer suppresses foreground reconciliation. */
+    /** True while the global client stream is live for this session. */
     sseConnected?: boolean
 }): (event: SyncEvent) => void {
-    const { api, sessionId, queryClient } = options
+    const { api, sessionId, queryClient, sseConnected = false } = options
     const sessionIdRef = useRef(sessionId)
     sessionIdRef.current = sessionId
     const apiRef = useRef(api)
@@ -155,7 +155,11 @@ export function useSessionTailFallback(options: {
         }
         const schedule = () => {
             window.clearTimeout(timer)
-            if (!visible()) return
+            // A live stream delivers deltas and turn transitions itself; the
+            // periodic fallback poller would add two REST reads every 5s/15s on
+            // top of it. Wakes (visibility/online/bfcache) and the stream's own
+            // turn-end transition still reconcile once when needed.
+            if (!visible() || sseConnected) return
             const gap = thinking || pendingFinish ? SESSION_TAIL_BUSY_TICK_MS : SESSION_TAIL_IDLE_MIN_GAP_MS
             timer = window.setTimeout(() => {
                 if (visible()) check()
@@ -188,7 +192,7 @@ export function useSessionTailFallback(options: {
             window.removeEventListener('offline', wake)
             window.removeEventListener('pageshow', onPageShow)
         }
-    }, [api, sessionId, queryClient])
+    }, [api, sessionId, queryClient, sseConnected])
 
     return handleGlobalEvent
 }

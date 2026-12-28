@@ -420,7 +420,7 @@ describe('legacy route table — messages pagination (timeline cursor)', () => {
         expect(page).toMatchObject({
             direction: 'latest', limit: 20, epoch: 7, reset: false,
             nextBeforeSeq: 2, nextBeforeAt: 1020, snapshotHeadSeq: 3, snapshotHeadAt: 1030,
-            hasMore: true, readThroughRevision: 50
+            hasMore: true, readThroughRevision: 3
         })
         expect(page.nextAfterSeq).toBeNull()
         for (const message of messages) expect(typeof message.rowHash).toBe('string')

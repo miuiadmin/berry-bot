@@ -2075,8 +2075,9 @@ export function subscribeCoreEvents(options: CoreEventSubscriptionOptions): Core
         for (const dto of bridge.cachedSessionDtos()) previous.set(dto.id, dto)
         let baselinePending = previous.size === 0
 
+        const pageHidden = (): boolean => typeof document !== 'undefined' && document.visibilityState === 'hidden'
         const poll = async () => {
-            if (disposed) return
+            if (disposed || pageHidden()) return
             // A notice that came while the list was read may name a change the
             // read was too early for: read once more right after.
             if (polling) {
@@ -2152,7 +2153,7 @@ export function subscribeCoreEvents(options: CoreEventSubscriptionOptions): Core
         // end into one) and several in a row say of one moment of work: the
         // first of them sets the time, and those until then ride along.
         const stopNotices = bridge.onSessionsChanged(() => {
-            if (disposed || noticeTimer !== null) return
+            if (disposed || noticeTimer !== null || pageHidden()) return
             noticeTimer = setTimeout(() => {
                 noticeTimer = null
                 void poll()
@@ -2177,18 +2178,41 @@ export function subscribeCoreEvents(options: CoreEventSubscriptionOptions): Core
         cleanups.push(stopBotNotices)
 
         if (pollIntervalMs > 0) {
+            const clearFallback = (): void => {
+                if (fallbackTimer !== null) {
+                    clearTimeout(fallbackTimer)
+                    fallbackTimer = null
+                }
+            }
             const scheduleFallback = (): void => {
-                if (disposed) return
+                if (disposed || pageHidden() || fallbackTimer !== null) return
                 const delay = bridge.sessionsNotices ? fallbackPollIntervalMs : pollIntervalMs
                 fallbackTimer = setTimeout(() => {
                     fallbackTimer = null
+                    if (disposed || pageHidden()) return
                     void poll()
                     scheduleFallback()
                 }, delay)
             }
+            const onVisibility = (): void => {
+                if (disposed) return
+                if (pageHidden()) {
+                    clearFallback()
+                    return
+                }
+                // Back on screen: read the list once now and restart the cadence.
+                void poll()
+                scheduleFallback()
+            }
             scheduleFallback()
+            if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+                document.addEventListener('visibilitychange', onVisibility)
+            }
             cleanups.push(() => {
-                if (fallbackTimer !== null) clearTimeout(fallbackTimer)
+                clearFallback()
+                if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+                    document.removeEventListener('visibilitychange', onVisibility)
+                }
             })
         }
         cleanups.push(() => {

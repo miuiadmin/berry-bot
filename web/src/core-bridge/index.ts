@@ -613,7 +613,21 @@ export class BerryCoreBridge {
         if (this.onDocumentVisibility) return
         if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return
         this.pageVisible = document.visibilityState === 'visible'
-        this.onDocumentVisibility = () => this.setVisibility(document.visibilityState === 'visible')
+        this.onDocumentVisibility = () => {
+            const visible = document.visibilityState === 'visible'
+            this.setVisibility(visible)
+            if (!visible) {
+                // Do not keep knocking on the hub from a page nobody is looking at.
+                this.clearReconnectTimer()
+                return
+            }
+            if (this.wantConnected && !this.disposed && !this.ws) {
+                // Back on screen: reconnect now instead of waiting out the backoff.
+                this.clearReconnectTimer()
+                this.reconnectAttempt = 0
+                this.openSocket()
+            }
+        }
         document.addEventListener('visibilitychange', this.onDocumentVisibility)
     }
 
@@ -1353,6 +1367,10 @@ export class BerryCoreBridge {
     private scheduleReconnect(): void {
         if (!this.wantConnected || this.disposed) return
         if (this.reconnectTimer !== null) return
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+            // A hidden page reconnects on the visibility handler when it returns.
+            return
+        }
         const attempt = this.reconnectAttempt
         const delay = computeReconnectDelay(attempt, this.reconnectOptions)
         this.reconnectAttempt = attempt + 1
