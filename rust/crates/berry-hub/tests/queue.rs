@@ -7,7 +7,7 @@ mod common;
 
 use std::time::Duration;
 
-use berry_protocol::{BerryEvent, BerryEventPayload, Channel, RunnerEventBatch};
+use berry_protocol::{BerryEvent, BerryEventPayload, Channel, RunnerEventBatch, StreamRef};
 use common::*;
 use futures_util::SinkExt;
 use reqwest::Client;
@@ -1194,4 +1194,104 @@ async fn steer_queued_prompt_uses_hub_steer_on_a_steer_capable_dsh_runner() {
         msgs.iter().find(|m| m["id"] == "cm-d").unwrap()["deliveryState"],
         "queued"
     );
+}
+
+#[tokio::test]
+async fn the_first_live_delta_of_a_turn_is_noted_once_without_message_text() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!(
+            "skipping the_first_live_delta_of_a_turn_is_noted_once_without_message_text: BERRY_TEST_MYSQL_URL is not set"
+        );
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let session = create_session(&client, &hub, json!({"machineId": "m1"})).await;
+    let session_id = session["id"].as_str().unwrap().to_string();
+    let mut runner = connect_runner(&hub, "m1").await;
+
+    let prompt_path = format!("/api/v1/sessions/{session_id}/prompt");
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &prompt_path,
+        json!({"prompt": "hello there", "clientMessageId": "cm-live"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 202, "{body}");
+    let _cmd = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("prompt reaches the runner");
+
+    // One turn with two live deltas of different kinds: the metric is one
+    // observation for the turn, and it carries no message text.
+    let mut delta = BerryEvent::new(
+        "evt-live-1",
+        &session_id,
+        Channel::Transcript,
+        BerryEventPayload::MessageDelta {
+            stream: StreamRef::text("s-live"),
+            offset: 0,
+            delta: "secret answer".into(),
+            revision: None,
+        },
+    );
+    delta.turn_id = Some("turn_1".into());
+    let mut think = delta.clone();
+    think.event_id = "evt-live-2".into();
+    think.payload = BerryEventPayload::ThinkingDelta {
+        stream: StreamRef::reasoning("s-think"),
+        offset: 0,
+        delta: "secret thought".into(),
+        revision: None,
+    };
+    runner_send_event(
+        &mut runner,
+        "e-live",
+        vec![
+            turn_started("evt-start-live", &session_id, "turn_1"),
+            delta,
+            think,
+        ],
+    )
+    .await;
+
+    let deadline = tokio::time::Instant::now() + WAIT;
+    let items = loop {
+        let (status, body) = get_json(
+            &client,
+            &hub,
+            &format!("/api/v1/sessions/{session_id}/observations?kind=turn.first_live"),
+            Some(CLIENT_TOKEN),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        let items = body["items"].as_array().cloned().unwrap_or_default();
+        if !items.is_empty() || tokio::time::Instant::now() > deadline {
+            break items;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert_eq!(
+        items.len(),
+        1,
+        "one turn.first_live observation per turn, not per delta: {items:?}"
+    );
+    assert_eq!(items[0]["kind"], "turn.first_live");
+    let payload = &items[0]["payload"];
+    assert_eq!(payload["turnId"], "turn_1");
+    assert_eq!(payload["kind"], "message.delta");
+    assert!(payload["firstLiveMs"].as_i64().unwrap_or(-1) >= 0, "{payload}");
+    assert!(
+        payload["sinceTurnStartedMs"].as_i64().unwrap_or(-1) >= 0,
+        "{payload}"
+    );
+    let recorded = serde_json::to_string(&items).unwrap();
+    assert!(
+        !recorded.contains("secret answer") && !recorded.contains("secret thought"),
+        "the metric never carries message text: {recorded}"
+    );
+
+    db.cleanup().await;
 }

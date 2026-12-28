@@ -1038,6 +1038,20 @@ async fn handle_events(
                     .await;
                     turn_events.push((session_id, outcome.event));
                 }
+                BerryEventPayload::MessageDelta { .. }
+                | BerryEventPayload::ThinkingDelta { .. } => {
+                    let namespace = session_namespaces
+                        .get(&session_id)
+                        .map(String::as_str)
+                        .unwrap_or("default");
+                    crate::queue::note_first_live_delta(
+                        state,
+                        namespace,
+                        &session_id,
+                        &outcome.event,
+                    )
+                    .await;
+                }
                 _ => {}
             }
         }

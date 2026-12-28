@@ -1553,7 +1553,27 @@ async fn observe_turn_event(state: &AppState, session_id: &str, event: &BerryEve
             entry.started_at_ms = started;
             entry.started = true;
             let prompt_message_id = entry.prompt_message_id.take();
+            let turn_key = entry.turn_id.clone();
             drop(guard);
+            // The prompt's own timestamp starts the first-live metric
+            // (`residual-latency-9`): it is read once here, at the turn's
+            // start, and the first live delta compares against it.
+            let prompt_at = match prompt_message_id.as_deref() {
+                Some(message_id) => state
+                    .store
+                    .get_message(session_id, message_id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|message| message.created_at)
+                    .unwrap_or(started),
+                None => started,
+            };
+            state
+                .turn_prompt_at
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(session_id.to_string(), (turn_key, prompt_at));
             // The agent took the prompt, and `invoked_at` is that fact (the old
             // hub stamped it on the CLI's `messages-consumed`). First write
             // wins: a replayed `turn.started` never moves a row's place.
@@ -1633,10 +1653,104 @@ async fn observe_turn_event(state: &AppState, session_id: &str, event: &BerryEve
                 return false;
             }
             guard.remove(session_id);
+            drop(guard);
+            state
+                .turn_prompt_at
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(session_id);
+            state
+                .turn_first_live_seen
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(session_id);
             true
         }
         _ => false,
     }
+}
+
+/// The first live delta of a turn (`message.delta` / `thinking.delta`): note
+/// once per turn how long it took from the prompt and from `turn.started`
+/// (`residual-latency-9`). One log line and one `turn.first_live` observation
+/// — never per delta (a long thinking turn is tens of thousands of deltas),
+/// and no message text.
+pub async fn note_first_live_delta(
+    state: &AppState,
+    namespace: &str,
+    session_id: &str,
+    event: &BerryEvent,
+) {
+    let kind = match &event.payload {
+        BerryEventPayload::MessageDelta { .. } => "message.delta",
+        BerryEventPayload::ThinkingDelta { .. } => "thinking.delta",
+        _ => return,
+    };
+    let active = {
+        let guard = state.active_turns.read().await;
+        guard
+            .get(session_id)
+            .map(|turn| (turn.turn_id.clone(), turn.started_at_ms))
+    };
+    let Some((active_turn_id, started_at_ms)) = active else {
+        return;
+    };
+    let turn_id = event
+        .turn_id
+        .clone()
+        .or_else(|| event.source.native_turn_id.clone())
+        .or(active_turn_id);
+    let key = turn_id
+        .clone()
+        .unwrap_or_else(|| format!("started:{started_at_ms}"));
+    {
+        let mut seen = state
+            .turn_first_live_seen
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if seen.get(session_id).map(String::as_str) == Some(key.as_str()) {
+            return;
+        }
+        seen.insert(session_id.to_string(), key);
+    }
+    let prompt_at = state
+        .turn_prompt_at
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(session_id)
+        .filter(|(for_turn, _)| {
+            turn_id.is_none() || for_turn.is_none() || for_turn.as_deref() == turn_id.as_deref()
+        })
+        .map(|(_, at)| *at)
+        .unwrap_or(started_at_ms);
+    let now = now_ms();
+    let first_live_ms = now.saturating_sub(prompt_at).max(0);
+    let since_turn_started_ms = now.saturating_sub(started_at_ms).max(0);
+    tracing::info!(
+        session_id = %session_id,
+        turn_id = turn_id.as_deref().unwrap_or(""),
+        first_live_ms,
+        since_turn_started_ms,
+        kind,
+        "turn first live delta"
+    );
+    crate::activity::record_observation(
+        state,
+        namespace,
+        Some(session_id),
+        None,
+        "turn.first_live",
+        None,
+        Some(serde_json::json!({
+            "turnId": turn_id,
+            "firstLiveMs": first_live_ms,
+            "sinceTurnStartedMs": since_turn_started_ms,
+            "kind": kind,
+            "eventId": event.event_id,
+            "seq": event.seq,
+        })),
+    )
+    .await;
 }
 
 /// A hub-made event for a session's log (source `hub`, state channel).

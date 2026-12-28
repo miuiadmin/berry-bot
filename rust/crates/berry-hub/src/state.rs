@@ -166,6 +166,13 @@ pub struct AppState {
     pub suspended_turns: Arc<RwLock<HashMap<String, SuspendedTurn>>>,
     /// The runs of "restart every session" this hub started (in memory).
     pub session_restarts: Arc<crate::session_restarts::RestartRuns>,
+    /// For each session's active turn: the turn id and when its prompt was
+    /// sent (the prompt row's `created_at`, read at `turn.started`) — the
+    /// prompt start of the hub-side first-live metric (`residual-latency-9`).
+    pub turn_prompt_at: Arc<std::sync::Mutex<HashMap<String, (Option<String>, i64)>>>,
+    /// The turn whose first live delta was already noted, by session: the
+    /// `turn.first_live` observation is written once per turn, never per delta.
+    pub turn_first_live_seen: Arc<std::sync::Mutex<HashMap<String, String>>>,
     /// Grants with which runners fetch the attachments of the prompts they
     /// were sent, by the hash of the token (in memory; they live minutes).
     pub file_grants: Arc<std::sync::Mutex<HashMap<String, crate::files::FileGrant>>>,
@@ -307,6 +314,8 @@ impl AppState {
             stale_turns: Arc::new(RwLock::new(HashMap::new())),
             suspended_turns: Arc::new(RwLock::new(HashMap::new())),
             session_restarts: Arc::new(crate::session_restarts::RestartRuns::default()),
+            turn_prompt_at: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            turn_first_live_seen: Arc::new(std::sync::Mutex::new(HashMap::new())),
             file_grants: Arc::new(std::sync::Mutex::new(HashMap::new())),
             build_grants: Arc::new(std::sync::Mutex::new(HashMap::new())),
             queue_gate: Arc::new(Mutex::new(())),
