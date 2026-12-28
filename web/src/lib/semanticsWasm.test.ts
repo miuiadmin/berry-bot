@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionSummary } from '@/types/api'
 import { registerWasmSemantics, resetWasmSemantics } from './semantics'
+import { buildSessionSearchScoreIndex, sessionMatchesQuery } from './sessionListSearch'
 import { sortSessionsForList, sortSessionSummaries } from './sessionListOrder'
 import { classifySessionAttention, sessionIsUnread } from './sessionAttention'
 import { sessionJobState } from './attachedJob'
@@ -62,6 +63,14 @@ const fakeWasm = () => ({
     sessionShouldShowJson: vi.fn(() => true),
     sessionIsStubJson: vi.fn(() => false),
     bucketRunningSessionsJson: vi.fn(() => JSON.stringify({ jobs: ['b'], working: [], pending: [] })),
+    sessionSearchIndexJson: vi.fn((json: string) => {
+        const rows = JSON.parse(json) as Array<{ id: string }>
+        return JSON.stringify({
+            matchedIds: rows.filter((row) => row.id === 'b').map((row) => row.id),
+            scores: [{ id: 'b', score: 7.5 }]
+        })
+    }),
+    sessionSearchMatchesJson: vi.fn((rowJson: string) => (JSON.parse(rowJson) as { id: string }).id === 'b'),
     sessionInProgressJson: vi.fn(() => JSON.stringify({
         hasRunningJob: true,
         hasUnarchivedJob: true,
@@ -117,6 +126,15 @@ describe('shell semantics call the registered wasm exports (K1-2)', () => {
         expect(wasm.bucketRunningSessionsJson).toHaveBeenCalledWith(expect.any(String), 'jobs', 1000)
         expect(wasm.deduplicateSessionsJson).toHaveBeenCalled()
         expect(wasm.filterSessionsStatusJson).toHaveBeenCalled()
+
+        // Session search (session_search): the registered wasm answers win.
+        const search = buildSessionSearchScoreIndex([a, b], 'home', () => 'm')
+        expect([...search.matchedIds]).toEqual(['b'])
+        expect(search.scores.get('b')).toBe(7.5)
+        expect(sessionMatchesQuery(a, 'home', 'm')).toBe(false)
+        expect(sessionMatchesQuery(b, 'home', 'm')).toBe(true)
+        expect(wasm.sessionSearchIndexJson).toHaveBeenCalledWith(expect.any(String), 'home')
+        expect(wasm.sessionSearchMatchesJson).toHaveBeenCalled()
     })
 
     it('falls back to the TS implementation without a registered wasm', () => {

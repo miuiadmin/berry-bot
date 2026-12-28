@@ -11,6 +11,8 @@
  */
 
 import type { SessionSummary } from '@/types/api'
+import { getSessionTitle } from '@/lib/sessionTitle'
+import { getWorktreeSessionLabel } from '@/lib/sessionWorktreeLabel'
 
 export interface WasmSemantics {
     /** Sort session rows; `mode` is `summary` | `last-message` | `created`. */
@@ -38,6 +40,10 @@ export interface WasmSemantics {
     sessionShouldShowJson?(rowJson: string, selected?: string | null): boolean
     sessionIsStubJson?(rowJson: string): boolean
     bucketRunningSessionsJson?(rowsJson: string, mode: string, now: number): string
+    /** Session-list search relevance index (`{matchedIds, scores}`). */
+    sessionSearchIndexJson?(rowsJson: string, query: string): string
+    /** Whether one row matches a search query. */
+    sessionSearchMatchesJson?(rowJson: string, query: string): boolean
 }
 
 let wasmSemantics: WasmSemantics | null = null
@@ -210,4 +216,32 @@ export function rowsFromIds<T extends { id: string }>(rows: readonly T[], ids: r
         if (row) out.push(row)
     }
     return out
+}
+
+/** The slim row the session-list search scores (K1-2 `session_search`). */
+export function sessionSearchRow(summary: SessionSummary, machineLabel: string): Record<string, unknown> {
+    const meta = summary.metadata
+    const paths = [meta?.path, meta?.worktree?.basePath, meta?.worktree?.worktreePath]
+        .filter((part): part is string => typeof part === 'string' && part.length > 0)
+    return {
+        id: summary.id,
+        title: getSessionTitle(summary),
+        worktreeLabel: getWorktreeSessionLabel(summary) ?? '',
+        summary: meta?.summary?.text ?? '',
+        flavor: meta?.flavor ?? '',
+        machine: machineLabel,
+        paths
+    }
+}
+
+const searchRowPayloads = new WeakMap<object, { label: string; json: string }>()
+
+/** JSON of [`sessionSearchRow`], cached per summary and machine label. */
+export function sessionSearchRowJson(summary: SessionSummary, machineLabel: string): string {
+    const key = summary as unknown as object
+    const cached = searchRowPayloads.get(key)
+    if (cached && cached.label === machineLabel) return cached.json
+    const json = JSON.stringify(sessionSearchRow(summary, machineLabel))
+    searchRowPayloads.set(key, { label: machineLabel, json })
+    return json
 }

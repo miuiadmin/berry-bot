@@ -363,6 +363,18 @@ mod web {
         crate::semantics::session_is_stub_json(row_json).map_err(to_js_msg)
     }
 
+    /// Session-list search relevance index (`{matchedIds, scores}`) as JSON.
+    #[wasm_bindgen(js_name = sessionSearchIndexJson)]
+    pub fn session_search_index_json(rows_json: &str, query: &str) -> Result<String, JsValue> {
+        crate::semantics::session_search_index_json(rows_json, query).map_err(to_js_msg)
+    }
+
+    /// Whether a row matches a search query (`sessionMatchesQuery`).
+    #[wasm_bindgen(js_name = sessionSearchMatchesJson)]
+    pub fn session_search_matches_json(row_json: &str, query: &str) -> Result<bool, JsValue> {
+        crate::semantics::session_search_matches_json(row_json, query).map_err(to_js_msg)
+    }
+
     /// The In progress buckets (`jobs` / `working` / `pending`) as JSON id arrays.
     #[wasm_bindgen(js_name = bucketRunningSessionsJson)]
     pub fn bucket_running_sessions_json(

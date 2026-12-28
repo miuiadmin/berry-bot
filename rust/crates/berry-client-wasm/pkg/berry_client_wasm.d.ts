@@ -175,6 +175,16 @@ export function sessionIsStubJson(row_json: string): boolean;
 export function sessionJobStateJson(summary_json: string, now?: number | null): string | undefined;
 
 /**
+ * Session-list search relevance index (`{matchedIds, scores}`) as JSON.
+ */
+export function sessionSearchIndexJson(rows_json: string, query: string): string;
+
+/**
+ * Whether a row matches a search query (`sessionMatchesQuery`).
+ */
+export function sessionSearchMatchesJson(row_json: string, query: string): boolean;
+
+/**
  * Whether the sidebar shows the row.
  */
 export function sessionShouldShowJson(row_json: string, selected?: string | null): boolean;
@@ -217,6 +227,8 @@ export interface InitOutput {
     readonly sessionInProgressJson: (a: number, b: number, c: number) => [number, number, number, number];
     readonly sessionIsStubJson: (a: number, b: number) => [number, number, number];
     readonly sessionJobStateJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly sessionSearchIndexJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly sessionSearchMatchesJson: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sessionShouldShowJson: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sortSessionsJson: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly __wbindgen_exn_store: (a: number) => void;

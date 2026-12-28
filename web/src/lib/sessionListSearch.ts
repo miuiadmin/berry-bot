@@ -2,6 +2,7 @@ import type { SessionSummary } from '@/types/api'
 import { compareSessionsByOrderKeyDesc, isWildcardSearch, matchesSearchQuery } from '@berry/protocol'
 import { getSessionTitle } from '@/lib/sessionTitle'
 import { getWorktreeSessionLabel } from '@/lib/sessionWorktreeLabel'
+import { getWasmSemantics, sessionSearchRowJson } from '@/lib/semantics'
 
 /**
  * Field weights for session-list metadata search. Higher = more operator-facing.
@@ -179,6 +180,34 @@ export function buildSessionSearchScoreIndex(
         return { scores, matchedIds }
     }
 
+    const wasm = getWasmSemantics()
+    if (wasm && typeof wasm.sessionSearchIndexJson === 'function') {
+        try {
+            const rowsJson = `[${sessions.map((session) => sessionSearchRowJson(
+                session,
+                resolveMachineLabel(session.metadata?.machineId ?? null)
+            )).join(',')}]`
+            const out = JSON.parse(wasm.sessionSearchIndexJson(rowsJson, query)) as {
+                matchedIds?: unknown
+                scores?: unknown
+            }
+            if (Array.isArray(out.matchedIds) && Array.isArray(out.scores)) {
+                for (const id of out.matchedIds) {
+                    if (typeof id === 'string') matchedIds.add(id)
+                }
+                for (const entry of out.scores) {
+                    if (!entry || typeof entry !== 'object') continue
+                    const id = (entry as { id?: unknown }).id
+                    const score = (entry as { score?: unknown }).score
+                    if (typeof id === 'string' && typeof score === 'number') scores.set(id, score)
+                }
+                return { scores, matchedIds }
+            }
+        } catch {
+            /* fall back to the TS rule */
+        }
+    }
+
     const wildcard = isWildcardSearch(normalized)
     const terms = wildcard ? [normalized] : tokenizeSearchQuery(normalized)
     if (terms.length === 0) {
@@ -284,6 +313,14 @@ export function sessionMatchesQuery(
     machineLabel: string
 ): boolean {
     if (!query) return true
+    const wasm = getWasmSemantics()
+    if (wasm && typeof wasm.sessionSearchMatchesJson === 'function') {
+        try {
+            return wasm.sessionSearchMatchesJson(sessionSearchRowJson(session, machineLabel), query) === true
+        } catch {
+            /* fall back to the TS rule */
+        }
+    }
     const fields = collectSessionSearchFields(session, machineLabel)
     const values = Object.values(fields).flat()
     if (isWildcardSearch(query)) {

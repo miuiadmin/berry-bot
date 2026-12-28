@@ -297,3 +297,28 @@ pub fn bucket_running_sessions_json(
     }))
     .map_err(|err| err.to_string())
 }
+
+// ---------------------------------------------------------------------------
+// Session-list search (K1-2: session_search)
+// ---------------------------------------------------------------------------
+
+use berry_protocol::session_search::{
+    SessionSearchRow, build_session_search_index, session_matches_query,
+};
+
+fn search_rows(rows_json: &str) -> Result<Vec<SessionSearchRow>, String> {
+    serde_json::from_str(rows_json).map_err(|err| format!("session search rows: {err}"))
+}
+
+/// Relevance index for the session-list search, as `{matchedIds, scores}`.
+pub fn session_search_index_json(rows_json: &str, query: &str) -> Result<String, String> {
+    let index = build_session_search_index(&search_rows(rows_json)?, query);
+    serde_json::to_string(&index).map_err(|err| err.to_string())
+}
+
+/// Whether one row matches a query (`sessionMatchesQuery`).
+pub fn session_search_matches_json(row_json: &str, query: &str) -> Result<bool, String> {
+    let row: SessionSearchRow =
+        serde_json::from_str(row_json).map_err(|err| format!("session search row: {err}"))?;
+    Ok(session_matches_query(&row, query))
+}

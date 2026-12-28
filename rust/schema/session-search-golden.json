@@ -1,0 +1,963 @@
+{
+  "cases": [
+    {
+      "name": "query \"home\"",
+      "query": "home",
+      "rows": [
+        {
+          "id": "a1",
+          "title": "Home Assistant",
+          "worktreeLabel": "ha-core",
+          "summary": "platform work on the dashboard",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/home-assistant",
+            "/repo/ha-base"
+          ]
+        },
+        {
+          "id": "b2",
+          "title": "homelab notes",
+          "summary": "deploy gateway checklist",
+          "flavor": "codex",
+          "machine": "公司",
+          "paths": [
+            "/repo/homelab",
+            "/repo/gw"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "c3",
+          "title": "Deploy gateway now",
+          "worktreeLabel": "gateway-fix",
+          "summary": "release",
+          "flavor": "dsh",
+          "machine": "公司",
+          "paths": [
+            "/code/gateway"
+          ]
+        },
+        {
+          "id": "d4",
+          "title": "Feature-123 review",
+          "summary": "review of the PR",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/feature-branch"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "e5",
+          "title": "Status",
+          "summary": "daily status report",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/status"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "f6",
+          "title": "Status report",
+          "flavor": "pi",
+          "machine": "公司",
+          "paths": [
+            "/repo/status-report"
+          ],
+          "worktreeLabel": "",
+          "summary": ""
+        },
+        {
+          "id": "g7",
+          "title": "平台巡检",
+          "summary": "看一下平台的日志",
+          "flavor": "dsh",
+          "machine": "家里",
+          "paths": [
+            "/repo/platform"
+          ],
+          "worktreeLabel": ""
+        }
+      ],
+      "expected": {
+        "matchedIds": [
+          "a1",
+          "b2"
+        ],
+        "scores": [
+          {
+            "id": "a1",
+            "score": 17.5
+          },
+          {
+            "id": "b2",
+            "score": 10
+          }
+        ]
+      }
+    },
+    {
+      "name": "query \"deploy gateway\"",
+      "query": "deploy gateway",
+      "rows": [
+        {
+          "id": "a1",
+          "title": "Home Assistant",
+          "worktreeLabel": "ha-core",
+          "summary": "platform work on the dashboard",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/home-assistant",
+            "/repo/ha-base"
+          ]
+        },
+        {
+          "id": "b2",
+          "title": "homelab notes",
+          "summary": "deploy gateway checklist",
+          "flavor": "codex",
+          "machine": "公司",
+          "paths": [
+            "/repo/homelab",
+            "/repo/gw"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "c3",
+          "title": "Deploy gateway now",
+          "worktreeLabel": "gateway-fix",
+          "summary": "release",
+          "flavor": "dsh",
+          "machine": "公司",
+          "paths": [
+            "/code/gateway"
+          ]
+        },
+        {
+          "id": "d4",
+          "title": "Feature-123 review",
+          "summary": "review of the PR",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/feature-branch"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "e5",
+          "title": "Status",
+          "summary": "daily status report",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/status"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "f6",
+          "title": "Status report",
+          "flavor": "pi",
+          "machine": "公司",
+          "paths": [
+            "/repo/status-report"
+          ],
+          "worktreeLabel": "",
+          "summary": ""
+        },
+        {
+          "id": "g7",
+          "title": "平台巡检",
+          "summary": "看一下平台的日志",
+          "flavor": "dsh",
+          "machine": "家里",
+          "paths": [
+            "/repo/platform"
+          ],
+          "worktreeLabel": ""
+        }
+      ],
+      "expected": {
+        "matchedIds": [
+          "b2",
+          "c3"
+        ],
+        "scores": [
+          {
+            "id": "b2",
+            "score": 10.5
+          },
+          {
+            "id": "c3",
+            "score": 60
+          }
+        ]
+      }
+    },
+    {
+      "name": "query \"feature-*\"",
+      "query": "feature-*",
+      "rows": [
+        {
+          "id": "a1",
+          "title": "Home Assistant",
+          "worktreeLabel": "ha-core",
+          "summary": "platform work on the dashboard",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/home-assistant",
+            "/repo/ha-base"
+          ]
+        },
+        {
+          "id": "b2",
+          "title": "homelab notes",
+          "summary": "deploy gateway checklist",
+          "flavor": "codex",
+          "machine": "公司",
+          "paths": [
+            "/repo/homelab",
+            "/repo/gw"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "c3",
+          "title": "Deploy gateway now",
+          "worktreeLabel": "gateway-fix",
+          "summary": "release",
+          "flavor": "dsh",
+          "machine": "公司",
+          "paths": [
+            "/code/gateway"
+          ]
+        },
+        {
+          "id": "d4",
+          "title": "Feature-123 review",
+          "summary": "review of the PR",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/feature-branch"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "e5",
+          "title": "Status",
+          "summary": "daily status report",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/status"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "f6",
+          "title": "Status report",
+          "flavor": "pi",
+          "machine": "公司",
+          "paths": [
+            "/repo/status-report"
+          ],
+          "worktreeLabel": "",
+          "summary": ""
+        },
+        {
+          "id": "g7",
+          "title": "平台巡检",
+          "summary": "看一下平台的日志",
+          "flavor": "dsh",
+          "machine": "家里",
+          "paths": [
+            "/repo/platform"
+          ],
+          "worktreeLabel": ""
+        }
+      ],
+      "expected": {
+        "matchedIds": [
+          "d4"
+        ],
+        "scores": [
+          {
+            "id": "d4",
+            "score": 17.5
+          }
+        ]
+      }
+    },
+    {
+      "name": "query \"status\"",
+      "query": "status",
+      "rows": [
+        {
+          "id": "a1",
+          "title": "Home Assistant",
+          "worktreeLabel": "ha-core",
+          "summary": "platform work on the dashboard",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/home-assistant",
+            "/repo/ha-base"
+          ]
+        },
+        {
+          "id": "b2",
+          "title": "homelab notes",
+          "summary": "deploy gateway checklist",
+          "flavor": "codex",
+          "machine": "公司",
+          "paths": [
+            "/repo/homelab",
+            "/repo/gw"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "c3",
+          "title": "Deploy gateway now",
+          "worktreeLabel": "gateway-fix",
+          "summary": "release",
+          "flavor": "dsh",
+          "machine": "公司",
+          "paths": [
+            "/code/gateway"
+          ]
+        },
+        {
+          "id": "d4",
+          "title": "Feature-123 review",
+          "summary": "review of the PR",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/feature-branch"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "e5",
+          "title": "Status",
+          "summary": "daily status report",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/status"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "f6",
+          "title": "Status report",
+          "flavor": "pi",
+          "machine": "公司",
+          "paths": [
+            "/repo/status-report"
+          ],
+          "worktreeLabel": "",
+          "summary": ""
+        },
+        {
+          "id": "g7",
+          "title": "平台巡检",
+          "summary": "看一下平台的日志",
+          "flavor": "dsh",
+          "machine": "家里",
+          "paths": [
+            "/repo/platform"
+          ],
+          "worktreeLabel": ""
+        }
+      ],
+      "expected": {
+        "matchedIds": [
+          "e5",
+          "f6"
+        ],
+        "scores": [
+          {
+            "id": "e5",
+            "score": 67.5
+          },
+          {
+            "id": "f6",
+            "score": 17.5
+          }
+        ]
+      }
+    },
+    {
+      "name": "query \"平台\"",
+      "query": "平台",
+      "rows": [
+        {
+          "id": "a1",
+          "title": "Home Assistant",
+          "worktreeLabel": "ha-core",
+          "summary": "platform work on the dashboard",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/home-assistant",
+            "/repo/ha-base"
+          ]
+        },
+        {
+          "id": "b2",
+          "title": "homelab notes",
+          "summary": "deploy gateway checklist",
+          "flavor": "codex",
+          "machine": "公司",
+          "paths": [
+            "/repo/homelab",
+            "/repo/gw"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "c3",
+          "title": "Deploy gateway now",
+          "worktreeLabel": "gateway-fix",
+          "summary": "release",
+          "flavor": "dsh",
+          "machine": "公司",
+          "paths": [
+            "/code/gateway"
+          ]
+        },
+        {
+          "id": "d4",
+          "title": "Feature-123 review",
+          "summary": "review of the PR",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/feature-branch"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "e5",
+          "title": "Status",
+          "summary": "daily status report",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/status"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "f6",
+          "title": "Status report",
+          "flavor": "pi",
+          "machine": "公司",
+          "paths": [
+            "/repo/status-report"
+          ],
+          "worktreeLabel": "",
+          "summary": ""
+        },
+        {
+          "id": "g7",
+          "title": "平台巡检",
+          "summary": "看一下平台的日志",
+          "flavor": "dsh",
+          "machine": "家里",
+          "paths": [
+            "/repo/platform"
+          ],
+          "worktreeLabel": ""
+        }
+      ],
+      "expected": {
+        "matchedIds": [
+          "g7"
+        ],
+        "scores": [
+          {
+            "id": "g7",
+            "score": 17.5
+          }
+        ]
+      }
+    },
+    {
+      "name": "query \"platform\"",
+      "query": "platform",
+      "rows": [
+        {
+          "id": "a1",
+          "title": "Home Assistant",
+          "worktreeLabel": "ha-core",
+          "summary": "platform work on the dashboard",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/home-assistant",
+            "/repo/ha-base"
+          ]
+        },
+        {
+          "id": "b2",
+          "title": "homelab notes",
+          "summary": "deploy gateway checklist",
+          "flavor": "codex",
+          "machine": "公司",
+          "paths": [
+            "/repo/homelab",
+            "/repo/gw"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "c3",
+          "title": "Deploy gateway now",
+          "worktreeLabel": "gateway-fix",
+          "summary": "release",
+          "flavor": "dsh",
+          "machine": "公司",
+          "paths": [
+            "/code/gateway"
+          ]
+        },
+        {
+          "id": "d4",
+          "title": "Feature-123 review",
+          "summary": "review of the PR",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/feature-branch"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "e5",
+          "title": "Status",
+          "summary": "daily status report",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/status"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "f6",
+          "title": "Status report",
+          "flavor": "pi",
+          "machine": "公司",
+          "paths": [
+            "/repo/status-report"
+          ],
+          "worktreeLabel": "",
+          "summary": ""
+        },
+        {
+          "id": "g7",
+          "title": "平台巡检",
+          "summary": "看一下平台的日志",
+          "flavor": "dsh",
+          "machine": "家里",
+          "paths": [
+            "/repo/platform"
+          ],
+          "worktreeLabel": ""
+        }
+      ],
+      "expected": {
+        "matchedIds": [
+          "a1",
+          "g7"
+        ],
+        "scores": [
+          {
+            "id": "a1",
+            "score": 5.25
+          },
+          {
+            "id": "g7",
+            "score": 1.75
+          }
+        ]
+      }
+    },
+    {
+      "name": "query \"ha-core\"",
+      "query": "ha-core",
+      "rows": [
+        {
+          "id": "a1",
+          "title": "Home Assistant",
+          "worktreeLabel": "ha-core",
+          "summary": "platform work on the dashboard",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/home-assistant",
+            "/repo/ha-base"
+          ]
+        },
+        {
+          "id": "b2",
+          "title": "homelab notes",
+          "summary": "deploy gateway checklist",
+          "flavor": "codex",
+          "machine": "公司",
+          "paths": [
+            "/repo/homelab",
+            "/repo/gw"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "c3",
+          "title": "Deploy gateway now",
+          "worktreeLabel": "gateway-fix",
+          "summary": "release",
+          "flavor": "dsh",
+          "machine": "公司",
+          "paths": [
+            "/code/gateway"
+          ]
+        },
+        {
+          "id": "d4",
+          "title": "Feature-123 review",
+          "summary": "review of the PR",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/feature-branch"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "e5",
+          "title": "Status",
+          "summary": "daily status report",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/status"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "f6",
+          "title": "Status report",
+          "flavor": "pi",
+          "machine": "公司",
+          "paths": [
+            "/repo/status-report"
+          ],
+          "worktreeLabel": "",
+          "summary": ""
+        },
+        {
+          "id": "g7",
+          "title": "平台巡检",
+          "summary": "看一下平台的日志",
+          "flavor": "dsh",
+          "machine": "家里",
+          "paths": [
+            "/repo/platform"
+          ],
+          "worktreeLabel": ""
+        }
+      ],
+      "expected": {
+        "matchedIds": [
+          "a1"
+        ],
+        "scores": [
+          {
+            "id": "a1",
+            "score": 8.75
+          }
+        ]
+      }
+    },
+    {
+      "name": "query \"company-not-there\"",
+      "query": "company-not-there",
+      "rows": [
+        {
+          "id": "a1",
+          "title": "Home Assistant",
+          "worktreeLabel": "ha-core",
+          "summary": "platform work on the dashboard",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/home-assistant",
+            "/repo/ha-base"
+          ]
+        },
+        {
+          "id": "b2",
+          "title": "homelab notes",
+          "summary": "deploy gateway checklist",
+          "flavor": "codex",
+          "machine": "公司",
+          "paths": [
+            "/repo/homelab",
+            "/repo/gw"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "c3",
+          "title": "Deploy gateway now",
+          "worktreeLabel": "gateway-fix",
+          "summary": "release",
+          "flavor": "dsh",
+          "machine": "公司",
+          "paths": [
+            "/code/gateway"
+          ]
+        },
+        {
+          "id": "d4",
+          "title": "Feature-123 review",
+          "summary": "review of the PR",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/feature-branch"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "e5",
+          "title": "Status",
+          "summary": "daily status report",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/status"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "f6",
+          "title": "Status report",
+          "flavor": "pi",
+          "machine": "公司",
+          "paths": [
+            "/repo/status-report"
+          ],
+          "worktreeLabel": "",
+          "summary": ""
+        },
+        {
+          "id": "g7",
+          "title": "平台巡检",
+          "summary": "看一下平台的日志",
+          "flavor": "dsh",
+          "machine": "家里",
+          "paths": [
+            "/repo/platform"
+          ],
+          "worktreeLabel": ""
+        }
+      ],
+      "expected": {
+        "matchedIds": [],
+        "scores": []
+      }
+    },
+    {
+      "name": "query \"  \"",
+      "query": "  ",
+      "rows": [
+        {
+          "id": "a1",
+          "title": "Home Assistant",
+          "worktreeLabel": "ha-core",
+          "summary": "platform work on the dashboard",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/home-assistant",
+            "/repo/ha-base"
+          ]
+        },
+        {
+          "id": "b2",
+          "title": "homelab notes",
+          "summary": "deploy gateway checklist",
+          "flavor": "codex",
+          "machine": "公司",
+          "paths": [
+            "/repo/homelab",
+            "/repo/gw"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "c3",
+          "title": "Deploy gateway now",
+          "worktreeLabel": "gateway-fix",
+          "summary": "release",
+          "flavor": "dsh",
+          "machine": "公司",
+          "paths": [
+            "/code/gateway"
+          ]
+        },
+        {
+          "id": "d4",
+          "title": "Feature-123 review",
+          "summary": "review of the PR",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/feature-branch"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "e5",
+          "title": "Status",
+          "summary": "daily status report",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/status"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "f6",
+          "title": "Status report",
+          "flavor": "pi",
+          "machine": "公司",
+          "paths": [
+            "/repo/status-report"
+          ],
+          "worktreeLabel": "",
+          "summary": ""
+        },
+        {
+          "id": "g7",
+          "title": "平台巡检",
+          "summary": "看一下平台的日志",
+          "flavor": "dsh",
+          "machine": "家里",
+          "paths": [
+            "/repo/platform"
+          ],
+          "worktreeLabel": ""
+        }
+      ],
+      "expected": {
+        "matchedIds": [],
+        "scores": []
+      }
+    },
+    {
+      "name": "query \"gate* check*\"",
+      "query": "gate* check*",
+      "rows": [
+        {
+          "id": "a1",
+          "title": "Home Assistant",
+          "worktreeLabel": "ha-core",
+          "summary": "platform work on the dashboard",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/home-assistant",
+            "/repo/ha-base"
+          ]
+        },
+        {
+          "id": "b2",
+          "title": "homelab notes",
+          "summary": "deploy gateway checklist",
+          "flavor": "codex",
+          "machine": "公司",
+          "paths": [
+            "/repo/homelab",
+            "/repo/gw"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "c3",
+          "title": "Deploy gateway now",
+          "worktreeLabel": "gateway-fix",
+          "summary": "release",
+          "flavor": "dsh",
+          "machine": "公司",
+          "paths": [
+            "/code/gateway"
+          ]
+        },
+        {
+          "id": "d4",
+          "title": "Feature-123 review",
+          "summary": "review of the PR",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/feature-branch"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "e5",
+          "title": "Status",
+          "summary": "daily status report",
+          "flavor": "claude",
+          "machine": "家里",
+          "paths": [
+            "/repo/status"
+          ],
+          "worktreeLabel": ""
+        },
+        {
+          "id": "f6",
+          "title": "Status report",
+          "flavor": "pi",
+          "machine": "公司",
+          "paths": [
+            "/repo/status-report"
+          ],
+          "worktreeLabel": "",
+          "summary": ""
+        },
+        {
+          "id": "g7",
+          "title": "平台巡检",
+          "summary": "看一下平台的日志",
+          "flavor": "dsh",
+          "machine": "家里",
+          "paths": [
+            "/repo/platform"
+          ],
+          "worktreeLabel": ""
+        }
+      ],
+      "expected": {
+        "matchedIds": [],
+        "scores": []
+      }
+    }
+  ]
+}
