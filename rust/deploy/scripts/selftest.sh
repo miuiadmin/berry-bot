@@ -15,6 +15,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+IS_LINUX=0; [ "$(uname -s 2>/dev/null || true)" = "Linux" ] && IS_LINUX=1
 FAILED=0
 PASSED=0
 ok() { PASSED=$((PASSED + 1)); echo "  ✔ $*"; }
@@ -55,7 +56,7 @@ test_backup() {
   local newest; newest="$(ls -dt "$t/berry-backups"/berry-*/ 2>/dev/null | head -1)"
   if [ -n "$newest" ] && [ -f "$newest/SHA256SUMS" ]; then
     local rc=0
-    ( cd "$newest" && if command -v sha256sum >/dev/null 2>&1; then sha256sum -c SHA256SUMS; else shasum -a 256 -c SHA256SUMS; fi ) >/dev/null 2>&1 || rc=$?
+    ( cd "$newest" && if command -v shasum >/dev/null 2>&1; then shasum -a 256 -c SHA256SUMS; else sha256sum -c SHA256SUMS; fi ) >/dev/null 2>&1 || rc=$?
     if [ "$rc" = 0 ]; then ok "新备份的 SHA256SUMS 逐项校验通过"; else bad "新备份的 SHA256SUMS 校验失败"; fi
   else
     bad "新备份里没有 SHA256SUMS"
@@ -77,6 +78,10 @@ applied_row() {  # <file> <version>
 
 test_hub_swap() {
   echo "== 2) hub-swap.sh 迁移预检（--dry-run，假 mysql）"
+  if [ "$IS_LINUX" = 0 ]; then
+    echo "  - 跳过：主机脚本只在 Linux 上跑（macOS 缺 GNU coreutils / flock）"
+    return
+  fi
   if ! command -v sha384sum >/dev/null 2>&1; then
     echo "  - 跳过：没有 sha384sum（非 GNU coreutils；主机脚本只在 Linux 上跑）"
     return
@@ -141,6 +146,10 @@ EOF
 # -------------------------------------------------------------- 3) web-swap.sh
 test_web_swap() {
   echo "== 3) web-swap.sh（沙盒目录 + 假 curl）"
+  if [ "$IS_LINUX" = 0 ]; then
+    echo "  - 跳过：主机脚本只在 Linux 上跑（macOS 缺 flock）"
+    return
+  fi
   local t; t="$(mktemp -d "${TMPDIR:-/tmp}/berry-selftest-web.XXXXXX")"
   mkdir -p "$t/fake" "$t/root/web/assets" "$t/new/assets" "$t/new2/assets"
   printf '<script src="assets/index-old.js"></script>\n' > "$t/root/web/index.html"
@@ -187,7 +196,7 @@ EOF
 # ---------------------------------------------------------- 4) hub-rollback.sh
 test_hub_rollback() {
   echo "== 4) hub-rollback.sh（沙盒：假 systemctl/curl/mysql，迁移快照对账 + 回滚成功）"
-  if ! command -v flock >/dev/null 2>&1 || ! command -v sha384sum >/dev/null 2>&1; then
+  if [ "$IS_LINUX" = 0 ] || ! command -v flock >/dev/null 2>&1 || ! command -v sha384sum >/dev/null 2>&1; then
     echo "  - 跳过：没有 flock / sha384sum（同一套主机脚本只在 Linux 上跑）"
     return
   fi
