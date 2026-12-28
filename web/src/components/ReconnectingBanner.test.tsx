@@ -1,7 +1,12 @@
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { cleanup, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
 import { I18nProvider } from '@/lib/i18n-context'
 import { ReconnectingBanner } from './ReconnectingBanner'
+
+afterEach(() => {
+    cleanup()
+    localStorage.clear()
+})
 
 describe('ReconnectingBanner', () => {
     it('shows whenever the hub SSE connection is reconnecting', () => {
@@ -31,5 +36,22 @@ describe('ReconnectingBanner', () => {
         render(<I18nProvider><ReconnectingBanner isReconnecting={false} /></I18nProvider>)
 
         expect(screen.queryByText(/reconnecting/i)).toBeNull()
+    })
+
+    it('never leaves a raw reason code in the Chinese strip', () => {
+        localStorage.setItem('berry-lang', 'zh-CN')
+        render(<I18nProvider><ReconnectingBanner isReconnecting reason="something-new" /></I18nProvider>)
+
+        const alert = screen.getByRole('alert')
+        expect(alert).toHaveTextContent('正在重新连接...')
+        expect(alert).toHaveTextContent('(连接中断)')
+        expect(alert).not.toHaveTextContent('something-new')
+    })
+
+    it('shows a caller-localized detail in parentheses, not raw English', () => {
+        localStorage.setItem('berry-lang', 'zh-CN')
+        render(<I18nProvider><ReconnectingBanner isReconnecting detail="服务器返回 502" /></I18nProvider>)
+
+        expect(screen.getByRole('alert')).toHaveTextContent('(服务器返回 502)')
     })
 })

@@ -85,9 +85,14 @@ function RetryIcon() {
 }
 
 function ConnectionIndicator(props: { status: 'idle' | 'connecting' | 'connected' | 'error' }) {
+    const { t } = useTranslation()
     const isConnected = props.status === 'connected'
     const isConnecting = props.status === 'connecting'
-    const label = isConnected ? 'Connected' : isConnecting ? 'Connecting' : 'Offline'
+    const label = isConnected
+        ? t('terminal.connection.connected')
+        : isConnecting
+          ? t('terminal.connection.connecting')
+          : t('terminal.connection.offline')
     const colorClass = isConnected
         ? 'bg-emerald-500'
         : isConnecting
@@ -621,7 +626,7 @@ export default function TerminalPage() {
 
             {session.active ? null : (
                 <div className="mx-auto w-full max-w-content bg-[var(--app-subtle-bg)] p-3 text-sm text-[var(--app-hint)]">
-                    Session is inactive. Terminal is unavailable.
+                    {t('terminal.inactive')}
                 </div>
             )}
 

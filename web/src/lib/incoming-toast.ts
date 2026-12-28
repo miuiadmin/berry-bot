@@ -91,5 +91,14 @@ export function translateIncomingToast(
         }
     }
 
+    if (normalizedTitle === 'Background task needs attention') {
+        return {
+            title: t('toast.backgroundAttention.title'),
+            body: normalizedBody
+                ? t('toast.backgroundAttention.body', { task: normalizedBody })
+                : ''
+        }
+    }
+
     return { title, body }
 }

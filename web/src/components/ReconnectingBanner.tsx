@@ -21,7 +21,10 @@ function getReasonLabel(reason: string, t: (key: string) => string): string {
     if (reason === 'error') {
         return t('reconnecting.reason.error')
     }
-    return reason
+    // A reason this build does not know is still said in the reader's
+    // language; the raw code belongs in telemetry, not in parentheses on a
+    // Chinese strip.
+    return t('reconnecting.reason.unknown')
 }
 
 /**
@@ -33,14 +36,17 @@ function getReasonLabel(reason: string, t: (key: string) => string): string {
 export function ReconnectingBanner({
     isReconnecting,
     reason,
+    detail,
     message,
 }: {
     isReconnecting: boolean
     reason?: string | null
+    /** A reason already worded by the caller (e.g. a localized auth failure). */
+    detail?: string | null
     message?: string
 }) {
     const { t } = useTranslation()
-    const reasonLabel = reason ? getReasonLabel(reason, t) : null
+    const reasonLabel = detail ?? (reason ? getReasonLabel(reason, t) : null)
 
     if (!isReconnecting) {
         return null

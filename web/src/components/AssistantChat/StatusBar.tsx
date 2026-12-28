@@ -206,7 +206,9 @@ export function StatusBar(props: {
     const activityText = props.voiceStatus === 'connecting'
         ? t('voice.connecting')
         : (props.backgroundTaskCount ?? 0) > 0
-            ? `${props.backgroundTaskCount} background task${(props.backgroundTaskCount ?? 0) > 1 ? 's' : ''} running`
+            ? t((props.backgroundTaskCount ?? 0) === 1 ? 'status.backgroundTask.one' : 'status.backgroundTask.other', {
+                count: props.backgroundTaskCount ?? 0
+            })
             : props.resuming
                 ? t('misc.resuming')
                 : null

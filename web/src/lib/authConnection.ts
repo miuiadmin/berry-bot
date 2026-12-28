@@ -118,13 +118,35 @@ export function clearCoreAuthStorage(
     }
 }
 
-/** A browser network error alone cannot identify which side is unavailable. */
-export function authConnectionMessage(failure: AuthConnectionFailure, isOnline: boolean): string {
-    if (!isOnline) return 'Your device is offline. Reconnect to the internet to reach the hub.'
-    if (failure.diagnostic) return failure.diagnostic
-    if (failure.status && failure.status >= 500) return `The hub or its gateway is temporarily unavailable (HTTP ${failure.status}).`
-    if (failure.status) return `The hub endpoint returned HTTP ${failure.status}. Check the hub URL or try again.`
-    return 'Cannot reach the hub. Check your connection or the hub\'s availability.'
+type Translate = (key: string, params?: Record<string, string | number>) => string
+
+/**
+ * A browser network error alone cannot identify which side is unavailable.
+ * The words are the page's, chosen by the active locale: the hub's own
+ * diagnostic is shown only where it has a translation, so a Chinese page
+ * never ends a Chinese sentence with an English failure string.
+ */
+export function authConnectionMessage(failure: AuthConnectionFailure, isOnline: boolean, t: Translate): string {
+    if (!isOnline) return t('authConnection.offline')
+    if (failure.diagnostic === TELEGRAM_AUTH_DISABLED_MESSAGE) return t('authConnection.telegramDisabled')
+    if (failure.diagnostic) return t('authConnection.diagnostic')
+    if (failure.status && failure.status >= 500) return t('authConnection.http5xx', { status: failure.status })
+    if (failure.status) return t('authConnection.http', { status: failure.status })
+    return t('authConnection.unreachable')
+}
+
+/**
+ * The short reason shown in parentheses beside the connection strip. Only
+ * translated words leave here; an unknown diagnostic or a reason code the
+ * banner does not know becomes the localized generic reason instead of raw
+ * English in the middle of another language.
+ */
+export function authConnectionDetail(failure: AuthConnectionFailure, isOnline: boolean, t: Translate): string {
+    if (!isOnline) return t('reconnecting.reason.offline')
+    if (failure.diagnostic === TELEGRAM_AUTH_DISABLED_MESSAGE) return t('authConnection.telegramDisabled')
+    if (failure.diagnostic) return t('authConnection.diagnostic')
+    if (failure.status) return t('reconnecting.reason.http', { status: failure.status })
+    return t('reconnecting.reason.unknown')
 }
 
 /**

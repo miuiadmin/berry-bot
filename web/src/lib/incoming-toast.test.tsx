@@ -63,6 +63,10 @@ describe('incoming hub toasts', () => {
         expect(translateIncomingToast('Codex needs your input', 'What next?', t)).toEqual({ title: 'Codex 需要你回答', body: 'What next?' })
         expect(translateIncomingToast('Ready for input', 'Codex is waiting in Release', t)).toEqual({ title: '等待输入', body: 'Codex 正在 Release 等待你的输入' })
         expect(translateIncomingToast('Task completed', 'Done', t)).toEqual({ title: '任务完成', body: 'Done' })
+        expect(translateIncomingToast('Background task needs attention', 'build', t)).toEqual({
+            title: '后台任务需要处理',
+            body: 'build 需要你处理'
+        })
         expect(translateIncomingToast('Custom title', 'Custom body', t)).toEqual({ title: 'Custom title', body: 'Custom body' })
     })
 })

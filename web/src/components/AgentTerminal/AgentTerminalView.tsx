@@ -5,6 +5,7 @@ import '@xterm/xterm/css/xterm.css'
 import { useAgentTerminalSocket } from '@/hooks/useAgentTerminalSocket'
 import { useQuickKeyInput, QuickKeyRows } from '@/components/QuickKeys/QuickKeys'
 import { useAppContext } from '@/lib/app-context'
+import { useTranslation } from '@/lib/use-translation'
 
 function resolveThemeColors(): { background: string; foreground: string; selectionBackground: string } {
     const styles = getComputedStyle(document.documentElement)
@@ -26,6 +27,7 @@ type AgentTerminalViewProps = {
 // express (escape a /usage screen, answer a /model dialog, send Ctrl-C).
 export function AgentTerminalView(props: AgentTerminalViewProps) {
     const { sessionId, visible, className } = props
+    const { t } = useTranslation()
     const { token, baseUrl, transportOrigin, onAuthError } = useAppContext()
     const containerRef = useRef<HTMLDivElement | null>(null)
     const terminalRef = useRef<Terminal | null>(null)
@@ -178,10 +180,10 @@ export function AgentTerminalView(props: AgentTerminalViewProps) {
             <div className="flex items-center gap-2 px-3 py-1.5 border-b border-[var(--app-border)] bg-[var(--app-secondary-bg)]">
                 <span className={`h-2 w-2 rounded-full ${statusColor}`} />
                 <span className="text-xs text-[var(--app-hint)]">
-                    {state.status === 'connected' ? 'Agent terminal connected' :
-                     state.status === 'connecting' ? 'Connecting...' :
-                     state.status === 'error' ? `Error: ${state.error}` :
-                     'Disconnected'}
+                    {state.status === 'connected' ? t('agentTerminal.status.connected') :
+                     state.status === 'connecting' ? t('agentTerminal.status.connecting') :
+                     state.status === 'error' ? t('agentTerminal.status.error', { error: state.error ?? '' }) :
+                     t('agentTerminal.status.disconnected')}
                 </span>
             </div>
 

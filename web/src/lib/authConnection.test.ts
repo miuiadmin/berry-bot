@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { en, zhCN } from '@/lib/locales'
 import {
+    TELEGRAM_AUTH_DISABLED_MESSAGE,
+    authConnectionDetail,
     authConnectionMessage,
     clearCoreAuthStorage,
     coreAuthKindKey,
@@ -11,23 +14,48 @@ import { CORE_STORAGE_KEYS } from '@/core-bridge/config'
 
 afterEach(() => localStorage.clear())
 
+type Dict = Record<string, string>
+const translate = (dict: Dict) => (key: string, params?: Record<string, string | number>) => {
+    const template = dict[key] ?? key
+    return template.replace(/\{(\w+)\}/g, (match, name: string) => (
+        params && params[name] !== undefined ? String(params[name]) : match
+    ))
+}
+const tEn = translate(en as Dict)
+const tZh = translate(zhCN as Dict)
+
 describe('authentication connection diagnostics', () => {
     it('identifies device offline even after an earlier server error', () => {
-        expect(authConnectionMessage({ status: 503 }, false)).toBe('Your device is offline. Reconnect to the internet to reach the hub.')
+        expect(authConnectionMessage({ status: 503 }, false, tEn)).toBe(en['authConnection.offline'])
     })
     it('identifies an HTTP server failure without blaming the device', () => {
-        expect(authConnectionMessage({ status: 503 }, true)).toContain('hub or its gateway is temporarily unavailable (HTTP 503)')
+        expect(authConnectionMessage({ status: 503 }, true, tEn)).toContain('hub or its gateway is temporarily unavailable (HTTP 503)')
     })
     it('does not assign a side to a browser fetch failure', () => {
-        expect(authConnectionMessage({}, true)).toBe('Cannot reach the hub. Check your connection or the hub\'s availability.')
+        expect(authConnectionMessage({}, true, tEn)).toBe(en['authConnection.unreachable'])
     })
     it('makes a wrong endpoint diagnosable', () => {
-        expect(authConnectionMessage({ status: 404 }, true)).toContain('HTTP 404. Check the hub URL')
+        expect(authConnectionMessage({ status: 404 }, true, tEn)).toContain('HTTP 404. Check the hub URL')
+    })
+    it('words every failure in the page locale instead of appending raw English', () => {
+        expect(authConnectionMessage({ status: 503 }, true, tZh))
+            .toBe(zhCN['authConnection.http5xx'].replace('{status}', '503'))
+        expect(authConnectionMessage({ status: 503 }, true, tZh)).toContain('服务器返回 503')
+        expect(authConnectionMessage({ status: 503 }, true, tZh)).not.toContain('HTTP')
+        expect(authConnectionMessage({ diagnostic: 'Something the hub said in English' }, true, tZh))
+            .toBe(zhCN['authConnection.diagnostic'])
+        expect(authConnectionMessage({ status: 503 }, false, tZh)).toBe(zhCN['authConnection.offline'])
+        expect(authConnectionMessage({ status: 503 }, false, tZh)).not.toContain('Your device')
+        expect(authConnectionDetail({ status: 502 }, true, tZh))
+            .toBe(zhCN['reconnecting.reason.http'].replace('{status}', '502'))
+        expect(authConnectionDetail({ diagnostic: 'Something else' }, true, tZh))
+            .toBe(zhCN['authConnection.diagnostic'])
     })
 })
 
 it('preserves the explicit Telegram configuration diagnostic', () => {
-    expect(authConnectionMessage({ status: 503, diagnostic: 'Telegram authentication is disabled. Configure TELEGRAM_BOT_TOKEN.' }, true)).toBe('Telegram authentication is disabled. Configure TELEGRAM_BOT_TOKEN.')
+    expect(authConnectionMessage({ status: 503, diagnostic: TELEGRAM_AUTH_DISABLED_MESSAGE }, true, tEn))
+        .toBe('Telegram authentication is disabled. Configure TELEGRAM_BOT_TOKEN.')
 })
 
 

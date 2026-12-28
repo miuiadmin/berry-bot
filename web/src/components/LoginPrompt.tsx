@@ -144,8 +144,8 @@ export function LoginPrompt(props: LoginPromptProps) {
     const redirected = displayError === AUTH_PROXY_REDIRECT_MESSAGE
     const hubOrigin = new URL(props.baseUrl || window.location.origin, window.location.href).origin
     const serverSummary = props.serverUrl ?? `${props.baseUrl} ${t('login.server.default')}`
-    const title = isReconnecting ? 'Reconnecting to hub' : isBindMode ? t('login.bind.title') : t('login.title')
-    const subtitle = isReconnecting ? 'Your saved sign-in will be retried automatically.' : t('login.subtitle')
+    const title = isReconnecting ? t('login.reconnect.title') : isBindMode ? t('login.bind.title') : t('login.title')
+    const subtitle = isReconnecting ? t('login.reconnect.subtitle') : t('login.subtitle')
     const submitLabel = isBindMode ? t('login.bind.submit') : t('login.submit')
 
     return (
@@ -168,8 +168,8 @@ export function LoginPrompt(props: LoginPromptProps) {
                 {isReconnecting ? (
                     <div className="space-y-4">
                         <p role="status" className="text-sm text-[var(--app-hint)] text-center">{props.error}</p>
-                        <Button type="button" className="w-full" onClick={props.onReconnect}>Retry now</Button>
-                        {props.onChooseHub ? <Button type="button" variant="secondary" className="w-full" onClick={props.onChooseHub}>Sign out and choose hub</Button> : null}
+                        <Button type="button" className="w-full" onClick={props.onReconnect}>{t('login.reconnect.retry')}</Button>
+                        {props.onChooseHub ? <Button type="button" variant="secondary" className="w-full" onClick={props.onChooseHub}>{t('login.reconnect.chooseHub')}</Button> : null}
                     </div>
                 ) : <form onSubmit={handleSubmit} className="space-y-4">
                     <div>

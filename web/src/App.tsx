@@ -7,7 +7,7 @@ import { initializeTheme } from '@/hooks/useTheme'
 import { initializeThemeColors } from '@/hooks/useThemeColors'
 import { useAuth } from '@/hooks/useAuth'
 import { useOnlineStatus } from '@/hooks/useOnlineStatus'
-import { authConnectionMessage } from '@/lib/authConnection'
+import { authConnectionDetail, authConnectionMessage } from '@/lib/authConnection'
 import { useAuthSource } from '@/hooks/useAuthSource'
 import { useServerUrl } from '@/hooks/useServerUrl'
 import { useSSE, type SseConnectInfo } from '@/hooks/useSSE'
@@ -109,7 +109,8 @@ function AppInner() {
     const { authSource, isLoading: isAuthSourceLoading, setAccessToken, setPasskeySession, clearAuth } = useAuthSource(baseUrl)
     const { token, api, isLoading: isAuthLoading, error: authError, needsBinding, connectionError, retryConnection, cancelRecovery, bind, handleSseClosed } = useAuth(authSource, baseUrl)
     const isOnline = useOnlineStatus()
-    const connectionMessage = connectionError ? authConnectionMessage(connectionError, isOnline) : null
+    const connectionMessage = connectionError ? authConnectionMessage(connectionError, isOnline, t) : null
+    const connectionDetail = connectionError ? authConnectionDetail(connectionError, isOnline, t) : null
     const [titleSuggestionAvailable, setTitleSuggestionAvailable] = useState(false)
     const goBack = useAppGoBack()
     const pathname = useLocation({ select: (location) => location.pathname })
@@ -870,10 +871,15 @@ function AppInner() {
                                         ? t('reconnecting.authRefreshFailed')
                                         : undefined}
                                     reason={activeConnectionBanner === 'auth-refresh'
-                                        ? (connectionError?.diagnostic ?? (connectionError?.status ? `HTTP ${connectionError.status}` : null))
+                                        ? null
                                         : (!isOnline
-                                            ? authConnectionMessage({}, false)
-                                            : streamConnected ? sessionStreamDisconnectReason : connectionMessage ?? sseDisconnectReason)}
+                                            ? null
+                                            : (streamConnected ? sessionStreamDisconnectReason : (connectionError ? null : sseDisconnectReason)))}
+                                    detail={activeConnectionBanner === 'auth-refresh'
+                                        ? connectionDetail
+                                        : (!isOnline
+                                            ? t('reconnecting.reason.offline')
+                                            : (streamConnected ? null : connectionDetail))}
                                 />
                             )
                             : null,
