@@ -1002,6 +1002,8 @@ export const MachineMetadataSchema = z.object({
     workspaceRoots: z.array(z.string()).optional(),
     /** Machine-scoped RPC capability ids this runner registers (see runnerCapabilities). */
     capabilities: z.array(z.string()).optional(),
+    /** The build this runner runs (e.g. commit short hash), kept apart from the display version. */
+    runnerBuild: z.string().optional(),
     /** CLI binary/package mtime when this runner process started. */
     startedCliMtimeMs: z.number().optional(),
     /** Current on-disk CLI binary/package mtime (may differ after upgrade). */

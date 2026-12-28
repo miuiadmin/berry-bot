@@ -466,6 +466,7 @@ function MachineRow(props: {
                     {props.modelConfig ? <ModelConfigBadge status={props.modelConfig} /> : null}
                     {cliVersion ? <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
                         <span className="font-medium tabular-nums">Berry Agent · {cliVersion}</span>
+                        {props.machine.metadata?.runnerBuild ? <span className="rounded bg-[var(--app-subtle-bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--app-hint)]">构建 {props.machine.metadata.runnerBuild}</span> : null}
                         {atPublishedVersion && !upgrade.blocked ? <span className="text-[var(--app-hint)]">{t('settings.machines.ota.current')}</span> : null}
                     </div> : null}
                     {/* A device no OTA can reach: say which release it should take and give the command, instead of a

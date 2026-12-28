@@ -17,7 +17,7 @@ function liveUpgrade(machine: Machine) {
 }
 
 function generation(machine: Machine) {
-    return `${machine.metadata?.happyCliVersion}:${machine.runnerState?.pid}:${machine.runnerState?.startedAt}`
+    return `${machine.metadata?.runnerBuild ?? machine.metadata?.happyCliVersion}:${machine.runnerState?.pid}:${machine.runnerState?.startedAt}`
 }
 
 type Attempt = {
@@ -82,14 +82,17 @@ export function useAgentUpgrade(api: ApiClient | null, machine: Machine) {
     const own = local?.generation === current ? local : undefined
     const progress = reported?.phase === 'failed' && own?.priorFailureAt === reported.updatedAt ? undefined : reported
     const version = machine.metadata?.happyCliVersion
+    // Hub runner builds are named by their build label (commit hash); the
+    // display version is the semantic one. Match upgrade state with the build.
+    const buildVersion = machine.metadata?.runnerBuild ?? machine.metadata?.happyCliVersion
     const [expected, setExpected] = useState<string>()
     useEffect(() => {
-        if (progress && progress.phase !== 'failed' && progress.targetVersion !== version) {
+        if (progress && progress.phase !== 'failed' && progress.targetVersion !== buildVersion) {
             setExpected(progress.targetVersion)
         }
-    }, [progress, version])
+    }, [progress, buildVersion])
     const running = machine.active && (!machine.runnerState || machine.runnerState.status === 'running')
-        && version && (expected === version || (local?.stage === 'pending' && local.targetVersion === version && local.fromVersion !== version))
+        && buildVersion && (expected === buildVersion || (local?.stage === 'pending' && local.targetVersion === buildVersion && local.fromVersion !== buildVersion))
     const phase = progress?.phase
     const active = phase === 'checking' || phase === 'installing' || phase === 'switching' || phase === 'waiting_idle'
     const pending = own?.stage === 'sending' || own?.stage === 'checking' || own?.stage === 'pending'
@@ -119,7 +122,7 @@ export function useAgentUpgrade(api: ApiClient | null, machine: Machine) {
             || (phase !== 'failed' && (previous.stage === 'pending' || previous.error === 'settings.machines.ota.unknown'))
         ))) return
         const request: Attempt = {
-            generation: current, startedAt: Date.now(), fromVersion: version,
+            generation: current, startedAt: Date.now(), fromVersion: buildVersion,
             priorFailureAt: reported?.phase === 'failed' ? reported.updatedAt : undefined,
             stage: preflight ? 'checking' : 'sending',
         }

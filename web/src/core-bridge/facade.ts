@@ -316,9 +316,23 @@ export function projectMachine(raw: unknown): Machine {
     const online = record.onlineState === 'online'
     const runnerVersion = typeof record.runnerVersion === 'string' ? record.runnerVersion : ''
     const capabilities = isRecord(record.capabilities) ? record.capabilities : {}
-    // A Rust runner names the build it runs (`buildLabel`): its version alone
-    // is the same for every build, so the page is shown the name.
-    const buildLabel = typeof capabilities.buildLabel === 'string' ? capabilities.buildLabel : ''
+    // A Rust runner reports its build (`buildLabel`, a commit short hash) and
+    // the unified app version. The hash belongs in the build field/upgrade
+    // matching, never in the user-facing "CLI" number: the machine picker
+    // must show a semantic version (e.g. 0.2.87), not a 8-char code.
+    const buildLabel = typeof capabilities.buildLabel === 'string' ? capabilities.buildLabel.trim() : ''
+    const capabilityVersion = typeof capabilities.cliVersion === 'string' ? capabilities.cliVersion.trim() : ''
+    const appVersion = (() => {
+        try {
+            return typeof __APP_VERSION__ === 'string' && __APP_VERSION__.trim().length > 0 ? __APP_VERSION__.trim() : ''
+        } catch {
+            return ''
+        }
+    })()
+    const cliVersion = capabilityVersion
+        || (buildLabel && appVersion ? appVersion : '')
+        || runnerVersion
+        || buildLabel
     const metadata: MachineMetadata = {
         host: name ?? id,
         platform: (() => {
@@ -328,7 +342,8 @@ export function projectMachine(raw: unknown): Machine {
             }
             return 'unknown'
         })(),
-        happyCliVersion: buildLabel || runnerVersion
+        happyCliVersion: cliVersion,
+        ...(buildLabel ? { runnerBuild: buildLabel } : {})
     }
     if (name) metadata.displayName = name
     if (Array.isArray(record.capabilities)) {
