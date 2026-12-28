@@ -9,14 +9,15 @@
  * and the task is done; until then it is projected here as the pending row the
  * old Web shows with a clock on it (the pending panel's 定时发送 section).
  *
- * The row's id and `localId` are both the id the fired row will have
- * (`berry-task:<task>:1`): the same on every page and after a reload, the one
- * the fired row replaces in place, and the one the old Web's own reconcile
- * asks the hub about (`messages/queued-state` — answered from the task list,
- * so a task cancelled elsewhere or already fired takes its row away).
- * Nothing of this lives in the page: the hub's task is the record, and the
- * client id it was made under is what a page that lost the create's answer
- * asks by before it would make the send again.
+ * The row's id is the id the fired row will have (`berry-task:<task>:1`) and
+ * its `localId` is null: the same on every page and after a reload, the one
+ * the fired row replaces in place, and — being the hub's row, not a copy of
+ * the page's — one the old Web lets a person cancel or edit. A row the hub
+ * no longer holds is taken away by word (`ServedSchedules`), since the old
+ * Web's window only upserts.
+ * Nothing of the send itself lives in the page: the hub's task is the record,
+ * and the client id it was made under is what a page that lost the create's
+ * answer asks by before it would make the send again.
  */
 
 import type { SyncEvent } from '@/types/api'
@@ -156,7 +157,10 @@ export function scheduledTaskIdFor(pending: readonly PendingScheduledTask[], mes
 /**
  * The pending row of a scheduled send, in the old Web's message shape: a
  * user row not yet invoked (`invokedAt: null`, `status: 'queued'`) with its
- * time on it, under the id the fired row will have.
+ * time on it, under the id the fired row will have. `localId` is null: the
+ * old Web reads `id === localId` as a row still only of the page's (not yet
+ * echoed, not to be cancelled), and this row is the hub's from the first
+ * moment.
  */
 export function scheduledRow(task: PendingScheduledTask): LegacyMessageItem {
     const id = scheduledMessageId(task.taskId)
@@ -168,42 +172,74 @@ export function scheduledRow(task: PendingScheduledTask): LegacyMessageItem {
         createdAt: task.createdAt,
         invokedAt: null,
         deliveryState: 'queued',
-        localId: id
+        localId: null
     })
     row.scheduledAt = task.scheduledAt
     return row
 }
 
 /**
- * What each session's pages were last served as scheduled rows. The old Web
- * keeps a queued row it is no longer served (its window only upserts), so a
- * schedule cancelled from elsewhere, or one whose prompt was pulled back,
- * has to be taken away by word: the next task list that no longer holds a
- * served id is checked against the hub's rows, and the row is cancelled
- * there when the hub has nothing under it.
+ * What each session's pages were last served as scheduled rows, kept in this
+ * browser's storage so a reload still knows them. The old Web keeps a queued
+ * row it is no longer served (its window only upserts), so a schedule
+ * cancelled from elsewhere, or one whose prompt was pulled back, has to be
+ * taken away by word: the next task list that no longer holds a served id is
+ * checked against the hub's rows, and the row is cancelled there when the hub
+ * has nothing under it.
  */
+const SERVED_SCHEDULES_KEY = 'berry_core_served_schedules:'
+
 export class ServedSchedules {
     private readonly served = new Map<string, Set<string>>()
 
+    private read(sessionId: string): Set<string> {
+        const cached = this.served.get(sessionId)
+        if (cached) return cached
+        const loaded = new Set<string>()
+        try {
+            const raw = typeof localStorage === 'undefined' ? null : localStorage.getItem(SERVED_SCHEDULES_KEY + sessionId)
+            const list: unknown = raw ? JSON.parse(raw) : []
+            if (Array.isArray(list)) for (const id of list) if (typeof id === 'string') loaded.add(id)
+        } catch {
+            // Storage that will not answer costs the memory across a reload, nothing else.
+        }
+        this.served.set(sessionId, loaded)
+        return loaded
+    }
+
+    private write(sessionId: string, ids: Set<string>): void {
+        this.served.set(sessionId, ids)
+        try {
+            if (typeof localStorage === 'undefined') return
+            if (ids.size === 0) localStorage.removeItem(SERVED_SCHEDULES_KEY + sessionId)
+            else localStorage.setItem(SERVED_SCHEDULES_KEY + sessionId, JSON.stringify([...ids]))
+        } catch {
+            // Best effort; see `read`.
+        }
+    }
+
     /** Note what a page was served; answer the ids served before that this list no longer holds. */
     note(sessionId: string, ids: readonly string[]): string[] {
-        const previous = this.served.get(sessionId)
+        const previous = this.read(sessionId)
         const gone: string[] = []
-        if (previous) {
-            for (const id of previous) if (!ids.includes(id)) gone.push(id)
-        }
-        this.served.set(sessionId, new Set(ids))
+        for (const id of previous) if (!ids.includes(id)) gone.push(id)
+        this.write(sessionId, new Set(ids))
         return gone
     }
 
     forget(sessionId: string): void {
         this.served.delete(sessionId)
+        try {
+            if (typeof localStorage !== 'undefined') localStorage.removeItem(SERVED_SCHEDULES_KEY + sessionId)
+        } catch {
+            // Best effort.
+        }
     }
 
-    /** Put an id back among the served: nothing could be said of it yet, so the next list asks again. */
+    /** Put an id back among the served, for the next list to ask of again. */
     keep(sessionId: string, id: string): void {
-        const served = this.served.get(sessionId)
-        if (served) served.add(id)
+        this.read(sessionId).add(id)
+        this.write(sessionId, this.read(sessionId))
     }
 }
 

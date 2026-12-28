@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import {
     CoreFacade,
     __resetDefaultCoreFacadeForTests,
@@ -571,6 +571,9 @@ describe('legacy route table — messages pagination (timeline cursor)', () => {
 })
 
 describe('legacy route table — writes and permissions', () => {
+    // What a page was served as scheduled rows outlives a facade in the browser's storage; each test starts bare.
+    beforeEach(() => localStorage.removeItem('berry_core_served_schedules:s1'))
+
     function viewWithPending(views: Record<string, unknown>) {
         return makeS1View(views, {
             tools: [{ callId: 'c1', name: 'Bash', status: 'awaiting_approval' }],
@@ -710,7 +713,7 @@ describe('legacy route table — writes and permissions', () => {
         const messages = res.json.messages as Array<Record<string, unknown>>
         expect(messages).toHaveLength(1)
         expect(messages[0]).toMatchObject({
-            id: 'berry-task:task-1:1', localId: 'berry-task:task-1:1', role: 'user', text: 'later', seq: null,
+            id: 'berry-task:task-1:1', localId: null, role: 'user', text: 'later', seq: null,
             createdAt: 1_000, invokedAt: null, status: 'queued', scheduledAt: 2_000_000
         })
         // The page's bounds are the hub's own: a schedule moves nothing.
@@ -770,7 +773,7 @@ describe('legacy route table — writes and permissions', () => {
         expect(events[0]).toMatchObject({ sessionId: 's1', messageId: 'l-later' })
         expect(events[1]).toMatchObject({
             sessionId: 's1',
-            message: { id: 'berry-task:task-1:1', localId: 'berry-task:task-1:1', status: 'queued', scheduledAt: 2_000_000 }
+            message: { id: 'berry-task:task-1:1', localId: null, status: 'queued', scheduledAt: 2_000_000 }
         })
 
         // The list the panel reads as its tasks: an active scheduled send is the 定时发送 row's alone,
@@ -801,6 +804,24 @@ describe('legacy route table — writes and permissions', () => {
         await call(h.facade, 'GET', '/api/sessions/s1/tasks')
         await new Promise((resolve) => setTimeout(resolve, 30))
         expect(events).toEqual([])
+        close()
+    })
+
+    it('what a page was served is still known after a reload: the next page without it takes the row away', async () => {
+        const tasks = withTasks([oneShot()])
+        const first = createHarness(tasks.handler)
+        makeS1View(first.views)
+        const served = await call(first.facade, 'GET', '/api/sessions/s1/messages?limit=20')
+        expect((served.json.messages as unknown[]).length).toBeGreaterThan(0)
+
+        // Reloaded: a new facade, the same browser's storage; the task was cancelled from elsewhere meanwhile.
+        tasks.list.length = 0
+        const second = createHarness(tasks.handler)
+        makeS1View(second.views)
+        const { events, close } = await openEvents(second)
+        await call(second.facade, 'GET', '/api/sessions/s1/messages?limit=20')
+        await waitUntil(() => events.length > 0)
+        expect(events).toEqual([{ type: 'message-cancelled', sessionId: 's1', messageId: 'berry-task:task-1:1' }])
         close()
     })
 
