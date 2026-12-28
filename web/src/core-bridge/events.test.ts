@@ -71,6 +71,7 @@ function dtoOf(overrides: Partial<NormalizedSessionDto> = {}): NormalizedSession
         createdAt: 100,
         updatedAt: 200,
         lastEventAt: 200,
+        lastUserMessageAt: null,
         metadata: {},
         activeTaskCount: null,
         nextTaskRunAt: null,

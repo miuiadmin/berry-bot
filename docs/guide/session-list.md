@@ -10,20 +10,28 @@ attention easy to find while still allowing older sessions to be searched.
 
 ## Ordering and grouping
 
-The default order follows **your most recent input**, not the agent's most
-recent output. Sending a new message moves a session forward once. Streaming,
-tool/Todo updates, waiting for approval, completion, and reconnects do not
-reorder ordinary rows. Status and unread indicators still update live.
+The default Web order is **fixed**: sessions sit in creation-time order
+(newest first) inside their project folder. Sending a message and agent output
+alike leave every row where it is. Pins and the archived sink are the only
+other moves, both explicit actions.
+
+The **Sort and filter** menu can switch to **Last message**
+(`lastUserMessageAt` descending, falling back to creation time). In that mode
+sending a new message moves a session forward once; streaming, tool/Todo
+updates, waiting for approval, completion and reconnects never reorder rows in
+either mode. Status and unread indicators still update live. **Active first**
+is off by default on the Web and can be turned on there to put connected
+sessions and projects ahead (pins still come first).
 
 1. Globally pinned sessions.
 2. Project-pinned sessions.
-3. `lastUserMessageAt` descending (or `createdAt` before any user input).
-4. Creation time descending, then session ID for deterministic ties.
+3. Creation time descending (default), or `lastUserMessageAt` descending under
+   Last message.
+4. Session ID for deterministic ties.
 
 The Web app groups sessions by machine and project directory. Within a project,
-pins come first, followed by the same user-input order. Project and machine
-groups use their pinned state and newest member's ordering key, not live
-activity. There is no fixed-order preference to configure.
+pins come first, followed by the chosen order. Project and machine groups use
+their pinned state and their newest member's ordering key, not live activity.
 
 The Hub persists the original user-message timestamp, including local CLI
 input. Historical imports and duplicate/echoed messages do not acquire a fresh

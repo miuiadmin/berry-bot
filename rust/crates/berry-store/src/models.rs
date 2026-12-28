@@ -31,6 +31,9 @@ pub struct SessionRow {
     /// Seq of the latest event that changed the visible transcript (see 0017).
     pub transcript_seq: i64,
     pub last_event_at: Option<i64>,
+    /// When the user last sent a message (the old hub's `lastUserMessageAt`).
+    /// Absent before any user input; monotonic across deletion and rewind.
+    pub last_user_message_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -67,8 +70,8 @@ impl SessionRow {
             transcript_seq: self.transcript_seq,
             created_at: self.created_at,
             updated_at: self.updated_at,
-            last_user_message_at: None,
             last_event_at: self.last_event_at,
+            last_user_message_at: self.last_user_message_at,
             metadata: self.metadata.clone(),
             // Decided by the hub from the runners connected right now.
             availability: None,

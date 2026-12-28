@@ -609,13 +609,13 @@ pub struct SessionDto {
     pub created_at: i64,
     #[serde(default)]
     pub updated_at: i64,
-    /// When the user last sent a message in this session (epoch ms; absent
-    /// when it has none). The list orders rows by it — the user's own
-    /// messages move a row, not agent output or runner liveness.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_user_message_at: Option<i64>,
     #[serde(default)]
     pub last_event_at: Option<i64>,
+    /// The old hub's `lastUserMessageAt`: when the user last sent a message in
+    /// this session — the list's ordering clock. Agent output, liveness and
+    /// read state never move it; absent before any user input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_user_message_at: Option<i64>,
     #[serde(default)]
     pub metadata: Option<Value>,
     /// Whether the hub can route a prompt to this session right now, and when

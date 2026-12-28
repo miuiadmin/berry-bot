@@ -85,6 +85,8 @@ export interface NormalizedSessionDto {
     createdAt: number
     updatedAt: number
     lastEventAt: number | null
+    /** The user's latest prompt time: the list's ordering clock (absent before any input). */
+    lastUserMessageAt: number | null
     metadata: Record<string, unknown> | null
     /** The session's active tasks and when the earliest is due (`null` when the hub stated nothing). */
     activeTaskCount: number | null
@@ -94,10 +96,6 @@ export interface NormalizedSessionDto {
     activeTurnId?: string | null
     activeTurnStatus?: string | null
     activeTurnStartedAt?: number | null
-    /** When the user last sent a message (epoch ms); the list orders rows by
-     *  it, so agent output never moves a row. `null` when the hub does not
-     *  state it (older hub) — callers fall back to the activity clock. */
-    lastUserMessageAt?: number | null
     /** Set by the bridge, not the hub: the journal seq of the latest transcript change it has seen in the
      *  session's current epoch (`null` when it has seen none). Events that only change a session's status — a
      *  turn ending, a prompt settling — leave it alone, so they are not new reading. */
@@ -430,7 +428,7 @@ export interface LegacySessionSummary {
     activeAt: number
     updatedAt: number
     createdAt: number
-    lastUserMessageAt: number
+    lastUserMessageAt?: number
     pinned: boolean
     globalPinned: boolean
     metadata: LegacySessionSummaryMetadata
@@ -516,7 +514,7 @@ export interface LegacySession {
     contentRevision: number
     prunedBeforeSeq?: number
     readState: LegacyReadState
-    lastUserMessageAt: number
+    lastUserMessageAt?: number
     hasConversationContent: boolean
     id: string
     namespace: string
@@ -830,6 +828,7 @@ export function normalizeSessionDto(raw: unknown, fallbackView?: NormalizedSessi
         createdAt,
         updatedAt,
         lastEventAt: asNumber(source.lastEventAt),
+        lastUserMessageAt: asNumber(source.lastUserMessageAt),
         metadata: metadata ? { ...metadata } : null,
         activeTaskCount: asNumber(source.activeTaskCount),
         nextTaskRunAt: asNumber(source.nextTaskRunAt),
@@ -837,7 +836,6 @@ export function normalizeSessionDto(raw: unknown, fallbackView?: NormalizedSessi
         activeTurnId: asString(source.activeTurnId),
         activeTurnStatus: asString(source.activeTurnStatus),
         activeTurnStartedAt: asNumber(source.activeTurnStartedAt),
-        lastUserMessageAt: asNumber(source.lastUserMessageAt),
         transcriptSeq: asNumber(source.transcriptSeq)
     }
 }
@@ -1603,7 +1601,7 @@ function projectSessionSummaryNormalized(dto: NormalizedSessionDto, view: Normal
         activeAt: activeTurnStartedAt ?? updatedAt,
         updatedAt,
         createdAt: dto.createdAt,
-        lastUserMessageAt: dto.lastUserMessageAt ?? updatedAt,
+        lastUserMessageAt: dto.lastUserMessageAt ?? undefined,
         pinned: dto.pinned,
         globalPinned: dto.globalPinned === true,
         metadata,
@@ -1670,7 +1668,7 @@ function projectSessionNormalized(dto: NormalizedSessionDto, view: NormalizedSes
     const session: LegacySession = {
         contentRevision: contentRevisionOf(dto, view),
         readState: readStateOf(dto),
-        lastUserMessageAt: dto.lastUserMessageAt ?? updatedAt,
+        lastUserMessageAt: dto.lastUserMessageAt ?? undefined,
         hasConversationContent: (dto.lastSeq > 0) || ((view?.messages.length ?? 0) > 0),
         id: dto.id,
         namespace: dto.namespace,

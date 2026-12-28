@@ -21,18 +21,18 @@ function renderMenu(view: SessionListView = DEFAULT_SESSION_LIST_VIEW) {
 describe('SessionListViewMenu', () => {
     it('shows the current sort, status and active-first choices', () => {
         renderMenu()
-        expect(screen.getByRole('menuitemradio', { name: 'Last message' })).toHaveAttribute('aria-checked', 'true')
+        expect(screen.getByRole('menuitemradio', { name: 'Date created' })).toHaveAttribute('aria-checked', 'true')
         expect(screen.getByRole('menuitemradio', { name: 'All sessions' })).toHaveAttribute('aria-checked', 'true')
-        expect(screen.getByRole('menuitemcheckbox', { name: 'Active first' })).toHaveAttribute('aria-checked', 'true')
+        expect(screen.getByRole('menuitemcheckbox', { name: 'Active first' })).toHaveAttribute('aria-checked', 'false')
         expect(screen.queryByRole('menuitem', { name: 'Reset to default' })).toBeNull()
     })
 
     it('applies choices and stays open so they can be combined', () => {
         const { onChange } = renderMenu()
-        fireEvent.click(screen.getByRole('menuitemradio', { name: 'Date created' }))
+        fireEvent.click(screen.getByRole('menuitemradio', { name: 'Last message' }))
         fireEvent.click(screen.getByRole('menuitemradio', { name: 'Archived only' }))
         fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Active first' }))
-        expect(onChange.mock.calls).toEqual([[{ sort: 'created' }], [{ status: 'archived' }], [{ activeFirst: false }]])
+        expect(onChange.mock.calls).toEqual([[{ sort: 'last-message' }], [{ status: 'archived' }], [{ activeFirst: true }]])
         expect(screen.getByRole('menu')).toBeTruthy()
     })
 

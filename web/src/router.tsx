@@ -46,6 +46,7 @@ import { useToast } from '@/lib/toast-context'
 import { useTranslation } from '@/lib/use-translation'
 import { configureSessionReadState, observeSessionReadStates } from '@/lib/sessionLastSeen'
 import { recordSessionEntry } from '@/chat/sessionVisitTelemetry'
+import { readLastOpenedSessionId, rememberLastOpenedSessionId } from '@/lib/lastOpenedSession'
 import { prefetchSessionOpenPage } from '@/lib/sessionOpenPrefetch'
 import { useSessionBrowserTitle } from '@/hooks/useSessionBrowserTitle'
 import { getMergedSessionRedirectId, getSupersedingSessionId, prepareFollowSupersedingSession, shouldFollowSupersedingSession } from '@/routes/sessions/followSupersedingSession'
@@ -192,10 +193,6 @@ function SettingsIcon(props: { className?: string }) {
     )
 }
 
-/** The last session the reader opened: its row stays pressed in the list after
- *  returning to it, until another session is opened. */
-const LAST_OPENED_SESSION_KEY = 'berry_last_opened_session'
-
 export function SessionsPage() {
     const { api, baseUrl, titleSuggestionAvailable = false } = useAppContext()
     const navigate = useNavigate()
@@ -248,21 +245,17 @@ export function SessionsPage() {
     )
     const sessionMatch = matchRoute({ to: '/sessions/$sessionId', fuzzy: true })
     const selectedSessionId = sessionMatch && sessionMatch.sessionId !== 'new' ? sessionMatch.sessionId : null
-    const [lastOpenedSessionId, setLastOpenedSessionId] = useState<string | null>(() => {
-        try {
-            return sessionStorage.getItem(LAST_OPENED_SESSION_KEY) || null
-        } catch {
-            return null
-        }
-    })
+    // The row the user last opened keeps its highlight on the list after
+    // coming back (iOS-style selection memory): remembering it once here
+    // means every way into a session — list tap, notification, deep link —
+    // leaves the same mark until another one is opened.
+    const [lastOpenedSessionId, setLastOpenedSessionId] = useState<string | null>(
+        () => readLastOpenedSessionId()
+    )
     useEffect(() => {
         if (!selectedSessionId) return
         setLastOpenedSessionId(selectedSessionId)
-        try {
-            sessionStorage.setItem(LAST_OPENED_SESSION_KEY, selectedSessionId)
-        } catch {
-            // Private mode / quota: the highlight still holds for this visit.
-        }
+        rememberLastOpenedSessionId(selectedSessionId)
     }, [selectedSessionId])
     // An outage may accelerate list polling. It must not implicitly opt the user into downloading other chats.
     useEagerSessionPrefetch(api, sessions, sessionListView.eagerLoading, sessionListView.baselineMode, sseConnected, selectedSessionId)
@@ -434,7 +427,7 @@ export function SessionsPage() {
                         key={initializedHub === baseUrl ? 'last-seen-ready' : 'last-seen-pending'}
                         sessions={sessions}
                         selectedSessionId={selectedSessionId}
-                        highlightedSessionId={selectedSessionId ?? lastOpenedSessionId}
+                        lastOpenedSessionId={lastOpenedSessionId}
                         onSelect={handleSelectSession}
                         onNewSession={() => navigate({
                             to: '/sessions/new',

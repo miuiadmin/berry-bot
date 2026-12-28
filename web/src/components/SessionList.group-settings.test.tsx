@@ -121,6 +121,9 @@ function openGroupMenu(index: number) {
 
 beforeEach(() => {
     localStorage.clear()
+    // Group pin/rename behavior is tested under recency order, where beta
+    // (updated later) leads; the list's fixed-order default is covered elsewhere.
+    localStorage.setItem('berry-session-list-sort', 'last-message')
 })
 
 describe('SessionList group settings', () => {

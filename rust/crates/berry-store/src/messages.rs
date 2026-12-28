@@ -1,7 +1,7 @@
 //! Message projection table helpers (REST timeline reads) and the
 //! full-text search index kept in sync with the `messages` projection.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use serde_json::Value;
 use sqlx::mysql::{MySql, MySqlRow};
@@ -113,6 +113,31 @@ pub(crate) async fn write_search_row(
     Ok(())
 }
 
+/// Record a user message's time on its session (`last_user_message_at`, the
+/// old hub's `lastUserMessageAt`): the list's ordering clock. Only a
+/// user-role row moves it, and only forward — deletion, rewind and agent
+/// output never change it.
+pub(crate) async fn note_user_message_in_tx(
+    tx: &mut Transaction<'_, MySql>,
+    session_id: &str,
+    role: Option<&str>,
+    created_at: i64,
+) -> Result<()> {
+    if role != Some("user") {
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE sessions SET last_user_message_at = ? \
+         WHERE id = ? AND (last_user_message_at IS NULL OR last_user_message_at < ?)",
+    )
+    .bind(created_at)
+    .bind(session_id)
+    .bind(created_at)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 /// Lock the owning `sessions` row for the rest of `tx`.
 ///
 /// Per-session projected-message `seq` allocation takes this row lock first,
@@ -210,38 +235,6 @@ async fn delete_message_rows(
 }
 
 impl Store {
-/// When each of these sessions last got a message from the user (epoch ms).
-/// The old Web orders the session list by it: the user's own messages move a
-/// row, not agent output or runner liveness (which bump `updated_at`).
-pub async fn last_user_message_times(
-    &self,
-    session_ids: &[String],
-) -> Result<HashMap<String, i64>> {
-    let mut out = HashMap::new();
-    for chunk in session_ids.chunks(256) {
-        if chunk.is_empty() {
-            continue;
-        }
-        let placeholders = vec!["?"; chunk.len()].join(",");
-        let sql = format!(
-            "SELECT session_id, MAX(created_at) AS last_at FROM messages \
-             WHERE role = 'user' AND session_id IN ({placeholders}) GROUP BY session_id"
-        );
-        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
-        for id in chunk {
-            query = query.bind(id);
-        }
-        let rows = query.fetch_all(&self.pool).await?;
-        for row in &rows {
-            let session_id: String = row.try_get("session_id")?;
-            if let Some(last_at) = row.try_get::<Option<i64>, _>("last_at")? {
-                out.insert(session_id, last_at);
-            }
-        }
-    }
-    Ok(out)
-}
-
     /// Upsert a projected message by id with an explicit `seq`. The full-text
     /// search index (`message_search`) is updated in the same transaction so
     /// indexed text always mirrors the stored content.
@@ -299,6 +292,13 @@ pub async fn last_user_message_times(
         .execute(&mut *tx)
         .await?;
         write_search_row(&mut tx, &new.session_id, &new.id, new.seq, &search_text).await?;
+        note_user_message_in_tx(
+            &mut tx,
+            &new.session_id,
+            new.role.as_deref(),
+            new.created_at,
+        )
+        .await?;
         tx.commit().await?;
         Ok(())
     }
@@ -374,6 +374,13 @@ pub async fn last_user_message_times(
             .execute(&mut *tx)
             .await?;
             write_search_row(&mut tx, session_id, &message.id, seq, &search_text).await?;
+            note_user_message_in_tx(
+                &mut tx,
+                session_id,
+                message.role.as_deref(),
+                message.created_at,
+            )
+            .await?;
             seq += 1;
         }
         tx.commit().await?;
@@ -474,6 +481,13 @@ pub async fn last_user_message_times(
             seq
         };
         write_search_row(&mut tx, &new.session_id, &new.id, seq, &search_text).await?;
+        note_user_message_in_tx(
+            &mut tx,
+            &new.session_id,
+            new.role.as_deref(),
+            new.created_at,
+        )
+        .await?;
         tx.commit().await?;
         Ok(seq)
     }

@@ -505,6 +505,22 @@ html:has(.chat-scroll-y) #root {
     --app-hint: color-mix(in srgb, var(--app-fg) 75%, var(--app-bg));
 }
 
+/* Touch press: the full card fills under the finger at once (the Android
+   row's press wash) and fades on release. The row last opened keeps that
+   wash on the list after returning from its page until another session is
+   opened — the iOS 6-style selection mark that locates the row just left. */
+.session-list-row:has(> .session-list-item[data-pressed="true"]) {
+    background-color: color-mix(in srgb, var(--app-fg) 11%, var(--app-bg));
+    transition-duration: 60ms;
+}
+.session-list-row:has(> .session-list-item[data-last-opened="true"]) {
+    background-color: color-mix(in srgb, var(--app-fg) 11%, var(--app-bg));
+    transition-duration: 260ms;
+}
+.session-list-item {
+    -webkit-tap-highlight-color: transparent;
+}
+
 /* Row quick actions (unpin, archive): replace the time/progress cluster on
    hover, and on keyboard focus (not a click or tap) so they stay reachable
    without a mouse. Touch devices keep the long-press menu instead.

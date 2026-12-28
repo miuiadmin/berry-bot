@@ -42,6 +42,7 @@ const dto = {
     createdAt: 500,
     updatedAt: 1400,
     lastEventAt: 1500,
+    lastUserMessageAt: 1300,
     metadata: {
         host: 'box',
         name: 'meta-name',
@@ -210,7 +211,7 @@ describe('projectSessionSummary', () => {
         expect(summary.thinking).toBe(true)
         expect(summary.activeAt).toBe(1200)
         expect(summary.updatedAt).toBe(1500)
-        expect(summary.lastUserMessageAt).toBe(1500)
+        expect(summary.lastUserMessageAt).toBe(1300)
         expect(summary.createdAt).toBe(500)
         expect(summary.pinned).toBe(true)
         expect(summary.globalPinned).toBe(false)
@@ -254,6 +255,15 @@ describe('projectSessionSummary', () => {
         expect(summary.effort).toBe('high')
     })
 
+    it('carries the hub lastUserMessageAt as the list ordering clock, never lastEventAt', () => {
+        const summary = projectSessionSummary({ ...dto, lastUserMessageAt: 1300, updatedAt: 9000, lastEventAt: 8000 }, null)
+        expect(summary.lastUserMessageAt).toBe(1300)
+        expect(summary.updatedAt).toBe(8000)
+        expect(projectSessionSummary({ ...dto, lastUserMessageAt: undefined }, null).lastUserMessageAt).toBeUndefined()
+        expect(normalizeSessionDto({ id: 'x', lastUserMessageAt: 42 }).lastUserMessageAt).toBe(42)
+        expect(normalizeSessionDto({ id: 'x' }).lastUserMessageAt).toBeNull()
+    })
+
     it('caps pendingRequests at 5 while keeping the full count', () => {
         const permissions = Array.from({ length: 7 }, (_, i) => ({ requestId: `r${i}`, input: {} }))
         const seen = new Map<string, number>(permissions.map((p, i) => [p.requestId, 100 + i * 10]))
@@ -273,7 +283,7 @@ describe('projectSessionSummary', () => {
         expect(summary.thinking).toBe(false)
         expect(summary.activeAt).toBe(1500)
         expect(summary.updatedAt).toBe(1500)
-        expect(summary.lastUserMessageAt).toBe(1500)
+        expect(summary.lastUserMessageAt).toBe(1300)
         expect(summary.todoProgress).toBeNull()
         expect(summary.pendingRequestsCount).toBe(0)
         expect(summary.pendingRequests).toEqual([])
@@ -422,7 +432,7 @@ describe('projectMetadata / projectSession', () => {
         expect(session.seq).toBe(10)
         expect(session.createdAt).toBe(500)
         expect(session.updatedAt).toBe(1500)
-        expect(session.lastUserMessageAt).toBe(1500)
+        expect(session.lastUserMessageAt).toBe(1300)
         expect(session.active).toBe(true)
         expect(session.thinking).toBe(true)
         expect(session.activeAt).toBe(1200)

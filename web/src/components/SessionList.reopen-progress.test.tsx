@@ -233,6 +233,8 @@ describe('session row reopen progress', () => {
 
     // From elsewhere the reopen finds the row down with the stopped groups ("Active first").
     it('keeps the row where it is, spinning, until the hub answers; then it moves up with the running ones', async () => {
+        localStorage.clear()
+        localStorage.setItem('berry-session-list-active-first', 'true')
         const reopen = pendingReopen()
         const api = { reopenSession: vi.fn(() => reopen.promise) }
         function Driver() {

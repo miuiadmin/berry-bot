@@ -8425,7 +8425,7 @@
               "type": "integer"
             },
             "lastUserMessageAt": {
-              "description": "When the user last sent a message in this session (epoch ms; absent\nwhen it has none). The list orders rows by it — the user's own\nmessages move a row, not agent output or runner liveness.",
+              "description": "The old hub's `lastUserMessageAt`: when the user last sent a message in\nthis session — the list's ordering clock. Agent output, liveness and\nread state never move it; absent before any user input.",
               "format": "int64",
               "type": [
                 "integer",
@@ -12746,7 +12746,7 @@
               "type": "integer"
             },
             "lastUserMessageAt": {
-              "description": "When the user last sent a message in this session (epoch ms; absent\nwhen it has none). The list orders rows by it — the user's own\nmessages move a row, not agent output or runner liveness.",
+              "description": "The old hub's `lastUserMessageAt`: when the user last sent a message in\nthis session — the list's ordering clock. Agent output, liveness and\nread state never move it; absent before any user input.",
               "format": "int64",
               "type": [
                 "integer",
@@ -20838,7 +20838,7 @@
               "type": "integer"
             },
             "lastUserMessageAt": {
-              "description": "When the user last sent a message in this session (epoch ms; absent\nwhen it has none). The list orders rows by it — the user's own\nmessages move a row, not agent output or runner liveness.",
+              "description": "The old hub's `lastUserMessageAt`: when the user last sent a message in\nthis session — the list's ordering clock. Agent output, liveness and\nread state never move it; absent before any user input.",
               "format": "int64",
               "type": [
                 "integer",
@@ -24947,7 +24947,7 @@
               "type": "integer"
             },
             "lastUserMessageAt": {
-              "description": "When the user last sent a message in this session (epoch ms; absent\nwhen it has none). The list orders rows by it — the user's own\nmessages move a row, not agent output or runner liveness.",
+              "description": "The old hub's `lastUserMessageAt`: when the user last sent a message in\nthis session — the list's ordering clock. Agent output, liveness and\nread state never move it; absent before any user input.",
               "format": "int64",
               "type": [
                 "integer",
@@ -25275,7 +25275,7 @@
           "type": "integer"
         },
         "lastUserMessageAt": {
-          "description": "When the user last sent a message in this session (epoch ms; absent\nwhen it has none). The list orders rows by it — the user's own\nmessages move a row, not agent output or runner liveness.",
+          "description": "The old hub's `lastUserMessageAt`: when the user last sent a message in\nthis session — the list's ordering clock. Agent output, liveness and\nread state never move it; absent before any user input.",
           "format": "int64",
           "type": [
             "integer",
@@ -25531,7 +25531,7 @@
               "type": "integer"
             },
             "lastUserMessageAt": {
-              "description": "When the user last sent a message in this session (epoch ms; absent\nwhen it has none). The list orders rows by it — the user's own\nmessages move a row, not agent output or runner liveness.",
+              "description": "The old hub's `lastUserMessageAt`: when the user last sent a message in\nthis session — the list's ordering clock. Agent output, liveness and\nread state never move it; absent before any user input.",
               "format": "int64",
               "type": [
                 "integer",
@@ -26232,7 +26232,7 @@
               "type": "integer"
             },
             "lastUserMessageAt": {
-              "description": "When the user last sent a message in this session (epoch ms; absent\nwhen it has none). The list orders rows by it — the user's own\nmessages move a row, not agent output or runner liveness.",
+              "description": "The old hub's `lastUserMessageAt`: when the user last sent a message in\nthis session — the list's ordering clock. Agent output, liveness and\nread state never move it; absent before any user input.",
               "format": "int64",
               "type": [
                 "integer",

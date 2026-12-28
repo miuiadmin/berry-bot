@@ -792,6 +792,7 @@ mod tests {
             last_seq: 0,
             transcript_seq: 0,
             last_event_at: None,
+            last_user_message_at: None,
             created_at: 0,
             updated_at: 0,
         }

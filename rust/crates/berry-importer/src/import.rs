@@ -514,6 +514,17 @@ pub async fn import_legacy_sqlite_with_async(
             continue;
         }
         let created_this_run = ensure_imported_session(&store, &fields).await?;
+        // The old hub's ordering clock comes over as it was: the latest user
+        // message time it recorded, never moved back by a re-import.
+        if let Some(last_user_message_at) = legacy.last_user_message_at {
+            sqlx::query(
+                "UPDATE sessions SET last_user_message_at = GREATEST(COALESCE(last_user_message_at, 0), ?) WHERE id = ?",
+            )
+            .bind(last_user_message_at)
+            .bind(&session_id)
+            .execute(store.pool())
+            .await?;
+        }
         if options.bring_deleted {
             store.forget_deleted_session(&session_id).await?;
         }

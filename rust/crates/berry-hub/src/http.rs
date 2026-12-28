@@ -838,17 +838,10 @@ async fn list_sessions(
         .await
         .unwrap_or_default();
     let active_turns = state.active_turns.read().await.clone();
-    let session_ids: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
-    let last_user_messages = state
-        .store
-        .last_user_message_times(&session_ids)
-        .await
-        .unwrap_or_default();
     let mut sessions = Vec::with_capacity(rows.len());
     for row in &rows {
         // A row of the list leaves out what only the session's page reads.
         let mut dto = crate::session_view::session_dto(row, true);
-        dto.last_user_message_at = last_user_messages.get(&row.id).copied();
         apply_read_fields(
             &mut dto,
             row.transcript_seq,
@@ -971,13 +964,6 @@ pub(crate) async fn decorate_session_dto_for_caller(
         .await
         .map_err(ApiError::from_store)?;
     let mut dto = crate::session_view::session_dto(row, false);
-    if let Ok(times) = state
-        .store
-        .last_user_message_times(std::slice::from_ref(&row.id))
-        .await
-    {
-        dto.last_user_message_at = times.get(&row.id).copied();
-    }
     apply_read_fields(&mut dto, row.transcript_seq, row.epoch, read.as_ref());
     let active = state.active_turns.read().await.get(&row.id).cloned();
     apply_active_turn(&mut dto, active.as_ref());

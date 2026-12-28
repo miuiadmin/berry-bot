@@ -33,10 +33,15 @@ export type SessionListView = {
     baselineMode: boolean
 }
 
+// Default order = creation time, no liveness tier: a session keeps its place
+// in the list. Sending a message does not move its row (the old default,
+// `last-message`, moved it to the front on the user's own input; that order
+// is still one pick away in the list's sort menu). Pins and the archived
+// sink stay explicit user actions.
 export const DEFAULT_SESSION_LIST_VIEW: SessionListView = {
-    sort: 'last-message',
+    sort: 'created',
     status: 'all',
-    activeFirst: true,
+    activeFirst: false,
     unreadOnly: false,
     compactRows: false,
     showPresenceBadge: true,

@@ -1865,7 +1865,7 @@ function dtoFingerprint(dto: NormalizedSessionDto): string {
     return JSON.stringify([
         dto.updatedAt, dto.lastSeq, dto.title, dto.titleLocked, dto.pinned,
         dto.status, dto.unreadCount, dto.lastReadSeq, dto.permissionMode,
-        dto.interactionMode, dto.lastEventAt, dto.model, dto.agent,
+        dto.interactionMode, dto.lastEventAt, dto.lastUserMessageAt ?? null, dto.model, dto.agent,
         dto.availability?.state, dto.availability?.reason, dto.transcriptSeq ?? null
     ])
 }

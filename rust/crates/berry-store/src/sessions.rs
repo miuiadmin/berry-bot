@@ -40,6 +40,7 @@ pub(crate) fn row_to_session(row: &MySqlRow) -> Result<SessionRow> {
         last_seq: row.try_get("last_seq")?,
         transcript_seq: row.try_get("transcript_seq")?,
         last_event_at: row.try_get("last_event_at")?,
+        last_user_message_at: row.try_get("last_user_message_at")?,
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })
@@ -102,7 +103,7 @@ fn permission_mode_of_row(
         .or_else(|| permission_mode_said_by(agent, metadata)))
 }
 
-pub(crate) const SESSION_COLUMNS: &str = "id, namespace, machine_id, tag, agent, model, cwd, status, title, title_locked, pinned, pinned_at, permission_mode, interaction_mode, metadata, epoch, last_seq, transcript_seq, last_event_at, created_at, updated_at";
+pub(crate) const SESSION_COLUMNS: &str = "id, namespace, machine_id, tag, agent, model, cwd, status, title, title_locked, pinned, pinned_at, permission_mode, interaction_mode, metadata, epoch, last_seq, transcript_seq, last_event_at, last_user_message_at, created_at, updated_at";
 
 impl Store {
     /// Get-or-create by id (or a generated id). Idempotent: an existing

@@ -7,14 +7,14 @@ afterEach(() => {
 })
 
 describe('useSessionListView', () => {
-    it('defaults to last-message order, all sessions and active first', () => {
-        expect(readSessionListView()).toEqual({ sort: 'last-message', status: 'all', activeFirst: true, unreadOnly: false, compactRows: false, showPresenceBadge: true, eagerLoading: false, baselineMode: false })
+    it('defaults to fixed creation order, all sessions and no active-first tier', () => {
+        expect(readSessionListView()).toEqual({ sort: 'created', status: 'all', activeFirst: false, unreadOnly: false, compactRows: false, showPresenceBadge: true, eagerLoading: false, baselineMode: false })
     })
 
     it('falls back to defaults for unknown stored values', () => {
         localStorage.setItem('berry-session-list-sort', 'activity')
         localStorage.setItem('berry-session-list-status', 'bogus')
-        expect(readSessionListView()).toEqual({ sort: 'last-message', status: 'all', activeFirst: true, unreadOnly: false, compactRows: false, showPresenceBadge: true, eagerLoading: false, baselineMode: false })
+        expect(readSessionListView()).toEqual({ sort: 'created', status: 'all', activeFirst: false, unreadOnly: false, compactRows: false, showPresenceBadge: true, eagerLoading: false, baselineMode: false })
     })
 
     it('carries the legacy active-only setting over as the Active status', () => {
@@ -24,11 +24,13 @@ describe('useSessionListView', () => {
 
     it('persists choices, storing defaults as absent keys', () => {
         const { result } = renderHook(() => useSessionListView())
-        act(() => result.current.setView({ sort: 'created', status: 'archived', activeFirst: false, unreadOnly: true, compactRows: false, showPresenceBadge: true, eagerLoading: false, baselineMode: false }))
-        expect(result.current.view).toEqual({ sort: 'created', status: 'archived', activeFirst: false, unreadOnly: true, compactRows: false, showPresenceBadge: true, eagerLoading: false, baselineMode: false })
-        expect(readSessionListView()).toEqual({ sort: 'created', status: 'archived', activeFirst: false, unreadOnly: true, compactRows: false, showPresenceBadge: true, eagerLoading: false, baselineMode: false })
+        act(() => result.current.setView({ sort: 'last-message', status: 'archived', activeFirst: true, unreadOnly: true, compactRows: false, showPresenceBadge: true, eagerLoading: false, baselineMode: false }))
+        expect(result.current.view).toEqual({ sort: 'last-message', status: 'archived', activeFirst: true, unreadOnly: true, compactRows: false, showPresenceBadge: true, eagerLoading: false, baselineMode: false })
+        expect(readSessionListView()).toEqual({ sort: 'last-message', status: 'archived', activeFirst: true, unreadOnly: true, compactRows: false, showPresenceBadge: true, eagerLoading: false, baselineMode: false })
+        expect(localStorage.getItem('berry-session-list-sort')).toBe('last-message')
+        expect(localStorage.getItem('berry-session-list-active-first')).toBe('true')
 
-        act(() => result.current.setView({ sort: 'last-message', status: 'all', activeFirst: true, unreadOnly: false, compactRows: false, showPresenceBadge: true, eagerLoading: false, baselineMode: false }))
+        act(() => result.current.setView({ sort: 'created', status: 'all', activeFirst: false, unreadOnly: false, compactRows: false, showPresenceBadge: true, eagerLoading: false, baselineMode: false }))
         expect(localStorage.length).toBe(0)
     })
 
@@ -46,7 +48,7 @@ describe('useSessionListView', () => {
     it('persists compact rows and presence badge, storing defaults as absent keys', () => {
         updateSessionListView({ compactRows: true, showPresenceBadge: false, eagerLoading: false, baselineMode: false })
         expect(readSessionListView()).toEqual({
-            sort: 'last-message', status: 'all', activeFirst: true, unreadOnly: false,
+            sort: 'created', status: 'all', activeFirst: false, unreadOnly: false,
             compactRows: true, showPresenceBadge: false, eagerLoading: false, baselineMode: false
         })
         expect(localStorage.getItem('berry-session-list-compact-rows')).toBe('true')

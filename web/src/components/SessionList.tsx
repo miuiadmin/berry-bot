@@ -232,6 +232,8 @@ type SessionGroup = {
     latestOrderAt: number
     hasActiveSession: boolean
     hasPinnedSession: boolean
+    /** Every row in the group is archived and none is running: in fixed order the group sinks below live ones. */
+    archivedOnly: boolean
 }
 
 export type SessionSearchMode = 'default' | 'exclude'
@@ -649,6 +651,7 @@ export function groupSessionsByDirectory(
             )
             const hasActiveSession = group.sessions.some(runs)
             const hasPinnedSession = group.sessions.some(s => s.pinned)
+            const archivedOnly = group.sessions.every(s => withArchived(s) && !runs(s))
             const displayName = getSessionProjectLabel(group.directory)
 
             return {
@@ -659,12 +662,20 @@ export function groupSessionsByDirectory(
                 sessions: sortedSessions,
                 latestOrderAt,
                 hasActiveSession,
-                hasPinnedSession
+                hasPinnedSession,
+                archivedOnly
             }
         })
         .sort((a, b) => {
             if (a.hasPinnedSession !== b.hasPinnedSession) {
                 return a.hasPinnedSession ? -1 : 1
+            }
+            // Outside Active-first, a group whose every row is archived sinks
+            // below the live ones, as archived rows do inside their group — an
+            // explicit action, not liveness. (Active-first already ranks
+            // running groups ahead of stopped ones.)
+            if (order.sort === 'created' && !order.activeFirst && a.archivedOnly !== b.archivedOnly) {
+                return a.archivedOnly ? 1 : -1
             }
             if (order.activeFirst && a.hasActiveSession !== b.hasActiveSession) {
                 return a.hasActiveSession ? -1 : 1
@@ -1475,6 +1486,8 @@ type SessionItemProps = {
     showStoppedTime?: boolean
     /** A resume of this session is in flight (from anywhere): the row shows a green spinner and starts no second one. */
     restoring?: boolean
+    /** The last session opened from the list, with no session open now: the row keeps the pressed highlight. */
+    lastOpened?: boolean
 }
 
 function shallowEqualExcept<T extends object>(previous: T, next: T, ignored: keyof T): boolean {
@@ -1507,7 +1520,8 @@ const SessionItem = memo(function SessionItem(props: SessionItemProps) {
         targetMessageQuery,
         lastSeenVersion,
         showStoppedTime = false,
-        restoring = false
+        restoring = false,
+        lastOpened = false
     } = props
     const { haptic } = usePlatform()
     const queryClient = useQueryClient()
@@ -1528,6 +1542,10 @@ const SessionItem = memo(function SessionItem(props: SessionItemProps) {
     const pendingRequestPressedRef = useRef(false)
     const rowRef = useRef<HTMLDivElement>(null)
     const rowButtonRef = useRef<HTMLButtonElement>(null)
+    // Full-card press highlight while the finger/mouse is down (the Android
+    // row's press wash): engages as soon as the pointer lands, clears on
+    // release, cancel or when a long press opens its menu.
+    const [pressed, setPressed] = useState(false)
     const quickUnpinFocusRef = useContext(QuickUnpinFocusContext)
     const panelOpen = useContext(CollapsiblePanelOpenContext)
     const {
@@ -1572,6 +1590,9 @@ const SessionItem = memo(function SessionItem(props: SessionItemProps) {
         holdPanel(true)
         return () => holdPanel(false)
     }, [overlayOpen, holdPanel])
+    useEffect(() => {
+        if (overlayOpen) setPressed(false)
+    }, [overlayOpen])
 
     const handleSetPinMode = async (mode: 'none' | 'project' | 'global') => {
         try {
@@ -1716,6 +1737,7 @@ const SessionItem = memo(function SessionItem(props: SessionItemProps) {
             setMenuOpen(true)
         },
         onClick: () => {
+            setPressed(false)
             if (!menuOpen) {
                 const pendingRequestId = pendingRequestPressedRef.current
                     ? s.pendingRequests?.[0]?.id
@@ -1788,7 +1810,16 @@ const SessionItem = memo(function SessionItem(props: SessionItemProps) {
                         pendingRequestPressedRef.current = event.target instanceof Element
                             && event.target.closest('[data-session-pending-request-id]') !== null
                     }}
+                    onPointerDown={(event) => {
+                        if (event.pointerType === 'mouse' && event.button !== 0) return
+                        setPressed(true)
+                    }}
+                    onPointerUp={() => setPressed(false)}
+                    onPointerCancel={() => setPressed(false)}
+                    onPointerLeave={() => setPressed(false)}
                     data-session-scroll-anchor
+                    data-pressed={pressed ? 'true' : undefined}
+                    data-last-opened={lastOpened && !selected ? 'true' : undefined}
                     className="session-list-item group/session-row flex min-w-0 flex-1 flex-col gap-1 py-2 pl-2.5 pr-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)] select-none rounded-lg"
                     style={{ WebkitTouchCallout: 'none' }}
                     aria-current={selected ? 'page' : undefined}
@@ -2112,10 +2143,8 @@ export function SessionList(props: {
     machineLabelsById?: Record<string, string>
     machinesById?: Record<string, Machine>
     selectedSessionId?: string | null
-    /** The row drawn as pressed: the selected session, or — on the list after
-     *  returning from a session — the one last opened (定位). Visual only: the
-     *  filters and visibility rules still follow `selectedSessionId`. */
-    highlightedSessionId?: string | null
+    /** The session last opened from the list; when none is open its row keeps the pressed highlight. */
+    lastOpenedSessionId?: string | null
 }) {
     const { t } = useTranslation()
     const { haptic } = usePlatform()
@@ -2124,7 +2153,7 @@ export function SessionList(props: {
         api,
         titleSuggestionAvailable = false,
         selectedSessionId,
-        highlightedSessionId,
+        lastOpenedSessionId,
         machineLabelsById = {},
         machinesById = {},
         onNewSessionInDirectory
@@ -2144,6 +2173,9 @@ export function SessionList(props: {
     const { sessionListStatusMode } = useSessionListStatusMode()
     const { view: listView, setView: setListView } = useSessionListView()
     const listComparator = useMemo(() => createSessionComparator(listView), [listView])
+    // With no session open (back on the list) the row last opened keeps its
+    // highlight; while one is open the open row's own selected mark stands.
+    const lastOpenedHighlightId = selectedSessionId ? null : (lastOpenedSessionId ?? null)
     const lastSeenVersion = useSessionLastSeenVersion()
 
     // Date, scratchlist, active, and working are transient; unread uses the
@@ -2472,8 +2504,10 @@ export function SessionList(props: {
         return truncated
     }, [contentSearchResponse])
     const allGroups = useMemo(
-        () => groupSessionsByDirectory(allSessions, undefined, settling),
-        [allSessions, settling]
+        // The machine filter bar orders by the same view the list shows, so a
+        // fixed list order has a fixed machine order too.
+        () => groupSessionsByDirectory(allSessions, listView, settling),
+        [allSessions, listView, settling]
     )
     const machineFilters = useMemo(
         () => groupByMachine(allGroups, resolveMachineLabel),
@@ -3032,7 +3066,8 @@ export function SessionList(props: {
                                             features={features}
                                             prNowMs={prNowMs}
                                             titleSuggestionAvailable={titleSuggestionAvailable}
-                                            selected={s.id === (highlightedSessionId ?? selectedSessionId)}
+                                            selected={s.id === selectedSessionId}
+                                            lastOpened={s.id === lastOpenedHighlightId}
                                             showDetailedStatus={showDetailedStatus}
                                             inRunningSection
                                             projectLabel={getSessionProjectLabel(getSessionProjectPath(s.metadata) ?? 'Other')}
@@ -3143,7 +3178,8 @@ export function SessionList(props: {
             features={features}
             prNowMs={prNowMs}
             titleSuggestionAvailable={titleSuggestionAvailable}
-            selected={s.id === (highlightedSessionId ?? selectedSessionId)}
+            selected={s.id === selectedSessionId}
+            lastOpened={s.id === lastOpenedHighlightId}
             showDetailedStatus={showDetailedStatus}
             contentSnippet={contentSnippetBySessionId.get(s.id)}
             contentSearchTruncated={contentSearchTruncatedBySessionId.has(s.id)}
@@ -4002,7 +4038,8 @@ export function SessionList(props: {
                                             features={features}
                                             prNowMs={prNowMs}
                                             titleSuggestionAvailable={titleSuggestionAvailable}
-                                            selected={s.id === (highlightedSessionId ?? selectedSessionId)}
+                                            selected={s.id === selectedSessionId}
+                                            lastOpened={s.id === lastOpenedHighlightId}
                                             showDetailedStatus={showDetailedStatus}
                                             inRunningSection
                                             projectLabel={getSessionProjectLabel(getSessionProjectPath(s.metadata) ?? 'Other')}

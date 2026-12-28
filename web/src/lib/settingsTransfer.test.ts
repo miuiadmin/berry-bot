@@ -26,6 +26,8 @@ const NOT_SETTINGS_KEYS = new Set([
     'berry.push.vapidKey',
     'berry-sidebar-width',
     'berry.sessionLastSeen.v1', // stack: device-local per-session read watermark
+    'berry-last-opened-session', // device-local row highlight memory (which session the user last opened)
+    'berry_core_window_cache_rev', // device-local cache revision marker for the Rust core window cache
     'berry-pin-in-progress-restored-v1', // stack: device-local one-time restore marker (not a setting)
     'berry:telemetry:device:v1', // telemetry SDK device identity (device-local, non-credential)
     'berry:telemetry:outbox:v1', // telemetry SDK failed-delivery outbox (device-local buffer)

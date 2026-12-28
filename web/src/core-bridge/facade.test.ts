@@ -65,6 +65,7 @@ function dtoOf(id: string, overrides: Partial<NormalizedSessionDto> = {}): Norma
         createdAt: 100,
         updatedAt: now,
         lastEventAt: now,
+        lastUserMessageAt: null,
         metadata: {},
         activeTaskCount: null,
         nextTaskRunAt: null,

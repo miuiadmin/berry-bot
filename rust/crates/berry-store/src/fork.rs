@@ -410,6 +410,7 @@ impl Store {
             Some(_) => None,
             None => last_event_at,
         };
+        let mut last_user_message_at: Option<i64> = None;
         if rows_before.is_some() || cutoff_time.is_some() {
             let message_rows = if let Some(from_seq) = rows_before {
                 sqlx::query(
@@ -442,6 +443,11 @@ impl Store {
                 let created_at: i64 = row.try_get("created_at")?;
                 let invoked_at: Option<i64> = row.try_get("invoked_at")?;
                 let delivery_state: String = row.try_get("delivery_state")?;
+
+                if role.as_deref() == Some("user") {
+                    last_user_message_at =
+                        Some(last_user_message_at.map_or(created_at, |at| at.max(created_at)));
+                }
 
                 let new_message_id = fork_message_id(&new_session_id, &old_message_id);
                 sqlx::query(
@@ -478,8 +484,8 @@ impl Store {
             .await?;
         let inserted = sqlx::query(
             "INSERT INTO sessions \
-             (id, namespace, machine_id, tag, agent, model, cwd, status, title, title_locked, permission_mode, interaction_mode, metadata, epoch, last_seq, transcript_seq, last_event_at, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)",
+             (id, namespace, machine_id, tag, agent, model, cwd, status, title, title_locked, permission_mode, interaction_mode, metadata, epoch, last_seq, transcript_seq, last_event_at, last_user_message_at, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&new_session_id)
         .bind(&source.namespace)
@@ -496,6 +502,7 @@ impl Store {
         .bind(upto)
         .bind(transcript_seq)
         .bind(last_event_at)
+        .bind(last_user_message_at)
         .bind(now)
         .bind(now)
         .execute(&mut *tx)
@@ -543,6 +550,7 @@ impl Store {
             last_seq: upto,
             transcript_seq,
             last_event_at,
+            last_user_message_at,
             created_at: now,
             updated_at: now,
         })
