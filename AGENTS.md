@@ -17,6 +17,13 @@ Berry Bot 正在从 TypeScript 栈（`hub/`、`cli/`）迁到 Rust 栈（`rust/c
 4. **计划和进度写进文档**：Parity 清单与 W0–W4 计划在 `~/code/test/文档/技术调研/Berry-Rust改造Parity清单-2026-12-26.md`、`…全面复盘与旧Web改造计划-2026-12-26.md`，切流与部署记录在 `~/code/test/文档/运维状态/Berry-Rust切流记录-2026-12-27.md`，Rust 栈的设计在 `rust/docs/architecture.md`、`rust/docs/protocol-v1.md`。每落地一批就更新，文档仓库只改不提交。
 5. **部署**：Rust 栈还没有发布流水线，按切流记录里的步骤手动部署（本机构建 → 上传 → 备份 → 换二进制 → 重启 → 公网核对），中枢、本机 Runner、Web 三件按需更换，旧中枢（3006）与 nginx 不动。
 
+**2026-12-28 补充（用户再次强调，2026-12-28 07:55）：手上一堆问题要「快速地、彻底地」解决** ——
+- **先做 Web，做到 100%**：Web 端（`web/` 壳 + `web/src/core-bridge/` + Rust core/hub/runner 上属于 Web 的能力）是唯一目标；**Android 先不管**（除非用户明确点名要做），不规划、不量工作量、不要求两端同步。
+- **不要照搬旧实现，按架构重构计划移植功能**：用户可见的修复必须落在根因层——业务规则/数据/协议进 Rust（`berry-runner` / `berry-hub` / `berry-store` / `berry-client-core`），旧 Web 壳只留展示与薄投影；**不在旧同步引擎（message-window-store / useSSE / core-bridge 的兜底层）上继续叠补丁**。同一个症状反复出现时，先按「取证 → 根因 → 归位修复」走，不搬旧 TS 逻辑、不为掩盖症状加大兼容层。
+- **先取证再动手**：用户可见症状先看线上证据——nginx access log 对时（用户设备的 IP/UA）、中枢 MySQL（`session_events` / `session_read_state` / `sessions`）、真浏览器（Playwright + 静态 token，必要时抓 WS 帧），确认根因层再改；「本地测试通过」不等于用户设备已看到（Service Worker 旧壳、runner 尚未换新都会让已提交的修复到不了用户）。
+- **少做测试、快速修补、快速上线**：以能上线为优先，靠 `cargo build` / `tsc` / `vite build` + 部署后线上只读核对；只对投递/队列/丢数据/重复执行补测试。每批留回滚件。
+- 分析报告与结论写进 `~/code/test/文档/技术调研/` 与切流记录（只改不提交到测试库）。
+
 ---
 
 ## 架构宪法（开发与评审必读）
