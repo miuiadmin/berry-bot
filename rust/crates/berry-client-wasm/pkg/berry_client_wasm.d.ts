@@ -120,6 +120,26 @@ export function attachedJobClaimJson(job_json: string, now?: number | null): str
 export function coreVersion(): string;
 
 /**
+ * Row ids kept by `deduplicateSessionsByAgentId` (K1-2).
+ */
+export function deduplicateSessionsJson(rows_json: string, selected?: string | null): string;
+
+/**
+ * Row ids kept by `filterSessionsForListStatus`.
+ */
+export function filterSessionsStatusJson(rows_json: string, status: string, selected?: string | null): string;
+
+/**
+ * Row ids kept by `filterWorkingSessionsOnly`.
+ */
+export function filterWorkingSessionsJson(rows_json: string, selected?: string | null): string;
+
+/**
+ * Row ids kept by `prepareSidebarSessions`.
+ */
+export function prepareSidebarSessionsJson(rows_json: string, selected?: string | null): string;
+
+/**
  * Berry protocol version (`berry-protocol::PROTOCOL_VERSION`).
  */
 export function protocolVersion(): number;
@@ -130,14 +150,29 @@ export function protocolVersion(): number;
 export function sessionAttentionJson(summary_json: string, last_seen_at: number, manual_unread_given: boolean, manual_unread_at: number | null | undefined, tail_followed: boolean): string;
 
 /**
+ * A row's duplicate key (`null` when it has none).
+ */
+export function sessionDedupKeyJson(row_json: string): string | undefined;
+
+/**
  * Every "in progress" flag of a row at `now`.
  */
 export function sessionInProgressJson(summary_json: string, now: number): string;
 
 /**
+ * Whether the row is an inactive empty draft stub.
+ */
+export function sessionIsStubJson(row_json: string): boolean;
+
+/**
  * The row's job verdict (`live` / `stale` / `none` / null without a clock).
  */
 export function sessionJobStateJson(summary_json: string, now?: number | null): string | undefined;
+
+/**
+ * Whether the sidebar shows the row.
+ */
+export function sessionShouldShowJson(row_json: string, selected?: string | null): boolean;
 
 /**
  * Shared list ordering over a session row JSON array (K1-1/K1-2).
@@ -166,10 +201,17 @@ export interface InitOutput {
     readonly berrycorewasm_setListener: (a: number, b: number) => void;
     readonly berrycorewasm_snapshotJson: (a: number) => [number, number];
     readonly coreVersion: () => [number, number];
+    readonly deduplicateSessionsJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly filterSessionsStatusJson: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
+    readonly filterWorkingSessionsJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly prepareSidebarSessionsJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly protocolVersion: () => number;
     readonly sessionAttentionJson: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
+    readonly sessionDedupKeyJson: (a: number, b: number) => [number, number, number, number];
     readonly sessionInProgressJson: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly sessionIsStubJson: (a: number, b: number) => [number, number, number];
     readonly sessionJobStateJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly sessionShouldShowJson: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly sortSessionsJson: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly __wbindgen_exn_store: (a: number) => void;
     readonly __externref_table_alloc: () => number;

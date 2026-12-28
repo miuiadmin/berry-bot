@@ -19,10 +19,17 @@ export const berrycorewasm_setConnectionJson: (a: number, b: number, c: number) 
 export const berrycorewasm_setListener: (a: number, b: number) => void;
 export const berrycorewasm_snapshotJson: (a: number) => [number, number];
 export const coreVersion: () => [number, number];
+export const deduplicateSessionsJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+export const filterSessionsStatusJson: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
+export const filterWorkingSessionsJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+export const prepareSidebarSessionsJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const protocolVersion: () => number;
 export const sessionAttentionJson: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
+export const sessionDedupKeyJson: (a: number, b: number) => [number, number, number, number];
 export const sessionInProgressJson: (a: number, b: number, c: number) => [number, number, number, number];
+export const sessionIsStubJson: (a: number, b: number) => [number, number, number];
 export const sessionJobStateJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+export const sessionShouldShowJson: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const sortSessionsJson: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
 export const __wbindgen_exn_store: (a: number) => void;
 export const __externref_table_alloc: () => number;
