@@ -26,6 +26,8 @@ export interface RouteContext {
 export interface HandlerResult {
     status?: number
     body?: unknown
+    /** Response headers carried back to the old client (e.g. `etag`). */
+    headers?: Record<string, string>
 }
 
 export type RouteHandler = (ctx: RouteContext) => Promise<HandlerResult> | HandlerResult

@@ -81,6 +81,8 @@ export interface LegacyTransportRequest {
     body?: string | null
     /** Bearer token the ApiClient resolved for this request (never logged). */
     token?: string | null
+    /** Conditional-read validators (e.g. `if-none-match`) the caller presented. */
+    headers?: Record<string, string>
     signal?: AbortSignal
     timeoutMs?: number | null
     keepalive?: boolean
@@ -90,6 +92,8 @@ export interface LegacyTransportResponse {
     status: number
     statusText: string
     body: string
+    /** Headers the legacy response carried (e.g. `etag` for a conditional read). */
+    headers?: Record<string, string>
 }
 
 export interface LegacyTransport {
@@ -170,6 +174,8 @@ export interface CoreFacadeOptions {
 export interface HandlerResult {
     status?: number
     body?: unknown
+    /** Response headers carried back to the old client (e.g. `etag`). */
+    headers?: Record<string, string>
 }
 
 interface RouteContext {
@@ -649,7 +655,8 @@ export class CoreFacade implements LegacyTransport {
             return {
                 status,
                 statusText: statusTextFor(status),
-                body: JSON.stringify(body)
+                body: JSON.stringify(body),
+                ...(result.headers ? { headers: result.headers } : {})
             }
         } catch (error) {
             if (isCoreBridgeError(error)) return this.errorResponse(error)
@@ -793,6 +800,24 @@ async function ensureView(ctx: RouteContext, bridge: BerryCoreBridge, sessionId:
     throw new CoreBridgeError('Session view is unavailable', { status: 502, code: 'core_view_unavailable' })
 }
 
+async function summarizeBridgeSessions(
+    ctx: RouteContext,
+    bridge: ReturnType<CoreFacade['ensureBridge']>,
+    sessions: ReadonlyArray<{ id: string }>,
+    onlineMachineIds?: ReadonlySet<string>
+): Promise<SessionSummary[]> {
+    const summaries: SessionSummary[] = []
+    for (const item of sessions) {
+        const dto = bridge.getSessionDto(item.id) ?? item
+        const vm = viewFor(bridge, item.id)
+        const projectionCtx = { ...contextForProjection(ctx.facade), onlineMachineIds }
+        if (vm) summaries.push(asSummary(projectSessionSummary(dto, vm.raw, projectionCtx)))
+        else summaries.push(asSummary(projectSessionSummary(dto, null, projectionCtx)))
+    }
+    summaries.sort(compareSessionSummaries)
+    return summaries
+}
+
 async function listSummaries(ctx: RouteContext, limit: number = 500, onlineIds?: ReadonlySet<string>): Promise<SessionSummary[]> {
     const onlineMachineIds = onlineIds ?? cachedOnlineMachineIds(ctx)
     const bridge = ctx.facade.ensureBridge(ctx.token)
@@ -803,16 +828,31 @@ async function listSummaries(ctx: RouteContext, limit: number = 500, onlineIds?:
         namespace: namespace ?? undefined,
         signal: ctx.signal
     })
-    const summaries: SessionSummary[] = []
-    for (const item of result.sessions) {
-        const dto = bridge.getSessionDto(item.id) ?? item
-        const vm = viewFor(bridge, item.id)
-        const projectionCtx = { ...contextForProjection(ctx.facade), onlineMachineIds }
-        if (vm) summaries.push(asSummary(projectSessionSummary(dto, vm.raw, projectionCtx)))
-        else summaries.push(asSummary(projectSessionSummary(dto, null, projectionCtx)))
-    }
-    summaries.sort(compareSessionSummaries)
-    return summaries
+    return await summarizeBridgeSessions(ctx, bridge, result.sessions, onlineMachineIds)
+}
+
+/** The list read that keeps the hub's ETag: an unchanged list answers `304`. */
+async function listSummariesConditional(
+    ctx: RouteContext,
+    ifNoneMatch?: string
+): Promise<{ notModified: boolean; etag: string | null; summaries: SessionSummary[] | null }> {
+    const bridge = ctx.facade.ensureBridge(ctx.token)
+    const namespace = ctx.facade.namespaceForToken(ctx.token)
+    const out = await bridge.listSessionsConditional({
+        limit: 500,
+        archived: 'all',
+        namespace: namespace ?? undefined,
+        signal: ctx.signal,
+        ifNoneMatch
+    })
+    if (out.notModified) return { notModified: true, etag: out.etag, summaries: null }
+    const summaries = await summarizeBridgeSessions(
+        ctx,
+        bridge,
+        out.result?.sessions ?? [],
+        cachedOnlineMachineIds(ctx)
+    )
+    return { notModified: false, etag: out.etag, summaries }
 }
 
 async function listMachines(ctx: RouteContext): Promise<Machine[]> {
@@ -900,9 +940,16 @@ const routes: RouteDef[] = [
         method: 'GET',
         pattern: /^\/api\/sessions$/,
         name: 'getSessions',
-        handler: async (ctx) => ({
-            body: { sessions: await listSummaries(ctx) }
-        })
+        // The one route the old page polls every 5–15 s: carry the hub's ETag
+        // and answer a matching If-None-Match with 304 (the old ApiClient
+        // answers it from the rows it holds).
+        handler: async (ctx) => {
+            const ifNoneMatch = ctx.req.headers?.['if-none-match']
+            const list = await listSummariesConditional(ctx, ifNoneMatch)
+            const headers = list.etag ? { etag: list.etag } : undefined
+            if (list.notModified) return { status: 304, headers }
+            return { body: { sessions: list.summaries ?? [] }, headers }
+        }
     },
     // W1.6 static session routes (content-search, scratchlist-status, …) must
     // be matched before the generic `/api/sessions/:id` GET below.

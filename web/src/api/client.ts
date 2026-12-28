@@ -1507,6 +1507,9 @@ export class ApiClient {
                     path,
                     body: typeof rest.body === 'string' ? rest.body : null,
                     token: authToken ?? null,
+                    ...(conditional && headers.has('if-none-match')
+                        ? { headers: { 'if-none-match': headers.get('if-none-match') ?? '' } }
+                        : {}),
                     signal: wait.signal,
                     timeoutMs: waitMs,
                     keepalive: rest.keepalive === true
@@ -1517,7 +1520,7 @@ export class ApiClient {
                     return this.answerNotModified<T>({
                         key: conditionalKey,
                         identity,
-                        etag: null,
+                        etag: legacyRes.headers?.etag ?? null,
                         onNotModified
                     })
                 }
@@ -1553,8 +1556,16 @@ export class ApiClient {
                     if (malformedJsonAsNull && error instanceof SyntaxError) legacyPayload = null as unknown as T
                     else throw error
                 }
-                // The core facade does not emit ETags / hub-clock headers, so
-                // there is no validator to remember for conditional reads.
+                // A conditional read keeps the validator the facade carried
+                // back (the hub's ETag), so the next poll can ask "still?".
+                if (conditional) {
+                    this.rememberConditionalAnswer(
+                        conditionalKey,
+                        identity,
+                        legacyRes.headers?.etag ?? null,
+                        legacyPayload
+                    )
+                }
                 return legacyPayload
             }
 

@@ -317,6 +317,8 @@ export interface CoreRestRequestOptions {
     query?: Record<string, QueryValue>
     body?: unknown
     signal?: AbortSignal
+    /** Extra request headers (e.g. `if-none-match` for conditional reads). */
+    headers?: Record<string, string>
     /** `undefined` → default read/write timeout; `null` → wait forever. */
     timeoutMs?: number | null
 }
@@ -360,9 +362,22 @@ export class CoreRest {
     }
 
     async request<T>(method: string, path: string, options: CoreRestRequestOptions = {}): Promise<T> {
+        const response = await this.requestWithStatus<T>(method, path, options)
+        return response.data as T
+    }
+
+    /**
+     * One REST request with its status and ETag: a `304 Not Modified` is an
+     * answer, not an error (used by the conditional session-list read).
+     */
+    async requestWithStatus<T>(
+        method: string,
+        path: string,
+        options: CoreRestRequestOptions = {}
+    ): Promise<{ status: number; etag: string | null; data: T | undefined }> {
         const upperMethod = method.toUpperCase()
         const url = buildRestUrl(this.hubBaseUrl, path, options.query)
-        const headers: Record<string, string> = { accept: 'application/json' }
+        const headers: Record<string, string> = { accept: 'application/json', ...(options.headers ?? {}) }
         if (this.token) headers.authorization = `Bearer ${this.token}`
         let body: string | undefined
         if (options.body !== undefined) {
@@ -408,19 +423,23 @@ export class CoreRest {
                 signal: controller.signal,
                 cache: 'no-store'
             })
+            const etag = typeof response.headers?.get === 'function' ? response.headers.get('etag') : null
+            if (response.status === 304) {
+                return { status: 304, etag, data: undefined }
+            }
             if (!response.ok) {
                 const text = await response.text().catch(() => '')
                 throw buildHttpError(response, text)
             }
             if (response.status === 204) {
-                return undefined as T
+                return { status: 204, etag, data: undefined }
             }
             const text = await response.text()
             if (!text) {
-                return undefined as T
+                return { status: response.status, etag, data: undefined }
             }
             try {
-                return JSON.parse(text) as T
+                return { status: response.status, etag, data: JSON.parse(text) as T }
             } catch (error) {
                 throw new CoreBridgeError(`Invalid JSON response from ${displayRequest}: ${errorMessage(error)}`, {
                     status: 502,
@@ -472,6 +491,26 @@ export class CoreRest {
         return await this.request<SessionListResponseLike>('GET', '/api/v1/sessions', {
             query,
             signal: options.signal
+        })
+    }
+
+    /**
+     * The session list as a conditional read: `ifNoneMatch` goes out as
+     * `If-None-Match`; a `304` comes back with its ETag and no body.
+     */
+    async listSessionsConditional(
+        options: CoreRestListSessionsOptions & { ifNoneMatch?: string } = {}
+    ): Promise<{ status: number; etag: string | null; data: SessionListResponseLike | undefined }> {
+        const query: Record<string, QueryValue> = {
+            limit: clampSessionListLimit(options.limit),
+            namespace: options.namespace,
+            archived: options.archived,
+            pinned: options.pinned
+        }
+        return await this.requestWithStatus<SessionListResponseLike>('GET', '/api/v1/sessions', {
+            query,
+            signal: options.signal,
+            ...(options.ifNoneMatch ? { headers: { 'if-none-match': options.ifNoneMatch } } : {})
         })
     }
 

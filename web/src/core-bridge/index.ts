@@ -143,6 +143,12 @@ export interface CoreListSessionsResult {
     nextCursor: string | null
 }
 
+export interface CoreListSessionsConditionalResult {
+    notModified: boolean
+    etag: string | null
+    result: CoreListSessionsResult | null
+}
+
 export interface CoreSnapshotLoadResult {
     session: NormalizedSessionDto
     cursor: EventCursor
@@ -644,6 +650,33 @@ export class BerryCoreBridge {
             pinned: options.pinned,
             signal: options.signal
         })
+        return this.rememberSessionList(raw)
+    }
+
+    /**
+     * The session list as a conditional read: an unchanged list (hub `304`)
+     * comes back `notModified` with its ETag and leaves the cached DTOs alone;
+     * a `200` updates the DTO cache exactly like [`listSessions`].
+     */
+    async listSessionsConditional(
+        options: CoreListSessionsOptions & { ifNoneMatch?: string } = {}
+    ): Promise<CoreListSessionsConditionalResult> {
+        this.assertUsable()
+        const out = await this.rest.listSessionsConditional({
+            limit: options.limit,
+            namespace: options.namespace,
+            archived: options.archived,
+            pinned: options.pinned,
+            signal: options.signal,
+            ifNoneMatch: options.ifNoneMatch
+        })
+        if (out.status === 304) {
+            return { notModified: true, etag: out.etag, result: null }
+        }
+        return { notModified: false, etag: out.etag, result: this.rememberSessionList(out.data) }
+    }
+
+    private rememberSessionList(raw: unknown): CoreListSessionsResult {
         if (!isRecord(raw) || !Array.isArray(raw.sessions)) {
             throw new CoreBridgeError('Invalid sessions response: missing sessions array', {
                 status: 502,
