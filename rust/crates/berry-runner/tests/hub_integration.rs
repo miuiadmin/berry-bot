@@ -450,8 +450,8 @@ async fn runner_prompt_roundtrip_with_fake_hub() {
         Some(env!("CARGO_PKG_VERSION"))
     );
     let caps = hello.capabilities.expect("capabilities present");
-    assert_eq!(caps["streaming"], true);
-    assert!(caps["agents"].as_array().is_some_and(|a| !a.is_empty()));
+    assert!(caps.streaming);
+    assert!(caps.agents.is_some_and(|a| !a.is_empty()));
 
     let first_hb = hub.heartbeats.first().expect("at least one heartbeat");
     assert_eq!(first_hb["machineId"], "machine-test");
@@ -1110,7 +1110,7 @@ async fn runner_codex_roundtrip_with_fake_hub() {
 
     let hello = hub.hello.expect("hello received");
     let caps = hello.capabilities.expect("capabilities present");
-    let agents = caps["agents"].as_array().expect("agents array");
+    let agents = caps.agents.expect("agents array");
     assert!(
         agents.iter().any(|a| a == "codex"),
         "codex should be advertised in capabilities: {agents:?}"
@@ -1279,8 +1279,8 @@ async fn runner_pi_roundtrip_with_fake_hub() {
     // What this machine serves: the spec's agent and the built-in CLIs found
     // on it — never a flavor on the strength of its default command, which
     // the hub would otherwise take as a runnable `dsh`.
-    let agents = caps["agents"].as_array().expect("agents array").clone();
-    let names: Vec<&str> = agents.iter().filter_map(|a| a.as_str()).collect();
+    let agents = caps.agents.clone().expect("agents array");
+    let names: Vec<&str> = agents.iter().map(String::as_str).collect();
     assert!(
         names.contains(&"pi"),
         "the spec's agent is offered: {names:?}"
@@ -1365,7 +1365,7 @@ async fn runner_flavor_override_roundtrip_with_fake_hub() {
 
     let hello = hub.hello.expect("hello received");
     let caps = hello.capabilities.expect("capabilities present");
-    let agents = caps["agents"].as_array().expect("agents array");
+    let agents = caps.agents.expect("agents array");
     assert!(
         agents.iter().any(|a| a == "dsh"),
         "dsh should be advertised in capabilities: {agents:?}"
@@ -2072,12 +2072,13 @@ async fn one_runner_runs_each_session_on_its_own_agent() {
     let _ = tokio::time::timeout(Duration::from_secs(5), runner).await;
 
     // Offered: both configured launches, and no flavor on its own.
-    let offered: Vec<String> = result.hello.unwrap().capabilities.unwrap()["agents"]
-        .as_array()
-        .expect("agents array")
-        .iter()
-        .filter_map(|agent| agent.as_str().map(str::to_string))
-        .collect();
+    let offered: Vec<String> = result
+        .hello
+        .unwrap()
+        .capabilities
+        .unwrap()
+        .agents
+        .expect("agents array");
     assert!(offered.contains(&"mock".to_string()), "{offered:?}");
     assert!(offered.contains(&"codex".to_string()), "{offered:?}");
     assert!(!offered.contains(&"dsh".to_string()), "{offered:?}");
@@ -2419,7 +2420,8 @@ async fn the_runner_answers_a_collect_and_takes_the_launch_with_the_prompt() {
             .unwrap()
             .capabilities
             .as_ref()
-            .unwrap()["modelSetup"],
+            .unwrap()
+            .model_setup,
         true
     );
     assert!(answer["claude"]["status"].is_string(), "{answer}");

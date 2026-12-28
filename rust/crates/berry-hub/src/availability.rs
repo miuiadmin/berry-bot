@@ -8,9 +8,8 @@
 
 use std::collections::HashMap;
 
-use berry_protocol::{SessionAvailability, SessionDto};
+use berry_protocol::{RunnerCapabilities, SessionAvailability, SessionDto};
 use berry_store::SessionRow;
-use serde_json::Value;
 
 use crate::state::{AppState, RunnerHandle};
 
@@ -25,42 +24,26 @@ pub const AGENT_UNSUPPORTED: &str = "agent_unsupported";
 
 /// The agents a runner offered in the `agents` field of its capabilities;
 /// `None` when it offered none.
-pub fn advertised_agents(capabilities: Option<&Value>) -> Option<Vec<String>> {
-    let offered = capabilities?.get("agents")?.as_array()?;
-    Some(
-        offered
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_string)
-            .collect(),
-    )
+pub fn advertised_agents(capabilities: Option<&RunnerCapabilities>) -> Option<Vec<String>> {
+    capabilities.and_then(|capabilities| capabilities.agents.clone())
 }
 
 /// Whether a runner offered in its capabilities to answer `hub.local`
 /// (`localReads`). `false` when it offered none.
-pub fn advertised_local(capabilities: Option<&Value>) -> bool {
-    capabilities
-        .and_then(|capabilities| capabilities.get("localReads"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
+pub fn advertised_local(capabilities: Option<&RunnerCapabilities>) -> bool {
+    capabilities.is_some_and(|capabilities| capabilities.local_reads)
 }
 
 /// Whether a runner advertises mid-turn steering (`capabilities.steer`).
-pub fn advertised_steer(capabilities: Option<&Value>) -> bool {
-    capabilities
-        .and_then(|capabilities| capabilities.get("steer"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
+pub fn advertised_steer(capabilities: Option<&RunnerCapabilities>) -> bool {
+    capabilities.is_some_and(|capabilities| capabilities.steer)
 }
 
 /// Whether a runner takes the body of a model call the hub hands it
 /// compressed (`capabilities.relayBodyZstd`): the hub then sends a large
 /// one as zstd (`bodyZstdB64`) instead of megabytes of text.
-pub fn advertised_relay_zstd(capabilities: Option<&Value>) -> bool {
-    capabilities
-        .and_then(|capabilities| capabilities.get("relayBodyZstd"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
+pub fn advertised_relay_zstd(capabilities: Option<&RunnerCapabilities>) -> bool {
+    capabilities.is_some_and(|capabilities| capabilities.relay_body_zstd)
 }
 
 /// The runners connected at the moment of the snapshot, by machine id.
@@ -222,15 +205,25 @@ mod tests {
 
     #[test]
     fn advertised_agents_reads_the_list_and_nothing_else() {
-        let with = serde_json::json!({"agents": ["claude", "dsh"], "terminal": true});
+        let with = RunnerCapabilities {
+            agents: Some(vec!["claude".to_string(), "dsh".to_string()]),
+            terminal: true,
+            ..Default::default()
+        };
         assert_eq!(
             advertised_agents(Some(&with)),
             Some(vec!["claude".to_string(), "dsh".to_string()])
         );
-        let wrong_shape = serde_json::json!({"agents": "claude"});
-        assert_eq!(advertised_agents(Some(&wrong_shape)), None);
-        let other = serde_json::json!({"terminal": true});
+        let other = RunnerCapabilities {
+            terminal: true,
+            ..Default::default()
+        };
         assert_eq!(advertised_agents(Some(&other)), None);
         assert_eq!(advertised_agents(None), None);
+        // A runner that did not say (`agents` absent) is not read as "none".
+        assert_eq!(
+            advertised_agents(Some(&RunnerCapabilities::default())),
+            None
+        );
     }
 }

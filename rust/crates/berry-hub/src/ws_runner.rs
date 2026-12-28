@@ -478,8 +478,16 @@ fn hub_welcome(state: &AppState) -> HubWelcome {
         hub_version: state.config.hub_version.clone(),
         protocol_version: PROTOCOL_VERSION,
         api_version: API_VERSION,
-        limits: None,
-        capabilities: None,
+        // What this hub promises the runner; a runner that knows a name acts
+        // on it and one that does not ignores it.
+        limits: Some(json!({"eventBatchMax": RUNNER_EVENT_MAX_BATCH})),
+        capabilities: Some(json!({
+            "eventBatchAck": true,
+            "acceptedReceipt": true,
+            "activeTurns": true,
+            "steer": true,
+            "relayBodyZstd": true,
+        })),
     }
 }
 
@@ -540,7 +548,10 @@ async fn handle_hello(
             namespace: Some(hello_namespace.clone()),
             name: None,
             runner_version: hello.runner_version.clone(),
-            capabilities: hello.capabilities.clone(),
+            capabilities: hello
+                .capabilities
+                .as_ref()
+                .and_then(|capabilities| serde_json::to_value(capabilities).ok()),
             online: true,
         })
         .await
@@ -707,7 +718,8 @@ async fn handle_heartbeat(
             .or_else(|| existing.as_ref().and_then(|m| m.runner_version.clone())),
         capabilities: hb
             .as_ref()
-            .and_then(|h| h.capabilities.clone())
+            .and_then(|h| h.capabilities.as_ref())
+            .and_then(|capabilities| serde_json::to_value(capabilities).ok())
             .or_else(|| existing.as_ref().and_then(|m| m.capabilities.clone())),
         online: true,
     };

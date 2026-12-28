@@ -689,8 +689,12 @@ pub async fn collect_from_runner(
 /// On a runner's hello: read its setup when its runner can be asked and its
 /// record is missing or stale. A runner of an earlier build answers "unknown
 /// method" and is left alone.
-pub fn collect_if_stale(state: &AppState, machine_id: &str, capabilities: Option<&Value>) {
-    if !runner_reads_its_setup(capabilities) {
+pub fn collect_if_stale(
+    state: &AppState,
+    machine_id: &str,
+    capabilities: Option<&berry_protocol::RunnerCapabilities>,
+) {
+    if !capabilities.is_some_and(|capabilities| capabilities.model_setup) {
         return;
     }
     let state = state.clone();

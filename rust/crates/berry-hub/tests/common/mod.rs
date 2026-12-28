@@ -407,6 +407,10 @@ pub async fn connect_runner(hub: &Hub, machine_id: &str) -> Ws {
     assert_eq!(result["protocolVersion"], 1);
     assert_eq!(result["apiVersion"], 1);
     assert_eq!(result["hubVersion"], "test-0.1.0");
+    // The hub declares what it can do in the welcome too.
+    assert_eq!(result["capabilities"]["eventBatchAck"], true, "{result}");
+    assert_eq!(result["capabilities"]["acceptedReceipt"], true, "{result}");
+    assert_eq!(result["limits"]["eventBatchMax"], 256, "{result}");
     ws
 }
 

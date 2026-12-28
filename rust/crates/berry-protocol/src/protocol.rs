@@ -1689,6 +1689,50 @@ pub struct RegisterSessionReceiptResponse {
     pub receipt: SessionReceiptDto,
 }
 
+/// What a runner said it can do, from `runner.hello`'s `capabilities`.
+/// Unknown fields (from a newer runner) are kept in `extra` and go out again
+/// unchanged, so mixed versions tolerate each other.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RunnerCapabilities {
+    /// The agents this runner can run; `None` when it did not say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agents: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub streaming: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub terminal: bool,
+    /// This runner can have its agent setups and keys read (`hub.collect`).
+    #[serde(skip_serializing_if = "is_false")]
+    pub model_setup: bool,
+    /// This runner answers `hub.local`.
+    #[serde(skip_serializing_if = "is_false")]
+    pub local_reads: bool,
+    /// This runner can take a prompt into a running turn (`hub.steer`).
+    #[serde(skip_serializing_if = "is_false")]
+    pub steer: bool,
+    /// Model calls handed to this runner may carry a zstd-packed body.
+    #[serde(skip_serializing_if = "is_false")]
+    pub relay_body_zstd: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub build_platform: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub build_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub build_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cli_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
+    /// Capabilities this build of the hub does not know.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RunnerHello {
@@ -1696,7 +1740,7 @@ pub struct RunnerHello {
     #[serde(default)]
     pub runner_version: Option<String>,
     #[serde(default)]
-    pub capabilities: Option<Value>,
+    pub capabilities: Option<RunnerCapabilities>,
     #[serde(default)]
     pub namespace: Option<String>,
     /// The turns this runner is running right now, for a hub that lost track
@@ -3932,6 +3976,29 @@ mod tests {
             serde_json::from_value::<SteerParams>(value).unwrap(),
             params
         );
+    }
+
+    #[test]
+    fn runner_capabilities_keep_unknown_fields_and_default_the_rest() {
+        let parsed: RunnerCapabilities = serde_json::from_value(json!({
+            "agents": ["claude"],
+            "streaming": true,
+            "localReads": true,
+            "futureFlag": 7
+        }))
+        .unwrap();
+        assert_eq!(parsed.agents, Some(vec!["claude".to_string()]));
+        assert!(parsed.streaming && parsed.local_reads && !parsed.steer);
+        assert_eq!(parsed.extra.get("futureFlag"), Some(&json!(7)));
+        // An old runner that sent only what it knew stays valid.
+        let old: RunnerCapabilities = serde_json::from_value(json!({"terminal": true})).unwrap();
+        assert!(old.terminal && old.agents.is_none());
+        // What a newer runner sent survives a roundtrip through an older hub.
+        let value = serde_json::to_value(&parsed).unwrap();
+        assert_eq!(value["futureFlag"], 7);
+        assert_eq!(value["localReads"], true);
+        let again: RunnerCapabilities = serde_json::from_value(value).unwrap();
+        assert_eq!(again, parsed);
     }
 
     #[test]

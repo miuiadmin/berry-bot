@@ -536,40 +536,44 @@ async fn run_once_inner(
             serde_json::to_value(RunnerHello {
                 machine_id: config.machine_id.clone(),
                 runner_version: Some(env!("CARGO_PKG_VERSION").to_string()),
-                capabilities: Some(json!({
+                capabilities: Some(berry_protocol::RunnerCapabilities {
                     // What this process can run. The hub refuses a session on
                     // an agent missing here (`agent_unsupported`) instead of
                     // handing it over to be run by the wrong adapter.
-                    "agents": shared.registry.offered(),
-                    "streaming": true,
-                    "terminal": true,
+                    agents: Some(shared.registry.offered()),
+                    streaming: true,
+                    terminal: true,
                     // This runner can have its agent setups and keys read
                     // (`hub.collect`), so the hub may file its gateways (E-07).
-                    "modelSetup": true,
+                    model_setup: true,
                     // This runner answers `hub.local`: what its working
                     // directories hold (skills, files, Git) for the page.
-                    "localReads": true,
+                    local_reads: true,
                     // DSH's stream plugin exposes agent.steer; hub.steer may
                     // put a prompt into a running turn's next step.
-                    "steer": true,
+                    steer: true,
                     // A model call the hub hands over may come with its body
                     // compressed (`bodyZstdB64`): it is megabytes of text.
-                    "relayBodyZstd": true,
+                    relay_body_zstd: true,
                     // This runner can be brought to a build the hub keeps
                     // (`runner.upgrade`): the platform it runs on, the hash
                     // of the executable it is, and what its build was called.
-                    "buildPlatform": crate::upgrade::platform(),
-                    "buildSha256": build_sha,
-                    "buildLabel": crate::upgrade::build_label(),
+                    build_platform: Some(crate::upgrade::platform()),
+                    build_sha256: build_sha,
+                    build_label: crate::upgrade::build_label().map(str::to_string),
                     // Semantic app version (same unified version as web/hub);
                     // buildLabel above is the commit build identity.
-                    "cliVersion": env!("CARGO_PKG_VERSION"),
-                    "platform": match std::env::consts::OS {
-                        "macos" => "darwin",
-                        "windows" => "win32",
-                        other => other
-                    }
-                })),
+                    cli_version: Some(env!("CARGO_PKG_VERSION").to_string()),
+                    platform: Some(
+                        match std::env::consts::OS {
+                            "macos" => "darwin",
+                            "windows" => "win32",
+                            other => other,
+                        }
+                        .to_string(),
+                    ),
+                    extra: serde_json::Map::new(),
+                }),
                 namespace: config.namespace.clone(),
                 active_turns: (!running.is_empty()).then_some(running),
                 // This machine carries model calls to gateways the hub itself

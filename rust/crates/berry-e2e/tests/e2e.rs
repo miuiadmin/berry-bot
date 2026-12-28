@@ -1518,3 +1518,143 @@ async fn hub_runner_restart_keeps_both_turns_and_their_answers() {
 
     db.cleanup().await;
 }
+
+/// Drive one prompt roundtrip against a given pair of binaries (current by
+/// default, a previous build where named): the prompt is accepted, the turn
+/// emits `turn.started` .. `message.settled` .. `turn.ended(completed)`.
+async fn mixed_version_roundtrip(
+    hub_bin: Option<std::path::PathBuf>,
+    runner_bin: Option<std::path::PathBuf>,
+    machine: &str,
+    tag: &str,
+) {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL is not set");
+        return;
+    };
+    let Some(current) = locate_binaries() else {
+        eprintln!("skip: binaries not built; run `cargo build --workspace` first");
+        db.cleanup().await;
+        return;
+    };
+    let bins = berry_e2e::Binaries {
+        hub: hub_bin.unwrap_or(current.hub),
+        runner: runner_bin.unwrap_or(current.runner),
+        mock_agent: current.mock_agent,
+    };
+
+    let port = free_port();
+    let _hub = spawn_hub(&bins, port, &db.url);
+    let base_http = format!("http://127.0.0.1:{port}");
+    if let Err(err) = wait_health(&base_http, Duration::from_secs(30)).await {
+        panic!("{tag}: hub did not become healthy: {err}");
+    }
+    let http = reqwest::Client::new();
+    let created: Value = http
+        .post(format!("{base_http}/api/v1/sessions"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"machineId": machine, "agent": "mock", "tag": tag}))
+        .send()
+        .await
+        .expect("POST /sessions")
+        .json()
+        .await
+        .expect("session json");
+    let sid = created["session"]["id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+
+    let ws_url = format!("ws://127.0.0.1:{port}/ws/v1/client?token={CLIENT_TOKEN}");
+    let mut client_ws = ws_connect(&ws_url).await;
+    send_json(
+        &mut client_ws,
+        &json!({"id": "sub-1", "method": "client.subscribe", "params": {"sessionId": sid}}),
+    )
+    .await;
+    let mut subscribed = false;
+    for _ in 0..25 {
+        if let Some(frame) = recv_json(&mut client_ws, Duration::from_millis(300)).await {
+            if frame["method"] == "hub.subscribed" {
+                subscribed = true;
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+    assert!(subscribed, "{tag}: client did not receive hub.subscribed");
+
+    let _runner = spawn_runner(&bins, port, machine);
+    send_prompt_until_accepted(&http, &base_http, &sid, "hi 跨界版本", "cm-1", "cmd-1").await;
+    let mut events: Vec<Value> = Vec::new();
+    collect_until_turn_ended(&mut client_ws, &mut events).await;
+    let types: Vec<&str> = events
+        .iter()
+        .filter_map(|e| e["payload"]["type"].as_str())
+        .collect();
+    assert!(types.contains(&"turn.started"), "{tag}: {types:?}");
+    assert!(types.contains(&"message.settled"), "{tag}: {types:?}");
+    assert_eq!(
+        events.last().unwrap()["payload"]["outcome"],
+        "completed",
+        "{tag}: {events:?}"
+    );
+    let messages: Value = http
+        .get(format!("{base_http}/api/v1/sessions/{sid}/messages"))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .expect("GET messages")
+        .json()
+        .await
+        .expect("messages json");
+    assert!(
+        messages["messages"]
+            .as_array()
+            .is_some_and(|list| list.iter().any(|m| m["role"] == "assistant")),
+        "{tag}: no assistant message projected: {messages}"
+    );
+
+    db.cleanup().await;
+}
+
+/// Mixed-version matrix (review §4.1 item 5): a previous runner build
+/// against the current hub. `BERRY_E2E_PREV_RUNNER` names the binary; the
+/// test skips when it is unset (locally point it at the old runner kept
+/// beside the installed one).
+#[tokio::test]
+async fn previous_runner_against_current_hub_prompt_roundtrip() {
+    let Ok(prev) = std::env::var("BERRY_E2E_PREV_RUNNER") else {
+        eprintln!("skip: BERRY_E2E_PREV_RUNNER is not set");
+        return;
+    };
+    let prev = std::path::PathBuf::from(prev);
+    if !prev.exists() {
+        eprintln!(
+            "skip: BERRY_E2E_PREV_RUNNER does not exist: {}",
+            prev.display()
+        );
+        return;
+    }
+    mixed_version_roundtrip(None, Some(prev), "m-prev-runner", "prev-runner").await;
+}
+
+/// Mixed-version matrix: a previous hub build against the current runner.
+/// `BERRY_E2E_PREV_HUB` names the binary; the test skips when it is unset.
+#[tokio::test]
+async fn previous_hub_against_current_runner_prompt_roundtrip() {
+    let Ok(prev) = std::env::var("BERRY_E2E_PREV_HUB") else {
+        eprintln!("skip: BERRY_E2E_PREV_HUB is not set");
+        return;
+    };
+    let prev = std::path::PathBuf::from(prev);
+    if !prev.exists() {
+        eprintln!(
+            "skip: BERRY_E2E_PREV_HUB does not exist: {}",
+            prev.display()
+        );
+        return;
+    }
+    mixed_version_roundtrip(Some(prev), None, "m-prev-hub", "prev-hub").await;
+}

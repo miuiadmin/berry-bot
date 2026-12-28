@@ -232,8 +232,8 @@ async fn runner_terminal_pty_roundtrip() {
         .expect("fake hub accepts runner");
     // Runner advertises terminal capability in hello.
     let caps = hub.hello.capabilities.clone().expect("capabilities");
-    assert_eq!(caps["terminal"], true);
-    assert_eq!(caps["streaming"], true);
+    assert!(caps.terminal);
+    assert!(caps.streaming);
 
     let cwd = unique_temp_dir("roundtrip");
 

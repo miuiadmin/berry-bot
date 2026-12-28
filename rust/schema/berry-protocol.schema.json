@@ -24284,6 +24284,75 @@
             "startedAtMs"
           ],
           "type": "object"
+        },
+        "RunnerCapabilities": {
+          "additionalProperties": true,
+          "description": "What a runner said it can do, from `runner.hello`'s `capabilities`.\nUnknown fields (from a newer runner) are kept in `extra` and go out again\nunchanged, so mixed versions tolerate each other.",
+          "properties": {
+            "agents": {
+              "description": "The agents this runner can run; `None` when it did not say.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "buildLabel": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "buildPlatform": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "buildSha256": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cliVersion": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "localReads": {
+              "description": "This runner answers `hub.local`.",
+              "type": "boolean"
+            },
+            "modelSetup": {
+              "description": "This runner can have its agent setups and keys read (`hub.collect`).",
+              "type": "boolean"
+            },
+            "platform": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "relayBodyZstd": {
+              "description": "Model calls handed to this runner may carry a zstd-packed body.",
+              "type": "boolean"
+            },
+            "steer": {
+              "description": "This runner can take a prompt into a running turn (`hub.steer`).",
+              "type": "boolean"
+            },
+            "streaming": {
+              "type": "boolean"
+            },
+            "terminal": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -24299,6 +24368,14 @@
           ]
         },
         "capabilities": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunnerCapabilities"
+            },
+            {
+              "type": "null"
+            }
+          ],
           "default": null
         },
         "machineId": {
