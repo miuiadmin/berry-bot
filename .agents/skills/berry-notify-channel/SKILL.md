@@ -20,7 +20,8 @@ Berry 有两处会往外推消息，它们的密钥放的位置、触发频率�
 
 ## 先记住这几件事（都是 2026-12-28 在线上量出来的）
 
-- **Server酱免费档每天 5 条，按 SendKey 计。** 新账号前 7 天是每天 1000 条的试用，之后掉回 5 条——所以试用期内看不出问题，第 8 天才暴露。中枢和主机告警如果用同一个 SendKey，就是共用这 5 条。
+- **Server酱免费档每天 5 条，按 SendKey 计，而且这个账号没有试用期**（网站写着新账号送 7 天试用，实际 2026-12-28 当天 17:42 就被拒：`[AUTH]超过当天的发送次数限制[5]`）。中枢和主机告警用的是同一个 SendKey，共用这 5 条。
+- **一条真实推送就是一天额度的五分之一。** 那天四条测试就把额度用光：中枢的三次推送被拒，停机告警到零点前都发不出去。所以脚本逻辑只在假接收端上验；真实推送只用来证明通道本身，一次就够。额度唯一的信号是 `code 40001` 那条拒收，北京时间零点重置。
 - **因此中枢那边必须设每日上限**（`BERRY_SERVERCHAN_DAILY_CAP`，按北京时间零点重置）。生产上是 2：一次故障的「不通 + 恢复」要 2 条，再给磁盘、备份那两条各留 1 条的余量。用户买了付费档再往上调。
 - **Server酱和 Telegram 拒收时也回 HTTP 200**，结果在 JSON 里（Server酱看 `code` 是否为 0，Telegram 看 `ok`）。只看 curl 的退出码会把「被拒收」当成「发出去了」。两处代码都已按 JSON 判定，并且被拒收的推送不占额度。
 - **中枢主机直连不到 `api.telegram.org`**（大陆，8 秒超时）；`sctapi.ftqq.com` 四分之一秒就回。Telegram 的现状和适配路径见最后一节。
@@ -47,7 +48,7 @@ Berry 有两处会往外推消息，它们的密钥放的位置、触发频率�
 ## 接入或更换主机告警通道
 
 1. 改 `/etc/berry/alert.env`（变量见模板）。Telegram 要 `BERRY_ALERT_TELEGRAM_BOT_TOKEN` 和 `BERRY_ALERT_TELEGRAM_CHAT_ID` 都设才启用。
-2. 发一条测试，看退出码：`/usr/local/sbin/berry-hub-alert --test`。0 = 至少一条通道收下了；1 = 没有一条发出去，原因在日志里：`journalctl -t berry-hub-alert -n 10 --no-pager`。
+2. 通道本身没变过就别发真实测试（一条就是一天额度的五分之一）；要证明通道，发一条并看退出码：`/usr/local/sbin/berry-hub-alert --test`。0 = 至少一条通道收下了；1 = 没有一条发出去，原因在日志里：`journalctl -t berry-hub-alert -n 10 --no-pager`。
 3. 让用户看手机确认收到。接口回 `code 0` 只说明 Server酱收下了，最后一步只有用户能证明。
 4. 停机路径不用生产去试，但演练时**必须把通道也指向假接收端**——脚本每次都会读 `/etc/berry/alert.env`，不指过去就会把假的「不通」「恢复」推到用户微信，还占掉真实额度（2026-12-28 16:31 差一点就这样）。做法：起一个回 `{"code":0}` 的本地 HTTP 服务，然后
    `BERRY_ALERT_SERVERCHAN_API_BASE=http://127.0.0.1:<端口> BERRY_HUB_PUBLIC_URL=http://127.0.0.1:1 BERRY_ALERT_STATE=/tmp/alert-test BERRY_ALERT_AFTER_SECS=0 /usr/local/sbin/berry-hub-alert` 连跑两次（第一次开始计时，第二次推送），再不带 `BERRY_HUB_PUBLIC_URL` 跑一次让它推「恢复」，最后删掉 `/tmp/alert-test*`。`alert.env` 里如果配了 webhook，演练时再用 `BERRY_ALERT_WEBHOOK_URL=http://127.0.0.1:<端口>` 盖掉。
@@ -59,7 +60,7 @@ Berry 有两处会往外推消息，它们的密钥放的位置、触发频率�
 3. 验证：
    - 中枢起来了：`curl -s https://berry.ucyy.cn/health`，`dbOk` 为 true、`build` 是刚部署的那个。
    - 中枢日志里没有 `serverchan refused the push`、`serverchan daily cap reached`：读日志时脱敏过滤必须是管道的第一级（日志里有在用的令牌）：`journalctl -u berry-rust-hub --since -15m | sed -E 's/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/<jwt>/g; s/(token=)[A-Za-z0-9._-]+/\1<redacted>/g; s/(BERRY_[A-Z_]*(KEY|SECRET|PASSWORD|TOKEN)=).*/\1<redacted>/g' | grep -E 'serverchan|notification'`
-   - 线格式对不对，用中枢实际发的那种请求体直接打一次接口（在主机上读密钥，不回显）：`k="$(sed -n 's/^BERRY_SERVERCHAN_SENDKEY=//p' /etc/berry/hub.env)"; curl -sS --max-time 10 -X POST "https://sctapi.ftqq.com/${k}.send" -H 'content-type: application/json' -d '{"title":"[permission.requested] 测试","desp":"中枢通知通道测试"}' | python3 -c 'import json,sys; d=json.load(sys.stdin); print("code", d.get("code"), d.get("message"))'`
+   - 线格式对不对，用中枢实际发的那种请求体直接打一次接口（占一条真实额度，线格式没变就不必重做；在主机上读密钥，不回显）：`k="$(sed -n 's/^BERRY_SERVERCHAN_SENDKEY=//p' /etc/berry/hub.env)"; curl -sS --max-time 10 -X POST "https://sctapi.ftqq.com/${k}.send" -H 'content-type: application/json' -d '{"title":"[permission.requested] 测试","desp":"中枢通知通道测试"}' | python3 -c 'import json,sys; d=json.load(sys.stdin); print("code", d.get("code"), d.get("message"))'`
    - 真实事件（一次权限请求）只有会话能触发；上面的都过了，就告诉用户「下一次审批请求会推到微信，请留意」。
 
 ## 改了脚本或代码
