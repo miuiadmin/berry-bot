@@ -9,8 +9,8 @@ pub mod model_launch;
 pub mod modes;
 pub mod protocol;
 pub mod records;
-pub mod session_order;
 pub mod schema;
+pub mod session_order;
 
 pub use event::*;
 pub use event_id::*;

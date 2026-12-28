@@ -145,7 +145,10 @@ mod tests {
 
     const GOLDEN: &str = include_str!("../../../schema/session-order-golden.json");
 
-    fn ordered(mut rows: Vec<SessionOrderFields>, compare: impl Fn(&SessionOrderFields, &SessionOrderFields) -> i64) -> Vec<String> {
+    fn ordered(
+        mut rows: Vec<SessionOrderFields>,
+        compare: impl Fn(&SessionOrderFields, &SessionOrderFields) -> i64,
+    ) -> Vec<String> {
         rows.sort_by(|a, b| compare(a, b).cmp(&0));
         rows.into_iter().map(|row| row.id).collect()
     }
@@ -186,28 +189,51 @@ mod tests {
                     );
                 }
                 "summary_order" => {
-                    let sessions: Vec<SessionOrderFields> = serde_json::from_value(case["sessions"].clone()).expect("sessions");
+                    let sessions: Vec<SessionOrderFields> =
+                        serde_json::from_value(case["sessions"].clone()).expect("sessions");
                     assert_eq!(
                         ordered(sessions, compare_session_summaries),
-                        case["expected"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect::<Vec<_>>(),
+                        case["expected"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|v| v.as_str().unwrap().to_string())
+                            .collect::<Vec<_>>(),
                         "{name}"
                     );
                 }
                 "created_desc_order" => {
-                    let sessions: Vec<SessionOrderFields> = serde_json::from_value(case["sessions"].clone()).expect("sessions");
+                    let sessions: Vec<SessionOrderFields> =
+                        serde_json::from_value(case["sessions"].clone()).expect("sessions");
                     assert_eq!(
                         ordered(sessions, compare_sessions_by_created_at_desc),
-                        case["expected"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect::<Vec<_>>(),
+                        case["expected"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|v| v.as_str().unwrap().to_string())
+                            .collect::<Vec<_>>(),
                         "{name}"
                     );
                 }
                 "row_order" => {
-                    let sessions: Vec<SessionOrderFields> = serde_json::from_value(case["sessions"].clone()).expect("sessions");
+                    let sessions: Vec<SessionOrderFields> =
+                        serde_json::from_value(case["sessions"].clone()).expect("sessions");
                     let sort = case["sort"].as_str().unwrap_or("last-message");
                     let active_first = case["activeFirst"].as_bool().unwrap_or(false);
                     assert_eq!(
-                        ordered(sessions, |a, b| compare_session_rows(a, b, sort, active_first)),
-                        case["expected"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect::<Vec<_>>(),
+                        ordered(sessions, |a, b| compare_session_rows(
+                            a,
+                            b,
+                            sort,
+                            active_first
+                        )),
+                        case["expected"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|v| v.as_str().unwrap().to_string())
+                            .collect::<Vec<_>>(),
                         "{name}"
                     );
                 }
