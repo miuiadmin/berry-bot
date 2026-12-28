@@ -125,6 +125,18 @@ pub enum TimelineRow {
         settled_at: i64,
         text: String,
     },
+    /// A line the runner said itself and kept (a notice with `inTranscript`):
+    /// a turn still open and silent, a turn that ended without a text reply.
+    #[serde(rename_all = "camelCase")]
+    Notice {
+        seq: i64,
+        /// `notice:<epoch>:<seq>` — the id a client gives the same line live.
+        id: String,
+        at: i64,
+        severity: Option<String>,
+        title: Option<String>,
+        message: String,
+    },
 }
 
 impl TimelineRow {
@@ -133,19 +145,21 @@ impl TimelineRow {
             TimelineRow::Message { seq, .. }
             | TimelineRow::ToolCall { seq, .. }
             | TimelineRow::ToolResult { seq, .. }
-            | TimelineRow::Reasoning { seq, .. } => *seq,
+            | TimelineRow::Reasoning { seq, .. }
+            | TimelineRow::Notice { seq, .. } => *seq,
         }
     }
 
     /// Order among rows that share one journal seq: message, call, result,
-    /// thinking; then id. (Rows of one event are rare — a legacy row placed
-    /// by timestamp can share a seq with a live one.)
+    /// thinking, a line the runner said; then id. (Rows of one event are rare
+    /// — a legacy row placed by timestamp can share a seq with a live one.)
     fn rank(&self) -> u8 {
         match self {
             TimelineRow::Message { .. } => 0,
             TimelineRow::ToolCall { .. } => 1,
             TimelineRow::ToolResult { .. } => 2,
             TimelineRow::Reasoning { .. } => 3,
+            TimelineRow::Notice { .. } => 4,
         }
     }
 
@@ -155,7 +169,7 @@ impl TimelineRow {
             TimelineRow::ToolCall { call_id, .. } | TimelineRow::ToolResult { call_id, .. } => {
                 call_id
             }
-            TimelineRow::Reasoning { id, .. } => id,
+            TimelineRow::Reasoning { id, .. } | TimelineRow::Notice { id, .. } => id,
         }
     }
 
@@ -165,6 +179,7 @@ impl TimelineRow {
             TimelineRow::ToolCall { started_at, .. } => *started_at,
             TimelineRow::ToolResult { completed_at, .. } => *completed_at,
             TimelineRow::Reasoning { started_at, .. } => *started_at,
+            TimelineRow::Notice { at, .. } => *at,
         }
     }
 
@@ -321,6 +336,18 @@ pub async fn read(
         )
         .await?;
     let reasoning_truncated = reasoning_events.len() as i64 >= row_fetch;
+    let notice_events = store
+        .list_transcript_events_by_seq(
+            &session.id,
+            epoch,
+            TranscriptKinds::Notices,
+            after_seq,
+            before_seq,
+            !forward,
+            row_fetch,
+        )
+        .await?;
+    let notices_truncated = notice_events.len() as i64 >= row_fetch;
     let tool_budget = TOOL_EVENT_BUDGET.max(row_fetch);
     let tool_events = store
         .list_transcript_events_by_seq(
@@ -351,6 +378,7 @@ pub async fn read(
         }
     }
     candidates.extend(reasoning_rows(state, &reasoning_events, &session.id, epoch).await?);
+    candidates.extend(notice_rows(&notice_events, epoch));
     candidates.extend(
         tool_rows(
             state,
@@ -367,7 +395,8 @@ pub async fn read(
     candidates.retain(|row| in_bounds(row.seq(), after_seq, before_seq));
     candidates.sort_by_key(|row| row.order_key());
 
-    let may_truncate = message_truncated || reasoning_truncated || tools_truncated;
+    let may_truncate =
+        message_truncated || reasoning_truncated || tools_truncated || notices_truncated;
     let (rows, has_more_before, has_more_after, next_before, next_after) = if forward {
         let (taken, more) = take_forward(candidates, limit as usize);
         let next_after = taken.last().map(|row| cursor_string(epoch, row.seq()));
@@ -475,6 +504,43 @@ async fn reasoning_rows(
         });
     }
     Ok(out)
+}
+
+/// The lines the runner kept in the conversation, as rows at the moment each
+/// was said. One with no words to show is not a row.
+fn notice_rows(events: &[TranscriptEventRow], epoch: i64) -> Vec<TimelineRow> {
+    events
+        .iter()
+        .filter_map(|row| {
+            let words = |key: &str| {
+                row.payload
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+                    .map(str::to_string)
+            };
+            let message = words("message")
+                .or_else(|| words("description"))
+                .or_else(|| words("title"))?;
+            Some(TimelineRow::Notice {
+                seq: row.seq,
+                id: format!("notice:{epoch}:{}", row.seq),
+                at: row.timestamp,
+                severity: row
+                    .payload
+                    .get("severity")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                title: row
+                    .payload
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                message,
+            })
+        })
+        .collect()
 }
 
 fn named_tool(fold: &ToolFold) -> bool {

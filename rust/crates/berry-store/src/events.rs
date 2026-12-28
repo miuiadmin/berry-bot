@@ -577,16 +577,10 @@ impl Store {
         until: Option<i64>,
         max_rows: i64,
     ) -> Result<Vec<TranscriptEventRow>> {
-        let types = match kinds {
-            TranscriptKinds::Tools => {
-                "('tool.started', 'tool.updated', 'tool.output', 'tool.diff', 'tool.completed', \
-                 'tool.failed', 'tool.cancelled')"
-            }
-            TranscriptKinds::ReasoningSettled => "('thinking.settled')",
-        };
+        let (types, kept) = kinds.sql();
         let sql = format!(
             "SELECT seq, `timestamp`, event_type, payload FROM session_events \
-             WHERE session_id = ? AND epoch = ? AND event_type IN {types} AND `timestamp` >= ? {until} \
+             WHERE session_id = ? AND epoch = ? AND event_type IN {types}{kept} AND `timestamp` >= ? {until} \
              ORDER BY seq DESC LIMIT {limit}",
             until = until.map(|_| "AND `timestamp` < ?").unwrap_or(""),
             limit = max_rows.clamp(1, 50_000),
@@ -625,16 +619,10 @@ impl Store {
         newest_first: bool,
         max_rows: i64,
     ) -> Result<Vec<TranscriptEventRow>> {
-        let types = match kinds {
-            TranscriptKinds::Tools => {
-                "('tool.started', 'tool.updated', 'tool.output', 'tool.diff', 'tool.completed', \
-                 'tool.failed', 'tool.cancelled')"
-            }
-            TranscriptKinds::ReasoningSettled => "('thinking.settled')",
-        };
+        let (types, kept) = kinds.sql();
         let mut sql = format!(
             "SELECT seq, `timestamp`, event_type, payload FROM session_events \
-             WHERE session_id = ? AND epoch = ? AND event_type IN {types}"
+             WHERE session_id = ? AND epoch = ? AND event_type IN {types}{kept}"
         );
         if after_excl.is_some() {
             sql.push_str(" AND seq > ?");
@@ -976,6 +964,28 @@ pub enum TranscriptKinds {
     Tools,
     /// `thinking.settled`: a reasoning block's final text.
     ReasoningSettled,
+    /// A notice kept in the conversation — one the runner marked
+    /// `inTranscript`, a line it said itself; any other notice is a passing
+    /// word the timeline does not carry.
+    Notices,
+}
+
+impl TranscriptKinds {
+    /// The event types a read asks for, and what else a row must satisfy.
+    fn sql(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Tools => (
+                "('tool.started', 'tool.updated', 'tool.output', 'tool.diff', 'tool.completed', \
+                 'tool.failed', 'tool.cancelled')",
+                "",
+            ),
+            Self::ReasoningSettled => ("('thinking.settled')", ""),
+            Self::Notices => (
+                "('notice')",
+                " AND JSON_EXTRACT(payload, '$.inTranscript') = true",
+            ),
+        }
+    }
 }
 
 /// One event of a transcript read.

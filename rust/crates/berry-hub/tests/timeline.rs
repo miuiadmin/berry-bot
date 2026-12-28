@@ -351,6 +351,92 @@ async fn one_cursor_pages_messages_tools_and_thinking_by_journal_seq() {
     db.cleanup().await;
 }
 
+fn kept_notice(id: &str, session: &str, at: i64, message: &str, kept: bool) -> BerryEvent {
+    event(
+        session,
+        id,
+        Channel::Transcript,
+        Some("turn_1"),
+        at,
+        BerryEventPayload::Notice {
+            severity: Some(if kept { "warning" } else { "info" }.into()),
+            title: None,
+            description: None,
+            message: Some(message.into()),
+            code: None,
+            source: Some("runner".into()),
+            data: None,
+            in_transcript: kept.then_some(true),
+        },
+    )
+}
+
+/// A line the runner keeps in the conversation (a turn still open and silent, a
+/// turn that ended without a text reply) is a row of the timeline, under the id
+/// a client gives the same line live; a passing notice is not a row.
+#[tokio::test]
+async fn a_line_the_runner_kept_is_a_row_of_the_timeline_and_a_passing_notice_is_not() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let sid = create_session(&client, &hub).await;
+
+    let line = "Claude has sent nothing for 3 minutes and the turn is still open.";
+    append(
+        &db,
+        &sid,
+        event(
+            &sid,
+            "evt-start",
+            Channel::State,
+            Some("turn_1"),
+            1_000,
+            BerryEventPayload::TurnStarted {
+                trigger: None,
+                started_modes: None,
+                model: None,
+                attempt: None,
+            },
+        ),
+    )
+    .await;
+    let kept = append(&db, &sid, kept_notice("evt-kept", &sid, 2_000, line, true)).await;
+    append(
+        &db,
+        &sid,
+        kept_notice("evt-passing", &sid, 2_500, "still at it", false),
+    )
+    .await;
+
+    let page = timeline(&client, &hub, &sid, "?limit=10").await;
+    let epoch = page["epoch"].as_i64().expect("epoch");
+    let rows = page["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{page}");
+    assert_eq!(rows[0]["kind"], "notice");
+    assert_eq!(rows[0]["id"], format!("notice:{epoch}:{kept}"));
+    assert_eq!(rows[0]["seq"], kept);
+    assert_eq!(rows[0]["at"], 2_000);
+    assert_eq!(rows[0]["severity"], "warning");
+    assert_eq!(rows[0]["message"], line);
+
+    // Paged by the journal seq like every other row.
+    let older = timeline(
+        &client,
+        &hub,
+        &sid,
+        &format!("?limit=10&before={epoch}:{}", kept + 1),
+    )
+    .await;
+    let rows = older["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{older}");
+    assert_eq!(rows[0]["id"], format!("notice:{epoch}:{kept}"));
+
+    db.cleanup().await;
+}
+
 #[tokio::test]
 async fn a_message_without_an_event_seq_is_placed_by_its_timestamp() {
     let Some(db) = TempDb::new().await else {
