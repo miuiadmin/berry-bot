@@ -436,6 +436,14 @@ impl AcpTurnState {
                         None
                     }
                     crate::dsh_bridges::Notice::PlanMode { .. } => Some(notice_message(&notice)),
+                    crate::dsh_bridges::Notice::SessionTitle { title } => {
+                        let _ = events.send(AdapterEvent::new(
+                            BerryEventPayload::SessionTitleChanged {
+                                title: title.clone(),
+                            },
+                        ));
+                        None
+                    }
                     // DSH jobs (background commands / subagents / workflows)
                     // are the background axis: map them to background.started /
                     // background.finished so a job that settles does not later

@@ -931,6 +931,10 @@ pub enum Notice {
         final_msg: bool,
         elapsed_ms: Option<f64>,
     },
+    /// DSH generated or received a session title (`session/title`).
+    SessionTitle {
+        title: String,
+    },
     /// DSH's whole todo list (`todo/write`, replaced wholesale on each write).
     TodoList {
         todos: Vec<TodoListItem>,
@@ -1068,6 +1072,9 @@ fn parse_notice(raw: &Value) -> Option<Notice> {
             elapsed_ms: finite_in_range(raw.get("elapsedMs"), 86_400_000.0)?,
             name: optional_short(raw.get("name"), 120)?,
         },
+        "session-title" => Notice::SessionTitle {
+            title: bounded(raw.get("title")?, 200)?,
+        },
         "subagent-progress" => Notice::SubagentProgress {
             child_id: optional_short(raw.get("childId"), 128)?.unwrap_or_default(),
             label: optional_short(raw.get("label"), 200)?,
@@ -1160,6 +1167,7 @@ fn pacing(notice: &Notice) -> (&'static str, Duration) {
         Notice::CommandDone { .. } => ("command-done", Duration::ZERO),
         Notice::GoalChange { .. } => ("goal-change", Duration::ZERO),
         Notice::SubagentProgress { .. } => ("subagent-progress", Duration::ZERO),
+        Notice::SessionTitle { .. } => ("session-title", Duration::ZERO),
     }
 }
 
@@ -1258,6 +1266,7 @@ pub fn notice_message(notice: &Notice) -> String {
                 .unwrap_or_default(),
             (elapsed_ms / 1000.0).round().max(1.0) as i64
         ),
+        Notice::SessionTitle { title } => format!("DSH session title: {title}"),
         Notice::SubagentProgress {
             label,
             text,

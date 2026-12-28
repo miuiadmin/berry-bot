@@ -471,6 +471,15 @@ export function apply(ctx) {
                         text: shortText(data.text, 400),
                     },
                 })
+            } else if (event.type === 'session/title') {
+                const title = shortText(data.title, 200)
+                if (title && title.trim()) {
+                    enqueue({
+                        type: 'notice',
+                        sessionId,
+                        notice: { kind: 'session-title', title: title.trim() },
+                    })
+                }
             } else if (event.type === 'todo/write') {
                 const todos = Array.isArray(data.todos)
                     ? data.todos.slice(0, 200).map((entry) => ({
