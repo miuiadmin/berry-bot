@@ -15,7 +15,7 @@ Berry Bot 正在从 TypeScript 栈（`hub/`、`cli/`）迁到 Rust 栈（`rust/c
 2. **移植的是功能，不是代码。** 不照搬、不翻译旧 TypeScript 实现。缺的能力按架构归位重新实现：业务规则进 Rust（中枢的新协议 REST/事件、Runner 的 hub→runner 命令、`berry-client-core`），壳的数据层只做薄传输和纯函数投影。**不在 Rust 中枢上重建旧的 `/api/*`、SSE、Socket.IO 兼容层**，也不以任何形式保留旧线协议。属于外部事实的行为（某个 agent 把 skills 放在哪、第三方工具的格式）照旧，旧代码的结构、命名、捷径不带过来。
 3. **本阶段少做测试，快速上线。** 以快速修补、快速部署为主：不跑全量门禁，靠编译（`cargo build`、`tsc`、`vite build`）加部署后线上只读核对；每批留好回滚件。只有在投递/队列路径、或涉及丢数据、重复执行时才补测试。下文「Verification and Completion」的全量要求在重构期结束后恢复。
 4. **计划和进度写进文档**：Parity 清单与 W0–W4 计划在 `~/code/test/文档/技术调研/Berry-Rust改造Parity清单-2026-12-26.md`、`…全面复盘与旧Web改造计划-2026-12-26.md`，切流与部署记录在 `~/code/test/文档/运维状态/Berry-Rust切流记录-2026-12-27.md`，Rust 栈的设计在 `rust/docs/architecture.md`、`rust/docs/protocol-v1.md`。每落地一批就更新，文档仓库只改不提交。
-5. **部署**：Rust 栈还没有发布流水线，按切流记录里的步骤手动部署（本机构建 → 上传 → 备份 → 换二进制 → 重启 → 公网核对），中枢、本机 Runner、Web 三件按需更换，旧中枢（3006）与 nginx 不动。
+5. **部署（2026-12-28 起中枢只有一个入口）**：中枢用 `bash rust/deploy/scripts/deploy-hub.sh`——从 `rust-rewrite` 的当前 tip 开干净工作树构建，换装前对生产库做迁移预检，换完过健康门禁，不过就自动回滚，并写台账。不要手工 `install`/`mv` 中枢二进制，不要从落后于 tip 的工作树出构建。中枢、本机 Runner、Web 三件按需更换；旧中枢（3006）与 nginx 不动。Web 用 `bash rust/deploy/scripts/deploy-web.sh`，同样只从 tip 构建。细则见下文「部署与迁移纪律」与 [rust/deploy/README.md](rust/deploy/README.md)。
 
 **2026-12-28 补充（用户再次强调，2026-12-28 07:55）：手上一堆问题要「快速地、彻底地」解决** ——
 - **先做 Web，做到 100%**：Web 端（`web/` 壳 + `web/src/core-bridge/` + Rust core/hub/runner 上属于 Web 的能力）是唯一目标；**Android 先不管**（除非用户明确点名要做），不规划、不量工作量、不要求两端同步。
@@ -23,6 +23,14 @@ Berry Bot 正在从 TypeScript 栈（`hub/`、`cli/`）迁到 Rust 栈（`rust/c
 - **先取证再动手**：用户可见症状先看线上证据——nginx access log 对时（用户设备的 IP/UA）、中枢 MySQL（`session_events` / `session_read_state` / `sessions`）、真浏览器（Playwright + 静态 token，必要时抓 WS 帧），确认根因层再改；「本地测试通过」不等于用户设备已看到（Service Worker 旧壳、runner 尚未换新都会让已提交的修复到不了用户）。
 - **少做测试、快速修补、快速上线**：以能上线为优先，靠 `cargo build` / `tsc` / `vite build` + 部署后线上只读核对；只对投递/队列/丢数据/重复执行补测试。每批留回滚件。
 - 分析报告与结论写进 `~/code/test/文档/技术调研/` 与切流记录（只改不提交到测试库）。
+
+**部署与迁移纪律（多个会话并行改同一个生产，2026-12-28 定）** —— 当天生产中枢因换装停机三次（最长 53 分钟），起因都是「换装这件事靠人小心」：
+
+- **中枢只通过 `rust/deploy/scripts/deploy-hub.sh` 换。** 它从 tip 构建并在换之前把迁移目录和生产库逐条比对（SHA-384），换之后看门禁，不过就回滚。手工 `install` + `systemctl restart` 返回 0 不代表中枢活着。
+- **迁移只增不改。** `rust/crates/berry-store/migrations/` 里提交过的文件是历史：不改内容、不换编号、不删除；新变更是新文件、更大的编号、编号唯一，也不能把已打过的内容换个编号再放一遍。生产库的 `_sqlx_migrations` 是事实，目录要和它对齐；拿不准就先跑 `bash rust/deploy/scripts/deploy-hub.sh --check-only`。
+- **迁移要让上一个构建还能跑。** 只加表、加可空列；删列、改名、改类型放到下一次发布（先加后删）。中枢启动时容忍库里多出的迁移，这样换装失败时才退得回去。
+- **只从 tip 构建，Hub 和 Web 都是。** Hub 走 `deploy-hub.sh`，Web 走 `bash rust/deploy/scripts/deploy-web.sh`（主工作树的 `web/`、`shared/` 有未提交改动就不部署；构建时看到的线上入口变了就不换）。换之前 `git rev-parse refs/heads/rust-rewrite`，构建期间 tip 动了就重建，否则会把别人刚上线的改动顶掉。
+- **主机上有护栏，但它兜的不是这些。** 中枢连续 5 次起不来，主机会在约 15 秒内自动换回 `berry-hub.last-good`，失败构建留作 `berry-hub.bad-<时间>`（`journalctl -t berry-hub-rescue`）。它兜的是停机，不兜「换上去的是旧构建」和「起来了但功能不对」。
 
 ---
 

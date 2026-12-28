@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# 把中枢换成分支 tip 的构建——多个会话并行开发时的部署入口。
+#
+# 为什么要有这个脚本：2026-12-28 一天里生产中枢因换装停机三次（一次 53 分钟），都是会话各自从
+# 自己的工作树出构建、手工 install + restart、换完不看日志：构建落后于数据库、带重复的迁移编号、
+# 或者从落后于 tip 的树出构建把别人的改动顶掉。这个脚本把这件事收成一条命令：
+#   1. 只从 refs/heads/rust-rewrite 的当前 tip 开一个干净的工作树构建（不带任何未提交改动）；
+#   2. 构建期间 tip 动了就停（除非 --allow-stale）——别人刚部署的东西不能被旧构建顶掉；
+#   3. 主机侧 hub-swap.sh：迁移预检（对生产库逐条比 SHA-384，不过就不换）→ 锁 → 备份 →
+#      留回滚件 → 换 → 健康门禁（本机 /health、公网 /health、401、库里的迁移号）→ 不过就回滚 → 台账。
+# 退出码就是结果；回滚件、台账和 berry-hub.bad-<label> 都在主机上留着。
+#
+# 用法：
+#   bash rust/deploy/scripts/deploy-hub.sh [选项]
+# 选项：
+#   --label <标签>    回滚件与台账用的名字（默认 tip 的短哈希）
+#   --check-only      不构建：只把 tip 的迁移目录送去主机做预检，告诉你这个 tip 能不能上生产
+#   --build-only      只构建，不部署（产物目录会打印出来）
+#   --no-backup       跳过换装前的 MySQL + blobs 备份
+#   --allow-stale     构建期间 tip 动了也照常部署（明知会顶掉别人的改动时才用）
+#   -h, --help
+# 环境变量：
+#   CARGO_TARGET_DIR  默认 ~/.cargo-target-deploy（私有，不和别的会话的构建抢锁）
+#   BERRY_HUB_SSH_HOST / BERRY_HUB_SSH_JUMP / BERRY_HUB_SSH_KEY   见 lib/hub-ssh.sh
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RUST_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+REPO_DIR="$(cd "$RUST_DIR/.." && pwd)"
+# shellcheck source=lib/hub-ssh.sh
+. "$SCRIPT_DIR/lib/hub-ssh.sh"
+
+LABEL=; CHECK_ONLY=0; BUILD_ONLY=0; BACKUP=1; ALLOW_STALE=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --label) LABEL="${2:?}"; shift 2 ;;
+    --check-only) CHECK_ONLY=1; shift ;;
+    --build-only) BUILD_ONLY=1; shift ;;
+    --no-backup) BACKUP=0; shift ;;
+    --allow-stale) ALLOW_STALE=1; shift ;;
+    -h|--help) sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "未知参数：$1" >&2; exit 2 ;;
+  esac
+done
+die() { echo "✗ $*" >&2; exit "${2:-5}"; }
+
+TIP=$(hub_tip "$REPO_DIR") || die "在 $REPO_DIR 里找不到分支 rust-rewrite"
+[ -n "$LABEL" ] || LABEL=$(git -C "$REPO_DIR" rev-parse --short "$TIP")
+STAMP=$(date +%Y%m%d-%H%M%S)
+OUT=$(mktemp -d "${TMPDIR:-/tmp}/berry-deploy-$LABEL-XXXXXX")
+WT=/tmp/berry-wt-deploy-$$-$LABEL
+cleanup() { git -C "$REPO_DIR" worktree remove --force "$WT" >/dev/null 2>&1 || true; hub_ssh_close; }
+trap cleanup EXIT
+
+# ---------- --check-only：只看 tip 的迁移能不能上生产 ----------
+if [ "$CHECK_ONLY" = 1 ]; then
+  git -C "$REPO_DIR" worktree add --detach "$WT" "$TIP" >/dev/null 2>&1
+  hub_ssh_setup
+  STAGE="/root/berry-stage/check-$LABEL-$STAMP"
+  hub_tar_to "$WT/rust/crates/berry-store/migrations" "$STAGE/migrations"
+  hub_tar_to "$SCRIPT_DIR/host" "$STAGE/host"
+  echo "tip $LABEL 的迁移预检（没有构建、没有换）："
+  set +e
+  "${HUB_SSH[@]}" "bash '$STAGE/host/hub-swap.sh' --dir '$STAGE' --label 'check-$LABEL' --commit '$TIP' --dry-run"
+  rc=$?
+  set -e
+  "${HUB_SSH[@]}" "rm -rf '$STAGE'" >/dev/null 2>&1 || true
+  rmdir "$OUT" 2>/dev/null || true
+  [ "$rc" = 0 ] && echo "✔ 这个 tip 可以上生产（只说明迁移对得上；构建和门禁是部署时的事）" || echo "✗ 这个 tip 现在不能上生产：先修迁移目录（上面的那一行说了是哪一条）。"
+  exit "$rc"
+fi
+
+# ---------- 构建只从 tip 的干净工作树出 ----------
+echo "== tip：$TIP（$LABEL）"
+git -C "$REPO_DIR" worktree add --detach "$WT" "$TIP" >/dev/null 2>&1 || die "开工作树失败：$WT"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cargo-target-deploy}"
+echo "== 构建 x86_64-unknown-linux-musl（工作树 $WT，产物 $OUT/dist，CARGO_TARGET_DIR=$CARGO_TARGET_DIR）"
+build() { ( cd "$WT" && bash rust/deploy/scripts/build-release.sh --linux-x64 --no-web --out "$OUT/dist" ); }
+if ! build > "$OUT/build.log" 2>&1; then
+  if grep -qiE 'sccache' "$OUT/build.log" && grep -qiE 'temp dir|Failed to create' "$OUT/build.log"; then
+    echo "  sccache 的临时目录失效了（它的守护进程握着一个已不存在的 TMPDIR），绕开 sccache 重试一次"
+    RUSTC_WRAPPER= TMPDIR=/tmp build > "$OUT/build.log" 2>&1 || { tail -40 "$OUT/build.log"; die "构建失败（完整日志 $OUT/build.log）"; }
+  else
+    tail -40 "$OUT/build.log"; die "构建失败（完整日志 $OUT/build.log）"
+  fi
+fi
+grep -E '→|✔' "$OUT/build.log" | sed 's/^/  /' || true
+D="$OUT/dist/linux-x64"
+[ -x "$D/berry-hub" ] && [ -f "$D/SHA256SUMS" ] || { tail -20 "$OUT/build.log"; die "产物里没有 berry-hub / SHA256SUMS"; }
+# 迁移文件与二进制出自同一个提交：主机上的预检就是拿它们逐条对生产库的
+mkdir -p "$D/migrations"
+cp "$WT"/rust/crates/berry-store/migrations/*.sql "$D/migrations/"
+printf 'commit=%s\nlabel=%s\nbuilt=%s\n' "$TIP" "$LABEL" "$(date '+%F %T')" > "$D/BUILD_INFO"
+if [ "$BUILD_ONLY" = 1 ]; then
+  echo "✔ 只构建：$D（berry-hub、migrations/、BUILD_INFO）"; trap - EXIT; cleanup; exit 0
+fi
+
+# ---------- 构建期间 tip 动了？ ----------
+NOW_TIP=$(hub_tip "$REPO_DIR")
+if [ "$NOW_TIP" != "$TIP" ]; then
+  [ "$ALLOW_STALE" = 1 ] || die "构建期间分支 tip 动了（$TIP → $NOW_TIP）：重新运行，从新的 tip 构建；明知会顶掉别人的改动才用 --allow-stale"
+  echo "  ⚠ 分支 tip 已是 $NOW_TIP，按 --allow-stale 仍部署 $TIP"
+fi
+
+# ---------- 上传 + 换装 ----------
+hub_ssh_setup
+STAGE="/root/berry-stage/deploy-$LABEL-$STAMP"
+echo "== 上传到 $STAGE"
+hub_tar_to "$D" "$STAGE"
+# 主机侧脚本和备份脚本与构建一起走：换装用的永远是这次提交里的那一份
+mkdir -p "$OUT/scripts/host"; cp "$SCRIPT_DIR/host/hub-swap.sh" "$OUT/scripts/host/"; cp "$SCRIPT_DIR/backup.sh" "$OUT/scripts/"
+hub_tar_to "$OUT/scripts" "$STAGE"
+FLAGS=(); [ "$BACKUP" = 1 ] || FLAGS+=(--no-backup)
+echo "== 换装（主机侧 hub-swap.sh）"
+set +e
+"${HUB_SSH[@]}" "bash '$STAGE/host/hub-swap.sh' --dir '$STAGE' --label '$LABEL' --commit '$TIP' ${FLAGS[*]:-}"
+rc=$?
+set -e
+"${HUB_SSH[@]}" "rm -rf '$STAGE'" >/dev/null 2>&1 || true
+case "$rc" in
+  0) echo "✔ 中枢已是 $LABEL（$TIP）。回滚件 berry-hub.prev-$LABEL，台账 /opt/berry-rust/deploys.log"; rm -rf "$OUT" ;;
+  1) echo "✗ 新构建没有过门禁，已回滚；中枢日志见上。修好后重新运行。" ;;
+  3) echo "✗ 迁移预检不过，没有换。修迁移目录（迁移只增不改：不改内容、不换编号、不删文件），提交后重新运行。" ;;
+  *) echo "✗ 退出码 $rc，需要人看主机：journalctl -u berry-rust-hub -n 50" ;;
+esac
+exit "$rc"

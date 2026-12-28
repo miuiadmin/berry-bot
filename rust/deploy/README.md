@@ -10,6 +10,10 @@
 - `scripts/migrate.sh` — 旧 Berry SQLite + Claude/Codex/OpenCode/Pi/Cursor 本地会话 → MySQL（默认 dry-run，`--apply` 写入；显式 `--legacy <path>` 默认只选旧库来源）
 - `scripts/smoke.sh` — 已运行栈的 API 冒烟检查；`quick.env` 的 `WEB_ENABLED=0`/未设时默认跳过 web 检查（显式 `--web <url>` 仍检查；显式传 `--web` 时 web-next 原型额外查 `/config`、`/pkg`，旧 Web 壳只查首页）
 - `scripts/backup.sh` — MySQL dump + blobs + env + SHA256SUMS 备份（保留最近 N 份）
+- `scripts/deploy-hub.sh` — **生产中枢的换装入口**：从 `rust-rewrite` 的 tip 开干净工作树交叉构建 → 上传 → 主机侧 `host/hub-swap.sh`（迁移预检、锁、备份、换、健康门禁、不过就回滚、台账）；`--check-only` 只做迁移预检
+- `scripts/host/hub-swap.sh` — 主机侧换装脚本（`deploy-hub.sh` 调用，也可对一个已上传的目录直接调；`--status` 看现状，`--dry-run` 只预检）
+- `scripts/deploy-web.sh` — **旧 Web 壳的换装入口**：从 tip 的干净工作树构建（主工作树的 `web/`、`shared/` 有未提交改动就不部署）→ 主机侧 `host/web-swap.sh`（线上入口仍是构建时看到的那个才换；经 nginx 核对，不过就回滚）
+- `scripts/host/install-self-heal.sh` — 在主机上装自愈护栏（`host/berry-hub-rescue.sh`、`host/berry-hub-watch.sh`、`systemd/self-heal/`）：中枢连续起不来就换回 last-good
 - `scripts/build-release.sh` — release 构建本机或 Linux musl 交叉产物（→ `rust/dist/`）；其 `rust/dist/web/` 是 web-next 原型打包，**不用于生产**（只发布 Rust 侧可加 `--no-web`）
 - `env/hub.env.example`、`env/runner.env.example` — hub / runner **生产**环境变量模板；`env/web.env.example` 为 **prototype-only（NOT for production）**，仅 web-next 原型调试用
 - `systemd/berry-hub.service`、`systemd/berry-runner.service` — 生产 systemd 单元；`systemd/berry-web.service` 为 **prototype-only（NOT for production）**，生产勿 enable
@@ -24,6 +28,31 @@ bash rust/deploy/scripts/quickstart.sh up --prototype-web   # 仅本地协议调
 bash rust/deploy/scripts/rehearse-legacy-import.sh   # 迁移演练（独立临时容器/hub，自动清理）
 bash rust/deploy/scripts/migrate.sh --dry-run    # 看可导入历史
 bash rust/deploy/scripts/migrate.sh --apply      # 导入
+```
+
+## 生产换装（多个会话并行开发）
+
+2026-12-28 一天里生产中枢因换装停机三次（最长 53 分钟）：会话各自从自己的工作树出构建、手工 `install` + `restart`、换完不看日志。自那之后换中枢只走一条命令：
+
+```bash
+bash rust/deploy/scripts/deploy-hub.sh                 # 从 rust-rewrite 的 tip 构建并换上；退出码就是结果
+bash rust/deploy/scripts/deploy-hub.sh --check-only    # 不构建：只看 tip 的迁移目录能不能上生产
+bash rust/deploy/scripts/deploy-hub.sh --build-only    # 只构建
+```
+
+它在换之前停下的事（退出码 3，什么都没动）：构建里有生产库没有的旧迁移（VersionMissing）、已提交的迁移内容变了（VersionMismatch）、编号重复、已打过的内容换个编号再放一遍、构建期间分支 tip 动了。换之后门禁不过（本机 `/health`、公网 `/health`、未登录 401、库里的迁移号、启动后没有再重启）就自动退回上一个构建，退出码 1。
+
+主机上另有两道不依赖任何会话守规矩的东西（`scripts/host/install-self-heal.sh` 装，幂等）：
+
+- `berry-rust-hub-watch.timer` 每分钟把「连续服务满两分钟且 `/health` 正常」的构建存成 `/opt/berry-rust/bin/berry-hub.last-good`；
+- `berry-rust-hub.service` 带 `StartLimitBurst=5`/`StartLimitIntervalSec=90` 和 `OnFailure=berry-rust-hub-rescue.service`：中枢约 15 秒内连失败 5 次，rescue 把 last-good 换回去、失败构建留作 `berry-hub.bad-<时间>`（`journalctl -t berry-hub-rescue`）。
+
+迁移的规矩（`AGENTS.md`「部署与迁移纪律」）：提交过的迁移不改内容、不换编号、不删除；新变更是新文件、更大的编号；只加表、加可空列，让上一个构建还能跑——中枢启动时容忍库里多出的迁移，回滚才退得回去。
+
+```bash
+# 主机上
+bash <上传目录>/host/hub-swap.sh --status                                   # 现状：在跑的构建、last-good、库里最大的迁移、台账
+tail -5 /opt/berry-rust/deploys.log                                          # 每次换装一行
 ```
 
 生产切流（W4）以 v0.4 复盘计划为准：旧 Web 壳改造完成后用同一份 `web/` 构建产物替换静态，nginx 同源反代到 Rust hub；在 W2/W3 完成前 `berry.ucyy.cn` 保持旧 hub + 旧 Web 不动。详见 [`../docs/quickstart.md`](../docs/quickstart.md) §3–§4。

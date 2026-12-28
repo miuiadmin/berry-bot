@@ -1,0 +1,10 @@
+[Unit]
+Description=Berry Rust hub — run berry-hub-watch every minute
+
+[Timer]
+OnBootSec=90
+OnUnitActiveSec=60
+AccuracySec=1
+
+[Install]
+WantedBy=timers.target

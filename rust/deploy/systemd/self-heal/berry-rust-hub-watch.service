@@ -1,0 +1,6 @@
+[Unit]
+Description=Berry Rust hub — remember the build that has been serving
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/berry-hub-watch

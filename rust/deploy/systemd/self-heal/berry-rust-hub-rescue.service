@@ -1,0 +1,9 @@
+[Unit]
+Description=Berry Rust hub — put back the last build that served, after a crash loop
+# 源码与说明：rust/deploy/scripts/host/berry-hub-rescue.sh、rust/deploy/README.md「生产换装」
+
+[Service]
+Type=oneshot
+# 没有可退的构建时脚本会先睡 BERRY_HUB_RETRY_SECS（默认 30）再拉起中枢
+TimeoutStartSec=180
+ExecStart=/usr/local/sbin/berry-hub-rescue

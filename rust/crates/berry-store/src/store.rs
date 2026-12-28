@@ -33,8 +33,20 @@ impl Store {
     }
 
     /// Run the embedded migrations (idempotent).
+    ///
+    /// A migration the database already has and this build does not know is
+    /// left alone (`ignore_missing`). That is the database after a newer build
+    /// ran here and was taken back off, and the previous build must be able to
+    /// serve again — the hub is replaced several times a day by different
+    /// sessions, and on 2026-12-28 a build without migration 20 could not start
+    /// for 53 minutes. Migrations therefore only add (tables, nullable columns);
+    /// what an older build still reads is never dropped or changed in the same
+    /// release. A migration this build knows under a different checksum is
+    /// still refused (sqlx `VersionMismatch`).
     pub async fn migrate(&self) -> Result<()> {
-        sqlx::migrate!("./migrations").run(&self.pool).await?;
+        let mut migrator = sqlx::migrate!("./migrations");
+        migrator.set_ignore_missing(true);
+        migrator.run(&self.pool).await?;
         Ok(())
     }
 
