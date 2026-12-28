@@ -132,6 +132,7 @@ import {
 } from '@berry/protocol'
 import { createSessionComparator, getSessionSortKey, sortSessionsForList } from '@/lib/sessionListOrder'
 import { isPinnedInProgressSession as isPinnedInProgressSessionShared } from '@/lib/sessionInProgress'
+import { getWasmSemantics, parseSessionIds, rowsFromIds, sessionListRowJson, sessionRowsJson } from '@/lib/semantics'
 import { classifySessionAttention, sessionIsUnread } from '@/lib/sessionAttention'
 import {
     getSessionLastSeenAt,
@@ -419,6 +420,14 @@ export const GROUP_SESSION_PREVIEW_LIMIT = DEFAULT_SESSION_PREVIEW_LIMIT
 const MACHINE_LOCAL_AGENT_FLAVORS = new Set(['codex', 'claude', 'pi', 'opencode'])
 
 export function getSessionDedupKey(session: SessionSummary): string | null {
+    const wasm = getWasmSemantics()
+    if (wasm && typeof wasm.sessionDedupKeyJson === 'function') {
+        try {
+            return wasm.sessionDedupKeyJson(sessionListRowJson(session)) ?? null
+        } catch {
+            /* fall back to the TS rule */
+        }
+    }
     const agentId = session.metadata?.agentSessionId?.trim()
     if (!agentId) return null
     // Scope by flavor: agentSessionId is flattened from native ids and can retain a
@@ -432,6 +441,18 @@ export function getSessionDedupKey(session: SessionSummary): string | null {
 }
 
 export function deduplicateSessionsByAgentId(sessions: SessionSummary[], selectedSessionId?: string | null): SessionSummary[] {
+    const wasm = getWasmSemantics()
+    if (wasm && typeof wasm.deduplicateSessionsJson === 'function') {
+        try {
+            const ids = parseSessionIds(wasm.deduplicateSessionsJson(
+                sessionRowsJson(sessions),
+                selectedSessionId ?? null
+            ))
+            if (ids) return rowsFromIds(sessions, ids)
+        } catch {
+            /* fall back to the TS rule */
+        }
+    }
     const byAgentId = new Map<string, SessionSummary[]>()
     const result: SessionSummary[] = []
 
@@ -478,6 +499,14 @@ export function deduplicateSessionsByAgentId(sessions: SessionSummary[], selecte
 }
 
 export function isSidebarEmptySessionStub(session: SessionSummary): boolean {
+    const wasm = getWasmSemantics()
+    if (wasm && typeof wasm.sessionIsStubJson === 'function') {
+        try {
+            return wasm.sessionIsStubJson(sessionListRowJson(session))
+        } catch {
+            /* fall back to the TS rule */
+        }
+    }
     if (session.active || session.hasConversationContent) return false
     const meta = session.metadata
     if (!meta) return true
@@ -487,6 +516,14 @@ export function isSidebarEmptySessionStub(session: SessionSummary): boolean {
 }
 
 export function shouldShowSessionInSidebar(session: SessionSummary, selectedSessionId?: string | null): boolean {
+    const wasm = getWasmSemantics()
+    if (wasm && typeof wasm.sessionShouldShowJson === 'function') {
+        try {
+            return wasm.sessionShouldShowJson(sessionListRowJson(session), selectedSessionId ?? null)
+        } catch {
+            /* fall back to the TS rule */
+        }
+    }
     if (session.id === selectedSessionId) return true
     // Running attached jobs must survive before the empty-stub filter — a job can
     // register before agentSessionId/name/summary land, and idle agents still
@@ -503,6 +540,18 @@ export function shouldShowSessionInSidebar(session: SessionSummary, selectedSess
 }
 
 export function prepareSidebarSessions(sessions: SessionSummary[], selectedSessionId?: string | null): SessionSummary[] {
+    const wasm = getWasmSemantics()
+    if (wasm && typeof wasm.prepareSidebarSessionsJson === 'function') {
+        try {
+            const ids = parseSessionIds(wasm.prepareSidebarSessionsJson(
+                sessionRowsJson(sessions),
+                selectedSessionId ?? null
+            ))
+            if (ids) return rowsFromIds(sessions, ids)
+        } catch {
+            /* fall back to the TS rule */
+        }
+    }
     return deduplicateSessionsByAgentId(sessions, selectedSessionId)
         .filter(session => shouldShowSessionInSidebar(session, selectedSessionId))
 }
@@ -512,6 +561,19 @@ export function prepareSidebarSessions(sessions: SessionSummary[], selectedSessi
 // selected session out from under them. Idle sessions with a running attached
 // job stay visible too — that is the headline use case for session jobs.
 export function filterActiveSessionsOnly(sessions: SessionSummary[], selectedSessionId?: string | null): SessionSummary[] {
+    const wasm = getWasmSemantics()
+    if (wasm && typeof wasm.filterSessionsStatusJson === 'function') {
+        try {
+            const ids = parseSessionIds(wasm.filterSessionsStatusJson(
+                sessionRowsJson(sessions),
+                'active',
+                selectedSessionId ?? null
+            ))
+            if (ids) return rowsFromIds(sessions, ids)
+        } catch {
+            /* fall back to the TS rule */
+        }
+    }
     return sessions.filter(session =>
         session.active
         || session.id === selectedSessionId
@@ -528,6 +590,19 @@ export function filterSessionsForListStatus(
     status: SessionListView['status'],
     selectedSessionId?: string | null
 ): SessionSummary[] {
+    const wasm = getWasmSemantics()
+    if (wasm && typeof wasm.filterSessionsStatusJson === 'function') {
+        try {
+            const ids = parseSessionIds(wasm.filterSessionsStatusJson(
+                sessionRowsJson(sessions),
+                status,
+                selectedSessionId ?? null
+            ))
+            if (ids) return rowsFromIds(sessions, ids)
+        } catch {
+            /* fall back to the TS rule */
+        }
+    }
     if (status === 'all') return sessions
     if (status === 'active') return filterActiveSessionsOnly(sessions, selectedSessionId)
     if (status === 'archived') return sessions.filter(session =>
@@ -557,6 +632,18 @@ export function filterWorkingSessionsOnly(
     sessions: SessionSummary[],
     selectedSessionId?: string | null
 ): SessionSummary[] {
+    const wasm = getWasmSemantics()
+    if (wasm && typeof wasm.filterWorkingSessionsJson === 'function') {
+        try {
+            const ids = parseSessionIds(wasm.filterWorkingSessionsJson(
+                sessionRowsJson(sessions),
+                selectedSessionId ?? null
+            ))
+            if (ids) return rowsFromIds(sessions, ids)
+        } catch {
+            /* fall back to the TS rule */
+        }
+    }
     return sessions.filter(session =>
         session.id === selectedSessionId
         || hasAgentForegroundWork(session)

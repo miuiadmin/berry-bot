@@ -5,6 +5,15 @@ import { sortSessionsForList, sortSessionSummaries } from './sessionListOrder'
 import { classifySessionAttention, sessionIsUnread } from './sessionAttention'
 import { sessionJobState } from './attachedJob'
 import { hasInProgressJobSession, isPinnedInProgressSession } from './sessionInProgress'
+import {
+    deduplicateSessionsByAgentId,
+    filterSessionsForListStatus,
+    filterWorkingSessionsOnly,
+    getSessionDedupKey,
+    isSidebarEmptySessionStub,
+    prepareSidebarSessions,
+    shouldShowSessionInSidebar
+} from '@/components/SessionList'
 
 const summary = (id: string, patch: Record<string, unknown> = {}) => ({
     id,
@@ -32,6 +41,25 @@ const fakeWasm = () => ({
     sessionAttentionJson: vi.fn(() => JSON.stringify({ unread: true, attention: 'unread' })),
     sessionJobStateJson: vi.fn(() => 'live' as const),
     attachedJobClaimJson: vi.fn(() => null),
+    deduplicateSessionsJson: vi.fn((json: string) => {
+        const rows = JSON.parse(json) as Array<{ id: string }>
+        return JSON.stringify(rows.slice(0, 1).map((row) => row.id))
+    }),
+    prepareSidebarSessionsJson: vi.fn((json: string) => {
+        const rows = JSON.parse(json) as Array<{ id: string }>
+        return JSON.stringify(rows.map((row) => row.id))
+    }),
+    filterSessionsStatusJson: vi.fn((json: string, _status: string) => {
+        const rows = JSON.parse(json) as Array<{ id: string }>
+        return JSON.stringify(rows.map((row) => row.id))
+    }),
+    filterWorkingSessionsJson: vi.fn((json: string) => {
+        const rows = JSON.parse(json) as Array<{ id: string }>
+        return JSON.stringify(rows.map((row) => row.id))
+    }),
+    sessionDedupKeyJson: vi.fn(() => 'wasm:key'),
+    sessionShouldShowJson: vi.fn(() => true),
+    sessionIsStubJson: vi.fn(() => false),
     sessionInProgressJson: vi.fn(() => JSON.stringify({
         hasRunningJob: true,
         hasUnarchivedJob: true,
@@ -74,6 +102,17 @@ describe('shell semantics call the registered wasm exports (K1-2)', () => {
         expect(isPinnedInProgressSession(a, 'jobs', 1000)).toBe(true)
         expect(isPinnedInProgressSession(a, 'off', 1000)).toBe(false)
         expect(wasm.sessionInProgressJson).toHaveBeenCalled()
+
+        // Sidebar list rules (session_list): the registered wasm answers win.
+        expect(getSessionDedupKey(a)).toBe('wasm:key')
+        expect(deduplicateSessionsByAgentId([a, b]).map((s) => s.id)).toEqual(['a'])
+        expect(prepareSidebarSessions([a, b]).map((s) => s.id)).toEqual(['a', 'b'])
+        expect(filterSessionsForListStatus([a, b], 'active').map((s) => s.id)).toEqual(['a', 'b'])
+        expect(filterWorkingSessionsOnly([a, b]).map((s) => s.id)).toEqual(['a', 'b'])
+        expect(shouldShowSessionInSidebar(a)).toBe(true)
+        expect(isSidebarEmptySessionStub(a)).toBe(false)
+        expect(wasm.deduplicateSessionsJson).toHaveBeenCalled()
+        expect(wasm.filterSessionsStatusJson).toHaveBeenCalled()
     })
 
     it('falls back to the TS implementation without a registered wasm', () => {

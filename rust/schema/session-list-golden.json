@@ -1,0 +1,1722 @@
+{
+  "cases": [
+    {
+      "kind": "dedup_key",
+      "name": "dedup-key-machine-local",
+      "session": {
+        "id": "a",
+        "active": false,
+        "thinking": false,
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "pinned": false,
+        "globalPinned": false,
+        "updatedAt": 0,
+        "metadata": {
+          "path": "/p",
+          "agentSessionId": "thread-1",
+          "flavor": "codex",
+          "machineId": "m"
+        },
+        "attachedJob": null
+      },
+      "expected": "codex:m:thread-1"
+    },
+    {
+      "kind": "dedup_key",
+      "name": "dedup-key-cursor-ignores-machine",
+      "session": {
+        "id": "b",
+        "active": false,
+        "thinking": false,
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "pinned": false,
+        "globalPinned": false,
+        "updatedAt": 0,
+        "metadata": {
+          "path": "/p",
+          "agentSessionId": "thread-1",
+          "flavor": "cursor",
+          "machineId": "m"
+        },
+        "attachedJob": null
+      },
+      "expected": "cursor:thread-1"
+    },
+    {
+      "kind": "dedup_key",
+      "name": "dedup-key-missing-agent-id",
+      "session": {
+        "id": "c",
+        "active": false,
+        "thinking": false,
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "pinned": false,
+        "globalPinned": false,
+        "updatedAt": 0,
+        "metadata": {
+          "path": "/p"
+        },
+        "attachedJob": null
+      },
+      "expected": null
+    },
+    {
+      "kind": "dedup_key",
+      "name": "dedup-key-missing-flavor",
+      "session": {
+        "id": "d",
+        "active": false,
+        "thinking": false,
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "pinned": false,
+        "globalPinned": false,
+        "updatedAt": 0,
+        "metadata": {
+          "path": "/p",
+          "agentSessionId": "thread-1"
+        },
+        "attachedJob": null
+      },
+      "expected": "unknown:thread-1"
+    },
+    {
+      "kind": "dedup_key",
+      "name": "dedup-key-empty-agent-id",
+      "session": {
+        "id": "e",
+        "active": false,
+        "thinking": false,
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "pinned": false,
+        "globalPinned": false,
+        "updatedAt": 0,
+        "metadata": {
+          "path": "/p",
+          "agentSessionId": "  "
+        },
+        "attachedJob": null
+      },
+      "expected": null
+    },
+    {
+      "kind": "dedupe",
+      "name": "dedupe-same-agent-id-recent-wins",
+      "sessions": [
+        {
+          "id": "a",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 100,
+          "metadata": {
+            "path": "/p",
+            "agentSessionId": "thread-1"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "b",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 200,
+          "metadata": {
+            "path": "/p",
+            "agentSessionId": "thread-1"
+          },
+          "attachedJob": null
+        }
+      ],
+      "expected": [
+        "b"
+      ]
+    },
+    {
+      "kind": "dedupe",
+      "name": "dedupe-machine-local-ids-kept-apart",
+      "sessions": [
+        {
+          "id": "codex-a",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 100,
+          "metadata": {
+            "path": "/p",
+            "agentSessionId": "native-1",
+            "flavor": "codex",
+            "machineId": "machine-a"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "codex-b",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 200,
+          "metadata": {
+            "path": "/p",
+            "agentSessionId": "native-1",
+            "flavor": "codex",
+            "machineId": "machine-b"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "codex-b2",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 300,
+          "metadata": {
+            "path": "/p",
+            "agentSessionId": "native-1",
+            "flavor": "codex",
+            "machineId": "machine-b"
+          },
+          "attachedJob": null
+        }
+      ],
+      "expected": [
+        "codex-a",
+        "codex-b2"
+      ]
+    },
+    {
+      "kind": "dedupe",
+      "name": "dedupe-active-wins-over-newer-inactive",
+      "sessions": [
+        {
+          "id": "a",
+          "active": true,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 100,
+          "metadata": {
+            "path": "/p",
+            "agentSessionId": "thread-1"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "b",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 200,
+          "metadata": {
+            "path": "/p",
+            "agentSessionId": "thread-1"
+          },
+          "attachedJob": null
+        }
+      ],
+      "expected": [
+        "a"
+      ]
+    },
+    {
+      "kind": "dedupe",
+      "name": "dedupe-job-bearing-duplicate-kept",
+      "sessions": [
+        {
+          "id": "winner-active",
+          "active": true,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 300,
+          "metadata": {
+            "path": "/p",
+            "agentSessionId": "thread-1",
+            "flavor": "codex"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "job-loser",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 100,
+          "metadata": {
+            "path": "/p",
+            "agentSessionId": "thread-1",
+            "flavor": "codex"
+          },
+          "attachedJob": {
+            "status": "running",
+            "heartbeatAt": 1,
+            "startedAt": 1,
+            "updatedAt": 1,
+            "key": "k",
+            "label": "L"
+          }
+        }
+      ],
+      "expected": [
+        "winner-active",
+        "job-loser"
+      ]
+    },
+    {
+      "kind": "dedupe",
+      "name": "dedupe-live-claude-duplicates-kept",
+      "sessions": [
+        {
+          "id": "runner",
+          "active": true,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 100,
+          "metadata": {
+            "path": "/p",
+            "agentSessionId": "claude-1",
+            "flavor": "claude"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "terminal",
+          "active": true,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 200,
+          "metadata": {
+            "path": "/p",
+            "agentSessionId": "claude-1",
+            "flavor": "claude"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "old",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 300,
+          "metadata": {
+            "path": "/p",
+            "agentSessionId": "claude-1",
+            "flavor": "claude"
+          },
+          "attachedJob": null
+        }
+      ],
+      "expected": [
+        "terminal",
+        "runner"
+      ]
+    },
+    {
+      "kind": "dedupe",
+      "name": "dedupe-live-codex-duplicates-collapsed",
+      "sessions": [
+        {
+          "id": "a",
+          "active": true,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 100,
+          "metadata": {
+            "path": "/p",
+            "agentSessionId": "thread-1",
+            "flavor": "codex"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "b",
+          "active": true,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 200,
+          "metadata": {
+            "path": "/p",
+            "agentSessionId": "thread-1",
+            "flavor": "codex"
+          },
+          "attachedJob": null
+        }
+      ],
+      "expected": [
+        "b"
+      ]
+    },
+    {
+      "kind": "dedupe",
+      "name": "dedupe-selected-inactive-wins",
+      "selected": "a",
+      "sessions": [
+        {
+          "id": "a",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 100,
+          "metadata": {
+            "path": "/p",
+            "agentSessionId": "thread-1"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "b",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 200,
+          "metadata": {
+            "path": "/p",
+            "agentSessionId": "thread-1"
+          },
+          "attachedJob": null
+        }
+      ],
+      "expected": [
+        "a"
+      ]
+    },
+    {
+      "kind": "dedupe",
+      "name": "dedupe-pinned-wins-by-recency",
+      "sessions": [
+        {
+          "id": "pinned",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": true,
+          "globalPinned": false,
+          "updatedAt": 100,
+          "metadata": {
+            "path": "/p",
+            "agentSessionId": "thread-1"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "recent",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 200,
+          "metadata": {
+            "path": "/p",
+            "agentSessionId": "thread-1"
+          },
+          "attachedJob": null
+        }
+      ],
+      "expected": [
+        "pinned"
+      ]
+    },
+    {
+      "kind": "dedupe",
+      "name": "dedupe-selected-before-pinned",
+      "selected": "selected",
+      "sessions": [
+        {
+          "id": "selected",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 100,
+          "metadata": {
+            "path": "/p",
+            "agentSessionId": "thread-1"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "pinned",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": true,
+          "globalPinned": false,
+          "updatedAt": 200,
+          "metadata": {
+            "path": "/p",
+            "agentSessionId": "thread-1"
+          },
+          "attachedJob": null
+        }
+      ],
+      "expected": [
+        "selected"
+      ]
+    },
+    {
+      "kind": "dedupe",
+      "name": "dedupe-active-wins-over-selected",
+      "selected": "a",
+      "sessions": [
+        {
+          "id": "a",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 200,
+          "metadata": {
+            "path": "/p",
+            "agentSessionId": "thread-1"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "b",
+          "active": true,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 100,
+          "metadata": {
+            "path": "/p",
+            "agentSessionId": "thread-1"
+          },
+          "attachedJob": null
+        }
+      ],
+      "expected": [
+        "b"
+      ]
+    },
+    {
+      "kind": "dedupe",
+      "name": "dedupe-passes-through-without-agent-id",
+      "sessions": [
+        {
+          "id": "a",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/p"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "b",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/p",
+            "agentSessionId": "thread-1"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "c",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": null,
+          "attachedJob": null
+        }
+      ],
+      "expected": [
+        "a",
+        "c",
+        "b"
+      ]
+    },
+    {
+      "kind": "dedupe",
+      "name": "dedupe-independent-groups",
+      "sessions": [
+        {
+          "id": "a",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 100,
+          "metadata": {
+            "path": "/p",
+            "agentSessionId": "thread-1"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "b",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 200,
+          "metadata": {
+            "path": "/p",
+            "agentSessionId": "thread-1"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "c",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 100,
+          "metadata": {
+            "path": "/p",
+            "agentSessionId": "thread-2"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "d",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 200,
+          "metadata": {
+            "path": "/p",
+            "agentSessionId": "thread-2"
+          },
+          "attachedJob": null
+        }
+      ],
+      "expected": [
+        "b",
+        "d"
+      ]
+    },
+    {
+      "kind": "dedupe",
+      "name": "dedupe-flavors-not-merged",
+      "sessions": [
+        {
+          "id": "codex",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 100,
+          "metadata": {
+            "path": "/p",
+            "flavor": "codex",
+            "agentSessionId": "stale-shared-id"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "cursor",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 200,
+          "metadata": {
+            "path": "/p",
+            "flavor": "cursor",
+            "agentSessionId": "stale-shared-id"
+          },
+          "attachedJob": null
+        }
+      ],
+      "expected": [
+        "codex",
+        "cursor"
+      ]
+    },
+    {
+      "kind": "dedupe",
+      "name": "dedupe-cursor-active-wins",
+      "sessions": [
+        {
+          "id": "a",
+          "active": true,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 100,
+          "metadata": {
+            "path": "/p",
+            "flavor": "cursor",
+            "agentSessionId": "acp-thread-1"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "b",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 200,
+          "metadata": {
+            "path": "/p",
+            "flavor": "cursor",
+            "agentSessionId": "acp-thread-1"
+          },
+          "attachedJob": null
+        }
+      ],
+      "expected": [
+        "a"
+      ]
+    },
+    {
+      "kind": "stub",
+      "name": "stub-inactive-no-agent-id-no-title",
+      "session": {
+        "id": "stub",
+        "active": false,
+        "thinking": false,
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "pinned": false,
+        "globalPinned": false,
+        "updatedAt": 0,
+        "metadata": {
+          "path": "/work/berry"
+        },
+        "attachedJob": null
+      },
+      "expected": true
+    },
+    {
+      "kind": "stub",
+      "name": "stub-active-not-stub",
+      "session": {
+        "id": "live",
+        "active": true,
+        "thinking": false,
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "pinned": false,
+        "globalPinned": false,
+        "updatedAt": 0,
+        "metadata": {
+          "path": "/work/berry"
+        },
+        "attachedJob": null
+      },
+      "expected": false
+    },
+    {
+      "kind": "stub",
+      "name": "stub-agent-session-id-not-stub",
+      "session": {
+        "id": "resume",
+        "active": false,
+        "thinking": false,
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "pinned": false,
+        "globalPinned": false,
+        "updatedAt": 0,
+        "metadata": {
+          "path": "/work/berry",
+          "agentSessionId": "thread-1"
+        },
+        "attachedJob": null
+      },
+      "expected": false
+    },
+    {
+      "kind": "stub",
+      "name": "stub-summary-text-not-stub",
+      "session": {
+        "id": "titled",
+        "active": false,
+        "thinking": false,
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "pinned": false,
+        "globalPinned": false,
+        "updatedAt": 0,
+        "metadata": {
+          "path": "/work/berry",
+          "summary": {
+            "text": "Fix sidebar"
+          }
+        },
+        "attachedJob": null
+      },
+      "expected": false
+    },
+    {
+      "kind": "stub",
+      "name": "stub-no-metadata-is-stub",
+      "session": {
+        "id": "nometa",
+        "active": false,
+        "thinking": false,
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "pinned": false,
+        "globalPinned": false,
+        "updatedAt": 0,
+        "metadata": null,
+        "attachedJob": null
+      },
+      "expected": true
+    },
+    {
+      "kind": "stub",
+      "name": "stub-conversation-content-not-stub",
+      "session": {
+        "id": "content",
+        "active": false,
+        "thinking": false,
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "pinned": false,
+        "globalPinned": false,
+        "updatedAt": 0,
+        "metadata": {
+          "path": "/work/berry"
+        },
+        "attachedJob": null,
+        "hasConversationContent": true
+      },
+      "expected": false
+    },
+    {
+      "kind": "stub",
+      "name": "stub-prompt-title-not-stub",
+      "session": {
+        "id": "pt",
+        "active": false,
+        "thinking": false,
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "pinned": false,
+        "globalPinned": false,
+        "updatedAt": 0,
+        "metadata": {
+          "path": "/work/berry",
+          "promptTitle": "Hi"
+        },
+        "attachedJob": null
+      },
+      "expected": false
+    },
+    {
+      "kind": "show",
+      "name": "show-stub-hidden",
+      "session": {
+        "id": "stub",
+        "active": false,
+        "thinking": false,
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "pinned": false,
+        "globalPinned": false,
+        "updatedAt": 0,
+        "metadata": {
+          "path": "/work/berry"
+        },
+        "attachedJob": null
+      },
+      "expected": false
+    },
+    {
+      "kind": "show",
+      "name": "show-selected-stub-visible",
+      "selected": "stub",
+      "session": {
+        "id": "stub",
+        "active": false,
+        "thinking": false,
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "pinned": false,
+        "globalPinned": false,
+        "updatedAt": 0,
+        "metadata": {
+          "path": "/work/berry"
+        },
+        "attachedJob": null
+      },
+      "expected": true
+    },
+    {
+      "kind": "show",
+      "name": "show-active-visible",
+      "session": {
+        "id": "live",
+        "active": true,
+        "thinking": false,
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "pinned": false,
+        "globalPinned": false,
+        "updatedAt": 0,
+        "metadata": {
+          "path": "/work/berry"
+        },
+        "attachedJob": null
+      },
+      "expected": true
+    },
+    {
+      "kind": "show",
+      "name": "show-pinned-visible",
+      "session": {
+        "id": "pinned",
+        "active": false,
+        "thinking": false,
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "pinned": true,
+        "globalPinned": false,
+        "updatedAt": 0,
+        "metadata": {
+          "path": "/work/berry"
+        },
+        "attachedJob": null
+      },
+      "expected": true
+    },
+    {
+      "kind": "show",
+      "name": "show-running-job-stub-visible",
+      "session": {
+        "id": "job-stub",
+        "active": false,
+        "thinking": false,
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "pinned": false,
+        "globalPinned": false,
+        "updatedAt": 0,
+        "metadata": {
+          "path": "/work/berry"
+        },
+        "attachedJob": {
+          "status": "running",
+          "heartbeatAt": 1000,
+          "startedAt": 1,
+          "updatedAt": 1,
+          "key": "k",
+          "label": "L"
+        }
+      },
+      "expected": true
+    },
+    {
+      "kind": "show",
+      "name": "show-real-session-visible",
+      "session": {
+        "id": "real",
+        "active": false,
+        "thinking": false,
+        "pendingRequestsCount": 0,
+        "backgroundTaskCount": 0,
+        "pinned": false,
+        "globalPinned": false,
+        "updatedAt": 0,
+        "metadata": {
+          "path": "/work/berry",
+          "agentSessionId": "thread-1"
+        },
+        "attachedJob": null
+      },
+      "expected": true
+    },
+    {
+      "kind": "prepare",
+      "name": "prepare-hides-stub-keeps-real",
+      "sessions": [
+        {
+          "id": "stub",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/work/berry"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "real",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/work/berry",
+            "agentSessionId": "thread-1",
+            "summary": {
+              "text": "Real chat"
+            }
+          },
+          "attachedJob": null
+        }
+      ],
+      "expected": [
+        "real"
+      ]
+    },
+    {
+      "kind": "prepare",
+      "name": "prepare-selected-stub-visible",
+      "selected": "stub",
+      "sessions": [
+        {
+          "id": "stub",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/work/berry"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "real",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/work/berry",
+            "agentSessionId": "thread-1"
+          },
+          "attachedJob": null
+        }
+      ],
+      "expected": [
+        "stub",
+        "real"
+      ]
+    },
+    {
+      "kind": "prepare",
+      "name": "prepare-pinned-stub-visible",
+      "sessions": [
+        {
+          "id": "pinned-stub",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": true,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/work/berry"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "stub",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/work/berry"
+          },
+          "attachedJob": null
+        }
+      ],
+      "expected": [
+        "pinned-stub"
+      ]
+    },
+    {
+      "kind": "prepare",
+      "name": "prepare-dedupe-before-stub-filter",
+      "sessions": [
+        {
+          "id": "stub",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/work/berry"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "older",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 100,
+          "metadata": {
+            "path": "/work/berry",
+            "agentSessionId": "thread-1"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "newer",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 200,
+          "metadata": {
+            "path": "/work/berry",
+            "agentSessionId": "thread-1"
+          },
+          "attachedJob": null
+        }
+      ],
+      "expected": [
+        "newer"
+      ]
+    },
+    {
+      "kind": "prepare",
+      "name": "prepare-archived-pi-native-id-kept",
+      "sessions": [
+        {
+          "id": "archived-pi",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/work/berry",
+            "flavor": "pi",
+            "agentSessionId": "pi-session-1",
+            "lifecycleState": "archived"
+          },
+          "attachedJob": null
+        }
+      ],
+      "expected": [
+        "archived-pi"
+      ]
+    },
+    {
+      "kind": "prepare",
+      "name": "prepare-flavors-not-merged",
+      "sessions": [
+        {
+          "id": "codex",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 100,
+          "metadata": {
+            "path": "/p",
+            "flavor": "codex",
+            "agentSessionId": "stale-shared-id"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "cursor",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 200,
+          "metadata": {
+            "path": "/p",
+            "flavor": "cursor",
+            "agentSessionId": "stale-shared-id"
+          },
+          "attachedJob": null
+        }
+      ],
+      "expected": [
+        "codex",
+        "cursor"
+      ]
+    },
+    {
+      "kind": "status_filter",
+      "name": "status-all-keeps-everything",
+      "status": "all",
+      "sessions": [
+        {
+          "id": "live",
+          "active": true,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/p"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "dead",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/p"
+          },
+          "attachedJob": null
+        }
+      ],
+      "expected": [
+        "live",
+        "dead"
+      ]
+    },
+    {
+      "kind": "status_filter",
+      "name": "status-active-keeps-active-only",
+      "status": "active",
+      "sessions": [
+        {
+          "id": "live",
+          "active": true,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/p"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "dead",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/p"
+          },
+          "attachedJob": null
+        }
+      ],
+      "expected": [
+        "live"
+      ]
+    },
+    {
+      "kind": "status_filter",
+      "name": "status-active-keeps-selected-inactive",
+      "selected": "selected-dead",
+      "status": "active",
+      "sessions": [
+        {
+          "id": "live",
+          "active": true,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/p"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "dead",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/p"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "selected-dead",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/p"
+          },
+          "attachedJob": null
+        }
+      ],
+      "expected": [
+        "live",
+        "selected-dead"
+      ]
+    },
+    {
+      "kind": "status_filter",
+      "name": "status-active-keeps-job-row",
+      "status": "active",
+      "sessions": [
+        {
+          "id": "stale-job",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/p"
+          },
+          "attachedJob": {
+            "status": "running",
+            "heartbeatAt": 1,
+            "startedAt": 1,
+            "updatedAt": 1,
+            "key": "k",
+            "label": "L"
+          }
+        }
+      ],
+      "expected": [
+        "stale-job"
+      ]
+    },
+    {
+      "kind": "status_filter",
+      "name": "status-active-archived-job-excluded",
+      "status": "active",
+      "sessions": [
+        {
+          "id": "archived",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/p",
+            "lifecycleState": "archived"
+          },
+          "attachedJob": {
+            "status": "running",
+            "heartbeatAt": 1,
+            "startedAt": 1,
+            "updatedAt": 1,
+            "key": "k",
+            "label": "L"
+          }
+        }
+      ],
+      "expected": []
+    },
+    {
+      "kind": "status_filter",
+      "name": "status-archived-keeps-archived",
+      "status": "archived",
+      "sessions": [
+        {
+          "id": "archived",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/p",
+            "lifecycleState": "archived"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "live",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/p"
+          },
+          "attachedJob": null
+        }
+      ],
+      "expected": [
+        "archived"
+      ]
+    },
+    {
+      "kind": "status_filter",
+      "name": "status-archived-keeps-selected",
+      "selected": "live",
+      "status": "archived",
+      "sessions": [
+        {
+          "id": "archived",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/p",
+            "lifecycleState": "archived"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "live",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/p"
+          },
+          "attachedJob": null
+        }
+      ],
+      "expected": [
+        "archived",
+        "live"
+      ]
+    },
+    {
+      "kind": "status_filter",
+      "name": "status-archived-excludes-archived-with-unarchived-job",
+      "status": "archived",
+      "sessions": [
+        {
+          "id": "archived",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/p"
+          },
+          "attachedJob": {
+            "status": "running",
+            "heartbeatAt": 1,
+            "startedAt": 1,
+            "updatedAt": 1,
+            "key": "k",
+            "label": "L"
+          }
+        }
+      ],
+      "expected": []
+    },
+    {
+      "kind": "status_filter",
+      "name": "status-inactive-keeps-inactive",
+      "status": "inactive",
+      "sessions": [
+        {
+          "id": "live",
+          "active": true,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/p"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "dead",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/p"
+          },
+          "attachedJob": null
+        }
+      ],
+      "expected": [
+        "dead"
+      ]
+    },
+    {
+      "kind": "working_filter",
+      "name": "working-keeps-thinking-and-bg",
+      "sessions": [
+        {
+          "id": "think",
+          "active": true,
+          "thinking": true,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/p"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "bg",
+          "active": true,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 2,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/p"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "idle",
+          "active": true,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/p"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "offline",
+          "active": false,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/p"
+          },
+          "attachedJob": null
+        }
+      ],
+      "expected": [
+        "think",
+        "bg"
+      ]
+    },
+    {
+      "kind": "working_filter",
+      "name": "working-keeps-selected-idle",
+      "selected": "idle",
+      "sessions": [
+        {
+          "id": "think",
+          "active": true,
+          "thinking": true,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/p"
+          },
+          "attachedJob": null
+        },
+        {
+          "id": "idle",
+          "active": true,
+          "thinking": false,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 0,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/p"
+          },
+          "attachedJob": null
+        }
+      ],
+      "expected": [
+        "think",
+        "idle"
+      ]
+    },
+    {
+      "kind": "working_filter",
+      "name": "working-excludes-disconnected-stale-thinking",
+      "sessions": [
+        {
+          "id": "gone",
+          "active": false,
+          "thinking": true,
+          "pendingRequestsCount": 0,
+          "backgroundTaskCount": 2,
+          "pinned": false,
+          "globalPinned": false,
+          "updatedAt": 0,
+          "metadata": {
+            "path": "/p"
+          },
+          "attachedJob": null
+        }
+      ],
+      "expected": []
+    }
+  ]
+}

@@ -200,3 +200,81 @@ mod tests {
         assert_eq!(attached_job_claim_json("", None).unwrap(), None);
     }
 }
+
+// ---------------------------------------------------------------------------
+// Sidebar list rules (K1-2: session_list)
+// ---------------------------------------------------------------------------
+
+use berry_protocol::session_list::{
+    SessionListRow, deduplicate_session_ids, filter_session_ids_for_list_status,
+    filter_working_session_ids, is_sidebar_empty_session_stub, prepare_sidebar_session_ids,
+    session_dedup_key, should_show_session_in_sidebar,
+};
+
+fn list_row(row_json: &str) -> Result<SessionListRow, String> {
+    serde_json::from_str(row_json).map_err(|err| format!("session list row: {err}"))
+}
+
+fn list_rows(rows_json: &str) -> Result<Vec<SessionListRow>, String> {
+    serde_json::from_str(rows_json).map_err(|err| format!("session list rows: {err}"))
+}
+
+fn ids_json(ids: Vec<String>) -> Result<String, String> {
+    serde_json::to_string(&ids).map_err(|err| err.to_string())
+}
+
+/// Row ids kept by `deduplicateSessionsByAgentId`.
+pub fn deduplicate_sessions_json(
+    rows_json: &str,
+    selected: Option<&str>,
+) -> Result<String, String> {
+    ids_json(deduplicate_session_ids(&list_rows(rows_json)?, selected))
+}
+
+/// Row ids kept by `prepareSidebarSessions`.
+pub fn prepare_sidebar_sessions_json(
+    rows_json: &str,
+    selected: Option<&str>,
+) -> Result<String, String> {
+    ids_json(prepare_sidebar_session_ids(
+        &list_rows(rows_json)?,
+        selected,
+    ))
+}
+
+/// Row ids kept by `filterSessionsForListStatus`.
+pub fn filter_sessions_status_json(
+    rows_json: &str,
+    status: &str,
+    selected: Option<&str>,
+) -> Result<String, String> {
+    ids_json(filter_session_ids_for_list_status(
+        &list_rows(rows_json)?,
+        status,
+        selected,
+    ))
+}
+
+/// Row ids kept by `filterWorkingSessionsOnly`.
+pub fn filter_working_sessions_json(
+    rows_json: &str,
+    selected: Option<&str>,
+) -> Result<String, String> {
+    ids_json(filter_working_session_ids(&list_rows(rows_json)?, selected))
+}
+
+/// The duplicate key of a row (`None` when it has none).
+pub fn session_dedup_key_json(row_json: &str) -> Result<Option<String>, String> {
+    Ok(session_dedup_key(&list_row(row_json)?))
+}
+
+pub fn session_should_show_json(row_json: &str, selected: Option<&str>) -> Result<bool, String> {
+    Ok(should_show_session_in_sidebar(
+        &list_row(row_json)?,
+        selected,
+    ))
+}
+
+pub fn session_is_stub_json(row_json: &str) -> Result<bool, String> {
+    Ok(is_sidebar_empty_session_stub(&list_row(row_json)?))
+}

@@ -29,6 +29,14 @@ export interface WasmSemantics {
     attachedJobClaimJson(jobJson: string, now: number | null | undefined): string | null
     /** Every in-progress boolean of a row at `now`. */
     sessionInProgressJson(summaryJson: string, now: number): string
+    /** Row ids kept by the sidebar list rules (K1-2 `session_list`). */
+    deduplicateSessionsJson?(rowsJson: string, selected?: string | null): string
+    prepareSidebarSessionsJson?(rowsJson: string, selected?: string | null): string
+    filterSessionsStatusJson?(rowsJson: string, status: string, selected?: string | null): string
+    filterWorkingSessionsJson?(rowsJson: string, selected?: string | null): string
+    sessionDedupKeyJson?(rowJson: string): string | null | undefined
+    sessionShouldShowJson?(rowJson: string, selected?: string | null): boolean
+    sessionIsStubJson?(rowJson: string): boolean
 }
 
 let wasmSemantics: WasmSemantics | null = null
@@ -121,4 +129,82 @@ export function orderFieldsJson(row: {
         ...(row.activeAt !== undefined ? { activeAt: row.activeAt } : {}),
         ...(row.updatedAt !== undefined ? { updatedAt: row.updatedAt } : {})
     }
+}
+
+/** The slim row fields the sidebar list rules read; cached per summary object. */
+const listRowPayloads = new WeakMap<object, string>()
+
+export function sessionListRowJson(summary: SessionSummary): string {
+    const cached = listRowPayloads.get(summary as unknown as object)
+    if (cached !== undefined) return cached
+    const raw = summary as unknown as Record<string, unknown>
+    const meta = raw.metadata as Record<string, unknown> | null | undefined
+    const job = raw.attachedJob as
+        | { status?: string; heartbeatAt?: number; latestRunningHeartbeatAt?: number }
+        | null
+        | undefined
+    const metadata = meta
+        ? {
+            ...(meta.path !== undefined ? { path: meta.path } : {}),
+            ...(meta.name !== undefined ? { name: meta.name } : {}),
+            ...(meta.summary !== undefined ? { summary: meta.summary } : {}),
+            ...(meta.promptTitle !== undefined ? { promptTitle: meta.promptTitle } : {}),
+            ...(meta.agentSessionId !== undefined ? { agentSessionId: meta.agentSessionId } : {}),
+            ...(meta.flavor !== undefined ? { flavor: meta.flavor } : {}),
+            ...(meta.machineId !== undefined ? { machineId: meta.machineId } : {}),
+            ...(meta.lifecycleState !== undefined ? { lifecycleState: meta.lifecycleState } : {})
+        }
+        : null
+    const payload = JSON.stringify({
+        id: summary.id,
+        active: summary.active === true,
+        thinking: summary.thinking === true,
+        pendingRequestsCount: summary.pendingRequestsCount ?? 0,
+        backgroundTaskCount: summary.backgroundTaskCount ?? 0,
+        pinned: summary.pinned === true,
+        globalPinned: summary.globalPinned === true,
+        updatedAt: summary.updatedAt ?? 0,
+        ...(summary.hasConversationContent !== undefined
+            ? { hasConversationContent: summary.hasConversationContent === true }
+            : {}),
+        metadata,
+        attachedJob: job
+            ? {
+                status: job.status ?? '',
+                heartbeatAt: job.heartbeatAt ?? 0,
+                ...(job.latestRunningHeartbeatAt !== undefined
+                    ? { latestRunningHeartbeatAt: job.latestRunningHeartbeatAt }
+                    : {})
+            }
+            : null
+    })
+    listRowPayloads.set(summary as unknown as object, payload)
+    return payload
+}
+
+/** A JSON array of the list rows (each already a JSON string): `[row,row]`. */
+export function sessionRowsJson(sessions: readonly SessionSummary[]): string {
+    return `[${sessions.map((session) => sessionListRowJson(session)).join(',')}]`
+}
+
+/** Parse an id array returned by a wasm list-rule export; null when malformed. */
+export function parseSessionIds(json: string): string[] | null {
+    try {
+        const value: unknown = JSON.parse(json)
+        if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) return null
+        return value as string[]
+    } catch {
+        return null
+    }
+}
+
+/** Resolve ids back to their row objects, in the order the wasm rule gave. */
+export function rowsFromIds<T extends { id: string }>(rows: readonly T[], ids: readonly string[]): T[] {
+    const byId = new Map(rows.map((row) => [row.id, row]))
+    const out: T[] = []
+    for (const id of ids) {
+        const row = byId.get(id)
+        if (row) out.push(row)
+    }
+    return out
 }

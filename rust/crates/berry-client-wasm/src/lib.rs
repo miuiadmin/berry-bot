@@ -300,6 +300,68 @@ mod web {
     pub fn session_in_progress_json(summary_json: &str, now: f64) -> Result<String, JsValue> {
         crate::semantics::session_in_progress_json(summary_json, now as i64).map_err(to_js_msg)
     }
+
+    /// Row ids kept by `deduplicateSessionsByAgentId` (K1-2).
+    #[wasm_bindgen(js_name = deduplicateSessionsJson)]
+    pub fn deduplicate_sessions_json(
+        rows_json: &str,
+        selected: Option<String>,
+    ) -> Result<String, JsValue> {
+        crate::semantics::deduplicate_sessions_json(rows_json, selected.as_deref())
+            .map_err(to_js_msg)
+    }
+
+    /// Row ids kept by `prepareSidebarSessions`.
+    #[wasm_bindgen(js_name = prepareSidebarSessionsJson)]
+    pub fn prepare_sidebar_sessions_json(
+        rows_json: &str,
+        selected: Option<String>,
+    ) -> Result<String, JsValue> {
+        crate::semantics::prepare_sidebar_sessions_json(rows_json, selected.as_deref())
+            .map_err(to_js_msg)
+    }
+
+    /// Row ids kept by `filterSessionsForListStatus`.
+    #[wasm_bindgen(js_name = filterSessionsStatusJson)]
+    pub fn filter_sessions_status_json(
+        rows_json: &str,
+        status: &str,
+        selected: Option<String>,
+    ) -> Result<String, JsValue> {
+        crate::semantics::filter_sessions_status_json(rows_json, status, selected.as_deref())
+            .map_err(to_js_msg)
+    }
+
+    /// Row ids kept by `filterWorkingSessionsOnly`.
+    #[wasm_bindgen(js_name = filterWorkingSessionsJson)]
+    pub fn filter_working_sessions_json(
+        rows_json: &str,
+        selected: Option<String>,
+    ) -> Result<String, JsValue> {
+        crate::semantics::filter_working_sessions_json(rows_json, selected.as_deref())
+            .map_err(to_js_msg)
+    }
+
+    /// A row's duplicate key (`null` when it has none).
+    #[wasm_bindgen(js_name = sessionDedupKeyJson)]
+    pub fn session_dedup_key_json(row_json: &str) -> Result<Option<String>, JsValue> {
+        crate::semantics::session_dedup_key_json(row_json).map_err(to_js_msg)
+    }
+
+    /// Whether the sidebar shows the row.
+    #[wasm_bindgen(js_name = sessionShouldShowJson)]
+    pub fn session_should_show_json(
+        row_json: &str,
+        selected: Option<String>,
+    ) -> Result<bool, JsValue> {
+        crate::semantics::session_should_show_json(row_json, selected.as_deref()).map_err(to_js_msg)
+    }
+
+    /// Whether the row is an inactive empty draft stub.
+    #[wasm_bindgen(js_name = sessionIsStubJson)]
+    pub fn session_is_stub_json(row_json: &str) -> Result<bool, JsValue> {
+        crate::semantics::session_is_stub_json(row_json).map_err(to_js_msg)
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
