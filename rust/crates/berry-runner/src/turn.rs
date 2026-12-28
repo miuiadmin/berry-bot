@@ -941,6 +941,7 @@ impl TurnRunner {
         let mut stall_notices = 0usize;
         let mut last_activity = tokio::time::Instant::now();
         let mut next_stall = stall_interval.map(|d| last_activity + d);
+        let mut first_live_ms: Option<i64> = None;
 
         let outcome = loop {
             let stall_fired = next_stall.is_some() && stall_notices < self.stall_max_notices;
@@ -993,6 +994,25 @@ impl TurnRunner {
                 }
                 maybe = rx.recv() => match maybe {
                     Some(ev) => {
+                        if first_live_ms.is_none()
+                            && matches!(
+                                ev.payload,
+                                BerryEventPayload::MessageDelta { .. }
+                                    | BerryEventPayload::ThinkingDelta { .. }
+                                    | BerryEventPayload::MessageSnapshot { .. }
+                                    | BerryEventPayload::ThinkingSnapshot { .. }
+                            )
+                        {
+                            let ms = started_at.elapsed().as_millis() as i64;
+                            first_live_ms = Some(ms);
+                            tracing::info!(
+                                session_id = %self.session_id,
+                                turn_id = %turn_id,
+                                first_live_ms = ms,
+                                kind = ev.payload.type_name(),
+                                "turn first live event"
+                            );
+                        }
                         last_activity = tokio::time::Instant::now();
                         if let Some(interval) = stall_interval {
                             next_stall = Some(last_activity + interval);
