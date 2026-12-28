@@ -1916,7 +1916,7 @@ let defaultFacade: CoreFacade | null | undefined
  * the window only upserts — never drops them — so they would keep crowding the
  * newest messages out of a revisit.
  */
-const WINDOW_CACHE_REV = '2026-12-28-transcript-rows'
+const WINDOW_CACHE_REV = '2026-12-28-subagent-cleanup'
 function resetStaleWindowCachesOnce(): void {
     try {
         if (typeof localStorage === 'undefined') return

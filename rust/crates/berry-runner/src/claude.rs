@@ -806,16 +806,13 @@ fn claude_special_tool_start(
     events.extend(claude_todo_plan_events(state, name, input));
     if crate::workflow::is_workflow_tool_name(name) {
         let turn_id = state.turn_id.clone();
-        let session_id = state.session_id.clone().unwrap_or_default();
         let wf_events = state
             .workflow
             .on_tool_start(call_id, name, input, &turn_id, now_ms);
-        events.extend(state.subagents.project_workflow_events(
-            &wf_events,
-            "claude",
-            &turn_id,
-            &session_id,
-        ));
+        // Claude Code's workflow tool runs its own agents and reports the
+        // workflow as a tool card; do not synthesize subagent cards from the
+        // script's static labels (dynamic labels truncated, a failed script
+        // parse would show pseudo-agents as failed subagents).
         events.extend(wf_events);
     }
     if crate::subagent::is_subagent_tool_name(name) {
@@ -888,14 +885,6 @@ fn claude_special_tool_result(
                 );
             }
         }
-        let turn_id = state.turn_id.clone();
-        let session_id = state.session_id.clone().unwrap_or_default();
-        events.extend(state.subagents.project_workflow_events(
-            &workflow_events,
-            "claude",
-            &turn_id,
-            &session_id,
-        ));
         events.extend(workflow_events);
     }
     if crate::subagent::is_subagent_tool_name(tool_name) {

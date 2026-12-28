@@ -1547,14 +1547,16 @@ export class CoreEventHub {
             const agentId = nonEmptyString(rawSubagent.agentId) ?? nonEmptyString(rawSubagent.agent_id)
             if (!agentId) return
             const status = nonEmptyString(rawSubagent.status) ?? 'running'
-            const type = status === 'completed' ? 'subagent.completed'
-                : status === 'failed' ? 'subagent.failed'
-                    : status === 'cancelled' ? 'subagent.cancelled'
-                        : 'subagent.updated'
+            // Only a subagent still running belongs at the live tail. Terminal
+            // subagents from earlier turns have no timestamp of their own here;
+            // seating them at `base` (the newest session update) made old
+            // workflow cards appear after a newer final answer. Their live
+            // events already placed them at the turn where they happened.
+            if (status !== 'running') return
             entries.push({
                 at: base + index,
                 id: `subagent:${agentId}`,
-                content: this.legacyEventEnvelope(subagentEventData(type, rawSubagent, base + index))
+                content: this.legacyEventEnvelope(subagentEventData('subagent.updated', rawSubagent, base + index))
             })
         })
 
@@ -1761,7 +1763,7 @@ function subagentEventData(type: string, sub: Record<string, unknown>, ts: numbe
         type: type === 'subagent.started' ? 'agent-run-start' : 'agent-run-update',
         agentId: input.agentId,
         status,
-        statusText: status === 'failed' ? 'Subagent failed' : title,
+        statusText: title,
         input
     }
     if (type === 'subagent.started') data.startedAt = ts
