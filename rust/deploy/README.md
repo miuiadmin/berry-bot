@@ -12,6 +12,7 @@
 - `scripts/backup.sh` — MySQL dump + blobs + env + SHA256SUMS 备份（保留最近 N 份）
 - `scripts/deploy-hub.sh` — **生产中枢的换装入口**：从 `rust-rewrite` 的 tip 开干净工作树交叉构建 → 上传 → 主机侧 `host/hub-swap.sh`（迁移预检、锁、备份、换、健康门禁、不过就回滚、台账）；`--check-only` 只做迁移预检
 - `scripts/host/hub-swap.sh` — 主机侧换装脚本（`deploy-hub.sh` 调用，也可对一个已上传的目录直接调；`--status` 看现状，`--dry-run` 只预检）
+- `scripts/deploy-runner.sh` — **Runner 构建的发布入口**：从 `rust-rewrite` 的 tip 开干净工作树构建本机 runner（标签 = tip 短哈希）→ 经跳板上传 → 主机 `publish-runner-build.sh` 放到中枢 `runner_builds`；各机器在升级循环空闲时自动换上。`--build-only` 只构建
 - `scripts/deploy-web.sh` — **旧 Web 壳的换装入口**：从 tip 的干净工作树构建（主工作树的 `web/`、`shared/` 有未提交改动就不部署）→ 主机侧 `host/web-swap.sh`（线上入口仍是构建时看到的那个才换；经 nginx 核对，不过就回滚）
 - `scripts/host/install-self-heal.sh` — 在主机上装自愈护栏（`host/berry-hub-rescue.sh`、`host/berry-hub-watch.sh`、`systemd/self-heal/`）：中枢连续起不来就换回 last-good
 - `scripts/build-release.sh` — release 构建本机或 Linux musl 交叉产物（→ `rust/dist/`）；其 `rust/dist/web/` 是 web-next 原型打包，**不用于生产**（只发布 Rust 侧可加 `--no-web`）
