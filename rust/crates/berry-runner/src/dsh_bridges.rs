@@ -907,6 +907,15 @@ pub enum Notice {
         name: Option<String>,
         elapsed_ms: f64,
     },
+    /// A DSH subagent child produced some assistant text (throttled by the
+    /// plugin); shown in the parent session so long subagent runs are visible.
+    SubagentProgress {
+        child_id: String,
+        label: Option<String>,
+        text: String,
+        final_msg: bool,
+        elapsed_ms: Option<f64>,
+    },
     /// DSH's whole todo list (`todo/write`, replaced wholesale on each write).
     TodoList {
         todos: Vec<TodoListItem>,
@@ -1044,6 +1053,13 @@ fn parse_notice(raw: &Value) -> Option<Notice> {
             elapsed_ms: finite_in_range(raw.get("elapsedMs"), 86_400_000.0)?,
             name: optional_short(raw.get("name"), 120)?,
         },
+        "subagent-progress" => Notice::SubagentProgress {
+            child_id: optional_short(raw.get("childId"), 128)?.unwrap_or_default(),
+            label: optional_short(raw.get("label"), 200)?,
+            text: optional_bounded(raw.get("text"), 2000)?.unwrap_or_default(),
+            final_msg: raw.get("final").and_then(Value::as_bool).unwrap_or(false),
+            elapsed_ms: finite_in_range(raw.get("elapsedMs"), 86_400_000.0),
+        },
         "model-retry" => Notice::ModelRetry {
             retry: finite_in_range(raw.get("retry"), 1_000_000.0)?,
             max_retries: finite_in_range(raw.get("maxRetries"), 1_000_000.0)?,
@@ -1127,6 +1143,7 @@ fn pacing(notice: &Notice) -> (&'static str, Duration) {
         Notice::JobSettled { .. } => ("job-settled", Duration::ZERO),
         Notice::CommandDone { .. } => ("command-done", Duration::ZERO),
         Notice::GoalChange { .. } => ("goal-change", Duration::ZERO),
+        Notice::SubagentProgress { .. } => ("subagent-progress", Duration::ZERO),
     }
 }
 
@@ -1140,6 +1157,10 @@ pub fn notice_pacing(notice: &Notice) -> (&'static str, Duration) {
 /// bounded. The raw body stays on the wire for transport diagnostics; it is
 /// not useful — and is ugly — in a retry notice.
 fn clean_error_detail(text: &str) -> String {
+    clean_detail_limit(text, 160)
+}
+
+fn clean_detail_limit(text: &str, max: usize) -> String {
     let mut out = String::new();
     let mut in_tag = false;
     let mut chars = text.chars().peekable();
@@ -1165,7 +1186,7 @@ fn clean_error_detail(text: &str) -> String {
         out.push(c);
     }
     let joined = out.split_whitespace().collect::<Vec<_>>().join(" ");
-    joined.chars().take(160).collect()
+    joined.chars().take(max).collect()
 }
 
 /// A notice as the session is told of it.
@@ -1217,6 +1238,28 @@ pub fn notice_message(notice: &Notice) -> String {
                 .map(|name| format!(" ({name})"))
                 .unwrap_or_default(),
             (elapsed_ms / 1000.0).round().max(1.0) as i64
+        ),
+        Notice::SubagentProgress {
+            label,
+            text,
+            final_msg,
+            elapsed_ms,
+            ..
+        } => format!(
+            "DSH subagent ({}){}: {}",
+            label
+                .as_deref()
+                .filter(|label| !label.trim().is_empty())
+                .unwrap_or("subagent"),
+            if *final_msg {
+                match elapsed_ms {
+                    Some(ms) => format!(" finished after {}s", (ms / 1000.0).round() as i64),
+                    None => " finished".to_string(),
+                }
+            } else {
+                String::new()
+            },
+            clean_detail_limit(text, 500)
         ),
         Notice::TodoList { todos } => {
             format!("DSH updated its todo list ({} items).", todos.len())

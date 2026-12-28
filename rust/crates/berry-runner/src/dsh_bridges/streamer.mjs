@@ -33,6 +33,12 @@ export function apply(ctx) {
     const TOOL_RUNNING_MS = 5000
     const TOOL_RUNNING_REPEAT_MS = 30000
     const runningTools = new Map()
+    // Subagent child sessions announced in the parent's subagent/catalog:
+    // their assistant stream is not the parent's answer. Surface a sparse
+    // progress notice into the parent instead of sending child snapshots
+    // (which the runner refuses as another session).
+    const subagentChildren = new Map()
+    const SUBAGENT_NOTICE_MS = 8000
     // DSH registers a job for every tool process it starts (a bash command is a
     // job too). A job only matters to Berry as a background task when its tool
     // call returns while the job is still running (`run_in_background`, or a
@@ -227,6 +233,8 @@ export function apply(ctx) {
                         sentReasoning: '',
                         sentText: '',
                         lastSentAt: 0,
+                        startedAt: Date.now(),
+                        subagentSentAt: 0,
                         timer: null,
                         tools: new Map(),
                     }
@@ -254,21 +262,58 @@ export function apply(ctx) {
                     if (typeof chunk.id === 'string' && chunk.id) tool.id = chunk.id
                     if (typeof chunk.argumentsDelta === 'string') tool.chars += chunk.argumentsDelta.length
                 }
-                if (touched) scheduleSnapshot(item, false)
+                const child = subagentChildren.get(sessionId)
+                if (child) {
+                    if (touched) emitSubagentProgress(item, child, false)
+                } else if (touched) {
+                    scheduleSnapshot(item, false)
+                }
                 return
             }
             if (frame.type === 'end') {
                 const item = active.get(key)
+                const child = subagentChildren.get(sessionId)
                 if (item) {
-                    emitSnapshot(item)
+                    if (child) {
+                        emitSubagentProgress(item, child, true)
+                    } else {
+                        emitSnapshot(item)
+                    }
                     clearItem(item)
                 }
+                if (child) return
                 const outcome = frame.outcome && frame.outcome.kind === 'committed'
                     && frame.outcome.eventType === 'assistant/message' ? 'committed' : 'abandoned'
                 enqueue({ type: 'end', sessionId, attemptId, outcome })
             }
         } catch {}
     })
+
+    function subagentText(item) {
+        const text = (item && item.text ? item.text : '') || (item && item.reasoning ? item.reasoning : '')
+        return clip(text).slice(-500).trim()
+    }
+
+    function emitSubagentProgress(item, info, final) {
+        if (!item || !info) return
+        const text = subagentText(item)
+        if (!text) return
+        const now = Date.now()
+        if (!final && now - (item.subagentSentAt || 0) < SUBAGENT_NOTICE_MS) return
+        item.subagentSentAt = now
+        enqueue({
+            type: 'notice',
+            sessionId: info.parentSessionId,
+            notice: {
+                kind: 'subagent-progress',
+                childId: item.sessionId,
+                label: info.label || '',
+                text,
+                final: !!final,
+                elapsedMs: Math.max(0, now - item.startedAt),
+            },
+        })
+    }
 
     function armRunningTool(sessionId, tool, delay) {
         tool.timer = setTimeout(() => {
@@ -308,7 +353,14 @@ export function apply(ctx) {
             const sessionId = String(session && session.id ? session.id : '')
             if (!sessionId || !event || typeof event !== 'object') return
             const data = event.data && typeof event.data === 'object' ? event.data : {}
-            if (event.type === 'tool/call') {
+            if (event.type === 'subagent/catalog') {
+                const childId = typeof data.childId === 'string' ? data.childId : String(data.childId || '')
+                if (childId) {
+                    const label = shortText(data.label, 200) || shortText(data.name, 200) || childId.slice(0, 8)
+                    if (subagentChildren.size > 256) subagentChildren.delete(subagentChildren.keys().next().value)
+                    subagentChildren.set(childId, { parentSessionId: sessionId, label })
+                }
+            } else if (event.type === 'tool/call') {
                 const callId = callIdOf(data)
                 if (callId && !runningTools.has(sessionId + '\n' + callId)) {
                     const key = sessionId + '\n' + callId
