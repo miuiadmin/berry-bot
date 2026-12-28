@@ -649,3 +649,209 @@ async fn prompts_and_answers_are_placed_by_the_events_that_own_them() {
 
     db.cleanup().await;
 }
+
+/// A conversation with a couple of hundred streaming deltas: the page at its
+/// tail still brings the tool call and thinking block of that stretch, and a
+/// page cut before the answer brings them without the answer.
+#[tokio::test]
+async fn a_long_session_page_carries_the_calls_and_thinking_of_its_stretch() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let sid = create_session(&client, &hub).await;
+    let t0: i64 = 1_790_200_000_000;
+
+    db.store
+        .insert_message_next_seq(NewMessage {
+            id: "cm-long".into(),
+            session_id: sid.clone(),
+            seq: 0,
+            local_id: Some("cm-long".into()),
+            role: Some("user".into()),
+            content: json!({"type": "text", "text": "长问题"}),
+            created_at: t0,
+        })
+        .await
+        .expect("project prompt");
+    let s_start = append(
+        &db,
+        &sid,
+        event(
+            &sid,
+            "evt-long-start",
+            Channel::State,
+            Some("turn_1"),
+            t0 + 1,
+            BerryEventPayload::TurnStarted {
+                trigger: Some("user_prompt".into()),
+                started_modes: None,
+                model: None,
+                attempt: None,
+            },
+        ),
+    )
+    .await;
+    db.store
+        .set_message_event_seq(&sid, "cm-long", s_start)
+        .await
+        .expect("place prompt");
+
+    let deltas: Vec<BerryEvent> = (0..210)
+        .map(|i| {
+            event(
+                &sid,
+                &format!("evt-long-d{i}"),
+                Channel::Transcript,
+                Some("turn_1"),
+                t0 + 2 + i,
+                BerryEventPayload::MessageDelta {
+                    stream: StreamRef::text("a-long"),
+                    offset: i as u64,
+                    delta: "x".into(),
+                    revision: Some(1),
+                },
+            )
+        })
+        .collect();
+    let outcomes = db.store.append_events(&sid, deltas).await.expect("deltas");
+    assert_eq!(outcomes.len(), 210);
+
+    let s_think = append(
+        &db,
+        &sid,
+        event(
+            &sid,
+            "evt-long-think",
+            Channel::Transcript,
+            Some("turn_1"),
+            t0 + 300,
+            BerryEventPayload::ThinkingSettled {
+                stream: StreamRef::reasoning("th-long"),
+                item_id: None,
+                final_text: "想了想".into(),
+                supersedes_stream_id: None,
+            },
+        ),
+    )
+    .await;
+    let tool = ToolCallRecord {
+        call_id: "call-long".into(),
+        name: Some("Read".into()),
+        status: ToolStatus::Completed,
+        output: Some(json!({"text": "ok"})),
+        ..Default::default()
+    };
+    let s_call = append(
+        &db,
+        &sid,
+        event(
+            &sid,
+            "evt-long-tool",
+            Channel::Transcript,
+            Some("turn_1"),
+            t0 + 301,
+            BerryEventPayload::ToolStarted {
+                tool: ToolCallRecord {
+                    status: ToolStatus::Pending,
+                    ..tool.clone()
+                },
+            },
+        ),
+    )
+    .await;
+    let s_result = append(
+        &db,
+        &sid,
+        event(
+            &sid,
+            "evt-long-tool-done",
+            Channel::Transcript,
+            Some("turn_1"),
+            t0 + 302,
+            BerryEventPayload::ToolCompleted { tool },
+        ),
+    )
+    .await;
+    let s_answer = append(
+        &db,
+        &sid,
+        event(
+            &sid,
+            "evt-long-answer",
+            Channel::Transcript,
+            Some("turn_1"),
+            t0 + 303,
+            BerryEventPayload::MessageSettled {
+                stream: StreamRef::text("a-long"),
+                item_id: None,
+                final_text: "答案".into(),
+                supersedes_stream_id: None,
+            },
+        ),
+    )
+    .await;
+    db.store
+        .insert_message_next_seq(NewMessage {
+            id: "a-long".into(),
+            session_id: sid.clone(),
+            seq: 0,
+            local_id: None,
+            role: Some("assistant".into()),
+            content: json!({"type": "text", "text": "答案"}),
+            created_at: t0 + 303,
+        })
+        .await
+        .expect("project answer");
+    db.store
+        .set_message_event_seq(&sid, "a-long", s_answer)
+        .await
+        .expect("place answer");
+    assert_eq!(s_think, s_start + 211);
+    assert_eq!(s_call, s_think + 1);
+    assert_eq!(s_result, s_call + 1);
+
+    let tail = timeline(&client, &hub, &sid, "?limit=20").await;
+    let rows = tail["rows"].as_array().unwrap();
+    let kinds: Vec<&str> = rows
+        .iter()
+        .map(|row| row["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        vec!["message", "reasoning", "toolCall", "toolResult", "message"],
+        "{tail}"
+    );
+    assert_eq!(rows[0]["id"], "cm-long");
+    assert_eq!(rows[1]["seq"], s_think);
+    assert_eq!(rows[2]["seq"], s_call);
+    assert_eq!(rows[2]["callId"], "call-long");
+    assert_eq!(rows[3]["seq"], s_result);
+    assert_eq!(rows[4]["seq"], s_answer);
+
+    // Cut before the answer: its stretch's calls and thinking block are the
+    // page's rows, even though more than 200 events lie between them and the
+    // newest message.
+    let older = timeline(
+        &client,
+        &hub,
+        &sid,
+        &format!("?limit=3&before=0:{s_answer}"),
+    )
+    .await;
+    let rows = older["rows"].as_array().unwrap();
+    let kinds: Vec<&str> = rows
+        .iter()
+        .map(|row| row["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        vec!["reasoning", "toolCall", "toolResult"],
+        "{older}"
+    );
+    assert_eq!(older["hasMoreBefore"], true);
+
+    db.cleanup().await;
+}
