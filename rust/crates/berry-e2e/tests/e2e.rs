@@ -526,8 +526,14 @@ async fn hub_runner_permission_roundtrip() {
     assert!(subscribed, "client did not receive hub.subscribed");
 
     // Runner with the mock ACP agent issuing one permission request per turn;
-    // permissions stay deferred until the client answers over REST.
-    let agent_spec = format!("mock:{} --permission", bins.mock_agent.display());
+    // permissions stay deferred until the client answers over REST. The agent
+    // waits long for the answer: on a slow machine (CI) the round trip over
+    // hub, runner and client takes more than the mock's two seconds, and an
+    // agent that gave up ends its turn before the answer is in the stream.
+    let agent_spec = format!(
+        "mock:{} --permission --permission-wait-ms 30000",
+        bins.mock_agent.display()
+    );
     let _runner = berry_e2e::spawn_runner_with_spec_and_args(
         &bins,
         port,

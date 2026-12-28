@@ -483,10 +483,20 @@ JSON
         "{settings}"
     );
     assert_eq!(read("settings.mode"), vec!["-rw-------".to_string()]);
-    let stated: serde_json::Value = serde_json::from_str(
+    let mut stated: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(dir.join("settings.json")).expect("copied by the fake claude"),
     )
     .expect("json");
+    // The launch gives a machine that names no compaction window of its own
+    // the default one — so the file may carry that entry beside the plan's,
+    // by whichever machine the test runs (this one names its own; CI does not).
+    let window = stated
+        .get_mut("env")
+        .and_then(serde_json::Value::as_object_mut)
+        .and_then(|env| env.remove("CLAUDE_CODE_AUTO_COMPACT_WINDOW"));
+    if let Some(window) = &window {
+        assert_eq!(window, "900000");
+    }
     assert_eq!(
         stated,
         serde_json::json!({"env": {
