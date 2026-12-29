@@ -25586,6 +25586,11 @@
               "description": "Whether the agent is to rename the session at the end of every turn\n(`BERRY_HUB_AUTO_TITLE_PER_TURN`, on by default), or only when the\ngoal changes substantially.",
               "type": "boolean"
             },
+            "titleTool": {
+              "default": true,
+              "description": "Whether this agent renames through the `change_title` tool (Claude) —\nthe others hand their own title up as `session.title.changed`, so the\nbridge does not advertise `change_title` to them. The peer / self tools\n(list_peers, ping_peer, session_job, notify, ...) are served regardless.\nDefaults to `true` for a hub that predates the field (it minted the\ntoken for Claude alone).",
+              "type": "boolean"
+            },
             "toolToken": {
               "description": "A token of the session itself (`auth_tokens` subject kind `session`,\nscopes `session-tools`): with it the hub lets a session rename itself\nand nothing else. It ends with the session.",
               "type": "string"

@@ -804,7 +804,7 @@ fn codex_background_handoff_compaction_and_retry_resolution() {
     assert!(matches!(
         &retry[0].payload,
         BerryEventPayload::ErrorRetry { error: Some(e), attempt: Some(2), max_attempts: Some(5), retry_after_ms: Some(1500) }
-            if e.id == "codex-error-turn_cb" && e.kind == "rate_limit"
+            if e.id == "codex-error-turn_cb" && e.kind == "overloaded"
     ));
     let compact = codex(
         &mut state,

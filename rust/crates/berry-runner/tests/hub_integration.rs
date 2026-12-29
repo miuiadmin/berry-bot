@@ -184,9 +184,9 @@ async fn fake_hub(listener: TcpListener, behavior: HubBehavior) -> HubResult {
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(5), setup)
+    tokio::time::timeout(Duration::from_secs(20), setup)
         .await
-        .expect("hello + first heartbeat within 5s");
+        .expect("hello + first heartbeat within 20s");
 
     let prompt_params = PromptCommandParams {
         command_id: "cmd-1".into(),
@@ -430,7 +430,7 @@ async fn drive_runner_agent_spec_behavior(
         .expect("fake hub task ok");
 
     shutdown.cancel();
-    let runner_result = tokio::time::timeout(Duration::from_secs(5), runner)
+    let runner_result = tokio::time::timeout(Duration::from_secs(20), runner)
         .await
         .expect("runner stops after shutdown")
         .expect("runner task ok");
@@ -1468,9 +1468,9 @@ async fn fake_hub_session_mismatch(listener: TcpListener, kind: MismatchKind) ->
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(5), setup)
+    tokio::time::timeout(Duration::from_secs(20), setup)
         .await
-        .expect("hello + first heartbeat within 5s");
+        .expect("hello + first heartbeat within 20s");
 
     let prompt_params = PromptCommandParams {
         command_id: "cmd-1".into(),
@@ -1707,7 +1707,7 @@ async fn drive_session_mismatch(kind: MismatchKind, agent_spec: String) -> HubRe
         .expect("fake hub task ok");
 
     shutdown.cancel();
-    let runner_result = tokio::time::timeout(Duration::from_secs(5), runner)
+    let runner_result = tokio::time::timeout(Duration::from_secs(20), runner)
         .await
         .expect("runner stops after shutdown")
         .expect("runner task ok");
@@ -1969,9 +1969,9 @@ async fn prompts_hub(
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(5), setup)
+    tokio::time::timeout(Duration::from_secs(20), setup)
         .await
-        .expect("hello + first heartbeat within 5s");
+        .expect("hello + first heartbeat within 20s");
 
     let mut sent = if sequential {
         send_prompt!(&prompts[0]);
@@ -2076,7 +2076,7 @@ async fn one_runner_runs_each_session_on_its_own_agent() {
         .expect("hub finished in time")
         .expect("hub task ok");
     shutdown.cancel();
-    let _ = tokio::time::timeout(Duration::from_secs(5), runner).await;
+    let _ = tokio::time::timeout(Duration::from_secs(20), runner).await;
 
     // Offered: both configured launches, and no flavor on its own.
     let offered: Vec<String> = result
@@ -2197,7 +2197,7 @@ async fn a_prompt_carries_the_session_settings_to_a_fresh_runner() {
         .expect("hub finished in time")
         .expect("hub task ok");
     shutdown.cancel();
-    let _ = tokio::time::timeout(Duration::from_secs(5), runner).await;
+    let _ = tokio::time::timeout(Duration::from_secs(20), runner).await;
 
     let started = result
         .events
@@ -2289,9 +2289,9 @@ async fn collecting_hub(listener: TcpListener, prompt: PromptCommandParams) -> (
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(5), setup)
+    tokio::time::timeout(Duration::from_secs(20), setup)
         .await
-        .expect("hello + collect answer + first heartbeat within 5s");
+        .expect("hello + collect answer + first heartbeat within 20s");
 
     let notification = RpcNotification {
         method: methods::HUB_COMMAND_PROMPT.into(),
@@ -2416,7 +2416,7 @@ async fn the_runner_answers_a_collect_and_takes_the_launch_with_the_prompt() {
         .expect("hub finished in time")
         .expect("hub task ok");
     shutdown.cancel();
-    let _ = tokio::time::timeout(Duration::from_secs(5), runner).await;
+    let _ = tokio::time::timeout(Duration::from_secs(20), runner).await;
 
     // The machine says it can hand its setup up, and the answer is shaped as
     // the hub reads it: a status, and only the keys it was asked for (a

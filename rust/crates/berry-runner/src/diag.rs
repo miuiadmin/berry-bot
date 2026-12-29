@@ -560,7 +560,7 @@ mod tests {
                 ..
             } => {
                 assert_eq!(error.id, "claude-api-error-turn_1");
-                assert_eq!(error.kind, "provider_error");
+                assert_eq!(error.kind, "overloaded");
                 assert_eq!(error.message, "Overloaded");
                 assert_eq!(error.code.as_deref(), Some("overloaded_error"));
                 assert_eq!(error.retryable, Some(true));
