@@ -35,6 +35,7 @@ import { buildVisibleChatBlocks, isToolGroupBlock, type ToolGroupBlock, type Vis
 import { filterConciseChatBlocks } from '@/chat/conciseView'
 import { getAssistantResponseGroups, hasUnambiguousResponseOwner, responseBlockKey, responseBlockIdentity, responseGroupIdentity } from '@/chat/responseGroups'
 import { useUnseenBlockCount } from '@/hooks/useUnseenBlockCount'
+import { useRenderTiming } from '@/hooks/useRenderTiming'
 import { useCodexExplorationCollapse } from '@/hooks/useCodexExplorationCollapse'
 import { isQueuedForInvocation } from '@/lib/messages'
 import { recordSlowOperation } from '@/lib/webDiagnostics'
@@ -842,6 +843,14 @@ function QueuedActionsBridge(props: { capture: (actions: QueuedMessageActions | 
 const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps) {
     // 发送结果未知的行自己问 hub（只读的 verify-delivery），不再等人点「检查送达」。
     useAutoVerifyDelivery(props.api, props.session.id)
+    useRenderTiming(
+        'session_chat_render',
+        `${props.session.id}\u0000${props.messagesVersion}\u0000${props.historyVersion}\u0000${props.messages.length}\u0000${props.session.thinking}`,
+        () => ({
+            rows: props.messages.length,
+            thinking: props.session.thinking === true,
+        }),
+    )
     const { haptic } = usePlatform()
     const { t } = useTranslation()
     const { codexExplorationCollapsed } = useCodexExplorationCollapse()
