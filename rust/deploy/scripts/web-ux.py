@@ -18,8 +18,9 @@ import time
 import urllib.parse
 import urllib.request
 
-NAMES = ['boot', 'session_open_first_row', 'session_open_ready', 'http',
-         'shell_update', 'ws_close', 'ws_reconnected', 'ws_reconnect_deferred', 'longtask']
+NAMES = ['boot', 'reload', 'session_open_first_row', 'session_open_ready', 'http',
+         'shell_update', 'ws_close', 'ws_reconnected', 'ws_reconnect_deferred', 'longtask',
+         'chat_normalize', 'chat_reduce', 'thread_render', 'session_list_render']
 
 
 def percentile(values, p):
@@ -77,10 +78,17 @@ def main():
             print(f"warning: could not read {name}: {exc}", file=sys.stderr)
             events[name] = []
 
-    summary = {'window_minutes': args.minutes, 'metrics': {}, 'http_routes': [], 'boot': {}, 'shell': {}}
-    for name in ['session_open_first_row', 'session_open_ready', 'ws_reconnected', 'ws_reconnect_deferred', 'longtask']:
+    summary = {'window_minutes': args.minutes, 'metrics': {}, 'http_routes': [], 'boot': {}, 'shell': {}, 'reload_reasons': {}}
+    for name in ['session_open_first_row', 'session_open_ready', 'ws_reconnected', 'ws_reconnect_deferred',
+                 'longtask', 'chat_normalize', 'chat_reduce', 'thread_render', 'session_list_render']:
         values = [float(e['value']) for e in events.get(name, []) if isinstance(e.get('value'), (int, float))]
         summary['metrics'][name] = stats(values)
+
+    reload_reasons = {}
+    for event in events.get('reload', []):
+        reason = (event.get('attributes') or {}).get('reason', '?')
+        reload_reasons[reason] = reload_reasons.get(reason, 0) + 1
+    summary['reload_reasons'] = reload_reasons
 
     boot_events = events.get('boot', [])
     boot_values = [float(e['value']) for e in boot_events if isinstance(e.get('value'), (int, float))]
@@ -113,16 +121,18 @@ def main():
     for event in http_events:
         attrs = event.get('attributes') or {}
         route = f"{attrs.get('method', 'GET')} {attrs.get('path', '?')}"
-        bucket = by_route.setdefault(route, {'values': [], 'failed': 0, 'status': {}})
+        bucket = by_route.setdefault(route, {'values': [], 'server': [], 'failed': 0, 'status': {}})
         if isinstance(event.get('value'), (int, float)):
             bucket['values'].append(float(event['value']))
+        if isinstance(attrs.get('server_ms'), (int, float)):
+            bucket['server'].append(float(attrs['server_ms']))
         status = str(attrs.get('status', '0'))
         bucket['status'][status] = bucket['status'].get(status, 0) + 1
         if attrs.get('outcome') not in (None, 'ok', 'not_modified'):
             bucket['failed'] += 1
     routes = []
     for route, bucket in by_route.items():
-        row = {'route': route, **stats(bucket['values']), 'failed': bucket['failed'], 'status': bucket['status']}
+        row = {'route': route, **stats(bucket['values']), 'server': stats(bucket['server']), 'failed': bucket['failed'], 'status': bucket['status']}
         routes.append(row)
     routes.sort(key=lambda row: (row.get('p95') or 0, row.get('count') or 0), reverse=True)
     summary['http_routes'] = routes[:20]
@@ -142,9 +152,12 @@ def main():
             print(f"  {name:24s} n={row['count']:4d}  p50={row['p50']:8.1f}ms  p95={row['p95']:8.1f}ms  max={row['max']:8.1f}ms")
     print(f"  boot navigation types: {summary['boot']['navigation_types']} reload_boots={summary['boot']['reload_boots']} max_reload_10m={summary['boot']['max_reload_count_10m']}")
     print(f"  shell update actions: {shell_actions or '{}'}")
-    print("  slowest HTTP route templates:")
+    print(f"  reload reasons: {reload_reasons or '{}'}")
+    print("  slowest HTTP route templates (client p50/p95, hub server p50):")
     for row in summary['http_routes'][:12]:
-        print(f"    {row['route']:58s} n={row.get('count', 0):3d} p50={row.get('p50', 0):7.1f} p95={row.get('p95', 0):7.1f} failed={row['failed']} status={row['status']}")
+        srv = row['server'].get('p50')
+        srv_text = f" srv={srv:7.1f}" if srv is not None else ""
+        print(f"    {row['route']:58s} n={row.get('count', 0):3d} p50={row.get('p50', 0):7.1f} p95={row.get('p95', 0):7.1f}{srv_text} failed={row['failed']} status={row['status']}")
 
 
 if __name__ == '__main__':
