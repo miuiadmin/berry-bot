@@ -273,6 +273,16 @@ async fn spawn_peer(
             "a spawn needs a first message (the remit); an empty spawn is a failed spawn",
         ));
     }
+    if !state.try_record_peer_spawn(&own_id) {
+        return Err(ApiError::new(
+            axum::http::StatusCode::TOO_MANY_REQUESTS,
+            "spawn_quota_exceeded",
+            format!(
+                "session exceeded maximum of {} peer spawns per hour",
+                AppState::MAX_PEER_SPAWNS_PER_HOUR
+            ),
+        ));
+    }
     let own = crate::http::fetch_session_for_caller(&state, &caller, &own_id).await?;
     let namespace = own.namespace.clone();
     let machine_id = req.machine.or(own.machine_id);

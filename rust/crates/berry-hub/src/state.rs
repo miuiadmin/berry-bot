@@ -335,6 +335,8 @@ pub struct AppState {
     /// Server-side one-shot MCP tool approval grants (`(session_id, tool_name) -> expires_at_ms`),
     /// minted only by authenticated human callers (never by request headers; P0 S-01 / A-01).
     pub mcp_approvals: Arc<std::sync::Mutex<HashMap<(String, String), i64>>>,
+    /// Sliding 1-hour peer-spawn timestamps per parent session (P0 S-02 / A-02 quota).
+    pub peer_spawn_history: Arc<std::sync::Mutex<HashMap<String, Vec<i64>>>>,
     /// Each session's namespace as the hub last saw it (in memory): a journal
     /// event knows its session, not its namespace.
     pub session_namespaces: Arc<RwLock<HashMap<String, String>>>,
@@ -430,6 +432,7 @@ impl AppState {
             draining_machines: Arc::new(std::sync::Mutex::new(HashMap::new())),
             runner_handshakes: Arc::new(std::sync::Mutex::new(HashMap::new())),
             mcp_approvals: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            peer_spawn_history: Arc::new(std::sync::Mutex::new(HashMap::new())),
             session_namespaces: Arc::new(RwLock::new(HashMap::new())),
             next_sub_id: Arc::new(AtomicU64::new(1)),
             next_conn_id: Arc::new(AtomicU64::new(1)),
@@ -597,6 +600,27 @@ impl AppState {
             Some(exp) => exp > now,
             None => false,
         }
+    }
+
+    /// Per-parent-session sliding 1-hour `spawn_peer` quota (P0 S-02 / A-02).
+    pub const MAX_PEER_SPAWNS_PER_HOUR: usize = 5;
+
+    /// Record a peer spawn for `parent_session_id`; returns `false` if the
+    /// sliding 1-hour quota is already exhausted.
+    pub fn try_record_peer_spawn(&self, parent_session_id: &str) -> bool {
+        let now = now_ms();
+        let cutoff = now.saturating_sub(3_600_000);
+        let mut guard = self
+            .peer_spawn_history
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let list = guard.entry(parent_session_id.to_string()).or_default();
+        list.retain(|&ts| ts > cutoff);
+        if list.len() >= Self::MAX_PEER_SPAWNS_PER_HOUR {
+            return false;
+        }
+        list.push(now);
+        true
     }
 
     /// Note the prompt handed out under `turn_id`, until its `turn.started`

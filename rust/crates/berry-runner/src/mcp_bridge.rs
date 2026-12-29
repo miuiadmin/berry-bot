@@ -291,6 +291,24 @@ fn display_image(arguments: &Value, cwd: &Path) -> Value {
             "Failed to display image: file not found: {raw_path}"
         ));
     };
+    // P0 S-02 (A-02): prevent prompt-injected arbitrary file reads via
+    // display_image. Reject sensitive paths (e.g. ~/.ssh, ~/.aws, /etc) and
+    // require the canonical file to live inside the session cwd or system temp.
+    let home = crate::sensitive_paths::home_dir();
+    if crate::sensitive_paths::is_sensitive_resolved(&path, home.as_deref()) {
+        return fail("Failed to display image: path is in a protected/sensitive location");
+    }
+    let allowed_root = std::fs::canonicalize(cwd)
+        .map(|c| path.starts_with(&c))
+        .unwrap_or(false)
+        || std::fs::canonicalize(std::env::temp_dir())
+            .map(|t| path.starts_with(&t))
+            .unwrap_or(false)
+        || path.starts_with("/tmp")
+        || path.starts_with("/private/tmp");
+    if !allowed_root {
+        return fail("Failed to display image: path must be inside the session working directory");
+    }
     let Ok(metadata) = std::fs::metadata(&path) else {
         return fail(format!("Failed to display image: cannot read {raw_path}"));
     };
@@ -607,5 +625,21 @@ mod tests {
             blank["result"]["content"][0]["text"],
             "Title must not be empty"
         );
+    }
+
+    #[test]
+    fn display_image_blocks_sensitive_and_outside_cwd_paths() {
+        let dir = std::env::temp_dir().join(format!("berry-disp-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // /etc/hosts is outside cwd and sensitive
+        let res = display_image(&json!({"path": "/etc/hosts"}), &dir);
+        assert_eq!(res["isError"], true, "must reject /etc/hosts: {res}");
+        let msg = res["content"][0]["text"].as_str().unwrap_or_default();
+        assert!(
+            msg.contains("protected/sensitive") || msg.contains("working directory"),
+            "{msg}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

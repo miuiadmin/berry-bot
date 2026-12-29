@@ -122,11 +122,13 @@ async fn send_notify(
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| "Berry agent".to_string());
+    // D1 / owner-5 / P0 S-02: agent notifications redact secrets and never
+    // spend ServerChan's 5/day emergency outage quota.
     notifier.notify_text_detached(
-        crate::notify::Sinks::All,
+        crate::notify::Sinks::NoServerChan,
         "agent",
-        &title,
-        &format!("[{id}] {message}"),
+        &berry_protocol::bots::redact_secrets(&title),
+        &berry_protocol::bots::redact_secrets(&format!("[{id}] {message}")),
     );
     Ok(Json(json!({ "ok": true })))
 }

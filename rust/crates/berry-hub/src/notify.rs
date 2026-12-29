@@ -1036,8 +1036,13 @@ impl Notifier {
     }
 
     fn enqueue(&self, message: &NotificationMessage, sinks: Sinks) {
+        // P0 S-02 (A-02): redact credentials/tokens across EVERY outbound
+        // notification sink (Telegram, Webhook, ServerChan) before delivery.
+        let mut sanitized = message.clone();
+        sanitized.title = berry_protocol::bots::redact_secrets(&sanitized.title);
+        sanitized.text = berry_protocol::bots::redact_secrets(&sanitized.text);
         {
-            match self.queue_tx.try_send((message.clone(), sinks)) {
+            match self.queue_tx.try_send((sanitized, sinks)) {
                 Ok(()) => {}
                 Err(mpsc::error::TrySendError::Full(_)) => {
                     self.dropped.fetch_add(1, Ordering::Relaxed);

@@ -95,17 +95,23 @@ pub fn change_title_tool() -> String {
     format!("mcp__{MCP_SERVER}__{CHANGE_TITLE}")
 }
 
-/// The session tools that run without a prompt (the graded-auto model):
-/// `change_title` when this agent renames by tool, plus the peer / self tools.
-/// `spawn_peer` is deliberately absent — creating a session is gated, so the
-/// agent asks the user first (the tool is not on the allow-list).
+/// The session tools that run without a prompt (derived from the single
+/// authoritative `berry-mcp` registry for `SessionKind::Ordinary`, P0 S-02 / A-02):
+/// `inspect_peer`, `ping_peer`, and `spawn_peer` are Prompt / HubEnforcedPrompt
+/// and never auto-allowed for ordinary sessions.
 pub fn auto_allowed_tools(title_tool: bool) -> Vec<String> {
-    let mut names = vec![LIST_PEERS, INSPECT_PEER, PING_PEER, SESSION_JOB, NOTIFY];
+    let mut names = vec![LIST_PEERS, SESSION_JOB, NOTIFY];
     if title_tool {
         names.insert(0, CHANGE_TITLE);
     }
     names
-        .iter()
+        .into_iter()
+        .filter(|name| {
+            berry_mcp::lookup_tool(name).is_some_and(|spec| {
+                spec.approval_for(berry_mcp::SessionKind::Ordinary)
+                    == berry_mcp::ApprovalPolicy::Auto
+            })
+        })
         .map(|name| format!("mcp__{MCP_SERVER}__{name}"))
         .collect()
 }
@@ -729,11 +735,16 @@ mod tests {
 
     #[test]
     fn the_auto_allow_list_gates_spawn() {
-        // change_title (Claude) + the peer / self tools run without a prompt;
-        // spawn_peer is gated, so it is never on the auto allow-list.
+        // Derived from `berry-mcp` for Ordinary sessions (P0 S-02 / A-02):
+        // change_title (Claude), list_peers, session_job, notify are Auto;
+        // inspect_peer, ping_peer, and spawn_peer are Prompt/HubEnforcedPrompt.
         let claude = auto_allowed_tools(true);
         assert!(claude.contains(&change_title_tool()));
-        assert!(claude.contains(&format!("mcp__{MCP_SERVER}__{PING_PEER}")));
+        assert!(claude.contains(&format!("mcp__{MCP_SERVER}__{LIST_PEERS}")));
+        assert!(claude.contains(&format!("mcp__{MCP_SERVER}__{SESSION_JOB}")));
+        assert!(claude.contains(&format!("mcp__{MCP_SERVER}__{NOTIFY}")));
+        assert!(!claude.iter().any(|t| t.ends_with(INSPECT_PEER)));
+        assert!(!claude.iter().any(|t| t.ends_with(PING_PEER)));
         assert!(!claude.iter().any(|t| t.ends_with(SPAWN_PEER)));
         // An agent that renames itself gets no change_title, but still the rest.
         let other = auto_allowed_tools(false);
