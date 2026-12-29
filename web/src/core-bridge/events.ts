@@ -59,7 +59,7 @@ import type {
     NormalizedSessionView,
     PlanEntryLike
 } from './projections'
-import { TRANSCRIPT_EVENT_TYPE, noteTranscriptEvent, transcriptSeqOf } from './transcript'
+import { isTranscriptEventType, noteTranscriptEvent, transcriptSeqOf } from './transcript'
 import type { BerryCoreBridge, ConnectionChangeListener, StateChange, StateChangeListener } from './index'
 import { errorMessage } from './transport'
 
@@ -498,7 +498,7 @@ export class CoreEventHub {
             if (seen.has(key)) return
             seen.add(key)
         }
-        if (TRANSCRIPT_EVENT_TYPE.test(type) && epoch !== null && seq !== null) {
+        if (isTranscriptEventType(type) && epoch !== null && seq !== null) {
             noteTranscriptEvent(this.bridge, sessionId, epoch, seq)
         }
         try {

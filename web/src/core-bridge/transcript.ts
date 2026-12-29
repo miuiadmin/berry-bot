@@ -16,10 +16,43 @@
  * test's stand-in) never see each other's sessions.
  */
 
-/** Events that put or change the session's visible transcript (a settled message, a notice/error/plan/goal card,
- *  a permission or question card, a background/subagent/workflow update, an artifact). Streaming deltas, tool
- *  ticks, usage and status events are not new reading; the hub's `transcriptSeq` uses the same set. */
-export const TRANSCRIPT_EVENT_TYPE = /^(?:message\.settled|notice|artifact\.|error\.|context\.compaction\.|plan\.|goal\.|background\.(?:started|updated|finished|lost|attention)|subagent\.|workflow\.|permission\.|question\.)/
+/**
+ * Event types that are conversation content: the same list the hub counts towards
+ * its `transcriptSeq` (`berry_protocol::event_class::CONTENT_EVENT_TYPES`).
+ *
+ * Live progress — `background.*`, `subagent.*`, `workflow.*`, streaming deltas,
+ * tool ticks, usage and status — changes the session's state without making a
+ * conversation the person has read unread again: a workflow-mode session kept
+ * coming back unread while no reply had come (2026-12-29).
+ */
+export const TRANSCRIPT_EVENT_TYPES: ReadonlySet<string> = new Set([
+    'message.settled',
+    'notice',
+    'command.completed',
+    'artifact.image',
+    'artifact.diff',
+    'error.occurred',
+    'context.compaction.started',
+    'context.compaction.summary',
+    'context.compaction.completed',
+    'context.compaction.failed',
+    'plan.updated',
+    'plan.removed',
+    'goal.command',
+    'goal.updated',
+    'goal.cleared',
+    'permission.requested',
+    'permission.resolved',
+    'permission.cancelled',
+    'question.requested',
+    'question.resolved',
+    'question.cancelled',
+])
+
+/** Whether an event type is conversation content (see [`TRANSCRIPT_EVENT_TYPES`]). */
+export function isTranscriptEventType(type: string): boolean {
+    return TRANSCRIPT_EVENT_TYPES.has(type)
+}
 
 interface TranscriptPosition {
     epoch: number
@@ -67,7 +100,7 @@ export function noteTranscriptEventsFromSnapshot(owner: object, sessionId: strin
         const payload = event.payload
         if (typeof payload !== 'object' || payload === null) continue
         const type = (payload as { type?: unknown }).type
-        if (typeof type !== 'string' || !TRANSCRIPT_EVENT_TYPE.test(type)) continue
+        if (typeof type !== 'string' || !isTranscriptEventType(type)) continue
         if (typeof event.epoch === 'number' && typeof event.seq === 'number') {
             noteTranscriptEvent(owner, sessionId, event.epoch, event.seq)
         }
