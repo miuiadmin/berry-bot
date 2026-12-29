@@ -593,7 +593,7 @@ async fn upgrade_runner(
     // `resume` does the same and remembers what each cut turn was asked to
     // do, to send again once the runner is on the new build.
     let mut cancelled_turns = 0usize;
-    let mut resumes: Vec<crate::state::PendingResume> = Vec::new();
+    let mut resume_ids: Vec<i64> = Vec::new();
     if mode == "forced" || mode == "resume" {
         let busy: Vec<String> = state.active_turns.read().await.keys().cloned().collect();
         for session_id in busy {
@@ -604,7 +604,7 @@ async fn upgrade_runner(
                 continue;
             }
             let resume = if mode == "resume" {
-                resume_of_turn(&state, &session.id, &build.sha256).await
+                resume_of_turn(&state, &session.id).await
             } else {
                 None
             };
@@ -619,8 +619,27 @@ async fn upgrade_runner(
             {
                 Ok(_) => {
                     cancelled_turns += 1;
-                    if let Some(resume) = resume {
-                        resumes.push(resume);
+                    if let Some((message_id, prompt, attachments)) = resume {
+                        match state
+                            .store
+                            .insert_runner_resume(
+                                &id,
+                                &session.id,
+                                message_id.as_deref(),
+                                &prompt,
+                                &attachments,
+                                &build.sha256,
+                                now_ms(),
+                            )
+                            .await
+                        {
+                            Ok(resume_id) => resume_ids.push(resume_id),
+                            Err(err) => tracing::warn!(
+                                session_id = %session.id,
+                                error = %err,
+                                "a turn cut by the upgrade could not be kept for resuming"
+                            ),
+                        }
                     }
                 }
                 Err(err) => tracing::warn!(
@@ -635,24 +654,11 @@ async fn upgrade_runner(
             tokio::time::sleep(Duration::from_millis(1500)).await;
         }
     }
-    if !resumes.is_empty() {
-        // Recorded before the runner is told: its next hello can follow the
-        // answer within moments and would find nothing to resume otherwise.
-        let mut guard = state
-            .pending_resumes
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.entry(id.clone()).or_default().extend(resumes);
-    }
     let sent = match send_upgrade(&state, &handle, &build).await {
         Ok(sent) => sent,
         Err(err) => {
-            if mode == "resume" {
-                state
-                    .pending_resumes
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .remove(&id);
+            if !resume_ids.is_empty() {
+                let _ = state.store.delete_runner_resumes(&resume_ids).await;
             }
             return Err(err);
         }
@@ -710,8 +716,7 @@ const RESUME_TTL_MS: i64 = 30 * 60 * 1000;
 async fn resume_of_turn(
     state: &AppState,
     session_id: &str,
-    target_sha256: &str,
-) -> Option<crate::state::PendingResume> {
+) -> Option<(Option<String>, String, Vec<berry_protocol::AttachmentRef>)> {
     let prompt_id = state
         .active_turns
         .read()
@@ -749,74 +754,87 @@ async fn resume_of_turn(
         .cloned()
         .and_then(|value| serde_json::from_value(value).ok())
         .unwrap_or_default();
-    Some(crate::state::PendingResume {
-        session_id: session_id.to_string(),
-        message_id: Some(row.id.clone()),
-        prompt,
-        attachments,
-        target_sha256: target_sha256.to_string(),
-        requested_at: now_ms(),
-    })
+    Some((Some(row.id.clone()), prompt, attachments))
 }
 
 /// The machine's runner said hello: send again the turns a `resume` upgrade
 /// cut, those whose build is the one the runner now reports. A hello from
-/// the old process leaves the entry for the next one; anything kept longer
-/// than [`RESUME_TTL_MS`] is dropped.
+/// the old process leaves the rows for the next one; rows older than
+/// [`RESUME_TTL_MS`] are dropped. A row is not sent when the session no
+/// longer belongs to this machine, already runs something (a newer prompt
+/// took the turn), or the user wrote again since the cut.
 pub async fn resume_after_upgrade(state: &AppState, machine_id: &str, build_sha256: Option<&str>) {
-    let ready: Vec<crate::state::PendingResume> = {
-        let mut guard = state
-            .pending_resumes
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let now = now_ms();
-        let Some(list) = guard.get_mut(machine_id) else {
-            return;
-        };
-        let mut ready = Vec::new();
-        let mut rest = Vec::new();
-        for item in list.drain(..) {
-            if now - item.requested_at >= RESUME_TTL_MS {
-                continue;
-            }
-            if build_sha256 == Some(item.target_sha256.as_str()) {
-                ready.push(item);
-            } else {
-                rest.push(item);
-            }
-        }
-        if rest.is_empty() {
-            guard.remove(machine_id);
-        } else {
-            *list = rest;
-        }
-        ready
+    let now = now_ms();
+    if let Err(err) = state.store.prune_runner_resumes(now - RESUME_TTL_MS).await {
+        tracing::warn!(error = %err, "could not prune old runner resume rows");
+    }
+    let Some(sha) = build_sha256.filter(|sha| !sha.trim().is_empty()) else {
+        return;
     };
-    for item in ready {
+    let rows = match state.store.list_runner_resumes(machine_id, sha).await {
+        Ok(rows) => rows,
+        Err(err) => {
+            tracing::warn!(
+                error = %err,
+                machine_id = %machine_id,
+                "could not read the turns a resume upgrade cut"
+            );
+            return;
+        }
+    };
+    if rows.is_empty() {
+        return;
+    }
+    let mut consumed: Vec<i64> = Vec::with_capacity(rows.len());
+    for row in rows {
+        consumed.push(row.resume_id);
+        let Ok(Some(session)) = state.store.get_session(&row.session_id).await else {
+            continue;
+        };
+        if session.machine_id.as_deref() != Some(machine_id) {
+            continue;
+        }
+        if state
+            .active_turns
+            .read()
+            .await
+            .contains_key(&row.session_id)
+        {
+            continue;
+        }
+        if session
+            .last_user_message_at
+            .is_some_and(|at| at > row.created_at)
+        {
+            continue;
+        }
         match crate::http::dispatch_prompt(
             state,
             &crate::auth::Caller::Admin,
-            &item.session_id,
-            &item.prompt,
+            &row.session_id,
+            &row.prompt,
             None,
-            item.message_id.as_deref(),
-            &item.attachments,
+            row.message_id.as_deref(),
+            &row.attachments,
         )
         .await
         {
             Ok(response) => tracing::info!(
                 machine_id = %machine_id,
-                session_id = %item.session_id,
+                session_id = %row.session_id,
                 state = %response.state,
                 "a turn cut by the runner upgrade is sent again"
             ),
             Err(err) => tracing::warn!(
                 machine_id = %machine_id,
-                session_id = %item.session_id,
+                session_id = %row.session_id,
                 error = %err.code,
                 "a turn cut by the runner upgrade could not be sent again"
             ),
         }
+    }
+    if let Err(err) = state.store.delete_runner_resumes(&consumed).await {
+        tracing::warn!(error = %err, "could not drop the runner resumes just handled");
     }
 }
 
