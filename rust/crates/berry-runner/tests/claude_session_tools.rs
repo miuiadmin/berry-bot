@@ -118,12 +118,18 @@ JSON
         .to_string();
     assert_eq!(
         after("--allowedTools", &stated),
-        Some(berry_runner::session_tools::auto_allowed_tools(true).join(",").as_str()),
+        Some(
+            berry_runner::session_tools::auto_allowed_tools(true)
+                .join(",")
+                .as_str()
+        ),
         "a rename and the peer / self tools never need a prompt: {stated:?}"
     );
     // Spawning a session is gated: it is not on the auto allow-list.
     assert!(
-        !after("--allowedTools", &stated).unwrap().contains("spawn_peer"),
+        !after("--allowedTools", &stated)
+            .unwrap()
+            .contains("spawn_peer"),
         "spawn_peer is gated: {stated:?}"
     );
     assert_eq!(

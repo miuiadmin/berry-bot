@@ -203,11 +203,19 @@ async fn a_subagents_stream_rides_the_parent_bridge_as_subagent_snapshots() {
         })
         .collect::<Vec<_>>();
     assert!(
-        child.contains(&("acp-native-1", "child-1", "a1", Some("why"), Some("Hello world"))),
+        child.contains(&(
+            "acp-native-1",
+            "child-1",
+            "a1",
+            Some("why"),
+            Some("Hello world")
+        )),
         "child snapshots (addressed to the parent): {child:?}"
     );
     assert!(
-        child.iter().all(|(session_id, ..)| *session_id == "acp-native-1"),
+        child
+            .iter()
+            .all(|(session_id, ..)| *session_id == "acp-native-1"),
         "no child snapshot is addressed to the child session"
     );
     assert!(

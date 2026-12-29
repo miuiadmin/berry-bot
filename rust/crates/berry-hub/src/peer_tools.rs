@@ -76,7 +76,10 @@ fn message_text(content: &Value) -> String {
             .iter()
             .filter_map(|block| {
                 if block.get("type").and_then(Value::as_str) == Some("text") {
-                    block.get("text").and_then(Value::as_str).map(str::to_string)
+                    block
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
                 } else {
                     None
                 }

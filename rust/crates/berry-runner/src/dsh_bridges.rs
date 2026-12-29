@@ -2442,12 +2442,18 @@ mod tests {
         );
         // A child id and a call id are required; an oversized input is dropped
         // rather than refusing the whole frame.
-        assert!(parse_stream_event(&json!({
-            "type": "subagent-tool", "sessionId": "parent-1", "callId": "call-1", "name": "bash"
-        })).is_none());
-        assert!(parse_stream_event(&json!({
-            "type": "subagent-tool-result", "sessionId": "parent-1", "childId": "child-1"
-        })).is_none());
+        assert!(
+            parse_stream_event(&json!({
+                "type": "subagent-tool", "sessionId": "parent-1", "callId": "call-1", "name": "bash"
+            }))
+            .is_none()
+        );
+        assert!(
+            parse_stream_event(&json!({
+                "type": "subagent-tool-result", "sessionId": "parent-1", "childId": "child-1"
+            }))
+            .is_none()
+        );
         let huge = "x".repeat(9000);
         assert!(matches!(
             parse_stream_event(&json!({
@@ -2457,10 +2463,13 @@ mod tests {
             Some(StreamEvent::SubagentTool { input: None, .. })
         ));
         let over_output = "x".repeat(8001);
-        assert!(parse_stream_event(&json!({
-            "type": "subagent-tool-result", "sessionId": "parent-1", "childId": "child-1",
-            "callId": "call-1", "output": over_output
-        })).is_none());
+        assert!(
+            parse_stream_event(&json!({
+                "type": "subagent-tool-result", "sessionId": "parent-1", "childId": "child-1",
+                "callId": "call-1", "output": over_output
+            }))
+            .is_none()
+        );
     }
 
     #[test]

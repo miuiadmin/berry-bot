@@ -1142,15 +1142,17 @@ impl AcpTurnState {
                 self.start_dsh_subagent(&child_id, None, None, None, None, events);
                 let now = crate::turn::now_ms();
                 let tool_id = format!("subagent:{child_id}:{call_id}");
-                let mut record = self.tools.get(&tool_id).cloned().unwrap_or_else(|| {
-                    ToolCallRecord {
-                        call_id: tool_id.clone(),
-                        native_call_id: Some(call_id.clone()),
-                        agent_id: Some(child_id.clone()),
-                        started_at: Some(now),
-                        ..Default::default()
-                    }
-                });
+                let mut record =
+                    self.tools
+                        .get(&tool_id)
+                        .cloned()
+                        .unwrap_or_else(|| ToolCallRecord {
+                            call_id: tool_id.clone(),
+                            native_call_id: Some(call_id.clone()),
+                            agent_id: Some(child_id.clone()),
+                            started_at: Some(now),
+                            ..Default::default()
+                        });
                 record.status = if is_error {
                     ToolStatus::Failed
                 } else {
@@ -5961,7 +5963,10 @@ mod tests {
             .expect("tool.completed");
         assert_eq!(tool.call_id, "subagent:ch-4:call-1");
         assert_eq!(tool.status, ToolStatus::Completed);
-        assert_eq!(tool.output, Some(serde_json::Value::String("file.txt".into())));
+        assert_eq!(
+            tool.output,
+            Some(serde_json::Value::String("file.txt".into()))
+        );
     }
 
     #[test]
@@ -5977,9 +5982,10 @@ mod tests {
                 text: text.map(str::to_string),
             }
         };
-        probe
-            .state
-            .apply_stream(snapshot("a1", Some("old answer"), Some("old thought")), &probe.sink);
+        probe.state.apply_stream(
+            snapshot("a1", Some("old answer"), Some("old thought")),
+            &probe.sink,
+        );
         let _ = probe.events();
         // A retry's first snapshot carries reasoning only: the earlier attempt's
         // answer must not linger as this attempt's live text.

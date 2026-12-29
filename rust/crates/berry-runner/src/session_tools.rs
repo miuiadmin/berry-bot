@@ -298,7 +298,10 @@ pub fn title_tool_from_env() -> bool {
     let Some(value) = value.as_deref().map(str::trim).filter(|v| !v.is_empty()) else {
         return true;
     };
-    !matches!(value.to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no")
+    !matches!(
+        value.to_ascii_lowercase().as_str(),
+        "0" | "false" | "off" | "no"
+    )
 }
 
 /// What a tool call has: the hub and this session, with the token the hub
@@ -536,7 +539,10 @@ pub async fn call(hub: &SessionHub, name: &str, arguments: &Value) -> Value {
 /// An integer tool argument, falling back to `default` when absent or not a
 /// number.
 fn int_arg(arguments: &Value, key: &str, default: i64) -> i64 {
-    arguments.get(key).and_then(Value::as_i64).unwrap_or(default)
+    arguments
+        .get(key)
+        .and_then(Value::as_i64)
+        .unwrap_or(default)
 }
 
 /// A peer tool's answer: the hub's JSON carried back as text the agent reads,
@@ -693,7 +699,10 @@ mod tests {
         assert_eq!(tools[2]["name"], "inspect_peer");
         assert_eq!(tools[2]["inputSchema"]["required"], json!(["sessionId"]));
         assert_eq!(tools[3]["name"], "ping_peer");
-        assert_eq!(tools[3]["inputSchema"]["required"], json!(["sessionId", "message"]));
+        assert_eq!(
+            tools[3]["inputSchema"]["required"],
+            json!(["sessionId", "message"])
+        );
         assert_eq!(tools[4]["name"], "session_job");
         assert_eq!(tools[5]["name"], "notify");
         assert_eq!(tools[5]["inputSchema"]["required"], json!(["message"]));
@@ -727,14 +736,24 @@ mod tests {
     fn peer_answers_carry_the_hub_json_or_its_refusal() {
         let listed = peer_answer(Ok(json!({"sessions": [{"id": "s2", "name": "Other"}]})));
         assert_eq!(listed["isError"], false);
-        assert!(listed["content"][0]["text"].as_str().unwrap().contains("s2"));
+        assert!(
+            listed["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("s2")
+        );
         let refused = peer_answer(Err(Refused {
             status: 404,
             message: "session s9 not found".to_string(),
             code: "session_not_found".to_string(),
         }));
         assert_eq!(refused["isError"], true);
-        assert!(refused["content"][0]["text"].as_str().unwrap().contains("not found"));
+        assert!(
+            refused["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("not found")
+        );
         assert_eq!(int_arg(&json!({"limit": 50}), "limit", 30), 50);
         assert_eq!(int_arg(&json!({}), "limit", 30), 30);
     }

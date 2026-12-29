@@ -509,11 +509,11 @@ impl DiagState {
             // the same as Claude's MCP change_title or a web rename; the hub
             // keeps a title the user locked (append_agent_rename).
             Some("setTitle") => match get_str(event, &["title"]) {
-                Some(title) if !title.trim().is_empty() => vec![AdapterEvent::new(
-                    BerryEventPayload::SessionTitleChanged {
+                Some(title) if !title.trim().is_empty() => {
+                    vec![AdapterEvent::new(BerryEventPayload::SessionTitleChanged {
                         title: title.trim().to_string(),
-                    },
-                )],
+                    })]
+                }
                 _ => vec![],
             },
             Some("notify") => {

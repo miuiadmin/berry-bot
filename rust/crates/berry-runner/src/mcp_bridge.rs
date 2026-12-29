@@ -146,9 +146,11 @@ fn tool_list(launch: &Launch) -> Value {
         // change_title is Claude's (the agent that renames through a tool);
         // the others hand their own title up. The peer / self tools are served
         // to every session the hub gave its token.
-        tools.extend(session_tools::tool_list(launch.title_per_turn).into_iter().filter(
-            |tool| launch.title_tool || tool["name"] != session_tools::CHANGE_TITLE,
-        ));
+        tools.extend(
+            session_tools::tool_list(launch.title_per_turn)
+                .into_iter()
+                .filter(|tool| launch.title_tool || tool["name"] != session_tools::CHANGE_TITLE),
+        );
     }
     json!({ "tools": tools })
 }

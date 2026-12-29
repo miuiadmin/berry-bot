@@ -125,7 +125,10 @@ impl PiBridge {
         };
         // The hub gave this session its token: the peer / self tools reach the
         // hub through the in-process bridge. change_title is Claude's.
-        let session_hub = match (tools, crate::bot_launch::hub_url().filter(|h| !h.is_empty())) {
+        let session_hub = match (
+            tools,
+            crate::bot_launch::hub_url().filter(|h| !h.is_empty()),
+        ) {
             (Some(tools), Some(hub)) => Some(crate::session_tools::SessionHub::new(
                 &hub,
                 &tools.tool_token,

@@ -87,50 +87,48 @@ async fn main() -> ExitCode {
     let app = router(state);
 
     // systemd stops a service with SIGTERM (SIGINT is only the terminal's).
-    // Handling both lets WebSockets send a Close frame and SSE streams end
-    // instead of being reset when `deploy-hub.sh` swaps the binary; the
-    // clients reconnect on their own anyway, this just keeps them from seeing
-    // a dropped connection.
-    let shutdown = async move {
-        #[cfg(unix)]
-        {
-            use tokio::signal::unix::{SignalKind, signal};
-            match signal(SignalKind::terminate()) {
-                Ok(mut term) => {
-                    tokio::select! {
-                        _ = tokio::signal::ctrl_c() => tracing::info!("shutdown signal received (SIGINT)"),
-                        _ = term.recv() => tracing::info!("shutdown signal received (SIGTERM)"),
-                    }
-                }
-                Err(err) => {
-                    tracing::warn!(error = %err, "cannot watch SIGTERM; waiting for SIGINT");
-                    let _ = tokio::signal::ctrl_c().await;
-                    tracing::info!("shutdown signal received (SIGINT)");
-                }
-            }
+    // Once a stop arrives, WebSockets send a Close frame and SSE streams end
+    // instead of being reset when `deploy-hub.sh` swaps the binary. A
+    // watchdog gives connections 5 s to close; a stuck client must not hold a
+    // swap open longer.
+    tokio::spawn({
+        let shutdown_signal = shutdown_signal.clone();
+        async move {
+            wait_for_stop_signal().await;
+            shutdown_signal.send_replace(true);
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            tracing::warn!("graceful shutdown timed out after 5s; exiting");
+            std::process::exit(0);
         }
-        #[cfg(not(unix))]
-        {
-            let _ = tokio::signal::ctrl_c().await;
-            tracing::info!("shutdown signal received");
-        }
-        shutdown_signal.send_replace(true);
-    };
+    });
 
-    // Long-lived connections close on the signal (WS Close frame, SSE stream
-    // end); a cap keeps one stuck client from holding a deploy open.
-    match tokio::time::timeout(
-        Duration::from_secs(5),
-        axum::serve(listener, app).with_graceful_shutdown(shutdown),
-    )
-    .await
+    let drain = async move {
+        let mut rx = shutdown_signal.subscribe();
+        let _ = rx.wait_for(|stopping| *stopping).await;
+    };
+    if let Err(err) = axum::serve(listener, app)
+        .with_graceful_shutdown(drain)
+        .await
     {
-        Ok(Ok(())) => {}
-        Ok(Err(err)) => {
-            tracing::error!(error = %err, "server error");
-            return ExitCode::from(1);
-        }
-        Err(_) => tracing::warn!("graceful shutdown timed out after 5s; exiting"),
+        tracing::error!(error = %err, "server error");
+        return ExitCode::from(1);
     }
     ExitCode::SUCCESS
+}
+
+async fn wait_for_stop_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => tracing::info!("shutdown signal received (SIGINT)"),
+                _ = term.recv() => tracing::info!("shutdown signal received (SIGTERM)"),
+            }
+            return;
+        }
+        tracing::warn!("cannot watch SIGTERM; waiting for SIGINT");
+    }
+    let _ = tokio::signal::ctrl_c().await;
+    tracing::info!("shutdown signal received");
 }
