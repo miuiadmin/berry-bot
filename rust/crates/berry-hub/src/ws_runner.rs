@@ -219,7 +219,7 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
             }
             _ = ping.tick() => {
                 if last_rx.elapsed() > silence_limit {
-                    tracing::warn!(conn_id, "runner connection silent for more than 20s; dropping");
+                    tracing::warn!(conn_id, "runner connection silent for more than {}s; dropping", silence_limit.as_secs());
                     break;
                 }
                 if let Ok(frame) = serde_json::to_string(&notification(methods::HUB_PING, json!({}))) {
@@ -248,6 +248,11 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
                         if !keep {
                             break;
                         }
+                        // The time this hub itself spent handling the frame is
+                        // not the runner being silent; without this a slow
+                        // database step in a handler could make the ping tick
+                        // drop the very runner whose frame was being handled.
+                        last_rx = Instant::now();
                     }
                     Message::Binary(_) => {}
                     Message::Close(_) => break,

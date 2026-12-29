@@ -104,41 +104,117 @@ impl Store {
     /// mid-stream carries its own whole-text baseline. Without this the
     /// current epoch grows forever (a long thinking turn is tens of
     /// thousands of rows). Returns the number of rows deleted.
+    ///
+    /// The sweep is driven by the **old delta rows themselves**, never by all
+    /// settled streams in the database: `idx_session_events_type_ts`
+    /// (`event_type`, `timestamp`, `session_id`) gives the old deltas in two
+    /// tight ranges, one settled-seq lookup is made per touched session/epoch
+    /// (bounded by the earliest old delta) and deletion goes by primary key in
+    /// chunks. The previous form listed every settled stream (~16k on
+    /// production) and, for each, scanned `(session_id, epoch, seq)` from 0 to
+    /// its settled seq with a JSON predicate: on every hub start that was
+    /// thousands of multi-second DELETEs that deleted nothing — the hub went
+    /// silent long enough for runners and pages to drop.
     pub async fn prune_settled_deltas(&self, older_than_ms: i64) -> Result<u64> {
-        let settled = sqlx::query(
-            "SELECT session_id, epoch, \
-                    JSON_UNQUOTE(JSON_EXTRACT(payload, '$.stream.streamId')) AS stream_id, \
-                    CAST(MAX(seq) AS SIGNED) AS settled_seq \
+        const OLD_DELTA_BATCH: i64 = 100_000;
+        const DELETE_CHUNK: usize = 500;
+        let rows = sqlx::query(
+            "SELECT session_id, epoch, CAST(seq AS SIGNED) AS seq, \
+                    JSON_UNQUOTE(JSON_EXTRACT(payload, '$.stream.streamId')) AS stream_id \
              FROM session_events \
-             WHERE event_type IN ('message.settled', 'thinking.settled') \
-             GROUP BY session_id, epoch, stream_id",
+             WHERE event_type IN ('message.delta', 'thinking.delta') AND `timestamp` < ? \
+             LIMIT ?",
         )
+        .bind(older_than_ms)
+        .bind(OLD_DELTA_BATCH)
         .fetch_all(&self.pool)
         .await?;
-        let mut deleted = 0u64;
-        for row in &settled {
+
+        struct Group {
+            min_seq: i64,
+            streams: std::collections::HashMap<String, Vec<i64>>,
+        }
+        // (session, epoch) → old delta rows still keyed by stream id.
+        let mut groups: std::collections::BTreeMap<(String, i64), Group> =
+            std::collections::BTreeMap::new();
+        for row in &rows {
             let session_id: String = row.try_get("session_id")?;
             let epoch: i64 = row.try_get("epoch")?;
+            let seq: i64 = row.try_get("seq")?;
             let stream_id: Option<String> = row.try_get("stream_id")?;
-            let settled_seq: i64 = row.try_get("settled_seq")?;
-            let Some(stream_id) = stream_id.filter(|s| !s.is_empty()) else {
+            let Some(stream_id) = stream_id.filter(|id| !id.is_empty()) else {
                 continue;
             };
-            let result = sqlx::query(
-                "DELETE FROM session_events \
-                 WHERE session_id = ? AND epoch = ? \
-                   AND event_type IN ('message.delta', 'thinking.delta') \
-                   AND seq < ? AND `timestamp` < ? \
-                   AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.stream.streamId')) = ?",
+            let group = groups.entry((session_id, epoch)).or_insert_with(|| Group {
+                min_seq: seq,
+                streams: std::collections::HashMap::new(),
+            });
+            group.min_seq = group.min_seq.min(seq);
+            group.streams.entry(stream_id).or_default().push(seq);
+        }
+        if groups.is_empty() {
+            return Ok(0);
+        }
+
+        let mut deleted = 0u64;
+        for ((session_id, epoch), group) in groups {
+            // A stream's settled event always follows its deltas, so starting
+            // the scan at the earliest old delta cannot miss the settlement
+            // that makes them deletable.
+            let settled = sqlx::query(
+                "SELECT JSON_UNQUOTE(JSON_EXTRACT(payload, '$.stream.streamId')) AS stream_id, \
+                        CAST(MAX(seq) AS SIGNED) AS settled_seq \
+                 FROM session_events \
+                 WHERE session_id = ? AND epoch = ? AND seq > ? \
+                   AND event_type IN ('message.settled', 'thinking.settled') \
+                 GROUP BY stream_id",
             )
             .bind(&session_id)
             .bind(epoch)
-            .bind(settled_seq)
-            .bind(older_than_ms)
-            .bind(&stream_id)
-            .execute(&self.pool)
+            .bind(group.min_seq)
+            .fetch_all(&self.pool)
             .await?;
-            deleted += result.rows_affected();
+            let mut settled_seq: std::collections::HashMap<String, i64> =
+                std::collections::HashMap::new();
+            for row in settled {
+                let stream_id: Option<String> = row.try_get("stream_id")?;
+                let seq: i64 = row.try_get("settled_seq")?;
+                if let Some(stream_id) = stream_id.filter(|id| !id.is_empty()) {
+                    settled_seq.insert(stream_id, seq);
+                }
+            }
+            if settled_seq.is_empty() {
+                continue;
+            }
+            let mut doomed: Vec<i64> = Vec::new();
+            for (stream_id, seqs) in &group.streams {
+                let Some(&settled) = settled_seq.get(stream_id) else {
+                    continue;
+                };
+                for &seq in seqs {
+                    if seq < settled {
+                        doomed.push(seq);
+                    }
+                }
+            }
+            if doomed.is_empty() {
+                continue;
+            }
+            doomed.sort_unstable();
+            doomed.dedup();
+            for chunk in doomed.chunks(DELETE_CHUNK) {
+                let placeholders = vec!["?"; chunk.len()].join(",");
+                let sql = format!(
+                    "DELETE FROM session_events WHERE session_id = ? AND epoch = ? AND seq IN ({placeholders})"
+                );
+                let mut query = sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .bind(&session_id)
+                    .bind(epoch);
+                for seq in chunk {
+                    query = query.bind(*seq);
+                }
+                deleted += query.execute(&self.pool).await?.rows_affected();
+            }
         }
         Ok(deleted)
     }

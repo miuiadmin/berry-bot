@@ -895,8 +895,10 @@ where
     let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + heartbeat, heartbeat);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // The hub pings every 5 s. Any inbound frame proves the socket is alive;
-    // 20 s without one means the connection is half-open and must reconnect so
-    // queued prompts are handed to a live connection.
+    // 45 s without one means the connection is half-open and must reconnect so
+    // queued prompts are handed to a live connection. 45 s is the same
+    // deadline the hub gives a quiet runner: a hub that is briefly busy (a
+    // migration or a slow query) must not make every runner reconnect at once.
     let mut last_rx = Instant::now();
     let mut liveness = tokio::time::interval_at(
         tokio::time::Instant::now() + Duration::from_secs(5),
@@ -938,7 +940,6 @@ where
             incoming = stream.next() => {
                 match incoming {
                     Some(Ok(msg)) => {
-                        last_rx = Instant::now();
                         match msg {
                             Message::Text(text) => handle_incoming(text.as_str(), shared).await,
                             Message::Binary(bytes) => {
@@ -954,6 +955,9 @@ where
                             }
                             _ => {}
                         }
+                        // Time this runner spent handling the frame is not the
+                        // hub being silent.
+                        last_rx = Instant::now();
                     }
                     Some(Err(e)) => return Err(format!("ws read error: {e}")),
                     None => return Err("hub connection ended".into()),
@@ -986,8 +990,8 @@ where
                     .map_err(|e| format!("ws heartbeat send failed: {e}"))?;
             }
             _ = liveness.tick() => {
-                if last_rx.elapsed() > Duration::from_secs(20) {
-                    return Err("hub silent for more than 20s; reconnecting".into());
+                if last_rx.elapsed() > Duration::from_secs(45) {
+                    return Err("hub silent for more than 45s; reconnecting".into());
                 }
             }
         }

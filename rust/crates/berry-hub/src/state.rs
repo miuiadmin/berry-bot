@@ -607,9 +607,12 @@ fn spawn_relay_pruner(state: AppState) {
 
 /// Streaming deltas of settled streams older than `delta_ttl_hours` are dead
 /// weight (a single long thinking turn is tens of thousands of rows): prune
-/// them from the current epoch too, at start and hourly after that.
+/// them from the current epoch too, shortly after start and hourly after that.
 fn spawn_delta_pruner(state: AppState) {
     tokio::spawn(async move {
+        // Let a fresh process finish coming up (runners reconnect, pages load)
+        // before the first sweep touches the database.
+        tokio::time::sleep(Duration::from_secs(30)).await;
         let ttl_ms = state
             .config
             .delta_ttl_hours

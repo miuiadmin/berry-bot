@@ -271,3 +271,135 @@ async fn prune_web_telemetry_sweeps_only_web_rows() {
 
     db.cleanup().await;
 }
+
+async fn append_stream_delta(
+    store: &berry_store::Store,
+    session_id: &str,
+    event_id: &str,
+    stream_id: &str,
+    thinking: bool,
+    at: i64,
+) {
+    let stream = if thinking {
+        StreamRef::reasoning(stream_id)
+    } else {
+        StreamRef::text(stream_id)
+    };
+    let payload = if thinking {
+        BerryEventPayload::ThinkingDelta {
+            stream,
+            offset: 0,
+            delta: "think".into(),
+            revision: None,
+        }
+    } else {
+        BerryEventPayload::MessageDelta {
+            stream,
+            offset: 0,
+            delta: "hello".into(),
+            revision: None,
+        }
+    };
+    let mut ev = BerryEvent::new(event_id, session_id, Channel::Transcript, payload);
+    ev.timestamp = at;
+    store
+        .append_event(session_id, ev)
+        .await
+        .expect("append delta");
+}
+
+async fn append_stream_settled(
+    store: &berry_store::Store,
+    session_id: &str,
+    event_id: &str,
+    stream_id: &str,
+    thinking: bool,
+    at: i64,
+) {
+    let stream = if thinking {
+        StreamRef::reasoning(stream_id)
+    } else {
+        StreamRef::text(stream_id)
+    };
+    let payload = if thinking {
+        BerryEventPayload::ThinkingSettled {
+            stream,
+            item_id: None,
+            final_text: "done".into(),
+            supersedes_stream_id: None,
+        }
+    } else {
+        BerryEventPayload::MessageSettled {
+            stream,
+            item_id: None,
+            final_text: "done".into(),
+            supersedes_stream_id: None,
+        }
+    };
+    let mut ev = BerryEvent::new(event_id, session_id, Channel::Transcript, payload);
+    ev.timestamp = at;
+    store
+        .append_event(session_id, ev)
+        .await
+        .expect("append settled");
+}
+
+#[tokio::test]
+async fn prune_settled_deltas_removes_only_old_deltas_of_settled_streams() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let store = &db.store;
+    store
+        .create_session(NewSession {
+            id: Some("s-delta".to_string()),
+            namespace: Some("ns-a".to_string()),
+            ..Default::default()
+        })
+        .await
+        .expect("create s-delta");
+
+    // Old text delta whose stream settled -> pruned.
+    append_stream_delta(store, "s-delta", "d-old-text", "s1", false, 1_000).await;
+    // Old thinking delta whose stream never settled -> kept.
+    append_stream_delta(store, "s-delta", "d-old-open", "r1", true, 1_100).await;
+    append_stream_settled(store, "s-delta", "settled-text", "s1", false, 2_000).await;
+    // Old thinking delta whose stream settled -> pruned.
+    append_stream_delta(store, "s-delta", "d-old-think", "t1", true, 1_200).await;
+    append_stream_settled(store, "s-delta", "settled-think", "t1", true, 1_300).await;
+    // Recent delta of a settled stream -> kept by the cutoff.
+    append_stream_delta(store, "s-delta", "d-recent", "s2", false, 9_000).await;
+    append_stream_settled(store, "s-delta", "settled-recent", "s2", false, 9_500).await;
+
+    let deleted = store
+        .prune_settled_deltas(5_000)
+        .await
+        .expect("prune settled deltas");
+    assert_eq!(deleted, 2);
+
+    let remaining: Vec<String> = sqlx::query(
+        "SELECT event_id FROM session_events WHERE session_id = 's-delta' ORDER BY seq",
+    )
+    .fetch_all(store.pool())
+    .await
+    .unwrap()
+    .iter()
+    .map(|row| row.try_get("event_id").unwrap())
+    .collect();
+    assert_eq!(
+        remaining,
+        vec![
+            "d-old-open".to_string(),
+            "settled-text".to_string(),
+            "settled-think".to_string(),
+            "d-recent".to_string(),
+            "settled-recent".to_string(),
+        ]
+    );
+
+    // A second sweep with the same cutoff removes nothing.
+    assert_eq!(store.prune_settled_deltas(5_000).await.unwrap(), 0);
+
+    db.cleanup().await;
+}
