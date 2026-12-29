@@ -2772,7 +2772,9 @@ async fn permission_payload_and_question_answers_size_limits() {
     );
     let too_big = json!({"blob": "x".repeat(70 * 1024)});
 
-    // Permission payload > 64 KiB -> 400 invalid_payload, nothing sent.
+    // Permission payload > 64 KiB -> 413 answer_payload_too_large (the
+    // guard's own word since `5c42d78b`; it used to be 400 invalid_payload),
+    // nothing sent.
     let resp = client
         .post(hub.url(&format!("/api/v1/sessions/{sid}/permissions/p1")))
         .bearer_auth(CLIENT_TOKEN)
@@ -2780,9 +2782,9 @@ async fn permission_payload_and_question_answers_size_limits() {
         .send()
         .await
         .unwrap();
-    assert_eq!(resp.status(), 400);
+    assert_eq!(resp.status(), 413);
     let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["error"]["code"], "invalid_payload");
+    assert_eq!(body["error"]["code"], "answer_payload_too_large");
     assert!(
         recv_json(&mut runner, Duration::from_millis(200))
             .await
@@ -2804,7 +2806,7 @@ async fn permission_payload_and_question_answers_size_limits() {
         .expect("hub.command.respond_permission");
     assert_eq!(cmd["params"]["commandId"], "cmd-p-ok");
 
-    // Question answers > 64 KiB -> 400 invalid_payload, nothing sent.
+    // Question answers > 64 KiB -> 413 answer_payload_too_large, nothing sent.
     let resp = client
         .post(hub.url(&format!("/api/v1/sessions/{sid}/questions/q1")))
         .bearer_auth(CLIENT_TOKEN)
@@ -2812,9 +2814,9 @@ async fn permission_payload_and_question_answers_size_limits() {
         .send()
         .await
         .unwrap();
-    assert_eq!(resp.status(), 400);
+    assert_eq!(resp.status(), 413);
     let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["error"]["code"], "invalid_payload");
+    assert_eq!(body["error"]["code"], "answer_payload_too_large");
     assert!(
         recv_json(&mut runner, Duration::from_millis(200))
             .await

@@ -900,10 +900,14 @@ mod tests {
             "cat /tmp/../etc/hosts",
             Some(cwd)
         ));
-        assert!(command_touches_sensitive_with(
-            "cat ~/.SSH/config",
-            Some(cwd)
-        ));
+        // A case variant is the same file only where the filesystem folds
+        // case (`name_eq`): on Linux `~/.SSH/config` is another directory.
+        if cfg!(any(target_os = "macos", target_os = "windows")) {
+            assert!(command_touches_sensitive_with(
+                "cat ~/.SSH/config",
+                Some(cwd)
+            ));
+        }
         assert!(!command_touches_sensitive_with(
             "npm run test -- src/a.ts",
             Some(cwd)

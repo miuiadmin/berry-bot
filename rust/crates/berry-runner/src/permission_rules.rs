@@ -667,8 +667,19 @@ mod tests {
             "ls *.rs",
             "cat ~/.ss\"h\"/config",
             "cat ~/.[s]sh/config",
-            "cat ~/.SSH/config",
         ] {
+            let subject = Subject::Command(command);
+            assert!(
+                command_touches_sensitive_with(command, Some(cwd)),
+                "guarded: {command}"
+            );
+            assert!(!rules.record_with("s", &c, &subject), "{command}");
+            assert!(!rules.allows_with("s", &c, &subject), "{command}");
+        }
+        // A case variant is the same file only where the filesystem folds
+        // case (`name_eq`): on Linux `~/.SSH/config` is another directory.
+        if cfg!(any(target_os = "macos", target_os = "windows")) {
+            let command = "cat ~/.SSH/config";
             let subject = Subject::Command(command);
             assert!(
                 command_touches_sensitive_with(command, Some(cwd)),
@@ -688,12 +699,17 @@ mod tests {
         let cwd = cwd_buf.as_path();
         let c = ctx(cwd, Some("default"));
 
-        for path in [
+        let mut paths = vec![
             "/tmp/../etc/hosts",
             "/Users/x/../etc/hosts",
             "~/.ssh/config",
-            "~/.SSH/config",
-        ] {
+        ];
+        // A case variant is the same file only where the filesystem folds
+        // case (`name_eq`): on Linux `~/.SSH/config` is another directory.
+        if cfg!(any(target_os = "macos", target_os = "windows")) {
+            paths.push("~/.SSH/config");
+        }
+        for path in paths {
             let subject = Subject::Path(path);
             assert!(subject.sensitive_with(Some(cwd)), "{path}");
             assert!(!rules.record_with("s", &c, &subject), "{path}");

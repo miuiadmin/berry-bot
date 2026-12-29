@@ -16,10 +16,12 @@ use common::*;
 use reqwest::Client;
 use serde_json::{Value, json};
 
-/// One prompt stays under the hub's 256 KiB limit; twenty-four of them are
-/// more than a socket takes from a peer that reads nothing.
-const PROMPT_BYTES: usize = 96 * 1024;
-const SESSIONS: usize = 24;
+/// One prompt stays under the hub's 256 KiB limit; sixty-four of them are
+/// more than any socket takes from a peer that reads nothing — macOS gives
+/// up within the first twenty, Linux tunes its buffers up to some ten
+/// megabytes and needs the rest (CI, 2026-12-30).
+const PROMPT_BYTES: usize = 200 * 1024;
+const SESSIONS: usize = 64;
 
 async fn post(client: &Client, hub: &Hub, path: &str, body: Value) -> (u16, Value) {
     let resp = client
@@ -72,7 +74,11 @@ async fn a_runner_that_stops_reading_is_taken_offline_within_the_write_wait() {
     let never_read = connect_runner(&hub, "m-stuck").await;
     assert_eq!(machine_state(&client, &hub, "m-stuck").await, "\"online\"");
 
-    // More to send it than its socket takes.
+    // More to send it than its socket takes. The hub may have taken the
+    // runner for gone before the last of these is posted: a prompt is then
+    // refused while the connection is closing (409 `runner_unavailable`) or
+    // queued for the machine's next hello (202) — both are its own answer,
+    // and the point of this test is the taking-down itself.
     let mut sessions = Vec::new();
     for n in 0..SESSIONS {
         let (status, body) = post(
@@ -91,7 +97,8 @@ async fn a_runner_that_stops_reading_is_taken_offline_within_the_write_wait() {
             json!({"prompt": "x".repeat(PROMPT_BYTES)}),
         )
         .await;
-        assert_eq!(status, 202, "prompt {n}: {body}");
+        let gone = status == 409 && body["error"]["code"] == "runner_unavailable";
+        assert!(status == 202 || gone, "prompt {n}: {status} {body}");
     }
 
     // Taken for gone: the write wait, and not the quarter of an hour the
