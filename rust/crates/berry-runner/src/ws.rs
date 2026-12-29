@@ -1898,6 +1898,9 @@ fn session_runner(
             DEFAULT_STALL_MAX_NOTICES,
         );
     }
+    if shared.config.stream_hold_ms > 0 {
+        runner = runner.with_stream_hold(Duration::from_millis(shared.config.stream_hold_ms));
+    }
     // H-08: the agent's own session id is handed up to the hub, which keeps
     // it for the session and answers — a session's first message waits for
     // that answer when the adapter can (ACP), so that no message is ever

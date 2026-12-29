@@ -164,6 +164,11 @@ pub struct RunArgs {
     /// six times at most ([`crate::turn_notices`]).
     #[arg(long = "turn-stall-ms")]
     pub turn_stall_ms: Option<u64>,
+    /// How long the pieces of one stream are held to leave as one event, in
+    /// milliseconds (0 = off; env `BERRY_RUNNER_STREAM_HOLD_MS`). Unset: a
+    /// tenth of a second ([`crate::stream_hold`]).
+    #[arg(long = "stream-hold-ms")]
+    pub stream_hold_ms: Option<u64>,
     /// Maximum concurrent turns across sessions (default 4, 0 = unlimited;
     /// env `BERRY_RUNNER_MAX_CONCURRENT_TURNS`).
     #[arg(long = "max-concurrent-turns")]
@@ -293,6 +298,9 @@ pub struct RunnerConfig {
     /// Turn stall notice threshold in ms (`0` = disabled; unset
     /// [`DEFAULT_TURN_STALL_MS`]).
     pub turn_stall_ms: u64,
+    /// How long the pieces of one stream are held to leave as one event
+    /// (`0` = off; unset [`DEFAULT_STREAM_HOLD_MS`]). See [`crate::stream_hold`].
+    pub stream_hold_ms: u64,
     /// Global concurrent-turn limit (`0` = unlimited).
     pub max_concurrent_turns: usize,
 }
@@ -317,6 +325,7 @@ impl Default for RunnerConfig {
             state_ttl_ms: crate::state::DEFAULT_STATE_TTL_MS,
             turn_timeout_ms: DEFAULT_TURN_TIMEOUT_MS,
             turn_stall_ms: DEFAULT_TURN_STALL_MS,
+            stream_hold_ms: DEFAULT_STREAM_HOLD_MS,
             max_concurrent_turns: DEFAULT_MAX_CONCURRENT_TURNS,
         }
     }
@@ -447,6 +456,13 @@ impl RunnerConfig {
                 None => DEFAULT_TURN_STALL_MS,
             },
         };
+        let stream_hold_ms = match args.stream_hold_ms {
+            Some(ms) => ms,
+            None => match env_nonempty(STREAM_HOLD_MS_ENV) {
+                Some(raw) => env_u64_opt(STREAM_HOLD_MS_ENV, &raw)?,
+                None => DEFAULT_STREAM_HOLD_MS,
+            },
+        };
         let max_concurrent_turns = match args.max_concurrent_turns {
             Some(n) => n,
             None => match env_nonempty(MAX_CONCURRENT_TURNS_ENV) {
@@ -475,6 +491,7 @@ impl RunnerConfig {
             state_ttl_ms,
             turn_timeout_ms,
             turn_stall_ms,
+            stream_hold_ms,
             max_concurrent_turns,
         })
     }
@@ -491,6 +508,12 @@ pub const DEFAULT_TURN_TIMEOUT_MS: u64 = 4 * 60 * 60 * 1000;
 pub const TURN_STALL_MS_ENV: &str = "BERRY_RUNNER_TURN_STALL_MS";
 /// The first stall notice of a turn, when nothing is configured.
 pub const DEFAULT_TURN_STALL_MS: u64 = 180_000;
+
+/// Env override for how long a stream's pieces are held to leave as one
+/// event (ms; 0 = off).
+pub const STREAM_HOLD_MS_ENV: &str = "BERRY_RUNNER_STREAM_HOLD_MS";
+/// [`crate::stream_hold::STREAM_HOLD`] in milliseconds.
+pub const DEFAULT_STREAM_HOLD_MS: u64 = crate::stream_hold::STREAM_HOLD.as_millis() as u64;
 /// Env override for the global concurrent-turn limit (0 = unlimited).
 pub const MAX_CONCURRENT_TURNS_ENV: &str = "BERRY_RUNNER_MAX_CONCURRENT_TURNS";
 /// Env override for the default model.

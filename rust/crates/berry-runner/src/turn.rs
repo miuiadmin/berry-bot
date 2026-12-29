@@ -128,6 +128,9 @@ pub struct TurnRunner {
     turn_stall: Option<Duration>,
     /// How often a silence is said again after its first notice.
     stall_repeat: Duration,
+    /// How long the pieces of one stream are held to leave as one event
+    /// (`ZERO` = off; the runner's config sets it — [`Self::with_stream_hold`]).
+    stream_hold: Duration,
     stall_max_notices: usize,
     /// H-16: child process tracker.
     processes: Option<Arc<ProcessTracker>>,
@@ -277,6 +280,7 @@ impl TurnRunner {
             turn_stall: Some(crate::turn_notices::STALL_FIRST),
             stall_repeat: crate::turn_notices::STALL_REPEAT,
             stall_max_notices: DEFAULT_STALL_MAX_NOTICES,
+            stream_hold: Duration::ZERO,
             processes: None,
             native_session_binder: None,
             effort_reporter: None,
@@ -366,6 +370,14 @@ impl TurnRunner {
     /// every five, six times); `None` turns it off, an interval moves the first
     /// notice (the repeat never grows shorter than five minutes), and the
     /// number caps the notices of one turn.
+    /// Hold the pieces of one stream for `window` so that they leave as one
+    /// event ([`crate::stream_hold`]); a zero window holds nothing, which is
+    /// how a turn runner starts.
+    pub fn with_stream_hold(mut self, window: Duration) -> Self {
+        self.stream_hold = window;
+        self
+    }
+
     pub fn with_turn_stall(mut self, stall: Option<Duration>, max_notices: usize) -> Self {
         self.turn_stall = stall.filter(|d| !d.is_zero());
         self.stall_repeat = self.stall_repeat.max(self.turn_stall.unwrap_or_default());
@@ -1084,6 +1096,18 @@ impl TurnRunner {
         let mut waiting_held = false;
         let mut reading = crate::turn_notices::TurnEndReading::Nothing;
         let mut first_live_ms: Option<i64> = None;
+        // The pieces of a stream may wait here for a moment and leave as one
+        // (`stream_hold`); what is held goes out before anything that
+        // happened after it, and before the turn's end.
+        let mut held = crate::stream_hold::StreamHold::new(self.stream_hold);
+        macro_rules! let_go {
+            ($events:expr) => {
+                for ev in $events {
+                    let event = self.build_event(&turn_id, ev);
+                    emit(event).await;
+                }
+            };
+        }
 
         let outcome = loop {
             let stall_fired = next_stall.is_some() && stall_notices < self.stall_max_notices;
@@ -1099,6 +1123,7 @@ impl TurnRunner {
                     );
                     handle.abort();
                     let _ = handle.await;
+                    let_go!(held.release());
                     break AdapterOutcome::failed("turn timed out; adapter aborted");
                 }
                 _ = tokio::time::sleep_until(timeout_deadline.unwrap_or_else(tokio::time::Instant::now)), if timeout_ready => {
@@ -1165,6 +1190,10 @@ impl TurnRunner {
                         };
                     }
                 }
+                _ = tokio::time::sleep_until(held.due().unwrap_or_else(tokio::time::Instant::now)), if !held.is_empty() => {
+                    // The oldest held event has waited the window.
+                    let_go!(held.release());
+                }
                 maybe = rx.recv() => match maybe {
                     Some(ev) => {
                         if first_live_ms.is_none()
@@ -1194,10 +1223,10 @@ impl TurnRunner {
                             last_activity + stall_wait(stall_notices, first, stall_repeat)
                         });
                         reading.observe(&ev.payload);
-                        let event = self.build_event(&turn_id, ev);
-                        emit(event).await;
+                        let_go!(held.offer(ev, tokio::time::Instant::now()));
                     }
                     None => {
+                        let_go!(held.release());
                         break match handle.await {
                             Ok(o) => o,
                             Err(e) => AdapterOutcome::failed(format!("adapter task failed: {e}")),
@@ -1207,9 +1236,9 @@ impl TurnRunner {
                 res = &mut handle => {
                     while let Ok(ev) = rx.try_recv() {
                         reading.observe(&ev.payload);
-                        let event = self.build_event(&turn_id, ev);
-                        emit(event).await;
+                        let_go!(held.offer(ev, tokio::time::Instant::now()));
                     }
+                    let_go!(held.release());
                     break match res {
                         Ok(o) => o,
                         Err(e) => AdapterOutcome::failed(format!("adapter task failed: {e}")),
@@ -1781,5 +1810,199 @@ mod event_id_tests {
         let b = runner.build_event("turn_5", delta()).event_id;
         assert_ne!(a, b, "two events of one turn shared an id");
         assert!(a.starts_with("evt_") && a.len() == 36, "shape: {a}");
+    }
+}
+
+/// The hold, through a whole turn: what the adapter streams in pieces is what
+/// the hub is sent joined, in order, and never kept past the turn's end.
+#[cfg(test)]
+mod stream_hold_tests {
+    use super::*;
+    use crate::adapter::{AdapterEvent, AdapterOutcome};
+
+    /// Streams thinking in pieces, a usage event before each, `gap` between
+    /// one piece and the next.
+    struct Dribble {
+        pieces: Vec<&'static str>,
+        gap: Duration,
+        after: Option<BerryEventPayload>,
+    }
+
+    #[async_trait::async_trait]
+    impl AgentAdapter for Dribble {
+        fn name(&self) -> &'static str {
+            "dribble"
+        }
+
+        async fn run_turn(
+            &self,
+            _ctx: TurnContext,
+            _prompt: String,
+            events: mpsc::UnboundedSender<AdapterEvent>,
+        ) -> AdapterOutcome {
+            let mut offset = 0u64;
+            for (n, piece) in self.pieces.iter().enumerate() {
+                let _ = events.send(AdapterEvent::new(BerryEventPayload::UsageThinking {
+                    tokens: n as i64 + 1,
+                    delta: Some(1),
+                    model: None,
+                }));
+                let _ = events.send(AdapterEvent::new(BerryEventPayload::ThinkingDelta {
+                    stream: berry_protocol::StreamRef {
+                        stream_id: "think_1".into(),
+                        kind: berry_protocol::StreamKind::Reasoning,
+                    },
+                    offset,
+                    delta: (*piece).into(),
+                    revision: Some(1),
+                }));
+                offset += piece.chars().count() as u64;
+                tokio::time::sleep(self.gap).await;
+            }
+            if let Some(payload) = self.after.clone() {
+                let _ = events.send(AdapterEvent::new(payload));
+            }
+            AdapterOutcome::completed(Some("end_turn".into()))
+        }
+    }
+
+    fn notice() -> BerryEventPayload {
+        BerryEventPayload::Notice {
+            severity: None,
+            title: None,
+            description: None,
+            message: Some("halfway".into()),
+            code: None,
+            source: None,
+            data: None,
+            in_transcript: None,
+        }
+    }
+
+    async fn streamed(runner: &TurnRunner) -> Vec<BerryEvent> {
+        let mut events = Vec::new();
+        runner
+            .run_prompt(
+                "turn_1".into(),
+                "hi".into(),
+                None,
+                CancellationToken::new(),
+                |event| events.push(event),
+            )
+            .await;
+        events
+    }
+
+    fn thinking_deltas(events: &[BerryEvent]) -> Vec<(u64, String)> {
+        events
+            .iter()
+            .filter_map(|event| match &event.payload {
+                BerryEventPayload::ThinkingDelta { offset, delta, .. } => {
+                    Some((*offset, delta.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    const PIECES: [&str; 9] = [
+        "We ", "need ", "to ", "look ", "at ", "how ", "it ", "all ", "fits",
+    ];
+
+    #[tokio::test]
+    async fn the_pieces_of_a_stream_leave_as_one_event_when_they_come_together() {
+        let runner = TurnRunner::new(
+            "sess-hold",
+            Arc::new(Dribble {
+                pieces: PIECES.to_vec(),
+                gap: Duration::ZERO,
+                after: None,
+            }),
+        )
+        .with_stream_hold(Duration::from_millis(100));
+        let events = streamed(&runner).await;
+
+        assert_eq!(
+            thinking_deltas(&events),
+            [(0, PIECES.concat())],
+            "nine pieces in, one event out"
+        );
+        let usage: Vec<(i64, Option<i64>)> = events
+            .iter()
+            .filter_map(|event| match &event.payload {
+                BerryEventPayload::UsageThinking { tokens, delta, .. } => Some((*tokens, *delta)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            usage,
+            [(9, Some(9))],
+            "nine usage events in, one out: the latest count, the sum of what was added"
+        );
+        assert_eq!(events.last().unwrap().payload.type_name(), "turn.ended");
+    }
+
+    #[tokio::test]
+    async fn what_was_held_goes_before_what_came_after_it() {
+        let runner = TurnRunner::new(
+            "sess-hold",
+            Arc::new(Dribble {
+                pieces: PIECES[..2].to_vec(),
+                gap: Duration::ZERO,
+                after: Some(notice()),
+            }),
+        )
+        .with_stream_hold(Duration::from_millis(100));
+        let events = streamed(&runner).await;
+        let order: Vec<&str> = events
+            .iter()
+            .map(|event| event.payload.type_name())
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "turn.started",
+                "usage.thinking",
+                "thinking.delta",
+                "notice",
+                "turn.ended",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_piece_that_comes_after_the_window_is_another_event() {
+        // Further apart than the hold: each goes on its own, and the first
+        // goes without waiting for the second.
+        let runner = TurnRunner::new(
+            "sess-hold",
+            Arc::new(Dribble {
+                pieces: PIECES[..2].to_vec(),
+                gap: Duration::from_millis(300),
+                after: None,
+            }),
+        )
+        .with_stream_hold(Duration::from_millis(20));
+        let events = tokio::time::timeout(Duration::from_secs(5), streamed(&runner))
+            .await
+            .expect("the window lets a held event go without a next piece");
+        assert_eq!(
+            thinking_deltas(&events),
+            [(0, "We ".into()), (3, "need ".into())]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_turn_runner_holds_nothing_until_it_is_told_to() {
+        let runner = TurnRunner::new(
+            "sess-hold",
+            Arc::new(Dribble {
+                pieces: PIECES.to_vec(),
+                gap: Duration::ZERO,
+                after: None,
+            }),
+        );
+        let events = streamed(&runner).await;
+        assert_eq!(thinking_deltas(&events).len(), PIECES.len());
     }
 }

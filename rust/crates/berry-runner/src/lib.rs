@@ -43,6 +43,7 @@ pub mod sensitive_paths;
 pub mod session_tools;
 pub mod spool;
 pub mod state;
+pub mod stream_hold;
 pub mod subagent;
 pub mod tasks;
 pub mod terminal;

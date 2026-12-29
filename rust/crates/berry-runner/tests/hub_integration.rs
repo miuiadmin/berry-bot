@@ -415,6 +415,9 @@ async fn drive_runner_agent_spec_behavior(
         heartbeat_ms: 25,
         permissions,
         namespace: None,
+        // The roundtrips pin what each agent says piece by piece: the
+        // runner's hold of a stream's pieces is off for them.
+        stream_hold_ms: 0,
         ..Default::default()
     };
     let shutdown_clone = shutdown.clone();
