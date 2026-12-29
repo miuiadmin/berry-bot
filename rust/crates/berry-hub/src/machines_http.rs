@@ -51,6 +51,14 @@ pub(crate) struct MachineDto {
     /// runner is away, named no hash, or runs a build the hub keeps no longer.
     #[serde(skip_serializing_if = "Option::is_none")]
     runner_build: Option<MachineBuildDto>,
+    /// A `drain` upgrade holds the machine's new prompts for a moment so its
+    /// runner can run dry (2026-12-30: the hold had no end, and a machine
+    /// with one long turn took no message for an hour and a half). `true`
+    /// while the hold lasts; `drainingUntil` says when it ends by itself.
+    /// The prompts are queued, not lost, and go out then at the latest.
+    pub(crate) draining: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) draining_until: Option<i64>,
 }
 
 /// One row of `runner-builds` as a machine shows it.
@@ -87,17 +95,22 @@ impl From<MachineRow> for MachineDto {
             created_at: row.created_at,
             updated_at: row.updated_at,
             runner_build: None,
+            draining: false,
+            draining_until: None,
         }
     }
 }
 
-/// Say beside each machine what its connected runner said it runs.
+/// Say beside each machine what its connected runner said it runs, and
+/// whether a `drain` upgrade is holding its prompts.
 async fn with_runner_builds(state: &AppState, machines: Vec<MachineDto>) -> Vec<MachineDto> {
     let builds = crate::runner_builds::builds_of_connected(state).await;
     machines
         .into_iter()
         .map(|mut machine| {
             machine.runner_build = builds.get(&machine.id).cloned().map(MachineBuildDto::from);
+            machine.draining_until = state.machine_drain_deadline(&machine.id);
+            machine.draining = machine.draining_until.is_some();
             machine
         })
         .collect()
@@ -115,9 +128,11 @@ pub(crate) struct MachineResponse {
 
 /// `GET /api/v1/machines[?namespace=]` -> `{"machines": [MachineDto...]}`.
 /// Each machine: `id, namespace, name, runnerVersion, capabilities,
-/// onlineState, lastSeenAt, createdAt, updatedAt, runnerBuild?` (camelCase;
-/// `runnerBuild` is `{id, platform, version, sha256}` of the build the
-/// connected runner said it is on). Users only see
+/// onlineState, lastSeenAt, createdAt, updatedAt, runnerBuild?, draining,
+/// drainingUntil?` (camelCase; `runnerBuild` is `{id, platform, version,
+/// sha256}` of the build the connected runner said it is on; `draining` is
+/// `true` while a `drain` upgrade holds the machine's prompts, until
+/// `drainingUntil`). Users only see
 /// machines in their own namespace; admins see all (or filter by `namespace`).
 async fn list_machines(
     State(state): State<AppState>,

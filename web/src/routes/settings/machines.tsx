@@ -342,7 +342,7 @@ function MachineRow(props: {
     const [draft, setDraft] = useState('')
     const [error, setError] = useState<string | null>(null)
     const upgrade = useAgentUpgrade(props.api, props.machine)
-    const [upgradeMode, setUpgradeMode] = useState<RunnerUpgradeMode>('resume')
+    const [upgradeMode, setUpgradeMode] = useState<RunnerUpgradeMode>('stalled')
     const [rechecking, setRechecking] = useState(false)
     async function recheckDevice() {
         setRechecking(true)

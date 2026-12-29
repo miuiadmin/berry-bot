@@ -1,12 +1,15 @@
 import { SelectControl } from '@/components/ui/select-control'
 import { useTranslation } from '@/lib/use-translation'
 
-export type RunnerUpgradeMode = 'idle' | 'forced' | 'resume'
+export type RunnerUpgradeMode = 'idle' | 'forced' | 'resume' | 'stalled'
 
 /**
  * How an upgrade takes a busy machine over:
- * - `resume` (default): stop what is running, update, and send the cut turns'
- *   prompts again once the runner is on the new build;
+ * - `stalled` (default): stop only the turns nobody is driving — silent for
+ *   minutes, not waiting on the person — and send their prompts again once
+ *   the runner is on the new build; a turn that is answering keeps running;
+ * - `resume`: stop everything that is running, update, and send the cut
+ *   turns' prompts again once the runner is on the new build;
  * - `idle`: wait until nothing is running;
  * - `forced`: stop what is running and update without replaying those turns.
  */
@@ -28,6 +31,7 @@ export function RunnerUpgradeModeSelect(props: {
             onChange={event => props.onChange(event.target.value as RunnerUpgradeMode)}
         >
             <option value="resume">{t('settings.machines.upgradeMode.resume')}</option>
+            <option value="stalled">{t('settings.machines.upgradeMode.stalled')}</option>
             <option value="idle">{t('settings.machines.upgradeMode.idle')}</option>
             <option value="forced">{t('settings.machines.upgradeMode.forced')}</option>
         </SelectControl>

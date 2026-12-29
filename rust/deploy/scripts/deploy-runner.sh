@@ -16,8 +16,9 @@
 #   --label <标签>    发布用的版本名（默认 tip 的短哈希）
 #   --build-only      只构建，不发布（产物目录会打印出来）
 #   --allow-stale     构建期间 tip 动了也照常发布
-#   --upgrade-mode <m>  发布后请求同平台在线机器升级：drain（优雅排空：停派新回合，等在途回合自然结束即换盘）/
-#                       resume（默认，强制更新且恢复切掉的回合）/ forced（强制更新但不恢复）/
+#   --upgrade-mode <m>  发布后请求同平台在线机器升级：stalled（默认：只切没人驱动的回合——沉默十分钟以上、不是在等人——
+#                       并在新构建上把它们重发；正在作答的回合不动，等空闲再换）/ drain（最多扣三分钟新派发，等在途回合结束）/
+#                       resume（强制更新：切掉所有在跑的回合并恢复）/ forced（强制更新但不恢复）/
 #                       idle（等空闲）/ none（只发布不请求）
 #   -h, --help
 # 环境变量：
@@ -32,20 +33,20 @@ REPO_DIR="$(cd "$RUST_DIR/.." && pwd)"
 # shellcheck source=lib/hub-ssh.sh
 . "$SCRIPT_DIR/lib/hub-ssh.sh"
 
-LABEL=; BUILD_ONLY=0; ALLOW_STALE=0; UPGRADE_MODE=resume
+LABEL=; BUILD_ONLY=0; ALLOW_STALE=0; UPGRADE_MODE=stalled
 while [ $# -gt 0 ]; do
   case "$1" in
     --label) LABEL="${2:?}"; shift 2 ;;
     --build-only) BUILD_ONLY=1; shift ;;
     --allow-stale) ALLOW_STALE=1; shift ;;
-    --upgrade-mode) UPGRADE_MODE="${2:?--upgrade-mode 需要 drain|resume|forced|idle|none}"; shift 2 ;;
+    --upgrade-mode) UPGRADE_MODE="${2:?--upgrade-mode 需要 stalled|drain|resume|forced|idle|none}"; shift 2 ;;
     --upgrade-mode=*) UPGRADE_MODE="${1#*=}"; shift ;;
     -h|--help) sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "未知参数：$1" >&2; exit 2 ;;
   esac
 done
 die() { echo "✗ $*" >&2; exit "${2:-5}"; }
-case "$UPGRADE_MODE" in drain|resume|forced|idle|none) ;; *) die "--upgrade-mode 只能是 drain、resume、forced、idle 或 none" 2 ;; esac
+case "$UPGRADE_MODE" in stalled|drain|resume|forced|idle|none) ;; *) die "--upgrade-mode 只能是 stalled、drain、resume、forced、idle 或 none" 2 ;; esac
 
 TIP=$(hub_tip "$REPO_DIR") || die "在 $REPO_DIR 里找不到分支 rust-rewrite"
 SHORT=$(git -C "$REPO_DIR" rev-parse --short "$TIP")
@@ -116,7 +117,7 @@ if [ "$rc" = 0 ]; then
   if [ "$UPGRADE_MODE" = "none" ]; then
     echo "✔ runner 构建 $LABEL（$PLATFORM，sha256 $SHA）已放到中枢；各机器在下一次升级循环空闲时自动换上"
   else
-    echo "✔ runner 构建 $LABEL（$PLATFORM，sha256 $SHA）已放到中枢，并已请求同平台在线机器升级（mode=$UPGRADE_MODE；默认强制更新且恢复）"
+    echo "✔ runner 构建 $LABEL（$PLATFORM，sha256 $SHA）已放到中枢，并已请求同平台在线机器升级（mode=$UPGRADE_MODE）"
   fi
 else
   echo "✗ 发布或升级请求失败（退出码 $rc）"

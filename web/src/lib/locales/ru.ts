@@ -2180,6 +2180,7 @@ export default {
   'settings.machines.upgradeMode.idle': 'Обновить в простое',
   'settings.machines.upgradeMode.forced': 'Принудительно (без возобновления)',
   'settings.machines.upgradeMode.resume': 'Принудительно с возобновлением',
+  'settings.machines.upgradeMode.stalled': 'Только зависшие, с возобновлением',
   'settings.machines.upgradingRunner': 'Обновление…',
   'settings.machines.upgradeRunnerFailed': 'Не удалось обновить раннер.',
   'settings.machines.upgradeRunnerPending': 'Обновление ещё не подтверждено: {message}',

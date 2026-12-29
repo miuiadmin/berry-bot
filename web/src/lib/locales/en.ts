@@ -2182,6 +2182,7 @@ export default {
   'settings.machines.upgradeMode.idle': 'Wait until idle',
   'settings.machines.upgradeMode.forced': 'Force update (do not resume)',
   'settings.machines.upgradeMode.resume': 'Force update and resume',
+  'settings.machines.upgradeMode.stalled': 'Cut stalled turns and resume',
   'settings.machines.upgradingRunner': 'Upgrading…',
   'settings.machines.upgradeRunnerFailed': 'Failed to upgrade runner.',
   'settings.machines.upgradeRunnerPending': 'Upgrade not confirmed yet: {message}',

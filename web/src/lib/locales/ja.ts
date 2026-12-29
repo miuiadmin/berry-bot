@@ -2063,6 +2063,7 @@ export default {
   'settings.machines.upgradeMode.idle': 'アイドル時に更新',
   'settings.machines.upgradeMode.forced': '強制更新（再開なし）',
   'settings.machines.upgradeMode.resume': '強制更新して再開',
+  'settings.machines.upgradeMode.stalled': '止まったターンのみ切って再開',
   'settings.machines.upgradingRunner': 'アップグレード中…',
   'settings.machines.upgradeRunnerFailed': 'Runner のアップグレードに失敗しました。',
   'settings.machines.upgradeRunnerPending': 'アップグレードはまだ確認できていません: {message}',

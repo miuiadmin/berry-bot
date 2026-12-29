@@ -115,7 +115,7 @@ export function useAgentUpgrade(api: ApiClient | null, machine: Machine) {
         return running && version ? t('settings.machines.ota.running', { version }) : undefined
     }
 
-    async function start(preflight?: () => Promise<'install' | 'checked' | 'available'>, mode: 'idle' | 'forced' | 'resume' = 'resume') {
+    async function start(preflight?: () => Promise<'install' | 'checked' | 'available'>, mode: 'idle' | 'forced' | 'resume' | 'stalled' = 'stalled') {
         const previous = client.getQueryData<Attempt | null>(key)
         if (!api || blocked || !machine.active || (previous?.generation === current && (
             previous.stage === 'checking' || previous.stage === 'sending'

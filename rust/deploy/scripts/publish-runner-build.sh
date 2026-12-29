@@ -12,16 +12,17 @@
 #   hub-api-url  默认 http://127.0.0.1:8787 —— 在中枢主机上运行时直接走本机，不经 nginx
 # 选项：
 #   --env-file <path>        从这个 hub.env 读 BERRY_CLIENT_TOKEN
-#   --upgrade-mode <m>       发布后对同平台在线机器请求升级：resume（默认，强制更新且恢复切掉的回合）/
+#   --upgrade-mode <m>       发布后对同平台在线机器请求升级：stalled（默认：只切没人驱动的回合并恢复它们，正在作答的不动）/
+#                            drain（扣三分钟新派发，等在途回合结束）/ resume（强制更新且恢复切掉的回合）/
 #                            forced（强制更新但不恢复）/ idle（等空闲）/ none（只发布不请求）
 # 令牌：环境变量 BERRY_CLIENT_TOKEN（管理员），或用 --env-file 指向中枢的 hub.env 从中读取
 set -euo pipefail
 
-BIN=""; PLATFORM=""; VERSION=""; URL="http://127.0.0.1:8787"; ENV_FILE=""; UPGRADE_MODE="resume"; POS=0
+BIN=""; PLATFORM=""; VERSION=""; URL="http://127.0.0.1:8787"; ENV_FILE=""; UPGRADE_MODE="stalled"; POS=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --env-file) ENV_FILE="${2:?--env-file 需要一个路径}"; shift 2 ;;
-    --upgrade-mode) UPGRADE_MODE="${2:?--upgrade-mode 需要 drain|resume|forced|idle|none}"; shift 2 ;;
+    --upgrade-mode) UPGRADE_MODE="${2:?--upgrade-mode 需要 stalled|drain|resume|forced|idle|none}"; shift 2 ;;
     --upgrade-mode=*) UPGRADE_MODE="${1#*=}"; shift ;;
     -h|--help) sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --*) echo "未知选项：$1" >&2; exit 2 ;;
@@ -37,7 +38,7 @@ while [ $# -gt 0 ]; do
       shift ;;
   esac
 done
-case "$UPGRADE_MODE" in drain|resume|forced|idle|none) ;; *) echo "✗ --upgrade-mode 只能是 drain、resume、forced、idle 或 none" >&2; exit 2 ;; esac
+case "$UPGRADE_MODE" in stalled|drain|resume|forced|idle|none) ;; *) echo "✗ --upgrade-mode 只能是 stalled、drain、resume、forced、idle 或 none" >&2; exit 2 ;; esac
 [ -n "$BIN" ] && [ -n "$PLATFORM" ] && [ -n "$VERSION" ] || { sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 [ -f "$BIN" ] && [ -x "$BIN" ] || { echo "✗ 不是可执行文件：$BIN" >&2; exit 2; }
 
@@ -74,9 +75,11 @@ cat "$OUT"; echo
 echo "✔ 已放上；该平台的机器下次升级即到这一份（sha256 与上面一致: $([ "$(python3 -c 'import sys,json; print(json.load(open(sys.argv[1]))["sha256"])' "$OUT" 2>/dev/null)" = "$SHA" ] && echo 是 || echo 否)）"
 
 # A build put on the hub is not an update anyone sees until a machine takes it.
-# Ask the machines of this platform now — `resume` by default, so a turn that
-# was running is cut, the runner changes to the build, and that turn's prompt
-# is dispatched again on the new build. `--upgrade-mode none` only publishes.
+# Ask the machines of this platform now — `stalled` by default, so a turn
+# nobody is driving is cut and its prompt dispatched again on the new build,
+# while a turn that is answering keeps running and the runner changes to the
+# build when it is idle (`resume` cuts every turn: say it when it is meant).
+# `--upgrade-mode none` only publishes.
 APPLY_RC=0
 if [ "$UPGRADE_MODE" = "none" ]; then
   echo "== --upgrade-mode none：只放构建，不请求机器升级"

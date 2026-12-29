@@ -802,6 +802,31 @@ impl Store {
         Ok((n.max(0) as usize, last_at))
     }
 
+    /// What one turn did, as `(last_at, answered_at)`: when the agent's last
+    /// word of it was — its newest event that is not a `notice`, which only
+    /// speaks of its silence — and when it gave its answer
+    /// (`usage.round_summary`), if it did. These tell apart a turn that is
+    /// open and quiet because it is at work, one nobody is driving, and one
+    /// that answered and stayed open.
+    pub async fn turn_activity(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+    ) -> Result<(Option<i64>, Option<i64>)> {
+        let row = sqlx::query(
+            "SELECT MAX(CASE WHEN event_type <> 'notice' THEN `timestamp` END) AS last_at, \
+                    MAX(CASE WHEN event_type = 'usage.round_summary' THEN `timestamp` END) AS answered_at \
+             FROM session_events WHERE session_id = ? AND turn_id = ?",
+        )
+        .bind(session_id)
+        .bind(turn_id)
+        .fetch_one(&self.pool)
+        .await?;
+        let last_at: Option<i64> = row.try_get("last_at")?;
+        let answered_at: Option<i64> = row.try_get("answered_at")?;
+        Ok((last_at, answered_at))
+    }
+
     /// Earlier tool events of one call id, oldest first, before `before_seq`.
     /// Used for a call whose first event inside a transcript window is a
     /// continuation (`tool.updated`/`tool.completed`, started before the

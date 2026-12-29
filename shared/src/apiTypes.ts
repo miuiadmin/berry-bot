@@ -1945,8 +1945,10 @@ export type UpgradeMode = z.infer<typeof UpgradeModeSchema>
 
 /** A runner upgrade's mode: `idle` waits for a quiet moment, `forced` stops
  * what runs, `resume` stops it and sends the cut turns' prompts again once
- * the runner is on the new build. */
-export const RunnerUpgradeModeSchema = z.enum(['idle', 'forced', 'resume'])
+ * the runner is on the new build, `stalled` does that to the turns nobody is
+ * driving only (silent for minutes, not waiting on the person) and waits for
+ * the rest like `idle`. */
+export const RunnerUpgradeModeSchema = z.enum(['idle', 'forced', 'resume', 'stalled'])
 export type RunnerUpgradeMode = z.infer<typeof RunnerUpgradeModeSchema>
 
 export const UpgradeRunnerRequestSchema = z.object({

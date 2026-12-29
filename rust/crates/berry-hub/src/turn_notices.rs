@@ -96,6 +96,47 @@ pub fn due(
     )
 }
 
+/// How long one open turn has been heard of nothing for, and whether it gave
+/// its answer already — what a rule that acts on a silent turn reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Silence {
+    /// Since the agent's last word that was not a line about its silence.
+    pub silent_ms: u64,
+    /// The turn produced its `usage.round_summary`: it answered, and is open
+    /// all the same.
+    pub answered: bool,
+}
+
+/// [`Silence`] of one turn of a connected runner — `None` when it is not one
+/// to call silent: not started (a prompt still on its way), or waiting on the
+/// person (a permission, a question). A line said of the turn — the runner's
+/// or the hub's — is not a word of the agent's and does not count.
+pub async fn silence(
+    state: &AppState,
+    session_id: &str,
+    turn: &ActiveTurn,
+    now_ms: i64,
+) -> Option<Silence> {
+    if !turn.started {
+        return None;
+    }
+    let turn_id = turn.turn_id.as_deref()?;
+    if !crate::queue::pending_requests(state, session_id)
+        .await
+        .is_empty()
+    {
+        return None;
+    }
+    let (last_at, answered_at) = state.store.turn_activity(session_id, turn_id).await.ok()?;
+    let activity = last_at
+        .unwrap_or(turn.started_at_ms)
+        .max(turn.started_at_ms);
+    Some(Silence {
+        silent_ms: now_ms.saturating_sub(activity).max(0) as u64,
+        answered: answered_at.is_some(),
+    })
+}
+
 /// One look: for every turn a connected runner holds open, say it if it has
 /// been quiet long enough and nobody has said so. Returns how many were said.
 pub async fn sweep(state: &AppState, now_ms: i64) -> usize {

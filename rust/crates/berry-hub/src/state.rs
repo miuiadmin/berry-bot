@@ -543,6 +543,25 @@ impl AppState {
         false
     }
 
+    /// When `machine_id`'s drain lease ends (epoch ms) — `None` when it holds
+    /// none, or holds one that ran out already (which is let go of here, as
+    /// [`Self::is_machine_draining`] does). What the machine's answer says of
+    /// a hold, so an operator sees why its prompts wait.
+    pub fn machine_drain_deadline(&self, machine_id: &str) -> Option<i64> {
+        let mut guard = self
+            .draining_machines
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match guard.get(machine_id).copied() {
+            Some(deadline) if now_ms() < deadline => Some(deadline),
+            Some(_) => {
+                guard.remove(machine_id);
+                None
+            }
+            None => None,
+        }
+    }
+
     /// Whether `machine_id` currently holds an unexpired drain lease.
     /// Automatically evicts expired leases so idle sessions can never starve.
     pub fn is_machine_draining(&self, machine_id: &str) -> bool {

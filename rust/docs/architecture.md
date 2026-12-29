@@ -157,6 +157,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 - `queued` 却在队列里没有行的 prompt 在这里永远不会发出（导入带来的，或下发被打断的）：中枢启动时和之后每分钟把它们标成 `lost`，旧 Web 显示成"未能确认送达"，由人重发或丢弃。
 - 取消（`POST …/queue/{clientMessageId}/cancel`）由中枢按行本身回答：在队列里就出队；不在队列里、agent 也没接走、此刻也没在交给 agent 的（遗留的、`lost` 的、交出去没下文的）就地标成 `cancelled` 并发 `prompt.cancelled`——"取消这条消息"总有结论；agent 已接走或已经取消的回 409 `not_queued`，没这行回 404 `queued_prompt_not_found`。
 - `POST /api/v1/sessions/{id}/messages/states {"localIds":[…]}` 按客户端消息 id 回答每条 prompt 的 `createdAt` / `invokedAt` / `deliveryState`（旧中枢的 `getLocalMessageStates`）；旧 Web 桥接用它回答 `queued-state`（"核验状态"、断线后的对账），不再靠页面自己看到的去猜。
+- 重发（`POST …/messages/{messageId}/retry`，12-30 补）：`lost` 的、交出去没下文的 prompt 由人点"重试"，中枢把它按原来的文字和附件放回队列队首（`requeue_prompt_first`），行改回 `queued`、发 `prompt.requeued{reason:"retry"}`，会话空闲就当场派发。回答一律 200，从中枢自己的记录读：`retried` / `queued`（本来就在排队，顺手当场派发）/ `invoked`（agent 已接走，带 `invokedAt`）/ `not_now`（此刻正在交给 agent，或任务的 prompt——任务自己会再发）/ `not_found`（没这行，或已取消）。旧中枢的 `retryIndeterminateMessage` 与 `deliverQueuedMessageNow` 在这里是同一条规则，旧 Web 桥接把两种旧状态词各映射各的。旧 Web 上这个按钮此前落到未桥接的旧路由（501），12-30 线上撞到。
 
 ### 3.5 连接断了之后：回合跨重连（12-27 补）
 
@@ -237,7 +238,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 
 - **通知**：webhook / Telegram / ServerChan / Web Push；`GET /api/v1/notify/status` 报告各通道结果；ServerChan 免费档每日 5 条由中枢/主机共享（中枢 `BERRY_SERVERCHAN_DAILY_CAP`，默认 0=不限，生产手工设 2；建议安全默认 2 + agent notify 不花）；hub 告警目前只走 Web Push，0 订阅/失败仅 debug 日志（owner-4）。
 - **告警**：hub 已有 runner 离线、prompt 未被取、未配对 turn、ingest lag、5xx、备份/磁盘/站点（host）；已知盲区：accepted 后 `turn.started` 不来、hub 重启后 `online_state` 仍 online、active turn 永久沉默只写 notice、half-open 45s watchdog 无测试（W0-ops）。
-- **升级**：runner 构建只从 tip 发布，canary 机器 + 30 分钟 soak，一次一台；模式 `idle/forced/resume`（默认 resume，会恢复被截断回合的 prompt；`742557c8`/`68fc2a7c`/`f04f9267`）；自动升级不查忙闲是当前风险（P-05）。
+- **升级**：runner 构建只从 tip 发布，canary 机器 + 30 分钟 soak，一次一台；模式 `idle/stalled/drain/forced/resume`（默认 `stalled`，12-30 改：只切没人驱动的回合——已开始、不是在等人、agent 沉默超过 `BERRY_HUB_UPGRADE_CUT_QUIET_MS`（默认 10 分钟）——没答完的把 prompt 记下来在新构建上重发，答过的不重发；正在作答的回合不动，构建 staged 等空闲再换。此前默认 `resume` 会把所有在跑的回合都切掉；`742557c8`/`68fc2a7c`/`f04f9267`）。`drain` 扣住新派发最多 3 分钟（`40264a2f`：此前没有时限，一台机器上有个两小时的回合，别的会话就一直收不到消息）；自动升级不查忙闲是当前风险（P-05）。
 - **部署**：`deploy-hub.sh`/`deploy-web.sh` 从 tip 干净树构建 → 迁移预检 → 健康门禁 → 自动回滚 → 台账；回滚只换二进制不碰库；部署窗口 10:00–12:00/15:00–18:00 北京目前仅文档，未强制/未记录（W7-4）；`prod-smoke.py` 未接 hub-swap（建议 opt-in）；主机优雅关闭/交换路径已有（`c98a26e8`/`26057e52`/`801b0da8`）。
 
 ### 3.17 DSH fork/rewind 与 seedHistory（定案）

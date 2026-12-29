@@ -131,16 +131,16 @@ describe('Agent update feedback', () => {
         expect(install).toHaveBeenCalledTimes(1)
     })
 
-    it.each(['resume', 'idle', 'forced'] as const)('sends the %s mode when chosen', async mode => {
+    it.each(['resume', 'idle', 'forced', 'stalled'] as const)('sends the %s mode when chosen', async mode => {
         const { result, install } = setup(machine())
         await act(() => result.current.start(undefined, mode))
         expect(install).toHaveBeenCalledWith('laptop', { mode })
     })
 
-    it('defaults to force update and resume', async () => {
+    it('defaults to cutting the stalled turns only', async () => {
         const { result, install } = setup(machine())
         await act(() => result.current.start())
-        expect(install).toHaveBeenCalledWith('laptop', { mode: 'resume' })
+        expect(install).toHaveBeenCalledWith('laptop', { mode: 'stalled' })
     })
 
     it('keeps a legacy acknowledgement pending through duplicate clicks until registration', async () => {

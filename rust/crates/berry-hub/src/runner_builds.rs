@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 use crate::error::ApiError;
 use crate::files::read_limited_body;
 use crate::http::require_client;
-use crate::state::{AppState, now_ms, runner_request};
+use crate::state::{ActiveTurn, AppState, now_ms, runner_request};
 
 /// The most one build may be: a runner is some tens of megabytes.
 const MAX_BUILD_BYTES: u64 = 256 * 1024 * 1024;
@@ -537,8 +537,10 @@ pub struct UpgradeRunnerBody {
     /// on it; `forced` after its running turns are cancelled — the
     /// administrator chose interruption over waiting; `resume` is `forced`
     /// and the interrupted turns' prompts are sent again once the runner is
-    /// back on the new build. **Omitted means `resume`** — an update asked
-    /// for is brought in now and the turns it cuts are continued.
+    /// back on the new build; `stalled` is `resume` for the turns nobody is
+    /// driving only, and `idle` for a turn at work. **Omitted means
+    /// `stalled`** — an update asked for is brought in without cutting a
+    /// turn that is at work.
     #[serde(default)]
     pub mode: Option<String>,
 }
@@ -560,11 +562,11 @@ async fn upgrade_runner(
     let caller = require_client(&state, &headers).await?;
     crate::auth::require_admin(&caller)?;
     let body = crate::http::parse_json(body)?;
-    let mode = body.mode.as_deref().map(str::trim).unwrap_or("resume");
-    if !matches!(mode, "idle" | "drain" | "forced" | "resume") {
+    let mode = body.mode.as_deref().map(str::trim).unwrap_or("stalled");
+    if !matches!(mode, "idle" | "drain" | "stalled" | "forced" | "resume") {
         return Err(ApiError::bad_request(
             "invalid_request",
-            "mode must be idle, drain, forced or resume",
+            "mode must be idle, drain, stalled, forced or resume",
         ));
     }
     state
@@ -592,19 +594,48 @@ async fn upgrade_runner(
     // `forced`: what runs on the machine is stopped first, so the runner has
     // nothing to wait for. The prompts are the hub's own to settle after.
     // `resume` does the same and remembers what each cut turn was asked to
-    // do, to send again once the runner is on the new build.
+    // do, to send again once the runner is on the new build. `stalled` cuts
+    // only the turns nobody is driving — started, not waiting on the person,
+    // and with no word from the agent for `BERRY_HUB_UPGRADE_CUT_QUIET_MS`
+    // — and keeps the prompt of each to send again, unless it had answered
+    // already (nothing of it is lost, and sending it again would be a second
+    // answer). A turn at work is left alone: the build is staged for its
+    // runner, as under `idle`.
     let mut cancelled_turns = 0usize;
     let mut resume_ids: Vec<i64> = Vec::new();
-    if mode == "forced" || mode == "resume" {
-        let busy: Vec<String> = state.active_turns.read().await.keys().cloned().collect();
-        for session_id in busy {
+    let cut_all = matches!(mode, "forced" | "resume");
+    let cut_stalled = mode == "stalled" && state.config.upgrade_cut_quiet_ms > 0;
+    if cut_all || cut_stalled {
+        let quiet_ms = state.config.upgrade_cut_quiet_ms;
+        let busy: Vec<(String, ActiveTurn)> = state
+            .active_turns
+            .read()
+            .await
+            .iter()
+            .map(|(session_id, turn)| (session_id.clone(), turn.clone()))
+            .collect();
+        for (session_id, turn) in busy {
             let Ok(Some(session)) = state.store.get_session(&session_id).await else {
                 continue;
             };
             if session.machine_id.as_deref() != Some(id.as_str()) {
                 continue;
             }
-            let resume = if mode == "resume" {
+            let resume = if cut_stalled {
+                let Some(silence) =
+                    crate::turn_notices::silence(&state, &session.id, &turn, now_ms()).await
+                else {
+                    continue;
+                };
+                if silence.silent_ms < quiet_ms {
+                    continue;
+                }
+                if silence.answered {
+                    None
+                } else {
+                    resume_of_turn(&state, &session.id).await
+                }
+            } else if mode == "resume" {
                 resume_of_turn(&state, &session.id).await
             } else {
                 None

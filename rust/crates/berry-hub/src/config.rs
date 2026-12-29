@@ -58,6 +58,10 @@ pub const DEFAULT_RUNNER_UPGRADE_TICK_MS: u64 = 120_000;
 /// Twice a runner's own three minutes: a runner that speaks of a silent turn
 /// has done so by then (`turn_notices.rs`).
 pub const DEFAULT_HUB_TURN_STALL_MS: u64 = 360_000;
+
+/// `BERRY_HUB_UPGRADE_CUT_QUIET_MS`: ten minutes without a word from the
+/// agent is a turn nobody is driving, to an upgrade's `stalled` mode.
+pub const DEFAULT_UPGRADE_CUT_QUIET_MS: u64 = 600_000;
 /// The agent renames the session at the end of every turn unless the hub is
 /// told otherwise (`BERRY_HUB_AUTO_TITLE_PER_TURN`): what the old hub ran
 /// with, and what keeps a list saying what each conversation is about now.
@@ -262,6 +266,12 @@ pub struct Config {
     /// times at most; a turn waiting on the person is not silent. `0` disables
     /// it (`turn_notices.rs`).
     pub hub_turn_stall_ms: u64,
+    /// `BERRY_HUB_UPGRADE_CUT_QUIET_MS` (default 600000): the `stalled` mode
+    /// of an upgrade cuts only the turns nobody is driving — started, not
+    /// waiting on the person, and with no word from the agent this long — and
+    /// leaves a turn at work alone (the build is staged for its runner
+    /// instead). `0` cuts nothing, as `idle` (`runner_builds.rs`).
+    pub upgrade_cut_quiet_ms: u64,
     /// `BERRY_HUB_AUTO_TITLE_PER_TURN` (default on): an agent that renames
     /// through a tool (Claude) is told to rewrite the session title at the end
     /// of every turn; off, only when the goal changes substantially
@@ -389,6 +399,7 @@ impl fmt::Debug for Config {
             .field("session_tasks_tick_ms", &self.session_tasks_tick_ms)
             .field("runner_upgrade_tick_ms", &self.runner_upgrade_tick_ms)
             .field("hub_turn_stall_ms", &self.hub_turn_stall_ms)
+            .field("upgrade_cut_quiet_ms", &self.upgrade_cut_quiet_ms)
             .field("auto_title_per_turn", &self.auto_title_per_turn)
             .field("runner_upgrade_soak_ms", &self.runner_upgrade_soak_ms)
             .field("runner_canary_machines", &self.runner_canary_machines)
@@ -533,6 +544,10 @@ impl Config {
             env_non_empty("BERRY_HUB_TURN_STALL_MS"),
             DEFAULT_HUB_TURN_STALL_MS,
         );
+        let upgrade_cut_quiet_ms = parse_non_negative_u64(
+            env_non_empty("BERRY_HUB_UPGRADE_CUT_QUIET_MS"),
+            DEFAULT_UPGRADE_CUT_QUIET_MS,
+        );
         let auto_title_per_turn = parse_on_off(
             env_non_empty("BERRY_HUB_AUTO_TITLE_PER_TURN"),
             DEFAULT_AUTO_TITLE_PER_TURN,
@@ -627,6 +642,7 @@ impl Config {
             session_tasks_tick_ms,
             runner_upgrade_tick_ms,
             hub_turn_stall_ms,
+            upgrade_cut_quiet_ms,
             auto_title_per_turn,
             runner_upgrade_soak_ms,
             runner_canary_machines,
@@ -857,6 +873,7 @@ mod tests {
             session_tasks_tick_ms: DEFAULT_SESSION_TASKS_TICK_MS,
             runner_upgrade_tick_ms: DEFAULT_RUNNER_UPGRADE_TICK_MS,
             hub_turn_stall_ms: DEFAULT_HUB_TURN_STALL_MS,
+            upgrade_cut_quiet_ms: DEFAULT_UPGRADE_CUT_QUIET_MS,
             auto_title_per_turn: DEFAULT_AUTO_TITLE_PER_TURN,
             runner_upgrade_soak_ms: DEFAULT_RUNNER_UPGRADE_SOAK_MS,
             runner_canary_machines: Vec::new(),
@@ -1026,6 +1043,7 @@ mod tests {
         restore.set("BERRY_BIND_CODE_TTL_MS", "60000");
         restore.set("BERRY_TELEMETRY_MAX_BATCH", "25");
         restore.set("BERRY_MAINTENANCE_DEFAULT_DAYS", "7");
+        restore.set("BERRY_HUB_UPGRADE_CUT_QUIET_MS", "123000");
 
         let config = Config::from_env().expect("config from env");
         assert_eq!(config.auth_rate_limit_max, 7);
@@ -1076,6 +1094,7 @@ mod tests {
         assert_eq!(config.bind_code_ttl_ms, 60000);
         assert_eq!(config.telemetry_max_batch, 25);
         assert_eq!(config.maintenance_default_days, 7);
+        assert_eq!(config.upgrade_cut_quiet_ms, 123000);
         assert_eq!(
             config.notify.webhook_url.as_deref(),
             Some("https://hook.example/notify")

@@ -229,7 +229,7 @@ function SkewRow({ machine, restartBusy, onRestart, clearError, attended }: {
     const { t } = useTranslation()
     const { haptic } = usePlatform()
     const upgrade = useAgentUpgrade(api, machine)
-    const [upgradeMode, setUpgradeMode] = useState<RunnerUpgradeMode>('resume')
+    const [upgradeMode, setUpgradeMode] = useState<RunnerUpgradeMode>('stalled')
     const host = machineDisplayHost(machine)
     const version = machine.metadata?.happyCliVersion
     const newerOnDisk = cliBinaryUpdatedOnDisk(machine.metadata)

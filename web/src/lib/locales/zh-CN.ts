@@ -2186,6 +2186,7 @@ export default {
   'settings.machines.upgradeMode.idle': '空闲更新',
   'settings.machines.upgradeMode.forced': '强制更新但不恢复',
   'settings.machines.upgradeMode.resume': '强制更新且恢复',
+  'settings.machines.upgradeMode.stalled': '只切卡住的回合并恢复',
   'settings.machines.upgradingRunner': '正在升级…',
   'settings.machines.upgradeRunnerFailed': '升级运行器失败。',
   'settings.machines.upgradeRunnerPending': '升级尚未核验完成：{message}',
