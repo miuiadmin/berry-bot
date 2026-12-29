@@ -130,7 +130,6 @@ import { ModelErrorBanner, hasActiveModelError, isBridgeSettling, shouldKeepPend
 import { TeamPanel } from '@/components/TeamPanel'
 import { SessionStatusPanel } from '@/components/SessionStatusPanel'
 import { buildSessionStatusData } from '@/chat/sessionStatus'
-import { GoalModeBanner, useGoalModeTransitionBanner } from '@/components/AssistantChat/GoalModeBanner'
 import { usePlatform } from '@/hooks/usePlatform'
 import { getToolCardDisplayPresentation, useToolCardDisplayMode } from '@/hooks/useToolCardDisplayMode'
 import { useConciseChatMode } from '@/hooks/useConciseChatMode'
@@ -2086,11 +2085,6 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
             reconciled.blocks
         ]
     )
-    // Transient floating banner for goal-mode transitions (entered / exited /
-    // cleared). Complements — never replaces — the persistent goal section in
-    // the SessionStatusPanel above.
-    const goalModeBanner = useGoalModeTransitionBanner(reduced.latestGoal)
-
     // What is parked in the queue: sent, and the agent has not taken it. Read here for the stop's
     // notice (how many, and sending them), which is drawn outside the rows' own actions.
     const parked = useParked(props.session.id)
@@ -3041,8 +3035,6 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
                                 />
                             ) : null}
                         </div>
-
-                        <GoalModeBanner banner={goalModeBanner.banner} onDismiss={goalModeBanner.dismiss} />
 
                         <HappyComposer
                         focusInputRef={focusComposerRef}
