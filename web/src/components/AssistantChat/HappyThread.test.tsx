@@ -20,9 +20,11 @@ import {
     shouldRenderScrollToBottomButton,
     shouldShowScrollToBottomButton,
     ThreadMessagesById,
+    THREAD_RENDER_PRELOAD_PX,
     THREAD_RENDER_WINDOW_ROWS,
     initialThreadRenderStart,
     threadIdMatchesSourceMessage,
+    threadWindowGuardInReach,
     type ThreadRenderWindowHandle,
 } from '@/components/AssistantChat/HappyThread'
 import { AssistantRuntimeProvider, useAuiState, useExternalStoreRuntime } from '@assistant-ui/react'
@@ -394,6 +396,17 @@ describe('thread render window helpers', () => {
         expect(threadIdMatchesSourceMessage('agent-text:session:1:0', 'session:1')).toBe(true)
         expect(threadIdMatchesSourceMessage('tool-call:call-1', 'call-1')).toBe(true)
         expect(threadIdMatchesSourceMessage('agent-text:session:2:0', 'session:1')).toBe(false)
+    })
+
+    it('expands the window only as the guard approaches the viewport from above', () => {
+        const viewportTop = 100
+        // Deep in the loaded tail: the guard is far above the viewport.
+        expect(threadWindowGuardInReach(viewportTop - THREAD_RENDER_PRELOAD_PX - 1_000, viewportTop)).toBe(false)
+        expect(threadWindowGuardInReach(viewportTop - THREAD_RENDER_PRELOAD_PX - 1, viewportTop)).toBe(false)
+        // Within the preload margin, at the top, or (short content) below it.
+        expect(threadWindowGuardInReach(viewportTop - THREAD_RENDER_PRELOAD_PX, viewportTop)).toBe(true)
+        expect(threadWindowGuardInReach(viewportTop - 20, viewportTop)).toBe(true)
+        expect(threadWindowGuardInReach(viewportTop + 200, viewportTop)).toBe(true)
     })
 })
 

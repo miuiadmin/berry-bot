@@ -684,6 +684,21 @@ export function initialThreadRenderStart(total: number, windowRows: number = THR
     return Math.max(0, total - Math.max(1, windowRows))
 }
 
+/**
+ * Whether the guard above the mounted rows is close enough to the viewport to
+ * take another step upward. The guard sits at the top of the content, so while
+ * the reader is deep in the loaded window its rect top is far ABOVE the
+ * viewport (negative offset) and it must not trigger; it comes into reach as
+ * the reader scrolls up and its top approaches the viewport from above.
+ */
+export function threadWindowGuardInReach(
+    guardTop: number,
+    viewportTop: number,
+    preloadPx: number = THREAD_RENDER_PRELOAD_PX,
+): boolean {
+    return guardTop >= viewportTop - preloadPx
+}
+
 export type ThreadRenderWindowHandle = {
     /** True while rows above the mounted window remain in the loaded messages. */
     isPartial(): boolean
@@ -910,7 +925,7 @@ export function ThreadMessagesById({
             if (stateRef.current.start <= 0) return
             const viewportRect = viewport.getBoundingClientRect()
             const guardRect = guard.getBoundingClientRect()
-            if (guardRect.top > viewportRect.top + THREAD_RENDER_PRELOAD_PX) return
+            if (!threadWindowGuardInReach(guardRect.top, viewportRect.top)) return
             const now = Date.now()
             const elapsed = now - lastAutoExpandAtRef.current
             if (elapsed < THREAD_RENDER_EXPAND_GAP_MS) {
