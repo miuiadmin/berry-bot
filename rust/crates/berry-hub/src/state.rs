@@ -164,6 +164,14 @@ pub struct SuspendedTurn {
     pub since_ms: i64,
 }
 
+/// A prompt the hub handed out, of which it has not heard the turn's
+/// `turn.started`.
+#[derive(Debug, Clone)]
+pub struct HandedOut {
+    pub message_id: String,
+    pub at_ms: i64,
+}
+
 /// A request the hub made of a runner over its socket, waiting for the
 /// frame that carries its id.
 type PendingRunnerRequests =
@@ -197,8 +205,18 @@ pub struct AppState {
     pub session_restarts: Arc<crate::session_restarts::RestartRuns>,
     /// For a runner connection whose hello named its running turns and that
     /// promises a `runner.spool_drained` signal: what the signal settles,
-    /// keyed by connection id.
+    /// keyed by connection id. A connection in here is handed no prompt
+    /// until its signal comes ([`AppState::is_replaying_spool`]).
     pub awaiting_spool_drain: Arc<std::sync::Mutex<HashMap<u64, PendingSpoolDrain>>>,
+    /// The prompts the hub handed out, by session and by the turn it numbered
+    /// for each, of which it has not heard the `turn.started`. A turn is
+    /// tracked by `active_turns` while its connection is up; a connection
+    /// that goes takes its unaccepted prompt back — which the runner may have
+    /// accepted all the same, its receipt going with the connection — and
+    /// with the placeholder goes the only note of which prompt the turn runs.
+    /// The turn's `turn.started`, heard later in a replay, finds it here.
+    /// Kept no longer than a day.
+    pub handed_out: Arc<std::sync::Mutex<HashMap<(String, String), HandedOut>>>,
     /// For each session's active turn: the turn id and when its prompt was
     /// sent (the prompt row's `created_at`, read at `turn.started`) — the
     /// prompt start of the hub-side first-live metric (`residual-latency-9`).
@@ -363,6 +381,7 @@ impl AppState {
             suspended_turns: Arc::new(RwLock::new(HashMap::new())),
             session_restarts: Arc::new(crate::session_restarts::RestartRuns::default()),
             awaiting_spool_drain: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            handed_out: Arc::new(std::sync::Mutex::new(HashMap::new())),
             turn_prompt_at: Arc::new(std::sync::Mutex::new(HashMap::new())),
             turn_first_live_seen: Arc::new(std::sync::Mutex::new(HashMap::new())),
             client_stopped_turns: Arc::new(std::sync::Mutex::new(HashMap::new())),
@@ -443,6 +462,47 @@ impl AppState {
 
     pub fn next_conn_id(&self) -> u64 {
         self.next_conn_id.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Whether connection `conn_id` said hello and has not said yet that its
+    /// offline spool is drained: what the runner did while the two were
+    /// apart is still on its way, and the hub has not heard what became of
+    /// the prompts it handed out before. Such a connection is handed no
+    /// prompt until it does.
+    pub fn is_replaying_spool(&self, conn_id: u64) -> bool {
+        self.awaiting_spool_drain
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains_key(&conn_id)
+    }
+
+    /// Note the prompt handed out under `turn_id`, until its `turn.started`
+    /// is heard. What has been in for a day is let go of here.
+    pub fn note_handed_out(&self, session_id: &str, turn_id: &str, message_id: &str) {
+        let mut handed = self
+            .handed_out
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let now = now_ms();
+        let before = now - crate::queue::UNTAKEN_PROMPT_MAX_AGE_MS;
+        handed.retain(|_, handed| handed.at_ms > before);
+        handed.insert(
+            (session_id.to_string(), turn_id.to_string()),
+            HandedOut {
+                message_id: message_id.to_string(),
+                at_ms: now,
+            },
+        );
+    }
+
+    /// The prompt handed out under `turn_id`, if the hub has not heard of
+    /// that turn yet; forgotten on the way out.
+    pub fn take_handed_out(&self, session_id: &str, turn_id: &str) -> Option<String> {
+        self.handed_out
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&(session_id.to_string(), turn_id.to_string()))
+            .map(|handed| handed.message_id)
     }
 
     /// Generate a short unique id with a prefix and an unpredictable random

@@ -542,50 +542,77 @@ async fn handle_frame(
     }
 }
 
-/// The runner's offline spool is exhausted: now settle the turns its hello
-/// did not name and mark its background tasks lost, exactly as if the fixed
+/// The runner's offline spool is exhausted: settle the turns its hello did
+/// not name and mark its background tasks lost, exactly as if the fixed
 /// settle delay had elapsed — but at the moment the last replayed event is
 /// in, with no window for a replayed `turn.ended` to duplicate the end.
+/// Heard, the connection is one prompts can go to again: what the machine's
+/// sessions have queued goes out then, in its turn.
 async fn handle_spool_drained(
     state: &AppState,
     conn_id: u64,
     out_tx: &mpsc::Sender<String>,
     id: Option<String>,
 ) -> bool {
-    let pending = state
-        .awaiting_spool_drain
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .remove(&conn_id);
-    if let Some(pending) = pending {
-        let current = state
-            .runners
-            .read()
-            .await
-            .get(&pending.machine_id)
-            .map(|handle| handle.conn_id);
-        if current == Some(conn_id) {
-            crate::queue::mark_runner_background_lost(
-                state,
-                &pending.machine_id,
-                &pending.background_alive,
-                "runner_reconnected",
-            )
-            .await;
-            crate::queue::end_turns_the_runner_no_longer_runs(
-                state,
-                &pending.machine_id,
-                &pending.alive,
-                pending.connected_at,
-                Some(conn_id),
-            )
-            .await;
-        }
+    let pending = {
+        state
+            .awaiting_spool_drain
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&conn_id)
+            .cloned()
+    };
+    let Some(pending) = pending else {
+        return match id {
+            Some(id) => send_value(out_tx, &rpc_result(&id, json!({"ok": true}))).await,
+            None => true,
+        };
+    };
+    let current = state
+        .runners
+        .read()
+        .await
+        .get(&pending.machine_id)
+        .map(|handle| handle.conn_id);
+    let heard = current == Some(conn_id);
+    if heard {
+        crate::queue::mark_runner_background_lost(
+            state,
+            &pending.machine_id,
+            &pending.background_alive,
+            "runner_reconnected",
+        )
+        .await;
+        // Still a connection the hub has not heard, so the settling hands
+        // nothing out itself: that is done below, once it is heard and the
+        // signal is answered.
+        crate::queue::end_turns_the_runner_no_longer_runs(
+            state,
+            &pending.machine_id,
+            &pending.alive,
+            pending.connected_at,
+            Some(conn_id),
+        )
+        .await;
     }
-    match id {
+    let keep = match id {
         Some(id) => send_value(out_tx, &rpc_result(&id, json!({"ok": true}))).await,
         None => true,
+    };
+    if heard && keep {
+        // Heard, from this moment: the connection leaves the map and the
+        // machine's queues are read under one hold of the gate, so a prompt
+        // posted while it was still waiting is either one of them or goes
+        // straight to it.
+        let _gate = state.queue_gate.lock().await;
+        state
+            .awaiting_spool_drain
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&conn_id);
+        crate::queue::dispatch_machine_queues_locked(state, &pending.machine_id).await;
     }
+    keep
 }
 
 fn hub_welcome(state: &AppState) -> HubWelcome {
@@ -695,6 +722,53 @@ async fn handle_hello(
     if !keep {
         return false;
     }
+    // What the runner says it still runs, and whether it will say when its
+    // offline spool is drained — both read before the runner can be handed
+    // anything, because the second decides whether it is handed anything
+    // yet: a connection that has not said that is one the hub has not
+    // heard (`AppState::is_replaying_spool`).
+    // The background tasks still listed for its sessions are only as alive as
+    // the turns it says it is running; the rest went with whatever the runner
+    // went through before this hello (a restart, a lost process). A runner
+    // that reports no turns keeps none.
+    let alive: Vec<String> = hello
+        .active_turns
+        .iter()
+        .flatten()
+        .map(|turn| turn.session_id.clone())
+        .collect();
+    // A warm agent process keeps its background jobs across turns: a session
+    // the hello names there keeps its tasks alive even with no open turn.
+    let mut background_alive = alive.clone();
+    for session_id in hello.background_sessions.iter().flatten() {
+        if !background_alive.contains(session_id) {
+            background_alive.push(session_id.clone());
+        }
+    }
+    let signals_spool_drained =
+        crate::availability::advertised_spool_drained(hello.capabilities.as_ref());
+    if signals_spool_drained && hello.active_turns.is_some() {
+        // The runner will tell us when its offline spool is drained; until
+        // then a turn it did not name may still end by its own replayed
+        // `turn.ended`, and a prompt the hub has back in its queue may turn
+        // out to have run. Background loss, the hub-written ends and every
+        // prompt of the machine wait for that signal instead of a fixed
+        // delay — so it is noted here, before the connection is registered:
+        // a prompt can go out the moment it is.
+        state
+            .awaiting_spool_drain
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(
+                conn_id,
+                crate::state::PendingSpoolDrain {
+                    machine_id: machine_id.clone(),
+                    alive: alive.clone(),
+                    background_alive: background_alive.clone(),
+                    connected_at,
+                },
+            );
+    }
     // Register the runner only *after* its welcome response is on the wire:
     // commands dispatched by concurrent HTTP requests must queue behind the
     // handshake response, otherwise the runner (which ignores notifications
@@ -736,7 +810,9 @@ async fn handle_hello(
     // A fresh hello replaces any previous connection for this machine: clear
     // stale active tracking, put back the turns this runner says it is still
     // running, and try to dispatch the head of each session's queue (runner
-    // reconnect auto-dispatch).
+    // reconnect auto-dispatch). For a connection that has not said its spool
+    // is drained, that try hands out nothing: its queues go out with the
+    // signal (`handle_spool_drained`).
     crate::queue::dispatch_queue_for_machine(
         state,
         &machine_id,
@@ -752,45 +828,7 @@ async fn handle_hello(
         crate::availability::advertised_build_sha256(hello.capabilities.as_ref()).as_deref(),
     )
     .await;
-    // The background tasks still listed for its sessions are only as alive as
-    // the turns it says it is running; the rest went with whatever the runner
-    // went through before this hello (a restart, a lost process). A runner
-    // that reports no turns keeps none.
-    let alive: Vec<String> = hello
-        .active_turns
-        .iter()
-        .flatten()
-        .map(|turn| turn.session_id.clone())
-        .collect();
-    // A warm agent process keeps its background jobs across turns: a session
-    // the hello names there keeps its tasks alive even with no open turn.
-    let mut background_alive = alive.clone();
-    for session_id in hello.background_sessions.iter().flatten() {
-        if !background_alive.contains(session_id) {
-            background_alive.push(session_id.clone());
-        }
-    }
-    let signals_spool_drained =
-        crate::availability::advertised_spool_drained(hello.capabilities.as_ref());
-    if signals_spool_drained && hello.active_turns.is_some() {
-        // The runner will tell us when its offline spool is drained; until
-        // then a turn it did not name may still end by its own replayed
-        // `turn.ended`. Background loss and the hub-written ends wait for
-        // that signal instead of a fixed delay.
-        state
-            .awaiting_spool_drain
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(
-                conn_id,
-                crate::state::PendingSpoolDrain {
-                    machine_id: machine_id.clone(),
-                    alive,
-                    background_alive,
-                    connected_at,
-                },
-            );
-    } else {
+    if !signals_spool_drained || hello.active_turns.is_none() {
         // A runner that does not signal spool drain (or that reports no turns):
         // the background tasks alive are those of the sessions it named as
         // running a turn or still running a job outside one.

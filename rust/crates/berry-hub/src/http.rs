@@ -3512,10 +3512,16 @@ pub async fn dispatch_prompt(
         // a mismatch stays 409 runner_unavailable / agent_unsupported.
         Some(runner_for_session(state, &session).await?.1)
     };
+    // A runner that came back but has not said yet that its offline spool
+    // is drained takes no prompt now either: what it did while apart is still
+    // on its way, and a prompt is handed out only once the hub has heard it.
+    // This one goes out after that, in its turn
+    // (`queue::dispatch_machine_queues_locked`).
+    let ready = online_runner
+        .as_ref()
+        .is_some_and(|runner| !state.is_replaying_spool(runner.conn_id));
 
-    let response = if online_runner.is_none()
-        || crate::queue::active_turn(state, session_id).await.is_some()
-    {
+    let response = if !ready || crate::queue::active_turn(state, session_id).await.is_some() {
         crate::queue::enqueue_prompt_locked(
             state,
             &session,
@@ -3527,7 +3533,7 @@ pub async fn dispatch_prompt(
         )
         .await?
     } else {
-        let runner = online_runner.expect("an online runner was checked above");
+        let runner = online_runner.expect("a runner that takes prompts was checked above");
         let command_id = match command_id {
             Some(id) if !id.trim().is_empty() => id.to_string(),
             _ => state.gen_id("cmd"),
@@ -3552,6 +3558,10 @@ pub async fn dispatch_prompt(
             Some(cid) if !cid.trim().is_empty() => cid.to_string(),
             _ => state.gen_id("msg"),
         };
+        // Remembered past the placeholder: should its connection go and the
+        // prompt come back as never accepted, the turn's `turn.started` —
+        // heard later, in a replay — still says which prompt it runs.
+        state.note_handed_out(session_id, &turn_id, &msg_id);
         // Install the active placeholder before sending so a fast `turn.started`
         // updates it (and notes that the agent took `msg_id`) and a second
         // prompt queues behind it.

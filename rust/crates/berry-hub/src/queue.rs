@@ -4,10 +4,15 @@
 //! immediate dispatch path (no hub events, state `dispatched`). When a turn is
 //! active the prompt is queued in the durable `session_prompt_queue` table
 //! (`prompt.queued`), and the queue head is dispatched (`prompt.consumed` +
-//! `hub.command.prompt`) as soon as the active turn ends. Because the queue is
-//! persisted in MySQL it survives a hub restart: a fresh hub sees the queued
-//! rows via `GET .../queue` and dispatches the head on runner `runner.hello`
-//! (or the next `turn.ended`).
+//! `hub.command.prompt`) as soon as the active turn ends. A prompt posted
+//! while its machine has no runner is queued the same way, and so is one
+//! posted to a runner that came back but has not said yet that its offline
+//! spool is drained — the hub hears first what became of what it handed out
+//! before. Because the queue is persisted in MySQL it survives a hub
+//! restart: a fresh hub sees the queued rows via `GET .../queue` and
+//! dispatches the head when the runner says its spool is drained (on its
+//! `runner.hello` for a runner that does not say it; or at the next
+//! `turn.ended`).
 //!
 //! Lock discipline: `active_turns` and `stale_turns` are only held for short
 //! synchronous sections — never across `.await` on I/O or a channel send.
@@ -566,6 +571,7 @@ pub async fn steer_queued_prompt(
         stale.entry(session_id.clone()).or_default().push(old_id);
     }
     sync_active_turn(state, session_id).await;
+    state.note_handed_out(session_id, &turn_id, &item.client_message_id);
 
     // 1. Cancel the currently running turn (reason `steer`).
     if let Some(frame) = &cancel_frame
@@ -738,6 +744,40 @@ pub async fn dispatch_next_queued(state: &AppState, session_id: &str) {
     dispatch_next_queued_locked(state, session_id).await;
 }
 
+/// Hand out what the sessions of `machine_id` have in their queues — each
+/// one that is idle and has a runner to take it. What a connection is given
+/// once it has said its offline spool is drained
+/// (`ws_runner::handle_spool_drained`): until then it was handed nothing, and
+/// what the settling put back is at the head of these queues.
+///
+/// Caller must hold `state.queue_gate`, and must have taken the connection
+/// out of `awaiting_spool_drain` under the same hold: a prompt posted while
+/// the connection was still waiting is queued under the gate, on a look at
+/// that map — taken after it, under one hold, nothing can be queued for a
+/// connection this has already looked at (it was, and sat for the
+/// reconciler's next round: 2026-12-29).
+pub async fn dispatch_machine_queues_locked(state: &AppState, machine_id: &str) {
+    let queued = match state.store.sessions_with_queued_prompts().await {
+        Ok(sessions) => sessions,
+        Err(err) => {
+            tracing::warn!(error = %err, machine_id, "could not list the sessions with queued prompts");
+            return;
+        }
+    };
+    if queued.is_empty() {
+        return;
+    }
+    let mine: HashSet<String> = machine_session_ids(state, machine_id)
+        .await
+        .into_iter()
+        .collect();
+    for session_id in queued {
+        if mine.contains(&session_id) {
+            dispatch_next_queued_locked(state, &session_id).await;
+        }
+    }
+}
+
 /// Peek the head, confirm an online runner exists, then remove the head from
 /// the DB and dispatch it. Peeking before the destructive step keeps the queue
 /// intact when no runner is online; the removal is confirmed by
@@ -811,6 +851,16 @@ async fn dispatch_next_queued_locked(state: &AppState, session_id: &str) {
         let Ok((_, runner)) = runner_for_session(state, &session).await else {
             return;
         };
+        // A runner that has not said yet that its offline spool is drained
+        // is handed nothing. What it did while apart is still on its way —
+        // among it the turn that may have taken a prompt this hub has back in
+        // the queue — and the settling that follows that signal is what
+        // decides what is really left to run. Until then the queue waits, as
+        // when the machine is away (`dispatch_machine_queues_locked` hands it
+        // out).
+        if state.is_replaying_spool(runner.conn_id) {
+            return;
+        }
         let now = now_ms();
         let (turn_number, turn_id) = crate::http::next_turn_identity(state, session_id).await;
         let params = PromptCommandParams {
@@ -869,6 +919,10 @@ async fn dispatch_next_queued_locked(state: &AppState, session_id: &str) {
             tracing::warn!(error = %err, session_id = %session_id, "failed to re-sequence dispatched queued prompt");
         }
 
+        // Remembered past the placeholder: should its connection go and the
+        // prompt come back as never accepted, the turn's `turn.started` —
+        // heard later, in a replay — still says which prompt it runs.
+        state.note_handed_out(session_id, &turn_id, &item.client_message_id);
         // Install the active placeholder under the gate.
         {
             let mut guard = state.active_turns.write().await;
@@ -1739,12 +1793,21 @@ async fn observe_turn_event(state: &AppState, session_id: &str, event: &BerryEve
                     started: false,
                     conn_id: None,
                 });
-            entry.turn_id = turn_id;
+            entry.turn_id = turn_id.clone();
             entry.started_at_ms = started;
             entry.started = true;
             let prompt_message_id = entry.prompt_message_id.take();
             let turn_key = entry.turn_id.clone();
             drop(guard);
+            // With no placeholder for the turn, or one holding no prompt —
+            // its connection went and the prompt came back as never accepted,
+            // which the runner may have accepted all the same — the hub's own
+            // note of what it handed out under this turn says which prompt it
+            // runs. Heard of, the note is gone.
+            let handed_out = turn_id
+                .as_deref()
+                .and_then(|turn_id| state.take_handed_out(session_id, turn_id));
+            let prompt_message_id = prompt_message_id.or(handed_out);
             // The prompt's own timestamp starts the first-live metric
             // (`residual-latency-9`): it is read once here, at the turn's
             // start, and the first live delta compares against it.

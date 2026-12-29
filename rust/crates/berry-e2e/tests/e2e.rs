@@ -73,15 +73,18 @@ async fn hub_runner_mock_agent_roundtrip() {
     }
     assert!(subscribed, "client did not receive hub.subscribed");
 
-    // Start runner with the mock ACP agent, and wait until the hub has it:
-    // this is the round trip of a prompt sent to a machine that is there. One
-    // sent before the runner is up waits in the queue instead, goes out on
-    // its hello, and opens with `prompt.queued` — its own path, covered by
-    // berry-hub's `a_prompt_queued_while_the_machine_was_away_runs_once`.
+    // Start runner with the mock ACP agent, and wait until the hub has it.
+    // A prompt goes straight to a runner the hub has heard — one connected
+    // long enough to have said its offline spool is drained. In the moment
+    // after a runner comes up the hub is still waiting for that word, and a
+    // prompt sent then waits in the queue and goes out with it, opening with
+    // `prompt.queued`. This round trip reads the same either way; that
+    // nothing goes out before the word is berry-hub's
+    // `a_prompt_queued_while_the_machine_was_away_runs_once`.
     let _runner = spawn_runner(&bins, port, "m-e2e");
     wait_machine_state(&http, &base_http, "m-e2e", true).await;
 
-    // Dispatch a prompt.
+    // Send a prompt.
     let mut dispatched = false;
     for _ in 0..80 {
         let resp = http
@@ -134,10 +137,7 @@ async fn hub_runner_mock_agent_roundtrip() {
         .map(|e| e["payload"]["type"].as_str().unwrap_or("").to_string())
         .collect();
     assert_eq!(
-        types
-            .iter()
-            .find(|t| t.as_str() != "session.title.changed")
-            .map(String::as_str),
+        run_opens_at(&types),
         Some("turn.started"),
         "types={types:?}"
     );
@@ -662,10 +662,7 @@ async fn hub_runner_permission_roundtrip() {
         .map(|e| e["payload"]["type"].as_str().unwrap_or("").to_string())
         .collect();
     assert_eq!(
-        types
-            .iter()
-            .find(|t| t.as_str() != "session.title.changed")
-            .map(String::as_str),
+        run_opens_at(&types),
         Some("turn.started"),
         "types={types:?}"
     );
@@ -1163,10 +1160,7 @@ async fn hub_runner_question_roundtrip() {
         .map(|e| e["payload"]["type"].as_str().unwrap_or("").to_string())
         .collect();
     assert_eq!(
-        types
-            .iter()
-            .find(|t| t.as_str() != "session.title.changed")
-            .map(String::as_str),
+        run_opens_at(&types),
         Some("turn.started"),
         "types={types:?}"
     );
@@ -1323,6 +1317,21 @@ async fn send_prompt_until_accepted(
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
     panic!("prompt {command_id} never dispatched (runner stayed offline?)");
+}
+
+/// Where the run opens: the first event that is neither the title nor — for
+/// a prompt that waited in the queue, as one does in the moment after its
+/// runner comes up — its own `prompt.queued` and `prompt.consumed`.
+fn run_opens_at(types: &[String]) -> Option<&str> {
+    types
+        .iter()
+        .find(|t| {
+            !matches!(
+                t.as_str(),
+                "session.title.changed" | "prompt.queued" | "prompt.consumed"
+            )
+        })
+        .map(String::as_str)
 }
 
 /// Read `hub.event` frames from the client WS into `events` until a
