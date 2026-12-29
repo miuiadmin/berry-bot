@@ -1055,7 +1055,10 @@ async fn dshs_live_stream_shows_what_the_model_writes_as_it_writes_it_and_never_
     streams_are_coherent(&thinking, "reasoning");
 
     // Passing words only: the turn ended on its tool call, which is said
-    // once as a line of the conversation (`turn.ended_without_reply`).
+    // once as a line of the conversation (`turn.ended_without_reply`). Each
+    // retry attempt is said once: they are state changes, not chatter, and
+    // pacing them used to swallow the second (7802b1dd) — which is what
+    // this expected until now.
     let notices: Vec<String> = events
         .iter()
         .filter_map(|event| match &event.payload {
@@ -1071,9 +1074,10 @@ async fn dshs_live_stream_shows_what_the_model_writes_as_it_writes_it_and_never_
         notices,
         vec![
             "DSH model request failed (ECONNRESET: socket hang up); retrying 2/3 in 5s."
-                .to_string()
+                .to_string(),
+            "DSH model request failed; retrying 3/3 in 5s.".to_string(),
         ],
-        "the same thing again at once is not news"
+        "each retry attempt is said once"
     );
     // The bridge's files are gone with the turn. The place is the test's
     // own, so everything in it is this turn's.
