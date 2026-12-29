@@ -28,9 +28,10 @@
 4. [`rust/docs/development.md`](rust/docs/development.md)（**开发与 Worktree 并行基建指南**）
 5. [`rust/docs/README.md`](rust/docs/README.md)（文档地图与写作规范）与 [`rust/docs/architecture.md`](rust/docs/architecture.md)（架构总览）
 6. 任务相关：`rust/docs/protocol-v1.md`、`rust/docs/adr/`、`rust/docs/quickstart.md`、`rust/deploy/README.md`
-7. 演进计划（仓库内与本地知识库同步）：
-   - [`rust/docs/plans/berry-2.0-architecture-plan.md`](rust/docs/plans/berry-2.0-architecture-plan.md)（**Berry 2.0 架构计划**：现役止血清单 W0–W7）
-   - [`rust/docs/plans/berry-2.0-rust-redesign.md`](rust/docs/plans/berry-2.0-rust-redesign.md)（**Berry 2.0 架构计划**：Rust 内核重做方案 Wave 0–6）
+7. 演进计划与统一总账（仓库内唯一真源）：
+   - [`rust/docs/plans/berry-2.0-master-backlog.md`](rust/docs/plans/berry-2.0-master-backlog.md)（**Berry 2.0 统一总账 · Track 0–4**：全仓库 141 份文档唯一归口 Backlog）
+   - [`rust/docs/plans/berry-2.0-architecture-plan.md`](rust/docs/plans/berry-2.0-architecture-plan.md)（**Berry 2.0 架构计划**：现役止血清单 W0–W7 + D1–D13 定案）
+   - [`rust/docs/plans/berry-2.0-rust-redesign.md`](rust/docs/plans/berry-2.0-rust-redesign.md)（**Berry 2.0 架构计划**：Rust 内核重做方案 Wave 0–6 + A1–A6 定案）
    - `~/code/test/文档/技术调研/Berry-近两日提交复盘与避坑-2026-12-29.md`
    - `~/code/test/文档/技术调研/Berry-对话不稳全面复盘-2026-12-29.md`
    - `~/code/test/文档/运维状态/Berry-Rust切流记录-2026-12-27.md`、`未完成事项聚合输入-2026-12-28.md`
@@ -162,7 +163,7 @@
 | 架构宪法（长期不变量） | [`docs/ARCHITECTURE_CONSTITUTION.md`](docs/ARCHITECTURE_CONSTITUTION.md) |
 | 版本与 API 版本 | [`docs/VERSIONING.md`](docs/VERSIONING.md) |
 | Web 开发说明 | [`web/README.md`](web/README.md) |
-| **Berry 2.0 架构计划** | [rust/docs/plans/berry-2.0-architecture-plan.md](rust/docs/plans/berry-2.0-architecture-plan.md)（W0–W7 缺口/修复清单）、[rust/docs/plans/berry-2.0-rust-redesign.md](rust/docs/plans/berry-2.0-rust-redesign.md)（内核重做方案） |
+| **Berry 2.0 统一总账 & 架构计划** | [`rust/docs/plans/berry-2.0-master-backlog.md`](rust/docs/plans/berry-2.0-master-backlog.md)（Track 0–4 唯一总账）、[`berry-2.0-architecture-plan.md`](rust/docs/plans/berry-2.0-architecture-plan.md)（W0–W7）、[`berry-2.0-rust-redesign.md`](rust/docs/plans/berry-2.0-rust-redesign.md)（Wave 0–6） |
 | 本地避坑/复盘 | `~/code/test/文档/技术调研/Berry-近两日提交复盘与避坑-2026-12-29.md`、`Berry-对话不稳全面复盘-2026-12-29.md` |
 | 切流/遗留 | `~/code/test/文档/运维状态/Berry-Rust切流记录-2026-12-27.md`、`未完成事项聚合输入-2026-12-28.md` |
 | 旧 TS 时代文档归档 | [`docs/archive/README.md`](docs/archive/README.md) |

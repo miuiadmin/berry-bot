@@ -811,9 +811,19 @@ mod tests {
         assert!(!under("/Users/x", "/var/folders/xy/T/x"));
         assert!(!under("/Users/x", "/Users/x/code/test/a.md"));
         assert!(!under("/Users/x", "~/code/test/a.md"));
-        // Relative paths are resolved against the runner's cwd (outside the
-        // fake home), so the valve treats them as outside that home.
-        assert!(under("/Users/x", "relative/path/a.md"));
+        // Relative paths are resolved against the caller's cwd: outside both
+        // the fake home and temp roots they are sensitive; inside a temp
+        // worktree root they are allowed.
+        assert!(is_sensitive_path_with(
+            "relative/path/a.md",
+            Some(Path::new("/Users/other/repo")),
+            Some(Path::new("/Users/x")),
+        ));
+        assert!(!is_sensitive_path_with(
+            "relative/path/a.md",
+            Some(Path::new("/tmp/berry-wt")),
+            Some(Path::new("/Users/x")),
+        ));
         // No home known: the system directories alone.
         assert!(is_sensitive_path_under("/etc/hosts", None));
         assert!(is_sensitive_path_under("/opt/berry/x", None));

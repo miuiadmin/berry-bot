@@ -206,6 +206,7 @@ DOC_FILES = [
     "rust/docs/architecture-constitution.md",
     "rust/docs/development.md",
     "rust/docs/pitfalls.md",
+    "rust/docs/plans/berry-2.0-master-backlog.md",
     "rust/docs/plans/berry-2.0-architecture-plan.md",
     "rust/docs/plans/berry-2.0-rust-redesign.md",
 ]

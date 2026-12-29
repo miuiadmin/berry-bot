@@ -133,7 +133,7 @@ pub fn format_session_receipt_message(
             let mut quote = text.as_str();
             let mut cut = false;
             if quote.chars().count() > SESSION_RECEIPT_MAX_QUOTE_LENGTH {
-                quote = &quote
+                quote = quote
                     .char_indices()
                     .nth(SESSION_RECEIPT_MAX_QUOTE_LENGTH)
                     .map(|(at, _)| &text[..at])
@@ -367,7 +367,7 @@ fn redact_matches(
 /// effort; it guards summaries, not secrets themselves.
 pub fn redact_secrets(text: &str) -> String {
     // A credential named in JSON or YAML style: `"password": "x"`.
-    let text = redact_matches(&text, true, |text, at| {
+    let text = redact_matches(text, true, |text, at| {
         let bytes = text.as_bytes();
         if bytes[at] != b'"' {
             return None;

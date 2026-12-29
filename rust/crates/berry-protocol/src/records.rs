@@ -284,12 +284,12 @@ impl ToolCallRecord {
             meta,
         );
         if incoming.kind != ToolKind::Other {
-            self.kind = incoming.kind.clone();
+            self.kind = incoming.kind;
         }
         if status_rank(&incoming.status) >= status_rank(&self.status)
             && incoming.status != ToolStatus::Pending
         {
-            self.status = incoming.status.clone();
+            self.status = incoming.status;
         }
     }
 }

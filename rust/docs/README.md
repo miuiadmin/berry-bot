@@ -80,7 +80,8 @@
 - **开发与并行基建指南**：[`development.md`](development.md)
 - 架构总览：[`architecture.md`](architecture.md)
 - 协议规范：[`protocol-v1.md`](protocol-v1.md)
-- Berry 2.0 架构计划：[`plans/berry-2.0-architecture-plan.md`](plans/berry-2.0-architecture-plan.md)（W0–W7 现役止血清单）、[`plans/berry-2.0-rust-redesign.md`](plans/berry-2.0-rust-redesign.md)（Rust 内核重做方案 Wave 0–6）
+- **Berry 2.0 统一总账（唯一 Backlog）**：[`plans/berry-2.0-master-backlog.md`](plans/berry-2.0-master-backlog.md)（Track 0–4）
+- Berry 2.0 架构计划：[`plans/berry-2.0-architecture-plan.md`](plans/berry-2.0-architecture-plan.md)（W0–W7 现役止血清单 + D1–D13 定案）、[`plans/berry-2.0-rust-redesign.md`](plans/berry-2.0-rust-redesign.md)（Rust 内核重做方案 Wave 0–6 + A1–A6 定案）
 - 本地研究/计划（不进仓库）：
   - `~/code/test/文档/技术调研/Berry-近两日提交复盘与避坑-2026-12-29.md`
   - `~/code/test/文档/技术调研/Berry-对话不稳全面复盘-2026-12-29.md`

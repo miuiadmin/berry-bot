@@ -104,10 +104,10 @@ pub fn session_dedup_key(row: &SessionListRow) -> Option<String> {
         return None;
     }
     let flavor = meta.flavor.as_deref().unwrap_or("unknown");
-    if MACHINE_LOCAL_AGENT_FLAVORS.contains(&flavor) {
-        if let Some(machine_id) = meta.machine_id.as_deref() {
-            return Some(format!("{flavor}:{machine_id}:{agent_id}"));
-        }
+    if MACHINE_LOCAL_AGENT_FLAVORS.contains(&flavor)
+        && let Some(machine_id) = meta.machine_id.as_deref()
+    {
+        return Some(format!("{flavor}:{machine_id}:{agent_id}"));
     }
     Some(format!("{flavor}:{agent_id}"))
 }
