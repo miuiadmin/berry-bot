@@ -31,6 +31,7 @@ pub(crate) struct Launch {
     tools: Option<SessionHub>,
     title_per_turn: bool,
     title_tool: bool,
+    agent: String,
 }
 
 impl Launch {
@@ -42,6 +43,7 @@ impl Launch {
         tools: Option<SessionHub>,
         title_per_turn: bool,
         title_tool: bool,
+        agent: String,
     ) -> Self {
         Self {
             cwd,
@@ -49,6 +51,7 @@ impl Launch {
             tools,
             title_per_turn,
             title_tool,
+            agent,
         }
     }
 }
@@ -96,6 +99,11 @@ fn launch(args: &[String]) -> Launch {
         tools,
         title_per_turn: session_tools::per_turn_from_env(),
         title_tool: session_tools::title_tool_from_env(),
+        agent: std::env::var(session_tools::AGENT_ENV)
+            .ok()
+            .map(|a| a.trim().to_string())
+            .filter(|a| !a.is_empty())
+            .unwrap_or_else(|| "dsh".to_string()),
         cwd,
     }
 }
@@ -155,7 +163,7 @@ fn tool_list(launch: &Launch) -> Value {
     json!({ "tools": tools })
 }
 
-fn call_tool(name: &str, arguments: &Value, cwd: &Path) -> Value {
+fn call_tool(name: &str, arguments: &Value, cwd: &Path, agent: &str) -> Value {
     if name == "display_image" {
         return display_image(arguments, cwd);
     }
@@ -176,7 +184,7 @@ fn call_tool(name: &str, arguments: &Value, cwd: &Path) -> Value {
             "isError": true
         });
     };
-    match local::lookup_skill(cwd, "dsh", wanted) {
+    match local::lookup_skill(cwd, agent, wanted) {
         Some(skill) => {
             let mut text = format!("Skill: {}", skill.name);
             if let Some(description) = skill.description.as_deref().filter(|d| !d.is_empty()) {
@@ -343,7 +351,7 @@ pub(crate) async fn handle(message: &Value, launch: &Launch) -> Option<Value> {
                 (_, _, name) if session_tools::is_session_tool(name) => fail(format!(
                     "Unknown tool: {name} (served only to a session the hub gave its tools)"
                 )),
-                _ => call_tool(name, &arguments, &launch.cwd),
+                _ => call_tool(name, &arguments, &launch.cwd, &launch.agent),
             })
         }
         "resources/list" => Some(json!({"resources": []})),
@@ -392,6 +400,7 @@ mod tests {
             tools: None,
             title_per_turn: false,
             title_tool: true,
+            agent: "claude".to_string(),
         }
     }
 
@@ -401,6 +410,22 @@ mod tests {
             title_per_turn: per_turn,
             ..plain()
         }
+    }
+
+    #[test]
+    fn skill_lookup_searches_the_launch_agent_s_roots_not_a_hardcoded_flavor() {
+        // A Claude project skill: the bridge must search the launch agent's
+        // roots (.claude/skills), not one hardcoded flavor (.dsh/skills).
+        let dir = std::env::temp_dir().join(format!("berry-skill-flavor-{}", std::process::id()));
+        let skill_dir = dir.join(".claude").join("skills").join("flavor-probe");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::write(skill_dir.join("SKILL.md"), "probe body").unwrap();
+        let found = call_tool("skill_lookup", &json!({"name": "flavor-probe"}), &dir, "claude");
+        assert_eq!(found["isError"], false, "{found}");
+        assert!(found["content"][0]["text"].as_str().unwrap().contains("probe body"));
+        let miss = call_tool("skill_lookup", &json!({"name": "flavor-probe"}), &dir, "dsh");
+        assert_eq!(miss["isError"], true, "dsh roots must not see a Claude-only skill: {miss}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

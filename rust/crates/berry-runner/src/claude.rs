@@ -3176,6 +3176,7 @@ impl ClaudeAdapter {
                             home,
                             hub,
                             tools,
+                            "claude",
                         ) {
                             Ok(config) => {
                                 cmd.arg("--mcp-config").arg(config.path());

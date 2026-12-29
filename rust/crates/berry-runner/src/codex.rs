@@ -4656,6 +4656,8 @@ fn mcp_bridge_config_args(
         format!("mcp_servers.{server}.tools.skill_lookup.approval_mode=\"auto\""),
         "-c".to_string(),
         format!("mcp_servers.{server}.tools.display_image.approval_mode=\"auto\""),
+        "-c".to_string(),
+        format!("mcp_servers.{server}.env.BERRY_AGENT=\"codex\""),
     ];
     // Graded-auto: the peer / self tools run without a prompt; spawning a
     // session is gated (Codex asks the user before calling it).

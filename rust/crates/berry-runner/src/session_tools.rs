@@ -65,6 +65,11 @@ pub const TITLE_PER_TURN_ENV: &str = "BERRY_TITLE_PER_TURN";
 /// (Claude) or hands its own title up (the others): `0` suppresses the tool.
 pub const TITLE_TOOL_ENV: &str = "BERRY_TITLE_TOOL";
 
+/// The agent flavor the bridge serves, so `skill_lookup` searches that agent's
+/// skill roots (Claude's `.claude/skills`, DSH's, ...) instead of one hardcoded
+/// flavor. Absent falls back to `dsh` (the historical default).
+pub const AGENT_ENV: &str = "BERRY_AGENT";
+
 /// The longest title the hub keeps, as it says on every rename.
 const MAX_TITLE_CHARS: usize = 200;
 
@@ -628,11 +633,13 @@ impl McpConfig {
         cwd: &Path,
         hub_url: &str,
         tools: &berry_protocol::SessionTools,
+        agent: &str,
     ) -> std::io::Result<Self> {
         let mut env = Map::new();
         env.insert("BERRY_API_URL".to_string(), json!(hub_url));
         env.insert("BERRY_SESSION_ID".to_string(), json!(session_id));
         env.insert("BERRY_SESSION_TOKEN".to_string(), json!(tools.tool_token));
+        env.insert(AGENT_ENV.to_string(), json!(agent));
         env.insert(
             TITLE_PER_TURN_ENV.to_string(),
             json!(if tools.title_per_turn { "1" } else { "0" }),
@@ -838,6 +845,7 @@ mod tests {
             Path::new("/work/here"),
             "https://hub.example",
             &tools,
+            "claude",
         )
         .unwrap();
         let text = std::fs::read_to_string(config.path()).unwrap();

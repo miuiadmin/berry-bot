@@ -1436,7 +1436,7 @@ fn suffix_prefix_overlap(base: &str, next: &str) -> usize {
 /// without a token; `change_title` is Claude's (the ACP agents hand their own
 /// title up as `session.title.changed`). A bot's home chat is given its token
 /// as a bot instead.
-fn mcp_servers_for(_flavor: Option<&'static str>, cwd: &str, ctx: &TurnContext) -> Value {
+fn mcp_servers_for(flavor: Option<&'static str>, cwd: &str, ctx: &TurnContext) -> Value {
     let Ok(exe) = std::env::current_exe() else {
         return json!([]);
     };
@@ -1450,7 +1450,10 @@ fn mcp_servers_for(_flavor: Option<&'static str>, cwd: &str, ctx: &TurnContext) 
         "--session".to_string(),
         ctx.session_id.clone(),
     ];
-    let mut env: Vec<Value> = Vec::new();
+    let mut env: Vec<Value> = vec![json!({
+        "name": "BERRY_AGENT",
+        "value": flavor.unwrap_or("acp"),
+    })];
     if let Some(bot) = ctx.bot.as_ref() {
         args.push("--bot".to_string());
         args.push(bot.id.clone());

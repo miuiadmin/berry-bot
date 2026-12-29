@@ -144,6 +144,7 @@ impl PiBridge {
             session_hub,
             title_per_turn,
             title_tool,
+            "pi".to_string(),
         );
         let addr: std::net::SocketAddr = "127.0.0.1:0".parse().expect("loopback addr");
         match crate::mcp_http::serve(launch, addr).await {

@@ -167,7 +167,7 @@ mod tests {
     use std::path::PathBuf;
 
     async fn spawn() -> (String, tokio::task::JoinHandle<()>) {
-        let launch = Launch::new(PathBuf::from("."), None, None, false, true);
+        let launch = Launch::new(PathBuf::from("."), None, None, false, true, "claude".to_string());
         let addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
         let (bound, handle) = serve(launch, addr).await.expect("bind");
         (format!("http://{bound}/mcp"), handle)
