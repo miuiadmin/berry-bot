@@ -87,6 +87,45 @@ pub struct TurnContext {
     /// H-16: child-process tracker used by adapters to record spawned agent
     /// pids for orphan cleanup.
     pub processes: Option<Arc<crate::process::ProcessTracker>>,
+    /// Adapter-owned scratch kept in the session's persisted state: read at
+    /// turn start, written back so it survives turns and runner restarts
+    /// (Claude's cumulative-usage baseline, MF-04).
+    pub scratch: Option<AdapterScratch>,
+}
+
+/// Adapter-owned scratch the runner keeps in the session's persisted state
+/// (`TurnRunner::persist_state`). A cheap cloneable view over the runner's
+/// map: `get` reads, `set` writes (the runner persists at turn end).
+#[derive(Clone)]
+pub struct AdapterScratch {
+    get_fn: Arc<dyn Fn(&str) -> Option<serde_json::Value> + Send + Sync>,
+    set_fn: Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>,
+}
+
+impl std::fmt::Debug for AdapterScratch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AdapterScratch")
+    }
+}
+
+impl AdapterScratch {
+    pub fn new(
+        get_fn: impl Fn(&str) -> Option<serde_json::Value> + Send + Sync + 'static,
+        set_fn: impl Fn(&str, serde_json::Value) + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            get_fn: Arc::new(get_fn),
+            set_fn: Arc::new(set_fn),
+        }
+    }
+
+    pub fn get(&self, key: &str) -> Option<serde_json::Value> {
+        (self.get_fn)(key)
+    }
+
+    pub fn set(&self, key: &str, value: serde_json::Value) {
+        (self.set_fn)(key, value);
+    }
 }
 
 /// Hands the agent's own session id of a session up to the hub and waits

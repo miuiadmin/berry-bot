@@ -115,6 +115,9 @@ pub struct TurnRunner {
     runtime: Mutex<SessionRuntimeState>,
     /// H-08: persisted native session id (resume) cache.
     native_session_id: Mutex<Option<String>>,
+    /// Adapter-owned scratch persisted in the session state (see
+    /// `AdapterScratch`).
+    adapter_scratch: Arc<Mutex<std::collections::BTreeMap<String, serde_json::Value>>>,
     /// H-08: optional persistent state store.
     state: Option<Arc<StateStore>>,
     /// H-12: runner-wide default model (`--model` / `BERRY_RUNNER_MODEL`).
@@ -267,6 +270,7 @@ impl TurnRunner {
             hub_turns: Mutex::new(HashSet::new()),
             runtime: Mutex::new(SessionRuntimeState::default()),
             native_session_id: Mutex::new(None),
+            adapter_scratch: Arc::new(Mutex::new(Default::default())),
             state: None,
             default_model: None,
             turn_timeout: None,
@@ -308,6 +312,7 @@ impl TurnRunner {
                     );
                 }
             }
+            *lock_or_recover(&self.adapter_scratch) = saved.adapter_scratch;
             {
                 let mut runtime = lock_or_recover(&self.runtime);
                 runtime.config.permission_mode = saved.permission_mode;
@@ -561,6 +566,7 @@ impl TurnRunner {
                 ),
                 updated_at: Some(goal.updated_at),
             }),
+            adapter_scratch: lock_or_recover(&self.adapter_scratch).clone(),
             last_source_seq: self.source_seq.load(Ordering::SeqCst),
             ..SessionState::new(&self.session_id)
         };
@@ -1045,6 +1051,18 @@ impl TurnRunner {
             bind_native_session,
             report_effort,
             processes: self.processes.clone(),
+            scratch: Some(crate::adapter::AdapterScratch::new(
+                {
+                    let scratch = self.adapter_scratch.clone();
+                    move |key| lock_or_recover(&scratch).get(key).cloned()
+                },
+                {
+                    let scratch = self.adapter_scratch.clone();
+                    move |key, value| {
+                        lock_or_recover(&scratch).insert(key.to_string(), value);
+                    }
+                },
+            )),
         };
         let (tx, mut rx) = mpsc::unbounded_channel::<AdapterEvent>();
         let adapter = self.adapter.clone();

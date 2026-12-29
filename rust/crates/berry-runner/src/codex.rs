@@ -5276,8 +5276,14 @@ mod mcp_config_tests {
         assert!(joined.contains("'/work/proj'"), "{joined}");
         assert!(joined.contains("'--session'"), "{joined}");
         assert!(joined.contains("'sess-9'"), "{joined}");
-        assert!(joined.contains("tools.skill_lookup.approval_mode=\"auto\""), "{joined}");
-        assert!(joined.contains("tools.display_image.approval_mode=\"auto\""), "{joined}");
+        assert!(
+            joined.contains("tools.skill_lookup.approval_mode=\"auto\""),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("tools.display_image.approval_mode=\"auto\""),
+            "{joined}"
+        );
         // No session token: change_title is Claude's, not advertised here.
         assert!(!joined.contains("change_title"), "{joined}");
     }

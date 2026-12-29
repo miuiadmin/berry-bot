@@ -17,6 +17,7 @@ use berry_protocol::{
     SessionCommandRecord, SessionConfigRecord, StreamRef, ToolCallRecord, ToolKind, ToolStatus,
     UsageRecord,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
@@ -29,6 +30,132 @@ use crate::adapter::{AdapterEvent, AdapterOutcome, AgentAdapter, TurnContext};
 /// the CLI stays up until stdin ends; once it ends the CLI exits on its own —
 /// a process that will not is ended here rather than read from forever.
 const POST_RESULT_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// The adapter scratch key under which Claude's cumulative-usage baseline is
+/// kept in the session state (see `AdapterScratch`).
+pub const CLAUDE_USAGE_BASELINE_KEY: &str = "claude.usageBaseline";
+
+/// Claude's result counters that accumulate over a native session (and across
+/// processes on `--resume`): `total_cost_usd`, `duration_api_ms` and
+/// `modelUsage`. The totals already reported are kept here so each result is
+/// emitted (and stored) as the difference — never as the whole session's
+/// total (MF-04).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClaudeUsageBaseline {
+    #[serde(default)]
+    pub native_session_id: Option<String>,
+    /// USD × 1e6: whole micro-dollars keep the persisted value exact.
+    #[serde(default)]
+    pub cost_micros: i64,
+    #[serde(default)]
+    pub duration_api_ms: i64,
+    #[serde(default)]
+    pub models: std::collections::BTreeMap<String, ClaudeModelBaseline>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClaudeModelBaseline {
+    #[serde(default)]
+    pub input_tokens: i64,
+    #[serde(default)]
+    pub output_tokens: i64,
+    #[serde(default)]
+    pub cache_read_tokens: i64,
+    #[serde(default)]
+    pub cache_creation_tokens: i64,
+    #[serde(default)]
+    pub thought_tokens: i64,
+    #[serde(default)]
+    pub cost_micros: i64,
+}
+
+fn micros(usd: Option<f64>) -> Option<i64> {
+    usd.map(|value| (value * 1_000_000.0).round() as i64)
+}
+
+fn model_baselines(
+    models: &[berry_protocol::ModelUsageRecord],
+) -> std::collections::BTreeMap<String, ClaudeModelBaseline> {
+    models
+        .iter()
+        .map(|entry| {
+            (
+                entry.model.clone(),
+                ClaudeModelBaseline {
+                    input_tokens: entry.input_tokens,
+                    output_tokens: entry.output_tokens,
+                    cache_read_tokens: entry.cache_read_tokens.unwrap_or(0),
+                    cache_creation_tokens: entry.cache_creation_tokens.unwrap_or(0),
+                    thought_tokens: entry.thought_tokens.unwrap_or(0),
+                    cost_micros: micros(entry.cost_usd).unwrap_or(0),
+                },
+            )
+        })
+        .collect()
+}
+
+/// Per-model difference between a cumulative `modelUsage` and the baseline:
+/// the per-result usage when the CLI does not send
+/// `model_usage_since_last_result`.
+fn diff_model_usage(
+    cumulative: &[berry_protocol::ModelUsageRecord],
+    baseline: &std::collections::BTreeMap<String, ClaudeModelBaseline>,
+) -> Vec<berry_protocol::ModelUsageRecord> {
+    let mut out = Vec::new();
+    for entry in cumulative {
+        let prior = baseline.get(&entry.model);
+        let diff = |now: i64, was: i64| (now - was).max(0);
+        let input_tokens = diff(
+            entry.input_tokens,
+            prior.map(|p| p.input_tokens).unwrap_or(0),
+        );
+        let output_tokens = diff(
+            entry.output_tokens,
+            prior.map(|p| p.output_tokens).unwrap_or(0),
+        );
+        let cache_read_tokens = diff(
+            entry.cache_read_tokens.unwrap_or(0),
+            prior.map(|p| p.cache_read_tokens).unwrap_or(0),
+        );
+        let cache_creation_tokens = diff(
+            entry.cache_creation_tokens.unwrap_or(0),
+            prior.map(|p| p.cache_creation_tokens).unwrap_or(0),
+        );
+        let thought_tokens = diff(
+            entry.thought_tokens.unwrap_or(0),
+            prior.map(|p| p.thought_tokens).unwrap_or(0),
+        );
+        let cost_micros = diff(
+            micros(entry.cost_usd).unwrap_or(0),
+            prior.map(|p| p.cost_micros).unwrap_or(0),
+        );
+        if input_tokens == 0
+            && output_tokens == 0
+            && cache_read_tokens == 0
+            && cache_creation_tokens == 0
+            && thought_tokens == 0
+            && cost_micros == 0
+        {
+            continue;
+        }
+        out.push(berry_protocol::ModelUsageRecord {
+            model: entry.model.clone(),
+            input_tokens,
+            output_tokens,
+            thought_tokens: Some(thought_tokens),
+            cache_read_tokens: Some(cache_read_tokens),
+            cache_creation_tokens: Some(cache_creation_tokens),
+            cost_usd: Some(cost_micros as f64 / 1_000_000.0),
+            context_window: entry.context_window,
+            max_output_tokens: entry.max_output_tokens,
+            web_search_requests: entry.web_search_requests,
+            provider: entry.provider.clone(),
+        });
+    }
+    out
+}
 
 pub struct ClaudeAdapter {
     command: String,
@@ -151,6 +278,12 @@ pub struct ClaudeTurnState {
     /// H-08: native Claude session id from the `system/init` frame (used for
     /// resume persistence and `source.nativeSessionId`).
     pub native_session_id: Option<String>,
+    /// The cumulative totals already reported for this native session; a
+    /// result's cost/duration are reported as the difference from it.
+    pub usage_baseline: ClaudeUsageBaseline,
+    /// Set when a result advanced the baseline; the read loop writes it into
+    /// the persisted adapter scratch.
+    pub usage_baseline_dirty: bool,
     pub goal: crate::goal::GoalState,
     pub background: crate::background::BackgroundState,
     pub subagents: crate::subagent::SubagentState,
@@ -2212,15 +2345,63 @@ pub fn parse_claude_line_at(
                     .get("output_tokens_details")
                     .and_then(|d| d.get("thinking_tokens"))
                     .and_then(|v| v.as_i64());
-                let model_usage = parse_claude_model_usage(value.get("modelUsage"));
+                // The CLI's result carries cumulative totals for the native
+                // session (`total_cost_usd`, `duration_api_ms`, `modelUsage`)
+                // and a per-result model breakdown
+                // (`model_usage_since_last_result`): report the difference
+                // from the baseline, never the whole session's running sum
+                // (MF-04, 2026-12-29).
+                let cumulative_models = parse_claude_model_usage(value.get("modelUsage"));
+                let mut model_usage =
+                    parse_claude_model_usage(value.get("model_usage_since_last_result"));
+                if model_usage.is_empty() {
+                    model_usage =
+                        diff_model_usage(&cumulative_models, &state.usage_baseline.models);
+                }
+                if model_usage.is_empty() {
+                    model_usage = cumulative_models.clone();
+                }
                 let context_window = model_usage
                     .iter()
                     .find(|entry| Some(entry.model.as_str()) == model)
                     .or_else(|| model_usage.first())
+                    .or_else(|| {
+                        cumulative_models
+                            .iter()
+                            .find(|entry| Some(entry.model.as_str()) == model)
+                    })
+                    .or_else(|| cumulative_models.first())
                     .and_then(|entry| entry.context_window)
                     .filter(|window| *window > 0);
-                let cost_usd = value.get("total_cost_usd").and_then(Value::as_f64);
-                let duration_api_ms = value.get("duration_api_ms").and_then(Value::as_i64);
+                let raw_cost_micros = micros(value.get("total_cost_usd").and_then(Value::as_f64));
+                let raw_duration_api_ms = value.get("duration_api_ms").and_then(Value::as_i64);
+                let cost_usd = raw_cost_micros.map(|raw| {
+                    raw.saturating_sub(state.usage_baseline.cost_micros).max(0) as f64 / 1_000_000.0
+                });
+                let duration_api_ms = raw_duration_api_ms.map(|raw| {
+                    raw.saturating_sub(state.usage_baseline.duration_api_ms)
+                        .max(0)
+                });
+                if raw_cost_micros.is_some()
+                    || raw_duration_api_ms.is_some()
+                    || !cumulative_models.is_empty()
+                {
+                    let mut baseline = state.usage_baseline.clone();
+                    if let Some(native) = state.native_session_id.clone() {
+                        baseline.native_session_id = Some(native);
+                    }
+                    if let Some(raw) = raw_cost_micros {
+                        baseline.cost_micros = raw;
+                    }
+                    if let Some(raw) = raw_duration_api_ms {
+                        baseline.duration_api_ms = raw;
+                    }
+                    if !cumulative_models.is_empty() {
+                        baseline.models = model_baselines(&cumulative_models);
+                    }
+                    state.usage_baseline = baseline;
+                    state.usage_baseline_dirty = true;
+                }
                 let record = UsageRecord {
                     input_tokens,
                     output_tokens,
@@ -2275,10 +2456,17 @@ pub fn parse_claude_line_at(
                     "model": model,
                     "usage": usage,
                     "modelUsage": Value::Object(model_usage_map),
+                    // Per-result differences, not the native session's sums.
                     "total_cost_usd": cost_usd,
                     "num_turns": value.get("num_turns").cloned().unwrap_or(Value::Null),
                     "duration_ms": value.get("duration_ms").cloned().unwrap_or(Value::Null),
                     "api_duration_ms": duration_api_ms,
+                    "generation_ms": value.get("generation_ms").cloned().unwrap_or(Value::Null),
+                    "generation_output_tokens": value
+                        .get("generation_output_tokens")
+                        .cloned()
+                        .unwrap_or(Value::Null),
+                    "result_index": value.get("result_index").cloned().unwrap_or(Value::Null),
                     "terminal_reason": value.get("terminal_reason").cloned().unwrap_or(Value::Null),
                     "stop_reason": state.message_stop_reason.clone().or_else(|| state.stop_reason.clone()),
                     "is_error": is_error,
@@ -2584,6 +2772,16 @@ impl ClaudeAdapter {
     ) -> ClaudeAttempt {
         let mut state = ClaudeTurnState::new(ctx.turn_id.clone());
         state.session_id = Some(ctx.session_id.clone());
+        // A baseline belongs to the native session it was taken from: resuming
+        // a different session starts the counters afresh.
+        if let Some(scratch) = &ctx.scratch
+            && let Some(value) = scratch.get(CLAUDE_USAGE_BASELINE_KEY)
+            && let Ok(baseline) = serde_json::from_value::<ClaudeUsageBaseline>(value)
+            && baseline.native_session_id.as_deref().is_some()
+            && baseline.native_session_id.as_deref() == resume
+        {
+            state.usage_baseline = baseline;
+        }
         // `hub.command.session_config` → `--permission-mode <mode>` on the next
         // spawn. Operator-supplied extra args carrying the flag win.
         let operator_has_permission_flag = self
@@ -3073,6 +3271,16 @@ impl ClaudeAdapter {
                                 }
                                 if let Some(native) = state.native_session_id.clone() {
                                     events.set_native_session_id(native);
+                                }
+                                if state.usage_baseline_dirty {
+                                    state.usage_baseline_dirty = false;
+                                    if let Some(scratch) = &ctx.scratch {
+                                        if let Ok(value) =
+                                            serde_json::to_value(&state.usage_baseline)
+                                        {
+                                            scratch.set(CLAUDE_USAGE_BASELINE_KEY, value);
+                                        }
+                                    }
                                 }
                             }
                             // The reply is in. On an input that stays open the CLI

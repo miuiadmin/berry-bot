@@ -134,6 +134,10 @@ pub struct SessionState {
     pub interaction_mode: Option<String>,
     #[serde(default)]
     pub goal: Option<PersistedGoal>,
+    /// Adapter-owned scratch carried across turns and runner restarts
+    /// (Claude's cumulative-usage baseline, ...). Opaque to the runner.
+    #[serde(default)]
+    pub adapter_scratch: std::collections::BTreeMap<String, serde_json::Value>,
     /// Last `sourceSeq` emitted for this session (continues monotonically
     /// across runner restarts when state is enabled).
     #[serde(default)]
@@ -158,6 +162,7 @@ impl SessionState {
             permission_mode: None,
             interaction_mode: None,
             goal: None,
+            adapter_scratch: Default::default(),
             last_source_seq: 0,
             runner_pid: Some(std::process::id()),
             updated_at: now_ms(),
