@@ -631,7 +631,10 @@ async fn claude_control_protocol_permission_request_roundtrips_via_broker() {
         .iter()
         .map(|o| o.option_id.as_str())
         .collect();
-    assert_eq!(ids, vec!["allow_once", "allow_always", "reject_once"]);
+    assert_eq!(
+        ids,
+        vec!["allow_once", "allow_always", "reject_once", "cancel"]
+    );
 
     // End-to-end: the fake CLI asks for permission over the control channel
     // and reads our answer from stdin.
@@ -903,12 +906,18 @@ fn ask_user_question_updated_input_rekeys_picks_by_question_text() {
     let updated = claude_question_updated_input(&input, &json!({"0": ["Red"], "1": ["A", "B"]}));
     assert_eq!(updated["answers"]["Which color?"], json!("Red"));
     assert_eq!(updated["answers"]["Pick letters?"], json!("A,B"));
-    assert_eq!(updated["questions"], input["questions"], "the questions ride back verbatim");
+    assert_eq!(
+        updated["questions"], input["questions"],
+        "the questions ride back verbatim"
+    );
 
     // The codex pathway nests `{answers: [...]}`; same picks, same shape out.
     let nested = claude_question_updated_input(&input, &json!({"0": {"answers": ["Blue"]}}));
     assert_eq!(nested["answers"]["Which color?"], json!("Blue"));
-    assert!(nested["answers"].get("Pick letters?").is_none(), "unanswered stays absent");
+    assert!(
+        nested["answers"].get("Pick letters?").is_none(),
+        "unanswered stays absent"
+    );
 
     // No picks at all: an empty answers map, never the index-keyed array the
     // CLI cannot read (that shape locks the turn on an empty result).
@@ -927,7 +936,10 @@ fn ask_user_question_record_carries_the_questions() {
 
     assert!(is_ask_user_question("AskUserQuestion"));
     assert!(!is_ask_user_question("Bash"));
-    assert!(!is_ask_user_question("ask_user_question"), "the DSH MCP tool is not Claude's built-in");
+    assert!(
+        !is_ask_user_question("ask_user_question"),
+        "the DSH MCP tool is not Claude's built-in"
+    );
 
     let frame = json!({
         "type": "control_request",
@@ -944,7 +956,10 @@ fn ask_user_question_record_carries_the_questions() {
     assert_eq!(record.request_id, "q-req-q1");
     assert_eq!(record.tool_call_id.as_deref(), Some("tu_q1"));
     assert_eq!(record.prompt.as_deref(), Some("Ship it?"));
-    assert_eq!(record.fields.unwrap()["questions"][0]["question"], json!("Ship it?"));
+    assert_eq!(
+        record.fields.unwrap()["questions"][0]["question"],
+        json!("Ship it?")
+    );
 }
 
 #[tokio::test]
@@ -1025,7 +1040,13 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"num_turns"
     .unwrap();
     let result = &response["response"]["response"];
     assert_eq!(result["behavior"], json!("allow"));
-    assert_eq!(result["updatedInput"]["answers"]["Which color?"], json!("Red"));
-    assert_eq!(result["updatedInput"]["answers"]["Pick letters?"], json!("A,B"));
+    assert_eq!(
+        result["updatedInput"]["answers"]["Which color?"],
+        json!("Red")
+    );
+    assert_eq!(
+        result["updatedInput"]["answers"]["Pick letters?"],
+        json!("A,B")
+    );
     let _ = std::fs::remove_dir_all(dir);
 }

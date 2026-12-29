@@ -494,7 +494,9 @@ pub fn adapters_from_spec_with_permissions(
         )));
     }
     if spec == "claude" || spec.starts_with("claude ") || spec.starts_with("claude:") {
-        return Ok(Box::new(ClaudeAdapter::from_spec(spec)));
+        return Ok(Box::new(
+            ClaudeAdapter::from_spec(spec).with_permission_mode(permissions),
+        ));
     }
     if spec == "codex" || spec.starts_with("codex ") || spec.starts_with("codex:") {
         return Ok(Box::new(CodexAdapter::from_spec(spec)?));

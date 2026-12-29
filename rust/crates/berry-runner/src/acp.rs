@@ -348,6 +348,52 @@ impl AcpTurnState {
         }));
     }
 
+    /// Record a DSH subagent the notices have not introduced yet (a missed
+    /// catalog, or a live snapshot that beat the catalog). Nothing happens
+    /// when the child is already tracked or has ended.
+    fn start_dsh_subagent(
+        &mut self,
+        child_id: &str,
+        label: Option<&str>,
+        name: Option<&str>,
+        mode: Option<&str>,
+        elapsed_ms: Option<f64>,
+        events: &crate::adapter::EventSink,
+    ) {
+        if self.subagents.active.contains_key(child_id) || self.subagents.is_terminal(child_id) {
+            return;
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|since| since.as_millis() as i64)
+            .unwrap_or(0);
+        let started_at = elapsed_ms.map(|ms| now - ms.round() as i64).unwrap_or(now);
+        let record = berry_protocol::SubagentRecord {
+            agent_id: child_id.to_string(),
+            parent_agent_id: None,
+            session_id: Some(self.session_id.clone()),
+            turn_id: Some(self.turn_id.clone()),
+            origin: Some("provider_native".to_string()),
+            driver: Some("dsh".to_string()),
+            title: label
+                .filter(|label| !label.trim().is_empty())
+                .or_else(|| name.filter(|name| !name.trim().is_empty()))
+                .or(Some("Subagent"))
+                .map(String::from),
+            agent_type: name.map(String::from),
+            model: None,
+            status: "running".to_string(),
+            mode: mode.map(String::from),
+            started_at: Some(started_at),
+            provenance: Some("provider_event".to_string()),
+            confidence: Some("strong".to_string()),
+            ..Default::default()
+        };
+        for event in self.subagents.start_record(record) {
+            let _ = events.send(event);
+        }
+    }
+
     /// One event of dsh's assistant-stream bridge: a notice, said at most so
     /// often; a snapshot, which streams what the attempt produced so far; or
     /// an attempt's end.
@@ -537,34 +583,14 @@ impl AcpTurnState {
                         mode,
                         name,
                     } => {
-                        let record = berry_protocol::SubagentRecord {
-                            agent_id: child_id.clone(),
-                            parent_agent_id: None,
-                            session_id: Some(self.session_id.clone()),
-                            turn_id: Some(self.turn_id.clone()),
-                            origin: Some("provider_native".to_string()),
-                            driver: Some("dsh".to_string()),
-                            title: label
-                                .clone()
-                                .or_else(|| name.clone())
-                                .or_else(|| Some("Subagent".to_string())),
-                            agent_type: name.clone(),
-                            model: None,
-                            status: "running".to_string(),
-                            mode: mode.clone(),
-                            started_at: Some(
-                                std::time::SystemTime::now()
-                                    .duration_since(std::time::UNIX_EPOCH)
-                                    .map(|since| since.as_millis() as i64)
-                                    .unwrap_or(0),
-                            ),
-                            provenance: Some("provider_event".to_string()),
-                            confidence: Some("strong".to_string()),
-                            ..Default::default()
-                        };
-                        for event in self.subagents.start_record(record) {
-                            let _ = events.send(event);
-                        }
+                        self.start_dsh_subagent(
+                            child_id,
+                            label.as_deref(),
+                            name.as_deref(),
+                            mode.as_deref(),
+                            None,
+                            events,
+                        );
                         None
                     }
                     crate::dsh_bridges::Notice::SubagentEnd {
@@ -573,23 +599,18 @@ impl AcpTurnState {
                         text,
                         outcome,
                     } => {
-                        if !self.subagents.active.contains_key(child_id) {
-                            // The catalog notice was missed for this child:
-                            // record it then close it so it is visible.
-                            let record = berry_protocol::SubagentRecord {
-                                agent_id: child_id.clone(),
-                                session_id: Some(self.session_id.clone()),
-                                turn_id: Some(self.turn_id.clone()),
-                                origin: Some("provider_native".to_string()),
-                                driver: Some("dsh".to_string()),
-                                title: label.clone().or_else(|| Some("Subagent".to_string())),
-                                status: "running".to_string(),
-                                ..Default::default()
-                            };
-                            for event in self.subagents.start_record(record) {
-                                let _ = events.send(event);
-                            }
-                        }
+                        // The catalog notice may have been missed for this
+                        // child: record it then close it so it is visible.
+                        // One already terminal (a repeated end) is not
+                        // reopened.
+                        self.start_dsh_subagent(
+                            child_id,
+                            label.as_deref(),
+                            None,
+                            None,
+                            None,
+                            events,
+                        );
                         let failed = matches!(
                             outcome.as_deref().map(|o| o.to_ascii_lowercase()),
                             Some(ref o) if o == "failed" || o == "error" || o == "error"
@@ -909,28 +930,14 @@ impl AcpTurnState {
                         final_msg,
                         elapsed_ms,
                     } => {
-                        if !self.subagents.active.contains_key(child_id) {
-                            let record = berry_protocol::SubagentRecord {
-                                agent_id: child_id.clone(),
-                                parent_agent_id: None,
-                                session_id: Some(self.session_id.clone()),
-                                turn_id: Some(self.turn_id.clone()),
-                                origin: Some("provider_native".to_string()),
-                                driver: Some("dsh".to_string()),
-                                title: label.clone().or_else(|| Some("Subagent".to_string())),
-                                status: "running".to_string(),
-                                started_at: elapsed_ms.map(|ms| {
-                                    std::time::SystemTime::now()
-                                        .duration_since(std::time::UNIX_EPOCH)
-                                        .map(|since| since.as_millis() as i64 - ms as i64)
-                                        .unwrap_or(0)
-                                }),
-                                ..Default::default()
-                            };
-                            for event in self.subagents.start_record(record) {
-                                let _ = events.send(event);
-                            }
-                        }
+                        self.start_dsh_subagent(
+                            child_id,
+                            label.as_deref(),
+                            None,
+                            None,
+                            *elapsed_ms,
+                            events,
+                        );
                         if let Some(mut record) = self.subagents.active.get(child_id).cloned() {
                             record.progress = Some(text.clone());
                             record.elapsed_ms = elapsed_ms.map(|v| v as i64);
@@ -1073,6 +1080,22 @@ impl AcpTurnState {
                 }
             }
             StreamEvent::SteerEndpoint { .. } => {}
+            StreamEvent::SubagentSnapshot {
+                child_id,
+                reasoning,
+                text,
+                ..
+            } => {
+                // A child the catalog never introduced still gets a record to
+                // carry its live text; one whose end already landed stays shut.
+                self.start_dsh_subagent(&child_id, None, None, None, None, events);
+                for event in
+                    self.subagents
+                        .update_live(&child_id, text.as_deref(), reasoning.as_deref())
+                {
+                    let _ = events.send(event);
+                }
+            }
             StreamEvent::End {
                 attempt_id,
                 committed,

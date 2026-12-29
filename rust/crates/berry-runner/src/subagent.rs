@@ -13,7 +13,7 @@
 //!   covers OpenCode child sessions and agy's `invoke_subagent`.
 //! - Workflow agents may pass `workflow_id` through to the record.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use berry_protocol::{BerryEventPayload, SubagentRecord};
 use serde_json::Value;
@@ -140,6 +140,9 @@ fn output_text(output: &Value) -> Option<String> {
 pub struct SubagentState {
     pub active: HashMap<String, SubagentRecord>,
     last_emitted: HashMap<String, Value>,
+    /// Subagents that have reached a terminal event this turn: a live
+    /// snapshot trailing its end must not reopen one.
+    terminal: HashSet<String>,
 }
 
 impl SubagentState {
@@ -147,12 +150,25 @@ impl SubagentState {
         Self::default()
     }
 
+    /// Emit one subagent event, keeping the terminal set in step with the
+    /// lifecycle (a started record is live again; a terminal one stays shut).
     fn emit(
         &mut self,
         payload: BerryEventPayload,
         item_id: &str,
         force: bool,
     ) -> Vec<AdapterEvent> {
+        match &payload {
+            BerryEventPayload::SubagentStarted { .. } => {
+                self.terminal.remove(item_id);
+            }
+            BerryEventPayload::SubagentCompleted { .. }
+            | BerryEventPayload::SubagentFailed { .. }
+            | BerryEventPayload::SubagentCancelled { .. } => {
+                self.terminal.insert(item_id.to_string());
+            }
+            _ => {}
+        }
         if !force && let Ok(value) = serde_json::to_value(&payload) {
             if self.last_emitted.get(item_id) == Some(&value) {
                 return vec![];
@@ -213,6 +229,46 @@ impl SubagentState {
         )
     }
 
+    /// Whether this subagent has already ended this turn.
+    pub fn is_terminal(&self, agent_id: &str) -> bool {
+        self.terminal.contains(agent_id)
+    }
+
+    /// A tracked subagent's live answer changed: fold the cumulative text
+    /// and/or reasoning into its record and say `subagent.updated` when
+    /// anything changed. A subagent already ended ignores late snapshots.
+    pub fn update_live(
+        &mut self,
+        agent_id: &str,
+        text: Option<&str>,
+        reasoning: Option<&str>,
+    ) -> Vec<AdapterEvent> {
+        if self.terminal.contains(agent_id) {
+            return vec![];
+        }
+        let Some(record) = self.active.get_mut(agent_id) else {
+            return vec![];
+        };
+        let mut changed = false;
+        if let Some(text) = text
+            && record.live_text.as_deref() != Some(text)
+        {
+            record.live_text = Some(text.to_string());
+            changed = true;
+        }
+        if let Some(reasoning) = reasoning
+            && record.live_reasoning.as_deref() != Some(reasoning)
+        {
+            record.live_reasoning = Some(reasoning.to_string());
+            changed = true;
+        }
+        if !changed {
+            return vec![];
+        }
+        let record = record.clone();
+        self.updated(record)
+    }
+
     /// Finish a tracked subagent tool call (`subagent.completed` /
     /// `subagent.failed`).
     pub fn on_tool_end(
@@ -224,6 +280,8 @@ impl SubagentState {
         let Some(mut record) = self.active.remove(call_id) else {
             return vec![];
         };
+        record.live_text = None;
+        record.live_reasoning = None;
         let text = output.and_then(output_text);
         if is_error {
             record.status = "failed".to_string();
@@ -252,6 +310,8 @@ impl SubagentState {
         let Some(mut record) = self.active.remove(call_id) else {
             return vec![];
         };
+        record.live_text = None;
+        record.live_reasoning = None;
         record.status = "cancelled".to_string();
         record.error = reason.map(String::from);
         self.emit(
@@ -270,6 +330,13 @@ impl SubagentState {
             if let Some(mut record) = self.active.remove(&agent_id) {
                 record.status = "cancelled".to_string();
                 record.error = Some("turn ended before subagent finished".to_string());
+                // What the child said before the turn ended is kept, as a
+                // cancelled run's result, rather than in the live fields.
+                if record.result.is_none() {
+                    record.result = record.live_text.take();
+                }
+                record.live_text = None;
+                record.live_reasoning = None;
                 out.extend(self.emit(
                     BerryEventPayload::SubagentCancelled { subagent: record },
                     &agent_id,
@@ -457,6 +524,7 @@ impl SubagentState {
         if self.active.contains_key(&agent_id) || agent_id.is_empty() {
             return vec![];
         }
+        self.terminal.remove(&agent_id);
         self.active.insert(agent_id.clone(), record.clone());
         self.emit(
             BerryEventPayload::SubagentStarted { subagent: record },
@@ -476,6 +544,13 @@ impl SubagentState {
         let Some(mut record) = self.active.remove(agent_id) else {
             return vec![];
         };
+        // What the child streamed is the full answer; the end notice only
+        // carries a short tail of it. Prefer the live text when there is one.
+        let full = record
+            .live_text
+            .take()
+            .filter(|text| !text.trim().is_empty());
+        record.live_reasoning = None;
         if is_error {
             record.status = "failed".to_string();
             record.error = Some(
@@ -491,7 +566,8 @@ impl SubagentState {
             )
         } else {
             record.status = "completed".to_string();
-            record.result = output.filter(|text| !text.is_empty()).map(String::from);
+            record.result =
+                full.or_else(|| output.filter(|text| !text.is_empty()).map(String::from));
             self.emit(
                 BerryEventPayload::SubagentCompleted { subagent: record },
                 agent_id,

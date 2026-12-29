@@ -36,6 +36,9 @@ pub struct ClaudeAdapter {
     /// Where the launch settings files are written; the runner's state when
     /// unset (tests point it elsewhere).
     launch_settings_dir: Option<PathBuf>,
+    /// Runner-level permission policy (`--permissions auto` answers a plain
+    /// can_use_tool ask itself, as the ACP adapter does).
+    permissions: crate::config::PermissionMode,
 }
 
 impl ClaudeAdapter {
@@ -52,7 +55,14 @@ impl ClaudeAdapter {
             command,
             extra_args: Vec::new(),
             launch_settings_dir: None,
+            permissions: crate::config::PermissionMode::Defer,
         }
+    }
+
+    /// The runner-level permission policy this adapter answers asks under.
+    pub fn with_permission_mode(mut self, mode: crate::config::PermissionMode) -> Self {
+        self.permissions = mode;
+        self
     }
 
     /// Write the launch settings files into `dir` instead of the runner's state.
@@ -78,6 +88,7 @@ impl ClaudeAdapter {
                 command,
                 extra_args: args,
                 launch_settings_dir: None,
+                permissions: crate::config::PermissionMode::Defer,
             }
         } else {
             let mut a = Self::new(None);
@@ -509,6 +520,12 @@ pub struct ClaudeToolPermissionRequest {
     pub blocked_path: Option<String>,
     pub decision_reason: Option<String>,
     pub decision_reason_type: Option<String>,
+    /// The CLI's own wording of what the ask is for.
+    pub description: Option<String>,
+    /// Human name of the tool when the CLI sends one (title over the raw name).
+    pub display_name: Option<String>,
+    /// The agent the ask came from (a subagent of the turn, when one asks).
+    pub agent_id: Option<String>,
 }
 
 /// Parse a `control_request{request:{subtype:"can_use_tool",...}}` frame.
@@ -548,7 +565,79 @@ pub fn parse_claude_tool_permission(frame: &Value) -> Option<ClaudeToolPermissio
         decision_reason_type: str_at(request, "decision_reason_type")
             .or_else(|| str_at(request, "decisionReasonType"))
             .map(String::from),
+        description: str_at(request, "description").map(String::from),
+        display_name: str_at(request, "display_name")
+            .or_else(|| str_at(request, "displayName"))
+            .map(String::from),
+        agent_id: str_at(request, "agent_id")
+            .or_else(|| str_at(request, "agentId"))
+            .map(String::from),
     })
+}
+
+/// What Claude's `permission_suggestions` would change if echoed back as
+/// `updatedPermissions`. An "allow always" may only hand back `addRules`
+/// scoped to the very tool being asked about — `setMode` (a session-wide
+/// permission mode switch), `addDirectories` and `removeRules` change more
+/// than the person saw, so the record names them and they are never applied
+/// (MF-02, 2026-12-29).
+pub struct ClaudeSuggestionSplit {
+    pub safe: Vec<Value>,
+    pub withheld: Vec<String>,
+}
+
+pub fn split_claude_permission_suggestions(
+    suggestions: Option<&Value>,
+    tool_name: &str,
+) -> ClaudeSuggestionSplit {
+    let mut split = ClaudeSuggestionSplit {
+        safe: Vec::new(),
+        withheld: Vec::new(),
+    };
+    let Some(items) = suggestions.and_then(Value::as_array) else {
+        if let Some(other) = suggestions.filter(|value| !value.is_null()) {
+            split
+                .withheld
+                .push(format!("unrecognized suggestion: {other}"));
+        }
+        return split;
+    };
+    for item in items {
+        let kind = str_at(item, "type").unwrap_or("unknown");
+        match kind {
+            "addRules" => {
+                let rules = item.get("rules").and_then(Value::as_array);
+                let all_this_tool = rules.is_some_and(|rules| {
+                    !rules.is_empty()
+                        && rules.iter().all(|rule| {
+                            str_at(rule, "toolName").is_some_and(|name| name == tool_name)
+                        })
+                });
+                if all_this_tool {
+                    split.safe.push(item.clone());
+                } else {
+                    let names: Vec<&str> = rules
+                        .map(|rules| {
+                            rules
+                                .iter()
+                                .filter_map(|rule| str_at(rule, "toolName"))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    split
+                        .withheld
+                        .push(format!("addRules for {}", names.join(", ")));
+                }
+            }
+            "setMode" => split
+                .withheld
+                .push(format!("setMode {}", str_at(item, "mode").unwrap_or("?"))),
+            "addDirectories" => split.withheld.push("addDirectories".to_string()),
+            "removeRules" => split.withheld.push("removeRules".to_string()),
+            other => split.withheld.push(other.to_string()),
+        }
+    }
+    split
 }
 
 /// Build the unified permission record for a Claude `can_use_tool` request.
@@ -558,10 +647,39 @@ pub fn build_claude_permission_record(
     turn_id: &str,
     request: &ClaudeToolPermissionRequest,
 ) -> PermissionRequestRecord {
-    let title = if request.tool_name.trim().is_empty() {
-        "Use tool".to_string()
+    let tool = request.tool_name.trim();
+    let title = request
+        .display_name
+        .clone()
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| {
+            if tool.is_empty() {
+                "Use tool".to_string()
+            } else {
+                request.tool_name.clone()
+            }
+        });
+    let split = split_claude_permission_suggestions(
+        request.permission_suggestions.as_ref(),
+        &request.tool_name,
+    );
+    let allow_always_description = if split.withheld.is_empty() {
+        if split.safe.is_empty() {
+            format!("Allow {tool} for this session")
+        } else {
+            format!("Allow {tool} for this session and remember its rule")
+        }
     } else {
-        request.tool_name.clone()
+        format!(
+            "Allow {tool} for this session; not applied: {}",
+            split.withheld.join("; ")
+        )
+    };
+    let input = if request.input.is_object() {
+        request.input.clone()
+    } else {
+        json!({})
     };
     PermissionRequestRecord {
         request_id: request_id.to_string(),
@@ -571,22 +689,23 @@ pub fn build_claude_permission_record(
         kind: Some("approval".to_string()),
         title: Some(title),
         description: request
-            .decision_reason
+            .description
             .clone()
+            .or_else(|| request.decision_reason.clone())
             .or_else(|| request.blocked_path.clone()),
-        input: Some(request.input.clone()),
+        input: Some(input),
         options: vec![
             PermissionOption {
                 option_id: "allow_once".to_string(),
                 name: "Allow once".to_string(),
                 kind: "allow_once".to_string(),
-                description: None,
+                description: Some(format!("Allow {tool} this one time")),
             },
             PermissionOption {
                 option_id: "allow_always".to_string(),
                 name: "Allow always".to_string(),
                 kind: "allow_always".to_string(),
-                description: None,
+                description: Some(allow_always_description),
             },
             PermissionOption {
                 option_id: "reject_once".to_string(),
@@ -594,21 +713,35 @@ pub fn build_claude_permission_record(
                 kind: "reject_once".to_string(),
                 description: None,
             },
+            PermissionOption {
+                option_id: "cancel".to_string(),
+                name: "Cancel".to_string(),
+                kind: "reject_once".to_string(),
+                description: None,
+            },
         ],
         outlives_turn: None,
-        native_request_ref: Some(format!(
-            "can_use_tool:{}",
-            request
-                .decision_reason_type
-                .clone()
-                .unwrap_or_else(|| request.tool_name.clone())
-        )),
+        proposed_policy_amendments: request.permission_suggestions.clone().map(|raw| {
+            json!({
+                "suggestions": raw,
+                "autoApplied": split.safe,
+                "withheld": split.withheld,
+            })
+        }),
+        native_request_ref: Some(format!("can_use_tool:{}", request.request_id)),
         ..Default::default()
     }
 }
 
 /// The `PermissionResult` an allow response carries.
 pub fn claude_allow_response(input: &Value, suggestions: Option<&Value>) -> Value {
+    // The CLI requires an object for `updatedInput`; a missing input is an
+    // empty object, never null.
+    let input = if input.is_object() {
+        input.clone()
+    } else {
+        json!({})
+    };
     let mut response = json!({
         "behavior": "allow",
         "updatedInput": input,
@@ -933,6 +1066,7 @@ fn spawn_claude_permission(
     events: crate::adapter::EventSink,
     stdin: Arc<tokio::sync::Mutex<tokio::process::ChildStdin>>,
     cancel: tokio_util::sync::CancellationToken,
+    mode: crate::config::PermissionMode,
 ) -> tokio::task::JoinHandle<()> {
     // A question is answered, not approved: it never rides the permission
     // rules, so an "always allow" cannot skip the asking.
@@ -946,8 +1080,23 @@ fn spawn_claude_permission(
     let record = build_claude_permission_record(&internal_id, &session_id, &turn_id, &request);
     let broker = ctx.permissions.clone();
     tokio::spawn(async move {
-        let input = request.input.clone();
-        let suggestions = request.permission_suggestions.clone();
+        let input = if request.input.is_object() {
+            request.input.clone()
+        } else {
+            json!({})
+        };
+        // Only tool-scoped `addRules` ride back with an "allow always"; a
+        // session-wide suggestion (setMode / addDirectories / removeRules)
+        // stays in the record and is never applied behind the person's back.
+        let split = split_claude_permission_suggestions(
+            request.permission_suggestions.as_ref(),
+            &request.tool_name,
+        );
+        let safe_suggestions: Option<Value> = if split.safe.is_empty() {
+            None
+        } else {
+            Some(Value::Array(split.safe.clone()))
+        };
         let deny_result = claude_deny_response("The user denied this tool call");
         let Some(broker) = broker else {
             let _ = events.send(
@@ -975,6 +1124,36 @@ fn spawn_claude_permission(
                     option_id: Some("allow_once".to_string()),
                     outcome: "selected".to_string(),
                     resolved_by: Some("rule".to_string()),
+                })
+                .with_channel(Channel::Control)
+                .with_native_type("control_request/can_use_tool"),
+            );
+            write_claude_control_response(
+                &stdin,
+                &native_request_id,
+                claude_allow_response(&input, None),
+            )
+            .await;
+            return;
+        }
+        // Runner `--permissions auto` (as the ACP adapter does): a plain ask
+        // is answered by the runner itself, said as resolved by runner_auto —
+        // a sensitive path still goes to the person.
+        if mode == crate::config::PermissionMode::Auto
+            && !crate::permission_rules::subject_of(Some(&request.tool_name), Some(&request.input))
+                .sensitive()
+        {
+            let _ = events.send(
+                AdapterEvent::new(BerryEventPayload::PermissionRequested { request: record })
+                    .with_channel(Channel::Control)
+                    .with_native_type("control_request/can_use_tool"),
+            );
+            let _ = events.send(
+                AdapterEvent::new(BerryEventPayload::PermissionResolved {
+                    request_id: internal_id,
+                    option_id: Some("allow_once".to_string()),
+                    outcome: "selected".to_string(),
+                    resolved_by: Some("runner_auto".to_string()),
                 })
                 .with_channel(Channel::Control)
                 .with_native_type("control_request/can_use_tool"),
@@ -1019,7 +1198,7 @@ fn spawn_claude_permission(
                             Some(&request.tool_name),
                             Some(&request.input),
                         );
-                        claude_allow_response(&input, suggestions.as_ref())
+                        claude_allow_response(&input, safe_suggestions.as_ref())
                     } else {
                         claude_allow_response(&input, None)
                     };
@@ -2828,6 +3007,7 @@ impl ClaudeAdapter {
                                                 events.clone(),
                                                 stdin,
                                                 attempt_cancel.clone(),
+                                                self.permissions,
                                             );
                                             crate::util::lock_or_recover(&control_tasks)
                                                 .push(handle);

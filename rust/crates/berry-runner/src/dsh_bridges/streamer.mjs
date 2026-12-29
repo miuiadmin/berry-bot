@@ -134,12 +134,16 @@ export function apply(ctx) {
     // A snapshot carrying both text and reasoning at this limit still fits
     // the bridge body limit and the hub's 2 MiB event payload limit.
     const MAX_CHARS = 256 * 1024
+    // Matches `SUBAGENT_SNAPSHOT_MAX` in dsh_bridges.rs: a subagent's live
+    // text and reasoning ride the parent's record, so each field is bounded
+    // to keep those updates light.
+    const SUBAGENT_MAX_CHARS = 64 * 1024
     // Text on the wire is measured and cut in UTF-16 code units (`String.length`
     // and `slice`), as the runner also validates it; never leave half of a
     // surrogate pair at the cut.
-    function clip(value) {
-        if (value.length <= MAX_CHARS) return value
-        let cut = value.slice(0, MAX_CHARS)
+    function clip(value, max = MAX_CHARS) {
+        if (value.length <= max) return value
+        let cut = value.slice(0, max)
         const last = cut.charCodeAt(cut.length - 1)
         if (last >= 0xD800 && last <= 0xDBFF) cut = cut.slice(0, -1)
         return cut
@@ -157,11 +161,10 @@ export function apply(ctx) {
     const TOOL_RUNNING_REPEAT_MS = 30000
     const runningTools = new Map()
     // Subagent child sessions announced in the parent's subagent/catalog:
-    // their assistant stream is not the parent's answer. Surface a sparse
-    // progress notice into the parent instead of sending child snapshots
-    // (which the runner refuses as another session).
+    // their assistant stream is not the parent's answer. Their cumulative
+    // snapshots ride a `subagent-snapshot` addressed to the parent (with the
+    // child's id), which the runner turns into the child record's live text.
     const subagentChildren = new Map()
-    const SUBAGENT_NOTICE_MS = 8000
     // DSH registers a job for every tool process it starts (a bash command is a
     // job too). A job only matters to Berry as a background task when its tool
     // call returns while the job is still running (`run_in_background`, or a
@@ -222,6 +225,10 @@ export function apply(ctx) {
             if (item.type === 'snapshot' && tail && tail.type === 'snapshot'
                 && tail.sessionId === item.sessionId && tail.attemptId === item.attemptId) {
                 queue[queue.length - 1] = item
+            } else if (item.type === 'subagent-snapshot' && tail && tail.type === 'subagent-snapshot'
+                && tail.sessionId === item.sessionId && tail.childId === item.childId
+                && tail.attemptId === item.attemptId) {
+                queue[queue.length - 1] = item
             } else {
                 if (queue.length > 256) queue.splice(0, queue.length - 200)
                 queue.push(item)
@@ -238,7 +245,15 @@ export function apply(ctx) {
 
     function emitSnapshot(item) {
         if (!item) return
-        const payload = { type: 'snapshot', sessionId: item.sessionId, attemptId: item.attemptId }
+        const child = subagentChildren.get(item.sessionId)
+        const payload = child
+            ? {
+                type: 'subagent-snapshot',
+                sessionId: child.parentSessionId,
+                childId: item.sessionId,
+                attemptId: item.attemptId,
+            }
+            : { type: 'snapshot', sessionId: item.sessionId, attemptId: item.attemptId }
         let changed = false
         if (item.reasoning !== item.sentReasoning) {
             payload.reasoning = item.reasoning
@@ -358,21 +373,22 @@ export function apply(ctx) {
                         sentText: '',
                         lastSentAt: 0,
                         startedAt: Date.now(),
-                        subagentSentAt: 0,
                         timer: null,
                         tools: new Map(),
                     }
                     active.set(key, item)
                 }
+                const child = subagentChildren.get(sessionId)
+                const limit = child ? SUBAGENT_MAX_CHARS : MAX_CHARS
                 let touched = false
                 if (chunk.type === 'reasoning-delta' && typeof chunk.text === 'string' && chunk.text) {
-                    if (item.reasoning.length < MAX_CHARS) {
-                        item.reasoning = clip(item.reasoning + chunk.text)
+                    if (item.reasoning.length < limit) {
+                        item.reasoning = clip(item.reasoning + chunk.text, limit)
                     }
                     touched = true
                 } else if (chunk.type === 'text-delta' && typeof chunk.text === 'string' && chunk.text) {
-                    if (item.text.length < MAX_CHARS) {
-                        item.text = clip(item.text + chunk.text)
+                    if (item.text.length < limit) {
+                        item.text = clip(item.text + chunk.text, limit)
                     }
                     touched = true
                 } else if (chunk.type === 'block-end') {
@@ -386,10 +402,7 @@ export function apply(ctx) {
                     if (typeof chunk.id === 'string' && chunk.id) tool.id = chunk.id
                     if (typeof chunk.argumentsDelta === 'string') tool.chars += chunk.argumentsDelta.length
                 }
-                const child = subagentChildren.get(sessionId)
-                if (child) {
-                    if (touched) emitSubagentProgress(item, child, false)
-                } else if (touched) {
+                if (touched) {
                     scheduleSnapshot(item, false)
                 }
                 return
@@ -399,7 +412,9 @@ export function apply(ctx) {
                 const child = subagentChildren.get(sessionId)
                 if (item) {
                     if (child) {
-                        emitSubagentProgress(item, child, true)
+                        // The last snapshot first: the runner has the full
+                        // text in hand when the end notice settles the record.
+                        emitSnapshot(item)
                         enqueue({
                             type: 'notice',
                             sessionId: child.parentSessionId,
@@ -427,27 +442,6 @@ export function apply(ctx) {
     function subagentText(item) {
         const text = (item && item.text ? item.text : '') || (item && item.reasoning ? item.reasoning : '')
         return clip(text).slice(-500).trim()
-    }
-
-    function emitSubagentProgress(item, info, final) {
-        if (!item || !info) return
-        const text = subagentText(item)
-        if (!text) return
-        const now = Date.now()
-        if (!final && now - (item.subagentSentAt || 0) < SUBAGENT_NOTICE_MS) return
-        item.subagentSentAt = now
-        enqueue({
-            type: 'notice',
-            sessionId: info.parentSessionId,
-            notice: {
-                kind: 'subagent-progress',
-                childId: item.sessionId,
-                label: info.label || '',
-                text,
-                final: !!final,
-                elapsedMs: Math.max(0, now - item.startedAt),
-            },
-        })
     }
 
     function armRunningTool(sessionId, tool, delay) {

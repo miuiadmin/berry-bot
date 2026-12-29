@@ -52,6 +52,11 @@ const STREAM_BODY_MAX: usize = 2 * 1024 * 1024;
 const HEAD_MAX: usize = 16 * 1024;
 const ID_MAX: usize = 256;
 const SNAPSHOT_MAX: usize = 256 * 1024;
+/// The largest live text or reasoning the runner keeps for a subagent child
+/// (UTF-16 units, as the plugin counts them): the child's record rides the
+/// parent's projection, so its live fields are kept lighter than the parent's
+/// own stream.
+pub const SUBAGENT_SNAPSHOT_MAX: usize = 64 * 1024;
 
 /// Where the hub and the session are to a turn: the question bridge asks
 /// through it, as the adapter's own question handlers do.
@@ -879,6 +884,16 @@ pub enum StreamEvent {
         reasoning: Option<String>,
         text: Option<String>,
     },
+    /// A subagent child's cumulative text so far. The frame is addressed to
+    /// the parent session (the one the bridge serves); `child_id` is the
+    /// child's own DSH session, mapped onto its `SubagentRecord`.
+    SubagentSnapshot {
+        session_id: String,
+        child_id: String,
+        attempt_id: String,
+        reasoning: Option<String>,
+        text: Option<String>,
+    },
     /// The attempt settled durably (`committed`) or failed / was cancelled
     /// (`abandoned`).
     End {
@@ -901,6 +916,7 @@ impl StreamEvent {
     pub fn session_id(&self) -> &str {
         match self {
             StreamEvent::Snapshot { session_id, .. }
+            | StreamEvent::SubagentSnapshot { session_id, .. }
             | StreamEvent::End { session_id, .. }
             | StreamEvent::Notice { session_id, .. }
             | StreamEvent::SteerEndpoint { session_id, .. } => session_id,
@@ -1085,6 +1101,19 @@ pub fn parse_stream_event(raw: &Value) -> Option<StreamEvent> {
             let text = optional_bounded(raw.get("text"), SNAPSHOT_MAX)?;
             (reasoning.is_some() || text.is_some()).then_some(StreamEvent::Snapshot {
                 session_id,
+                attempt_id,
+                reasoning,
+                text,
+            })
+        }
+        ("subagent-snapshot", raw) => {
+            let child_id = bounded(raw.get("childId")?, 128)?;
+            let attempt_id = bounded(raw.get("attemptId")?, ID_MAX)?;
+            let reasoning = optional_bounded(raw.get("reasoning"), SUBAGENT_SNAPSHOT_MAX)?;
+            let text = optional_bounded(raw.get("text"), SUBAGENT_SNAPSHOT_MAX)?;
+            (reasoning.is_some() || text.is_some()).then_some(StreamEvent::SubagentSnapshot {
+                session_id,
+                child_id,
                 attempt_id,
                 reasoning,
                 text,
