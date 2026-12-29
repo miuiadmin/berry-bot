@@ -561,10 +561,10 @@ async fn upgrade_runner(
     crate::auth::require_admin(&caller)?;
     let body = crate::http::parse_json(body)?;
     let mode = body.mode.as_deref().map(str::trim).unwrap_or("resume");
-    if !matches!(mode, "idle" | "forced" | "resume") {
+    if !matches!(mode, "idle" | "drain" | "forced" | "resume") {
         return Err(ApiError::bad_request(
             "invalid_request",
-            "mode must be idle, forced or resume",
+            "mode must be idle, drain, forced or resume",
         ));
     }
     state
@@ -655,9 +655,18 @@ async fn upgrade_runner(
             tokio::time::sleep(Duration::from_millis(1500)).await;
         }
     }
+    // `drain` (Wave 3 / D3): stop dispatching new turns to this machine so
+    // currently running turns finish naturally without cancellation, and the
+    // runner swaps as soon as the last in-flight turn completes.
+    if mode == "drain" {
+        state.set_machine_draining(&id, true);
+    }
     let sent = match send_upgrade(&state, &handle, &build).await {
         Ok(sent) => sent,
         Err(err) => {
+            if mode == "drain" {
+                state.set_machine_draining(&id, false);
+            }
             // The kept prompts stay. The call failing does not mean the
             // runner stayed on the old build: it swaps the staged build and
             // exits (its idle watcher may beat the reply), so this error can

@@ -21,7 +21,7 @@ BIN=""; PLATFORM=""; VERSION=""; URL="http://127.0.0.1:8787"; ENV_FILE=""; UPGRA
 while [ $# -gt 0 ]; do
   case "$1" in
     --env-file) ENV_FILE="${2:?--env-file 需要一个路径}"; shift 2 ;;
-    --upgrade-mode) UPGRADE_MODE="${2:?--upgrade-mode 需要 resume|forced|idle|none}"; shift 2 ;;
+    --upgrade-mode) UPGRADE_MODE="${2:?--upgrade-mode 需要 drain|resume|forced|idle|none}"; shift 2 ;;
     --upgrade-mode=*) UPGRADE_MODE="${1#*=}"; shift ;;
     -h|--help) sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --*) echo "未知选项：$1" >&2; exit 2 ;;
@@ -37,7 +37,7 @@ while [ $# -gt 0 ]; do
       shift ;;
   esac
 done
-case "$UPGRADE_MODE" in resume|forced|idle|none) ;; *) echo "✗ --upgrade-mode 只能是 resume、forced、idle 或 none" >&2; exit 2 ;; esac
+case "$UPGRADE_MODE" in drain|resume|forced|idle|none) ;; *) echo "✗ --upgrade-mode 只能是 drain、resume、forced、idle 或 none" >&2; exit 2 ;; esac
 [ -n "$BIN" ] && [ -n "$PLATFORM" ] && [ -n "$VERSION" ] || { sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 [ -f "$BIN" ] && [ -x "$BIN" ] || { echo "✗ 不是可执行文件：$BIN" >&2; exit 2; }
 

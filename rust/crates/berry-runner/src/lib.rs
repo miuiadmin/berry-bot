@@ -36,6 +36,7 @@ pub mod pi;
 pub mod pi_extension;
 pub mod probe;
 pub mod process;
+pub mod prompt_dedup;
 pub mod question;
 pub mod registry;
 pub mod relay_calls;

@@ -878,7 +878,12 @@ async fn dispatch_next_queued_locked(state: &AppState, session_id: &str) {
         // decides what is really left to run. Until then the queue waits, as
         // when the machine is away (`dispatch_machine_queues_locked` hands it
         // out).
-        if state.is_replaying_spool(runner.conn_id) {
+        if state.is_replaying_spool(runner.conn_id)
+            || session
+                .machine_id
+                .as_deref()
+                .is_some_and(|m| state.is_machine_draining(m))
+        {
             return;
         }
         let now = now_ms();

@@ -800,6 +800,9 @@ async fn handle_hello(
         relay_zstd: crate::availability::advertised_relay_zstd(hello.capabilities.as_ref()),
         build_sha256: crate::availability::advertised_build_sha256(hello.capabilities.as_ref()),
     };
+    // A newly connected runner clears any pending `drain-then-upgrade` hold on
+    // this machine so queued prompts can drain once spool replay finishes.
+    state.set_machine_draining(&machine_id, false);
     let old = {
         let mut guard = state.runners.write().await;
         guard.insert(machine_id.clone(), handle)

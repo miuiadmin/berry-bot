@@ -324,6 +324,11 @@ pub struct AppState {
     pub list_changes_wake: Arc<Notify>,
     /// Whether the teller of list changes runs: the first watcher starts it.
     pub list_teller_running: Arc<AtomicBool>,
+    /// Machines currently draining for a graceful `drain-then-upgrade` runner
+    /// swap (Wave 3 / D3): running turns finish naturally without cancellation,
+    /// while newly submitted prompts enqueue in `session_prompt_queue` until
+    /// the replacement runner greets the hub via `runner.hello`.
+    pub draining_machines: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     /// Each session's namespace as the hub last saw it (in memory): a journal
     /// event knows its session, not its namespace.
     pub session_namespaces: Arc<RwLock<HashMap<String, String>>>,
@@ -416,6 +421,7 @@ impl AppState {
             list_changes: Arc::new(std::sync::Mutex::new(HashMap::new())),
             list_changes_wake: Arc::new(Notify::new()),
             list_teller_running: Arc::new(AtomicBool::new(false)),
+            draining_machines: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
             session_namespaces: Arc::new(RwLock::new(HashMap::new())),
             next_sub_id: Arc::new(AtomicU64::new(1)),
             next_conn_id: Arc::new(AtomicU64::new(1)),
@@ -474,6 +480,28 @@ impl AppState {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .contains_key(&conn_id)
+    }
+
+    /// Mark or clear `machine_id` as draining for a graceful `drain` runner upgrade.
+    pub fn set_machine_draining(&self, machine_id: &str, draining: bool) {
+        let mut guard = self
+            .draining_machines
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if draining {
+            guard.insert(machine_id.to_string());
+        } else {
+            guard.remove(machine_id);
+        }
+    }
+
+    /// Whether `machine_id` is draining for a runner upgrade (accepts no new
+    /// turns; new prompts enqueue until the upgraded runner reconnects).
+    pub fn is_machine_draining(&self, machine_id: &str) -> bool {
+        self.draining_machines
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains(machine_id)
     }
 
     /// Note the prompt handed out under `turn_id`, until its `turn.started`

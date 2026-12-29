@@ -3607,9 +3607,14 @@ async fn dispatch_prompt_in(
     // on its way, and a prompt is handed out only once the hub has heard it.
     // This one goes out after that, in its turn
     // (`queue::dispatch_machine_queues_locked`).
-    let ready = online_runner
-        .as_ref()
-        .is_some_and(|runner| again || !state.is_replaying_spool(runner.conn_id));
+    let ready = online_runner.as_ref().is_some_and(|runner| {
+        again
+            || (!state.is_replaying_spool(runner.conn_id)
+                && !session
+                    .machine_id
+                    .as_deref()
+                    .is_some_and(|m| state.is_machine_draining(m)))
+    });
 
     let response = if !ready || crate::queue::active_turn(state, session_id).await.is_some() {
         crate::queue::enqueue_prompt_locked(
@@ -4247,28 +4252,37 @@ async fn get_snapshot(
     // tasks. Sending the bare row made the browser rebuild those fields from
     // epoch/seq and lose the caller's state.
     let session_dto = decorate_session_dto_for_caller(&state, &caller, &session).await?;
-    let limit = parse_limit(&query, 200);
-    let start_seq = (session.last_seq - limit).max(0);
-    let page = state
-        .store
-        .list_events(&id, Some(EventCursor::new(session.epoch, start_seq)), limit)
-        .await
-        .map_err(ApiError::from_store)?;
-    let (recent_events, cursor) = if page.kind == EventBatchKind::SnapshotRequired {
-        // Defensive: the session's epoch/seq moved between the session read
-        // and the event read. Return no events; the client can restart from
-        // seq 0 of the epoch we observed.
-        (Vec::new(), EventCursor::new(session.epoch, 0))
+    let light = query
+        .get("light")
+        .is_some_and(|v| matches!(v.trim(), "1" | "true" | "yes"));
+    let (recent_events, cursor) = if light {
+        // Wave 2 light `/snapshot` (< 50 KB): skip historical event tail;
+        // clients load transcript pages independently via `/timeline`.
+        (
+            Vec::new(),
+            EventCursor::new(session.epoch, session.last_seq),
+        )
     } else {
-        let cursor = page
-            .events
-            .last()
-            .and_then(|event| match (event.epoch, event.seq) {
-                (Some(epoch), Some(seq)) => Some(EventCursor::new(epoch, seq)),
-                _ => None,
-            })
-            .unwrap_or_else(|| EventCursor::new(session.epoch, start_seq));
-        (page.events, cursor)
+        let limit = parse_limit(&query, 200);
+        let start_seq = (session.last_seq - limit).max(0);
+        let page = state
+            .store
+            .list_events(&id, Some(EventCursor::new(session.epoch, start_seq)), limit)
+            .await
+            .map_err(ApiError::from_store)?;
+        if page.kind == EventBatchKind::SnapshotRequired {
+            (Vec::new(), EventCursor::new(session.epoch, 0))
+        } else {
+            let cursor = page
+                .events
+                .last()
+                .and_then(|event| match (event.epoch, event.seq) {
+                    (Some(epoch), Some(seq)) => Some(EventCursor::new(epoch, seq)),
+                    _ => None,
+                })
+                .unwrap_or_else(|| EventCursor::new(session.epoch, start_seq));
+            (page.events, cursor)
+        }
     };
     let mut projection = state
         .store
@@ -4276,6 +4290,11 @@ async fn get_snapshot(
         .await
         .map_err(ApiError::from_store)?
         .unwrap_or_default();
+    if light {
+        // Keep only non-terminal in-flight tools in the light state header;
+        // completed historical tools live in `/timeline`.
+        projection.tools.retain(|tool| !tool.status.is_terminal());
+    }
     {
         let mode = projection.mode.get_or_insert_default();
         if session.permission_mode.is_some() {
