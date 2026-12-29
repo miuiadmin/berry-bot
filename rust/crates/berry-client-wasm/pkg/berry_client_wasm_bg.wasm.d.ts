@@ -68,6 +68,7 @@ export const wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___wasm
 export const wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___web_sys_8872e7db6f8a7d12___features__gen_CloseEvent__CloseEvent______true_: (a: number, b: number, c: any) => void;
 export const wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___web_sys_8872e7db6f8a7d12___features__gen_CloseEvent__CloseEvent______true__64: (a: number, b: number, c: any) => void;
 export const wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___web_sys_8872e7db6f8a7d12___features__gen_Event__Event______true_: (a: number, b: number, c: any) => void;
+export const wasm_bindgen_4323fe50e902b602___convert__closures_____invoke_______true_: (a: number, b: number) => void;
 export const __wbindgen_malloc: (a: number, b: number) => number;
 export const __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
 export const __wbindgen_free: (a: number, b: number, c: number) => void;
