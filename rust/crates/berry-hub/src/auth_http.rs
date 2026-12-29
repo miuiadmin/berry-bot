@@ -26,22 +26,38 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/auth/logout-all", axum::routing::post(logout_all))
 }
 
-/// `POST /api/v1/auth/logout-all` (L-01) — revokes every active user token for
-/// the calling user; static admin tokens are stateless and return 200 `{revoked: 0}`.
+/// `POST /api/v1/auth/logout-all` (L-01 / P1 A-07) — revokes every active user
+/// token for the calling user AND every active `session-tools`/`bot-tools` token
+/// in the caller's namespace; static admin tokens return 200 `{revoked: 0}`.
 async fn logout_all(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let caller = refuse_tool_tokens(require_client(&state, &headers).await?)?;
-    let revoked = match caller.user_id() {
-        Some(uid) => state
-            .store
-            .revoke_all_user_tokens(uid)
-            .await
-            .map_err(ApiError::from_store)?,
-        None => 0,
+    let (user_revoked, session_revoked) = match (&caller, caller.user_id()) {
+        (Caller::User { namespace, .. }, Some(uid)) => {
+            let u = state
+                .store
+                .revoke_all_user_tokens(uid)
+                .await
+                .map_err(ApiError::from_store)?;
+            let s = state
+                .store
+                .revoke_namespace_session_tokens(namespace)
+                .await
+                .map_err(ApiError::from_store)?;
+            (u, s)
+        }
+        _ => (0, 0),
     };
-    Ok((StatusCode::OK, Json(json!({ "revoked": revoked }))))
+    Ok((
+        StatusCode::OK,
+        Json(json!({
+            "revoked": user_revoked + session_revoked,
+            "userTokens": user_revoked,
+            "sessionTokens": session_revoked,
+        })),
+    ))
 }
 
 // ---------------------------------------------------------------------------

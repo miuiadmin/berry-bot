@@ -326,6 +326,21 @@ impl Store {
         Ok(res.rows_affected())
     }
 
+    /// P1 A-07 (S-10): revoke every active `session-tools` / `bot-tools` token
+    /// inside `namespace` when the owner invokes `logout-all`.
+    pub async fn revoke_namespace_session_tokens(&self, namespace: &str) -> Result<u64> {
+        let now = now_ms();
+        let res = sqlx::query(
+            "UPDATE auth_tokens SET revoked_at = ? \
+             WHERE subject_kind = 'session' AND namespace = ? AND revoked_at IS NULL",
+        )
+        .bind(now)
+        .bind(namespace)
+        .execute(&self.pool)
+        .await?;
+        Ok(res.rows_affected())
+    }
+
     /// Revoke a token by its hash. Returns `true` when a row was newly revoked.
     pub async fn revoke_by_hash(&self, token_hash: &str) -> Result<bool> {
         let now = now_ms();

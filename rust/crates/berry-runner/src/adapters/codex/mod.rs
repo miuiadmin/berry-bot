@@ -4592,12 +4592,13 @@ fn mcp_bridge_config_args(
         "-c".to_string(),
         format!("mcp_servers.{server}.tools.skill_lookup.approval_mode=\"auto\""),
         "-c".to_string(),
-        format!("mcp_servers.{server}.tools.display_image.approval_mode=\"auto\""),
+        format!("mcp_servers.{server}.tools.skill_list.approval_mode=\"auto\""),
         "-c".to_string(),
         format!("mcp_servers.{server}.env.BERRY_AGENT=\"codex\""),
     ];
-    // A bot's home chat pre-approves its ledger/schedules and the peer tools;
-    // an ordinary session runs the peer/self tools auto but gates spawning.
+    // P0 S-02 (A-02): align Codex MCP approval modes with `berry-mcp` registry.
+    // Ordinary sessions auto-allow only read-only/self tools and explicitly gate
+    // `display_image`, `inspect_peer`, `ping_peer`, and `spawn_peer`.
     let auto_tools: &[&str] = if bot.is_some() {
         &[
             "list_peers",
@@ -4609,13 +4610,7 @@ fn mcp_bridge_config_args(
             "bot_task",
         ]
     } else {
-        &[
-            "list_peers",
-            "inspect_peer",
-            "ping_peer",
-            "session_job",
-            "notify",
-        ]
+        &["list_peers", "session_job", "notify"]
     };
     for tool in auto_tools {
         out.push("-c".to_string());
@@ -4624,21 +4619,24 @@ fn mcp_bridge_config_args(
         ));
     }
     if bot.is_none() {
-        out.push("-c".to_string());
-        out.push(format!(
-            "mcp_servers.{server}.tools.spawn_peer.approval_mode=\"approve\""
-        ));
+        for gated in ["display_image", "inspect_peer", "ping_peer", "spawn_peer"] {
+            out.push("-c".to_string());
+            out.push(format!(
+                "mcp_servers.{server}.tools.{gated}.approval_mode=\"approve\""
+            ));
+        }
     }
     if let Some(hub) = crate::bot_launch::hub_url().filter(|hub| !hub.is_empty()) {
         let hub: &str = &hub;
         let mut env: Vec<(&str, &str)> =
             vec![("BERRY_API_URL", hub), ("BERRY_SESSION_ID", session_id)];
+        let mut has_secret_token = false;
         if let Some(bot) = bot {
             env.push(("BERRY_BOT_ID", &bot.id));
             env.push(("BERRY_BOT_NAME", &bot.name));
-            env.push(("BERRY_SESSION_TOKEN", &bot.tool_token));
+            has_secret_token = !bot.tool_token.is_empty();
         } else if let Some(tools) = tools {
-            env.push(("BERRY_SESSION_TOKEN", &tools.tool_token));
+            has_secret_token = !tools.tool_token.is_empty();
             env.push((
                 "BERRY_TITLE_PER_TURN",
                 if tools.title_per_turn { "1" } else { "0" },
@@ -4650,6 +4648,14 @@ fn mcp_bridge_config_args(
             out.push(format!(
                 "mcp_servers.{server}.env.{key}={}",
                 toml_basic_string(value)
+            ));
+        }
+        // P1 A-07 (S-10): never place `BERRY_SESSION_TOKEN` on CLI argv
+        // (visible via `ps`); forward it via `env_vars` from the child process env.
+        if has_secret_token {
+            out.push("-c".to_string());
+            out.push(format!(
+                "mcp_servers.{server}.env_vars=[\"BERRY_SESSION_TOKEN\"]"
             ));
         }
     }
@@ -4745,6 +4751,17 @@ impl AgentAdapter for CodexAdapter {
             .kill_on_drop(true);
         if let Some(inj) = &codex_relay {
             cmd.envs(&inj.env);
+        }
+        // P1 A-07 (S-10): supply session/bot MCP token only through process
+        // environment (matched by `mcp_servers.berry.env_vars`), never argv.
+        if let Some(token) = ctx
+            .bot
+            .as_ref()
+            .map(|b| b.tool_token.as_str())
+            .or_else(|| ctx.tools.as_ref().map(|t| t.tool_token.as_str()))
+            .filter(|t| !t.is_empty())
+        {
+            cmd.env("BERRY_SESSION_TOKEN", token);
         }
         if let Some(cwd) = &ctx.cwd {
             cmd.current_dir(cwd);
@@ -5300,7 +5317,19 @@ mod mcp_config_tests {
             "{joined}"
         );
         assert!(
-            joined.contains("tools.display_image.approval_mode=\"auto\""),
+            joined.contains("tools.display_image.approval_mode=\"approve\""),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("tools.inspect_peer.approval_mode=\"approve\""),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("tools.ping_peer.approval_mode=\"approve\""),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("tools.spawn_peer.approval_mode=\"approve\""),
             "{joined}"
         );
         // No session token: change_title is Claude's, not advertised here.
@@ -5316,6 +5345,11 @@ mod mcp_config_tests {
         };
         let args = mcp_bridge_config_args("/work/proj", "sess-9", None, Some(&bot));
         let joined = args.join(" ");
+        // P1 A-07 (S-10): secret tool token MUST NEVER appear on CLI argv.
+        assert!(
+            !joined.contains("b0t-t0k3n"),
+            "token leaked into argv: {joined}"
+        );
         // The bridge is told it serves a bot's home chat.
         assert!(joined.contains("'--bot'"), "{joined}");
         assert!(joined.contains("'bot-7'"), "{joined}");
