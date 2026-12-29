@@ -262,6 +262,9 @@ pub(crate) async fn clear_session(
             .await
             .map_err(ApiError::from_store)?;
     }
+    // The conversation starts over: a seed left from a fork/rewind would
+    // re-introduce the messages just erased on the next prompt.
+    forget_seed(&state, &id).await;
     drop_runner_session(&state, &session).await;
     // The old epoch's bookkeeping is nobody's now.
     state.stale_turns.write().await.remove(&id);

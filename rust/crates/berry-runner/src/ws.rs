@@ -1353,6 +1353,9 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
                             })?;
                         crate::local::handle(request, &|session_id| {
                             shared.permissions.forget_rules(session_id);
+                            if let Some(state) = &shared.state {
+                                state.delete(session_id);
+                            }
                             if let Some(runner) =
                                 lock_or_recover(&shared.sessions).remove(session_id)
                             {

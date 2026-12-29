@@ -13,7 +13,7 @@ use serde_json::Value;
 
 /// Keys that belong to the agent's tooling and the old hub's bookkeeping: a
 /// client is never shown them.
-const METADATA_INTERNAL_KEYS: [&str; 13] = [
+const METADATA_INTERNAL_KEYS: [&str; 14] = [
     "conversationHistoryEntryIds",
     "conversationHistoryTurns",
     "conversationHistoryIndexes",
@@ -27,6 +27,7 @@ const METADATA_INTERNAL_KEYS: [&str; 13] = [
     "titleSuggestionAutoAttemptedAt",
     "jobsAcceptedFromSessionIds",
     "jobKeyRedirects",
+    "seedHistory",
 ];
 
 /// Keys the page of one session reads and a row of the list does not: the
@@ -70,6 +71,7 @@ mod tests {
             "name": "会话",
             "conversationHistoryEntryIds": ["a", "b"],
             "happyToolsDir": "/x",
+            "seedHistory": [{"role": "user", "text": "earlier"}],
             "conversationHistoryPoints": {"m1": true},
             "tools": [{"name": "Read"}],
             "slashCommands": ["/clear"],

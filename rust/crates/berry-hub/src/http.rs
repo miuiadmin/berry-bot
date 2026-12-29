@@ -1497,8 +1497,9 @@ async fn fork_session(
     // conversation the fork kept with its first prompt.
     crate::session_ops::seed_history(&state, &row.id).await?;
     crate::list_changes::note(&state, &row.namespace, &row.id, "session").await;
+    let fresh = fetch_session_for_caller(&state, &caller, &row.id).await?;
     Ok(Json(ForkSessionResponse {
-        session: crate::session_view::session_dto(&row, false),
+        session: crate::session_view::session_dto(&fresh, false),
     }))
 }
 
@@ -1546,7 +1547,7 @@ async fn rewind_session(
             ));
         }
     };
-    let row = {
+    {
         let _gate = state.queue_gate.lock().await;
         if crate::queue::active_turn(&state, &id).await.is_some() {
             return Err(ApiError::conflict(
@@ -1598,8 +1599,8 @@ async fn rewind_session(
         }
         // A rewind invalidates superseded-turn bookkeeping from the old epoch.
         state.stale_turns.write().await.remove(&id);
-        row
-    };
+        let _ = row;
+    }
     // The agent's own session knows the part that was taken back: the next
     // prompt begins a native session of its own, and the runner drops what
     // it cached. What was kept is told to the agent with that next prompt.
@@ -1614,8 +1615,9 @@ async fn rewind_session(
     crate::session_ops::seed_history(&state, &id).await?;
     crate::state::broadcast_snapshot_required(&state, &id, "epoch_changed").await;
     crate::list_changes::note(&state, &session.namespace, &id, "session").await;
+    let fresh = fetch_session_for_caller(&state, &caller, &id).await?;
     Ok(Json(RewindSessionResponse {
-        session: decorate_session_dto_for_caller(&state, &caller, &row).await?,
+        session: decorate_session_dto_for_caller(&state, &caller, &fresh).await?,
     }))
 }
 
@@ -2147,12 +2149,20 @@ async fn delete_session_message(
     Path((id, message_id)): Path<(String, String)>,
 ) -> Result<Json<MessageDeleteResponse>, ApiError> {
     let caller = require_client(&state, &headers).await?;
-    let _session = fetch_session_for_caller(&state, &caller, &id).await?;
+    let session = fetch_session_for_caller(&state, &caller, &id).await?;
     let outcome = state
         .store
         .delete_message(&id, &message_id)
         .await
         .map_err(ApiError::from_store)?;
+    if session
+        .metadata
+        .as_ref()
+        .and_then(|metadata| metadata.get(crate::session_ops::SEED_HISTORY_KEY))
+        .is_some()
+    {
+        crate::session_ops::seed_history(&state, &id).await?;
+    }
     Ok(Json(MessageDeleteResponse {
         deleted_message_ids: outcome.deleted_message_ids,
         deleted_count: outcome.deleted_count,
@@ -2171,7 +2181,7 @@ async fn truncate_session_messages(
 ) -> Result<Json<MessageDeleteResponse>, ApiError> {
     let caller = require_client(&state, &headers).await?;
     let req = parse_json(body)?;
-    let _session = fetch_session_for_caller(&state, &caller, &id).await?;
+    let session = fetch_session_for_caller(&state, &caller, &id).await?;
     if req.from_seq < 0 {
         return Err(ApiError::bad_request(
             "invalid_request",
@@ -2183,6 +2193,14 @@ async fn truncate_session_messages(
         .truncate_messages(&id, req.from_seq)
         .await
         .map_err(ApiError::from_store)?;
+    if session
+        .metadata
+        .as_ref()
+        .and_then(|metadata| metadata.get(crate::session_ops::SEED_HISTORY_KEY))
+        .is_some()
+    {
+        crate::session_ops::seed_history(&state, &id).await?;
+    }
     Ok(Json(MessageDeleteResponse {
         deleted_message_ids: outcome.deleted_message_ids,
         deleted_count: outcome.deleted_count,
