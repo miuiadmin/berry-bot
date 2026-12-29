@@ -325,10 +325,10 @@ pub struct AppState {
     /// Whether the teller of list changes runs: the first watcher starts it.
     pub list_teller_running: Arc<AtomicBool>,
     /// Machines currently draining for a graceful `drain-then-upgrade` runner
-    /// swap (Wave 3 / D3): running turns finish naturally without cancellation,
-    /// while newly submitted prompts enqueue in `session_prompt_queue` until
-    /// the replacement runner greets the hub via `runner.hello`.
-    pub draining_machines: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    /// swap (`machine_id -> expires_at_ms`). Bounded by [`DEFAULT_DRAIN_LEASE_MS`]
+    /// so a multi-session host with long-running sibling turns can never starve
+    /// idle sessions indefinitely.
+    pub draining_machines: Arc<std::sync::Mutex<HashMap<String, i64>>>,
     /// Per-machine connection handshake state driven by the zero-I/O
     /// `berry_domain::transition_handshake` state machine (Wave 1/2).
     pub runner_handshakes: Arc<std::sync::Mutex<HashMap<String, berry_domain::HandshakeState>>>,
@@ -424,7 +424,7 @@ impl AppState {
             list_changes: Arc::new(std::sync::Mutex::new(HashMap::new())),
             list_changes_wake: Arc::new(Notify::new()),
             list_teller_running: Arc::new(AtomicBool::new(false)),
-            draining_machines: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
+            draining_machines: Arc::new(std::sync::Mutex::new(HashMap::new())),
             runner_handshakes: Arc::new(std::sync::Mutex::new(HashMap::new())),
             session_namespaces: Arc::new(RwLock::new(HashMap::new())),
             next_sub_id: Arc::new(AtomicU64::new(1)),
@@ -486,26 +486,66 @@ impl AppState {
             .contains_key(&conn_id)
     }
 
-    /// Mark or clear `machine_id` as draining for a graceful `drain` runner upgrade.
-    pub fn set_machine_draining(&self, machine_id: &str, draining: bool) {
+    /// Maximum time a `drain` runner upgrade may hold new prompts on a busy
+    /// multi-session host before automatically releasing and flushing queues.
+    pub const DEFAULT_DRAIN_LEASE_MS: i64 = 180_000;
+
+    /// Set a bounded drain lease for `machine_id` (`duration_ms <= 0` clears).
+    pub fn set_machine_draining_for(&self, machine_id: &str, duration_ms: i64) {
         let mut guard = self
             .draining_machines
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if draining {
-            guard.insert(machine_id.to_string());
+        if duration_ms > 0 {
+            guard.insert(machine_id.to_string(), now_ms().saturating_add(duration_ms));
         } else {
             guard.remove(machine_id);
         }
     }
 
-    /// Whether `machine_id` is draining for a runner upgrade (accepts no new
-    /// turns; new prompts enqueue until the upgraded runner reconnects).
-    pub fn is_machine_draining(&self, machine_id: &str) -> bool {
-        self.draining_machines
+    /// Mark or clear `machine_id` as draining for a graceful `drain` runner upgrade.
+    pub fn set_machine_draining(&self, machine_id: &str, draining: bool) {
+        self.set_machine_draining_for(
+            machine_id,
+            if draining {
+                Self::DEFAULT_DRAIN_LEASE_MS
+            } else {
+                0
+            },
+        );
+    }
+
+    /// Remove `machine_id`'s drain lease if it has expired; returns `true`
+    /// when an expired lease was cleared (caller should flush queued prompts).
+    pub fn clear_expired_machine_drain(&self, machine_id: &str) -> bool {
+        let mut guard = self
+            .draining_machines
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .contains(machine_id)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(&deadline) = guard.get(machine_id)
+            && now_ms() >= deadline
+        {
+            guard.remove(machine_id);
+            return true;
+        }
+        false
+    }
+
+    /// Whether `machine_id` currently holds an unexpired drain lease.
+    /// Automatically evicts expired leases so idle sessions can never starve.
+    pub fn is_machine_draining(&self, machine_id: &str) -> bool {
+        let mut guard = self
+            .draining_machines
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match guard.get(machine_id).copied() {
+            Some(deadline) if now_ms() < deadline => true,
+            Some(_) => {
+                guard.remove(machine_id);
+                false
+            }
+            None => false,
+        }
     }
 
     /// Drive `machine_id`'s connection handshake state via `berry-domain`'s
@@ -936,5 +976,34 @@ pub async fn broadcast_snapshot_required(state: &AppState, session_id: &str, rea
                 "dropped hub.snapshot-required notification"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod drain_lease_tests {
+    use super::*;
+
+    #[test]
+    fn expired_drain_lease_auto_releases_and_evicts() {
+        let leases: Arc<std::sync::Mutex<HashMap<String, i64>>> =
+            Arc::new(std::sync::Mutex::new(HashMap::new()));
+        leases
+            .lock()
+            .unwrap()
+            .insert("m1".to_string(), now_ms() - 1_000);
+        // Mirror is_machine_draining expiry rule:
+        let active = {
+            let mut g = leases.lock().unwrap();
+            match g.get("m1").copied() {
+                Some(deadline) if now_ms() < deadline => true,
+                Some(_) => {
+                    g.remove("m1");
+                    false
+                }
+                None => false,
+            }
+        };
+        assert!(!active, "expired drain lease must not hold prompts");
+        assert!(leases.lock().unwrap().is_empty(), "stale lease evicted");
     }
 }

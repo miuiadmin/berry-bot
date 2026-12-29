@@ -37,7 +37,7 @@ use tokio::sync::mpsc;
 
 use crate::auth::{Caller, bearer_from_headers, refuse_session_tools, resolve_caller};
 use crate::error::ApiError;
-pub(crate) use crate::machines_http::{MachineDto, MachineResponse};
+pub(crate) use crate::machines_http::MachineResponse;
 use crate::state::{
     ActiveTurn, AppState, CONNECTION_BUFFER, CommandMeta, RunnerHandle, SUBSCRIBER_BUFFER,
     Subscriber, now_ms, remove_subscription,

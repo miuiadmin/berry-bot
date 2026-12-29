@@ -655,17 +655,38 @@ async fn upgrade_runner(
             tokio::time::sleep(Duration::from_millis(1500)).await;
         }
     }
-    // `drain` (Wave 3 / D3): stop dispatching new turns to this machine so
-    // currently running turns finish naturally without cancellation, and the
-    // runner swaps as soon as the last in-flight turn completes.
+    // `drain` (Wave 3 / D3): pause dispatching new turns for a bounded lease
+    // (`DEFAULT_DRAIN_LEASE_MS`, 3 min) so in-flight turns finish cleanly
+    // without cancellation. If sibling long-running sessions keep the runner
+    // busy past the lease, the watchdog clears the drain hold and immediately
+    // flushes queued prompts so idle sessions can never freeze indefinitely.
+    let drain_lease_ms = if mode == "drain" {
+        AppState::DEFAULT_DRAIN_LEASE_MS
+    } else {
+        0
+    };
     if mode == "drain" {
-        state.set_machine_draining(&id, true);
+        state.set_machine_draining_for(&id, drain_lease_ms);
+    } else if state.is_machine_draining(&id) {
+        state.set_machine_draining(&id, false);
+        let flush_state = state.clone();
+        let flush_id = id.clone();
+        tokio::spawn(async move {
+            let _gate = flush_state.queue_gate.lock().await;
+            crate::queue::dispatch_machine_queues_locked(&flush_state, &flush_id).await;
+        });
     }
     let sent = match send_upgrade(&state, &handle, &build).await {
         Ok(sent) => sent,
         Err(err) => {
             if mode == "drain" {
                 state.set_machine_draining(&id, false);
+                let flush_state = state.clone();
+                let flush_id = id.clone();
+                tokio::spawn(async move {
+                    let _gate = flush_state.queue_gate.lock().await;
+                    crate::queue::dispatch_machine_queues_locked(&flush_state, &flush_id).await;
+                });
             }
             // The kept prompts stay. The call failing does not mean the
             // runner stayed on the old build: it swaps the staged build and
@@ -684,6 +705,32 @@ async fn upgrade_runner(
             return Err(err);
         }
     };
+    if mode == "drain" {
+        if sent.state == "current" {
+            state.set_machine_draining(&id, false);
+        } else {
+            let effective_ms = if sent.state == "restarting" {
+                30_000
+            } else {
+                drain_lease_ms
+            };
+            state.set_machine_draining_for(&id, effective_ms);
+            let watch_state = state.clone();
+            let watch_id = id.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis((effective_ms + 250) as u64)).await;
+                if watch_state.clear_expired_machine_drain(&watch_id) {
+                    tracing::warn!(
+                        machine_id = %watch_id,
+                        lease_ms = effective_ms,
+                        "runner drain lease expired while machine stayed busy; releasing hold and flushing queued prompts"
+                    );
+                    let _gate = watch_state.queue_gate.lock().await;
+                    crate::queue::dispatch_machine_queues_locked(&watch_state, &watch_id).await;
+                }
+            });
+        }
+    }
     let message = message_for(&sent.state, &build);
     let _ = state
         .store
