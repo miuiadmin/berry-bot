@@ -123,6 +123,31 @@ impl CwdPolicy {
     }
 }
 
+/// A fresh UUID-shaped id (v4 text form) for protocol frames that carry one:
+/// the Claude CLI dedupes a re-sent stdin user message by its `uuid` and
+/// silently drops a resumed prompt that repeats an id it saw before
+/// (2026-12-29: the constant `berry-user-1` made every `--resume` turn a
+/// no-op with only a `command_lifecycle` answer).
+pub fn fresh_uuid() -> String {
+    use sha2::{Digest, Sha256};
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let count = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let digest = Sha256::digest(format!("{nanos}-{}-{count}", std::process::id()).as_bytes());
+    let hex = hex::encode(digest);
+    format!(
+        "{}-{}-4{}-8{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[13..16],
+        &hex[17..20],
+        &hex[20..32]
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

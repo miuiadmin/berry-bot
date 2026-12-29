@@ -315,7 +315,7 @@ impl Default for RunnerConfig {
             spool_max_events: crate::spool::DEFAULT_SPOOL_MAX_EVENTS,
             spool_max_bytes: crate::spool::DEFAULT_SPOOL_MAX_BYTES,
             state_ttl_ms: crate::state::DEFAULT_STATE_TTL_MS,
-            turn_timeout_ms: 0,
+            turn_timeout_ms: DEFAULT_TURN_TIMEOUT_MS,
             turn_stall_ms: DEFAULT_TURN_STALL_MS,
             max_concurrent_turns: DEFAULT_MAX_CONCURRENT_TURNS,
         }
@@ -437,7 +437,7 @@ impl RunnerConfig {
             Some(ms) => ms,
             None => match env_nonempty(TURN_TIMEOUT_MS_ENV) {
                 Some(raw) => env_u64_opt(TURN_TIMEOUT_MS_ENV, &raw)?,
-                None => 0,
+                None => DEFAULT_TURN_TIMEOUT_MS,
             },
         };
         let turn_stall_ms = match args.turn_stall_ms {
@@ -482,6 +482,11 @@ impl RunnerConfig {
 
 /// Env override for the per-turn timeout (ms; 0 = disabled).
 pub const TURN_TIMEOUT_MS_ENV: &str = "BERRY_RUNNER_TURN_TIMEOUT_MS";
+/// A turn is ended and its agent cancelled after this long unless configured
+/// otherwise: a safety net for an agent that never says it is done. No turn of
+/// a working agent is this long; a stuck one otherwise stays open until a
+/// person cancels it.
+pub const DEFAULT_TURN_TIMEOUT_MS: u64 = 4 * 60 * 60 * 1000;
 /// Env override for the turn stall notice threshold (ms; 0 = disabled).
 pub const TURN_STALL_MS_ENV: &str = "BERRY_RUNNER_TURN_STALL_MS";
 /// The first stall notice of a turn, when nothing is configured.

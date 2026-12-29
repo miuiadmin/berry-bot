@@ -24,6 +24,12 @@ use tokio::sync::mpsc;
 
 use crate::adapter::{AdapterEvent, AdapterOutcome, AgentAdapter, TurnContext};
 
+/// How long the CLI gets to exit after its `result` and a closed stdin before
+/// the attempt stops reading and ends the turn anyway. On a stream-json input
+/// the CLI stays up until stdin ends; once it ends the CLI exits on its own —
+/// a process that will not is ended here rather than read from forever.
+const POST_RESULT_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(15);
+
 pub struct ClaudeAdapter {
     command: String,
     extra_args: Vec<String>,
@@ -2747,6 +2753,8 @@ impl ClaudeAdapter {
             let user_message = json!({
                 "type": "user",
                 "session_id": "",
+                // Fresh per prompt: the CLI dedupes a resumed prompt by uuid.
+                "uuid": crate::util::fresh_uuid(),
                 "message": {
                     "role": "user",
                     "content": [{"type": "text", "text": prompt}],
@@ -2770,6 +2778,10 @@ impl ClaudeAdapter {
         let mut cancelled = false;
         let mut lines_seen = 0u64;
         let mut line_buf = String::new();
+        // Set once the turn's `result` arrived and stdin was closed: how long
+        // the CLI still gets to close stdout (exit) before the attempt stops
+        // reading — a CLI that will not exit must not hold the turn open.
+        let mut post_result_deadline: Option<tokio::time::Instant> = None;
         loop {
             line_buf.clear();
             tokio::select! {
@@ -2777,7 +2789,20 @@ impl ClaudeAdapter {
                     cancelled = true;
                     let _ = child.kill().await;
                 }
-                res = reader.read_line(&mut line_buf) => {
+                res = async {
+                    match post_result_deadline {
+                        Some(deadline) => {
+                            match tokio::time::timeout_at(deadline, reader.read_line(&mut line_buf))
+                                .await
+                            {
+                                Ok(res) => res,
+                                // Grace over: treat as the end of the stream.
+                                Err(_) => Ok(0),
+                            }
+                        }
+                        None => reader.read_line(&mut line_buf).await,
+                    }
+                } => {
                     match res {
                         Ok(0) => break,
                         Ok(_) => {
@@ -2838,10 +2863,16 @@ impl ClaudeAdapter {
                             // runner gives a process one prompt, so its input ends
                             // here — the CLI exits once its background work is
                             // done (2026-12-29: every Claude turn stayed open
-                            // until the person cancelled it).
+                            // until the person cancelled it). Dropping our handle
+                            // does not cut off a permission answer still being
+                            // written: that task holds its own clone of the pipe
+                            // and closes it when done. The grace below bounds the
+                            // wait for a CLI that never exits.
                             if result_seen {
-                                attempt_cancel.cancel();
                                 stdin_handle = None;
+                                post_result_deadline.get_or_insert(
+                                    tokio::time::Instant::now() + POST_RESULT_EXIT_GRACE,
+                                );
                             }
                         }
                         Err(err) => {
