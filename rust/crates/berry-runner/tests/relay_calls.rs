@@ -161,7 +161,7 @@ async fn start_runner(
         machine_id: "machine-relay".into(),
         agent_spec: format!("acp:{}", support::mock_agent_path()),
         heartbeat_ms: 1000,
-        ..Default::default()
+        ..support::isolated()
     };
     let shutdown = CancellationToken::new();
     tokio::spawn(berry_runner::run_forever(config, shutdown.clone()));

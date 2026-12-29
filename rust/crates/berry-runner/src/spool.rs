@@ -62,15 +62,25 @@ pub const SPOOL_FILE_NAME: &str = "events.jsonl";
 
 /// Resolve the spool directory: CLI > env > `<state_dir>/spool` > disabled.
 pub fn resolve_spool_dir(cli: Option<&Path>, state_dir: Option<&Path>) -> Option<PathBuf> {
+    resolve_spool_dir_with(cli, state_dir, &|name: &str| std::env::var(name).ok())
+}
+
+/// [`resolve_spool_dir`] with the environment handed in, so the resolution
+/// is the same whatever process runs it.
+pub fn resolve_spool_dir_with(
+    cli: Option<&Path>,
+    state_dir: Option<&Path>,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Option<PathBuf> {
     if let Some(dir) = cli
         && !dir.as_os_str().is_empty()
     {
         return Some(dir.to_path_buf());
     }
-    if let Some(raw) = std::env::var(SPOOL_DIR_ENV).ok()
-        && !raw.trim().is_empty()
+    if let Some(raw) = env(SPOOL_DIR_ENV).map(|raw| raw.trim().to_string())
+        && !raw.is_empty()
     {
-        return Some(PathBuf::from(raw.trim()));
+        return Some(PathBuf::from(raw));
     }
     state_dir.map(|d| d.join("spool"))
 }
@@ -1427,32 +1437,39 @@ mod tests {
 
     #[test]
     fn spool_dir_resolution_prefers_cli_then_env_then_state_dir() {
-        let prev = std::env::var(SPOOL_DIR_ENV).ok();
-        unsafe {
-            std::env::remove_var(SPOOL_DIR_ENV);
-        }
+        // The environment is a table here, not the process's: whatever this
+        // test binary inherited says nothing about where a spool goes.
+        let nothing = |_: &str| None::<String>;
         assert_eq!(
-            resolve_spool_dir(None, Some(Path::new("/state"))),
+            resolve_spool_dir_with(None, Some(Path::new("/state")), &nothing),
             Some(PathBuf::from("/state/spool"))
         );
-        assert_eq!(resolve_spool_dir(None, None), None);
+        assert_eq!(resolve_spool_dir_with(None, None, &nothing), None);
         assert_eq!(
-            resolve_spool_dir(Some(Path::new("/cli")), Some(Path::new("/state"))),
+            resolve_spool_dir_with(Some(Path::new("/cli")), Some(Path::new("/state")), &nothing),
             Some(PathBuf::from("/cli"))
         );
-        unsafe {
-            std::env::set_var(SPOOL_DIR_ENV, "/env-spool");
-        }
         assert_eq!(
-            resolve_spool_dir(None, Some(Path::new("/state"))),
+            resolve_spool_dir_with(Some(Path::new("")), Some(Path::new("/state")), &nothing),
+            Some(PathBuf::from("/state/spool")),
+            "an empty command-line value is no value"
+        );
+        let named = |_: &str| Some(" /env-spool ".to_string());
+        assert_eq!(
+            resolve_spool_dir_with(None, Some(Path::new("/state")), &named),
             Some(PathBuf::from("/env-spool"))
         );
-        unsafe {
-            match prev {
-                Some(v) => std::env::set_var(SPOOL_DIR_ENV, v),
-                None => std::env::remove_var(SPOOL_DIR_ENV),
-            }
-        }
+        assert_eq!(
+            resolve_spool_dir_with(Some(Path::new("/cli")), None, &named),
+            Some(PathBuf::from("/cli"))
+        );
+        let blank = |_: &str| Some("  ".to_string());
+        assert_eq!(
+            resolve_spool_dir_with(None, Some(Path::new("/state")), &blank),
+            Some(PathBuf::from("/state/spool")),
+            "a blank names no directory"
+        );
+        assert_eq!(resolve_spool_dir_with(None, None, &blank), None);
         assert_eq!(resolve_spool_max_events(None), DEFAULT_SPOOL_MAX_EVENTS);
         assert_eq!(resolve_spool_max_events(Some("12")), 12);
         assert_eq!(

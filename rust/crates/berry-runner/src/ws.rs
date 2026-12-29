@@ -102,6 +102,9 @@ struct Shared {
     processes: Option<Arc<ProcessTracker>>,
     permissions: Arc<PermissionBroker>,
     questions: Arc<QuestionBroker>,
+    /// Where the files of a turn for its agent are written
+    /// ([`crate::turn_files`]).
+    turn_files_dir: PathBuf,
     /// PTYs belong to the connection their output goes out on: a new
     /// connection gets a new manager, the old one's PTYs are closed.
     terminals: RwLock<Arc<TerminalManager>>,
@@ -159,12 +162,13 @@ impl Shared {
             semaphore,
             state,
             processes,
-            // The sessions' "always allow" rules outlive the process: under the
-            // state dir, or — a runner run without one — the default one, as
-            // the launch plan's files are.
-            permissions: Arc::new(PermissionBroker::with_state_dir(
-                crate::state::resolve_state_dir_or_default(None),
-            )),
+            // The sessions' "always allow" rules outlive the process: under
+            // the runner's state directory, or — a runner run without one —
+            // the user's default one. Everything the runner keeps is under
+            // the directory it was configured with; none of it is a
+            // directory found in the environment once more (2026-12-29).
+            permissions: Arc::new(PermissionBroker::with_state_dir(config.rules_dir())),
+            turn_files_dir: config.turn_files_dir(),
             questions: Arc::new(QuestionBroker::new()),
             terminals: RwLock::new(Arc::new(TerminalManager::new(
                 mpsc::channel(1).0,
@@ -1892,7 +1896,8 @@ fn session_runner(
         .with_agent(agent)
         .with_permissions(shared.permissions.clone())
         .with_questions(shared.questions.clone())
-        .with_default_model(shared.config.model.clone());
+        .with_default_model(shared.config.model.clone())
+        .with_turn_files_dir(shared.turn_files_dir.clone());
     if let Some(state) = &shared.state {
         runner = runner.with_state(state.clone());
     }

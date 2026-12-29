@@ -305,6 +305,23 @@ pub struct RunnerConfig {
     pub max_concurrent_turns: usize,
 }
 
+impl RunnerConfig {
+    /// Where the files a turn writes for its agent go
+    /// ([`crate::turn_files`]): under the state directory when there is one.
+    pub fn turn_files_dir(&self) -> PathBuf {
+        crate::turn_files::under(self.state_dir.as_deref())
+    }
+
+    /// Where what outlives a turn but is no session state is kept — the
+    /// sessions' "always allow" rules: the state directory, or — a runner
+    /// run without one — the user's default one.
+    pub fn rules_dir(&self) -> Option<PathBuf> {
+        self.state_dir
+            .clone()
+            .or_else(crate::state::home_default_state_dir)
+    }
+}
+
 impl Default for RunnerConfig {
     fn default() -> Self {
         Self {
@@ -334,10 +351,6 @@ impl Default for RunnerConfig {
 /// Default global concurrent turn limit.
 pub const DEFAULT_MAX_CONCURRENT_TURNS: usize = 8;
 
-fn env_nonempty(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|v| !v.trim().is_empty())
-}
-
 fn env_u64_opt(name: &str, raw: &str) -> Result<u64, String> {
     raw.trim()
         .parse::<u64>()
@@ -364,13 +377,25 @@ fn resolve_permissions(
 impl RunnerConfig {
     /// Resolve configuration: explicit CLI args win, then environment
     /// variables, then stored auth (`auth.json` in the state dir), then
-    /// defaults.
+    /// defaults — from the process's environment.
     pub fn from_args(args: RunArgs) -> Result<Self, String> {
-        let state_dir = crate::state::resolve_state_dir(args.state_dir.as_deref());
+        Self::from_args_in(args, &|name: &str| std::env::var(name).ok())
+    }
+
+    /// [`Self::from_args`] with the environment handed in: every variable
+    /// the runner reads is `env`'s to answer, so a configuration resolves
+    /// the same whatever process resolves it.
+    pub fn from_args_in(
+        args: RunArgs,
+        env: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Self, String> {
+        let env_nonempty = |name: &str| env(name).filter(|v| !v.trim().is_empty());
+        let state_dir = crate::state::resolve_state_dir_with(args.state_dir.as_deref(), env);
         // Stored auth fallback only when the state dir is explicitly set or the
         // default `~/.berry-runner/auth.json` exists.
-        let stored_auth = crate::state::resolve_state_dir_or_default(args.state_dir.as_deref())
-            .and_then(|dir| crate::auth::load_auth(&dir));
+        let stored_auth =
+            crate::state::resolve_state_dir_or_default_with(args.state_dir.as_deref(), env)
+                .and_then(|dir| crate::auth::load_auth(&dir));
         let hub_url = args
             .hub
             .filter(|v| !v.trim().is_empty())
@@ -398,7 +423,7 @@ impl RunnerConfig {
             .agent
             .or_else(|| env_nonempty("BERRY_AGENT_SPEC"))
             .unwrap_or_else(|| "claude".to_string());
-        let agent_specs = crate::registry::env_specs();
+        let agent_specs = crate::registry::env_specs_in(env);
         let cwd = args
             .cwd
             .or_else(|| env_nonempty("BERRY_AGENT_CWD").map(PathBuf::from));
@@ -425,8 +450,11 @@ impl RunnerConfig {
             .map(|m| m.trim().to_string())
             .filter(|m| !m.is_empty())
             .or_else(|| env_nonempty("BERRY_RUNNER_MODEL"));
-        let spool_dir =
-            crate::spool::resolve_spool_dir(args.spool_dir.as_deref(), state_dir.as_deref());
+        let spool_dir = crate::spool::resolve_spool_dir_with(
+            args.spool_dir.as_deref(),
+            state_dir.as_deref(),
+            env,
+        );
         let spool_max_events = crate::spool::resolve_spool_max_events(
             env_nonempty(crate::spool::SPOOL_MAX_EVENTS_ENV).as_deref(),
         );

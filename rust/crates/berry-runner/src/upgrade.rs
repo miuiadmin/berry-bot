@@ -18,6 +18,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -94,10 +95,17 @@ fn sha256_file(path: &Path) -> std::io::Result<String> {
     Ok(hex::encode(hasher.finalize()))
 }
 
+/// The SHA-256 of this runner's own executable, read once: what this process
+/// runs does not change for as long as it runs, while the file it was read
+/// from may — an upgrade replaces it before this process ends.
+static OWN_SHA: OnceLock<Option<String>> = OnceLock::new();
+
 /// The SHA-256 of this runner's own executable, hex; `None` when it cannot be
 /// read. It is what this process runs, for as long as it runs.
 pub fn own_sha() -> Option<String> {
-    executable().and_then(|path| sha256_file(&path).ok())
+    OWN_SHA
+        .get_or_init(|| executable().and_then(|path| sha256_file(&path).ok()))
+        .clone()
 }
 
 /// Whether an executable on this platform can be replaced while it runs.

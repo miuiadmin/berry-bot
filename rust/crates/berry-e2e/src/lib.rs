@@ -231,14 +231,76 @@ impl Drop for ChildGuard {
     }
 }
 
+/// What the test's hub and runner log (`RUST_LOG`): `warn`, or what
+/// `BERRY_E2E_LOG` says when a run is to be looked into (`info`, `debug`).
+fn child_log_level() -> String {
+    std::env::var("BERRY_E2E_LOG")
+        .ok()
+        .filter(|level| !level.trim().is_empty())
+        .unwrap_or_else(|| "warn".to_string())
+}
+
+/// Take every `BERRY_*` variable among `names` out of the command's
+/// environment; the rest is left as it was.
+fn without_berry(
+    mut command: Command,
+    names: impl IntoIterator<Item = std::ffi::OsString>,
+) -> Command {
+    for name in names {
+        if name.to_string_lossy().starts_with("BERRY_") {
+            command.env_remove(name);
+        }
+    }
+    command
+}
+
+/// One of the test's own processes, on an environment of the test's choosing:
+/// nothing of this process's `BERRY_*` is inherited.
+///
+/// The agent processes that run these tests on a developer's machine are
+/// started by a Berry runner, and inherit its configuration. A runner started
+/// from it connects to the test's hub all right, but opens the live runner's
+/// spool and state — replays the live runner's undelivered events to the test
+/// hub, and sweeps the live runner's attachments at its start (2026-12-29).
+/// And a hub started from it reads whatever else a deployment left in the
+/// environment.
+fn own_process(program: &std::path::Path) -> Command {
+    without_berry(
+        Command::new(program),
+        std::env::vars_os().map(|(name, _)| name),
+    )
+}
+
+/// A directory of the test's own, for a process to keep its files in.
+fn scratch_dir(tag: &str) -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "berry-e2e-{tag}-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create the test's scratch directory");
+    dir
+}
+
+/// A runner of the test's own: keeping its state and spool in a directory of
+/// the test's. What it is told of the hub and of itself, the caller says.
+fn runner_process(bins: &Binaries) -> Command {
+    let state_dir = scratch_dir("runner").join("state");
+    let mut command = own_process(&bins.runner);
+    command.args(["run", "--state-dir"]).arg(&state_dir);
+    command
+}
+
 pub fn spawn_hub(bins: &Binaries, port: u16, mysql_url: &str) -> ChildGuard {
-    let child = Command::new(&bins.hub)
+    let child = own_process(&bins.hub)
         .env("BERRY_HUB_BIND", format!("127.0.0.1:{port}"))
         .env("BERRY_HUB_MYSQL_URL", mysql_url)
         .env("BERRY_RUNNER_TOKEN", RUNNER_TOKEN)
         .env("BERRY_CLIENT_TOKEN", CLIENT_TOKEN)
         .env("BERRY_HUB_VERSION", "e2e")
-        .env("RUST_LOG", "warn")
+        .env("RUST_LOG", child_log_level())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
@@ -250,9 +312,9 @@ pub fn spawn_hub(bins: &Binaries, port: u16, mysql_url: &str) -> ChildGuard {
 pub fn spawn_runner(bins: &Binaries, port: u16, machine_id: &str) -> ChildGuard {
     let hub_url = format!("ws://127.0.0.1:{port}/ws/v1/runner");
     let agent_spec = format!("mock:{}", bins.mock_agent.display());
-    let child = Command::new(&bins.runner)
+    let mut command = runner_process(bins);
+    let child = command
         .args([
-            "run",
             "--hub",
             &hub_url,
             "--token",
@@ -264,7 +326,7 @@ pub fn spawn_runner(bins: &Binaries, port: u16, machine_id: &str) -> ChildGuard 
             "--heartbeat-ms",
             "1000",
         ])
-        .env("RUST_LOG", "warn")
+        .env("RUST_LOG", child_log_level())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
@@ -294,7 +356,6 @@ pub fn spawn_runner_with_spec_and_args(
 ) -> ChildGuard {
     let hub_url = format!("ws://127.0.0.1:{port}/ws/v1/runner");
     let mut args: Vec<String> = vec![
-        "run".to_string(),
         "--hub".to_string(),
         hub_url,
         "--token".to_string(),
@@ -307,9 +368,10 @@ pub fn spawn_runner_with_spec_and_args(
         "1000".to_string(),
     ];
     args.extend(extra_args.iter().map(|a| a.to_string()));
-    let child = Command::new(&bins.runner)
+    let mut command = runner_process(bins);
+    let child = command
         .args(&args)
-        .env("RUST_LOG", "warn")
+        .env("RUST_LOG", child_log_level())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
@@ -365,5 +427,49 @@ pub async fn recv_json(ws: &mut Ws, wait: Duration) -> Option<Value> {
             Ok(Some(Ok(_))) => continue,
             Ok(Some(Err(_))) => return None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_process_of_the_tests_inherits_none_of_a_runners_variables() {
+        let names = [
+            "PATH",
+            "HOME",
+            "BERRY_RUNNER_TOKEN",
+            "BERRY_RUNNER_STATE_DIR",
+            "BERRY_AGENT_SPEC_DSH",
+            "XBERRY_RUNNER_TOKEN",
+            "berry_runner_token",
+        ]
+        .map(std::ffi::OsString::from);
+        let mut command = without_berry(Command::new("berry-runner"), names);
+        let mut taken: Vec<std::ffi::OsString> = command
+            .get_envs()
+            .filter(|(_, value)| value.is_none())
+            .map(|(name, _)| name.to_os_string())
+            .collect();
+        taken.sort();
+        assert_eq!(
+            taken,
+            [
+                "BERRY_AGENT_SPEC_DSH",
+                "BERRY_RUNNER_STATE_DIR",
+                "BERRY_RUNNER_TOKEN"
+            ]
+            .map(std::ffi::OsString::from)
+        );
+        // What the test says after is the command's.
+        command.env("BERRY_HUB_BIND", "127.0.0.1:1");
+        assert_eq!(
+            command
+                .get_envs()
+                .find(|(name, _)| *name == std::ffi::OsStr::new("BERRY_HUB_BIND"))
+                .and_then(|(_, value)| value),
+            Some(std::ffi::OsStr::new("127.0.0.1:1"))
+        );
     }
 }

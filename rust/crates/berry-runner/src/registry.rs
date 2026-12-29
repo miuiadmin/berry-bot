@@ -218,15 +218,13 @@ impl AgentRegistry {
     }
 }
 
-/// The `BERRY_AGENT_SPEC_<AGENT>` overrides set in the environment, as
-/// `(agent, spec)` pairs.
-pub fn env_specs() -> Vec<(String, String)> {
+/// The `BERRY_AGENT_SPEC_<AGENT>` overrides set in `env`, as `(agent,
+/// spec)` pairs, in [`supported_agents`]'s order.
+pub fn env_specs_in(env: &dyn Fn(&str) -> Option<String>) -> Vec<(String, String)> {
     let mut specs = Vec::new();
     for agent in supported_agents() {
         let name = format!("{SPEC_ENV_PREFIX}{}", agent.to_uppercase());
-        if let Ok(value) = std::env::var(&name)
-            && !value.trim().is_empty()
-        {
+        if let Some(value) = env(&name).filter(|value| !value.trim().is_empty()) {
             specs.push((agent.to_string(), value));
         }
     }

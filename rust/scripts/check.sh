@@ -5,7 +5,8 @@
 #   2. cargo fmt --all -- --check
 #   3. schema 新鲜度（berry-schema 生成物 vs schema/berry-protocol.schema.json）
 #   4. cargo clippy --workspace --all-targets
-#   5. cargo test --workspace --no-fail-fast（必须带库：BERRY_TEST_REQUIRE_DB=1）
+#   5. cargo test --workspace --no-fail-fast（必须带库：BERRY_TEST_REQUIRE_DB=1；按 CI 的环境跑——
+#      不带调用方环境里的 BERRY_*，只带本脚本自己设的那两个）
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -39,6 +40,11 @@ Berry Rust workspace 统一门禁（可在任意 cwd 运行，脚本内部进入
 带库测试用 BERRY_TEST_REQUIRE_DB=1 跑：DSN 缺失时测试直接 panic，而不是打印 skip
 后返回（那样 cargo test 仍报 passed）。只有 tests/push.rs 里对真实推送服务的
 `#[ignore]` 手工用例不参与。
+
+第 5 步不带调用方环境里的 BERRY_*（BERRY_TEST_MYSQL_URL / BERRY_TEST_REQUIRE_DB 除外）：
+CI 没有这些变量，本机门禁也不该有，两处才是同一道门。在 Berry 会话里跑时，环境里是
+运行中 runner 的 token、中枢地址、状态目录和缓冲目录——测试起的一个 runner 读到它们，
+就会去打开那个 runner 的缓冲与状态（2026-12-29）。
 EOF
 }
 
@@ -179,7 +185,18 @@ else
         echo "测试使用 BERRY_TEST_MYSQL_URL=$BERRY_TEST_MYSQL_URL（BERRY_TEST_REQUIRE_DB=1：缺库会 panic，不会 skip）"
     fi
 
-    if ! cargo test --locked --workspace --no-fail-fast; then
+    # 按 CI 的环境跑：调用方环境里的 BERRY_* 一概不带（上面设的两个除外）。
+    SCRUB=()
+    UNWANTED=""
+    while IFS= read -r name; do
+        [ -n "$name" ] || continue
+        SCRUB+=(-u "$name")
+        UNWANTED="$UNWANTED $name"
+    done < <(compgen -e | grep -E '^BERRY_' | grep -v -E '^BERRY_TEST_(MYSQL_URL|REQUIRE_DB)$' || true)
+    if [ "${#SCRUB[@]}" -gt 0 ]; then
+        echo "测试不带调用方环境里的 BERRY_*：$UNWANTED"
+    fi
+    if ! env ${SCRUB[@]+"${SCRUB[@]}"} cargo test --locked --workspace --no-fail-fast; then
         echo "" >&2
         echo "FAIL: cargo test --workspace --no-fail-fast 未通过。" >&2
         exit 1

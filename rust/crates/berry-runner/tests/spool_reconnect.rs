@@ -56,7 +56,7 @@ async fn a_running_turn_outlives_the_connection_and_the_hub_hears_of_it() {
         agent_spec: format!("acp:{} --delay-ms 150", support::mock_agent_path()),
         heartbeat_ms: 25,
         spool_dir: Some(spool_dir.clone()),
-        ..Default::default()
+        ..support::isolated()
     };
     let shutdown = CancellationToken::new();
     let runner = tokio::spawn(berry_runner::run_forever(config, shutdown.clone()));
@@ -313,7 +313,7 @@ async fn a_stopping_runner_cancels_its_turns() {
         agent_spec: format!("acp:{} --delay-ms 150", support::mock_agent_path()),
         heartbeat_ms: 25,
         spool_dir: Some(spool_dir.clone()),
-        ..Default::default()
+        ..support::isolated()
     };
     let shutdown = CancellationToken::new();
     let runner = tokio::spawn(berry_runner::run_forever(config, shutdown.clone()));
@@ -394,7 +394,7 @@ async fn spool_replay_splits_into_256_event_batches() {
         agent_spec: format!("acp:{}", support::mock_agent_path()),
         heartbeat_ms: 25,
         spool_dir: Some(spool_dir.clone()),
-        ..Default::default()
+        ..support::isolated()
     };
     let runner = tokio::spawn(async move { berry_runner::run_once(&config).await });
 
@@ -461,7 +461,7 @@ async fn spool_replay_response_error_drops_batch_and_keeps_runner_alive() {
         agent_spec: format!("acp:{}", support::mock_agent_path()),
         heartbeat_ms: 25,
         spool_dir: Some(spool_dir.clone()),
-        ..Default::default()
+        ..support::isolated()
     };
     let shutdown = CancellationToken::new();
     let runner = tokio::spawn(berry_runner::run_forever(config, shutdown.clone()));
@@ -579,7 +579,7 @@ async fn an_ask_left_unanswered_by_a_dropped_connection_is_asked_again_once() {
         agent_spec: format!("acp:{}", support::mock_agent_path()),
         heartbeat_ms: 25,
         spool_dir: Some(spool_dir),
-        ..Default::default()
+        ..support::isolated()
     };
     let shutdown = CancellationToken::new();
     let runner = tokio::spawn(berry_runner::run_forever(config, shutdown.clone()));
@@ -647,7 +647,7 @@ async fn an_ask_that_comes_up_with_no_connection_waits_for_one() {
         agent_spec: format!("acp:{}", support::mock_agent_path()),
         heartbeat_ms: 25,
         spool_dir: Some(spool_dir),
-        ..Default::default()
+        ..support::isolated()
     };
     let shutdown = CancellationToken::new();
     let runner = tokio::spawn(berry_runner::run_forever(config, shutdown.clone()));

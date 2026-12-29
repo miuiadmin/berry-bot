@@ -16,6 +16,8 @@ use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_util::sync::CancellationToken;
 
+mod support;
+
 fn mock_agent_path() -> String {
     if let Some(path) = option_env!("CARGO_BIN_EXE_berry-test-mock-agent")
         && Path::new(path).exists()
@@ -418,7 +420,7 @@ async fn drive_runner_agent_spec_behavior(
         // The roundtrips pin what each agent says piece by piece: the
         // runner's hold of a stream's pieces is off for them.
         stream_hold_ms: 0,
-        ..Default::default()
+        ..support::isolated()
     };
     let shutdown_clone = shutdown.clone();
     let runner =
@@ -576,10 +578,11 @@ async fn runner_cli_binary_roundtrip_with_flags() {
     let addr = listener.local_addr().unwrap();
     let hub = tokio::spawn(fake_hub(listener, HubBehavior::default()));
 
-    let bin = runner_bin_path();
     let spec = format!("acp:{}", mock_agent_path());
     let hub_url = format!("ws://{addr}/ws/v1/runner");
-    let mut child = tokio::process::Command::new(&bin)
+    let state_dir = support::temp_dir("cli-flags").join("state");
+    // Started on nothing of this process's own (see `tests/support`).
+    let mut child = support::runner_command()
         .args([
             "run",
             "--hub",
@@ -590,6 +593,8 @@ async fn runner_cli_binary_roundtrip_with_flags() {
             "machine-cli",
             "--agent",
             &spec,
+            "--state-dir",
+            state_dir.to_str().unwrap(),
             "--heartbeat-ms",
             "25",
             "--permissions",
@@ -635,15 +640,18 @@ async fn runner_cli_binary_roundtrip_with_env() {
     let addr = listener.local_addr().unwrap();
     let hub = tokio::spawn(fake_hub(listener, HubBehavior::default()));
 
-    let bin = runner_bin_path();
     let spec = format!("acp:{}", mock_agent_path());
     let hub_url = format!("ws://{addr}/ws/v1/runner");
-    let mut child = tokio::process::Command::new(&bin)
+    let state_dir = support::temp_dir("cli-env").join("state");
+    // The environment is the test's alone: every variable the runner reads
+    // is one it is given here (see `tests/support`).
+    let mut child = support::runner_command()
         .args(["run"])
         .env("BERRY_HUB_URL", &hub_url)
         .env("BERRY_RUNNER_TOKEN", "tok-env")
         .env("BERRY_MACHINE_ID", "machine-env")
         .env("BERRY_AGENT_SPEC", &spec)
+        .env("BERRY_RUNNER_STATE_DIR", &state_dir)
         .env("BERRY_RUNNER_HEARTBEAT_MS", "25")
         .env("BERRY_RUNNER_PERMISSIONS", "auto")
         .env("BERRY_RUNNER_NAMESPACE", "team-env")
@@ -724,16 +732,13 @@ async fn runner_without_a_machine_id_takes_the_one_of_the_old_installation() {
     // run on the machine that runs the tests changes nothing.
     const OLD_ID: &str = "11111111-2222-4333-8444-555555555555";
     let old = OldInstallation::new("takeover", OLD_ID, None);
-    let bin = runner_bin_path();
     let spec = format!("acp:{}", mock_agent_path());
     let hub_url = format!("ws://{addr}/ws/v1/runner");
-    let mut child = tokio::process::Command::new(&bin)
+    let mut child = support::runner_command()
         .args(["run"])
         .env("BERRY_HOME", old.path())
         .env("BERRY_HUB_URL", &hub_url)
         .env("BERRY_RUNNER_TOKEN", "tok-env")
-        .env_remove("BERRY_MACHINE_ID")
-        .env_remove("BERRY_RUNNER_ALLOW_LEGACY_RUNNER")
         .env("BERRY_AGENT_SPEC", &spec)
         .env("BERRY_RUNNER_HEARTBEAT_MS", "25")
         .env("BERRY_RUNNER_PERMISSIONS", "auto")
@@ -763,21 +768,18 @@ async fn runner_refuses_to_run_beside_the_old_runner_under_the_same_id() {
     let addr = listener.local_addr().unwrap();
     // Nothing should ever reach the hub from the refused runner.
     let hub_url = format!("ws://{addr}/ws/v1/runner");
-    let bin = runner_bin_path();
     let spec = format!("acp:{}", mock_agent_path());
     const ID: &str = "11111111-2222-4333-8444-555555555555";
 
     // The test process stands in for the old runner: alive while the runner
     // decides, and named by the old runner's state file.
     let old = OldInstallation::new("beside", ID, Some(std::process::id() as i64));
-    let mut command = tokio::process::Command::new(&bin);
+    let mut command = support::runner_command();
     command
         .args(["run"])
         .env("BERRY_HOME", old.path())
         .env("BERRY_HUB_URL", &hub_url)
         .env("BERRY_RUNNER_TOKEN", "tok-env")
-        .env_remove("BERRY_MACHINE_ID")
-        .env_remove("BERRY_RUNNER_ALLOW_LEGACY_RUNNER")
         .env("BERRY_AGENT_SPEC", &spec)
         .env("RUST_LOG", "error")
         .stdin(std::process::Stdio::null())
@@ -1695,7 +1697,7 @@ async fn drive_session_mismatch(kind: MismatchKind, agent_spec: String) -> HubRe
         heartbeat_ms: 25,
         permissions: PermissionMode::Defer,
         namespace: None,
-        ..Default::default()
+        ..support::isolated()
     };
     let shutdown_clone = shutdown.clone();
     let runner =
@@ -1882,24 +1884,6 @@ async fn runner_extended_events_forwarded_to_fake_hub() {
     assert_eq!(hub.receipts[0].error, None);
 }
 
-fn runner_bin_path() -> String {
-    if let Some(path) = option_env!("CARGO_BIN_EXE_berry-runner")
-        && Path::new(path).exists()
-    {
-        return path.to_string();
-    }
-    let exe = std::env::current_exe().expect("current exe");
-    let deps = exe.parent().expect("deps dir");
-    let debug = deps.parent().expect("debug dir");
-    let candidate = debug.join("berry-runner");
-    assert!(
-        candidate.exists(),
-        "runner binary not found at {}",
-        candidate.display()
-    );
-    candidate.to_string_lossy().to_string()
-}
-
 // ---------------------------------------------------------------------------
 // One runner, several agents: each session runs on the agent it names
 // ---------------------------------------------------------------------------
@@ -2065,7 +2049,7 @@ async fn one_runner_runs_each_session_on_its_own_agent() {
         agent_specs: vec![("codex".into(), format!("codex:{}", mock_codex_path()))],
         heartbeat_ms: 25,
         permissions: PermissionMode::Defer,
-        ..Default::default()
+        ..support::isolated()
     };
     let runner_shutdown = shutdown.clone();
     let runner =
@@ -2186,7 +2170,7 @@ async fn a_prompt_carries_the_session_settings_to_a_fresh_runner() {
         permissions: PermissionMode::Defer,
         // The runner's own default model loses to the session's.
         model: Some("runner-default-model".into()),
-        ..Default::default()
+        ..support::isolated()
     };
     let runner_shutdown = shutdown.clone();
     let runner =
@@ -2405,7 +2389,7 @@ async fn the_runner_answers_a_collect_and_takes_the_launch_with_the_prompt() {
         agent_spec: format!("mock:{}", mock_agent_path()),
         heartbeat_ms: 25,
         permissions: PermissionMode::Defer,
-        ..Default::default()
+        ..support::isolated()
     };
     let runner_shutdown = shutdown.clone();
     let runner =
@@ -2483,7 +2467,7 @@ async fn runner_against(
         heartbeat_ms: 25,
         permissions: PermissionMode::Defer,
         namespace: None,
-        ..Default::default()
+        ..support::isolated()
     };
     let shutdown_clone = shutdown.clone();
     let runner =

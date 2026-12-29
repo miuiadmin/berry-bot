@@ -1,14 +1,10 @@
 //! H-13 usage CLI and H-18 CLI tool commands (doctor/auth/version/import).
 
+mod support;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
-use tokio::process::Command;
-
-fn runner_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_berry-runner")
-}
 
 fn temp_dir(tag: &str) -> PathBuf {
     let nanos = SystemTime::now()
@@ -34,8 +30,11 @@ fn fake_executable(dir: &Path, name: &str) -> PathBuf {
     path
 }
 
+/// The runner's binary with none of this process's `BERRY_*` behind it (see
+/// `tests/support`): a doctor run on what a test inherits would probe the
+/// live runner's hub and write a probe file into its spool.
 async fn run(args: &[&str]) -> (i32, String, String) {
-    let output = Command::new(runner_bin())
+    let output = support::runner_command()
         .args(args)
         .output()
         .await
@@ -367,6 +366,9 @@ fn run_config_falls_back_to_auth_file() {
     use berry_runner::RunnerConfig;
     use berry_runner::config::RunArgs;
 
+    // The environment is the test's alone: what this process inherited is
+    // not looked at.
+    let nothing = support::env_of(&[]);
     let dir = temp_dir("run-auth");
     let state_dir = dir.join("state");
     berry_runner::auth::save_auth(
@@ -375,39 +377,82 @@ fn run_config_falls_back_to_auth_file() {
         "auth-token",
     )
     .unwrap();
-    // Env fallbacks could exist in an ambient shell; only run this assertion
-    // when they are absent.
-    if std::env::var_os("BERRY_HUB_URL").is_none()
-        && std::env::var_os("BERRY_RUNNER_TOKEN").is_none()
-        && std::env::var_os("BERRY_HUB_TOKEN").is_none()
-    {
-        let config = RunnerConfig::from_args(RunArgs {
+    let config = RunnerConfig::from_args_in(
+        RunArgs {
             machine_id: Some("machine-auth".into()),
             state_dir: Some(state_dir.clone()),
             ..Default::default()
-        })
-        .expect("auth file supplies hub + token");
-        assert_eq!(config.hub_url, "ws://auth-hub.example:8787/ws/v1/runner");
-        assert_eq!(config.token, "auth-token");
-        assert_eq!(config.machine_id, "machine-auth");
-        assert_eq!(config.state_dir.as_deref(), Some(state_dir.as_path()));
+        },
+        &nothing,
+    )
+    .expect("auth file supplies hub + token");
+    assert_eq!(config.hub_url, "ws://auth-hub.example:8787/ws/v1/runner");
+    assert_eq!(config.token, "auth-token");
+    assert_eq!(config.machine_id, "machine-auth");
+    assert_eq!(config.state_dir.as_deref(), Some(state_dir.as_path()));
+    // With a state directory and no other word, the spool is under it.
+    assert_eq!(
+        config.spool_dir.as_deref(),
+        Some(state_dir.join("spool").as_path())
+    );
 
-        // Explicit CLI args win over stored auth.
-        let config = RunnerConfig::from_args(RunArgs {
+    // Explicit CLI args win over stored auth.
+    let config = RunnerConfig::from_args_in(
+        RunArgs {
             hub: Some("ws://cli-hub/ws/v1/runner".into()),
             token: Some("cli-token".into()),
             machine_id: Some("m".into()),
             state_dir: Some(state_dir.clone()),
             ..Default::default()
-        })
-        .unwrap();
-        assert_eq!(config.hub_url, "ws://cli-hub/ws/v1/runner");
-        assert_eq!(config.token, "cli-token");
-    }
+        },
+        &nothing,
+    )
+    .unwrap();
+    assert_eq!(config.hub_url, "ws://cli-hub/ws/v1/runner");
+    assert_eq!(config.token, "cli-token");
+
+    // The environment over stored auth, and the command line over the
+    // environment.
+    let env = support::env_of(&[
+        ("BERRY_HUB_URL", "ws://env-hub/ws/v1/runner"),
+        ("BERRY_RUNNER_TOKEN", "env-token"),
+    ]);
+    let config = RunnerConfig::from_args_in(
+        RunArgs {
+            machine_id: Some("m".into()),
+            state_dir: Some(state_dir.clone()),
+            ..Default::default()
+        },
+        &env,
+    )
+    .unwrap();
+    assert_eq!(config.hub_url, "ws://env-hub/ws/v1/runner");
+    assert_eq!(config.token, "env-token");
+    let config = RunnerConfig::from_args_in(
+        RunArgs {
+            hub: Some("ws://cli-hub/ws/v1/runner".into()),
+            token: Some("cli-token".into()),
+            machine_id: Some("m".into()),
+            state_dir: Some(state_dir.clone()),
+            ..Default::default()
+        },
+        &env,
+    )
+    .unwrap();
+    assert_eq!(config.hub_url, "ws://cli-hub/ws/v1/runner");
+    assert_eq!(config.token, "cli-token");
+
     // Without an auth file and without CLI flags, hub/token resolution fails.
     let empty_state = dir.join("empty-state");
-    let result = berry_runner::auth::load_auth(&empty_state);
-    assert!(result.is_none());
+    assert!(berry_runner::auth::load_auth(&empty_state).is_none());
+    let result = RunnerConfig::from_args_in(
+        RunArgs {
+            machine_id: Some("m".into()),
+            state_dir: Some(empty_state),
+            ..Default::default()
+        },
+        &nothing,
+    );
+    assert!(result.is_err(), "no hub and no token anywhere: {result:?}");
     let _ = std::fs::remove_dir_all(&dir);
-    let _ = Duration::from_millis(1);
 }

@@ -698,18 +698,6 @@ async fn ask(
     }
 }
 
-/// Where the bridges of a turn live and are written to (this user's own):
-/// within the runner's state.
-pub fn bridges_dir() -> PathBuf {
-    crate::state::resolve_state_dir_or_default(None)
-        .map(|dir| dir.join("tmp").join("dsh-bridges"))
-        .unwrap_or_else(|| {
-            std::env::temp_dir()
-                .join("berry-runner")
-                .join("dsh-bridges")
-        })
-}
-
 /// The key a client's explicit answers ride in.
 const NATIVE_ANSWERS_KEY: &str = "__berry_dsh_ask_user_v1";
 

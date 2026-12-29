@@ -9,6 +9,7 @@
 //! Kept as a single test in its own integration-test binary, running phases
 //! sequentially, so process-wide env mutation cannot race other tests.
 
+mod support;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -309,7 +310,7 @@ fn test_config(addr: std::net::SocketAddr, agent_spec: String) -> RunnerConfig {
         heartbeat_ms: 25,
         permissions: PermissionMode::Defer,
         namespace: None,
-        ..Default::default()
+        ..support::isolated()
     }
 }
 

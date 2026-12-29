@@ -180,19 +180,6 @@ pub fn claude_settings_env(
         .collect()
 }
 
-/// Where Claude Code's settings files of a turn are written (a fresh file
-/// per turn, gone when it is over): within the runner's state, this user's
-/// own.
-pub fn claude_settings_dir() -> PathBuf {
-    crate::state::resolve_state_dir_or_default(None)
-        .map(|dir| dir.join("tmp").join("claude-settings"))
-        .unwrap_or_else(|| {
-            std::env::temp_dir()
-                .join("berry-runner")
-                .join("claude-settings")
-        })
-}
-
 /// Claude Code's settings file of one turn: its `env` block is the launch
 /// env. The process environment alone does not carry a launch: Claude Code
 /// applies its own `settings.json` `env` over what it inherited — and on a
@@ -262,18 +249,6 @@ impl Drop for DshOverlay {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.path);
     }
-}
-
-/// Where the session overlays are written (a fresh file per turn): within
-/// the runner's state, this user's own.
-pub fn dsh_overlay_dir() -> PathBuf {
-    crate::state::resolve_state_dir_or_default(None)
-        .map(|dir| dir.join("tmp").join("dsh-overlays"))
-        .unwrap_or_else(|| {
-            std::env::temp_dir()
-                .join("berry-runner")
-                .join("dsh-overlays")
-        })
 }
 
 /// Modalities dsh's `llm-pi-ai` plugin accepts on a model row (any other

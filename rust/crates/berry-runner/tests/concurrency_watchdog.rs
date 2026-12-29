@@ -36,7 +36,7 @@ fn base_config(addr: std::net::SocketAddr, agent_spec: String) -> RunnerConfig {
         machine_id: "machine-h16".into(),
         agent_spec,
         heartbeat_ms: 25,
-        ..Default::default()
+        ..support::isolated()
     }
 }
 

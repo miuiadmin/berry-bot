@@ -47,22 +47,35 @@ pub fn now_ms() -> i64 {
 
 /// `$HOME/.berry-runner` (used by `auth` and `doctor` defaults).
 pub fn home_default_state_dir() -> Option<PathBuf> {
-    std::env::var("HOME")
-        .ok()
-        .filter(|h| !h.trim().is_empty())
+    home_default_state_dir_in(&process_env)
+}
+
+/// [`home_default_state_dir`] as `env` says.
+fn home_default_state_dir_in(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    env("HOME")
+        .map(|home| home.trim().to_string())
+        .filter(|home| !home.is_empty())
         .map(|home| PathBuf::from(home).join(DEFAULT_STATE_DIR_NAME))
 }
 
 /// Resolve the state directory: explicit CLI value > `BERRY_RUNNER_STATE_DIR`
 /// > `None` (persistence disabled).
 pub fn resolve_state_dir(cli: Option<&Path>) -> Option<PathBuf> {
+    resolve_state_dir_with(cli, &process_env)
+}
+
+/// [`resolve_state_dir`] with the environment handed in, so the resolution
+/// is the same whatever process runs it.
+pub fn resolve_state_dir_with(
+    cli: Option<&Path>,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Option<PathBuf> {
     if let Some(dir) = cli
         && !dir.as_os_str().is_empty()
     {
         return Some(dir.to_path_buf());
     }
-    std::env::var(STATE_DIR_ENV)
-        .ok()
+    env(STATE_DIR_ENV)
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
@@ -71,7 +84,20 @@ pub fn resolve_state_dir(cli: Option<&Path>) -> Option<PathBuf> {
 /// Resolve the state directory, falling back to `$HOME/.berry-runner` (for
 /// `auth` / `doctor` which need a concrete location even when unset).
 pub fn resolve_state_dir_or_default(cli: Option<&Path>) -> Option<PathBuf> {
-    resolve_state_dir(cli).or_else(home_default_state_dir)
+    resolve_state_dir_or_default_with(cli, &process_env)
+}
+
+/// [`resolve_state_dir_or_default`] with the environment handed in.
+pub fn resolve_state_dir_or_default_with(
+    cli: Option<&Path>,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Option<PathBuf> {
+    resolve_state_dir_with(cli, env).or_else(|| home_default_state_dir_in(env))
+}
+
+/// The process's environment, as the functions taking one are given it.
+fn process_env(name: &str) -> Option<String> {
+    std::env::var(name).ok()
 }
 
 /// Resolve the session state TTL in milliseconds (`0` = never expire).

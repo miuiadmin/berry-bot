@@ -287,6 +287,12 @@ fn spec_with(dir: &Path, flavor: &str, flags: &str) -> String {
     )
 }
 
+/// A turn runner whose turn's files go under the test's own `dir`: never
+/// beside a live runner's, nor another test's.
+fn runner_on(session_id: &str, dir: &Path, adapter: Arc<dyn AgentAdapter>) -> TurnRunner {
+    TurnRunner::new(session_id, adapter).with_turn_files_dir(dir.join("turn-files"))
+}
+
 fn adapter_for(spec: &str) -> Arc<dyn AgentAdapter> {
     Arc::from(
         berry_runner::adapters_from_spec_with_permissions(
@@ -361,7 +367,7 @@ async fn a_warm_dsh_session_runs_its_next_turn_on_the_same_process() {
     let dir = temp_dir("dsh-warm");
     let store = Arc::new(StateStore::open(dir.join("state")));
     let spec = spec_with(&dir, "dsh", "--resume");
-    let runner = TurnRunner::new("sess-warm", adapter_for(&spec)).with_state(store.clone());
+    let runner = runner_on("sess-warm", &dir, adapter_for(&spec)).with_state(store.clone());
 
     let (outcome, events) = run_turn(&runner, "turn_1", "hi", None).await;
     assert_eq!(outcome.outcome, "completed");
@@ -421,7 +427,7 @@ async fn a_warm_dsh_session_keeps_its_bridges_and_stream_events_across_turns() {
     .with_flavor("dsh")
     .with_dsh_bridges(false, true);
     let store = Arc::new(StateStore::open(dir.join("state")));
-    let runner = TurnRunner::new("sess-warm-bridges", Arc::new(adapter)).with_state(store);
+    let runner = runner_on("sess-warm-bridges", &dir, Arc::new(adapter)).with_state(store);
 
     let says = |events: &[BerryEvent]| -> bool {
         events.iter().any(|event| match &event.payload {
@@ -474,8 +480,12 @@ async fn dsh_is_held_to_its_session() {
                 ..SessionState::new("sess-dsh")
             })
             .unwrap();
-        let runner = TurnRunner::new("sess-dsh", adapter_for(&spec_with(&dir, "dsh", flags)))
-            .with_state(store.clone());
+        let runner = runner_on(
+            "sess-dsh",
+            &dir,
+            adapter_for(&spec_with(&dir, "dsh", flags)),
+        )
+        .with_state(store.clone());
         let (outcome, events) = run_turn(&runner, "turn_1", "hi", None).await;
         assert_eq!(outcome.outcome, "failed", "{flags:?}");
         assert!(
@@ -670,8 +680,9 @@ async fn dsh_takes_its_model_and_its_effort_as_config_options() {
     // model option — dsh has no session/set_model — then the effort, clamped
     // to the model's highest, which is told to the hub.
     let dir = temp_dir("dsh-options");
-    let runner = TurnRunner::new(
+    let runner = runner_on(
         "sess-dsh",
+        &dir,
         adapter_for(&spec_with(&dir, "dsh", "--resume --config-options")),
     )
     .with_effort_reporter(reporter());
@@ -700,8 +711,9 @@ async fn dsh_takes_its_model_and_its_effort_as_config_options() {
     for (effort, asked) in [("high", vec![("thought", "high")]), ("default", vec![])] {
         let dir = temp_dir("dsh-options");
         told.lock().unwrap().clear();
-        let runner = TurnRunner::new(
+        let runner = runner_on(
             "sess-dsh",
+            &dir,
             adapter_for(&spec_with(&dir, "dsh", "--resume --config-options")),
         )
         .with_effort_reporter(reporter());
@@ -722,8 +734,9 @@ async fn dsh_takes_its_model_and_its_effort_as_config_options() {
     // is what took.
     let dir = temp_dir("dsh-options-refused");
     told.lock().unwrap().clear();
-    let runner = TurnRunner::new(
+    let runner = runner_on(
         "sess-dsh",
+        &dir,
         adapter_for(&spec_with(
             &dir,
             "dsh",
@@ -822,7 +835,7 @@ async fn a_dsh_turn_is_started_with_its_routes_its_keys_and_its_permission_mode(
             "dsh",
             &format!("--resume --launch-marker {}", marker.display()),
         );
-        let runner = TurnRunner::new("sess-dsh", adapter_for(&spec));
+        let runner = runner_on("sess-dsh", &dir, adapter_for(&spec));
         runner.apply_model_launch(Some(dsh_route_plan(None)), Some(session_relay()));
         runner.apply_session_config(SessionConfigState {
             permission_mode: mode.map(str::to_string),
@@ -892,7 +905,7 @@ async fn a_plan_that_carries_a_credential_mounts_nothing_and_the_turn_still_runs
         "dsh",
         &format!("--resume --launch-marker {}", marker.display()),
     );
-    let runner = TurnRunner::new("sess-dsh", adapter_for(&spec));
+    let runner = runner_on("sess-dsh", &dir, adapter_for(&spec));
     runner.apply_model_launch(
         Some(dsh_route_plan(Some(
             serde_json::json!({"apiKey": "sk-the-key"}),
@@ -1007,8 +1020,10 @@ fn streams_are_coherent(words: &[(String, bool, String)], what: &str) {
 #[tokio::test]
 async fn dshs_live_stream_shows_what_the_model_writes_as_it_writes_it_and_never_twice() {
     // The bridge's end first, the committed chunks after it.
-    let runner = TurnRunner::new(
+    let dir = temp_dir("dsh-bridges");
+    let runner = runner_on(
         "sess-dsh",
+        &dir,
         dsh_adapter_with_bridges("--resume --stream-bridge"),
     );
     let (outcome, events) = run_turn(&runner, "turn_1", "hi", None).await;
@@ -1060,32 +1075,23 @@ async fn dshs_live_stream_shows_what_the_model_writes_as_it_writes_it_and_never_
         ],
         "the same thing again at once is not news"
     );
-    // The bridge's files are gone with the turn. Other processes (a live
-    // runner on this machine) use the same shared directory, so count only
-    // this test process's directories.
-    let mine = format!("-{}-", std::process::id());
-    let leftovers = std::fs::read_dir(berry_runner::dsh_bridges::bridges_dir())
-        .map(|entries| {
-            entries
-                .flatten()
-                .filter(|entry| entry.file_name().to_string_lossy().contains(&mine))
-                .count()
-        })
+    // The bridge's files are gone with the turn. The place is the test's
+    // own, so everything in it is this turn's.
+    let bridges = berry_runner::turn_files::dsh_bridges_dir(&dir.join("turn-files"));
+    let leftovers = std::fs::read_dir(&bridges)
+        .map(|entries| entries.flatten().count())
         .unwrap_or(0);
-    assert_eq!(
-        leftovers,
-        0,
-        "bridges_dir: {}",
-        berry_runner::dsh_bridges::bridges_dir().display()
-    );
+    assert_eq!(leftovers, 0, "the bridges' place: {}", bridges.display());
 }
 
 #[tokio::test]
 async fn dshs_committed_chunks_are_not_said_twice_when_they_come_before_the_streams_end() {
     // The order recorded from dsh itself: the committed chunks on the ACP
     // wire first, the bridge's final snapshot and the attempt's end after.
-    let runner = TurnRunner::new(
+    let dir = temp_dir("dsh-bridges-wire");
+    let runner = runner_on(
         "sess-dsh",
+        &dir,
         dsh_adapter_with_bridges("--resume --stream-bridge-wire-first"),
     );
     let (outcome, events) = run_turn(&runner, "turn_1", "hi", None).await;
@@ -1129,8 +1135,10 @@ async fn a_dsh_turn_with_a_tool_call_says_its_answer_once_though_the_bridge_trai
     // Recorded from a real turn (2026-12-27): the wire committed the second
     // step's answer, the turn ended, and only then did the bridge report the
     // first step's end and show the second step.
-    let runner = TurnRunner::new(
+    let dir = temp_dir("dsh-bridges-tool");
+    let runner = runner_on(
         "sess-dsh",
+        &dir,
         dsh_adapter_with_bridges("--resume --stream-bridge-tool-turn"),
     );
     let (outcome, events) = run_turn(&runner, "turn_1", "hi", None).await;
@@ -1158,8 +1166,10 @@ async fn a_dsh_turn_with_a_tool_call_says_its_answer_once_though_the_bridge_trai
 async fn a_question_dsh_asks_is_answered_through_the_hub_and_comes_back_in_its_shape() {
     use berry_runner::question::QuestionBroker;
     let broker = Arc::new(QuestionBroker::new());
-    let runner = TurnRunner::new(
+    let dir = temp_dir("dsh-bridges-ask");
+    let runner = runner_on(
         "sess-dsh",
+        &dir,
         dsh_adapter_with_bridges("--resume --ask-bridge"),
     )
     .with_questions(broker.clone());
@@ -1243,8 +1253,9 @@ async fn a_question_dsh_asks_is_answered_through_the_hub_and_comes_back_in_its_s
 #[tokio::test]
 async fn a_turn_cut_off_at_the_output_limit_says_so() {
     let dir = temp_dir("dsh-truncated");
-    let runner = TurnRunner::new(
+    let runner = runner_on(
         "sess-dsh",
+        &dir,
         adapter_for(&spec_with(&dir, "dsh", "--resume --stop-reason max_tokens")),
     );
     let (outcome, events) = run_turn(&runner, "turn_1", "hi", None).await;
@@ -1686,13 +1697,106 @@ async fn corrupt_state_file_is_ignored_and_turn_runs_fresh() {
 
 #[test]
 fn runner_config_resolves_state_and_spool_env_defaults() {
-    // Pure resolution helpers: no env mutation.
+    use berry_runner::spool::resolve_spool_dir_with;
+    use berry_runner::state::{resolve_state_dir_or_default_with, resolve_state_dir_with};
+
+    // Pure resolution helpers. The environment is a table, not whatever this
+    // test binary inherited: on a machine that runs a runner, it is that
+    // runner's own directories.
+    fn from(names: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
+        move |name| {
+            names
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.to_string())
+        }
+    }
+    let nothing = from(&[]);
     assert_eq!(
-        berry_runner::state::resolve_state_dir(None),
+        resolve_state_dir_with(None, &nothing),
         None,
         "state persistence is disabled unless configured"
     );
-    assert_eq!(berry_runner::spool::resolve_spool_dir(None, None), None);
+    assert_eq!(resolve_spool_dir_with(None, None, &nothing), None);
+    assert_eq!(
+        resolve_state_dir_or_default_with(None, &nothing),
+        None,
+        "with no HOME either there is no default"
+    );
+
+    // The environment, trimmed; a blank is as good as unset.
+    let env = from(&[("BERRY_RUNNER_STATE_DIR", " /env/state ")]);
+    assert_eq!(
+        resolve_state_dir_with(None, &env),
+        Some(PathBuf::from("/env/state"))
+    );
+    assert_eq!(
+        resolve_state_dir_or_default_with(None, &from(&[("BERRY_RUNNER_STATE_DIR", "  ")])),
+        None
+    );
+    // The command line over it; an empty command-line value is no value.
+    assert_eq!(
+        resolve_state_dir_with(Some(Path::new("/cli/state")), &env),
+        Some(PathBuf::from("/cli/state"))
+    );
+    assert_eq!(
+        resolve_state_dir_with(Some(Path::new("")), &env),
+        Some(PathBuf::from("/env/state"))
+    );
+
+    // Without a state directory the default is `$HOME/.berry-runner`.
+    let home = from(&[("HOME", " /home/someone ")]);
+    assert_eq!(
+        resolve_state_dir_or_default_with(None, &home),
+        Some(PathBuf::from("/home/someone").join(berry_runner::state::DEFAULT_STATE_DIR_NAME))
+    );
+    assert_eq!(
+        resolve_state_dir_or_default_with(Some(Path::new("/cli/state")), &home),
+        Some(PathBuf::from("/cli/state"))
+    );
+
+    // The spool: its own name in the environment, else under the state
+    // directory; the command line over both.
+    assert_eq!(
+        resolve_spool_dir_with(None, None, &nothing),
+        None,
+        "no state directory and no name: no spool"
+    );
+    assert_eq!(
+        resolve_spool_dir_with(None, Some(Path::new("/state")), &nothing),
+        Some(PathBuf::from("/state/spool"))
+    );
+    let env = from(&[
+        ("BERRY_RUNNER_SPOOL_DIR", " /env/spool "),
+        ("BERRY_RUNNER_STATE_DIR", "/state"),
+    ]);
+    assert_eq!(
+        resolve_spool_dir_with(None, Some(Path::new("/state")), &env),
+        Some(PathBuf::from("/env/spool"))
+    );
+    assert_eq!(
+        resolve_spool_dir_with(None, None, &env),
+        Some(PathBuf::from("/env/spool")),
+        "the spool's name stands without a state directory"
+    );
+    assert_eq!(
+        resolve_spool_dir_with(
+            Some(Path::new("/cli/spool")),
+            Some(Path::new("/state")),
+            &env
+        ),
+        Some(PathBuf::from("/cli/spool"))
+    );
+    assert_eq!(
+        resolve_spool_dir_with(Some(Path::new("")), None, &env),
+        Some(PathBuf::from("/env/spool"))
+    );
+    let blank = from(&[("BERRY_RUNNER_SPOOL_DIR", " ")]);
+    assert_eq!(
+        resolve_spool_dir_with(None, Some(Path::new("/state")), &blank),
+        Some(PathBuf::from("/state/spool")),
+        "a blank names no directory"
+    );
     assert_eq!(berry_runner::state::resolve_state_ttl_ms(Some("0")), 0);
     assert_eq!(
         berry_runner::state::resolve_state_ttl_ms(Some("1234")),

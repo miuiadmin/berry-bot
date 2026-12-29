@@ -1,4 +1,22 @@
-//! Shared helpers for berry-runner integration tests (fake hub primitives).
+//! Shared helpers for berry-runner integration tests (fake hub primitives,
+//! and runners started on nothing but what the test says).
+//!
+//! # What a test inherits
+//!
+//! The agent processes that run these tests on a developer's machine are
+//! started by a Berry runner, and inherit its configuration: the runner's
+//! token, its hub, its state directory and its spool (`BERRY_*`). A runner
+//! started by a test from that environment opens the live runner's spool
+//! and state: what the live runner had not yet delivered goes to the hub
+//! the test named and is taken for delivered, and the live runner's
+//! attachments are swept at its start (2026-12-29). So a test hands a
+//! runner everything explicitly: a
+//! [`RunnerConfig`] on [`isolated`], a process on [`runner_command`], an
+//! environment on [`env_of`]. What inherits is never read.
+//!
+//! The gate (`rust/scripts/check.sh`) runs the tests without any `BERRY_*` but
+//! its own, as CI does; these helpers are what makes a single test run from a
+//! session mean the same.
 
 #![allow(dead_code)]
 
@@ -7,6 +25,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use berry_protocol::AnyFrame;
+use berry_runner::RunnerConfig;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
@@ -28,6 +47,47 @@ pub fn temp_dir(tag: &str) -> PathBuf {
     ));
     std::fs::create_dir_all(&dir).unwrap();
     dir
+}
+
+/// An environment of just the named variables: what a function taking an
+/// environment is handed in a test, in place of the process's own.
+pub fn env_of<'a>(names: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + use<'a> {
+    move |name: &str| {
+        names
+            .iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value.to_string())
+    }
+}
+
+/// The rest of a [`RunnerConfig`] for a runner a test starts in its own
+/// process: the defaults, on a state directory of the test's own. Without a
+/// state directory a runner keeps the sessions' "always allow" rules in the
+/// user's default place — beside a live runner's on the machine that runs
+/// one. The spool stays off unless the test names one.
+pub fn isolated() -> RunnerConfig {
+    RunnerConfig {
+        state_dir: Some(temp_dir("runner").join("state")),
+        ..RunnerConfig::default()
+    }
+}
+
+/// The runner's own binary, to be started by a test: on an environment of
+/// the test's choosing, for nothing of this process's `BERRY_*` is inherited
+/// (see the module's header). What the test wants it to have, it sets.
+pub fn runner_command() -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(runner_bin());
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("BERRY_") {
+            command.env_remove(name);
+        }
+    }
+    command
+}
+
+/// Where cargo put the runner's binary for this test run.
+pub fn runner_bin() -> String {
+    mock_bin(option_env!("CARGO_BIN_EXE_berry-runner"), "berry-runner")
 }
 
 pub fn mock_bin(env_value: Option<&str>, name: &str) -> String {

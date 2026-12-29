@@ -1,6 +1,7 @@
 //! Integration tests for the runner terminal / PTY manager against a fake
 //! hub WebSocket: real shells are spawned through `portable-pty`.
 
+mod support;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -186,7 +187,7 @@ fn test_config(addr: std::net::SocketAddr) -> RunnerConfig {
         heartbeat_ms: 25,
         permissions: PermissionMode::Defer,
         namespace: None,
-        ..Default::default()
+        ..support::isolated()
     }
 }
 

@@ -15,16 +15,24 @@
 //!
 //! Exit code is 1 when any check is `fail`, else 0. `--json` prints a machine
 //! readable report `{ok, version, checks:[{name,status,detail}]}`.
+//!
+//! Every setting is read from one of three places — the command line, an
+//! environment, the stored auth — and the environment is a parameter
+//! ([`run_doctor_with`]): [`run_doctor`] hands it the process's own.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use crate::auth::load_auth;
-use crate::config::RunArgs;
-use crate::state::{STATE_TTL_ENV, resolve_state_dir_or_default, resolve_state_ttl_ms};
+use crate::state::{STATE_TTL_ENV, resolve_state_dir_or_default_with, resolve_state_ttl_ms};
 use crate::util::{ALLOWED_ROOTS_ENV, TERMINAL_SHELL_ENV};
+
+/// An environment as the doctor reads it: what a variable says, or `None`
+/// when it is not set.
+type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 #[derive(Debug, Clone, Default)]
 pub struct DoctorOptions {
@@ -58,9 +66,9 @@ impl DoctorReport {
     }
 }
 
-fn env_nonempty(name: &str) -> Option<String> {
-    std::env::var(name)
-        .ok()
+/// What `env` says for `name`, trimmed; a blank is as good as unset.
+fn env_nonempty(env: Env<'_>, name: &str) -> Option<String> {
+    env(name)
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
 }
@@ -97,8 +105,14 @@ pub fn hub_host_port(url: &str) -> Option<String> {
     }
 }
 
-/// Find an executable by path or on `PATH`.
+/// Find an executable by path or on the process's `PATH`.
 pub fn find_executable(program: &str) -> Option<PathBuf> {
+    find_executable_on(program, std::env::var_os("PATH").as_deref())
+}
+
+/// [`find_executable`] with the search path handed in (`None`: nothing is
+/// looked up by name).
+pub fn find_executable_on(program: &str, search_path: Option<&OsStr>) -> Option<PathBuf> {
     if program.trim().is_empty() {
         return None;
     }
@@ -106,8 +120,7 @@ pub fn find_executable(program: &str) -> Option<PathBuf> {
     if program.contains('/') {
         return is_executable(path).then(|| path.to_path_buf());
     }
-    let paths = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&paths) {
+    for dir in std::env::split_paths(&search_path?) {
         let candidate = dir.join(program);
         if is_executable(&candidate) {
             return Some(candidate);
@@ -135,8 +148,9 @@ fn is_executable(path: &Path) -> bool {
 }
 
 /// First token (executable) of an agent spec, if it is a concrete command.
-/// Declarative flavors (`dsh`, `cursor`, ...) use flavor defaults.
-pub fn agent_spec_program(spec: &str) -> Option<String> {
+/// Declarative flavors (`dsh`, `cursor`, ...) use flavor defaults. The
+/// executables of the built-in specs come from `env` as the launch reads it.
+pub fn agent_spec_program(spec: &str, env: Env<'_>) -> Option<String> {
     let spec = spec.trim();
     if spec.is_empty() {
         return None;
@@ -156,14 +170,16 @@ pub fn agent_spec_program(spec: &str) -> Option<String> {
         );
     }
     if spec == "claude" {
-        return Some(env_nonempty("BERRY_CLAUDE_PATH").unwrap_or_else(|| "claude".to_string()));
+        return Some(
+            env_nonempty(env, "BERRY_CLAUDE_PATH").unwrap_or_else(|| "claude".to_string()),
+        );
     }
     if let Some(rest) = spec.strip_prefix("codex:") {
         return rest.split_whitespace().next().map(String::from);
     }
     if spec == "codex" || spec.starts_with("codex ") {
         return Some(
-            env_nonempty("BERRY_CODEX_APP_SERVER_BIN").unwrap_or_else(|| "codex".to_string()),
+            env_nonempty(env, "BERRY_CODEX_APP_SERVER_BIN").unwrap_or_else(|| "codex".to_string()),
         );
     }
     if let Some(rest) = spec.strip_prefix("pi:") {
@@ -171,8 +187,8 @@ pub fn agent_spec_program(spec: &str) -> Option<String> {
     }
     if spec == "pi" || spec.starts_with("pi ") {
         return Some(
-            env_nonempty("BERRY_PI_PATH")
-                .or_else(|| env_nonempty("BERRY_PI_COMMAND"))
+            env_nonempty(env, "BERRY_PI_PATH")
+                .or_else(|| env_nonempty(env, "BERRY_PI_COMMAND"))
                 .unwrap_or_else(|| "pi".to_string()),
         );
     }
@@ -195,10 +211,10 @@ fn probe_writable_dir(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn resolved_terminal_shell() -> Option<String> {
-    env_nonempty(TERMINAL_SHELL_ENV)
-        .or_else(|| env_nonempty("SHELL"))
-        .or_else(|| Some("/bin/sh".to_string()))
+fn resolved_terminal_shell(env: Env<'_>) -> String {
+    env_nonempty(env, TERMINAL_SHELL_ENV)
+        .or_else(|| env_nonempty(env, "SHELL"))
+        .unwrap_or_else(|| "/bin/sh".to_string())
 }
 
 async fn tcp_reachable(addr: &str, timeout: Duration) -> Result<(), String> {
@@ -212,17 +228,27 @@ async fn tcp_reachable(addr: &str, timeout: Duration) -> Result<(), String> {
     }
 }
 
-/// Run all doctor checks and build the report.
+/// Run all doctor checks against the process's environment and build the
+/// report.
 pub async fn run_doctor(options: &DoctorOptions) -> DoctorReport {
+    run_doctor_with(options, &|name: &str| std::env::var(name).ok()).await
+}
+
+/// [`run_doctor`] with the environment handed in: `env` says what each
+/// variable is set to, or that it is not.
+pub async fn run_doctor_with(options: &DoctorOptions, env: Env<'_>) -> DoctorReport {
     let mut checks = Vec::new();
-    let state_dir = resolve_state_dir_or_default(options.state_dir.as_deref());
+    let path = env("PATH");
+    let path = path.as_deref().map(OsStr::new);
+    let state_dir = resolve_state_dir_or_default_with(options.state_dir.as_deref(), env);
     let stored = state_dir.as_deref().and_then(load_auth);
 
     // hub
     let hub_url = options
         .hub
         .clone()
-        .or_else(|| env_nonempty("BERRY_HUB_URL"))
+        .filter(|url| !url.trim().is_empty())
+        .or_else(|| env_nonempty(env, "BERRY_HUB_URL"))
         .or_else(|| stored.as_ref().map(|a| a.hub_url.clone()));
     match &hub_url {
         Some(url) => match hub_host_port(url) {
@@ -262,9 +288,9 @@ pub async fn run_doctor(options: &DoctorOptions) -> DoctorReport {
         .unwrap_or(false)
     {
         Some("cli")
-    } else if env_nonempty("BERRY_RUNNER_TOKEN").is_some() {
+    } else if env_nonempty(env, "BERRY_RUNNER_TOKEN").is_some() {
         Some("env:BERRY_RUNNER_TOKEN")
-    } else if env_nonempty("BERRY_HUB_TOKEN").is_some() {
+    } else if env_nonempty(env, "BERRY_HUB_TOKEN").is_some() {
         Some("env:BERRY_HUB_TOKEN")
     } else if stored.is_some() {
         Some("auth_file")
@@ -305,16 +331,12 @@ pub async fn run_doctor(options: &DoctorOptions) -> DoctorReport {
         }),
     }
 
-    // spool dir (only when configured)
-    let spool_dir = options
-        .state_dir
-        .as_deref()
-        .and_then(|d| crate::spool::resolve_spool_dir(None, Some(d)))
-        .or_else(|| {
-            env_nonempty(crate::spool::SPOOL_DIR_ENV)
-                .map(PathBuf::from)
-                .or_else(|| crate::spool::resolve_spool_dir(None, state_dir.as_deref()))
-        });
+    // spool dir (only when configured), as the runner resolves it
+    let spool_dir = crate::spool::resolve_spool_dir_with(
+        None,
+        options.state_dir.as_deref().or(state_dir.as_deref()),
+        env,
+    );
     match &spool_dir {
         Some(dir) => match probe_writable_dir(dir) {
             Ok(()) => checks.push(DoctorCheck {
@@ -336,23 +358,17 @@ pub async fn run_doctor(options: &DoctorOptions) -> DoctorReport {
     }
 
     // terminal shell
-    match resolved_terminal_shell() {
-        Some(shell) => match find_executable(&shell) {
-            Some(path) => checks.push(DoctorCheck {
-                name: "terminal_shell".into(),
-                status: "ok".into(),
-                detail: format!("{} -> {}", shell, path.display()),
-            }),
-            None => checks.push(DoctorCheck {
-                name: "terminal_shell".into(),
-                status: "fail".into(),
-                detail: format!("shell `{shell}` not found or not executable"),
-            }),
-        },
+    let shell = resolved_terminal_shell(env);
+    match find_executable_on(&shell, path) {
+        Some(path) => checks.push(DoctorCheck {
+            name: "terminal_shell".into(),
+            status: "ok".into(),
+            detail: format!("{} -> {}", shell, path.display()),
+        }),
         None => checks.push(DoctorCheck {
             name: "terminal_shell".into(),
-            status: "warn".into(),
-            detail: "no shell resolved".into(),
+            status: "fail".into(),
+            detail: format!("shell `{shell}` not found or not executable"),
         }),
     }
 
@@ -360,7 +376,7 @@ pub async fn run_doctor(options: &DoctorOptions) -> DoctorReport {
     let spec = options
         .agent_spec
         .clone()
-        .or_else(|| env_nonempty("BERRY_AGENT_SPEC"))
+        .or_else(|| env_nonempty(env, "BERRY_AGENT_SPEC"))
         .unwrap_or_else(|| "claude".to_string());
     if let Err(err) = crate::adapter::adapters_from_spec(&spec) {
         checks.push(DoctorCheck {
@@ -375,8 +391,8 @@ pub async fn run_doctor(options: &DoctorOptions) -> DoctorReport {
             detail: format!("agent spec `{spec}` parses"),
         });
     }
-    match agent_spec_program(&spec) {
-        Some(program) => match find_executable(&program) {
+    match agent_spec_program(&spec, env) {
+        Some(program) => match find_executable_on(&program, path) {
             Some(path) => checks.push(DoctorCheck {
                 name: "agent".into(),
                 status: "ok".into(),
@@ -396,7 +412,9 @@ pub async fn run_doctor(options: &DoctorOptions) -> DoctorReport {
     }
 
     // informational hints
-    if option_env_blank(TERMINAL_SHELL_ENV) && env_nonempty(ALLOWED_ROOTS_ENV).is_some() {
+    if env_nonempty(env, TERMINAL_SHELL_ENV).is_none()
+        && env_nonempty(env, ALLOWED_ROOTS_ENV).is_some()
+    {
         checks.push(DoctorCheck {
             name: "cwd_policy".into(),
             status: "ok".into(),
@@ -415,10 +433,6 @@ pub async fn run_doctor(options: &DoctorOptions) -> DoctorReport {
         ok: !has_failure,
         ..report
     }
-}
-
-fn option_env_blank(name: &str) -> bool {
-    env_nonempty(name).is_none()
 }
 
 /// Render a human-readable report (never contains token values).
@@ -445,42 +459,6 @@ pub fn render_report(report: &DoctorReport) -> String {
 /// Render JSON for `--json`.
 pub fn render_report_json(report: &DoctorReport) -> String {
     serde_json::to_string_pretty(report).unwrap_or_else(|_| "{}".to_string())
-}
-
-/// Helper for CLI: resolve effective hub/token from CLI args + env + auth.
-pub fn resolve_effective_hub_token(
-    args_hub: Option<String>,
-    args_token: Option<String>,
-    state_dir: Option<&Path>,
-) -> (Option<String>, Option<String>, Option<String>) {
-    let stored = state_dir.and_then(load_auth);
-    let hub = args_hub
-        .filter(|v| !v.trim().is_empty())
-        .or_else(|| env_nonempty("BERRY_HUB_URL"))
-        .or_else(|| stored.as_ref().map(|a| a.hub_url.clone()));
-    let (token, source) = if let Some(t) = args_token.filter(|t| !t.trim().is_empty()) {
-        (Some(t), Some("cli"))
-    } else if let Some(t) = env_nonempty("BERRY_RUNNER_TOKEN") {
-        (Some(t), Some("env:BERRY_RUNNER_TOKEN"))
-    } else if let Some(t) = env_nonempty("BERRY_HUB_TOKEN") {
-        (Some(t), Some("env:BERRY_HUB_TOKEN"))
-    } else if let Some(t) = stored.as_ref().map(|a| a.token.clone()) {
-        (Some(t), Some("auth_file"))
-    } else {
-        (None, None)
-    };
-    (hub, token, source.map(String::from))
-}
-
-/// Convenience: build doctor options from run-args-like inputs.
-pub fn options_from_run_args(args: &RunArgs) -> DoctorOptions {
-    DoctorOptions {
-        hub: args.hub.clone(),
-        token: args.token.clone(),
-        state_dir: args.state_dir.clone(),
-        agent_spec: args.agent.clone(),
-        timeout_ms: 3000,
-    }
 }
 
 #[cfg(test)]
@@ -514,6 +492,36 @@ mod tests {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         path
+    }
+
+    /// An environment of just the named variables. What this test binary
+    /// inherited — on a developer's machine a running runner's `BERRY_*` —
+    /// is not what a test is about.
+    fn with<'a>(names: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |name: &str| {
+            names
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.to_string())
+        }
+    }
+
+    fn status<'a>(report: &'a DoctorReport, name: &str) -> &'a str {
+        &report
+            .checks
+            .iter()
+            .find(|check| check.name == name)
+            .unwrap_or_else(|| panic!("no `{name}` check in {report:?}"))
+            .status
+    }
+
+    fn detail<'a>(report: &'a DoctorReport, name: &str) -> &'a str {
+        &report
+            .checks
+            .iter()
+            .find(|check| check.name == name)
+            .unwrap_or_else(|| panic!("no `{name}` check in {report:?}"))
+            .detail
     }
 
     #[test]
@@ -556,7 +564,7 @@ mod tests {
             agent_spec: Some(format!("acp:{}", bin.display())),
             timeout_ms: 1000,
         };
-        let report = run_doctor(&options).await;
+        let report = run_doctor_with(&options, &with(&[])).await;
         assert!(report.ok, "{report:?}");
         assert!(!report.has_failure());
         for check in &report.checks {
@@ -590,22 +598,14 @@ mod tests {
             agent_spec: Some(format!("acp:{}", dir.join("missing-agent").display())),
             timeout_ms: 250,
         };
-        let report = run_doctor(&options).await;
+        let report = run_doctor_with(&options, &with(&[])).await;
         assert!(!report.ok);
         assert!(report.has_failure());
-        let status = |name: &str| {
-            report
-                .checks
-                .iter()
-                .find(|c| c.name == name)
-                .unwrap_or_else(|| panic!("missing check {name}"))
-                .status
-                .clone()
-        };
-        assert_eq!(status("hub"), "fail");
-        assert_eq!(status("agent"), "fail");
-        assert_eq!(status("token"), "warn");
-        assert_eq!(status("state_dir"), "ok");
+        assert_eq!(status(&report, "hub"), "fail");
+        assert_eq!(status(&report, "agent"), "fail");
+        // Nothing and nobody said where the hub is or what the token is.
+        assert_eq!(status(&report, "token"), "warn");
+        assert_eq!(status(&report, "state_dir"), "ok");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -615,45 +615,257 @@ mod tests {
         let bin = fake_executable(&dir, "fake-agent");
         let state = dir.join("state");
         crate::auth::save_auth(&state, "ws://127.0.0.1:1/ws/v1/runner", "tok-from-auth").unwrap();
-        let report = run_doctor(&DoctorOptions {
-            hub: None,
-            token: None,
-            state_dir: Some(state),
-            agent_spec: Some(format!("acp:{}", bin.display())),
-            timeout_ms: 150,
-        })
+        let report = run_doctor_with(
+            &DoctorOptions {
+                hub: None,
+                token: None,
+                state_dir: Some(state),
+                agent_spec: Some(format!("acp:{}", bin.display())),
+                timeout_ms: 150,
+            },
+            &with(&[]),
+        )
         .await;
-        let token_check = report.checks.iter().find(|c| c.name == "token").unwrap();
-        assert_eq!(token_check.status, "ok");
-        assert_eq!(token_check.detail, "configured (auth_file)");
+        assert_eq!(status(&report, "token"), "ok");
+        assert_eq!(detail(&report, "token"), "configured (auth_file)");
+        // The hub comes from the stored auth too, and is probed.
+        assert!(detail(&report, "hub").contains("127.0.0.1:1"), "{report:?}");
         let all = render_report(&report) + &render_report_json(&report);
         assert!(!all.contains("tok-from-auth"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The hub and the token are taken from the command line, then the
+    /// environment, then the stored auth — in that order, and a blank
+    /// environment value is no value. None of the token values is printed.
+    #[tokio::test]
+    async fn doctor_says_where_the_hub_and_the_token_come_from() {
+        let dir = temp_dir("sources");
+        let bin = fake_executable(&dir, "fake-agent");
+        let state = dir.join("state");
+        crate::auth::save_auth(&state, "ws://127.0.0.1:1/ws/v1/runner", "tok-from-auth").unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let reachable = format!("ws://{}/ws/v1/runner", listener.local_addr().unwrap());
+        // Answered for as long as the test runs: the hub is probed more than once.
+        let _accept = tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                drop(stream);
+            }
+        });
+        let mut options = DoctorOptions {
+            hub: None,
+            token: None,
+            state_dir: Some(state),
+            agent_spec: Some(format!("acp:{}", bin.display())),
+            timeout_ms: 1000,
+        };
+        let secrets = [
+            "tok-from-auth",
+            "tok-from-runner-env",
+            "tok-from-hub-env",
+            "tok-from-cli",
+        ];
+
+        // The environment over the stored auth, for both.
+        let hub_and_token = [
+            ("BERRY_HUB_URL", reachable.as_str()),
+            ("BERRY_RUNNER_TOKEN", "tok-from-runner-env"),
+        ];
+        let env = with(&hub_and_token);
+        let report = run_doctor_with(&options, &env).await;
+        assert_eq!(
+            detail(&report, "token"),
+            "configured (env:BERRY_RUNNER_TOKEN)"
+        );
+        assert_eq!(status(&report, "hub"), "ok", "{report:?}");
+        assert!(detail(&report, "hub").starts_with(&reachable), "{report:?}");
+        assert!(!render_report_json(&report).contains("tok-from-auth"));
+
+        // The older name of the token in the environment.
+        let older_name = [("BERRY_HUB_TOKEN", " tok-from-hub-env ")];
+        let report = run_doctor_with(&options, &with(&older_name)).await;
+        assert_eq!(detail(&report, "token"), "configured (env:BERRY_HUB_TOKEN)");
+
+        // The command line over the environment; a blank on the command
+        // line is no answer and loses to nothing.
+        options.token = Some("tok-from-cli".into());
+        options.hub = Some("  ".into());
+        let report = run_doctor_with(&options, &with(&hub_and_token)).await;
+        assert_eq!(detail(&report, "token"), "configured (cli)");
+        assert!(detail(&report, "hub").starts_with(&reachable), "{report:?}");
+
+        // The stored auth once the environment says nothing.
+        let report = run_doctor_with(&options, &with(&[])).await;
+        assert!(detail(&report, "hub").contains("127.0.0.1:1"), "{report:?}");
+
+        // A blank environment value is as good as an unset one.
+        options.token = None;
+        options.hub = None;
+        let report = run_doctor_with(&options, &with(&[("BERRY_RUNNER_TOKEN", " ")])).await;
+        assert_eq!(detail(&report, "token"), "configured (auth_file)");
+
+        let nothing = DoctorOptions {
+            state_dir: Some(dir.join("empty-state")),
+            agent_spec: Some(format!("acp:{}", bin.display())),
+            timeout_ms: 250,
+            ..DoctorOptions::default()
+        };
+        let report = run_doctor_with(&nothing, &with(&[])).await;
+        assert_eq!(status(&report, "token"), "warn");
+        assert_eq!(status(&report, "hub"), "warn", "{report:?}");
+        for report in [
+            report,
+            run_doctor_with(&options, &with(&[])).await,
+            run_doctor_with(
+                &nothing,
+                &with(&[("BERRY_RUNNER_TOKEN", "tok-from-runner-env")]),
+            )
+            .await,
+        ] {
+            let all = render_report(&report) + &render_report_json(&report);
+            for secret in secrets {
+                assert!(!all.contains(secret), "{all}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What the doctor says of the state and the spool directory.
+    type DirectorySaying = (String, String, String, String);
+
+    async fn directories_of(
+        agent_spec: &str,
+        state_dir: Option<PathBuf>,
+        env: &dyn Fn(&str) -> Option<String>,
+    ) -> DirectorySaying {
+        let options = DoctorOptions {
+            hub: Some("ws://127.0.0.1:1/ws/v1/runner".to_string()),
+            token: Some("tok".into()),
+            state_dir,
+            agent_spec: Some(agent_spec.to_string()),
+            timeout_ms: 50,
+        };
+        let report = run_doctor_with(&options, env).await;
+        (
+            status(&report, "state_dir").to_string(),
+            detail(&report, "state_dir").to_string(),
+            status(&report, "spool").to_string(),
+            detail(&report, "spool").to_string(),
+        )
+    }
+
+    /// The directories are resolved as the runner resolves them: the command
+    /// line, then the environment, then `$HOME` — and the spool has an
+    /// environment name of its own that the state directory does not silence.
+    #[tokio::test]
+    async fn doctor_finds_the_directories_as_the_runner_does() {
+        let dir = temp_dir("dirs");
+        let bin = fake_executable(&dir, "fake-agent");
+        let agent_spec = format!("acp:{}", bin.display());
+        let nothing = with(&[]);
+        // What a check says of a directory it could write in.
+        let writable = |path: &Path| format!("{} writable", path.display());
+        let home = dir.join("home");
+        let _ = std::fs::create_dir_all(&home);
+        let from_home = home.join(crate::state::DEFAULT_STATE_DIR_NAME);
+
+        // The command line: the state directory, and the spool under it.
+        let cli_state = dir.join("cli-state");
+        let (state, state_detail, spool, spool_detail) =
+            directories_of(&agent_spec, Some(cli_state.clone()), &nothing).await;
+        assert_eq!((state.as_str(), spool.as_str()), ("ok", "ok"));
+        assert_eq!(state_detail, writable(&cli_state));
+        assert_eq!(spool_detail, writable(&cli_state.join("spool")));
+
+        // The environment's state directory, and `$HOME` without it.
+        let env_state = dir.join("env-state");
+        let named = [("BERRY_RUNNER_STATE_DIR", env_state.to_str().unwrap())];
+        let env = with(&named);
+        let (_, state_detail, spool, spool_detail) = directories_of(&agent_spec, None, &env).await;
+        assert_eq!(spool, "ok");
+        assert_eq!(state_detail, writable(&env_state));
+        assert_eq!(spool_detail, writable(&env_state.join("spool")));
+        // With no state directory named, `$HOME/.berry-runner`.
+        let named = [("HOME", home.to_str().unwrap())];
+        let env = with(&named);
+        let (state, state_detail, spool, spool_detail) =
+            directories_of(&agent_spec, None, &env).await;
+        assert_eq!((state.as_str(), spool.as_str()), ("ok", "ok"));
+        assert_eq!(state_detail, writable(&from_home));
+        assert_eq!(spool_detail, writable(&from_home.join("spool")));
+
+        // The spool's own name in the environment outranks both.
+        let env_spool = dir.join("elsewhere");
+        let named = [
+            ("BERRY_RUNNER_SPOOL_DIR", env_spool.to_str().unwrap()),
+            ("BERRY_RUNNER_STATE_DIR", env_state.to_str().unwrap()),
+        ];
+        let env = with(&named);
+        let (_, state_detail, spool, spool_detail) = directories_of(&agent_spec, None, &env).await;
+        assert_eq!(spool, "ok");
+        assert_eq!(state_detail, writable(&env_state));
+        assert_eq!(spool_detail, writable(&env_spool));
+        let (_, _, spool, spool_detail) = directories_of(&agent_spec, Some(cli_state), &env).await;
+        assert_eq!(spool, "ok");
+        assert_eq!(spool_detail, writable(&env_spool));
+
+        // No `HOME`, no state directory, no spool: said so, and no failure.
+        let (state, _, spool, _) = directories_of(&agent_spec, None, &nothing).await;
+        assert_eq!((state.as_str(), spool.as_str()), ("warn", "warn"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn agent_spec_program_resolution() {
+        let nothing = with(&[]);
         assert_eq!(
-            agent_spec_program("acp:my-bin --flag").as_deref(),
+            agent_spec_program("acp:my-bin --flag", &nothing).as_deref(),
             Some("my-bin")
         );
         assert_eq!(
-            agent_spec_program("mock:/bin/echo hi").as_deref(),
+            agent_spec_program("mock:/bin/echo hi", &nothing).as_deref(),
             Some("/bin/echo")
         );
         assert_eq!(
-            agent_spec_program("claude:/opt/claude -x").as_deref(),
+            agent_spec_program("claude:/opt/claude -x", &nothing).as_deref(),
             Some("/opt/claude")
         );
         assert_eq!(
-            agent_spec_program("codex:/opt/codex app-server").as_deref(),
+            agent_spec_program("codex:/opt/codex app-server", &nothing).as_deref(),
             Some("/opt/codex")
         );
         assert_eq!(
-            agent_spec_program("pi:/opt/pi --mode rpc").as_deref(),
+            agent_spec_program("pi:/opt/pi --mode rpc", &nothing).as_deref(),
             Some("/opt/pi")
         );
-        assert!(agent_spec_program("dsh").is_some() || agent_spec_program("dsh").is_none());
-        assert_eq!(agent_spec_program("").as_deref(), None);
+        // The built-in specs take their executable from the environment.
+        let env = with(&[
+            ("BERRY_CLAUDE_PATH", "/opt/claude-env"),
+            ("BERRY_CODEX_APP_SERVER_BIN", "/opt/codex-env"),
+            ("BERRY_PI_COMMAND", "/opt/pi-env"),
+        ]);
+        assert_eq!(
+            agent_spec_program("claude", &env).as_deref(),
+            Some("/opt/claude-env")
+        );
+        assert_eq!(
+            agent_spec_program("codex app-server", &env).as_deref(),
+            Some("/opt/codex-env")
+        );
+        assert_eq!(
+            agent_spec_program("pi", &env).as_deref(),
+            Some("/opt/pi-env")
+        );
+        assert_eq!(
+            agent_spec_program("claude", &nothing).as_deref(),
+            Some("claude")
+        );
+        // A path spelled out is not looked up in the environment.
+        assert_eq!(
+            agent_spec_program("claude:/opt/claude", &env).as_deref(),
+            Some("/opt/claude")
+        );
+        assert!(agent_spec_program("dsh", &nothing).is_some());
+        assert_eq!(agent_spec_program("", &nothing).as_deref(), None);
     }
 }

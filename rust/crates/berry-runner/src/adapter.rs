@@ -87,6 +87,11 @@ pub struct TurnContext {
     /// H-16: child-process tracker used by adapters to record spawned agent
     /// pids for orphan cleanup.
     pub processes: Option<Arc<crate::process::ProcessTracker>>,
+    /// Where the files of this turn for its agent are written — Claude
+    /// Code's settings file, dsh's overlay and bridges: fresh per turn and
+    /// gone when it is over, outside every session's working directory
+    /// ([`crate::turn_files`]).
+    pub turn_files_dir: PathBuf,
     /// Adapter-owned scratch kept in the session's persisted state: read at
     /// turn start, written back so it survives turns and runner restarts
     /// (Claude's cumulative-usage baseline, MF-04).

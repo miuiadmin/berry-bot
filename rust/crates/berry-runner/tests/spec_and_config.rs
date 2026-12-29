@@ -1,6 +1,22 @@
 use berry_runner::adapters_from_spec;
-use berry_runner::config::{Cli, Command, PermissionMode, RunnerConfig};
+use berry_runner::config::{Cli, Command, PermissionMode, RunArgs, RunnerConfig};
 use clap::Parser;
+
+/// The path `text` names, as a configuration states one.
+fn at(text: &str) -> Option<&std::path::Path> {
+    Some(std::path::Path::new(text))
+}
+
+/// An environment of just the named variables: what a function taking an
+/// environment is handed in a test, in place of the process's own.
+fn env_of<'a>(names: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+    move |name: &str| {
+        names
+            .iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value.to_string())
+    }
+}
 
 #[test]
 fn cli_parses_run_subcommand() {
@@ -39,7 +55,7 @@ fn cli_parses_run_subcommand() {
             assert_eq!(args.permissions, Some(PermissionMode::Auto));
             assert_eq!(args.namespace.as_deref(), Some("team-a"));
 
-            let config = RunnerConfig::from_args(args).expect("config resolves");
+            let config = RunnerConfig::from_args_in(args, &env_of(&[])).expect("config resolves");
             assert_eq!(config.hub_url, "ws://127.0.0.1:8787/ws/v1/runner");
             assert_eq!(config.token, "secret");
             assert_eq!(config.machine_id, "machine-1");
@@ -74,7 +90,7 @@ fn cli_parses_defer_permissions_flag() {
     match cli.command {
         Command::Run(args) => {
             assert_eq!(args.permissions, Some(PermissionMode::Defer));
-            let config = RunnerConfig::from_args(args).expect("config resolves");
+            let config = RunnerConfig::from_args_in(args, &env_of(&[])).expect("config resolves");
             assert_eq!(config.permissions, PermissionMode::Defer);
         }
         other => panic!("expected run command, got {other:?}"),
@@ -127,34 +143,141 @@ fn cli_allows_missing_optional_flags() {
 
 #[test]
 fn config_agent_defaults_to_claude_and_heartbeat_to_15000() {
-    // Only run the default checks when the ambient env does not override them.
-    if std::env::var_os("BERRY_AGENT_SPEC").is_none()
-        && std::env::var_os("BERRY_AGENT_CWD").is_none()
-        && std::env::var_os("BERRY_RUNNER_HEARTBEAT_MS").is_none()
-        && std::env::var_os("BERRY_RUNNER_PERMISSIONS").is_none()
-        && std::env::var_os("BERRY_RUNNER_NAMESPACE").is_none()
-    {
-        let cli = Cli::try_parse_from([
-            "berry-runner",
-            "run",
-            "--hub",
-            "ws://h",
-            "--token",
-            "t",
-            "--machine-id",
-            "m",
-        ])
-        .unwrap();
-        let Command::Run(args) = cli.command else {
-            panic!("expected run command");
-        };
-        let config = RunnerConfig::from_args(args).unwrap();
-        assert_eq!(config.agent_spec, "claude");
-        assert_eq!(config.cwd, None);
-        assert_eq!(config.heartbeat_ms, berry_runner::DEFAULT_HEARTBEAT_MS);
-        assert_eq!(config.permissions, PermissionMode::Defer);
-        assert_eq!(config.namespace, None);
+    // On an empty environment, whatever this test process inherited. The
+    // test used to skip itself when a runner's variables were around, and so
+    // asserted nothing on the machine that runs one.
+    let nothing = env_of(&[]);
+    let config = RunnerConfig::from_args_in(
+        RunArgs {
+            hub: Some("ws://h".into()),
+            token: Some("t".into()),
+            machine_id: Some("m".into()),
+            ..Default::default()
+        },
+        &nothing,
+    )
+    .unwrap();
+    assert_eq!(config.agent_spec, "claude");
+    assert_eq!(config.cwd, None);
+    assert_eq!(config.heartbeat_ms, berry_runner::DEFAULT_HEARTBEAT_MS);
+    assert_eq!(config.permissions, PermissionMode::Defer);
+    assert_eq!(config.namespace, None);
+    assert!(config.agent_specs.is_empty());
+    assert_eq!(
+        config.state_dir, None,
+        "persistence is off unless asked for"
+    );
+    assert_eq!(config.spool_dir, None, "and so is the spool");
+
+    // What the environment says, the configuration is — once, here, for
+    // every variable the runner reads.
+    let env = env_of(&[
+        ("BERRY_HUB_URL", "ws://env-hub/ws/v1/runner"),
+        ("BERRY_RUNNER_TOKEN", "env-token"),
+        ("BERRY_MACHINE_ID", "env-machine"),
+        ("BERRY_RUNNER_STATE_DIR", " /env/state "),
+        ("BERRY_AGENT_SPEC", "codex"),
+        ("BERRY_AGENT_SPEC_PI", "pi:/opt/pi"),
+        ("BERRY_AGENT_CWD", "/env/cwd"),
+        ("BERRY_RUNNER_HEARTBEAT_MS", "250"),
+        ("BERRY_RUNNER_PERMISSIONS", "auto"),
+        ("BERRY_RUNNER_NAMESPACE", "env-team"),
+        ("BERRY_RUNNER_MODEL", "env-model"),
+        ("BERRY_RUNNER_STREAM_HOLD_MS", "0"),
+        ("BERRY_RUNNER_MAX_CONCURRENT_TURNS", "3"),
+        ("BERRY_RUNNER_STATE_TTL_MS", "60000"),
+        ("BERRY_RUNNER_TURN_TIMEOUT_MS", "120000"),
+        ("BERRY_RUNNER_TURN_STALL_MS", "9000"),
+    ]);
+    let config = RunnerConfig::from_args_in(RunArgs::default(), &env).unwrap();
+    assert_eq!(config.hub_url, "ws://env-hub/ws/v1/runner");
+    assert_eq!(config.token, "env-token");
+    assert_eq!(config.machine_id, "env-machine");
+    assert_eq!(config.state_dir.as_deref(), at("/env/state"));
+    assert_eq!(config.spool_dir.as_deref(), at("/env/state/spool"));
+    assert_eq!(config.agent_spec, "codex");
+    assert_eq!(
+        config.agent_specs,
+        vec![("pi".to_string(), "pi:/opt/pi".to_string())]
+    );
+    assert_eq!(config.cwd.as_deref(), at("/env/cwd"));
+    assert_eq!(config.heartbeat_ms, 250);
+    assert_eq!(config.permissions, PermissionMode::Auto);
+    assert_eq!(config.namespace.as_deref(), Some("env-team"));
+    assert_eq!(config.model.as_deref(), Some("env-model"));
+    assert_eq!(config.stream_hold_ms, 0);
+    assert_eq!(config.max_concurrent_turns, 3);
+    assert_eq!(config.state_ttl_ms, 60000);
+    assert_eq!(config.turn_timeout_ms, 120000);
+    assert_eq!(config.turn_stall_ms, 9000);
+
+    // The command line over the environment, for each of them. The other
+    // agents' overrides ride along: naming one agent is not forbidding
+    // the rest.
+    let config = RunnerConfig::from_args_in(
+        RunArgs {
+            hub: Some("ws://cli/ws/v1/runner".into()),
+            token: Some("cli-token".into()),
+            machine_id: Some("cli-machine".into()),
+            state_dir: Some("/cli/state".into()),
+            spool_dir: Some("/cli/spool".into()),
+            agent: Some("acp:/cli/agent".into()),
+            cwd: Some("/cli/cwd".into()),
+            heartbeat_ms: Some(500),
+            permissions: Some(PermissionMode::Defer),
+            namespace: Some("cli-team".into()),
+            model: Some("cli-model".into()),
+            stream_hold_ms: Some(40),
+            max_concurrent_turns: Some(0),
+            turn_timeout_ms: Some(0),
+            turn_stall_ms: Some(0),
+        },
+        &env,
+    )
+    .unwrap();
+    assert_eq!(config.hub_url, "ws://cli/ws/v1/runner");
+    assert_eq!(config.token, "cli-token");
+    assert_eq!(config.machine_id, "cli-machine");
+    assert_eq!(config.state_dir.as_deref(), at("/cli/state"));
+    assert_eq!(config.spool_dir.as_deref(), at("/cli/spool"));
+    assert_eq!(config.agent_spec, "acp:/cli/agent");
+    assert_eq!(
+        config.agent_specs,
+        vec![("pi".to_string(), "pi:/opt/pi".to_string())]
+    );
+    assert_eq!(config.cwd.as_deref(), at("/cli/cwd"));
+    assert_eq!(config.heartbeat_ms, 500);
+    assert_eq!(config.permissions, PermissionMode::Defer);
+    assert_eq!(config.namespace.as_deref(), Some("cli-team"));
+    assert_eq!(config.model.as_deref(), Some("cli-model"));
+    assert_eq!(config.stream_hold_ms, 40);
+    assert_eq!(config.max_concurrent_turns, 0);
+    assert_eq!(config.turn_timeout_ms, 0);
+    assert_eq!(config.turn_stall_ms, 0);
+
+    // What is not a value is not taken, and the error names the variable.
+    let base = [
+        ("BERRY_HUB_URL", "ws://env-hub/ws/v1/runner"),
+        ("BERRY_RUNNER_TOKEN", "env-token"),
+    ];
+    for (name, value) in [
+        ("BERRY_RUNNER_HEARTBEAT_MS", "soon"),
+        ("BERRY_RUNNER_STREAM_HOLD_MS", "-1"),
+        ("BERRY_RUNNER_MAX_CONCURRENT_TURNS", "few"),
+        ("BERRY_RUNNER_STATE_TTL_MS", "-5"),
+        ("BERRY_RUNNER_TURN_TIMEOUT_MS", "later"),
+    ] {
+        let mut names = base.to_vec();
+        names.push((name, value));
+        let error =
+            RunnerConfig::from_args_in(RunArgs::default(), &env_of(&names)).expect_err(name);
+        assert!(error.contains(name), "{name}: {error}");
     }
+    let mut names = base.to_vec();
+    names.push(("BERRY_RUNNER_PERMISSIONS", "yolo"));
+    let error = RunnerConfig::from_args_in(RunArgs::default(), &env_of(&names))
+        .expect_err("no such permission mode");
+    assert!(error.contains("BERRY_RUNNER_PERMISSIONS"), "{error}");
 }
 
 #[test]

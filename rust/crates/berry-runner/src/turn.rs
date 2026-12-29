@@ -134,6 +134,10 @@ pub struct TurnRunner {
     stall_max_notices: usize,
     /// H-16: child process tracker.
     processes: Option<Arc<ProcessTracker>>,
+    /// Where the files of a turn for its agent are written
+    /// ([`crate::turn_files`]): the runner's state, or this user's
+    /// temporary directory for a turn run on its own.
+    turn_files_dir: PathBuf,
     /// H-08: how a native session id is handed up to the hub, which keeps it
     /// for the session and answers (`runner.session.state`).
     native_session_binder: Option<NativeSessionBinder>,
@@ -282,6 +286,7 @@ impl TurnRunner {
             stall_max_notices: DEFAULT_STALL_MAX_NOTICES,
             stream_hold: Duration::ZERO,
             processes: None,
+            turn_files_dir: crate::turn_files::under(None),
             native_session_binder: None,
             effort_reporter: None,
             native_hand_up: NativeHandUp::default(),
@@ -402,6 +407,13 @@ impl TurnRunner {
     /// Child-process tracker (H-16).
     pub fn with_processes(mut self, processes: Arc<ProcessTracker>) -> Self {
         self.processes = Some(processes);
+        self
+    }
+
+    /// Where the files of a turn for its agent are written
+    /// ([`crate::turn_files`]): the runner's state when it has one.
+    pub fn with_turn_files_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.turn_files_dir = dir.into();
         self
     }
 
@@ -1063,6 +1075,7 @@ impl TurnRunner {
             bind_native_session,
             report_effort,
             processes: self.processes.clone(),
+            turn_files_dir: self.turn_files_dir.clone(),
             scratch: Some(crate::adapter::AdapterScratch::new(
                 {
                     let scratch = self.adapter_scratch.clone();

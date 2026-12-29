@@ -186,8 +186,8 @@ fn diff_model_usage(
 pub struct ClaudeAdapter {
     command: String,
     extra_args: Vec<String>,
-    /// Where the launch settings files are written; the runner's state when
-    /// unset (tests point it elsewhere).
+    /// Where the settings files of a turn are written; unset: the runner's
+    /// place for the turn's files (tests point it elsewhere).
     launch_settings_dir: Option<PathBuf>,
     /// Runner-level permission policy (`--permissions auto` answers a plain
     /// can_use_tool ask itself, as the ACP adapter does).
@@ -218,10 +218,19 @@ impl ClaudeAdapter {
         self
     }
 
-    /// Write the launch settings files into `dir` instead of the runner's state.
+    /// Write the settings files of a turn into `dir` instead of the runner's
+    /// place for the turn's files.
     pub fn with_launch_settings_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.launch_settings_dir = Some(dir.into());
         self
+    }
+
+    /// Where the settings files of this turn are written: this adapter's own
+    /// directory, else the runner's place for the turn's files.
+    fn settings_dir(&self, ctx: &TurnContext) -> PathBuf {
+        self.launch_settings_dir
+            .clone()
+            .unwrap_or_else(|| crate::turn_files::claude_settings_dir(&ctx.turn_files_dir))
     }
 
     pub fn from_spec(spec: &str) -> Self {
@@ -3048,10 +3057,7 @@ impl ClaudeAdapter {
             match crate::model_launch::claude_env(launch, ctx.relay.as_ref()) {
                 Some(env) => {
                     cmd.envs(&env);
-                    let dir = self
-                        .launch_settings_dir
-                        .clone()
-                        .unwrap_or_else(crate::model_launch::claude_settings_dir);
+                    let dir = self.settings_dir(ctx);
                     match crate::model_launch::ClaudeLaunchSettings::write(
                         &dir,
                         crate::model_launch::claude_settings_env(launch, &env),
@@ -3098,10 +3104,7 @@ impl ClaudeAdapter {
         // own token. Without the config the turn still runs; it just has no
         // ledger and no peers.
         let bot_mcp = ctx.bot.as_ref().and_then(|bot| {
-            let dir = self
-                .launch_settings_dir
-                .clone()
-                .unwrap_or_else(crate::model_launch::claude_settings_dir);
+            let dir = self.settings_dir(ctx);
             let home = ctx.cwd.as_deref().map(Path::new).unwrap_or_else(|| Path::new("."));
             match crate::bot_launch::hub_url().filter(|hub| !hub.is_empty()) {
                 None => {
@@ -3156,10 +3159,7 @@ impl ClaudeAdapter {
             None
         } else {
             ctx.tools.as_ref().and_then(|tools| {
-                let dir = self
-                    .launch_settings_dir
-                    .clone()
-                    .unwrap_or_else(crate::model_launch::claude_settings_dir);
+                let dir = self.settings_dir(ctx);
                 let home = ctx.cwd.as_deref().map(Path::new).unwrap_or_else(|| Path::new("."));
                 match crate::bot_launch::hub_url().filter(|hub| !hub.is_empty()) {
                     None => {

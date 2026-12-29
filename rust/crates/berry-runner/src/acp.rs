@@ -4178,7 +4178,7 @@ impl AgentAdapter for AcpAdapter {
                 Some(launch) => match crate::model_launch::write_dsh_overlay(
                     launch,
                     ctx.relay.as_ref(),
-                    &crate::model_launch::dsh_overlay_dir(),
+                    &crate::turn_files::dsh_overlay_dir(&ctx.turn_files_dir),
                     ctx.native_session_id.as_deref(),
                 ) {
                     Ok(Some(overlay)) => {
@@ -4259,7 +4259,7 @@ impl AgentAdapter for AcpAdapter {
                 None
             } else {
                 match crate::dsh_bridges::DshBridges::start(
-                    crate::dsh_bridges::bridges_dir(),
+                    crate::turn_files::dsh_bridges_dir(&ctx.turn_files_dir),
                     question,
                     on_stream,
                 )

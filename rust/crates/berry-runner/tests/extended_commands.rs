@@ -97,7 +97,7 @@ impl TestHub {
             heartbeat_ms: 25,
             permissions: PermissionMode::Defer,
             namespace: None,
-            ..Default::default()
+            ..support::isolated()
         };
         let shutdown_clone = shutdown.clone();
         let runner =
