@@ -20,12 +20,14 @@
 
 ## 2. Workspace crate 地图与依赖方向
 
-实际 workspace = `rust/Cargo.toml` 的 `crates/*`，共 10 个 crate：
+实际 workspace = `rust/Cargo.toml` 的 `crates/*`，共 13 个 crate：
 
 | crate | 角色 | 一句话职责 |
 |---|---|---|
 | `berry-protocol` | 协议库 + `berry-schema` bin | 协议 v1 唯一真相源：`BerryEvent` 信封 + 全量 payload taxonomy、record、WS 帧、REST DTO、版本/能力常量；生成 `schema/berry-protocol.schema.json` 并自带 schema 新鲜度测试。 |
-| `berry-store` | MySQL 仓储库 | sqlx（MySQL 8）：`migrations/0001…0034`、仓储（sessions / events / messages / queue / auth / devices / machines / models / search / 模型目录 `catalog` / 中继令牌与调用审计 `relay` / 会话任务 `session_tasks` / 工具记录 `session_tool_records` 0033 / 轮次计数 0034）；事件日志事务内 `(epoch, seq)` 分配、幂等、游标分页与 `snapshot_required`；迁移编号唯一/只增不改由 `check-migrations.sh` 守门。 |
+| `berry-domain` | 零 I/O 纯领域核 | 代数类型 `TurnLifecycle` / `HandshakeState`、增量 `fold_delta -> DomainEffect`（覆盖全部事件类：turn/tool/subagent/workflow/goal/plan/background/error/notice/usage/outbox）、`SessionCheckpoint` 基线、顺序无关 `CommutativeTurnEndReading`。Hub、Store、Runner、Client-Core 共用；由 `check-architecture.sh` A1 守零 I/O 红线。 |
+| `berry-mcp` | 统一 MCP 注册表 | 单一 `ToolSpec` 注册表 + `tool -> route -> capability` 矩阵 + 审批策略（fail-closed）；Hub MCP 网关、Runner 薄 bridge 与各 adapter 共用同一份注册表。零 SQL / 零 I/O。 |
+| `berry-store` | MySQL 仓储库 | sqlx（MySQL 8）：`migrations/0001…0035`、仓储（sessions / events / messages / queue / auth / devices / machines / models / search / 模型目录 `catalog` / 中继令牌与调用审计 `relay` / 会话任务 `session_tasks` / 工具记录 `session_tool_records` 0033 / 轮次计数 0034 / Checkpoint 基线 `session_checkpoints` 0035）；事件日志事务内 `(epoch, seq)` 分配、幂等、游标分页与 `snapshot_required`；迁移编号唯一/只增不改由 `check-migrations.sh` 守门。 |
 | `berry-hub` | 服务端 bin | axum：REST `/api/v1/*`、WS `/ws/v1/client` `/ws/v1/runner` `/ws/v1/terminal`、SSE、Bearer 鉴权 + 多用户 namespace 隔离、模型目录与模型网关（`model_catalog` / `model_catalog_http` / `relay` / `model_keys`，见 §3.1）、队列、会话任务调度（`session_tasks` / `session_tasks_http`，见 §3.3）、权限/提问路由、出站通知（webhook / Telegram / ServerChan）。 |
 | `berry-runner` | Berry Agent daemon bin + 测试 mock bins | WS 客户端 + 心跳/重连；`AgentAdapter`（通用 ACP、Claude stream-json、Codex app-server、Pi、9 个声明式 ACP flavor）；按会话的模型启动（`model_launch`：Claude Code 环境注入、dsh 叠加提供方）、本机设置采集与网关探测（`collect` / `probe`）；权限审批 / 提问 broker；终端 PTY（portable-pty）。测试用 `berry-test-mock-agent` / `-codex` / `-pi`。 |
 | `berry-client-core` | 客户端核心库 | 平台无关：完整 `BerryClient`（REST / WS 重连心跳 / 订阅游标 / 快照同步与自动 resync / outbox / `ClientStorage`）与事件状态机 `apply_event`、`ClientSnapshot` / `SessionView`；native 用 SQLite 存储，wasm32 用浏览器 fetch/WebSocket + localStorage（K2 已全量运行在 wasm32，见 §3.11）。 |
@@ -33,12 +35,13 @@
 | `berry-client-uniffi` | UniFFI 封装 | `BerryClientFfi`（async REST/WS/SSE 方法 + listener 回调）→ `generated/{kotlin,swift}` 供旧 `android/`/`ios/` 后续改造（当前暂停）；`ClientNotification` 含 `event/sessions_changed/bots_changed/scope_subscribed` 等变体映射。 |
 | `berry-importer` | 迁移 / 导入 bin | 旧 Berry SQLite（三家族消息解码成 `BerryEvent` `origin:replay`，未知 raw 兜底）与 Claude / Codex / OpenCode / Pi / Cursor 本地会话导入；`--dry-run` 只读统计；幂等重跑。 |
 | `berry-probe` | 网关探测库 | 问一个网关「这把 key 通不通、有哪些模型」：模型列表（各协议、兼容后缀回退）与单 token 请求；hub（持 key）与 runner（持本机 key）共用。只返回结论，不返回 key 与响应体。 |
+| `berry-testkit` | 开发期测试基座（dev-only） | 确定性 `FakeClock`、事件流故障注入 `FaultControl`（drop/duplicate/swap/move/seq-gap/strip-cursor）、以及唯一 golden trace 夹具与 `GoldenSummary`——`berry-domain` / `berry-store` / `berry-client-core` / `berry-client-wasm` 必须收敛到同一终态。仅允许 `[dev-dependencies]` 引用（A5 守门）。 |
 | `berry-e2e` | 进程级 e2e 测试 | 拉起真实 `berry-hub` + 真实 `berry-runner`（驱动 mock ACP agent）+ 真实 WS/REST 客户端；临时 MySQL 库（`BERRY_TEST_MYSQL_URL` 未设则 skip）。 |
 
 依赖方向（无环）：
 
 ```text
-berry-protocol
+berry-protocol（含 tool_semantics：tool_reading / merge_tool_record / close_tool_record 单一真源）
   ├─► berry-store ──► berry-hub ◄──┐
   │       └───────► berry-importer │
   ├─► berry-runner ────────────────┤
@@ -50,7 +53,7 @@ berry-protocol
 berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / runner / mock 二进制）
 ```
 
-> 总方案草案中列的 `berry-runner-agents` / `berry-testkit` 未单独成 crate：适配器与测试 mock 二进制目前都在 `berry-runner` 内。
+> `berry-testkit` 已成独立 crate（仅开发期依赖，A5 守门）；`berry-runner-agents` 仍未单独成 crate——四适配器与测试 mock 二进制在 `berry-runner` 内（`src/kit/` 为共用基座边界）。
 
 ## 3. 数据流
 

@@ -16,6 +16,7 @@ pub mod session_attention;
 pub mod session_list;
 pub mod session_order;
 pub mod session_search;
+pub mod tool_semantics;
 pub mod turn_notices;
 
 pub use event::*;
@@ -28,3 +29,4 @@ pub use records::*;
 pub use session_attention::*;
 pub use session_list::*;
 pub use session_order::*;
+pub use tool_semantics::*;

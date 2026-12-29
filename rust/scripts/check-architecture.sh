@@ -4,6 +4,7 @@
 #   A2. Web 壳防回退守卫（禁止 SessionChat 恢复 hasAbortableAgentRun、禁止 BEFORE_ANY_SEQ 回流）
 #   A3. 巨石文件棘轮上限（新生产源码 <= 1500 行；既有巨石受 architecture-limits.json 封顶、只降不升）
 #   A4. 核心文档相对链接完整性校验（杜绝死链）
+#   A5. 单一真源补强（berry-testkit 仅 dev 依赖；工具终态谓词不得本地重定义）
 #
 # 用法：
 #   bash rust/scripts/check-architecture.sh           # 全量检查（check.sh / CI 调用）
@@ -154,6 +155,49 @@ def check_web_guards():
 check_web_guards()
 
 # ---------------------------------------------------------------------------
+# A5. Berry 2.0 单一真源补强（dev-only testkit / 工具终态谓词）
+# ---------------------------------------------------------------------------
+def check_single_source_guards():
+    # berry-testkit is a development-only crate: it may only appear under
+    # [dev-dependencies] in any crate manifest (never linked into production
+    # binaries — see rust/crates/berry-testkit/src/lib.rs).
+    for cargo_path in sorted(root.glob("rust/crates/*/Cargo.toml")):
+        rel = str(cargo_path.relative_to(root))
+        if staged_set is not None and rel not in staged_set:
+            continue
+        text = read_text(rel)
+        section = ""
+        for line in text.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("["):
+                section = stripped
+                continue
+            if stripped.startswith("berry-testkit") and "dependencies" in section:
+                if "dev-dependencies" not in section:
+                    errors.append(
+                        f"[A5 dev-only testkit] {rel} 只能在 [dev-dependencies] 引用 berry-testkit（当前在 {section}）"
+                    )
+    # One authoritative terminal-tool predicate: ToolStatus::is_terminal in
+    # berry-protocol. No crate may reintroduce a local copy.
+    if staged_set is not None:
+        rs_files = [rel for rel in sorted(staged_set) if rel.startswith("rust/crates/") and rel.endswith(".rs")]
+    else:
+        rs_files = [
+            str(p.relative_to(root))
+            for p in sorted((root / "rust/crates").rglob("*.rs"))
+            if "/target/" not in str(p)
+        ]
+    for rel in rs_files:
+        if rel.endswith("/tests/" + rel.rsplit("/", 1)[-1]) or "/tests/" in rel:
+            continue
+        if "fn is_terminal_tool_status" in read_text(rel):
+            errors.append(
+                f"[A5 单一谓词] {rel} 重新定义 is_terminal_tool_status；请用 berry_protocol::ToolStatus::is_terminal()"
+            )
+
+check_single_source_guards()
+
+# ---------------------------------------------------------------------------
 # A3. 巨石文件生产代码棘轮
 # ---------------------------------------------------------------------------
 limits_path = root / "rust/scripts/architecture-limits.json"
@@ -237,5 +281,5 @@ if errors:
     sys.exit(1)
 
 mode = "staged" if staged else "full"
-print(f"ok: Berry 2.0 架构宪法核验通过（mode={mode}，A1 依赖红线 / A2 前端防回退 / A3 巨石棘轮 / A4 文档链接）")
+print(f"ok: Berry 2.0 架构宪法核验通过（mode={mode}，A1 依赖红线 / A2 前端防回退 / A3 巨石棘轮 / A4 文档链接 / A5 单一真源）")
 PYEOF

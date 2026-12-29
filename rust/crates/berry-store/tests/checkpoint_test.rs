@@ -1,0 +1,108 @@
+//! MySQL integration test for the Berry 2.0 Wave 2 Checkpoint baseline
+//! (Constitution G5): the persisted checkpoint advances incrementally from the
+//! stored baseline and converges to the same golden state the pure domain
+//! kernel / store projection / client produce for the shared golden trace.
+
+mod common;
+
+use berry_protocol::BerryEvent;
+use berry_store::NewSession;
+use berry_testkit::{
+    GOLDEN_SESSION_ID, golden_content_revision, golden_summary, golden_trace, summarize_via_domain,
+};
+use common::TempDb;
+
+/// The trace fixture carries hub-assigned positions; the store assigns them
+/// itself, so strip them and let the log allocate epoch/seq.
+fn for_ingest(events: &[BerryEvent]) -> Vec<BerryEvent> {
+    events
+        .iter()
+        .map(|event| {
+            let mut event = event.clone();
+            event.session_id = GOLDEN_SESSION_ID.to_string();
+            event.epoch = None;
+            event.seq = None;
+            event.ingested_at = None;
+            event
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn checkpoint_rebuild_is_incremental_and_converges_to_the_golden_summary() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skipping checkpoint_test: BERRY_TEST_MYSQL_URL is not set");
+        return;
+    };
+    let store = &db.store;
+    let session = store
+        .create_session(NewSession {
+            id: Some(GOLDEN_SESSION_ID.to_string()),
+            tag: Some("checkpoint".into()),
+            agent: Some("claude".into()),
+            ..Default::default()
+        })
+        .await
+        .expect("create session");
+    assert_eq!(session.id, GOLDEN_SESSION_ID);
+
+    let trace = for_ingest(&golden_trace());
+
+    // First half: 13 events appended one by one (replay-style backlog).
+    for event in trace[..13].to_vec() {
+        store
+            .append_event(&session.id, event)
+            .await
+            .expect("append");
+    }
+    let half = store
+        .rebuild_session_checkpoint(&session.id)
+        .await
+        .expect("rebuild half");
+    assert_eq!(half.through_seq, 13);
+    assert_eq!(half.content_revision, 10, "mid-trace content revision");
+
+    // Second half appended as one batch.
+    store
+        .append_events(&session.id, trace[13..].to_vec())
+        .await
+        .expect("append batch");
+
+    // Re-appending the first half must be an idempotent no-op.
+    let replay = store
+        .append_events(&session.id, trace[..13].to_vec())
+        .await
+        .expect("replay first half");
+    assert!(replay.iter().all(|outcome| outcome.deduplicated));
+
+    // Incremental rebuild from the stored baseline (through_seq 13 → 26).
+    let cp = store
+        .rebuild_session_checkpoint(&session.id)
+        .await
+        .expect("rebuild full");
+    assert_eq!(cp.through_seq, 26);
+    assert_eq!(cp.epoch, half.epoch);
+    assert_eq!(cp.content_revision, golden_content_revision());
+    assert!(cp.turn.is_terminal());
+    assert_eq!(cp.turn.turn_id(), Some("turn_2"));
+
+    // The stored log folded through the pure domain kernel agrees with the
+    // checkpoint and with the shared golden summary.
+    let page = store
+        .list_events(&session.id, None, 500)
+        .await
+        .expect("list events");
+    assert_eq!(page.events.len(), 26);
+    for (index, event) in page.events.iter().enumerate() {
+        assert_eq!(event.seq, Some(index as i64 + 1), "hub allocates seq 1..=N");
+        assert_eq!(event.epoch, Some(cp.epoch));
+    }
+    let (domain_cp, summary) = summarize_via_domain(&page.events);
+    // A fresh store session starts at epoch 0 (the golden fixture itself is
+    // pinned at epoch 1); everything else must match byte for byte.
+    let mut expected = golden_summary();
+    expected.epoch = cp.epoch;
+    assert_eq!(summary, expected);
+    assert_eq!(domain_cp.content_revision, cp.content_revision);
+    assert_eq!(domain_cp.through_seq, cp.through_seq);
+}

@@ -10,3 +10,6 @@ description = "Zero-I/O pure state machines, algebraic lifecycle types, and incr
 berry-protocol = { path = "../berry-protocol" }
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+berry-testkit = { path = "../berry-testkit" }

@@ -8,8 +8,8 @@
 //! Client-Core translates into localized UI notifications.
 
 use berry_protocol::{
-    BerryEvent, BerryEventPayload, SubagentRecord, ToolCallRecord, UsageRecord, WorkflowRecord,
-    event_class,
+    BackgroundTaskRecord, BerryEvent, BerryEventPayload, ErrorRecord, GoalRecord, PlanRecord,
+    SubagentRecord, ToolCallRecord, UsageRecord, WorkflowRecord, event_class,
 };
 use serde::{Deserialize, Serialize};
 
@@ -34,8 +34,35 @@ pub enum DomainEffect {
     UpsertTool(ToolCallRecord),
     UpsertSubagent(SubagentRecord),
     UpsertWorkflow(WorkflowRecord),
+    RemoveWorkflow {
+        workflow_id: String,
+    },
+    UpsertGoal(GoalRecord),
+    ClearGoal {
+        goal_id: Option<String>,
+    },
+    UpsertPlan(PlanRecord),
+    RemovePlan {
+        plan_id: String,
+    },
+    UpsertBackground(BackgroundTaskRecord),
+    ReplaceBackground(Vec<BackgroundTaskRecord>),
+    RemoveBackground {
+        task_id: String,
+    },
+    RecordError(ErrorRecord),
+    ResolveError {
+        error_id: Option<String>,
+    },
+    AppendNotice {
+        event_id: String,
+        code: Option<String>,
+        in_transcript: Option<bool>,
+    },
     RecordUsage(UsageRecord),
-    AdvanceContentRevision { seq: i64 },
+    AdvanceContentRevision {
+        seq: i64,
+    },
     QueueOutbox(OutboxIntent),
 }
 
@@ -104,8 +131,11 @@ pub fn fold_delta(current_turn: &TurnLifecycle, event: &BerryEvent) -> Vec<Domai
     match &event.payload {
         BerryEventPayload::ToolStarted { tool }
         | BerryEventPayload::ToolUpdated { tool }
+        | BerryEventPayload::ToolOutput { tool }
+        | BerryEventPayload::ToolDiff { tool }
         | BerryEventPayload::ToolCompleted { tool }
-        | BerryEventPayload::ToolFailed { tool } => {
+        | BerryEventPayload::ToolFailed { tool }
+        | BerryEventPayload::ToolCancelled { tool } => {
             effects.push(DomainEffect::UpsertTool(tool.clone()));
         }
         BerryEventPayload::SubagentStarted { subagent }
@@ -122,6 +152,60 @@ pub fn fold_delta(current_turn: &TurnLifecycle, event: &BerryEvent) -> Vec<Domai
         | BerryEventPayload::WorkflowFailed { workflow }
         | BerryEventPayload::WorkflowCancelled { workflow } => {
             effects.push(DomainEffect::UpsertWorkflow(workflow.clone()));
+        }
+        BerryEventPayload::WorkflowRemoved { workflow_id } => {
+            effects.push(DomainEffect::RemoveWorkflow {
+                workflow_id: workflow_id.clone(),
+            });
+        }
+        BerryEventPayload::GoalUpdated { goal } => {
+            effects.push(DomainEffect::UpsertGoal(goal.clone()));
+        }
+        BerryEventPayload::GoalCleared { goal_id, .. } => {
+            effects.push(DomainEffect::ClearGoal {
+                goal_id: goal_id.clone(),
+            });
+        }
+        BerryEventPayload::PlanUpdated { plan } => {
+            effects.push(DomainEffect::UpsertPlan(plan.clone()));
+        }
+        BerryEventPayload::PlanRemoved { plan_id } => {
+            effects.push(DomainEffect::RemovePlan {
+                plan_id: plan_id.clone(),
+            });
+        }
+        BerryEventPayload::BackgroundStarted { task }
+        | BerryEventPayload::BackgroundUpdated { task }
+        | BerryEventPayload::BackgroundFinished { task }
+        | BerryEventPayload::BackgroundAttention { task } => {
+            effects.push(DomainEffect::UpsertBackground(task.clone()));
+        }
+        BerryEventPayload::BackgroundSnapshot { tasks } => {
+            effects.push(DomainEffect::ReplaceBackground(tasks.clone()));
+        }
+        BerryEventPayload::BackgroundLost { task_id, .. } => {
+            effects.push(DomainEffect::RemoveBackground {
+                task_id: task_id.clone(),
+            });
+        }
+        BerryEventPayload::ErrorOccurred { error } => {
+            effects.push(DomainEffect::RecordError(error.clone()));
+        }
+        BerryEventPayload::ErrorResolved { error_id } => {
+            effects.push(DomainEffect::ResolveError {
+                error_id: error_id.clone(),
+            });
+        }
+        BerryEventPayload::Notice {
+            code,
+            in_transcript,
+            ..
+        } => {
+            effects.push(DomainEffect::AppendNotice {
+                event_id: event.event_id.clone(),
+                code: code.clone(),
+                in_transcript: *in_transcript,
+            });
         }
         BerryEventPayload::UsageUpdated { usage } => {
             effects.push(DomainEffect::RecordUsage(usage.clone()));

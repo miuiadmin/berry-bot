@@ -392,6 +392,7 @@ dependencies = [
  "axum",
  "berry-domain",
  "berry-protocol",
+ "berry-testkit",
  "futures-util",
  "js-sys",
  "reqwest",
@@ -425,6 +426,7 @@ version = "0.2.87"
 dependencies = [
  "berry-client-core",
  "berry-protocol",
+ "berry-testkit",
  "js-sys",
  "serde",
  "serde_json",
@@ -438,6 +440,7 @@ name = "berry-domain"
 version = "0.2.87"
 dependencies = [
  "berry-protocol",
+ "berry-testkit",
  "serde",
  "serde_json",
 ]
@@ -573,6 +576,7 @@ version = "0.2.87"
 dependencies = [
  "berry-domain",
  "berry-protocol",
+ "berry-testkit",
  "hex",
  "serde",
  "serde_json",
@@ -581,6 +585,16 @@ dependencies = [
  "thiserror 2.0.27",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "berry-testkit"
+version = "0.2.87"
+dependencies = [
+ "berry-domain",
+ "berry-protocol",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

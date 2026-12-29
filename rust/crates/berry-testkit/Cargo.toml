@@ -1,0 +1,13 @@
+[package]
+name = "berry-testkit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Deterministic test foundation for Berry 2.0: fake clock, event-stream fault injection, and the shared golden trace fixture consumed by berry-domain, berry-store, berry-client-core and berry-client-wasm."
+
+[dependencies]
+berry-protocol = { path = "../berry-protocol" }
+berry-domain = { path = "../berry-domain" }
+serde.workspace = true
+serde_json.workspace = true

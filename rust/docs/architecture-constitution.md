@@ -107,7 +107,8 @@ Berry 2.0 采用 **三层核验金字塔**：
 | **A2 · 前端回退防呆** | G2 / G10 | `web/src/components/SessionChat.tsx` 禁重新引入 `hasAbortableAgentRun` / `hasRunningChildAgent`；`web/src/` 禁重新引入 `BEFORE_ANY_SEQ`；`web/src/core-bridge/transcript.ts` 禁手写旧正则近似 |
 | **A3 · 巨石文件棘轮** | G12 | 新增 Rust/TS 非测试生产文件超过 **1,500 行** 直接报错；既有超标文件受 `rust/scripts/architecture-limits.json` 棘轮上限约束（允许下降、禁止继续膨胀） |
 | **A4 · 文档相对链接** | 单一真源 | 校验 `AGENTS.md` 与 `rust/docs/{README,architecture-constitution,development,pitfalls}.md` 及 `rust/docs/plans/*.md` 中所有仓库内相对链接真实存在 |
-| **A5 · 既有基建守门** | G8 / G9 / G11 | `check-secrets.sh`（密钥零入库）+ `check-migrations.sh`（迁移只增不改/唯一编号）+ `berry-schema` 新鲜度 + `rustfmt` |
+| **A5 · 单一真源补强** | G1 / G2 / G6 | `berry-testkit` 只允许出现在 `[dev-dependencies]`（不污染生产二进制）；禁止任何 crate 本地重定义 `is_terminal_tool_status`（统一用 `ToolStatus::is_terminal`）。 |
+| **A5b · 既有基建守门** | G8 / G9 / G11 | `check-secrets.sh`（密钥零入库）+ `check-migrations.sh`（迁移只增不改/唯一编号）+ `berry-schema` 新鲜度 + `rustfmt` |
 
 运行方式：
 ```bash

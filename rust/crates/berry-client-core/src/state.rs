@@ -87,13 +87,6 @@ fn resolve_turn_id(event: &BerryEvent) -> String {
         .unwrap_or_else(|| format!("turn_{}", event.event_id))
 }
 
-fn is_terminal_tool_status(status: ToolStatus) -> bool {
-    matches!(
-        status,
-        ToolStatus::Completed | ToolStatus::Failed | ToolStatus::Cancelled
-    )
-}
-
 // ---------------------------------------------------------------------------
 // Connection state
 // ---------------------------------------------------------------------------
@@ -1874,6 +1867,25 @@ impl SessionState {
                     turn_id: ended_id,
                     outcome: outcome.clone(),
                 });
+                // Parity with the hub/store projection (Constitution G1): a
+                // tool cannot still be doing foreground work once its turn is
+                // over — `close_tool_record` is the one shared rule.
+                let ended_at = ts_opt(event.timestamp);
+                let mut closed: Vec<(String, ToolStatus)> = Vec::new();
+                for call_id in self.tools_order.clone() {
+                    if let Some(tool) = self.tools.get_mut(&call_id)
+                        && berry_protocol::close_tool_record(tool, ended_at)
+                    {
+                        closed.push((call_id, tool.status));
+                    }
+                }
+                for (call_id, status) in closed {
+                    changes.push(StateChange::ToolUpdated {
+                        session_id: self.session_id.clone(),
+                        call_id,
+                        status,
+                    });
+                }
             }
 
             // ---- unknown future payloads --------------------------------
@@ -2183,7 +2195,7 @@ impl SessionState {
         let mut reading = record.clone();
         if reading.status == ToolStatus::Pending {
             reading.status = match implied {
-                Some(s) if is_terminal_tool_status(s) => s,
+                Some(s) if s.is_terminal() => s,
                 Some(s) if !existed || merged.status == ToolStatus::Pending => s,
                 Some(_) => merged.status,
                 None if !existed || merged.status == ToolStatus::Pending => ToolStatus::InProgress,

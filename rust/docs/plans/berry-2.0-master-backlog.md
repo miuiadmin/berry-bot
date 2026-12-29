@@ -51,9 +51,9 @@
 
 | 波次 | 归并后的完整内容 | 核心退出门 |
 |---|---|---|
-| **Wave 0** | 架构宪法（G1–G12）+ `check-architecture.sh` L1 机械门禁 + CI `wasm32` + `web-check` | **已完成**（`5aea96e7`、`2da70774`） |
-| **Wave 1** | 新建零 I/O **`berry-domain`**：代数类型 `TurnLifecycle` / `HandshakeState`、增量 `fold_delta -> DomainEffects / StatePatch`、`SessionCheckpoint`、顺序无关 `CommutativeTurnEndReading`；`berry-protocol` `ToolKind::Other` `#[serde(other)]`、`ToolStatus::is_terminal()` 单真源、`AwaitingApproval` 合并保护；`berry-runner` `TurnEndReading` 保序修补 | **已落地** (`d9853410`，wasm32 + strict clippy 绿；待继续扩充真实夹具库与全量接线) |
-| **Wave 2** | 轻 **`/snapshot?light=1`（实测 28.8 KB < 50 KB）** + **`rust/deploy/DR-RUNBOOK.md`** + **迁移 `0035_session_checkpoints.sql`** + **`berry-store/src/checkpoints.rs`** + **`ws_runner` 每次 `TurnEnded` 后台自动推进 checkpoint** + `retention.rs` 覆盖 `model_call_audit` + `usage.rs` 排除历史 `basis='last_call'` 全部落地 | **已落地并上线** (`e0978a24`, `86a2cbc9` + 本批) |
+| **Wave 0** | 架构宪法（G1–G12）+ `check-architecture.sh` L1 机械门禁（A1–A5）+ CI `wasm32` + `web-check` + **`berry-testkit`**（`FakeClock` / `FaultControl` 故障注入 / 唯一 golden trace 夹具） | **已完成**（`5aea96e7`、`2da70774` + 本批） |
+| **Wave 1** | 新建零 I/O **`berry-domain`**：代数类型 `TurnLifecycle` / `HandshakeState`、增量 `fold_delta -> DomainEffects`（**覆盖全事件类**：turn / tool（含 output/diff/cancelled）/ subagent / workflow（含 removed）/ goal / plan / background（含 snapshot/lost）/ error / notice / usage / outbox）、`SessionCheckpoint`、顺序无关 `CommutativeTurnEndReading`；`berry-protocol` `ToolKind::Other` `#[serde(other)]`、`ToolStatus::is_terminal()` 单真源、**`tool_semantics.rs`（`tool_reading`/`merge_tool_record`/`close_tool_record` 唯一一份）**；`SessionCheckpoint` DB 重建集成测试；**golden trace 在 domain / store / client-core / wasm 四端同一终态** | **已落地**（`d9853410` + 本批；四端 golden + 故障注入 + checkpoint 带库测试绿）|
+| **Wave 2** | 轻 **`/snapshot?light=1`（实测 28.8 KB < 50 KB）** + **`rust/deploy/DR-RUNBOOK.md`** + **迁移 `0035_session_checkpoints.sql`** + **`berry-store/src/checkpoints.rs`**（+ `checkpoint_test.rs` 增量重建/幂等重放/与 golden 对账带库测试）+ **`ws_runner` 每次 `TurnEnded` 后台自动推进 checkpoint** + `retention.rs` 覆盖 `model_call_audit` + `usage.rs` 排除历史 `basis='last_call'` 全部落地 | **已落地并上线** (`e0978a24`, `86a2cbc9` + 本批) |
 | **Wave 3** | **`drain-then-upgrade`** 全链上线实测（`cancelledTurns=0`）、**`PromptDedup`** 接入 `ws.rs` 运行时、**D7 Hub 单一 Stall 权威**（`DEFAULT_TURN_STALL_MS=0`）、新建 **`berry-runner/src/kit/mod.rs`** 基座边界、Pi `berry_change_title` 200 字符上限对齐、已抽 `mcp_http.rs` 与 `codex_plan.rs` 并把 `http.rs` 棘轮收紧 `4750→4730` | **已落地并上线** (`e0978a24`, `c9c1e68f` + 本批) |
 | **Wave 4** | 零 SQL **`berry-mcp`** crate + Hub **`GET /api/v1/mcp/catalog`** + **Hub 统一 JSON-RPC 2.0 网关 `POST /api/v1/mcp`**（`initialize` / `tools/list` / `tools/call` + fail-closed `HubEnforcedPrompt` 与 `Deny` 校验）+ Runner `mcp_bridge` `skill_list` 全部落地并通过实库集成测试 `tests/mcp_gateway.rs` | **已落地并上线** (`a29d6c27`, `c9c1e68f`, `86a2cbc9` + 本批) |
 | **Wave 5** | 消除 `berry-client-core` 流式热路径整会话深克隆（`k2k3-1`）、新增 **`RestClient::fetch_snapshot_light`**（`?light=1`）、Web `tsc` + 317 条 `core-bridge` 单测全绿 | **核心已落地** (`a0ef0131` + 本批) |
@@ -86,3 +86,24 @@
 - **`session_waiting` 工具**：已证伪砍掉（Rust Hub 无 TS 时代 keepalive-idle 销毁路径）；
 - **DSH 原生 fork/rewind**：已定案采用 `seedHistory`（0.3.0-rc.5 无原生能力）；
 - **`workGraph`（B-13）**、**语音/Passkey/Telegram 入站/ServerChan 入站/附着式 `berry-runner job run` babysitter**：历史 0 使用或已拍板不迁移。
+
+---
+
+## 2026-12-30 深化收口（本次补漏，全部带测试）
+
+| 项 | 同版本落地内容 | 验收 |
+|---|---|---|
+| **Wave 0 · `berry-testkit`** | 新 crate `rust/crates/berry-testkit`（dev-only，A5 守门）：`FakeClock`、`FaultControl`（Drop / Duplicate / Swap / Move / SeqGap / StripCursor）、唯一 golden trace（26 事件，epoch 1，seq 1..=26）+ `GoldenSummary` + `summarize_via_domain` | `cargo test -p berry-testkit` 9 绿；`check-architecture.sh` A5 |
+| **Wave 1 · golden trace 四端一致** | `berry-domain::tests/golden_trace.rs`、`berry-store::tests/golden_trace_test.rs`、`berry-client-core::tests/golden_trace.rs`、`berry-client-wasm::tests/golden_trace.rs` 均折叠同一 trace 并断言 `== golden_summary()`；故障注入重复流四端/客户端去重后仍收敛 | 4 + 2 + 3 + 2 绿（`duplicated_events_are_absorbed_by_event_id_dedup`） |
+| **Wave 1 · domain 增量补全** | `fold_delta` 补齐 `ToolOutput`/`ToolDiff`/`ToolCancelled`、`WorkflowRemoved`、`GoalUpdated`/`GoalCleared`、`PlanUpdated`/`PlanRemoved`、`Background*`/`BackgroundSnapshot`/`BackgroundLost`、`ErrorOccurred`/`ErrorResolved`、`Notice`；`DomainEffect` 新增对应变体 | `fold_delta_emits_targeted_effects_for_every_golden_event_class` |
+| **Wave 1 · 工具语义单一真源** | `tool_reading` / `merge_tool_record` / `close_tool_record` 从 `berry-store::projection` 移入 `berry-protocol::tool_semantics`（store `pub use` 兼容），内部统一 `ToolStatus::is_terminal()`；删除 store/client 两处本地 `is_terminal_tool_status` | A5 守门 + store `tool_records_test` / `projection_test` 绿 |
+| **Wave 1 · 客户端回合结束闭环** | `berry-client-core::apply_event` 在 `turn.ended` 时用共享 `close_tool_record` 关闭未终态工具并发 `StateChange::ToolUpdated`（与 store 投影一致） | `turn_ended_closes_an_open_tool_and_emits_tool_updated` + wasm 同断言 |
+| **Wave 2 · Checkpoint 对账** | 新增 `berry-store::tests/checkpoint_test.rs`：半程 checkpoint → 批量追加 → 重复重放幂等 → 增量重建到 26；与 `summarize_via_domain` 逐字段对账（新会话 epoch 0） | `BERRY_TEST_MYSQL_URL=… cargo test -p berry-store --test checkpoint_test` 绿 |
+
+### 仍未做（诚实记账，勿标完成）
+
+- **Wave 3 适配器目录化**：四适配器仍在 `berry-runner/src/{claude,codex,acp,pi}.rs`，未迁入 `src/adapters/{claude,codex,acp,pi}/`（与并行线正在拆 `acp_parse.rs`/`codex_parse.rs` 的文件冲突，待其落盘后单独一批）。
+- **Wave 5 Web 四层影子状态退场**：`web/src/lib/message-window-store.ts`、`web/src/chat/reducerTimeline.ts` 仍被旧壳 `SessionChat`/`ToolCard`/hooks 栈深度引用（`?core=old` 与默认壳共用），未下线。
+- **Wave 5 `CommutativeTurnEndReading` 全量接线**：runner `turn_notices::TurnEndReading` 仍保留自身枚举（含 `ToolKind` 语义），未改为直接委托 `berry-domain` 类型。
+- **Wave 6 §12.5 旧栈清退**：`hub/`、`cli/`、`shared/`、`relay/`、`web-next/`、`android-next/`、`ios-next/` 与 `.github/workflows/architecture.yml` 仍在（CI 仍引用 `cli/package.json` 等，需与 workflow/发布管线一并清理）；`session_state.tools` 旧列 Contract 迁移、nginx 遗留路由下线未做。
+- **Track 3-B** 外置 OSS 跨协议转换网关未启动（待基础设施）。

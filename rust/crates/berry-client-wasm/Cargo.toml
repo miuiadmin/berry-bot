@@ -14,6 +14,9 @@ berry-protocol = { path = "../berry-protocol" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
+[dev-dependencies]
+berry-testkit = { path = "../berry-testkit" }
+
 # wasm-bindgen glue is only needed for the wasm32 export surface; the pure
 # `core` module (and its native tests) builds without these dependencies.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
