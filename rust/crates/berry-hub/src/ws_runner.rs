@@ -66,6 +66,22 @@ async fn respond_runner_error(
     }
 }
 
+/// What a correlation id longer than its column becomes: the head of the id,
+/// an ellipsis, and the first 16 hex digits of the digest of the whole of it
+/// — as long as the column, and still one value per id. An agent's own id
+/// for a tool call is an event's correlation id as it is, and some are long:
+/// a DSH subagent's carries its parent's call id in front of its own. Refusing
+/// the event for it lost the tool calls of every such subagent, and left them
+/// in the runner's spool to be split and dropped again at each reconnect —
+/// 1,540 of them on 2026-12-29, a replay of three minutes behind them.
+fn bound_correlation_id(correlation_id: &str) -> String {
+    let head: String = correlation_id
+        .chars()
+        .take(MAX_EVENT_ID_CHARS - "…0000000000000000".chars().count())
+        .collect();
+    format!("{head}…{}", &crate::auth::sha256_hex(correlation_id)[..16])
+}
+
 /// Per-event validation for `runner.event` (M-11). Any violation rejects the
 /// whole batch before anything is written (see `handle_events`).
 fn validate_runner_event(event: &BerryEvent) -> Result<(), (&'static str, String)> {
@@ -112,14 +128,8 @@ fn validate_runner_event(event: &BerryEvent) -> Result<(), (&'static str, String
             format!("parentEventId must be at most {MAX_EVENT_ID_CHARS} characters"),
         ));
     }
-    if let Some(correlation_id) = &event.correlation_id
-        && correlation_id.chars().count() > MAX_EVENT_ID_CHARS
-    {
-        return Err((
-            "invalid_params",
-            format!("correlationId must be at most {MAX_EVENT_ID_CHARS} characters"),
-        ));
-    }
+    // A correlation id that is too long for its column is not refused: it is
+    // kept in a form that fits (`bound_correlation_id`, in `handle_events`).
     let payload = serde_json::to_vec(&event.payload).map_err(|err| {
         (
             "invalid_params",
@@ -954,7 +964,7 @@ async fn handle_events(
     id: Option<String>,
     params: Value,
 ) -> bool {
-    let batch: RunnerEventBatch = match serde_json::from_value(params) {
+    let mut batch: RunnerEventBatch = match serde_json::from_value(params) {
         Ok(b) => b,
         Err(err) => {
             return match id {
@@ -985,6 +995,17 @@ async fn handle_events(
         if let Err((code, message)) = validate_runner_event(event) {
             return respond_runner_error(out_tx, id, code, &format!("event[{index}]: {message}"))
                 .await;
+        }
+    }
+
+    // A correlation id is a grouping key the hub keeps; no reader takes it
+    // by value. One too long for its column is kept in a form that fits
+    // rather than costing the hub the event (`bound_correlation_id`).
+    for event in &mut batch.events {
+        if let Some(correlation_id) = &mut event.correlation_id
+            && correlation_id.chars().count() > MAX_EVENT_ID_CHARS
+        {
+            *correlation_id = bound_correlation_id(correlation_id);
         }
     }
 
@@ -1537,5 +1558,34 @@ async fn handle_command_receipt(
     match id {
         Some(id) => send_value(out_tx, &rpc_result(&id, json!({"ok": true}))).await,
         None => true,
+    }
+}
+
+#[cfg(test)]
+mod correlation_tests {
+    use super::*;
+
+    #[test]
+    fn a_long_correlation_id_is_kept_in_a_form_that_fits_and_still_tells_ids_apart() {
+        let long = concat!(
+            "subagent:2363fddf-e55d-4068-a173-466027a60c4c:call_6c1100db12b140aaafd2de296123f85d",
+            "|fc_0d2e2359c0f56b7a016b33b92365b087d0b615e51b7b771f32d1c9e"
+        );
+        assert!(long.chars().count() > MAX_EVENT_ID_CHARS, "{long}");
+        let bounded = bound_correlation_id(long);
+        assert_eq!(bounded.chars().count(), MAX_EVENT_ID_CHARS);
+        let head: String = long.chars().take(80).collect();
+        assert!(bounded.starts_with(&head), "{bounded}");
+        assert_eq!(
+            bound_correlation_id(long),
+            bounded,
+            "the same id, the same form"
+        );
+        let twin = format!("{}0", &long[..long.len() - 1]);
+        assert_ne!(
+            bound_correlation_id(&twin),
+            bounded,
+            "ids that differ only at the end"
+        );
     }
 }
