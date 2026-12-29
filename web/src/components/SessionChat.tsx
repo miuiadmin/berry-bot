@@ -2129,7 +2129,10 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
     const stop = useStopSession({
         api: props.api,
         sessionId: props.session.id,
-        running: props.session.thinking || hasRunningChildAgent,
+        // Only the session's own turn: a child agent left over from an earlier
+        // turn kept Stop enabled while the hub had nothing to cancel, and the
+        // stop's force timer then killed the next prompt (2026-12-29).
+        running: props.session.thinking,
         canKill: canEndProcess,
         parkedCount: parked.rows.length,
         // The hub took the abort: what it holds for the session is read again.
@@ -2486,8 +2489,12 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
         // metadata, and the session stays active — drop the local latch so Bridge
         // is not stuck as "Bridging…" until remount.
         setPendingBridgeEventId(null)
+        // Nothing of the session's own to stop: a child agent alone is not a turn
+        // the hub can cancel, and arming the stop's force timer here would fire
+        // into whatever the person sends next.
+        if (!props.session.thinking) return
         stop.stop()
-    }, [stop.stop])
+    }, [props.session.thinking, stop.stop])
 
     // Switch to remote handler
     const handleSwitchToRemote = useCallback(async () => {
@@ -2627,6 +2634,9 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
         })
         const accepted = await onSendForComposer(text, attachments, scheduledAt, deliveryMode)
         if (!accepted) return
+        // A stop still pending (its force timer, a resend) was for what was
+        // running before this message; it must not land on the turn it starts.
+        stop.release()
         if (!routedToScratchlist) {
             // Clear pendingSchedule only after the mutation is actually
             // accepted - covers both pre-mutation guards AND async
@@ -2638,7 +2648,7 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
             updatePendingSchedule(null)
             setForceScrollToken((token) => token + 1)
         }
-    }, [agentFlavor, onSendForComposer, props.session.thinking, scratchlistMode, updatePendingSchedule])
+    }, [agentFlavor, onSendForComposer, props.session.thinking, scratchlistMode, updatePendingSchedule, stop.release])
 
     const attachmentAdapter = useMemo(() => {
         if (props.session.active && scratchlistMode) {

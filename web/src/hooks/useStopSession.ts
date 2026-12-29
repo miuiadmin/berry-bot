@@ -104,6 +104,12 @@ export type StopSessionState = {
     retry: () => void
     /** Closes the notice. The stop itself goes on. */
     dismiss: () => void
+    /**
+     * Lets go of a stop that is still pending (its force timer or a resend
+     * waiting): the person moved on — e.g. sent the next message — so a stop
+     * aimed at the old state must not reach a turn started after it.
+     */
+    release: () => void
     /** Sends what is parked. */
     send: () => void
 }
@@ -269,6 +275,24 @@ export function useStopSession(input: UseStopSessionInput): StopSessionState {
     }, [noticeKey, clearResendTimer])
 
     /**
+     * Drop the stop in hand: a timer that would force-stop the session in a
+     * moment must not end a turn the person starts right after (2026-12-29:
+     * Stop pressed on a leftover child-agent state, then "咋样" sent — the
+     * stop's five-second force killed that new turn).
+     */
+    const release = useCallback(() => {
+        attemptRef.current += 1
+        forcingRef.current = false
+        resendingRef.current = false
+        owedRef.current = false
+        clearResendTimer()
+        phaseRef.current = null
+        setAskedFor(sessionId)
+        setProgress(NO_PROGRESS)
+        toastRef.current?.dismissToast(noticeKey)
+    }, [noticeKey, sessionId, clearResendTimer])
+
+    /**
      * Asks the hub for the stop again, quietly: the notice is left as it is until the hub hears. It does —
      * the stop is under way as if pressed now, with its five seconds. The line fails again — it is owed
      * still, and asked again later. The hub refuses — that is its word, and ends the process as ever.
@@ -427,6 +451,7 @@ export function useStopSession(input: UseStopSessionInput): StopSessionState {
         // The same ask: the abort had its chance.
         retry: force,
         dismiss,
+        release,
         send,
     }
 }

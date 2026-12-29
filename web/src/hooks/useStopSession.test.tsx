@@ -165,6 +165,23 @@ describe('useStopSession', () => {
         })
     })
 
+    it('a stop let go when the next prompt is sent does not force-stop the turn that prompt starts', async () => {
+        // 2026-12-29: Stop pressed on a leftover child-agent state (nothing to cancel),
+        // then "咋样" sent — the stop's five-second force killed the new turn.
+        const h = setup({ running: true })
+        act(() => { h.result.current.stop() })
+        await h.settled()
+        expect(h.result.current.phase).toBe('stopping')
+        act(() => { h.result.current.release() })
+        expect(h.result.current.phase).toBeNull()
+        expect(h.result.current.owed).toBe(false)
+        // The new prompt's turn runs on (running stays true) — the old stop is gone.
+        await h.pass(STOP_FORCE_AFTER_MS + 100)
+        expect(vi.mocked(h.api.forceStopSession)).not.toHaveBeenCalled()
+        expect(vi.mocked(h.api.abortSession)).toHaveBeenCalledTimes(1)
+        expect(mocks.dismissToast).toHaveBeenCalled()
+    })
+
     it('the process is ended only on the word that the session can be resumed', async () => {
         const h = setup({ canKill: false })
         act(() => { h.result.current.stop() })
