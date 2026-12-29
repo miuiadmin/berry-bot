@@ -1084,6 +1084,7 @@ impl AcpTurnState {
             StreamEvent::SteerEndpoint { .. } => {}
             StreamEvent::SubagentSnapshot {
                 child_id,
+                attempt_id,
                 reasoning,
                 text,
                 ..
@@ -1091,10 +1092,12 @@ impl AcpTurnState {
                 // A child the catalog never introduced still gets a record to
                 // carry its live text; one whose end already landed stays shut.
                 self.start_dsh_subagent(&child_id, None, None, None, None, events);
-                for event in
-                    self.subagents
-                        .update_live(&child_id, text.as_deref(), reasoning.as_deref())
-                {
+                for event in self.subagents.update_live(
+                    &child_id,
+                    Some(&attempt_id),
+                    text.as_deref(),
+                    reasoning.as_deref(),
+                ) {
                     let _ = events.send(event);
                 }
             }
@@ -5824,6 +5827,37 @@ mod tests {
             events.last().map(|e| &e.payload),
             Some(BerryEventPayload::SubagentUpdated { subagent })
                 if subagent.live_text.as_deref() == Some("Working")
+        ));
+    }
+
+    #[test]
+    fn a_retried_subagent_attempt_starts_its_live_text_afresh() {
+        use crate::dsh_bridges::StreamEvent;
+        let mut probe = StreamProbe::new();
+        let snapshot = |attempt: &str, text: Option<&str>, reasoning: Option<&str>| {
+            StreamEvent::SubagentSnapshot {
+                session_id: "native-1".into(),
+                child_id: "ch-3".into(),
+                attempt_id: attempt.into(),
+                reasoning: reasoning.map(str::to_string),
+                text: text.map(str::to_string),
+            }
+        };
+        probe
+            .state
+            .apply_stream(snapshot("a1", Some("old answer"), Some("old thought")), &probe.sink);
+        let _ = probe.events();
+        // A retry's first snapshot carries reasoning only: the earlier attempt's
+        // answer must not linger as this attempt's live text.
+        probe
+            .state
+            .apply_stream(snapshot("a2", None, Some("new thought")), &probe.sink);
+        let events = probe.events();
+        assert!(matches!(
+            events.as_slice(),
+            [e] if matches!(&e.payload, BerryEventPayload::SubagentUpdated { subagent }
+                if subagent.live_text.is_none()
+                    && subagent.live_reasoning.as_deref() == Some("new thought"))
         ));
     }
 }

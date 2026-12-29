@@ -143,6 +143,9 @@ pub struct SubagentState {
     /// Subagents that have reached a terminal event this turn: a live
     /// snapshot trailing its end must not reopen one.
     terminal: HashSet<String>,
+    /// The attempt whose cumulative snapshots the live fields hold, per
+    /// subagent: a new attempt (a retry) starts its text afresh.
+    live_attempts: HashMap<String, String>,
 }
 
 impl SubagentState {
@@ -161,11 +164,13 @@ impl SubagentState {
         match &payload {
             BerryEventPayload::SubagentStarted { .. } => {
                 self.terminal.remove(item_id);
+                self.live_attempts.remove(item_id);
             }
             BerryEventPayload::SubagentCompleted { .. }
             | BerryEventPayload::SubagentFailed { .. }
             | BerryEventPayload::SubagentCancelled { .. } => {
                 self.terminal.insert(item_id.to_string());
+                self.live_attempts.remove(item_id);
             }
             _ => {}
         }
@@ -240,6 +245,7 @@ impl SubagentState {
     pub fn update_live(
         &mut self,
         agent_id: &str,
+        attempt_id: Option<&str>,
         text: Option<&str>,
         reasoning: Option<&str>,
     ) -> Vec<AdapterEvent> {
@@ -250,6 +256,19 @@ impl SubagentState {
             return vec![];
         };
         let mut changed = false;
+        // A new attempt keeps its own cumulative text: what an earlier
+        // attempt said is not the start of this one.
+        if let Some(attempt_id) = attempt_id
+            && self.live_attempts.get(agent_id).map(String::as_str) != Some(attempt_id)
+        {
+            self.live_attempts
+                .insert(agent_id.to_string(), attempt_id.to_string());
+            if record.live_text.is_some() || record.live_reasoning.is_some() {
+                changed = true;
+            }
+            record.live_text = None;
+            record.live_reasoning = None;
+        }
         if let Some(text) = text
             && record.live_text.as_deref() != Some(text)
         {
