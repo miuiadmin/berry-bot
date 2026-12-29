@@ -406,6 +406,19 @@ impl AcpTurnState {
         let now = std::time::Instant::now();
         match event {
             StreamEvent::Notice { notice, .. } => {
+                // DSH injects harness material into the model's context as a
+                // `user/message` whose source is not `user`: runtime-context,
+                // skill-catalog, agent-instructions, tool-jobs, goal rounds,
+                // compact checkpoints. That is the harness talking to the
+                // model, not the conversation — never a transcript line or a
+                // notice the person is shown (MF-19, 2026-12-29).
+                if matches!(notice, crate::dsh_bridges::Notice::InjectedMessage { .. }) {
+                    if let crate::dsh_bridges::Notice::InjectedMessage { source_kind, .. } = &notice
+                    {
+                        tracing::debug!(source_kind = %source_kind, "dsh injected message kept out of the transcript");
+                    }
+                    return;
+                }
                 let (kind, least) = notice_pacing(&notice);
                 if !crate::dsh_bridges::notice_worth_saying_yet(&notice)
                     || self
@@ -485,7 +498,10 @@ impl AcpTurnState {
                             })
                             .with_item(format!("{id}-start")),
                         );
-                        Some(notice_message(&notice))
+                        // Only the canonical compaction events are said: a
+                        // text notice on top of them is the same sentence
+                        // twice in the conversation.
+                        None
                     }
                     crate::dsh_bridges::Notice::CompactionEnd {
                         error,
@@ -513,7 +529,9 @@ impl AcpTurnState {
                             AdapterEvent::new(ended)
                                 .with_item(format!("{}-end", id.unwrap_or_default())),
                         );
-                        (!error.is_empty()).then(|| notice_message(&notice))
+                        // CompactionCompleted / CompactionFailed carry this
+                        // line; the text notice would repeat it.
+                        None
                     }
                     crate::dsh_bridges::Notice::CompactionSummary {
                         compaction_id,
@@ -623,23 +641,7 @@ impl AcpTurnState {
                         }
                         None
                     }
-                    crate::dsh_bridges::Notice::InjectedMessage {
-                        source_kind,
-                        text,
-                        turn,
-                    } => {
-                        let _ = events.send(AdapterEvent::new(BerryEventPayload::Notice {
-                            severity: Some("info".to_string()),
-                            title: Some(format!("Injected message ({source_kind})")),
-                            description: None,
-                            message: Some(text.clone()),
-                            code: Some("injected_message".to_string()),
-                            source: Some("dsh".to_string()),
-                            data: Some(json!({ "sourceKind": source_kind, "turn": turn })),
-                            in_transcript: None,
-                        }));
-                        None
-                    }
+                    crate::dsh_bridges::Notice::InjectedMessage { .. } => None,
                     crate::dsh_bridges::Notice::ToolResultMeta {
                         call_id,
                         meta,

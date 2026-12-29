@@ -818,6 +818,13 @@ impl SessionStateProjection {
                 // timeline's to carry; the session's notice list holds all.
                 in_transcript: _,
             } => {
+                // Runners before 2026-12-29 mirrored every harness-injected
+                // message (goal rounds, compact checkpoints, context blocks)
+                // as a notice; those are not lines of the conversation and
+                // must not come back when a projection is rebuilt.
+                if code.as_deref() == Some("injected_message") {
+                    return;
+                }
                 self.push_notice(NoticeEntry {
                     id: event.event_id.clone(),
                     severity: severity.clone(),
