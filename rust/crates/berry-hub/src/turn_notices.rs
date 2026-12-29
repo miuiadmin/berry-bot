@@ -206,11 +206,26 @@ async fn say_if_quiet(
     // D7 (S-06 / A-04): measure silence from last *visible* turn progress
     // (never reset by thinking-only deltas or usage ticks), falling back to
     // `turn.started_at_ms` so thinking loops cannot mask a stalled turn.
+    // That clock is the hub's memory: a hub that started again since the
+    // turn's last word has none for it, and a turn at work would be called
+    // silent from its start. So `None` reads the turn's last event that is
+    // not a line about its silence from the record instead (as `silence`
+    // does), and only a turn with no such event falls back to its start.
+    let from_record = if state.last_visible_progress_at(session_id).is_none() {
+        state
+            .store
+            .turn_activity(session_id, turn_id)
+            .await
+            .ok()
+            .and_then(|(last_at, _)| last_at)
+    } else {
+        None
+    };
     let quiet = Quiet {
         started: turn.started,
         waiting_on_person,
         turn_started_at_ms: turn.started_at_ms,
-        last_event_at_ms: state.last_visible_progress_at(session_id),
+        last_event_at_ms: state.last_visible_progress_at(session_id).or(from_record),
         turn_id,
     };
     let Some(silent_ms) = due(

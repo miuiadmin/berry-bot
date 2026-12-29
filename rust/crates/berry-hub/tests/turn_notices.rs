@@ -36,8 +36,9 @@ fn event(id: &str, session: &str, channel: Channel, payload: BerryEventPayload) 
 }
 
 /// A turn a connected runner holds open since `since_ms` before now, with
-/// `turn.started` as its only event. Returns the moment that event reached
-/// the hub — the hub counts a silence from what reached it last.
+/// `turn.started` as its only event. Returns now: the hub counts a turn's
+/// silence from the time of its last visible progress (the event's own time,
+/// D7), and this turn's is `since_ms` ago.
 async fn open_turn(db: &TempDb, hub: &Hub, session: &str, since_ms: i64) -> i64 {
     let started_at = now_ms() - since_ms;
     let mut started = event(
@@ -114,10 +115,11 @@ async fn a_quiet_turn_is_said_once_then_every_repeat_and_no_more_than_six_times(
     let hub = quiet_hub(&db).await;
     let client = Client::new();
     let sid = create_session(&client, &hub).await;
-    let t0 = open_turn(&db, &hub, &sid, 2_000).await;
+    let t0 = open_turn(&db, &hub, &sid, 200).await;
 
-    // Quiet for twice the wait: said, in the agent's own name, as a line of the
-    // conversation that the timeline carries.
+    // Not a second yet half a second on; quiet for twice the wait after that:
+    // said, in the agent's own name, as a line of the conversation that the
+    // timeline carries.
     assert_eq!(
         turn_notices::sweep(&hub.state, t0 + 500).await,
         0,
