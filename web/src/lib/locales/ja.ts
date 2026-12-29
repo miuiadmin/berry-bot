@@ -800,7 +800,7 @@ export default {
   'code.copy': 'コピー',
   'code.showAllLines': '全 {count} 行を表示',
   'code.showFewerLines': '折りたたむ',
-    'code.truncated': 'プレビューは切り詰められています — 詳細を開くと全出力を表示します',
+  'code.truncated': 'プレビューは切り詰められています — 詳細を開くと全出力を表示します',
   'code.wrap.enable': '折り返しを有効にする',
   'code.wrap.disable': '折り返しを無効にする',
 

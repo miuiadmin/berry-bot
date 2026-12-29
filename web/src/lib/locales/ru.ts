@@ -860,7 +860,7 @@ export default {
   'code.copy': 'Копировать',
   'code.showAllLines': 'Показать все {count} строк',
   'code.showFewerLines': 'Свернуть',
-    'code.truncated': 'Предпросмотр обрезан — откройте детали для полного вывода',
+  'code.truncated': 'Предпросмотр обрезан — откройте детали для полного вывода',
   'code.wrap.enable': 'Включить перенос строк',
   'code.wrap.disable': 'Отключить перенос строк',
 

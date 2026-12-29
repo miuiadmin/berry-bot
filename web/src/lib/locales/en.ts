@@ -861,7 +861,7 @@ export default {
   'code.copy': 'Copy',
   'code.showAllLines': 'Show all {count} lines',
   'code.showFewerLines': 'Show fewer lines',
-    'code.truncated': 'Preview truncated — open details for full output',
+  'code.truncated': 'Preview truncated — open details for full output',
   'code.wrap.enable': 'Enable word wrap',
   'code.wrap.disable': 'Disable word wrap',
 
