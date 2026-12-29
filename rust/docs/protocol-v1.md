@@ -876,3 +876,7 @@
 **中枢**（`ws_runner.rs`、`state.rs`）：hello 时 `alive` 仍只来自 `activeTurns`（用于 `end_turns_the_runner_no_longer_runs`、10 s 收尾定时器）；`background_alive = alive ∪ backgroundSessions`，`mark_runner_background_lost` 用 `background_alive`：直接路径（无 spoolDrained/旧 runner）在 hello 时判定，spoolDrained 新路径存进 `PendingSpoolDrain.background_alive`，在 `runner.spool_drained` 时判定。断连路径不变（`keeps_turns` 为真先不判，等下一次 hello；否者全部 `runner_offline`）。
 
 **测试**：`berry-hub/tests/modes_goal_plan_projection.rs` 新增 `a_warm_runners_background_task_survives_a_reconnect_its_hello_names`（hello 带 `backgroundSessions:[sid]` 而 `activeTurns:[]` → 任务仍活；再次 hello 不带 → `background.lost{reason:"runner_reconnected"}`）；原有「保回合者 hello 前不判、无回合则丢」用例照旧通过（8/8）。runner `spool_reconnect` 6/6（断言 hello 带 `backgroundSessions` 数组）、`background` 单测 10/10；hub `prompt_taken` 11/11；`cargo fmt --check` 过。
+
+### 27.1 子代理工具卡（2026-12-29，同 §27 收尾）
+
+DSH 子会话的 `tool/call` / `tool/result` 事件由 streamer 插件转发为 `subagent-tool` / `subagent-tool-result`（`sessionId` 仍是父会话、`childId` 为子会话，`input` 解析自 `arguments` 并限 8 KB，`output` 限 8K UTF-16 单元）。runner 把它们落成主会话的 `ToolCallRecord`：`agentId = childId`、`callId = "subagent:<childId>:<callId>"`（避免和父会话调用撞号）、`nativeCallId` 保留原值；`ToolStarted` / `ToolCompleted|Failed` 照常发出，中枢投影与客户端按现有 `ToolCallRecord.agentId` 合并规则处理（无新字段/迁移）。旧壳桥接看到带 `agentId` 的工具记录时，不发顶层工具卡，而是发 `agent-run-trace` 的 `tool-call` / `tool-call-result` 行（稳定 id `subagent:<agentId>:tool:<callId>` / `:tool-result:<callId>`），归到该子代理的 `CodexAgent` 卡片 trace 里；快照重放同样路由。
