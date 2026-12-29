@@ -855,15 +855,22 @@ printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"num_turns
     );
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 
-    // A later turn of the session, another process: not asked, answered by the rule.
-    let path = turn("t2", "git commit -m b");
+    // The same exact request in a later turn, another process: not asked,
+    // answered by the rule.
+    let path = turn("t2", "git commit -m a");
     let (requested, resolved, behavior) = run(broker.clone(), path.clone(), None).await;
-    assert_eq!(requested, 0, "a later turn is not asked again");
+    assert_eq!(requested, 0, "the same request is not asked again");
     assert_eq!(
         resolved,
         Some((Some("allow_once".into()), Some("rule".into())))
     );
     assert_eq!(behavior, serde_json::json!("allow"));
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+
+    // Different arguments are not what was approved: asked.
+    let path = turn("t2b", "git commit -m b");
+    let (requested, _, _) = run(broker.clone(), path.clone(), Some("reject_once")).await;
+    assert_eq!(requested, 1, "different argv is not covered by the rule");
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 
     // Another subcommand is not what was allowed: asked.

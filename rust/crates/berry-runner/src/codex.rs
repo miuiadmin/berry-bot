@@ -4129,8 +4129,15 @@ async fn handle_codex_approval(
     // An "always allow" the person gave this session earlier answers it,
     // unless the sensitive-path valve guards it: answered as the once-option
     // Codex knows, said as resolved by the rule, and not asked at all.
-    if broker.rule_allows(
+    let rule_cwd = ctx.cwd.clone();
+    let rule_mode = ctx.session_permission_mode.clone();
+    let rule_context = crate::permission_rules::PermissionRuleContext {
+        cwd: rule_cwd.as_deref(),
+        mode: rule_mode.as_deref(),
+    };
+    if broker.rule_allows_with(
         &ctx.session_id,
+        &rule_context,
         record.title.as_deref(),
         record.input.as_ref(),
     ) {
@@ -4157,11 +4164,19 @@ async fn handle_codex_approval(
         return;
     }
     // What the request was about, and which of its options mean "always".
+    // Amendment options (execpolicy/network policy) are one-shot grants of a
+    // specific proposed change, never a session command rule.
     let requested = (record.title.clone(), record.input.clone());
     let always: Vec<String> = record
         .options
         .iter()
-        .filter(|option| option.kind == "allow_always")
+        .filter(|option| {
+            option.kind == "allow_always"
+                && !matches!(
+                    option.option_id.as_str(),
+                    "accept_with_execpolicy_amendment" | "apply_network_policy_amendment"
+                )
+        })
         .map(|option| option.option_id.clone())
         .collect();
     let registration = broker
@@ -4188,8 +4203,12 @@ async fn handle_codex_approval(
                 if let Some(option_id) = decision.option_id.clone() {
                     // "Always" is the runner's to keep: Codex's session grant dies with its process.
                     if always.contains(&option_id) {
-                        broker.record_rule(
+                        broker.record_rule_with(
                             &session_id_task,
+                            &crate::permission_rules::PermissionRuleContext {
+                                cwd: rule_cwd.as_deref(),
+                                mode: rule_mode.as_deref(),
+                            },
                             requested.0.as_deref(),
                             requested.1.as_ref(),
                         );
@@ -4346,6 +4365,10 @@ struct ReaderCtx {
     /// Spawned question waiters, awaited at turn end so their final
     /// `question.*` events are emitted before the adapter returns.
     question_tasks: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>,
+    /// Session cwd for resolving relative paths in permission rules/valve.
+    cwd: Option<std::path::PathBuf>,
+    /// Session permission mode recorded with/checked against rules.
+    session_permission_mode: Option<String>,
 }
 
 /// How a deferred question wait ended.
@@ -4890,6 +4913,8 @@ impl AgentAdapter for CodexAdapter {
             question_timeout: self.question_timeout,
             question_cancel: question_cancel.clone(),
             question_tasks: question_tasks.clone(),
+            cwd: ctx.cwd.clone(),
+            session_permission_mode: ctx.session_config.permission_mode.clone(),
         };
         let reader_handle = spawn_reader(stdout, reader_ctx);
 

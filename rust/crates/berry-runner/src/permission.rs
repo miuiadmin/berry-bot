@@ -10,13 +10,13 @@
 //! waiter even when the `request_id` collides.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value;
 use tokio::sync::{Mutex, oneshot};
 
-use crate::permission_rules::{PermissionRules, Subject, subject_of};
+use crate::permission_rules::{PermissionRuleContext, PermissionRules, Subject, subject_of};
 
 /// Key identifying a pending waiter: `(session_id, request_id)`.
 type BrokerKey = (String, String);
@@ -81,35 +81,72 @@ impl PermissionBroker {
     /// Whether the sensitive-path valve guards a request: it is put to the
     /// person every time, whatever rule or mode would answer it otherwise.
     pub fn guarded(&self, title: Option<&str>, input: Option<&Value>) -> bool {
-        subject_of(title, input).sensitive()
+        self.guarded_with(None, title, input)
+    }
+
+    pub fn guarded_with(
+        &self,
+        cwd: Option<&Path>,
+        title: Option<&str>,
+        input: Option<&Value>,
+    ) -> bool {
+        subject_of(title, input).sensitive_with(cwd)
     }
 
     /// Whether an "always allow" the person gave this session earlier answers
-    /// the request — and the valve does not guard it.
+    /// the request — in the same mode/cwd, and only when the valve does not guard it.
     pub fn rule_allows(
         &self,
         session_id: &str,
         title: Option<&str>,
         input: Option<&Value>,
     ) -> bool {
-        !self.guarded(title, input) && self.rules.allows(session_id, &subject_of(title, input))
+        self.rule_allows_with(session_id, &PermissionRuleContext::default(), title, input)
+    }
+
+    pub fn rule_allows_with(
+        &self,
+        session_id: &str,
+        ctx: &PermissionRuleContext<'_>,
+        title: Option<&str>,
+        input: Option<&Value>,
+    ) -> bool {
+        let subject = subject_of(title, input);
+        !subject.sensitive_with(ctx.cwd) && self.rules.allows_with(session_id, ctx, &subject)
     }
 
     /// Record what an "always allow" for the request leaves behind for the
-    /// session; `false` when it leaves nothing (a guarded request, or nothing
-    /// to go on), and the answer counted for this one time only.
+    /// session; `false` when it leaves nothing (a guarded request, an
+    /// unparseable command, a tool-only request) and the answer counted for
+    /// this one time only.
     pub fn record_rule(
         &self,
         session_id: &str,
         title: Option<&str>,
         input: Option<&Value>,
     ) -> bool {
-        self.rules.record(session_id, &subject_of(title, input))
+        self.record_rule_with(session_id, &PermissionRuleContext::default(), title, input)
+    }
+
+    pub fn record_rule_with(
+        &self,
+        session_id: &str,
+        ctx: &PermissionRuleContext<'_>,
+        title: Option<&str>,
+        input: Option<&Value>,
+    ) -> bool {
+        self.rules
+            .record_with(session_id, ctx, &subject_of(title, input))
     }
 
     /// The rules a session has been given.
     pub fn rules_of(&self, session_id: &str) -> Vec<crate::permission_rules::Rule> {
         self.rules.rules_of(session_id)
+    }
+
+    /// Forget a session's "always allow" rules (session dropped / deleted).
+    pub fn forget_rules(&self, session_id: &str) -> bool {
+        self.rules.forget(session_id)
     }
 
     /// Register a waiter for `(session_id, request_id)`. Await
@@ -344,8 +381,11 @@ mod tests {
         let (title, input) = bash("git commit -m \"a\"");
         assert!(!broker.rule_allows("s1", title, input.as_ref()));
         assert!(broker.record_rule("s1", title, input.as_ref()));
-        let (title, input) = bash("git commit -m \"later turn\"");
+        // Same exact request in a later turn: answered by the rule.
         assert!(broker.rule_allows("s1", title, input.as_ref()));
+        // Different arguments are not what was approved.
+        let (other_title, other_input) = bash("git commit -m \"later turn\"");
+        assert!(!broker.rule_allows("s1", other_title, other_input.as_ref()));
         assert!(!broker.rule_allows("s2", title, input.as_ref()));
         // Guarded: asked every time, whatever was allowed before.
         let (title, input) = bash("cat ~/.ssh/id_rsa");

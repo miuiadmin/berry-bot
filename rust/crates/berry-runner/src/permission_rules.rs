@@ -1,45 +1,55 @@
 //! What an "always allow" leaves behind for a session.
 //!
-//! A person who answers a permission request with *allow always* (or *allow
-//! for this session*) means: not again for this, in this session, in later
-//! turns too. The agents do not keep that across turns — Berry runs Claude
-//! and Codex one process per turn, and an ACP agent's session-scoped grant
-//! dies with it — so the runner keeps it: a rule per thing allowed, by
-//! session, in `permission-rules.json` under the runner's state dir, and
-//! answers the agent itself when a later request matches one.
+//! A person who answers a permission request with *allow always* means: not
+//! again for **this exact request**, in this session, in later turns too. The
+//! agents do not keep that across turns — Berry runs Claude and Codex one
+//! process per turn, and an ACP agent's session-scoped grant dies with it — so
+//! the runner keeps it in `permission-rules.json` under its state dir and
+//! answers the agent itself when a later request matches a rule.
 //!
-//! A rule is a scope and a prefix:
+//! Rules are deliberately narrow and fail closed:
 //!
-//! - `command` — a shell command's first word, plus its subcommand for tools
-//!   that have them (`git commit`, `npm run`, `cargo test`); a compound
-//!   command matches only when every part of it does (as Claude Code's own
-//!   `Bash(git commit:*)` rules work);
-//! - `path` — the directory of a file an edit or write touched;
-//! - `tool` — a tool by name, for everything else.
+//! - `command` — the **exact argv** of every simple command in the request
+//!   (after shell unquoting and path canonicalisation). There are no
+//!   first-word, first-two-words or subcommand prefix rules: allowing
+//!   `rm -rf build` does not allow any other `rm`, `git commit -m a` does not
+//!   allow another commit message, and `git -C repo commit` never turns into
+//!   a prefix that reaches `git -C repo push`. Shells, interpreters and
+//!   destructive/file utilities are never remembered at all; compound
+//!   commands match only when every part is covered by an existing rule.
+//! - `path` — one exact file (resolved: `~`/`$HOME`, cwd, `..`, symlinks).
+//! - `dir` — an explicit directory grant (`grantRoot` / `grant_root`), which
+//!   covers that directory and its descendants only.
+//! - `tool` rules are gone: a tool name alone never answers a later request.
+//! - every rule also records the session's permission mode and only answers
+//!   requests in the same mode.
 //!
-//! The sensitive-path valve ([`crate::sensitive_paths`]) sits in front of
-//! both: a request that touches a credential, a key, an agent's own
-//! configuration, a system directory or anything outside the home is never
-//! recorded and never matched — it is put to the person every time.
+//! The sensitive-path valve ([`crate::sensitive_paths`]) sits in front of all
+//! of them: a request touching a credential, key, agent configuration, system
+//! directory or anything outside home/temp is never recorded and never
+//! matched, and shell syntax the valve cannot parse safely is treated the
+//! same way.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::sensitive_paths::{
-    command_touches_sensitive, is_sensitive_path, parent_dir, path_within,
+    command_touches_sensitive_with, home_dir, is_sensitive_resolved, is_wrapper_token,
+    parse_shell_command, path_within_with, paths_equal_with, resolve_path, token_basename,
 };
 
 /// Rules kept for one session at most; the oldest go first.
 pub const MAX_RULES_PER_SESSION: usize = 300;
 
 const RULES_FILE: &str = "permission-rules.json";
+const RULES_VERSION: u32 = 2;
 
-/// Input keys that name a file, and that name a shell command, across the agents.
-const PATH_KEYS: &[&str] = &[
+/// Input keys that name a file, a directory grant, or a shell command across agents.
+const FILE_PATH_KEYS: &[&str] = &[
     "path",
     "file_path",
     "filePath",
@@ -47,37 +57,41 @@ const PATH_KEYS: &[&str] = &[
     "filename",
     "file",
     "uri",
-    "grantRoot",
-    "grant_root",
 ];
+const DIRECTORY_KEYS: &[&str] = &["grantRoot", "grant_root"];
 const COMMAND_KEYS: &[&str] = &["command", "cmd"];
 
-/// Tools whose subcommand says what the command is.
-const SUBCOMMAND_TOOLS: &[&str] = &[
-    "git",
-    "npm",
-    "pnpm",
-    "yarn",
-    "bun",
-    "cargo",
-    "docker",
-    "kubectl",
-    "go",
-    "brew",
-    "gh",
-    "pip",
-    "pip3",
-    "uv",
-    "apt",
-    "systemctl",
-    "adb",
+/// Executables that are never remembered by an "always allow": shells,
+/// interpreters, and tools that delete/overwrite or arbitrarily run or read
+/// files. They can still be approved one request at a time.
+const UNRULEABLE_TOOLS: &[&str] = &[
+    "sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "python", "python2", "python3",
+    "pypy", "pypy3", "node", "nodejs", "deno", "bun", "bunx", "npx", "pnpx", "perl", "ruby", "php",
+    "lua", "awk", "gawk", "mawk", "sed", "rm", "rmdir", "mv", "cp", "chmod", "chown", "chgrp",
+    "chattr", "ln", "dd", "shred", "truncate", "tee", "cat", "tac", "find", "xargs", "env", "sudo",
+    "doas", "su", "kill", "pkill", "killall", "shutdown", "reboot", "halt",
 ];
+
+/// Rendering a session's "always" answers: the mode and cwd of the request.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PermissionRuleContext<'a> {
+    pub cwd: Option<&'a Path>,
+    pub mode: Option<&'a str>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
-    /// `command`, `path` or `tool`.
+    /// `command`, `path` or `dir`.
     pub scope: String,
-    pub prefix: String,
+    /// Exact unquoted/canonicalised argv for a `command` rule.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub argv: Vec<String>,
+    /// Resolved absolute path for a `path` / `dir` rule.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub path: String,
+    /// Permission mode the rule was recorded in; a rule never crosses modes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
 }
 
 /// What a permission request is about, read off the unified record's title and input.
@@ -87,7 +101,9 @@ pub enum Subject<'a> {
     Command(&'a str),
     /// A file (`input.path` and its kin).
     Path(&'a str),
-    /// A tool by name, for everything else.
+    /// An explicit directory grant (`input.grantRoot` / `grant_root`).
+    Directory(&'a str),
+    /// A tool by name, for everything else. Never remembered.
     Tool(&'a str),
 }
 
@@ -98,13 +114,17 @@ fn str_at<'a>(input: &'a Value, keys: &[&str]) -> Option<&'a str> {
         .filter(|value| !value.is_empty())
 }
 
-/// Read what a request is about: a command if its input carries one, else a file, else the tool by title.
+/// Read what a request is about: a command if its input carries one, else an
+/// explicit directory grant, else a file path, else the tool by title.
 pub fn subject_of<'a>(title: Option<&'a str>, input: Option<&'a Value>) -> Subject<'a> {
     let object = input.filter(|value| value.is_object());
     if let Some(command) = object.and_then(|input| str_at(input, COMMAND_KEYS)) {
         return Subject::Command(command);
     }
-    if let Some(path) = object.and_then(|input| str_at(input, PATH_KEYS)) {
+    if let Some(directory) = object.and_then(|input| str_at(input, DIRECTORY_KEYS)) {
+        return Subject::Directory(directory);
+    }
+    if let Some(path) = object.and_then(|input| str_at(input, FILE_PATH_KEYS)) {
         return Subject::Path(path);
     }
     Subject::Tool(
@@ -115,145 +135,230 @@ pub fn subject_of<'a>(title: Option<&'a str>, input: Option<&'a Value>) -> Subje
     )
 }
 
-/// The parts of a command line, split where one command ends and the next
-/// begins (`&&`, `||`, `|`, `;`, a newline), with quoted text left whole.
-fn command_segments(command: &str) -> Vec<&str> {
-    let bytes = command.as_bytes();
-    let mut segments = Vec::new();
-    let mut quote: Option<u8> = None;
-    let mut start = 0;
-    let mut at = 0;
-    while at < bytes.len() {
-        let c = bytes[at];
-        match quote {
-            Some(q) => {
-                if c == q {
-                    quote = None;
-                }
-            }
-            None if c == b'"' || c == b'\'' => quote = Some(c),
-            None if (c == b'&' || c == b'|') && bytes.get(at + 1) == Some(&c) => {
-                segments.push(command[start..at].trim());
-                at += 1;
-                start = at + 1;
-            }
-            None if c == b'|' || c == b';' || c == b'\n' => {
-                segments.push(command[start..at].trim());
-                start = at + 1;
-            }
-            None => {}
-        }
-        at += 1;
-    }
-    segments.push(command[start..].trim());
-    segments
-        .into_iter()
-        .filter(|segment| !segment.is_empty())
-        .collect()
+fn is_assignment_key(key: &str) -> bool {
+    !key.is_empty()
+        && key
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// A command part's prefix: its first word, with the subcommand for tools that have one.
-/// `None` when the part runs through `sudo` (never recorded: a person decides each time).
-fn command_prefix(segment: &str) -> Option<String> {
-    let words: Vec<&str> = segment
-        .split_whitespace()
-        .skip_while(|word| !word.starts_with('/') && !word.starts_with("./") && word.contains('='))
-        .collect();
-    let first = words.first()?;
-    if *first == "sudo" {
-        return None;
+/// The executable of one simple command, skipping leading `VAR=value` assignments.
+fn executable_of(segment: &[String]) -> Option<&str> {
+    segment
+        .iter()
+        .find(|token| !is_assignment_key(token.split_once('=').map_or("", |(k, _)| k)))
+        .map(|token| token_basename(token))
+}
+
+fn is_unruleable_tool(executable: &str) -> bool {
+    let folded = executable.to_lowercase();
+    UNRULEABLE_TOOLS.iter().any(|tool| folded == *tool)
+}
+
+fn value_looks_like_path(token: &str) -> bool {
+    if token.is_empty() || token.contains("://") {
+        return false;
     }
-    let subcommand = words.get(1).copied();
-    match subcommand {
-        Some(second) if SUBCOMMAND_TOOLS.contains(first) => Some(format!("{first} {second}")),
-        _ => Some((*first).to_string()),
+    token.starts_with('/')
+        || token.starts_with('~')
+        || token.starts_with('$')
+        || token.starts_with('.')
+        || token.contains('/')
+}
+
+/// Canonicalise one argv token for exact comparison: expand/canonicalise path
+/// arguments and path-valued `--flag=value` / `VAR=value` arguments; leave
+/// ordinary words and flags untouched.
+fn canonical_argument(token: &str, ctx: &PermissionRuleContext<'_>, home: Option<&Path>) -> String {
+    if token.contains("://") {
+        return token.to_string();
     }
+    if let Some((key, value)) = token.split_once('=')
+        && (is_assignment_key(key) || key.starts_with('-'))
+        && !value.is_empty()
+    {
+        let value = if value_looks_like_path(value) {
+            resolve_path(value, ctx.cwd, home)
+                .and_then(|path| path.to_str().map(str::to_string))
+                .unwrap_or_else(|| value.to_string())
+        } else {
+            value.to_string()
+        };
+        return format!("{key}={value}");
+    }
+    if value_looks_like_path(token) {
+        return resolve_path(token, ctx.cwd, home)
+            .and_then(|path| path.to_str().map(str::to_string))
+            .unwrap_or_else(|| token.to_string());
+    }
+    token.to_string()
 }
 
 impl Subject<'_> {
     /// Whether the sensitive-path valve guards it: it is asked of the person every time.
     pub fn sensitive(&self) -> bool {
+        self.sensitive_with(None)
+    }
+
+    pub fn sensitive_with(&self, cwd: Option<&Path>) -> bool {
         match self {
-            Subject::Command(command) => {
-                command.split_whitespace().any(|word| word == "sudo")
-                    || command_touches_sensitive(command)
+            Subject::Command(command) => command_touches_sensitive_with(command, cwd),
+            Subject::Path(path) | Subject::Directory(path) => {
+                let home = home_dir();
+                match resolve_path(path, cwd, home.as_deref()) {
+                    Some(resolved) => is_sensitive_resolved(&resolved, home.as_deref()),
+                    None => true,
+                }
             }
-            Subject::Path(path) => is_sensitive_path(path),
             Subject::Tool(_) => false,
         }
     }
 
-    /// What an "always allow" for it records: nothing for a sensitive request, or one with nothing to go on.
+    /// What an "always allow" for it records: nothing for a sensitive request,
+    /// an unparseable command, an unruleable tool, or a request with nothing to go on.
     pub fn rules(&self) -> Vec<Rule> {
-        if self.sensitive() {
+        self.rules_with(&PermissionRuleContext::default())
+    }
+
+    pub fn rules_with(&self, ctx: &PermissionRuleContext<'_>) -> Vec<Rule> {
+        if self.sensitive_with(ctx.cwd) {
             return Vec::new();
         }
+        let home = home_dir();
+        let mode = ctx.mode.map(str::to_string);
         match self {
             Subject::Command(command) => {
-                let segments = command_segments(command);
+                let Ok(segments) = parse_shell_command(command) else {
+                    return Vec::new();
+                };
+                if segments.is_empty() {
+                    return Vec::new();
+                }
                 let mut rules = Vec::new();
                 for segment in &segments {
-                    match command_prefix(segment) {
-                        Some(prefix) => {
-                            let rule = Rule {
-                                scope: "command".into(),
-                                prefix,
-                            };
-                            if !rules.contains(&rule) {
-                                rules.push(rule);
-                            }
-                        }
-                        None => return Vec::new(),
+                    if segment.is_empty() {
+                        continue;
+                    }
+                    let Some(executable) = executable_of(segment) else {
+                        return Vec::new();
+                    };
+                    if is_unruleable_tool(executable) || segment.iter().any(|t| is_wrapper_token(t))
+                    {
+                        return Vec::new();
+                    }
+                    let argv = segment
+                        .iter()
+                        .map(|token| canonical_argument(token, ctx, home.as_deref()))
+                        .collect();
+                    let rule = Rule {
+                        scope: "command".into(),
+                        argv,
+                        path: String::new(),
+                        mode: mode.clone(),
+                    };
+                    if !rules.contains(&rule) {
+                        rules.push(rule);
                     }
                 }
-                if segments.is_empty() {
-                    Vec::new()
-                } else {
-                    rules
-                }
+                rules
             }
             Subject::Path(path) => {
-                let dir = parent_dir(path);
-                if dir.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![Rule {
-                        scope: "path".into(),
-                        prefix: dir,
-                    }]
-                }
+                let Some(resolved) = resolve_path(path, ctx.cwd, home.as_deref()) else {
+                    return Vec::new();
+                };
+                let Some(resolved) = resolved.to_str() else {
+                    return Vec::new();
+                };
+                vec![Rule {
+                    scope: "path".into(),
+                    argv: Vec::new(),
+                    path: resolved.to_string(),
+                    mode,
+                }]
             }
-            Subject::Tool("") => Vec::new(),
-            Subject::Tool(name) => vec![Rule {
-                scope: "tool".into(),
-                prefix: (*name).to_string(),
-            }],
+            Subject::Directory(path) => {
+                let Some(resolved) = resolve_path(path, ctx.cwd, home.as_deref()) else {
+                    return Vec::new();
+                };
+                let Some(resolved) = resolved.to_str() else {
+                    return Vec::new();
+                };
+                vec![Rule {
+                    scope: "dir".into(),
+                    argv: Vec::new(),
+                    path: resolved.to_string(),
+                    mode,
+                }]
+            }
+            Subject::Tool(_) => Vec::new(),
         }
     }
 
-    /// Whether the session's rules answer it: every part of a command, the file's directory, or the tool.
+    /// Whether the session's rules answer it: exact argv for every command
+    /// part, the exact file (or a directory grant covering it), in the same mode.
     pub fn allowed_by(&self, rules: &[Rule]) -> bool {
-        if self.sensitive() {
+        self.allowed_by_with(&PermissionRuleContext::default(), rules)
+    }
+
+    pub fn allowed_by_with(&self, ctx: &PermissionRuleContext<'_>, rules: &[Rule]) -> bool {
+        if self.sensitive_with(ctx.cwd) {
             return false;
         }
-        let has = |scope: &str, prefix: &str| {
-            rules
-                .iter()
-                .any(|rule| rule.scope == scope && rule.prefix == prefix)
-        };
+        let mode_matches = |rule: &Rule| rule.mode.as_deref() == ctx.mode;
+        let home = home_dir();
         match self {
             Subject::Command(command) => {
-                let segments = command_segments(command);
-                !segments.is_empty()
-                    && segments.iter().all(|segment| {
-                        command_prefix(segment).is_some_and(|prefix| has("command", &prefix))
+                let Ok(segments) = parse_shell_command(command) else {
+                    return false;
+                };
+                if segments.is_empty() {
+                    return false;
+                }
+                segments.iter().all(|segment| {
+                    if segment.is_empty() {
+                        return true;
+                    }
+                    let Some(executable) = executable_of(segment) else {
+                        return false;
+                    };
+                    if is_unruleable_tool(executable)
+                        || segment.iter().any(|token| is_wrapper_token(token))
+                    {
+                        return false;
+                    }
+                    let argv: Vec<String> = segment
+                        .iter()
+                        .map(|token| canonical_argument(token, ctx, home.as_deref()))
+                        .collect();
+                    rules.iter().any(|rule| {
+                        rule.scope == "command"
+                            && mode_matches(rule)
+                            && !rule.argv.is_empty()
+                            && rule.argv == argv
                     })
+                })
             }
-            Subject::Path(path) => rules
-                .iter()
-                .filter(|rule| rule.scope == "path")
-                .any(|rule| path_within(path, &rule.prefix)),
-            Subject::Tool(name) => !name.is_empty() && has("tool", name),
+            Subject::Path(path) | Subject::Directory(path) => {
+                let Some(resolved) = resolve_path(path, ctx.cwd, home.as_deref()) else {
+                    return false;
+                };
+                let Some(resolved) = resolved.to_str() else {
+                    return false;
+                };
+                rules.iter().any(|rule| {
+                    if !mode_matches(rule) || rule.path.is_empty() {
+                        return false;
+                    }
+                    match rule.scope.as_str() {
+                        "path" => paths_equal_with(resolved, &rule.path, ctx.cwd),
+                        "dir" => path_within_with(resolved, &rule.path, ctx.cwd),
+                        _ => false,
+                    }
+                })
+            }
+            Subject::Tool(_) => false,
         }
     }
 }
@@ -282,12 +387,14 @@ impl Default for PermissionRules {
 
 impl PermissionRules {
     /// Open the store over `state_dir` (nothing is kept across restarts without one).
+    /// Files written by the old over-broad rule engine (version < 2) are not loaded.
     pub fn open(state_dir: Option<PathBuf>) -> Self {
         let path = state_dir.map(|dir| dir.join(RULES_FILE));
         let sessions = path
             .as_ref()
             .and_then(|path| std::fs::read(path).ok())
             .and_then(|bytes| serde_json::from_slice::<FileBody>(&bytes).ok())
+            .filter(|body| body.version == RULES_VERSION)
             .map(|body| body.sessions)
             .unwrap_or_default();
         Self {
@@ -308,15 +415,34 @@ impl PermissionRules {
             .unwrap_or_default()
     }
 
-    /// Whether the session's rules answer the request — and the valve does not guard it.
+    /// Whether the session's rules answer the request — in the same mode, and
+    /// only when the valve does not guard it.
     pub fn allows(&self, session_id: &str, subject: &Subject<'_>) -> bool {
-        subject.allowed_by(&self.rules_of(session_id))
+        self.allows_with(session_id, &PermissionRuleContext::default(), subject)
     }
 
-    /// Record what an "always allow" for the request leaves behind; `false` when it leaves nothing
-    /// (a sensitive request, or nothing to go on) or when it was already there.
+    pub fn allows_with(
+        &self,
+        session_id: &str,
+        ctx: &PermissionRuleContext<'_>,
+        subject: &Subject<'_>,
+    ) -> bool {
+        subject.allowed_by_with(ctx, &self.rules_of(session_id))
+    }
+
+    /// Record what an "always allow" for the request leaves behind; `false` when it
+    /// leaves nothing (sensitive, unparseable, tool-only) or was already there.
     pub fn record(&self, session_id: &str, subject: &Subject<'_>) -> bool {
-        let rules = subject.rules();
+        self.record_with(session_id, &PermissionRuleContext::default(), subject)
+    }
+
+    pub fn record_with(
+        &self,
+        session_id: &str,
+        ctx: &PermissionRuleContext<'_>,
+        subject: &Subject<'_>,
+    ) -> bool {
+        let rules = subject.rules_with(ctx);
         if rules.is_empty() {
             return false;
         }
@@ -360,7 +486,7 @@ impl PermissionRules {
             return;
         };
         let body = FileBody {
-            version: 1,
+            version: RULES_VERSION,
             sessions: sessions.clone(),
         };
         if let Err(error) = crate::state::atomic_write_json(path, &body) {
@@ -372,39 +498,13 @@ impl PermissionRules {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sensitive_paths::command_touches_sensitive_with;
 
-    #[test]
-    fn a_command_is_its_first_word_and_its_subcommand_where_there_is_one() {
-        assert_eq!(
-            command_prefix("git commit -m 'feat: x'").as_deref(),
-            Some("git commit")
-        );
-        assert_eq!(
-            command_prefix("npm run test -- src/a.ts").as_deref(),
-            Some("npm run")
-        );
-        assert_eq!(
-            command_prefix("cargo test -p berry-hub").as_deref(),
-            Some("cargo test")
-        );
-        assert_eq!(command_prefix("ls -la /tmp").as_deref(), Some("ls"));
-        assert_eq!(
-            command_prefix("NODE_ENV=production node server.js").as_deref(),
-            Some("node")
-        );
-        assert_eq!(command_prefix("sudo rm -rf /opt/x"), None);
-        let segments =
-            command_segments("git add -A && git commit -m 'a && b' || echo failed; ls | wc -l");
-        assert_eq!(
-            segments,
-            vec![
-                "git add -A",
-                "git commit -m 'a && b'",
-                "echo failed",
-                "ls",
-                "wc -l"
-            ]
-        );
+    fn ctx<'a>(cwd: &'a Path, mode: Option<&'a str>) -> PermissionRuleContext<'a> {
+        PermissionRuleContext {
+            cwd: Some(cwd),
+            mode,
+        }
     }
 
     #[test]
@@ -425,7 +525,7 @@ mod tests {
                 Some("Apply file changes"),
                 Some(&serde_json::json!({"grantRoot": "/a"}))
             ),
-            Subject::Path("/a")
+            Subject::Directory("/a")
         );
         assert_eq!(
             subject_of(
@@ -438,51 +538,240 @@ mod tests {
     }
 
     #[test]
-    fn an_always_allow_is_a_rule_and_matches_later_requests_of_the_same_kind() {
+    fn an_always_allow_is_the_exact_argv_and_does_not_widen() {
         let dir = std::env::temp_dir().join(format!("berry-rules-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let rules = PermissionRules::open(Some(dir.clone()));
+        let cwd = Path::new("/Users/x/proj");
+        let c = ctx(cwd, Some("default"));
 
         let first = Subject::Command("git commit -m \"a\"");
-        assert!(rules.record("s1", &first));
+        assert!(rules.record_with("s1", &c, &first));
         assert!(
-            !rules.record("s1", &first),
+            !rules.record_with("s1", &c, &first),
             "the same rule again adds nothing"
         );
-        assert!(rules.allows("s1", &Subject::Command("git commit -m 'later turn'")));
+        // Same exact command in a later turn: answered by the rule.
+        assert!(rules.allows_with("s1", &c, &Subject::Command("git commit -m a")));
+        // Different arguments/subcommands are not what the person approved.
+        assert!(!rules.allows_with("s1", &c, &Subject::Command("git commit -m b")));
+        assert!(!rules.allows_with("s1", &c, &Subject::Command("git push")));
         assert!(
-            !rules.allows("s1", &Subject::Command("git push")),
-            "another subcommand is not it"
-        );
-        assert!(
-            !rules.allows("s2", &Subject::Command("git commit -m x")),
+            !rules.allows_with("s2", &c, &Subject::Command("git commit -m a")),
             "another session is not it"
         );
 
         // A compound command needs every part allowed.
-        assert!(!rules.allows("s1", &Subject::Command("git commit -m a && rm -rf build")));
-        assert!(rules.record("s1", &Subject::Command("rm -rf build")));
-        assert!(rules.allows("s1", &Subject::Command("git commit -m a && rm -rf build")));
+        assert!(!rules.allows_with("s1", &c, &Subject::Command("git commit -m a && echo done")));
+        assert!(rules.record_with("s1", &c, &Subject::Command("echo done")));
+        // `echo` is not on the unruleable list; its exact argv now matches.
+        assert!(rules.allows_with("s1", &c, &Subject::Command("git commit -m a && echo done")));
 
-        // Files by their directory, tools by name.
-        assert!(rules.record("s1", &Subject::Path("~/code/app/src/a.rs")));
-        assert!(rules.allows("s1", &Subject::Path("~/code/app/src/deep/b.rs")));
-        assert!(!rules.allows("s1", &Subject::Path("~/code/other/src/b.rs")));
-        assert!(rules.record("s1", &Subject::Tool("WebFetch")));
-        assert!(rules.allows("s1", &Subject::Tool("WebFetch")));
+        // Exact file rules do not widen to the directory.
+        assert!(rules.record_with("s1", &c, &Subject::Path("~/code/app/src/a.rs")));
+        assert!(rules.allows_with("s1", &c, &Subject::Path("~/code/app/src/a.rs")));
+        assert!(!rules.allows_with("s1", &c, &Subject::Path("~/code/app/src/b.rs")));
+        assert!(!rules.allows_with("s1", &c, &Subject::Path("~/code/app/src/deep/a.rs")));
 
-        // Kept across restarts.
+        // An explicit directory grant covers that directory and nothing beside it.
+        assert!(rules.record_with("s1", &c, &Subject::Directory("~/code/app")));
+        assert!(rules.allows_with("s1", &c, &Subject::Path("~/code/app/src/b.rs")));
+        assert!(!rules.allows_with("s1", &c, &Subject::Path("~/code/other/src/b.rs")));
+
+        // Tool names are never remembered.
+        assert!(!rules.record_with("s1", &c, &Subject::Tool("WebFetch")));
+        assert!(!rules.allows_with("s1", &c, &Subject::Tool("WebFetch")));
+
+        // Kept across restarts (version 2).
         let reopened = PermissionRules::open(Some(dir.clone()));
-        assert_eq!(reopened.rules_of("s1").len(), 4);
-        assert!(reopened.allows("s1", &Subject::Command("git commit -m x")));
+        assert!(reopened.allows_with("s1", &c, &Subject::Command("git commit -m a")));
         assert!(reopened.forget("s1"));
-        assert!(!reopened.allows("s1", &Subject::Command("git commit -m x")));
+        assert!(!reopened.allows_with("s1", &c, &Subject::Command("git commit -m a")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn first_word_and_subcommand_overgrants_are_refused() {
+        let rules = PermissionRules::default();
+        let cwd = Path::new("/Users/x/proj");
+        let c = ctx(cwd, Some("default"));
+
+        // Shells/interpreters/destructive tools never become rules at all.
+        for command in [
+            "rm -rf build",
+            "bash x",
+            "python3 a.py",
+            "node server.js",
+            "cat README.md",
+            "chmod +x run.sh",
+            "xargs echo",
+            "env FOO=1 git status",
+        ] {
+            let subject = Subject::Command(command);
+            assert!(!rules.record_with("s", &c, &subject), "{command}");
+            assert!(!rules.allows_with("s", &c, &subject), "{command}");
+        }
+
+        // `git -C repo commit` must not leave a prefix that reaches push.
+        let rule_subject = Subject::Command("git -C repo commit -m a");
+        assert!(rules.record_with("s", &c, &rule_subject));
+        assert!(rules.allows_with("s", &c, &Subject::Command("git -C repo commit -m a")));
+        assert!(!rules.allows_with("s", &c, &Subject::Command("git -C repo push --force")));
+    }
+
+    #[test]
+    fn tool_fallbacks_do_not_record_blanket_rules() {
+        let rules = PermissionRules::default();
+        let c = ctx(Path::new("/Users/x/proj"), Some("default"));
+        for (title, input) in [
+            (
+                "Apply file changes",
+                serde_json::json!({"grantRoot": null, "changes": []}),
+            ),
+            (
+                "Permissions",
+                serde_json::json!({"permissions": {"network": true}}),
+            ),
+            ("Run command", serde_json::json!({"command": null})),
+            (
+                "apply_patch",
+                serde_json::json!({"input": "*** Begin Patch\n*** Update File: a\n"}),
+            ),
+        ] {
+            let subject = subject_of(Some(title), Some(&input));
+            assert!(
+                !rules.record_with("s", &c, &subject),
+                "{title} must not record a rule"
+            );
+            assert!(!rules.allows_with("s", &c, &subject), "{title}");
+        }
+        assert!(rules.rules_of("s").is_empty());
+    }
+
+    #[test]
+    fn shell_bypasses_fail_closed() {
+        let rules = PermissionRules::default();
+        let cwd = Path::new("/Users/x/proj");
+        let c = ctx(cwd, Some("default"));
+        for command in [
+            "git commit -m don't && rm -rf foo",
+            "ls & rm -rf x",
+            "git commit -m \"$(touch /Users/x/pwned)\"",
+            "git commit -m `id`",
+            "\\sudo rm -rf /",
+            "\"sudo\" rm -rf /",
+            "env sudo rm -rf /",
+            "xargs -n1 rm",
+            "echo x>>/etc/hosts",
+            "cat</etc/hosts",
+            "ls *.rs",
+            "cat ~/.ss\"h\"/config",
+            "cat ~/.[s]sh/config",
+            "cat ~/.SSH/config",
+        ] {
+            let subject = Subject::Command(command);
+            assert!(
+                command_touches_sensitive_with(command, Some(cwd)),
+                "guarded: {command}"
+            );
+            assert!(!rules.record_with("s", &c, &subject), "{command}");
+            assert!(!rules.allows_with("s", &c, &subject), "{command}");
+        }
+    }
+
+    #[test]
+    fn paths_are_normalised_and_symlinks_cannot_escape_a_rule() {
+        let rules = PermissionRules::default();
+        let cwd_buf = home_dir()
+            .unwrap_or_else(|| PathBuf::from("/Users/x"))
+            .join("proj");
+        let cwd = cwd_buf.as_path();
+        let c = ctx(cwd, Some("default"));
+
+        for path in [
+            "/tmp/../etc/hosts",
+            "/Users/x/../etc/hosts",
+            "~/.ssh/config",
+            "~/.SSH/config",
+        ] {
+            let subject = Subject::Path(path);
+            assert!(subject.sensitive_with(Some(cwd)), "{path}");
+            assert!(!rules.record_with("s", &c, &subject), "{path}");
+        }
+
+        // Relative path resolves against the session cwd; traversal out of it
+        // to a sensitive file is still guarded.
+        assert!(!Subject::Path("src/main.rs").sensitive_with(Some(cwd)));
+        assert!(Subject::Path("../.ssh/id_rsa").sensitive_with(Some(cwd)));
+        assert!(Subject::Path("../../.ssh/id_rsa").sensitive_with(Some(cwd)));
+
+        // `/tmp/../etc/hosts` and `proj/../other` normalisation.
+        assert!(!path_within_with(
+            "/Users/x/proj/../other/x",
+            "/Users/x/proj",
+            Some(cwd)
+        ));
+
+        // A symlink inside an allowed directory that points at a sensitive file
+        // must be resolved before the valve judges it.
+        let base = std::env::temp_dir().join(format!("berry-valve-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let _ = std::fs::create_dir_all(&base);
+        let secret_dir = base.join(".ssh");
+        let _ = std::fs::create_dir_all(&secret_dir);
+        let secret = secret_dir.join("id_rsa");
+        std::fs::write(&secret, b"secret").unwrap();
+        let link = base.join("innocent.txt");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&secret, &link).unwrap();
+        #[cfg(unix)]
+        assert!(Subject::Path(link.to_str().unwrap()).sensitive_with(Some(&base)));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn rules_are_scoped_to_the_permission_mode() {
+        let rules = PermissionRules::default();
+        let cwd = Path::new("/Users/x/proj");
+        let record_ctx = ctx(cwd, Some("default"));
+        let subject = Subject::Command("git status");
+        assert!(rules.record_with("s", &record_ctx, &subject));
+        assert!(rules.allows_with("s", &ctx(cwd, Some("default")), &subject));
+        assert!(!rules.allows_with("s", &ctx(cwd, Some("bypassPermissions")), &subject));
+        assert!(!rules.allows_with("s", &ctx(cwd, None), &subject));
+    }
+
+    #[test]
+    fn old_version_one_rules_are_not_loaded() {
+        let dir = std::env::temp_dir().join(format!("berry-rules-v1-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let legacy = serde_json::json!({
+            "version": 1,
+            "sessions": {
+                "s1": [
+                    {"scope": "command", "prefix": "rm"},
+                    {"scope": "tool", "prefix": "WebFetch"},
+                    {"scope": "path", "prefix": "/Users/x"}
+                ]
+            }
+        });
+        std::fs::write(dir.join(RULES_FILE), serde_json::to_vec(&legacy).unwrap()).unwrap();
+        let rules = PermissionRules::open(Some(dir.clone()));
+        assert!(rules.rules_of("s1").is_empty());
+        assert!(!rules.allows_with(
+            "s1",
+            &ctx(Path::new("/Users/x/proj"), None),
+            &Subject::Command("rm -rf build")
+        ));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_sensitive_request_is_never_recorded_and_never_matched() {
         let rules = PermissionRules::default();
+        let cwd = Path::new("/Users/x/proj");
+        let c = ctx(cwd, None);
         for subject in [
             Subject::Command("cat ~/.ssh/id_rsa"),
             Subject::Command("cp ~/project/.env /tmp/x"),
@@ -492,21 +781,8 @@ mod tests {
             Subject::Path("~/code/app/.git/config"),
         ] {
             assert!(subject.sensitive(), "{subject:?}");
-            assert!(!rules.record("s1", &subject), "{subject:?}");
-            assert!(
-                !subject.allowed_by(&[Rule {
-                    scope: "command".into(),
-                    prefix: "cat".into()
-                }]),
-                "{subject:?}"
-            );
-            assert!(
-                !subject.allowed_by(&[Rule {
-                    scope: "path".into(),
-                    prefix: "/etc".into()
-                }]),
-                "{subject:?}"
-            );
+            assert!(!rules.record_with("s1", &c, &subject), "{subject:?}");
+            assert!(!rules.allows_with("s1", &c, &subject), "{subject:?}");
         }
         assert!(rules.rules_of("s1").is_empty());
     }
@@ -514,8 +790,9 @@ mod tests {
     #[test]
     fn nothing_to_go_on_records_nothing() {
         let rules = PermissionRules::default();
-        assert!(!rules.record("s1", &Subject::Tool("")));
-        assert!(!rules.record("s1", &Subject::Command("   ")));
-        assert!(!rules.allows("s1", &Subject::Command("   ")));
+        let c = ctx(Path::new("/Users/x/proj"), None);
+        assert!(!rules.record_with("s1", &c, &Subject::Tool("")));
+        assert!(!rules.record_with("s1", &c, &Subject::Command("   ")));
+        assert!(!rules.allows_with("s1", &c, &Subject::Command("   ")));
     }
 }

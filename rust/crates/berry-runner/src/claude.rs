@@ -1327,6 +1327,8 @@ fn spawn_claude_permission(
     }
     let session_id = ctx.session_id.clone();
     let turn_id = ctx.turn_id.clone();
+    let rule_cwd = ctx.cwd.clone();
+    let rule_mode = ctx.session_config.permission_mode.clone();
     let native_request_id = request.request_id.clone();
     let internal_id = format!("perm-{native_request_id}");
     let record = build_claude_permission_record(&internal_id, &session_id, &turn_id, &request);
@@ -1370,7 +1372,15 @@ fn spawn_claude_permission(
         // An "always allow" the person gave this session earlier answers it,
         // unless the sensitive-path valve guards it: said as resolved by the
         // rule, and not asked at all.
-        if broker.rule_allows(&session_id, Some(&request.tool_name), Some(&request.input)) {
+        if broker.rule_allows_with(
+            &session_id,
+            &crate::permission_rules::PermissionRuleContext {
+                cwd: rule_cwd.as_deref(),
+                mode: rule_mode.as_deref(),
+            },
+            Some(&request.tool_name),
+            Some(&request.input),
+        ) {
             let _ = events.send(
                 AdapterEvent::new(BerryEventPayload::PermissionResolved {
                     request_id: internal_id,
@@ -1394,7 +1404,7 @@ fn spawn_claude_permission(
         // a sensitive path still goes to the person.
         if mode == crate::config::PermissionMode::Auto
             && !crate::permission_rules::subject_of(Some(&request.tool_name), Some(&request.input))
-                .sensitive()
+                .sensitive_with(rule_cwd.as_deref())
         {
             let _ = events.send(
                 AdapterEvent::new(BerryEventPayload::PermissionRequested { request: record })
@@ -1458,8 +1468,12 @@ fn spawn_claude_permission(
                     let result = if option == "allow_always" {
                         // Claude forgets its rules with the process (one per
                         // turn); the runner keeps what "always" meant.
-                        broker.record_rule(
+                        broker.record_rule_with(
                             &session_id,
+                            &crate::permission_rules::PermissionRuleContext {
+                                cwd: rule_cwd.as_deref(),
+                                mode: rule_mode.as_deref(),
+                            },
                             Some(&request.tool_name),
                             Some(&request.input),
                         );

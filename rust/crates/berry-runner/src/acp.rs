@@ -1718,6 +1718,10 @@ struct ReaderCtx {
     /// Set while the agent is resuming a session it had: what it replays of
     /// the transcript then is history, not this turn's doing.
     receiving_history: Arc<AtomicBool>,
+    /// Session cwd for resolving relative paths in permission rules/valve.
+    cwd: Option<std::path::PathBuf>,
+    /// Session permission mode recorded with/checked against rules.
+    session_permission_mode: Option<String>,
 }
 
 async fn handle_frame(frame: Value, ctx: &ReaderCtx) {
@@ -1894,19 +1898,26 @@ async fn handle_permission(id: Value, params: Option<&Value>, ctx: &ReaderCtx) {
 
     // What the request was about, for the rule an "always allow" leaves behind.
     let requested = (record.title.clone(), record.input.clone());
+    let rule_cwd = ctx.cwd.clone();
+    let rule_mode = ctx.session_permission_mode.clone();
+    let rule_context = crate::permission_rules::PermissionRuleContext {
+        cwd: rule_cwd.as_deref(),
+        mode: rule_mode.as_deref(),
+    };
     // An "always allow" the person gave this session earlier answers the
     // request, unless the sensitive-path valve guards it. The valve is also
     // what `auto` mode still asks: everything else it answers itself.
     let rule_allows = ctx.permissions.as_ref().is_some_and(|broker| {
-        broker.rule_allows(
+        broker.rule_allows_with(
             &broker_session_id,
+            &rule_context,
             record.title.as_deref(),
             record.input.as_ref(),
         )
     });
     let guarded =
         crate::permission_rules::subject_of(record.title.as_deref(), record.input.as_ref())
-            .sensitive();
+            .sensitive_with(ctx.cwd.as_deref());
     if rule_allows {
         let chosen = options
             .iter()
@@ -2020,8 +2031,12 @@ async fn handle_permission(id: Value, params: Option<&Value>, ctx: &ReaderCtx) {
                                 .iter()
                                 .any(|o| o.option_id == option && o.kind == "allow_always")
                             {
-                                broker.record_rule(
+                                broker.record_rule_with(
                                     &session_id_task,
+                                    &crate::permission_rules::PermissionRuleContext {
+                                        cwd: rule_cwd.as_deref(),
+                                        mode: rule_mode.as_deref(),
+                                    },
                                     requested.0.as_deref(),
                                     requested.1.as_ref(),
                                 );
@@ -4441,6 +4456,8 @@ impl AgentAdapter for AcpAdapter {
             question_cancel: question_cancel.clone(),
             agent_name: self.name,
             receiving_history: receiving_history.clone(),
+            cwd: ctx.cwd.clone(),
+            session_permission_mode: ctx.session_config.permission_mode.clone(),
         };
         let reader_handle = spawn_reader(stdout, reader_ctx);
 

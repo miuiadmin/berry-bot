@@ -99,8 +99,8 @@ async fn acp_adapter_emits_expected_event_sequence() {
             "thinking.delta",
             "message.delta",
             "message.delta",
-            "message.settled",
             "thinking.settled",
+            "message.settled",
             "tool.started",
             "tool.updated",
             "tool.completed",
@@ -157,7 +157,7 @@ async fn acp_adapter_emits_expected_event_sequence() {
         }
         other => panic!("expected thinking.delta, got {other:?}"),
     }
-    match &events[5].payload {
+    match &events[4].payload {
         BerryEventPayload::ThinkingSettled {
             stream,
             item_id,
@@ -194,7 +194,7 @@ async fn acp_adapter_emits_expected_event_sequence() {
         }
         other => panic!("expected message.delta, got {other:?}"),
     }
-    match &events[4].payload {
+    match &events[5].payload {
         BerryEventPayload::MessageSettled {
             stream,
             item_id,
@@ -1265,18 +1265,23 @@ async fn acp_adapter_an_always_allow_answers_later_turns_and_the_valve_is_what_a
         ("completed", 1, Some("client"))
     );
 
-    // A later turn of the session, another file in that directory: not asked, answered by the rule.
-    let (outcome, requested, resolved_by) = run(
-        PermissionMode::Defer,
-        "~/code/app/src/deep/b.rs",
-        false,
-        None,
-    )
-    .await;
+    // The same exact file in a later turn: not asked, answered by the rule.
+    let (outcome, requested, resolved_by) =
+        run(PermissionMode::Defer, "~/code/app/src/a.rs", false, None).await;
     assert_eq!(
         (outcome.as_str(), requested, resolved_by.as_deref()),
         ("completed", 0, Some("rule"))
     );
+
+    // Another file or directory is not what was allowed: asked.
+    let (outcome, requested, _) = run(
+        PermissionMode::Defer,
+        "~/code/app/src/deep/b.rs",
+        false,
+        Some("reject"),
+    )
+    .await;
+    assert_eq!((outcome.as_str(), requested), ("completed", 1));
 
     // Another directory is not what was allowed: asked.
     let (outcome, requested, _) = run(
