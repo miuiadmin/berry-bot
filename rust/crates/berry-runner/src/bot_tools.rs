@@ -59,6 +59,26 @@ impl BotBridge {
         })
     }
 
+    /// The bot bridge for a transport that builds it in process (Pi's
+    /// loopback HTTP), rather than from the bridge's environment.
+    pub(crate) fn new(
+        hub: String,
+        token: String,
+        session_id: String,
+        bot_id: String,
+        bot_name: String,
+        cwd: PathBuf,
+    ) -> Self {
+        Self {
+            hub: hub.trim_end_matches('/').to_string(),
+            token,
+            session_id,
+            bot_id,
+            bot_name,
+            cwd,
+        }
+    }
+
     pub fn bot_id(&self) -> &str {
         &self.bot_id
     }

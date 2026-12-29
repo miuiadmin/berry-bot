@@ -1593,9 +1593,13 @@ impl PiAdapter {
             .cwd
             .clone()
             .unwrap_or_else(|| std::path::PathBuf::from("."));
-        let bridge =
-            crate::pi_extension::PiBridge::start(&bridge_cwd, &ctx.session_id, ctx.tools.as_ref())
-                .await;
+        let bridge = crate::pi_extension::PiBridge::start(
+            &bridge_cwd,
+            &ctx.session_id,
+            ctx.tools.as_ref(),
+            ctx.bot.as_ref(),
+        )
+        .await;
         if let Some(path) = &bridge.extension_path {
             spawn_args.push("--extension".to_string());
             spawn_args.push(path.to_string_lossy().into_owned());

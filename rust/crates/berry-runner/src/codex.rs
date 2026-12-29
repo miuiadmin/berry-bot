@@ -4632,6 +4632,7 @@ fn mcp_bridge_config_args(
     cwd: &str,
     session_id: &str,
     tools: Option<&berry_protocol::SessionTools>,
+    bot: Option<&berry_protocol::BotLaunch>,
 ) -> Vec<String> {
     let Ok(exe) = std::env::current_exe() else {
         return Vec::new();
@@ -4641,7 +4642,11 @@ fn mcp_bridge_config_args(
     }
     let server = crate::session_tools::MCP_SERVER;
     let command = toml_basic_string(&exe.to_string_lossy());
-    let bridge_args = ["mcp-bridge", "--cwd", cwd, "--session", session_id];
+    let mut bridge_args = vec!["mcp-bridge", "--cwd", cwd, "--session", session_id];
+    if let Some(bot) = bot {
+        bridge_args.push("--bot");
+        bridge_args.push(&bot.id);
+    }
     let args = bridge_args
         .iter()
         .map(|arg| toml_string(arg))
@@ -4659,38 +4664,55 @@ fn mcp_bridge_config_args(
         "-c".to_string(),
         format!("mcp_servers.{server}.env.BERRY_AGENT=\"codex\""),
     ];
-    // Graded-auto: the peer / self tools run without a prompt; spawning a
-    // session is gated (Codex asks the user before calling it).
-    for tool in [
-        "list_peers",
-        "inspect_peer",
-        "ping_peer",
-        "session_job",
-        "notify",
-    ] {
+    // A bot's home chat pre-approves its ledger/schedules and the peer tools;
+    // an ordinary session runs the peer/self tools auto but gates spawning.
+    let auto_tools: &[&str] = if bot.is_some() {
+        &[
+            "list_peers",
+            "inspect_peer",
+            "ping_peer",
+            "spawn_peer",
+            "answer_peer",
+            "bot_item",
+            "bot_task",
+        ]
+    } else {
+        &[
+            "list_peers",
+            "inspect_peer",
+            "ping_peer",
+            "session_job",
+            "notify",
+        ]
+    };
+    for tool in auto_tools {
         out.push("-c".to_string());
         out.push(format!(
             "mcp_servers.{server}.tools.{tool}.approval_mode=\"auto\""
         ));
     }
-    out.push("-c".to_string());
-    out.push(format!(
-        "mcp_servers.{server}.tools.spawn_peer.approval_mode=\"approve\""
-    ));
-    if let Some(tools) = tools
-        && let Some(hub) = crate::bot_launch::hub_url().filter(|hub| !hub.is_empty())
-    {
+    if bot.is_none() {
+        out.push("-c".to_string());
+        out.push(format!(
+            "mcp_servers.{server}.tools.spawn_peer.approval_mode=\"approve\""
+        ));
+    }
+    if let Some(hub) = crate::bot_launch::hub_url().filter(|hub| !hub.is_empty()) {
         let hub: &str = &hub;
-        let env: [(&str, &str); 5] = [
-            ("BERRY_API_URL", hub),
-            ("BERRY_SESSION_ID", session_id),
-            ("BERRY_SESSION_TOKEN", &tools.tool_token),
-            (
+        let mut env: Vec<(&str, &str)> =
+            vec![("BERRY_API_URL", hub), ("BERRY_SESSION_ID", session_id)];
+        if let Some(bot) = bot {
+            env.push(("BERRY_BOT_ID", &bot.id));
+            env.push(("BERRY_BOT_NAME", &bot.name));
+            env.push(("BERRY_SESSION_TOKEN", &bot.tool_token));
+        } else if let Some(tools) = tools {
+            env.push(("BERRY_SESSION_TOKEN", &tools.tool_token));
+            env.push((
                 "BERRY_TITLE_PER_TURN",
                 if tools.title_per_turn { "1" } else { "0" },
-            ),
-            ("BERRY_TITLE_TOOL", if tools.title_tool { "1" } else { "0" }),
-        ];
+            ));
+            env.push(("BERRY_TITLE_TOOL", if tools.title_tool { "1" } else { "0" }));
+        }
         for (key, value) in env {
             out.push("-c".to_string());
             out.push(format!(
@@ -4777,6 +4799,7 @@ impl AgentAdapter for CodexAdapter {
             &cwd,
             &ctx.session_id,
             ctx.tools.as_ref(),
+            ctx.bot.as_ref(),
         ));
         let mut cmd = Command::new(&argv[0]);
         cmd.args(&argv[1..])
@@ -5313,7 +5336,7 @@ mod mcp_config_tests {
 
     #[test]
     fn the_berry_bridge_rides_as_codex_config_overrides() {
-        let args = mcp_bridge_config_args("/work/proj", "sess-9", None);
+        let args = mcp_bridge_config_args("/work/proj", "sess-9", None, None);
         // Pairs of `-c` and a `mcp_servers.berry.*` override.
         assert_eq!(args.len() % 2, 0, "{args:?}");
         for pair in args.chunks(2) {
@@ -5337,6 +5360,37 @@ mod mcp_config_tests {
         );
         // No session token: change_title is Claude's, not advertised here.
         assert!(!joined.contains("change_title"), "{joined}");
+    }
+
+    #[test]
+    fn a_bot_home_chat_on_codex_gets_the_bot_tools() {
+        let bot = berry_protocol::BotLaunch {
+            id: "bot-7".to_string(),
+            name: "Ledger Bot".to_string(),
+            tool_token: "b0t-t0k3n".to_string(),
+        };
+        let args = mcp_bridge_config_args("/work/proj", "sess-9", None, Some(&bot));
+        let joined = args.join(" ");
+        // The bridge is told it serves a bot's home chat.
+        assert!(joined.contains("'--bot'"), "{joined}");
+        assert!(joined.contains("'bot-7'"), "{joined}");
+        // Bot ledger/schedules and the peer tools are pre-approved here.
+        assert!(
+            joined.contains("tools.bot_item.approval_mode=\"auto\""),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("tools.bot_task.approval_mode=\"auto\""),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("tools.answer_peer.approval_mode=\"auto\""),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("tools.spawn_peer.approval_mode=\"auto\""),
+            "{joined}"
+        );
     }
 
     #[test]

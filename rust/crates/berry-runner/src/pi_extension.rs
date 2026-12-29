@@ -117,30 +117,38 @@ impl PiBridge {
         cwd: &std::path::Path,
         session_id: &str,
         tools: Option<&berry_protocol::SessionTools>,
+        bot: Option<&berry_protocol::BotLaunch>,
     ) -> Self {
         let mut bridge = Self {
             server: None,
             extension_path: None,
             url: None,
         };
-        // The hub gave this session its token: the peer / self tools reach the
-        // hub through the in-process bridge. change_title is Claude's.
-        let session_hub = match (
-            tools,
-            crate::bot_launch::hub_url().filter(|h| !h.is_empty()),
-        ) {
-            (Some(tools), Some(hub)) => Some(crate::session_tools::SessionHub::new(
-                &hub,
-                &tools.tool_token,
-                session_id,
+        let hub = crate::bot_launch::hub_url().filter(|h| !h.is_empty());
+        // A bot's home chat gets the bot's tools; an ordinary session the hub
+        // gave its token gets the peer / self tools. change_title is Claude's.
+        let bot_bridge = match (bot, hub.as_ref()) {
+            (Some(bot), Some(hub)) => Some(crate::bot_tools::BotBridge::new(
+                hub.to_string(),
+                bot.tool_token.clone(),
+                session_id.to_string(),
+                bot.id.clone(),
+                bot.name.clone(),
+                cwd.to_path_buf(),
             )),
+            _ => None,
+        };
+        let session_hub = match (tools, hub.as_ref()) {
+            (Some(tools), Some(hub)) if bot_bridge.is_none() => Some(
+                crate::session_tools::SessionHub::new(hub, &tools.tool_token, session_id),
+            ),
             _ => None,
         };
         let title_per_turn = tools.is_some_and(|t| t.title_per_turn);
         let title_tool = tools.is_some_and(|t| t.title_tool);
         let launch = crate::mcp_bridge::Launch::new(
             cwd.to_path_buf(),
-            None,
+            bot_bridge,
             session_hub,
             title_per_turn,
             title_tool,
