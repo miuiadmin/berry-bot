@@ -163,23 +163,37 @@ pub struct Binaries {
     pub mock_agent: PathBuf,
 }
 
-/// Locate the already-built binaries (`cargo build --workspace` first).
+/// Locate the already-built binaries (`cargo build --workspace` first) in
+/// the directory this test was built in: `CARGO_TARGET_DIR` as it is when
+/// the test runs, then as it was when it was built — a test binary started
+/// by hand carries no cargo environment — and only then what cargo's
+/// configuration says. Asking cargo first answered with another line's
+/// build: on 2026-12-29 eleven runs were green against a hub that did not
+/// have the change under test.
 /// Returns `None` when they are missing (tests skip with an instruction).
 pub fn locate_binaries() -> Option<Binaries> {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    // crates/berry-e2e -> crates -> rust (workspace root)
-    let root = manifest_dir.parent()?.parent()?;
-    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
-    let out = Command::new(cargo)
-        .args(["metadata", "--no-deps", "--format-version", "1"])
-        .current_dir(root)
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let meta: Value = serde_json::from_slice(&out.stdout).ok()?;
-    let target = PathBuf::from(meta.get("target_directory")?.as_str()?);
+    let target = match std::env::var("CARGO_TARGET_DIR")
+        .ok()
+        .or_else(|| option_env!("CARGO_TARGET_DIR").map(str::to_string))
+    {
+        Some(dir) => PathBuf::from(dir),
+        None => {
+            let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+            // crates/berry-e2e -> crates -> rust (workspace root)
+            let root = manifest_dir.parent()?.parent()?;
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+            let out = Command::new(cargo)
+                .args(["metadata", "--no-deps", "--format-version", "1"])
+                .current_dir(root)
+                .output()
+                .ok()?;
+            if !out.status.success() {
+                return None;
+            }
+            let meta: Value = serde_json::from_slice(&out.stdout).ok()?;
+            PathBuf::from(meta.get("target_directory")?.as_str()?)
+        }
+    };
     let dir = target.join("debug");
     let bins = Binaries {
         hub: dir.join("berry-hub"),
