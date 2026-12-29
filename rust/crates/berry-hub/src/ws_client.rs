@@ -75,22 +75,34 @@ async fn handle_client_socket(state: AppState, caller: Caller, socket: WebSocket
     // data queue is full is exactly when the client must still hear that its
     // subscription was dropped.
     let (ctrl_tx, mut ctrl_rx) = mpsc::channel::<String>(CONTROL_BUFFER);
+    let mut writer_shutdown = state.shutdown.subscribe();
     let writer = tokio::spawn(async move {
         loop {
-            let text = tokio::select! {
+            if *writer_shutdown.borrow() {
+                let _ = tokio::time::timeout(
+                    std::time::Duration::from_millis(300),
+                    sink.send(Message::Close(None)),
+                )
+                .await;
+                break;
+            }
+            let step = tokio::select! {
                 biased;
+                _ = writer_shutdown.changed() => None,
                 frame = ctrl_rx.recv() => match frame {
                     Some(text) => Some(text),
                     None => out_rx.recv().await,
                 },
                 frame = out_rx.recv() => frame,
             };
-            let Some(text) = text else { break };
+            let Some(text) = step else { break };
             if sink.send(Message::Text(text.into())).await.is_err() {
                 break;
             }
         }
-        let _ = sink.close().await;
+        if !*writer_shutdown.borrow() {
+            let _ = sink.close().await;
+        }
     });
 
     // Subscription ids owned by this connection: (session_id, sub_id).

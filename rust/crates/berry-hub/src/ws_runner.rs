@@ -182,13 +182,36 @@ pub async fn runner_ws_handler(
 async fn handle_runner_socket(state: AppState, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
     let (out_tx, mut out_rx) = mpsc::channel::<String>(CONNECTION_BUFFER);
+    let mut writer_shutdown = state.shutdown.subscribe();
     let writer = tokio::spawn(async move {
-        while let Some(text) = out_rx.recv().await {
-            if sink.send(Message::Text(text.into())).await.is_err() {
+        loop {
+            if *writer_shutdown.borrow() {
+                // A stop signal: put the Close frame on the wire and leave the
+                // socket; waiting for the peer's Close would only hold the
+                // connection (and the hub's graceful drain) open.
+                let _ = tokio::time::timeout(
+                    Duration::from_millis(300),
+                    sink.send(Message::Close(None)),
+                )
+                .await;
                 break;
             }
+            tokio::select! {
+                biased;
+                _ = writer_shutdown.changed() => {}
+                text = out_rx.recv() => match text {
+                    Some(text) => {
+                        if sink.send(Message::Text(text.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                    None => break,
+                },
+            }
         }
-        let _ = sink.close().await;
+        if !*writer_shutdown.borrow() {
+            let _ = sink.close().await;
+        }
     });
 
     let conn_id = state.next_conn_id();
