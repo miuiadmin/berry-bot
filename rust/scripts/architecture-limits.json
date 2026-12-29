@@ -18,7 +18,7 @@
     "rust/crates/berry-protocol/src/records.rs": 1750,
     "rust/crates/berry-runner/src/acp.rs": 5350,
     "rust/crates/berry-runner/src/bot_tools.rs": 2450,
-    "rust/crates/berry-runner/src/claude.rs": 3900,
+    "rust/crates/berry-runner/src/claude.rs": 3560,
     "rust/crates/berry-runner/src/codex.rs": 5600,
     "rust/crates/berry-runner/src/dsh_bridges.rs": 1850,
     "rust/crates/berry-runner/src/pi.rs": 2050,

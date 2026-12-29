@@ -2599,6 +2599,7 @@ async fn respond_permission(
 ) -> Result<(StatusCode, Json<CommandResponse>), ApiError> {
     let caller = require_client(&state, &headers).await?;
     let body = parse_json(body)?;
+    crate::http_guard::validate_answer_payload_size(body.payload.as_ref())?;
     let resp = dispatch_respond_permission(
         &state,
         &caller,
@@ -2623,6 +2624,7 @@ async fn respond_question(
 ) -> Result<(StatusCode, Json<CommandResponse>), ApiError> {
     let caller = require_client(&state, &headers).await?;
     let body = parse_json(body)?;
+    crate::http_guard::validate_answer_payload_size(body.answers.as_ref())?;
     if request_id.trim().is_empty() {
         return Err(ApiError::bad_request(
             "invalid_request_id",

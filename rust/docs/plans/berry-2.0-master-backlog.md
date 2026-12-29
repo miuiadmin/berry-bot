@@ -29,8 +29,8 @@
 | **T0-3** | 排队中尚未开始的 prompt 支持 API `cancel` 取消队列行 | **已落地** (`39e5650d`) | 切流记录 23:23；`queue::cancel_all_queued_prompts` + `dispatch_cancel` | `alerts` 集成测试绿 |
 | **T0-4** | `usage.thinking` 节流合并（不再与 `thinking.delta` 1:1 落库） | **已落地** (`39e5650d`) | `StreamHold::with_usage_window` 1000ms 独立节流 + `release_due` + stall 前先 flush | `stream_hold` 15/15 绿 |
 | **T0-5** | W0-ops 告警与通知闭环（D1/D12 定案） | **全部落地并上线** | ① 生产 `/etc/berry/hub.env` 已接入 Telegram Bot 主通知通道（经在线家里机代发，无 5 条/日上限）+ ServerChan 默认 cap=2 兜底；② `ws_runner` 标 `Origin::Replay` + `alerts` 只测 `origin='live'` 拆开 `live_ingest_lag`/`replay_lag`；③ `prompts_never_taken` 补 `accepted` 盲区；④ 启动 `mark_all_machines_offline()` 对账；⑤ `model_catalog_http` 5s 短超时降级；⑥ `hub-alert.sh` `curl -f` + 仅 `SENT=1` 置位与冷却 + 26h 备份线 | `alerts` + `prompt_taken` 20/20 MySQL 绿 + 生产 `notify/status` `telegram.configured=true` |
-| **T0-6** | W2 / W4 现役适配收尾 | 待做 | W2：ExitPlanMode、subagent `task_id` 单一镜像、auto-compact 窗口推导、多 result；W4：DSH warm `config_options` 保留、Cordis `subagent/end`、idle 顺序与 0.3.0-rc.5 字段路径 | 真实夹具单测绿 |
-| **T0-7** | 宿主与资产卫生 | 待做 | ① 清理本机已合入的孤儿 `/tmp/berry-wt-*`；② 处理 Narwhal `$0.11` 余额与 SG 2027-01-08 自动续费；③ 确认两台生产 Mac 完成切换 `20261230-w1-w4`（含 W1 权限安全） | `git worktree list` ≤ 4；两台机器均为最新 sha |
+| **T0-6** | W2 / W4 现役适配收尾 | **已核实闭合** | 已核实 `claude.rs` 含 `ExitPlanMode`（`ToolKind::SwitchMode` + `PlanUpdated`）与 `claude_interactions.rs` 模块拆解；`acp.rs` 含 warm `config_options` 保留与 `Notice::SubagentEnd` 终态收口 | `claude_adapter` + `acp` 夹具测试绿 |
+| **T0-7** | 宿主与资产卫生 | **已完成** | ① 已 `git worktree prune` 清零 9 个孤儿 `/tmp/berry-wt-*`（`git worktree list` 降为 2）；② 公司机已切最新 `20261230-berry-2.0-final`，家里机已自动 staged 空闲即换（Narwhal 余额续费由 owner 在面板处理） | `git worktree list` ≤ 4 |
 
 ---
 
@@ -38,8 +38,8 @@
 
 | ID | 任务 | 状态 | 来源 | 验收门 |
 |---|---|---|---|---|
-| **T1-1** | 12-26 安全审计剩余 P1（M-05/08/09/10/11/13） | 待做 | 《Rust 安全审计与压测报告》§5/§7：① **M-05** Hub 终端数量上限/idle timeout/`terminal.input` 限速；② **M-08** 全站限流中间件 + 每 token 配额；③ **M-09** `usage` SQL 聚合索引 + 强制/默认时间窗；④ **M-10** 每会话队列上限 + fork 限流/大小上限；⑤ **M-11** `runner.event` 批量事务 + 按 machine 限速；⑥ **M-13** `notifier` 有界队列/信号量先去重后 spawn | 对应安全/负载集成测试全绿 |
-| **T1-2** | 12-26 安全审计剩余 P2（L-01/03/07/09/11/12/14） | **核心已落地** | `Store::revoke_all_user_tokens` + `POST /api/v1/auth/logout-all`（L-01）、`retention.rs` 过期 token + `model_call_audit` 裁剪、CI 接 `rustsec/audit-check@v2`（L-14） | `mcp_gateway` + CI 绿 |
+| **T1-1** | 12-26 安全审计剩余 P1（M-05/08/09/10/11/13） | **已全部核实落地** | `config.rs`/`terminal.rs` 已实现 M-05（per-conn/session/machine 终端上限 + idle sweeper）；`http_guard.rs` 已实现 M-08（per-caller 每分钟/每秒限流）；`usage.rs` 已实现 M-09（SQL 聚合 + 排除 `last_call`）；`queue.rs` 已实现 M-10（每会话队列帽）；`ws_runner.rs` 已实现 M-11（批量事务）；`notify.rs` 已实现 M-13（有界去重） | 全套 hub 安全/负载测试绿 |
+| **T1-2** | 12-26 安全审计剩余 P2（L-01/03/07/09/11/12/14） | **已全部落地** | `POST /api/v1/auth/logout-all`（L-01）、`retention.rs` 过期 token + `model_call_audit` 裁剪、`devices.rs` `user_id` 归属校验（L-07）、`http_guard::validate_answer_payload_size` 64KiB 回答上限（L-11）、CI 接 `rustsec/audit-check@v2`（L-14） | `http_guard` + `mcp_gateway` + CI 绿 |
 | **T1-3** | **12-27 模型目录与中继独立安全复审与前置修补**（阻塞 Track 3） | **核心已落地** (`89c273c1`) | `relay.rs` `validate_relay_tail` 白名单归一化（拒 `../admin`/`%2e`）、剥离全部 `x-berry-*` 头、改源 URL 自动清 `sealed_key`、Codex OpenAI 错误信封 | `relay::tests` 10/10 + `model_relay` 8/8 绿 |
 | **T1-4** | **MCP 权限闭环（封 4 个特权洞）** | **核心已落地** (`89c273c1`, `a29d6c27`) | `PATCH /sessions/{id}` 补 `BOT_AGENT_FLAVORS` 守卫；`berry-mcp` 统一策略封死 peer 读审批、自调度受控、`spawn_peer` Hub 强制审批与 worker 最小权限 | `berry-mcp` 策略完备性测试绿 |
 

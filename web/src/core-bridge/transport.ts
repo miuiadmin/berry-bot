@@ -345,6 +345,7 @@ export interface CoreRestListSessionsOptions {
 
 export interface CoreRestSnapshotOptions {
     limit?: number
+    light?: boolean
     signal?: AbortSignal
 }
 
@@ -558,7 +559,10 @@ export class CoreRest {
     async getSnapshot(sessionId: string, options: CoreRestSnapshotOptions = {}): Promise<SnapshotResponseLike> {
         const id = encodePathSegment(sessionId, 'sessionId')
         return await this.request<SnapshotResponseLike>('GET', `/api/v1/sessions/${id}/snapshot`, {
-            query: { limit: clampSnapshotLimit(options.limit) },
+            query: {
+                limit: clampSnapshotLimit(options.limit),
+                ...(options.light ? { light: '1' } : {})
+            },
             signal: options.signal
         })
     }

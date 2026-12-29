@@ -13,6 +13,7 @@ pub mod background;
 pub mod bot_launch;
 pub mod bot_tools;
 pub mod claude;
+pub mod claude_interactions;
 pub mod cli;
 pub mod codex;
 pub mod codex_launch;

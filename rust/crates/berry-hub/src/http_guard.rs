@@ -215,6 +215,28 @@ async fn guard_request(state: &AppState, request: Request, next: Next) -> Respon
     response
 }
 
+/// L-11: maximum serialized size of a client permission/question answer payload.
+pub const MAX_ANSWER_PAYLOAD_BYTES: usize = 64 * 1024;
+
+/// L-11: reject oversized answer payloads before forwarding to a runner.
+pub fn validate_answer_payload_size(
+    value: Option<&serde_json::Value>,
+) -> Result<(), crate::error::ApiError> {
+    if let Some(v) = value
+        && let Ok(bytes) = serde_json::to_vec(v)
+        && bytes.len() > MAX_ANSWER_PAYLOAD_BYTES
+    {
+        return Err(crate::error::ApiError::payload_too_large(
+            "answer_payload_too_large",
+            format!(
+                "answer payload exceeds maximum size of {} bytes",
+                MAX_ANSWER_PAYLOAD_BYTES
+            ),
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,5 +317,14 @@ mod tests {
         let ws_uri: Uri = format!("/ws/v1/client?token={user_token}").parse().unwrap();
         let query_key = caller_key(&no_headers, &ws_uri);
         assert_eq!(query_key, user_key);
+    }
+
+    #[test]
+    fn answer_payload_size_guard_rejects_oversized_json() {
+        assert!(validate_answer_payload_size(None).is_ok());
+        assert!(validate_answer_payload_size(Some(&serde_json::json!({"ok": true}))).is_ok());
+        let big = serde_json::json!({ "text": "x".repeat(MAX_ANSWER_PAYLOAD_BYTES + 64) });
+        let err = validate_answer_payload_size(Some(&big)).unwrap_err();
+        assert_eq!(err.code, "answer_payload_too_large");
     }
 }
