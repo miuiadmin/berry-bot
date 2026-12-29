@@ -18,19 +18,17 @@ use berry_protocol::{
     EventBatchKind, EventCursor, EventIdInput, EventSource, GoalCommandParams, GoalCommandRequest,
     GoalCommandResponse, GoalRecord, GoalStatus, HealthResponse, HubSnapshotRequired,
     MarkSessionReadRequest, MessageDeleteResponse, MessageStateDto, MessageStatesRequest,
-    MessageStatesResponse, ModelCatalogResponse, ModelInfo, Origin, PROTOCOL_VERSION,
-    PatchSessionRequest, PlanResponseCommandParams, PlanResponseRequest, PlanResponseResponse,
-    PromptCommandParams, PromptSession, QueuedPromptActionResponse, RespondPermissionParams,
-    RespondQuestionParams, RewindSessionRequest, RewindSessionResponse, SearchResponse,
-    SessionConfigCommandParams, SessionDto, SessionListResponse, SessionModeDto,
+    MessageStatesResponse, Origin, PROTOCOL_VERSION, PatchSessionRequest,
+    PlanResponseCommandParams, PlanResponseRequest, PlanResponseResponse, PromptCommandParams,
+    PromptSession, QueuedPromptActionResponse, RespondPermissionParams, RespondQuestionParams,
+    SearchResponse, SessionConfigCommandParams, SessionDto, SessionListResponse, SessionModeDto,
     SessionQueueResponse, SessionReadStateResponse, SetSessionModeRequest, SetSessionModeResponse,
     SetSessionReadStateRequest, SourceKind, StreamKind, TruncateMessagesRequest,
     UsageSummaryResponse, derive_event_id, methods,
 };
 use berry_store::{
-    MachineRow, MessageRow, MessageSearchHit, NewMessage, NewSession, RunnerBuildRow,
-    SessionArchiveFilter, SessionListFilter, SessionReadStateRow, SessionRow,
-    SessionStateProjection, UsageFilter,
+    MessageRow, MessageSearchHit, NewMessage, NewSession, SessionArchiveFilter, SessionListFilter,
+    SessionReadStateRow, SessionRow, SessionStateProjection, UsageFilter,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -38,8 +36,8 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::auth::{Caller, bearer_from_headers, refuse_session_tools, resolve_caller};
-use crate::catalog::filter_models_for_agent;
 use crate::error::ApiError;
+pub(crate) use crate::machines_http::{MachineDto, MachineResponse};
 use crate::state::{
     ActiveTurn, AppState, CONNECTION_BUFFER, CommandMeta, RunnerHandle, SUBSCRIBER_BUFFER,
     Subscriber, now_ms, remove_subscription,
@@ -160,11 +158,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/sessions/{id}/mode", post(set_session_mode))
         .route("/api/v1/sessions/{id}/goal", post(goal_command))
         .route("/api/v1/sessions/{id}/plan/approve", post(respond_plan))
-        .route("/api/v1/machines", get(list_machines))
-        .route(
-            "/api/v1/machines/{id}",
-            get(get_machine).patch(crate::session_ops::patch_machine),
-        )
+        .merge(crate::machines_http::router())
         // What a session's machine does for the client (`machine_local`):
         // skills, slash commands, directories, files, Git.
         .merge(crate::machine_local::router())
@@ -177,7 +171,6 @@ pub fn router(state: AppState) -> Router {
         // The builds of the runner the hub keeps, and a machine's runner
         // brought to one (`runner_builds`).
         .merge(crate::runner_builds::router())
-        .route("/api/v1/models", get(list_models))
         .merge(crate::devices_http::router())
         .merge(crate::mcp_http::router())
         // Browsers that asked to be woken by a push (`push`).
@@ -3850,277 +3843,5 @@ async fn get_snapshot(
         recent_events,
         active_streams,
         state: projection,
-    }))
-}
-
-// ---------------------------------------------------------------------------
-// Machines (runner registry)
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct MachineDto {
-    id: String,
-    namespace: String,
-    name: Option<String>,
-    runner_version: Option<String>,
-    capabilities: Option<Value>,
-    online_state: String,
-    last_seen_at: Option<i64>,
-    created_at: i64,
-    updated_at: i64,
-    /// The build the connected runner said it is on (`buildSha256` of its
-    /// hello, resolved against `runner-builds`): what tells a fleet's state
-    /// apart from the semver, which every build shares. Absent when the
-    /// runner is away, named no hash, or runs a build the hub keeps no longer.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    runner_build: Option<MachineBuildDto>,
-}
-
-/// One row of `runner-builds` as a machine shows it.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct MachineBuildDto {
-    id: String,
-    platform: String,
-    version: String,
-    sha256: String,
-}
-
-impl From<RunnerBuildRow> for MachineBuildDto {
-    fn from(row: RunnerBuildRow) -> Self {
-        Self {
-            id: row.id,
-            platform: row.platform,
-            version: row.version,
-            sha256: row.sha256,
-        }
-    }
-}
-
-impl From<MachineRow> for MachineDto {
-    fn from(row: MachineRow) -> Self {
-        Self {
-            id: row.id,
-            namespace: row.namespace,
-            name: row.name,
-            runner_version: row.runner_version,
-            capabilities: row.capabilities,
-            online_state: row.online_state,
-            last_seen_at: row.last_seen_at,
-            created_at: row.created_at,
-            updated_at: row.updated_at,
-            runner_build: None,
-        }
-    }
-}
-
-/// Say beside each machine what its connected runner said it runs.
-async fn with_runner_builds(state: &AppState, machines: Vec<MachineDto>) -> Vec<MachineDto> {
-    let builds = crate::runner_builds::builds_of_connected(state).await;
-    machines
-        .into_iter()
-        .map(|mut machine| {
-            machine.runner_build = builds.get(&machine.id).cloned().map(MachineBuildDto::from);
-            machine
-        })
-        .collect()
-}
-
-#[derive(Debug, Serialize)]
-struct MachineListResponse {
-    machines: Vec<MachineDto>,
-}
-
-#[derive(Debug, Serialize)]
-pub(crate) struct MachineResponse {
-    pub(crate) machine: MachineDto,
-}
-
-/// `GET /api/v1/machines[?namespace=]` -> `{"machines": [MachineDto...]}`.
-/// Each machine: `id, namespace, name, runnerVersion, capabilities,
-/// onlineState, lastSeenAt, createdAt, updatedAt, runnerBuild?` (camelCase;
-/// `runnerBuild` is `{id, platform, version, sha256}` of the build the
-/// connected runner said it is on). Users only see
-/// machines in their own namespace; admins see all (or filter by `namespace`).
-async fn list_machines(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Query(query): Query<HashMap<String, String>>,
-) -> Result<Json<MachineListResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
-    let requested = query
-        .get("namespace")
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty());
-    let namespace = effective_namespace(&caller, requested);
-    let rows = state
-        .store
-        .list_machines(namespace.as_deref())
-        .await
-        .map_err(ApiError::from_store)?;
-    let machines = rows.into_iter().map(MachineDto::from).collect();
-    Ok(Json(MachineListResponse {
-        machines: with_runner_builds(&state, machines).await,
-    }))
-}
-
-/// `GET /api/v1/machines/{id}` -> `{"machine": MachineDto}` (404
-/// `machine_not_found` when unknown or in another namespace).
-async fn get_machine(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> Result<Json<MachineResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
-    let row = state
-        .store
-        .get_machine(&id)
-        .await
-        .map_err(ApiError::from_store)?
-        .filter(|machine| caller.can_access_machine(machine))
-        .ok_or_else(|| {
-            ApiError::not_found("machine_not_found", format!("machine {id} not found"))
-        })?;
-    let machines = with_runner_builds(&state, vec![MachineDto::from(row)]).await;
-    Ok(Json(MachineResponse {
-        machine: machines
-            .into_iter()
-            .next()
-            .expect("one machine in, one machine out"),
-    }))
-}
-
-// ---------------------------------------------------------------------------
-// Model catalog
-// ---------------------------------------------------------------------------
-
-/// `GET /api/v1/models[?agent=]` -> 200 `ModelCatalogResponse{models, source,
-/// updatedAt}`.
-///
-/// Client auth (Admin or User). Without `agent` returns every model in catalog
-/// order; with `agent` returns generic models (`agents: null`) plus models
-/// listing that agent, also in catalog order. An agent listed by no model
-/// yields an empty `models` list (200), never 404.
-async fn list_models(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Query(query): Query<HashMap<String, String>>,
-) -> Result<Json<ModelCatalogResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
-    let agent = query
-        .get("agent")
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty());
-    let snap = state.model_catalog.snapshot().await;
-    // The catalog answers for the agents it serves (with `machine`, each
-    // model says whether that machine can use it; with `session`, the
-    // session's machine is taken). Any other agent — and a catalog that is
-    // off or has no gateway for the agent — lists the static catalog.
-    let serves = !snap.disabled
-        && agent.is_some_and(|agent| berry_protocol::RELAY_AGENTS.contains(&agent))
-        && snap
-            .sources
-            .iter()
-            .any(|entry| agent.is_some_and(|agent| entry.source.serves(agent)));
-    if !serves {
-        let models = filter_models_for_agent(&state.model_catalog_models, agent);
-        return Ok(Json(ModelCatalogResponse {
-            models,
-            source: state.model_catalog_source.clone(),
-            updated_at: state.model_catalog_updated_at,
-            current_effort_id: None,
-        }));
-    }
-    let agent = agent.unwrap_or_default();
-    let scope = query
-        .get("session")
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    let mut machine = query
-        .get("machine")
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    let mut current: Option<(String, Option<String>)> = None;
-    let mut session_effort: Option<String> = None;
-    if let Some(id) = scope {
-        let session = fetch_session_for_caller(&state, &caller, &id).await?;
-        session_effort = session
-            .reasoning_effort
-            .clone()
-            .or_else(|| session_effort_from_metadata(session.metadata.as_ref()));
-        machine = session
-            .machine_id
-            .clone()
-            .filter(|m| !m.trim().is_empty())
-            .or(machine);
-        current = session.model.clone().map(|model| {
-            (
-                model,
-                session
-                    .metadata
-                    .as_ref()
-                    .and_then(|metadata| metadata.get("modelSourceId"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-            )
-        });
-    }
-    let rows = match (&machine, agent) {
-        (Some(machine_id), "claude") => crate::model_catalog::plan::claude_picker_rows(
-            &snap,
-            machine_id,
-            current
-                .as_ref()
-                .map(|(model, source)| (source.clone().unwrap_or_default(), model.clone()))
-                .as_ref()
-                .map(|(source, model)| (source.as_str(), model.as_str())),
-        ),
-        (_, "codex") => crate::model_catalog::codex_plan::codex_picker_rows(
-            &snap,
-            current.as_ref().map(|(model, _)| model.as_str()),
-        ),
-        (Some(machine_id), _) => crate::model_catalog::plan::dsh_picker_rows(
-            &snap,
-            machine_id,
-            current
-                .as_ref()
-                .map(|(model, source)| (model.as_str(), source.as_deref())),
-        ),
-        // No machine asked: every ticked model of every gateway, with no
-        // availability to state.
-        (None, _) => crate::model_catalog::plan::picker_rows_without_machine(&snap, agent),
-    };
-    let rows = crate::model_catalog::plan::first_of_each_value(rows);
-    let models = rows
-        .into_iter()
-        .map(|row| ModelInfo {
-            id: row.value,
-            name: Some(row.name),
-            provider: row.source_id.clone(),
-            group: Some(agent.to_string()),
-            description: None,
-            context_window: None,
-            max_output_tokens: None,
-            reasoning_effort_options: row.efforts,
-            default_reasoning_effort: None,
-            supports_vision: None,
-            agents: Some(vec![agent.to_string()]),
-            tags: Vec::new(),
-            deprecated: None,
-            source_id: row.source_id,
-            source_name: row.source_name,
-            available: machine.is_some().then_some(row.available),
-            unavailable_reason: row.unavailable_reason.map(str::to_string),
-            is_current: current.is_some().then_some(row.is_current),
-        })
-        .collect();
-    Ok(Json(ModelCatalogResponse {
-        models,
-        source: "catalog".to_string(),
-        updated_at: Some(snap.updated_at),
-        current_effort_id: session_effort,
     }))
 }

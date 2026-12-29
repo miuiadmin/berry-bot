@@ -663,7 +663,9 @@ async fn run_once_inner(
         request.headers_mut().insert("Authorization", value);
     }
     // rustls 0.23 needs an explicit process-level CryptoProvider when both
-    // aws-lc-rs and ring are compiled in (the workspace pulls both transitively).
+    // aws-lc-rs and ring are compiled in; ring is intentionally pinned here
+    // to keep berry-runner zero-C-dep on musl/macOS builds.
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let (ws, _response) = tokio_tungstenite::connect_async(request)
         .await
