@@ -1,6 +1,6 @@
 import type { ComponentPropsWithoutRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, fireEvent, render } from '@testing-library/react'
 import { I18nProvider } from '@/lib/i18n-context'
 import { SyntaxHighlighter } from '@/components/assistant-ui/shiki-highlighter'
 
@@ -100,4 +100,21 @@ describe('SyntaxHighlighter wrap toggle', () => {
         const grid = container.querySelector('[data-berry-code-grid="true"]') as HTMLElement | null
         expect(grid?.style.gridTemplateColumns).toBe('calc(3ch + 1.5rem) max-content')
     })
+
+    it('mounts only a prefix of a long code block until expanded', () => {
+        const code = Array.from({ length: 300 }, (_, index) => `line ${index + 1}`).join('\n')
+        const { container } = render(
+            <I18nProvider>
+                <SyntaxHighlighter code={code} language="text" components={{ Pre: StubPre, Code: StubCode }} />
+            </I18nProvider>
+        )
+
+        expect(container.querySelectorAll('[data-code-cell]')).toHaveLength(200)
+        const expand = container.querySelector('[data-berry-code-expand]') as HTMLButtonElement | null
+        expect(expand).not.toBeNull()
+        expect(expand?.textContent).toContain('300')
+        fireEvent.click(expand!)
+        expect(container.querySelectorAll('[data-code-cell]')).toHaveLength(300)
+    })
 })
+
