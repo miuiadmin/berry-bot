@@ -54,6 +54,21 @@ async fn main() -> ExitCode {
         }
     };
     state.hydrate_active_turns().await;
+    // D12: reset stale `online` machine rows on hub startup; healthy runners
+    // flip back to `online` on `runner.hello` well within the 2-minute alert
+    // grace window.
+    match state.store.mark_all_machines_offline().await {
+        Ok(count) if count > 0 => {
+            tracing::info!(
+                machines = count,
+                "marked stale online machines offline on startup"
+            );
+        }
+        Ok(_) => {}
+        Err(err) => {
+            tracing::warn!(error = %err, "failed to reset machine online states on startup");
+        }
+    }
     if let Err(err) = state.load_model_catalog().await {
         eprintln!("berry-hub: model catalog error: {err}");
         tracing::error!(error = %err, "failed to load the model catalog");

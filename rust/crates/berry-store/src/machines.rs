@@ -199,4 +199,19 @@ impl Store {
             .await?;
         Ok(())
     }
+
+    /// Reconcile persisted online state on hub startup (D12): no runner
+    /// WebSocket can be connected yet, so any machine previously marked
+    /// `online` is reset to `offline` until it sends `runner.hello`.
+    pub async fn mark_all_machines_offline(&self) -> Result<u64> {
+        let now = now_ms();
+        let res = sqlx::query(
+            "UPDATE machines SET online_state = 'offline', updated_at = ? \
+             WHERE online_state = 'online'",
+        )
+        .bind(now)
+        .execute(&self.pool)
+        .await?;
+        Ok(res.rows_affected())
+    }
 }

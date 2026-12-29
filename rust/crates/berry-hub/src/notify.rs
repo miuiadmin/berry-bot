@@ -256,16 +256,19 @@ impl NotifyConfig {
             .unwrap_or_else(|| DEFAULT_TELEGRAM_API_BASE.to_string());
         let serverchan_api_base = env_non_empty("BERRY_SERVERCHAN_API_BASE")
             .unwrap_or_else(|| DEFAULT_SERVERCHAN_API_BASE.to_string());
+        let serverchan_sendkey = env_non_empty("BERRY_SERVERCHAN_SENDKEY");
+        let serverchan_daily_cap = parse_serverchan_daily_cap(
+            env_non_empty("BERRY_SERVERCHAN_DAILY_CAP"),
+            serverchan_sendkey.is_some(),
+        );
         Self {
             webhook_url: env_non_empty("BERRY_NOTIFY_WEBHOOK_URL"),
             telegram_bot_token: env_non_empty("BERRY_TELEGRAM_BOT_TOKEN"),
             telegram_chat_id: env_non_empty("BERRY_TELEGRAM_CHAT_ID"),
             telegram_api_base,
-            serverchan_sendkey: env_non_empty("BERRY_SERVERCHAN_SENDKEY"),
+            serverchan_sendkey,
             serverchan_api_base,
-            serverchan_daily_cap: parse_serverchan_daily_cap(env_non_empty(
-                "BERRY_SERVERCHAN_DAILY_CAP",
-            )),
+            serverchan_daily_cap,
             timeout_ms: parse_timeout_ms(env_non_empty("BERRY_NOTIFY_TIMEOUT_MS")),
             turn_end: TurnEndMode::parse(env_non_empty("BERRY_NOTIFY_TURN_END").as_deref()),
         }
@@ -307,8 +310,17 @@ fn env_non_empty(key: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-fn parse_serverchan_daily_cap(raw: Option<String>) -> u32 {
-    raw.and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(0)
+/// Safe default daily cap when `BERRY_SERVERCHAN_SENDKEY` is set without an
+/// explicit `BERRY_SERVERCHAN_DAILY_CAP`: leaves quota for host outage alerts
+/// on the 5/day free tier (D1 / owner-5).
+const DEFAULT_SERVERCHAN_DAILY_CAP: u32 = 2;
+
+fn parse_serverchan_daily_cap(raw: Option<String>, sendkey_configured: bool) -> u32 {
+    match raw.and_then(|v| v.trim().parse::<u32>().ok()) {
+        Some(cap) => cap,
+        None if sendkey_configured => DEFAULT_SERVERCHAN_DAILY_CAP,
+        None => 0,
+    }
 }
 
 fn parse_timeout_ms(raw: Option<String>) -> u64 {

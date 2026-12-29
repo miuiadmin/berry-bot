@@ -30,8 +30,9 @@ use crate::http::{fetch_session_for_caller, require_client};
 use crate::model_catalog::{CatalogError, runner_reads_its_setup};
 use crate::state::{AppState, RunnerHandle};
 
-/// How long a runner has to answer `hub.collect`.
-const COLLECT_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a runner has to answer `hub.collect` (short bound so transient
+/// machine disconnects fail fast and keep the last good cached catalog).
+const COLLECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// A machine whose setup was read less than this ago is not read again on
 /// every reconnect.
 const RECOLLECT_EVERY_MS: i64 = 10 * 60 * 1000;
@@ -717,7 +718,12 @@ pub fn collect_if_stale(
                 tracing::info!(machine_id = %machine_id, gained = gained.len(), "machine setup read")
             }
             Err(code) => {
-                tracing::warn!(machine_id = %machine_id, code = %code, "machine setup could not be read");
+                if code.contains("offline") || code.contains("closed") || code.contains("timed out")
+                {
+                    tracing::debug!(machine_id = %machine_id, code = %code, "machine setup read deferred; keeping cached catalog");
+                } else {
+                    tracing::warn!(machine_id = %machine_id, code = %code, "machine setup could not be read");
+                }
                 let _ = state
                     .model_catalog
                     .record_read_error(&machine_id, &code)

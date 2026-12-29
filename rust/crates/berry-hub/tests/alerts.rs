@@ -179,5 +179,153 @@ async fn every_hub_side_signal_fires_once_and_the_live_turn_is_not_an_orphan() {
     db.cleanup().await;
 }
 
+#[tokio::test]
+async fn accepted_prompt_alerts_replay_lag_is_excluded_and_cancel_clears_queued() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+
+    // Machine marked online before hub restart → startup reconciliation resets it.
+    db.store
+        .upsert_machine(NewMachine {
+            id: "m-stale".into(),
+            namespace: Some("default".into()),
+            name: Some("stale box".into()),
+            runner_version: None,
+            capabilities: None,
+            online: true,
+        })
+        .await
+        .expect("upsert online machine");
+    let reset = db
+        .store
+        .mark_all_machines_offline()
+        .await
+        .expect("mark all offline");
+    assert_eq!(reset, 1);
+    assert_eq!(
+        db.store
+            .get_machine("m-stale")
+            .await
+            .unwrap()
+            .unwrap()
+            .online_state,
+        "offline"
+    );
+
+    let created: serde_json::Value = client
+        .post(hub.url("/api/v1/sessions"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"machineId": "m-stale", "agent": "mock"}))
+        .send()
+        .await
+        .expect("POST /sessions")
+        .json()
+        .await
+        .expect("session json");
+    let sid = created["session"]["id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+
+    // T0-3: sending a prompt to an offline machine queues it; session-level
+    // cancel clears the queued prompt when no turn is active.
+    let queued_resp = client
+        .post(hub.url(&format!("/api/v1/sessions/{sid}/prompt")))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"prompt": "queued while offline", "clientMessageId": "cm-q-1"}))
+        .send()
+        .await
+        .expect("POST /prompt");
+    assert_eq!(queued_resp.status(), 202);
+    let q_before: serde_json::Value = client
+        .get(hub.url(&format!("/api/v1/sessions/{sid}/queue")))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(q_before["items"].as_array().unwrap().len(), 1);
+
+    let cancel_resp = client
+        .post(hub.url(&format!("/api/v1/sessions/{sid}/cancel")))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"reason": "user_stop"}))
+        .send()
+        .await
+        .expect("POST /cancel");
+    assert_eq!(cancel_resp.status(), 202);
+    let q_after: serde_json::Value = client
+        .get(hub.url(&format!("/api/v1/sessions/{sid}/queue")))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        q_after["items"].as_array().unwrap().len(),
+        0,
+        "session cancel with no active turn clears queued prompts"
+    );
+
+    // T0-5: accepted prompt without turn.started fires prompt-unpicked, and
+    // replayed events (origin='replay') with 188s lag do NOT fire ingest-lag.
+    let base = now_ms();
+    let stuck_at = base - PROMPT_AGE_FOR_TEST_MS;
+    sqlx::query(
+        "INSERT INTO commands (command_id, session_id, kind, state, error, created_at, updated_at) \
+         VALUES ('cmd-accepted-stuck', ?, 'prompt', 'accepted', NULL, ?, ?)",
+    )
+    .bind(&sid)
+    .bind(stuck_at)
+    .bind(stuck_at)
+    .execute(db.store.pool())
+    .await
+    .expect("insert accepted stuck command");
+    sqlx::query(
+        "UPDATE sessions SET active_turn_id = 'turn_acc_stuck', dispatched_command_id = NULL, \
+         active_turn_started_at = NULL WHERE id = ?",
+    )
+    .bind(&sid)
+    .execute(db.store.pool())
+    .await
+    .expect("mark accepted stuck session");
+
+    sqlx::query(
+        "INSERT INTO session_events (session_id, epoch, seq, event_id, event_type, turn_id, \
+         channel, origin, source_seq, timestamp, ingested_at, source_json, parent_event_id, \
+         correlation_id, payload) \
+         VALUES (?, 0, 991, 'evt-replayed-old', 'message.delta', NULL, 'transcript', 'replay', \
+         991, ?, ?, NULL, NULL, NULL, '{}')",
+    )
+    .bind(&sid)
+    .bind(base - 188_000)
+    .bind(base)
+    .execute(db.store.pool())
+    .await
+    .expect("insert replayed event");
+
+    let mut memory = AlertMemory::default();
+    let alerts = evaluate(&hub.state, &mut memory, base).await;
+    let keys: Vec<&str> = alerts.iter().map(|a| a.key.as_str()).collect();
+    assert!(
+        keys.contains(&"prompt-unpicked"),
+        "accepted prompt with no turn.started must alert: {keys:?}"
+    );
+    assert!(
+        !keys.contains(&"ingest-lag"),
+        "replay_lag must not trigger live ingest-lag alert: {keys:?}"
+    );
+
+    db.cleanup().await;
+}
+
 const PROMPT_AGE_FOR_TEST_MS: i64 = 3 * 60 * 1000;
 const RUNNER_OFFLINE_AFTER_MS: i64 = berry_hub::alerts::RUNNER_OFFLINE_MS;

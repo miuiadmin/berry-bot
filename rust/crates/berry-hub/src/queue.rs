@@ -278,6 +278,26 @@ pub async fn cancel_queued_prompt(
     Ok(cancelled_response(client_message_id))
 }
 
+/// Cancel every durable queued prompt waiting on `session` (FIFO order).
+/// Used when a client sends session-level `cancel` while no turn is active
+/// so queued prompts do not stay orphaned waiting to fire.
+pub async fn cancel_all_queued_prompts(
+    state: &AppState,
+    session: &SessionRow,
+) -> Result<usize, ApiError> {
+    let items = list_queue(state, &session.id).await;
+    let mut cancelled = 0usize;
+    for item in items {
+        match cancel_queued_prompt(state, session, &item.client_message_id).await {
+            Ok(_) => cancelled += 1,
+            Err(err) if err.status == axum::http::StatusCode::NOT_FOUND => continue,
+            Err(err) if err.status == axum::http::StatusCode::CONFLICT => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(cancelled)
+}
+
 /// Say of every prompt that reads `queued` with no row in the durable queue
 /// that it is `lost` (`Store::mark_orphaned_queued_messages`), and return
 /// how many were. Under the queue gate, so no dispatch is mid-way between

@@ -186,11 +186,25 @@ async fn prompts_never_taken(
     now: i64,
     alerts: &mut Vec<Alert>,
 ) {
+    // Cover both:
+    //  1) `dispatched` prompts still named by `sessions.dispatched_command_id`,
+    //  2) `accepted` prompts (runner ack cleared `dispatched_command_id`) whose
+    //     active turn still has `active_turn_started_at IS NULL` and no
+    //     `turn.started` event (owner-1).
     let rows = match sqlx::query(
         "SELECT c.command_id, c.session_id, c.created_at \
          FROM commands c JOIN sessions s ON s.id = c.session_id \
-         WHERE c.kind = 'prompt' AND c.state = 'dispatched' \
-           AND c.command_id = s.dispatched_command_id \
+         WHERE c.kind = 'prompt' \
+           AND s.active_turn_id IS NOT NULL \
+           AND s.active_turn_started_at IS NULL \
+           AND ( \
+             (c.state = 'dispatched' AND c.command_id = s.dispatched_command_id) \
+             OR (c.state = 'accepted' AND s.dispatched_command_id IS NULL \
+                 AND c.command_id = ( \
+                   SELECT c2.command_id FROM commands c2 \
+                   WHERE c2.session_id = c.session_id AND c2.kind = 'prompt' \
+                   ORDER BY c2.created_at DESC LIMIT 1)) \
+           ) \
            AND c.created_at < ? \
            AND NOT EXISTS ( \
              SELECT 1 FROM session_events e \
@@ -309,10 +323,13 @@ async fn ingestion_lag(
     alerts: &mut Vec<Alert>,
 ) {
     let since = now - 5 * 60 * 1000;
+    // Only measure live ingestion lag (`origin = 'live'`). Replayed offline
+    // spool batches are tagged `origin = 'replay'` so reconnect catch-up does
+    // not fire false 180s ingestion-lag alarms (Track 0 T0-5 / A6).
     let row = match sqlx::query(
         "SELECT COUNT(*) AS slow, COALESCE(MAX(ingested_at - timestamp), 0) AS worst \
          FROM session_events \
-         WHERE timestamp > ? AND ingested_at > ? AND ingested_at - timestamp > ?",
+         WHERE origin = 'live' AND timestamp > ? AND ingested_at > ? AND ingested_at - timestamp > ?",
     )
     .bind(since)
     .bind(since)

@@ -1112,7 +1112,14 @@ impl TurnRunner {
         // The pieces of a stream may wait here for a moment and leave as one
         // (`stream_hold`); what is held goes out before anything that
         // happened after it, and before the turn's end.
-        let mut held = crate::stream_hold::StreamHold::new(self.stream_hold);
+        let usage_hold = if self.stream_hold.is_zero() {
+            Duration::ZERO
+        } else {
+            self.stream_hold
+                .max(crate::stream_hold::USAGE_THINKING_HOLD)
+        };
+        let mut held =
+            crate::stream_hold::StreamHold::with_usage_window(self.stream_hold, usage_hold);
         macro_rules! let_go {
             ($events:expr) => {
                 for ev in $events {
@@ -1189,6 +1196,9 @@ impl TurnRunner {
                                         crate::turn_notices::stall_notice(&agent, silent_ms, last),
                                     ),
                                 );
+                                // Flush held stream pieces before emitting the
+                                // stall notice so chronological order holds.
+                                let_go!(held.release());
                                 // The runner has spoken in this turn: its end is not news.
                                 reading = crate::turn_notices::TurnEndReading::Spoke;
                                 emit(notice).await;
@@ -1204,8 +1214,9 @@ impl TurnRunner {
                     }
                 }
                 _ = tokio::time::sleep_until(held.due().unwrap_or_else(tokio::time::Instant::now)), if !held.is_empty() => {
-                    // The oldest held event has waited the window.
-                    let_go!(held.release());
+                    // Release items whose own window has elapsed (text at 100ms,
+                    // usage.thinking throttled to 1000ms).
+                    let_go!(held.release_due(tokio::time::Instant::now()));
                 }
                 maybe = rx.recv() => match maybe {
                     Some(ev) => {
@@ -1248,6 +1259,17 @@ impl TurnRunner {
                 },
                 res = &mut handle => {
                     while let Ok(ev) = rx.try_recv() {
+                        if first_live_ms.is_none()
+                            && matches!(
+                                ev.payload,
+                                BerryEventPayload::MessageDelta { .. }
+                                    | BerryEventPayload::ThinkingDelta { .. }
+                                    | BerryEventPayload::MessageSnapshot { .. }
+                                    | BerryEventPayload::ThinkingSnapshot { .. }
+                            )
+                        {
+                            first_live_ms = Some(started_at.elapsed().as_millis() as i64);
+                        }
                         reading.observe(&ev.payload);
                         let_go!(held.offer(ev, tokio::time::Instant::now()));
                     }

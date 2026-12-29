@@ -1111,6 +1111,23 @@ async fn handle_events(
         }
     }
 
+    // Mark events delivered while the runner is still replaying its offline
+    // spool as `Origin::Replay` so live-ingestion-lag alerts measure live wire
+    // latency (`live_ingest_lag`) instead of reconnect catch-up (`replay_lag`).
+    let replaying_spool = if let Some(m) = machine_id {
+        let conn_id = state.runners.read().await.get(m).map(|h| h.conn_id);
+        conn_id.is_some_and(|cid| state.is_replaying_spool(cid))
+    } else {
+        false
+    };
+    if replaying_spool {
+        for (_, event) in valid.iter_mut() {
+            if matches!(event.origin, None | Some(berry_protocol::Origin::Live)) {
+                event.origin = Some(berry_protocol::Origin::Replay);
+            }
+        }
+    }
+
     // Inline tool-result images become files of the session before the event
     // is stored: the log, the state projection and the broadcast all name the
     // file (the bytes live in the blob store), so a transcript read is

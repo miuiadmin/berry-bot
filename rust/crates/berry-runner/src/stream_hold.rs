@@ -28,6 +28,12 @@ use crate::adapter::AdapterEvent;
 /// off). A page sees a stream move at most this much later than before.
 pub const STREAM_HOLD: Duration = Duration::from_millis(100);
 
+/// How long a turn coalesces `usage.thinking` token estimates before flushing
+/// (Track 0 T0-4: avoids emitting `usage.thinking` 1:1 with every 100ms
+/// `thinking.delta`, cutting event volume by ~1/3 while still flushing
+/// immediately on any non-stream boundary or turn end).
+pub const USAGE_THINKING_HOLD: Duration = Duration::from_millis(1_000);
+
 /// The most text one held event is made of. A single piece is never cut; a
 /// piece that would take the held text past this goes as the start of the
 /// next event.
@@ -37,6 +43,7 @@ const HELD_TEXT_MAX_CHARS: usize = 16 * 1024;
 #[derive(Debug, Default)]
 pub(crate) struct StreamHold {
     window: Duration,
+    usage_window: Duration,
     held: Vec<Held>,
 }
 
@@ -214,6 +221,15 @@ impl StreamHold {
     pub(crate) fn new(window: Duration) -> Self {
         Self {
             window,
+            usage_window: window,
+            held: Vec::new(),
+        }
+    }
+
+    pub(crate) fn with_usage_window(window: Duration, usage_window: Duration) -> Self {
+        Self {
+            window,
+            usage_window,
             held: Vec::new(),
         }
     }
@@ -222,10 +238,34 @@ impl StreamHold {
         self.held.is_empty()
     }
 
-    /// The moment the oldest held event has waited the window. `None` while
+    fn deadline_of(&self, held: &Held) -> Instant {
+        match held {
+            Held::Text { .. } => held.since() + self.window,
+            Held::Usage { .. } => held.since() + self.usage_window,
+        }
+    }
+
+    /// The earliest moment any held event has waited its window. `None` while
     /// nothing is held.
     pub(crate) fn due(&self) -> Option<Instant> {
-        self.held.first().map(|held| held.since() + self.window)
+        self.held.iter().map(|held| self.deadline_of(held)).min()
+    }
+
+    /// Let go of only the held events whose own window has elapsed by `now`,
+    /// preserving order among the released items while leaving longer-window
+    /// items (such as `usage.thinking`) coalescing.
+    pub(crate) fn release_due(&mut self, now: Instant) -> Vec<AdapterEvent> {
+        let mut out = Vec::new();
+        let mut remaining = Vec::with_capacity(self.held.len());
+        for item in std::mem::take(&mut self.held) {
+            if self.deadline_of(&item) <= now {
+                out.push(item.into_event());
+            } else {
+                remaining.push(item);
+            }
+        }
+        self.held = remaining;
+        out
     }
 
     /// Let go of everything held, each in the order it was held.
@@ -637,5 +677,38 @@ mod tests {
         assert_eq!(hold.offer(thinking("t", 1, "b"), at(0)).len(), 1);
         assert!(hold.is_empty());
         assert!(hold.due().is_none());
+    }
+
+    #[test]
+    fn usage_thinking_is_throttled_independently_of_text_deltas() {
+        let mut hold = StreamHold::with_usage_window(WINDOW, Duration::from_secs(1));
+        let t0 = Instant::now();
+        assert!(hold.offer(usage(10, Some(10)), t0).is_empty());
+        assert!(hold.offer(thinking("t", 0, "hello "), t0).is_empty());
+        // At 100ms only text is due; usage stays held and coalescing.
+        let due_100 = hold.release_due(t0 + Duration::from_millis(100));
+        assert_eq!(due_100.len(), 1);
+        assert!(matches!(
+            &due_100[0].payload,
+            BerryEventPayload::ThinkingDelta { delta, .. } if delta == "hello "
+        ));
+        assert!(!hold.is_empty(), "usage remains coalescing until 1000ms");
+        // Additional usage pieces merge into the held usage.
+        assert!(
+            hold.offer(usage(25, Some(15)), t0 + Duration::from_millis(200))
+                .is_empty()
+        );
+        assert!(hold.release_due(t0 + Duration::from_millis(500)).is_empty());
+        let due_1000 = hold.release_due(t0 + Duration::from_secs(1));
+        assert_eq!(due_1000.len(), 1);
+        assert!(matches!(
+            &due_1000[0].payload,
+            BerryEventPayload::UsageThinking {
+                tokens: 25,
+                delta: Some(25),
+                ..
+            }
+        ));
+        assert!(hold.is_empty());
     }
 }

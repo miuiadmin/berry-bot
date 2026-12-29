@@ -87,17 +87,16 @@ send() {  # send <text>：各通道各发一份；SENT = 1 表示至少有一条
     send_telegram "$text" && sent=1 || say "Telegram 推送没发出去（主机直连 api.telegram.org 不通，要配 BERRY_ALERT_TELEGRAM_API_BASE）"
   fi
   if [ -n "${BERRY_ALERT_WEBHOOK_URL:-}" ]; then
-    curl -sS --max-time 10 -X POST "$BERRY_ALERT_WEBHOOK_URL" -H 'content-type: application/json' \
+    curl -fsS --max-time 10 -X POST "$BERRY_ALERT_WEBHOOK_URL" -H 'content-type: application/json' \
       -d "$(python3 -c 'import json,sys; print(json.dumps({"text": sys.argv[1]}))' "$text")" >/dev/null 2>&1 && sent=1 || say "webhook 推送没发出去"
   fi
   SENT=$sent
   [ "$sent" = 1 ] || say "这条没有从任何通道发出去（$ENV_FILE：BERRY_ALERT_SERVERCHAN_SENDKEY / BERRY_ALERT_WEBHOOK_URL / BERRY_ALERT_TELEGRAM_*）：$text"
   return 0
 }
-cooled() {  # cooled <冷却文件> <秒>：距上次足够久返回 0，并把这次记为最近一次
+is_cooled() {  # is_cooled <冷却文件> <秒>：距上次足够久返回 0（只读，不提前消费冷却）
   local last=0; [ -f "$1" ] && last=$(stat -c %Y "$1" 2>/dev/null || echo 0)
-  [ $(( $(date +%s) - last )) -ge "$2" ] || return 1
-  touch "$1"
+  [ $(( $(date +%s) - last )) -ge "$2" ]
 }
 
 if [ "${1:-}" = "--test" ]; then
@@ -123,21 +122,28 @@ else
 nginx=$(systemctl is-active nginx)　中枢=$(systemctl is-active berry-rust-hub)（重启 $(systemctl show berry-rust-hub -p NRestarts --value) 次）　根分区剩余 $(df -h / | awk 'NR==2{print $4}')
 Server酱：今天这台主机已发 $(serverchan_today) 条（免费档一天 5 条，这一条算下一条）
 $(journalctl -t berry-hub-rescue --no-pager -o short-iso -n 3 2>/dev/null | cut -c1-170)"
-      echo "$since 1" > "$STATE"
       mins=$(( (now - since) / 60 ))
-      [ "$SENT" = 1 ] && say "alert pushed: down for $mins min" || say "alert NOT pushed — no channel took it, and this outage is not retried: down for $mins min"
+      if [ "$SENT" = 1 ]; then
+        echo "$since 1" > "$STATE"
+        say "alert pushed: down for $mins min"
+      else
+        say "alert NOT pushed — no channel took it, will retry next tick: down for $mins min"
+      fi
     fi
   fi
 fi
 
 avail_gb=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
-if [ "${avail_gb:-99}" -lt 5 ] && cooled "$COOL_DISK" 43200; then
+if [ "${avail_gb:-99}" -lt 5 ] && is_cooled "$COOL_DISK" 43200; then
   send "🔴 磁盘：根分区只剩 ${avail_gb} GB。/root/berry-backups*、/opt/berry-rust/bin/berry-hub.prev-*、/opt/berry/web.prev-* 是常占地方的三处。"
+  [ "$SENT" = 1 ] && touch "$COOL_DISK"
 fi
+backup_max_hours="${BERRY_ALERT_BACKUP_MAX_HOURS:-26}"
 newest=$(find /root/berry-backups-nightly -maxdepth 1 -type d -name 'berry-*' -printf '%T@\n' 2>/dev/null | sort -n | tail -1 | cut -d. -f1)
-if [ -z "${newest:-}" ] || [ $(( now - newest )) -gt $(( 30 * 3600 )) ]; then
-  if cooled "$COOL_BACKUP" 43200; then
-    send "🔴 备份：/root/berry-backups-nightly 里最近一份已经超过 30 小时（或还没有）。systemctl status berry-rust-backup.service"
+if [ -z "${newest:-}" ] || [ $(( now - newest )) -gt $(( backup_max_hours * 3600 )) ]; then
+  if is_cooled "$COOL_BACKUP" 43200; then
+    send "🔴 备份：/root/berry-backups-nightly 里最近一份已经超过 ${backup_max_hours} 小时（或还没有）。systemctl status berry-rust-backup.service"
+    [ "$SENT" = 1 ] && touch "$COOL_BACKUP"
   fi
 fi
 exit 0

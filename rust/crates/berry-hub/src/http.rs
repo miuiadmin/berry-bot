@@ -3761,8 +3761,30 @@ pub async fn dispatch_cancel(
     if let Some(machine_id) = machine_id {
         let online = state.runners.read().await.contains_key(machine_id);
         if !online {
+            let had_active = crate::queue::active_turn(state, session_id).await.is_some();
             crate::queue::note_client_stopped_active_turn(state, session_id).await;
             crate::queue::cancel_active_turn_offline(state, session_id).await;
+            if !had_active {
+                let _ = crate::queue::cancel_all_queued_prompts(state, &session).await;
+            }
+            record_command(state, &command_id, session_id, "cancel").await;
+            crate::queue::finish_command_locally(state, &command_id, "applied", None).await;
+            crate::list_changes::note(state, &session.namespace, session_id, "turn").await;
+            return Ok(CommandResponse {
+                command_id,
+                state: "dispatched".to_string(),
+                error: None,
+            });
+        }
+    }
+    let active_turn_id = crate::queue::active_turn(state, session_id)
+        .await
+        .and_then(|turn| turn.turn_id);
+    // When no turn is running, a session-level cancel clears any queued prompts
+    // waiting to be dispatched (e.g. during reconnect spool replay or pause).
+    if active_turn_id.is_none() {
+        let cancelled = crate::queue::cancel_all_queued_prompts(state, &session).await?;
+        if cancelled > 0 {
             record_command(state, &command_id, session_id, "cancel").await;
             crate::queue::finish_command_locally(state, &command_id, "applied", None).await;
             crate::list_changes::note(state, &session.namespace, session_id, "turn").await;
@@ -3774,9 +3796,6 @@ pub async fn dispatch_cancel(
         }
     }
     let runner = runner_sender_for_session(state, &session).await?;
-    let active_turn_id = crate::queue::active_turn(state, session_id)
-        .await
-        .and_then(|turn| turn.turn_id);
     let params = CancelCommandParams {
         command_id: command_id.clone(),
         session_id: session_id.to_string(),
