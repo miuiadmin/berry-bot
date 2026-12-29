@@ -266,8 +266,19 @@ async fn handle_terminal_socket(state: AppState, caller: Caller, conn_id: u64, s
         let _ = sink.close().await;
     });
 
-    loop {
-        let Some(incoming) = stream.next().await else {
+    let mut app_shutdown = state.shutdown.subscribe();
+    let mut graceful_shutdown = *app_shutdown.borrow();
+
+    while !graceful_shutdown {
+        let incoming = tokio::select! {
+            biased;
+            _ = app_shutdown.changed() => {
+                graceful_shutdown = true;
+                break;
+            }
+            incoming = stream.next() => incoming,
+        };
+        let Some(incoming) = incoming else {
             break;
         };
         let msg = match incoming {
@@ -288,7 +299,11 @@ async fn handle_terminal_socket(state: AppState, caller: Caller, conn_id: u64, s
 
     detach_client(&state, conn_id);
     drop(out_tx);
-    writer.abort();
+    if graceful_shutdown {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(1), writer).await;
+    } else {
+        writer.abort();
+    }
 }
 
 async fn handle_frame(
