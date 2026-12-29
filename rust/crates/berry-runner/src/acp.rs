@@ -3900,8 +3900,16 @@ impl AcpAdapter {
                 )
             })
             .unwrap_or_default();
+        // Tools change the MCP config sent on session/new|resume; a warm
+        // process created before a token/title-tool change must not serve
+        // the new turn with the old tools.
+        let tools = ctx
+            .tools
+            .as_ref()
+            .map(|tools| serde_json::to_string(tools).unwrap_or_default())
+            .unwrap_or_default();
         format!(
-            "{}|{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}|{}",
             self.flavor.unwrap_or(""),
             ctx.session_config.permission_mode.as_deref().unwrap_or(""),
             ctx.cwd
@@ -3910,7 +3918,8 @@ impl AcpAdapter {
                 .unwrap_or_default(),
             launch,
             relay,
-            bot
+            bot,
+            tools
         )
     }
 
@@ -4042,7 +4051,11 @@ impl AcpAdapter {
             &effective_new,
         )
         .await;
-        let keep = clean && matches!(warm.child.try_wait(), Ok(None));
+        // A cancelled turn can leave its permission/question waiters parked
+        // on the process-level tokens; retire the process instead of letting
+        // them wake into the next turn.
+        let keep =
+            clean && outcome.outcome != "cancelled" && matches!(warm.child.try_wait(), Ok(None));
         if !keep {
             // The process is going away: its unfinished jobs are lost.
             for event in lock_or_recover(&warm.state)
@@ -5011,6 +5024,19 @@ async fn drive_acp_prompt(
     if ctx.cancel.is_cancelled() {
         cancelled = true;
     }
+    // DSH's exact turn/end travels on the sidecar channel, which can land a
+    // moment after the ACP prompt response. Give it a short grace so
+    // blocked/aborted/error are classified from the real reason instead of
+    // the ACP codec's generic end_turn.
+    if flavor == Some("dsh") && !cancelled {
+        let deadline = std::time::Instant::now() + Duration::from_millis(200);
+        while std::time::Instant::now() < deadline {
+            if lock_or_recover(state).turn_end_kind.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
     // Wake any permission/question waiters still parked on the brokers.
     // Settle any open streams in order (message then thinking), then
     // terminalize projections (open tools hand off to background tasks
@@ -5112,8 +5138,42 @@ async fn drive_acp_prompt(
                 }
             }
             Err(message) => {
-                emit_error(events, &ctx.turn_id, &message);
-                AdapterOutcome::failed(message)
+                // The ACP codec turns a DSH `turn/end{kind:error}` into a
+                // plain JSON-RPC message; the exact code/origin came on the
+                // sidecar. Use it for one structured error instead of a
+                // generic provider_error when the sidecar spoke.
+                let code = turn_end_code.clone();
+                let text = turn_end_message
+                    .clone()
+                    .filter(|m| !m.trim().is_empty())
+                    .unwrap_or_else(|| message.clone());
+                let has_sidecar = turn_end_kind.as_deref() == Some("error")
+                    || code.is_some()
+                    || turn_end_message.is_some();
+                if has_sidecar {
+                    let error = berry_protocol::ErrorRecord {
+                        id: format!("dsh-turn-error-{}", ctx.turn_id),
+                        kind: crate::diag::classify_error_kind(&text, code.as_deref()).to_string(),
+                        message: text.clone(),
+                        code: code.clone(),
+                        retryable: Some(false),
+                        source: Some("dsh".to_string()),
+                        origin: code.clone(),
+                        ..Default::default()
+                    };
+                    let _ = events.send(AdapterEvent::new(BerryEventPayload::ErrorOccurred {
+                        error,
+                    }));
+                    AdapterOutcome {
+                        outcome: "failed".into(),
+                        stop_reason: code.or_else(|| Some("error".into())),
+                        num_turns: None,
+                        error: Some(text),
+                    }
+                } else {
+                    emit_error(events, &ctx.turn_id, &message);
+                    AdapterOutcome::failed(message)
+                }
             }
         }
     };
@@ -5123,7 +5183,7 @@ async fn drive_acp_prompt(
 
 /// How long an agent has to resume a session it had: it may replay a whole
 /// transcript before it answers.
-const RESUME_TIMEOUT: Duration = Duration::from_secs(120);
+const RESUME_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Release a durable session for the next process: `session/close` where the
 /// agent offers it (dsh drains what it still runs and releases the session).
@@ -6062,5 +6122,122 @@ mod tests {
                 if subagent.live_text.is_none()
                     && subagent.live_reasoning.as_deref() == Some("new thought"))
         ));
+    }
+    #[test]
+    fn dsh_retry_and_compaction_state_is_kept_until_it_really_ends() {
+        use crate::dsh_bridges::{Notice, StreamEvent};
+        let mut state = AcpTurnState::new("s".into(), "turn_1".into(), true);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let sink = crate::adapter::EventSink::new(tx);
+        let notice = |notice: Notice| StreamEvent::Notice {
+            session_id: "s".into(),
+            notice,
+        };
+        let retry = |id: &str, attempt: f64| Notice::ModelRetry {
+            retry: attempt,
+            max_retries: 3.0,
+            delay_ms: 500.0,
+            code: Some("ECONNRESET".into()),
+            message: Some("socket hang up".into()),
+            retry_id: Some(id.into()),
+            provider: None,
+            retryable: Some(true),
+            status_code: None,
+        };
+        state.apply_stream(notice(retry("r1", 1.0)), &sink);
+        // A second retry inside the old 4s window still reaches the user, and
+        // replaces the earlier attempt's error.
+        state.apply_stream(notice(retry("r2", 2.0)), &sink);
+        // A retry starting is not the error ending.
+        state.apply_stream(
+            notice(Notice::RetryStarted {
+                retry_id: "r2".into(),
+                retry: Some(2),
+            }),
+            &sink,
+        );
+        let mut seen = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            seen.push(event.payload);
+        }
+        let retries = seen
+            .iter()
+            .filter(|p| matches!(p, BerryEventPayload::ErrorRetry { .. }))
+            .count();
+        assert_eq!(retries, 2, "both retries are told");
+        assert!(seen.iter().any(|p| matches!(
+            p,
+            BerryEventPayload::ErrorResolved { error_id: Some(id) } if id == "dsh-retry-r1"
+        )));
+        assert!(!seen.iter().any(|p| matches!(
+            p,
+            BerryEventPayload::ErrorResolved { error_id: Some(id) } if id == "dsh-retry-r2"
+        )));
+        // The retried attempt's visible answer resolves the retry.
+        state.apply_stream(
+            StreamEvent::Snapshot {
+                session_id: "s".into(),
+                attempt_id: "a2".into(),
+                reasoning: None,
+                text: Some("hello".into()),
+            },
+            &sink,
+        );
+        let mut seen = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            seen.push(event.payload);
+        }
+        assert!(seen.iter().any(|p| matches!(
+            p,
+            BerryEventPayload::ErrorResolved { error_id: Some(id) } if id == "dsh-retry-r2"
+        )));
+
+        // Compaction keeps trigger, tokensBefore and durationMs.
+        state.apply_stream(
+            notice(Notice::CompactionStart {
+                compaction_id: Some("c1".into()),
+                manual: false,
+            }),
+            &sink,
+        );
+        state.apply_stream(
+            notice(Notice::CompactionSummary {
+                compaction_id: Some("c1".into()),
+                summary: "short".into(),
+                tokens_before: Some(1234),
+                model: Some("m".into()),
+                provider: None,
+            }),
+            &sink,
+        );
+        state.apply_stream(
+            notice(Notice::CompactionEnd {
+                error: String::new(),
+                compaction_id: Some("c1".into()),
+            }),
+            &sink,
+        );
+        let mut seen = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            seen.push(event.payload);
+        }
+        assert!(seen.iter().any(|p| matches!(
+            p,
+            BerryEventPayload::CompactionStarted {
+                compaction_id: Some(id),
+                trigger: Some(trigger),
+                ..
+            } if id == "c1" && trigger == "auto"
+        )));
+        assert!(seen.iter().any(|p| matches!(
+            p,
+            BerryEventPayload::CompactionCompleted {
+                compaction_id: Some(id),
+                tokens_before: Some(1234),
+                trigger: Some(trigger),
+                duration_ms: Some(_),
+                ..
+            } if id == "c1" && trigger == "auto"
+        )));
     }
 }
