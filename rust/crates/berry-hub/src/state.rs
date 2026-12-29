@@ -329,6 +329,9 @@ pub struct AppState {
     /// while newly submitted prompts enqueue in `session_prompt_queue` until
     /// the replacement runner greets the hub via `runner.hello`.
     pub draining_machines: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    /// Per-machine connection handshake state driven by the zero-I/O
+    /// `berry_domain::transition_handshake` state machine (Wave 1/2).
+    pub runner_handshakes: Arc<std::sync::Mutex<HashMap<String, berry_domain::HandshakeState>>>,
     /// Each session's namespace as the hub last saw it (in memory): a journal
     /// event knows its session, not its namespace.
     pub session_namespaces: Arc<RwLock<HashMap<String, String>>>,
@@ -422,6 +425,7 @@ impl AppState {
             list_changes_wake: Arc::new(Notify::new()),
             list_teller_running: Arc::new(AtomicBool::new(false)),
             draining_machines: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
+            runner_handshakes: Arc::new(std::sync::Mutex::new(HashMap::new())),
             session_namespaces: Arc::new(RwLock::new(HashMap::new())),
             next_sub_id: Arc::new(AtomicU64::new(1)),
             next_conn_id: Arc::new(AtomicU64::new(1)),
@@ -502,6 +506,26 @@ impl AppState {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .contains(machine_id)
+    }
+
+    /// Drive `machine_id`'s connection handshake state via `berry-domain`'s
+    /// pure finite state machine (`transition_handshake`).
+    pub fn advance_runner_handshake(
+        &self,
+        machine_id: &str,
+        event: berry_domain::HandshakeEvent,
+    ) -> Vec<berry_domain::HandshakeAction> {
+        let mut guard = self
+            .runner_handshakes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let prev = guard
+            .get(machine_id)
+            .cloned()
+            .unwrap_or(berry_domain::HandshakeState::Connecting);
+        let (next, actions) = berry_domain::transition_handshake(prev, event);
+        guard.insert(machine_id.to_string(), next);
+        actions
     }
 
     /// Note the prompt handed out under `turn_id`, until its `turn.started`

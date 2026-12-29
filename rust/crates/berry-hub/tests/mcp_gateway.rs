@@ -94,7 +94,59 @@ async fn mcp_gateway_enforces_capability_matrix_and_approval_fail_closed() {
         "permission_denied"
     );
 
-    // 5. Ordinary session calling list_machines executes through Hub store
+    // 5. Ordinary session calling inspect_peer without approval fails closed (-32004, T1-4 #1)
+    let inspect_denied: serde_json::Value = client
+        .post(hub.url("/api/v1/mcp"))
+        .bearer_auth(CLIENT_TOKEN)
+        .header("x-berry-session-kind", "ordinary")
+        .json(&json!({
+            "jsonrpc":"2.0","id":41,"method":"tools/call",
+            "params":{"name":"inspect_peer","arguments":{"sessionIdPrefix":"s1"}}
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(inspect_denied["error"]["code"], -32004);
+    assert_eq!(
+        inspect_denied["error"]["data"]["errorCode"],
+        "approval_required"
+    );
+
+    // 5b. Create a session and rename it via POST /api/v1/mcp `change_title`
+    let created: serde_json::Value = client
+        .post(hub.url("/api/v1/sessions"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"name": "Old Title", "agent": "claude"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let sid = created["session"]["id"].as_str().unwrap();
+    let renamed: serde_json::Value = client
+        .post(hub.url("/api/v1/mcp"))
+        .bearer_auth(CLIENT_TOKEN)
+        .header("x-berry-session-id", sid)
+        .json(&json!({
+            "jsonrpc":"2.0","id":42,"method":"tools/call",
+            "params":{"name":"change_title","arguments":{"title":"Berry 2.0 MCP Title"}}
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        renamed["result"]["structuredContent"]["title"],
+        "Berry 2.0 MCP Title"
+    );
+
+    // 5c. Ordinary session calling list_machines executes through Hub store
     let machines_res: serde_json::Value = client
         .post(hub.url("/api/v1/mcp"))
         .bearer_auth(CLIENT_TOKEN)

@@ -192,12 +192,16 @@ async fn handle_mcp_rpc(
                 .get("x-berry-approval-granted")
                 .and_then(|v| v.to_str().ok())
                 .is_some_and(|v| v.trim() == "1" || v.trim() == "true");
-            if approval == ApprovalPolicy::HubEnforcedPrompt && !approved_header {
+            if matches!(
+                approval,
+                ApprovalPolicy::HubEnforcedPrompt | ApprovalPolicy::Prompt
+            ) && !approved_header
+            {
                 return Ok(rpc_err(
                     req.id,
                     -32004,
                     "approval_required",
-                    &format!("tool {name} requires explicit Hub approval before execution"),
+                    &format!("tool {name} requires explicit approval before execution"),
                 ));
             }
 
@@ -208,6 +212,167 @@ async fn handle_mcp_rpc(
                 .filter(|s| !s.is_empty());
 
             match name {
+                "change_title" => {
+                    let Some(sid) = session_id else {
+                        return Ok(rpc_err(
+                            req.id,
+                            -32602,
+                            "missing_session",
+                            "x-berry-session-id header is required for change_title",
+                        ));
+                    };
+                    let title: String = args
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .chars()
+                        .take(200)
+                        .collect();
+                    if title.is_empty() {
+                        return Ok(rpc_err(
+                            req.id,
+                            -32602,
+                            "invalid_title",
+                            "title must not be empty",
+                        ));
+                    }
+                    let Some(session) = state
+                        .store
+                        .get_session(sid)
+                        .await
+                        .map_err(ApiError::from_store)?
+                    else {
+                        return Ok(rpc_err(
+                            req.id,
+                            -32004,
+                            "session_not_found",
+                            "session not found",
+                        ));
+                    };
+                    if session.title_locked {
+                        return Ok(rpc_ok(
+                            req.id,
+                            json!({
+                                "content": [{ "type": "text", "text": "Title is locked by user; kept existing title." }],
+                                "structuredContent": { "locked": true, "title": session.title },
+                            }),
+                        ));
+                    }
+                    state
+                        .store
+                        .set_session_title(sid, &title)
+                        .await
+                        .map_err(ApiError::from_store)?;
+                    Ok(rpc_ok(
+                        req.id,
+                        json!({
+                            "content": [{ "type": "text", "text": format!("Title set to: {title}") }],
+                            "structuredContent": { "locked": false, "title": title },
+                        }),
+                    ))
+                }
+                "list_peers" => {
+                    let limit = args
+                        .get("limit")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(30)
+                        .clamp(1, 100);
+                    let rows = state
+                        .store
+                        .list_sessions(caller.namespace(), limit + 1)
+                        .await
+                        .map_err(ApiError::from_store)?;
+                    let peers: Vec<Value> = rows
+                        .into_iter()
+                        .filter(|s| session_id != Some(s.id.as_str()))
+                        .take(limit as usize)
+                        .map(|s| {
+                            json!({
+                                "id": s.id,
+                                "title": s.title,
+                                "agent": s.agent,
+                                "status": s.status,
+                                "updatedAt": s.updated_at,
+                            })
+                        })
+                        .collect();
+                    Ok(rpc_ok(
+                        req.id,
+                        json!({
+                            "content": [{ "type": "text", "text": serde_json::to_string(&peers).unwrap_or_default() }],
+                            "structuredContent": { "peers": peers },
+                        }),
+                    ))
+                }
+                "inspect_peer" => {
+                    let prefix = args
+                        .get("sessionIdPrefix")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .unwrap_or_default();
+                    if prefix.is_empty() {
+                        return Ok(rpc_err(
+                            req.id,
+                            -32602,
+                            "invalid_prefix",
+                            "sessionIdPrefix is required",
+                        ));
+                    }
+                    let rows = state
+                        .store
+                        .list_sessions(caller.namespace(), 100)
+                        .await
+                        .map_err(ApiError::from_store)?;
+                    let Some(peer) = rows.into_iter().find(|s| s.id.starts_with(prefix)) else {
+                        return Ok(rpc_err(
+                            req.id,
+                            -32004,
+                            "peer_not_found",
+                            "peer session not found",
+                        ));
+                    };
+                    let summary = json!({
+                        "id": peer.id,
+                        "title": peer.title,
+                        "agent": peer.agent,
+                        "status": peer.status,
+                        "cwd": peer.cwd,
+                        "updatedAt": peer.updated_at,
+                    });
+                    Ok(rpc_ok(
+                        req.id,
+                        json!({
+                            "content": [{ "type": "text", "text": serde_json::to_string(&summary).unwrap_or_default() }],
+                            "structuredContent": { "peer": summary },
+                        }),
+                    ))
+                }
+                "goal" => {
+                    let Some(sid) = session_id else {
+                        return Ok(rpc_err(
+                            req.id,
+                            -32602,
+                            "missing_session",
+                            "x-berry-session-id header is required for goal",
+                        ));
+                    };
+                    let proj = state
+                        .store
+                        .get_session_state(sid)
+                        .await
+                        .map_err(ApiError::from_store)?
+                        .unwrap_or_default();
+                    Ok(rpc_ok(
+                        req.id,
+                        json!({
+                            "content": [{ "type": "text", "text": serde_json::to_string(&proj.goal).unwrap_or_default() }],
+                            "structuredContent": { "goal": proj.goal },
+                        }),
+                    ))
+                }
                 "list_machines" => {
                     let machines = state
                         .store

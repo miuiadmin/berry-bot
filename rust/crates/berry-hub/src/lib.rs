@@ -10,6 +10,7 @@ pub mod bootstrap;
 pub mod bots;
 pub mod catalog;
 pub mod config;
+pub mod devices_http;
 pub mod directory;
 pub mod drafts;
 pub mod error;

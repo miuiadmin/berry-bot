@@ -80,6 +80,21 @@ impl BrowserLocalStorage {
             .local_storage()
             .map_err(|err| ClientError::Storage(format!("localStorage unavailable: {err:?}")))?
             .ok_or_else(|| ClientError::Storage("localStorage is not available".to_string()))?;
+        // D9 (Berry 2.0 Wave 5): purge any stale write-only `session.*` shadow
+        // entries left by older builds while preserving the persisted `outbox`.
+        let stale_prefix = format!("{prefix}.session.");
+        let mut stale_keys = Vec::new();
+        let length = storage.length().unwrap_or(0);
+        for index in 0..length {
+            if let Ok(Some(key)) = storage.key(index)
+                && key.starts_with(&stale_prefix)
+            {
+                stale_keys.push(key);
+            }
+        }
+        for key in stale_keys {
+            let _ = storage.remove_item(&key);
+        }
         let pending = Rc::new(RefCell::new(HashMap::new()));
         let scheduled = Rc::new(Cell::new(false));
         let mut unload = Vec::new();
@@ -163,21 +178,14 @@ impl ClientStorage for BrowserLocalStorage {
         Ok(())
     }
 
-    fn load_session(&self, session_id: &str) -> Result<Option<SessionState>, ClientError> {
-        self.flush_now();
-        match self.get(&self.key(&format!("session.{session_id}")))? {
-            Some(raw) => serde_json::from_str(&raw).map(Some).map_err(|err| {
-                ClientError::Storage(format!("stored session is unreadable: {err}"))
-            }),
-            None => Ok(None),
-        }
+    fn load_session(&self, _session_id: &str) -> Result<Option<SessionState>, ClientError> {
+        // D9: browser localStorage only persists the offline outbox; session
+        // state is hydrated from Hub `/snapshot` and `/timeline`.
+        Ok(None)
     }
 
-    fn save_session(&self, session: &SessionState) -> Result<(), ClientError> {
-        self.queue(
-            &format!("session.{}", session.session_id),
-            PendingWrite::Session(session.clone()),
-        );
+    fn save_session(&self, _session: &SessionState) -> Result<(), ClientError> {
+        // D9: no write-only full-session JSON serialization into localStorage.
         Ok(())
     }
 

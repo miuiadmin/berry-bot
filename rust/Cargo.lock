@@ -390,6 +390,7 @@ name = "berry-client-core"
 version = "0.2.87"
 dependencies = [
  "axum",
+ "berry-domain",
  "berry-protocol",
  "futures-util",
  "js-sys",

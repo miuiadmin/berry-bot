@@ -15,22 +15,22 @@ use axum::{Json, Router};
 use berry_protocol::{
     API_VERSION, AttachmentRef, BERRY_EVENT_SCHEMA_VERSION, BerryEvent, BerryEventPayload,
     CancelCommandParams, Channel, CommandResponse, CreateSessionRequest, CreateSessionResponse,
-    DeviceDto, DeviceListResponse, EventBatchKind, EventCursor, EventIdInput, EventSource,
-    ForkSessionRequest, ForkSessionResponse, GoalCommandParams, GoalCommandRequest,
-    GoalCommandResponse, GoalRecord, GoalStatus, HealthResponse, HubSnapshotRequired, LoginRequest,
-    LoginResponse, MarkSessionReadRequest, MeResponse, MessageDeleteResponse, MessageStateDto,
+    EventBatchKind, EventCursor, EventIdInput, EventSource, ForkSessionRequest,
+    ForkSessionResponse, GoalCommandParams, GoalCommandRequest, GoalCommandResponse, GoalRecord,
+    GoalStatus, HealthResponse, HubSnapshotRequired, LoginRequest, LoginResponse,
+    MarkSessionReadRequest, MeResponse, MessageDeleteResponse, MessageStateDto,
     MessageStatesRequest, MessageStatesResponse, ModelCatalogResponse, ModelInfo, Origin,
     PROTOCOL_VERSION, PatchSessionRequest, PlanResponseCommandParams, PlanResponseRequest,
     PlanResponseResponse, PromptCommandParams, PromptSession, QueuedPromptActionResponse,
-    RegisterDeviceRequest, RegisterRequest, RegisterResponse, RespondPermissionParams,
-    RespondQuestionParams, RewindSessionRequest, RewindSessionResponse, SearchResponse,
-    SessionConfigCommandParams, SessionDto, SessionListResponse, SessionModeDto,
-    SessionQueueResponse, SessionReadStateResponse, SetSessionModeRequest, SetSessionModeResponse,
+    RegisterRequest, RegisterResponse, RespondPermissionParams, RespondQuestionParams,
+    RewindSessionRequest, RewindSessionResponse, SearchResponse, SessionConfigCommandParams,
+    SessionDto, SessionListResponse, SessionModeDto, SessionQueueResponse,
+    SessionReadStateResponse, SetSessionModeRequest, SetSessionModeResponse,
     SetSessionReadStateRequest, SourceKind, StreamKind, TruncateMessagesRequest,
     UsageSummaryResponse, derive_event_id, methods,
 };
 use berry_store::{
-    DeviceRow, FirstUserOutcome, MachineRow, MessageRow, MessageSearchHit, NewMessage, NewSession,
+    FirstUserOutcome, MachineRow, MessageRow, MessageSearchHit, NewMessage, NewSession,
     RunnerBuildRow, SessionArchiveFilter, SessionListFilter, SessionReadStateRow, SessionRow,
     SessionStateProjection, StoreError, UsageFilter,
 };
@@ -187,8 +187,7 @@ pub fn router(state: AppState) -> Router {
         // brought to one (`runner_builds`).
         .merge(crate::runner_builds::router())
         .route("/api/v1/models", get(list_models))
-        .route("/api/v1/devices", post(register_device).get(list_devices))
-        .route("/api/v1/devices/{id}", delete(delete_device))
+        .merge(crate::devices_http::router())
         .merge(crate::mcp_http::router())
         // Browsers that asked to be woken by a push (`push`).
         .merge(crate::push::router())
@@ -4613,116 +4612,4 @@ async fn list_models(
         updated_at: Some(snap.updated_at),
         current_effort_id: session_effort,
     }))
-}
-
-// ---------------------------------------------------------------------------
-// Devices (push notification registration)
-// ---------------------------------------------------------------------------
-
-/// Maximum `platform` length in characters (`devices.platform` VARCHAR(32)).
-const DEVICE_PLATFORM_MAX_CHARS: usize = 32;
-/// Maximum `pushToken` length in characters (`devices.push_token` VARCHAR(512)).
-const DEVICE_PUSH_TOKEN_MAX_CHARS: usize = 512;
-/// Maximum optional `deviceId` length in characters (`devices.device_id` VARCHAR(128)).
-const DEVICE_ID_MAX_CHARS: usize = 128;
-
-#[derive(Debug, Serialize)]
-struct DeviceResponse {
-    device: DeviceDto,
-}
-
-fn invalid_device(message: impl Into<String>) -> ApiError {
-    ApiError::bad_request("invalid_device", message)
-}
-
-/// `POST /api/v1/devices` -> 200 `{"device": DeviceDto}`.
-///
-/// Client auth only (Admin or User). Body: `{platform, pushToken,
-/// deviceId?}`. `platform` must be 1-32 chars, `pushToken` 1-512 chars,
-/// `deviceId` optional and at most 128 chars; violations are 400
-/// `invalid_device`. Idempotent on `(platform, pushToken)`: registering an
-/// existing token updates `userId`/`deviceId`/`updatedAt` and returns the same
-/// device `id`. User callers bind the device to their own `user_id`; admin
-/// callers register an unowned device (`userId: null`).
-async fn register_device(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    body: Result<Json<RegisterDeviceRequest>, JsonRejection>,
-) -> Result<Json<DeviceResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
-    let req = parse_json(body)?;
-    let platform = req.platform.trim();
-    if platform.is_empty() || platform.chars().count() > DEVICE_PLATFORM_MAX_CHARS {
-        return Err(invalid_device(format!(
-            "platform must be 1-{DEVICE_PLATFORM_MAX_CHARS} characters"
-        )));
-    }
-    let push_token = req.push_token.trim();
-    if push_token.is_empty() || push_token.chars().count() > DEVICE_PUSH_TOKEN_MAX_CHARS {
-        return Err(invalid_device(format!(
-            "pushToken must be 1-{DEVICE_PUSH_TOKEN_MAX_CHARS} characters"
-        )));
-    }
-    let device_id = req
-        .device_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    if let Some(device_id) = device_id
-        && device_id.chars().count() > DEVICE_ID_MAX_CHARS
-    {
-        return Err(invalid_device(format!(
-            "deviceId must be at most {DEVICE_ID_MAX_CHARS} characters"
-        )));
-    }
-    let row = state
-        .store
-        .upsert_device(caller.user_id(), platform, push_token, device_id)
-        .await
-        .map_err(ApiError::from_store)?;
-    Ok(Json(DeviceResponse {
-        device: row.to_dto(),
-    }))
-}
-
-/// `GET /api/v1/devices` -> 200 `{"devices": [DeviceDto...]}`.
-///
-/// User callers see only their own devices; admin callers see all devices.
-async fn list_devices(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Result<Json<DeviceListResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
-    let rows = state
-        .store
-        .list_devices(caller.user_id())
-        .await
-        .map_err(ApiError::from_store)?;
-    Ok(Json(DeviceListResponse {
-        devices: rows.iter().map(DeviceRow::to_dto).collect(),
-    }))
-}
-
-/// `DELETE /api/v1/devices/{id}` -> 204 `No Content`.
-///
-/// A user may delete only their own device; a missing device or one owned by
-/// another user is 404 `device_not_found`. Admin callers may delete any.
-async fn delete_device(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> Result<StatusCode, ApiError> {
-    let caller = require_client(&state, &headers).await?;
-    let deleted = state
-        .store
-        .delete_device(&id, caller.user_id())
-        .await
-        .map_err(ApiError::from_store)?;
-    if !deleted {
-        return Err(ApiError::not_found(
-            "device_not_found",
-            format!("device {id} not found"),
-        ));
-    }
-    Ok(StatusCode::NO_CONTENT)
 }

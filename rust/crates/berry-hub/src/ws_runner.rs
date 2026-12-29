@@ -801,8 +801,16 @@ async fn handle_hello(
         build_sha256: crate::availability::advertised_build_sha256(hello.capabilities.as_ref()),
     };
     // A newly connected runner clears any pending `drain-then-upgrade` hold on
-    // this machine so queued prompts can drain once spool replay finishes.
+    // this machine and advances the pure `berry-domain` handshake state machine.
     state.set_machine_draining(&machine_id, false);
+    let _ = state.advance_runner_handshake(
+        &machine_id,
+        berry_domain::HandshakeEvent::HelloReceived {
+            conn_id,
+            supports_spool_drained: hello.capabilities.as_ref().is_some_and(|c| c.spool_drained),
+            resume_cut_prompts: Vec::new(),
+        },
+    );
     let old = {
         let mut guard = state.runners.write().await;
         guard.insert(machine_id.clone(), handle)

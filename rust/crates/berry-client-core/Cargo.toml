@@ -10,6 +10,7 @@ name = "berry_client_core"
 path = "src/lib.rs"
 
 [dependencies]
+berry-domain = { path = "../berry-domain" }
 berry-protocol = { path = "../berry-protocol" }
 serde.workspace = true
 serde_json.workspace = true

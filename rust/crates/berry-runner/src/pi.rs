@@ -1613,6 +1613,9 @@ impl PiAdapter {
         if let Some(url) = &bridge.url {
             cmd.env("BERRY_PI_MCP_URL", url);
         }
+        if let Some(tok_path) = &bridge.token_path {
+            cmd.env("BERRY_PI_MCP_TOKEN_FILE", tok_path);
+        }
         if let Some(cwd) = &ctx.cwd {
             cmd.current_dir(cwd);
         }
