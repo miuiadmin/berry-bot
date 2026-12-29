@@ -70,42 +70,63 @@ fn get_bool(value: &Value, keys: &[&str]) -> Option<bool> {
         .find_map(|key| value.get(*key).and_then(Value::as_bool))
 }
 
-/// Classify an error message/code into the unified `ErrorRecord.kind`.
+/// Lower-case, with the separators a provider may spell a name with taken
+/// out: `rate_limit`, `rate-limit`, `rateLimit` and `RATE LIMIT` read alike.
+fn folded(text: &str) -> String {
+    text.chars()
+        .filter(|c| !matches!(c, '_' | '-' | ' '))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Classify an error message and its code into the unified `ErrorRecord.kind`.
+///
+/// The message and the code are read alike, however either is spelled. What
+/// the provider calls the error outranks the words of its message for the
+/// two limits, where a message describes the symptom more often than the
+/// cause: Codex says `rateLimit` beside "temporarily overloaded", and
+/// `usageLimit` beside a message that need not say so at all. Read only
+/// through the words, a rate limit went out as `overloaded` or
+/// `provider_error` and a usage limit as `provider_error` (2026-12-29).
 pub fn classify_error_kind(message: &str, code: Option<&str>) -> &'static str {
-    let message = message.to_ascii_lowercase();
-    let code = code.unwrap_or("").to_ascii_lowercase();
+    let message = folded(message);
+    let code = folded(code.unwrap_or(""));
     let has = |needle: &str| message.contains(needle) || code.contains(needle);
-    if has("authentication_failed")
-        || has("authentication_error")
-        || has("invalid_api_key")
-        || has("invalid api key")
+    if has("authenticationfailed")
+        || has("authenticationerror")
+        || has("invalidapikey")
         || has("unauthorized")
         || has("401")
     {
         return "auth";
     }
-    if has("prompt is too long")
-        || has("prompt_too_long")
-        || has("context window")
-        || has("context length")
-        || has("context_length")
-        || has("too many tokens")
+    if has("promptistoolong")
+        || has("prompttoolong")
+        || has("contextwindow")
+        || has("contextlength")
+        || has("toomanytokens")
     {
         return "context_length";
+    }
+    if code.contains("ratelimit") || code.contains("toomanyrequests") || code.contains("429") {
+        return "rate_limit";
+    }
+    if code.contains("usagelimit") {
+        return "usage_limit";
     }
     if has("overloaded") || has("529") {
         return "overloaded";
     }
-    if has("rate limit") || has("rate_limit") || has("too many requests") || has("429") {
+    if has("ratelimit") || has("toomanyrequests") || has("429") {
         return "rate_limit";
     }
-    if has("usage limit") || has("quota") || has("insufficient") {
+    if has("usagelimit") || has("quota") || has("insufficient") {
         return "usage_limit";
     }
-    if has("invalid_request") || has("invalid request") || has("400") {
+    if has("invalidrequest") || has("400") {
         return "invalid_request";
     }
-    if has("timeout") || has("timed out") {
+    if has("timeout") || has("timedout") {
         return "timeout";
     }
     "provider_error"
@@ -541,6 +562,74 @@ impl DiagState {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_name_reads_alike_however_the_provider_spells_it() {
+        use classify_error_kind as kind;
+        for spelled in [
+            "rateLimit",
+            "rate_limit",
+            "rate-limit",
+            "RATE LIMIT",
+            "rate_limit_error",
+        ] {
+            assert_eq!(kind("", Some(spelled)), "rate_limit", "{spelled}");
+        }
+        for spelled in ["usageLimit", "usage_limit", "USAGE-LIMIT"] {
+            assert_eq!(kind("", Some(spelled)), "usage_limit", "{spelled}");
+        }
+        for spelled in ["overloaded_error", "Overloaded", "529"] {
+            assert_eq!(kind("", Some(spelled)), "overloaded", "{spelled}");
+        }
+        for spelled in ["context_length_exceeded", "prompt is too long"] {
+            assert_eq!(kind("", Some(spelled)), "context_length", "{spelled}");
+        }
+        assert_eq!(kind("Invalid API key", None), "auth");
+        assert_eq!(kind("", Some("invalid_request_error")), "invalid_request");
+        assert_eq!(kind("Upstream timed out", None), "timeout");
+    }
+
+    #[test]
+    fn what_the_provider_calls_the_error_outranks_the_words_of_its_message() {
+        // Codex's own verdict beside a message that describes the symptom.
+        assert_eq!(
+            classify_error_kind("temporarily overloaded", Some("rateLimit")),
+            "rate_limit"
+        );
+        assert_eq!(
+            classify_error_kind("You've hit your limit", Some("usageLimit")),
+            "usage_limit"
+        );
+        for spelled in ["usageLimit", "usage_limit", "USAGE-LIMIT"] {
+            assert_eq!(
+                classify_error_kind("temporarily overloaded (529)", Some(spelled)),
+                "usage_limit",
+                "{spelled}"
+            );
+        }
+        assert_eq!(
+            classify_error_kind("", Some("rateLimitExceeded")),
+            "rate_limit"
+        );
+        // Without a code the message is all there is.
+        assert_eq!(
+            classify_error_kind("temporarily overloaded", None),
+            "overloaded"
+        );
+        assert_eq!(
+            classify_error_kind("Rate limit exceeded", None),
+            "rate_limit"
+        );
+        // A code that names nothing specific leaves it to the message.
+        assert_eq!(
+            classify_error_kind("prompt is too long", Some("invalid_request_error")),
+            "context_length"
+        );
+        assert_eq!(
+            classify_error_kind("boom", Some("api_error")),
+            "provider_error"
+        );
+    }
 
     #[test]
     fn claude_api_error_folds_identical_retries() {

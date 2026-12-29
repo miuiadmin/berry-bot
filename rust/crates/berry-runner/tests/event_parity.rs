@@ -801,10 +801,12 @@ fn codex_background_handoff_compaction_and_retry_resolution() {
             "retryAfterMs": 1500
         }),
     );
+    // Codex names the cause (`codexErrorInfo: rateLimit`); its message calls
+    // the server "overloaded". The cause is what the kind says.
     assert!(matches!(
         &retry[0].payload,
         BerryEventPayload::ErrorRetry { error: Some(e), attempt: Some(2), max_attempts: Some(5), retry_after_ms: Some(1500) }
-            if e.id == "codex-error-turn_cb" && e.kind == "overloaded"
+            if e.id == "codex-error-turn_cb" && e.kind == "rate_limit" && e.code.as_deref() == Some("rateLimit")
     ));
     let compact = codex(
         &mut state,
