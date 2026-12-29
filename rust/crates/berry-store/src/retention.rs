@@ -29,6 +29,8 @@ pub struct PruneReport {
     pub bind_codes: u64,
     /// `telemetry_events` rows deleted (G-14).
     pub telemetry_events: u64,
+    /// `model_call_audit` rows deleted (Wave 2 capacity governance).
+    pub model_call_audit: u64,
 }
 
 impl Store {
@@ -73,12 +75,20 @@ impl Store {
             .await?
             .rows_affected();
 
+        // 6. Old model relay call audit rows (Wave 2 capacity governance).
+        let model_call_audit = sqlx::query("DELETE FROM model_call_audit WHERE at_ms < ?")
+            .bind(older_than_ms)
+            .execute(&self.pool)
+            .await?
+            .rows_affected();
+
         Ok(PruneReport {
             events,
             commands,
             auth_tokens,
             bind_codes,
             telemetry_events,
+            model_call_audit,
         })
     }
 

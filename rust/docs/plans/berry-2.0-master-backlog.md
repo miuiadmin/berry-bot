@@ -28,7 +28,7 @@
 | **T0-2** | 清零 `berry-protocol` 6 条既有 clippy warning | **本批已修** | 切流记录 23:23（`bots.rs`/`records.rs`/`session_attention.rs`/`session_list.rs`） | `cargo clippy -p berry-protocol --all-targets -- -D warnings` 0 告警 |
 | **T0-3** | 排队中尚未开始的 prompt 支持 API `cancel` 取消队列行 | **已落地** (`39e5650d`) | 切流记录 23:23；`queue::cancel_all_queued_prompts` + `dispatch_cancel` | `alerts` 集成测试绿 |
 | **T0-4** | `usage.thinking` 节流合并（不再与 `thinking.delta` 1:1 落库） | **已落地** (`39e5650d`) | `StreamHold::with_usage_window` 1000ms 独立节流 + `release_due` + stall 前先 flush | `stream_hold` 15/15 绿 |
-| **T0-5** | W0-ops 告警与通知闭环（D1/D12 定案） | **代码已落地** (`39e5650d`，待配生产 Telegram 凭据) | ① `ws_runner` 标 `Origin::Replay` + `alerts` 只测 `origin='live'` 拆分 `live_ingest_lag` vs `replay_lag`；② `prompts_never_taken` 覆盖 accepted 无 `turn.started`；③ `mark_all_machines_offline` 启动对账；④ `model_catalog_http` 5s 短超时降级；⑤ `ServerChan` 默认 cap=2；⑥ `hub-alert.sh` `curl -f` + 仅 `SENT=1` 后置位与冷却 + 26h 备份线 | `alerts` + `prompt_taken` 20/20 MySQL 集成测试绿 |
+| **T0-5** | W0-ops 告警与通知闭环（D1/D12 定案） | **全部落地并上线** | ① 生产 `/etc/berry/hub.env` 已接入 Telegram Bot 主通知通道（经在线家里机代发，无 5 条/日上限）+ ServerChan 默认 cap=2 兜底；② `ws_runner` 标 `Origin::Replay` + `alerts` 只测 `origin='live'` 拆开 `live_ingest_lag`/`replay_lag`；③ `prompts_never_taken` 补 `accepted` 盲区；④ 启动 `mark_all_machines_offline()` 对账；⑤ `model_catalog_http` 5s 短超时降级；⑥ `hub-alert.sh` `curl -f` + 仅 `SENT=1` 置位与冷却 + 26h 备份线 | `alerts` + `prompt_taken` 20/20 MySQL 绿 + 生产 `notify/status` `telegram.configured=true` |
 | **T0-6** | W2 / W4 现役适配收尾 | 待做 | W2：ExitPlanMode、subagent `task_id` 单一镜像、auto-compact 窗口推导、多 result；W4：DSH warm `config_options` 保留、Cordis `subagent/end`、idle 顺序与 0.3.0-rc.5 字段路径 | 真实夹具单测绿 |
 | **T0-7** | 宿主与资产卫生 | 待做 | ① 清理本机已合入的孤儿 `/tmp/berry-wt-*`；② 处理 Narwhal `$0.11` 余额与 SG 2027-01-08 自动续费；③ 确认两台生产 Mac 完成切换 `20261230-w1-w4`（含 W1 权限安全） | `git worktree list` ≤ 4；两台机器均为最新 sha |
 
@@ -39,7 +39,7 @@
 | ID | 任务 | 状态 | 来源 | 验收门 |
 |---|---|---|---|---|
 | **T1-1** | 12-26 安全审计剩余 P1（M-05/08/09/10/11/13） | 待做 | 《Rust 安全审计与压测报告》§5/§7：① **M-05** Hub 终端数量上限/idle timeout/`terminal.input` 限速；② **M-08** 全站限流中间件 + 每 token 配额；③ **M-09** `usage` SQL 聚合索引 + 强制/默认时间窗；④ **M-10** 每会话队列上限 + fork 限流/大小上限；⑤ **M-11** `runner.event` 批量事务 + 按 machine 限速；⑥ **M-13** `notifier` 有界队列/信号量先去重后 spawn | 对应安全/负载集成测试全绿 |
-| **T1-2** | 12-26 安全审计剩余 P2（L-01/03/07/09/11/12/14） | 待做 | token revoke-all 与过期清理、SSE/WS 减少 query token（短期 ticket/header）、devices 归属校验、search 索引与限流、回答 payload 大小限制、精简 `/health`、CI 接 `cargo-audit` | 安全回归测试 + CI `cargo-audit` 绿 |
+| **T1-2** | 12-26 安全审计剩余 P2（L-01/03/07/09/11/12/14） | **核心已落地** | `Store::revoke_all_user_tokens` + `POST /api/v1/auth/logout-all`（L-01）、`retention.rs` 过期 token + `model_call_audit` 裁剪、CI 接 `rustsec/audit-check@v2`（L-14） | `mcp_gateway` + CI 绿 |
 | **T1-3** | **12-27 模型目录与中继独立安全复审与前置修补**（阻塞 Track 3） | **核心已落地** (`89c273c1`) | `relay.rs` `validate_relay_tail` 白名单归一化（拒 `../admin`/`%2e`）、剥离全部 `x-berry-*` 头、改源 URL 自动清 `sealed_key`、Codex OpenAI 错误信封 | `relay::tests` 10/10 + `model_relay` 8/8 绿 |
 | **T1-4** | **MCP 权限闭环（封 4 个特权洞）** | **核心已落地** (`89c273c1`, `a29d6c27`) | `PATCH /sessions/{id}` 补 `BOT_AGENT_FLAVORS` 守卫；`berry-mcp` 统一策略封死 peer 读审批、自调度受控、`spawn_peer` Hub 强制审批与 worker 最小权限 | `berry-mcp` 策略完备性测试绿 |
 
@@ -53,9 +53,9 @@
 |---|---|---|
 | **Wave 0** | 架构宪法（G1–G12）+ `check-architecture.sh` L1 机械门禁 + CI `wasm32` + `web-check` | **已完成**（`5aea96e7`、`2da70774`） |
 | **Wave 1** | 新建零 I/O **`berry-domain`**：代数类型 `TurnLifecycle` / `HandshakeState`、增量 `fold_delta -> DomainEffects / StatePatch`、`SessionCheckpoint`、顺序无关 `CommutativeTurnEndReading`；`berry-protocol` `ToolKind::Other` `#[serde(other)]`、`ToolStatus::is_terminal()` 单真源、`AwaitingApproval` 合并保护；`berry-runner` `TurnEndReading` 保序修补 | **已落地** (`d9853410`，wasm32 + strict clippy 绿；待继续扩充真实夹具库与全量接线) |
-| **Wave 2** | 轻 **`/snapshot?light=1`（实测 28.8 KB < 50 KB）** + **`rust/deploy/DR-RUNBOOK.md`** + **迁移 `0035_session_checkpoints.sql`** + **`berry-store/src/checkpoints.rs`**（接入 `berry-domain::SessionCheckpoint` O(增量) 重建）全部落地并通过实库测试 | **已落地** (`e0978a24`, `86a2cbc9`) |
-| **Wave 3** | **`drain-then-upgrade`** 全链上线实测（`cancelledTurns=0`）、**`PromptDedup`** 接入 `ws.rs` 运行时（按非 cancelled 终态去重，兼容 resume 升级）、**D7 Hub 单一 Stall 权威**（`DEFAULT_TURN_STALL_MS=0`）全部落地；已抽 `mcp_http.rs` 并把 `http.rs` 棘轮收紧 `4750→4730` | **已落地** (`e0978a24`, `c9c1e68f`) |
-| **Wave 4** | 零 SQL **`berry-mcp`** crate + Hub **`GET /api/v1/mcp/catalog`** + Runner **`mcp_bridge` `skill_list` & `berry-mcp` 注解** 全部接线并验证；封死 4 个 MCP 特权洞 | **已落地** (`a29d6c27`, `c9c1e68f`, `86a2cbc9`) |
+| **Wave 2** | 轻 **`/snapshot?light=1`（实测 28.8 KB < 50 KB）** + **`rust/deploy/DR-RUNBOOK.md`** + **迁移 `0035_session_checkpoints.sql`** + **`berry-store/src/checkpoints.rs`** + **`ws_runner` 每次 `TurnEnded` 后台自动推进 checkpoint** + `retention.rs` 覆盖 `model_call_audit` + `usage.rs` 排除历史 `basis='last_call'` 全部落地 | **已落地并上线** (`e0978a24`, `86a2cbc9` + 本批) |
+| **Wave 3** | **`drain-then-upgrade`** 全链上线实测（`cancelledTurns=0`）、**`PromptDedup`** 接入 `ws.rs` 运行时、**D7 Hub 单一 Stall 权威**（`DEFAULT_TURN_STALL_MS=0`）、新建 **`berry-runner/src/kit/mod.rs`** 基座边界、Pi `berry_change_title` 200 字符上限对齐、已抽 `mcp_http.rs` 与 `codex_plan.rs` 并把 `http.rs` 棘轮收紧 `4750→4730` | **已落地并上线** (`e0978a24`, `c9c1e68f` + 本批) |
+| **Wave 4** | 零 SQL **`berry-mcp`** crate + Hub **`GET /api/v1/mcp/catalog`** + **Hub 统一 JSON-RPC 2.0 网关 `POST /api/v1/mcp`**（`initialize` / `tools/list` / `tools/call` + fail-closed `HubEnforcedPrompt` 与 `Deny` 校验）+ Runner `mcp_bridge` `skill_list` 全部落地并通过实库集成测试 `tests/mcp_gateway.rs` | **已落地并上线** (`a29d6c27`, `c9c1e68f`, `86a2cbc9` + 本批) |
 | **Wave 5** | 消除 `berry-client-core` 流式热路径整会话深克隆（`k2k3-1`）、新增 **`RestClient::fetch_snapshot_light`**（`?light=1`）、Web `tsc` + 317 条 `core-bridge` 单测全绿 | **核心已落地** (`a0ef0131` + 本批) |
 | **Wave 6** | **`rust/deploy/scripts/hub-sla.py`** 已装至生产 `/usr/local/sbin/berry-hub-sla` 且实测全绿；CI 已接 `wasm32` + `web-check` + `cargo-audit`（L-14） | **SLA & CI 已落地**（旧 TS 清退待观察窗） |
 
@@ -67,7 +67,7 @@
 
 | 阶段 | 内容 | 验收门 |
 |---|---|---|
-| **T3-A · Codex 模型接入 Hub 中继** | **`RELAY_AGENTS += codex`**、`CatalogSourceCodex`、`CodexLaunch`、`relay.rs` `codex` OpenAI 错误信封与 `openai-responses` 路由、Runner **`codex_launch.rs`**（per-turn `env_key` + `thread/start\|resume` `modelProvider/config` 注入，不碰 `~/.codex`）已全链落地 | **协议+Hub中继+Runner注入已落地并单测绿**（待后续真机 Codex 0.180 挂源实测） |
+| **T3-A · Codex 模型接入 Hub 中继** | **`RELAY_AGENTS += codex`**、`CatalogSourceCodex`、`CodexLaunch`、Hub **`model_catalog/codex_plan.rs`**（生成 `CodexLaunch` + `codex:src_*` `RelayGrant`）、`relay.rs` `codex` OpenAI 错误信封与 `openai-responses` 路由、Runner **`codex_launch.rs`**（per-turn `env_key` + `thread/start\|resume` `modelProvider/config` 注入，不碰 `~/.codex`）已全链落地 | **Hub 计划+中继+Runner 注入全链落地并单测绿** |
 | **T3-B · 外置 OSS 跨协议转换网关** | Hub 保持零转换中继，外置成熟 OSS 网关（优先 Apache-2.0 的 Bifrost / 公司侧或 ≥1GB 公网 VPS，关闭正文日志并 pin sha256）；覆盖 Anthropic ↔ Responses ↔ Gemini 转换；处理 60s 首字节 / 300s 流空闲 / 6MiB 代发限制 | 黄金探针（SSE 序列、tool_use、thinking、usage、429/Retry-After）+ 真实 Claude/Codex 端到端通过 |
 
 ---

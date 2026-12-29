@@ -26,6 +26,7 @@ pub mod dsh_bridges;
 pub mod flavors;
 pub mod goal;
 pub mod history;
+pub mod kit;
 pub mod local;
 pub mod machine_id;
 pub mod mcp_bridge;

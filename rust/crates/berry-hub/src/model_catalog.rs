@@ -15,6 +15,7 @@
 //!
 //! The plan itself is built in [`plan`].
 
+pub mod codex_plan;
 pub mod plan;
 
 use std::collections::{BTreeMap, HashMap};

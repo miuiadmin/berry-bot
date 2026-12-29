@@ -312,6 +312,20 @@ impl Store {
         Ok(res.rows_affected() > 0)
     }
 
+    /// L-01: revoke every active auth token belonging to `user_id` (`logout-all`).
+    pub async fn revoke_all_user_tokens(&self, user_id: &str) -> Result<u64> {
+        let now = now_ms();
+        let res = sqlx::query(
+            "UPDATE auth_tokens SET revoked_at = ? \
+             WHERE subject_kind = 'user' AND subject_id = ? AND revoked_at IS NULL",
+        )
+        .bind(now)
+        .bind(user_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(res.rows_affected())
+    }
+
     /// Revoke a token by its hash. Returns `true` when a row was newly revoked.
     pub async fn revoke_by_hash(&self, token_hash: &str) -> Result<bool> {
         let now = now_ms();

@@ -63,7 +63,7 @@ export default function berryPiExtension(pi) {
         // object that carries the ui bridge.
         async execute(_toolCallId, params, _third, fourth, fifth) {
             const ctx = fifth && typeof fifth === 'object' && 'ui' in fifth ? fifth : fourth;
-            const title = String((params && params.title) || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+            const title = String((params && params.title) || '').replace(/\s+/g, ' ').trim().slice(0, 200);
             if (!title) {
                 return { content: [{ type: 'text', text: 'Error: title must not be empty' }], details: {} };
             }

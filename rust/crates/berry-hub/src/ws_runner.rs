@@ -1271,6 +1271,23 @@ async fn handle_events(
                         })),
                     )
                     .await;
+                    let is_turn_end =
+                        matches!(&outcome.event.payload, BerryEventPayload::TurnEnded { .. });
+                    if is_turn_end {
+                        // Wave 2 (G4/G5): advance persistent session_checkpoints
+                        // asynchronously off the hot ingest path.
+                        let cp_store = state.store.clone();
+                        let cp_sid = session_id.clone();
+                        tokio::spawn(async move {
+                            if let Err(err) = cp_store.rebuild_session_checkpoint(&cp_sid).await {
+                                tracing::debug!(
+                                    session_id = %cp_sid,
+                                    error = %err,
+                                    "session checkpoint update skipped"
+                                );
+                            }
+                        });
+                    }
                     turn_events.push((session_id, outcome.event));
                 }
                 BerryEventPayload::MessageDelta { .. }

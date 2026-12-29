@@ -1058,7 +1058,13 @@ fn catalog_route_of<'a>(
 
 /// The plan for a session on `machine`.
 pub fn build_model_launch_plan(snap: &Snapshot, input: &PlanInput) -> CatalogPlan {
-    if is_off(snap) || !is_active_for(input.machine, input.agent) {
+    if is_off(snap) {
+        return CatalogPlan::default();
+    }
+    if input.agent == "codex" {
+        return super::codex_plan::codex_plan(snap, input);
+    }
+    if !is_active_for(input.machine, input.agent) {
         return CatalogPlan::default();
     }
     if input.agent == "claude" {

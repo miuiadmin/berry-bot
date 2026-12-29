@@ -172,7 +172,7 @@ fn push_filters(sql: &mut String, binds: &mut Vec<BindValue>, filter: &UsageFilt
 fn accounting_predicate() -> String {
     let basis = jf("basis");
     format!(
-        "COALESCE(JSON_UNQUOTE(CASE WHEN JSON_TYPE({basis}) = 'NULL' THEN NULL ELSE {basis} END), '')          NOT IN ('live','context','estimate','cumulative')"
+        "COALESCE(JSON_UNQUOTE(CASE WHEN JSON_TYPE({basis}) = 'NULL' THEN NULL ELSE {basis} END), '')          NOT IN ('live','context','estimate','cumulative','last_call')"
     )
 }
 
