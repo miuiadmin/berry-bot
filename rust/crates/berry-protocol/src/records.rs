@@ -500,6 +500,78 @@ pub struct SubagentRecord {
     pub elapsed_ms: Option<i64>,
     #[serde(default)]
     pub progress: Option<String>,
+    /// The child's answer text so far, while it is running (cumulative, as
+    /// the agent's own live stream is). Cleared once the subagent is terminal
+    /// and its text is kept as `result`.
+    #[serde(default)]
+    pub live_text: Option<String>,
+    /// The child's reasoning so far, while it is running (cumulative).
+    #[serde(default)]
+    pub live_reasoning: Option<String>,
+}
+
+impl SubagentRecord {
+    /// Fold a later event's record into the one already held.
+    ///
+    /// One rule for every field, shared by the hub's persisted projection and
+    /// the client's state machine: an optional field the later record speaks
+    /// of replaces the one held; a field it leaves out (`None`) keeps what was
+    /// known. `status` follows the event family's implied value when the
+    /// record names none. A terminal record no longer carries live text — its
+    /// text is `result`.
+    pub fn merge_from(&mut self, incoming: &SubagentRecord, implied_status: &str) {
+        if !incoming.agent_id.is_empty() {
+            self.agent_id = incoming.agent_id.clone();
+        }
+        macro_rules! take {
+            ($($field:ident),+ $(,)?) => {
+                $(if incoming.$field.is_some() { self.$field = incoming.$field.clone(); })+
+            };
+        }
+        take!(
+            parent_agent_id,
+            session_id,
+            turn_id,
+            origin,
+            driver,
+            title,
+            prompt,
+            agent_type,
+            model,
+            workflow_id,
+            result,
+            error,
+            tokens,
+            tool_call_id,
+            child_thread_id,
+            native_task_ref,
+            reasoning_effort,
+            agent_path,
+            started_at,
+            completed_at,
+            provenance,
+            confidence,
+            name,
+            mode,
+            stop_reason,
+            structured,
+            elapsed_ms,
+            progress,
+            live_text,
+            live_reasoning,
+        );
+        if !incoming.status.is_empty() {
+            self.status = incoming.status.clone();
+        } else if !implied_status.is_empty() {
+            self.status = implied_status.to_string();
+        } else if self.status.is_empty() {
+            self.status = "unknown".to_string();
+        }
+        if matches!(self.status.as_str(), "completed" | "failed" | "cancelled") {
+            self.live_text = None;
+            self.live_reasoning = None;
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1319,4 +1391,56 @@ pub struct CommandRunRecord {
     pub timestamp: Option<i64>,
     #[serde(default)]
     pub seq: Option<i64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_subagent_record_merges_every_field_and_clears_live_at_terminal() {
+        let mut held = SubagentRecord {
+            agent_id: "ch-1".into(),
+            driver: Some("dsh".into()),
+            mode: Some("continuable".into()),
+            started_at: Some(100),
+            status: "running".into(),
+            live_text: Some("Hel".into()),
+            live_reasoning: Some("Th".into()),
+            ..Default::default()
+        };
+        // A later update speaks only of progress and live text: the fields
+        // it leaves out stay as they were.
+        held.merge_from(
+            &SubagentRecord {
+                agent_id: "ch-1".into(),
+                status: "running".into(),
+                progress: Some("working".into()),
+                live_text: Some("Hello".into()),
+                ..Default::default()
+            },
+            "",
+        );
+        assert_eq!(held.driver.as_deref(), Some("dsh"));
+        assert_eq!(held.mode.as_deref(), Some("continuable"));
+        assert_eq!(held.started_at, Some(100));
+        assert_eq!(held.progress.as_deref(), Some("working"));
+        assert_eq!(held.live_text.as_deref(), Some("Hello"));
+        assert_eq!(held.live_reasoning.as_deref(), Some("Th"));
+
+        // Terminal: the family's implied status lands, and live fields go.
+        held.merge_from(
+            &SubagentRecord {
+                agent_id: "ch-1".into(),
+                result: Some("Hello world".into()),
+                ..Default::default()
+            },
+            "completed",
+        );
+        assert_eq!(held.status, "completed");
+        assert_eq!(held.result.as_deref(), Some("Hello world"));
+        assert_eq!(held.live_text, None);
+        assert_eq!(held.live_reasoning, None);
+        assert_eq!(held.started_at, Some(100));
+    }
 }

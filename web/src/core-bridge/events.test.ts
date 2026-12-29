@@ -1455,6 +1455,41 @@ describe('W1.6 extended events — subagent / workflow / artifact / notice / set
         })
     })
 
+    it('a running subagent streams live text and reasoning as trace rows, replaced in place and dropped at the end', () => {
+        const h = createHubHarness()
+        const base = subagentStartedPayloadFixture.subagent
+        h.hub.handleBerryEvent('s1', fixtureBerryEvent({
+            type: 'subagent.started',
+            subagent: { ...base, liveText: 'reading', liveReasoning: 'thinking' }
+        } as unknown as Record<string, unknown>, { seq: 1, timestamp: 1_000 }))
+        const first = received(h)
+        expect(first.map((e) => e.message!.id)).toEqual(['subagent:sub-1', 'subagent:sub-1:live', 'subagent:sub-1:thinking'])
+        expect(first[1]!.message!.content).toEqual({
+            role: 'agent',
+            content: {
+                type: 'event',
+                data: { type: 'agent-run-trace', agentId: 'sub-1', message: { id: 'live', type: 'message', message: 'reading' } }
+            }
+        })
+        expect((first[2]!.message!.content as Record<string, unknown>).content).toEqual({
+            type: 'event',
+            data: { type: 'agent-run-trace', agentId: 'sub-1', message: { id: 'thinking', type: 'reasoning', message: 'thinking' } }
+        })
+        expect((((first[0]!.message!.content as Record<string, unknown>).content as Record<string, unknown>).data as Record<string, unknown>).activity).toBe('reading')
+
+        h.hub.handleBerryEvent('s1', fixtureBerryEvent({
+            type: 'subagent.updated',
+            subagent: { ...base, status: 'running', liveText: 'reading more\nnext line' }
+        } as unknown as Record<string, unknown>, { seq: 2, timestamp: 1_100 }))
+        const update = received(h).slice(3)
+        expect(update.map((e) => e.message!.id)).toEqual(['subagent:sub-1', 'subagent:sub-1:live'])
+        expect(((update[1]!.message!.content as Record<string, unknown>).content as Record<string, Record<string, unknown>>).data.message).toMatchObject({ message: 'reading more\nnext line' })
+
+        h.hub.handleBerryEvent('s1', fixtureBerryEvent(subagentCompletedPayloadFixture as unknown as Record<string, unknown>, { seq: 3, timestamp: 1_500 }))
+        const cancelled = emitted(h).filter((event) => event.type === 'message-cancelled') as Array<Record<string, unknown>>
+        expect(cancelled.map((event) => event.messageId)).toEqual(['subagent:sub-1:live', 'subagent:sub-1:thinking'])
+    })
+
     it('workflow.* projects a readable event row and removes it on workflow.removed', () => {
         const h = createHubHarness()
         h.hub.handleBerryEvent('s1', fixtureBerryEvent(workflowUpdatedPayloadFixture as unknown as Record<string, unknown>, { seq: 1, timestamp: 1_000 }))

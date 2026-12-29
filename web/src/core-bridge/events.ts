@@ -1350,6 +1350,63 @@ export class CoreEventHub {
         const ts = this.eventTimestamp(event)
         const data = subagentEventData(type, sub, ts)
         this.emitSyntheticMessage(sessionId, `subagent:${agentId}`, ts, this.legacyEventEnvelope(data))
+        this.syncSubagentLive(sessionId, agentId, sub, ts)
+    }
+
+    /**
+     * A running subagent's live answer and reasoning are the child's own
+     * conversation, which the old shell renders as agent-run trace rows
+     * inside its card. Each rides one stable synthetic row, replaced in
+     * place on every update and taken out when the child ends.
+     */
+    private syncSubagentLive(
+        sessionId: string,
+        agentId: string,
+        sub: Record<string, unknown>,
+        ts: number
+    ): void {
+        const status = nonEmptyString(sub.status) ?? ''
+        const terminal = status === 'completed' || status === 'failed'
+            || status === 'cancelled' || status === 'canceled' || status === 'error'
+        if (terminal) {
+            this.clearSubagentLive(sessionId, agentId)
+            return
+        }
+        this.emitSubagentLiveRow(sessionId, agentId, ts, 'live', 'message', nonEmptyString(sub.liveText) ?? nonEmptyString(sub.live_text))
+        this.emitSubagentLiveRow(sessionId, agentId, ts, 'thinking', 'reasoning', nonEmptyString(sub.liveReasoning) ?? nonEmptyString(sub.live_reasoning))
+    }
+
+    private emitSubagentLiveRow(
+        sessionId: string,
+        agentId: string,
+        ts: number,
+        row: 'live' | 'thinking',
+        type: 'message' | 'reasoning',
+        value: string | null
+    ): void {
+        if (value === null) return
+        const id = `subagent:${agentId}:${row}`
+        this.emitSyntheticMessage(sessionId, id, ts, this.legacyEventEnvelope({
+            type: 'agent-run-trace',
+            agentId,
+            message: { id: row, type, message: value }
+        }))
+    }
+
+    private clearSubagentLive(sessionId: string, agentId: string): void {
+        const fingerprints = this.syntheticMap(sessionId)
+        const created = this.syntheticCreatedMap(sessionId)
+        for (const row of ['live', 'thinking'] as const) {
+            const id = `subagent:${agentId}:${row}`
+            if (!fingerprints.has(id)) continue
+            fingerprints.delete(id)
+            created.delete(id)
+            this.emit({
+                type: 'message-cancelled',
+                sessionId,
+                messageId: id
+            } as unknown as SyncEvent)
+        }
     }
 
     private handleWorkflowEvent(sessionId: string, payload: Record<string, unknown>, event: Record<string, unknown>): void {
@@ -1609,6 +1666,30 @@ export class CoreEventHub {
                 id: `subagent:${agentId}`,
                 content: this.legacyEventEnvelope(subagentEventData('subagent.updated', rawSubagent, base + index))
             })
+            const liveText = nonEmptyString(rawSubagent.liveText) ?? nonEmptyString(rawSubagent.live_text)
+            if (liveText) {
+                entries.push({
+                    at: base + index,
+                    id: `subagent:${agentId}:live`,
+                    content: this.legacyEventEnvelope({
+                        type: 'agent-run-trace',
+                        agentId,
+                        message: { id: 'live', type: 'message', message: liveText }
+                    })
+                })
+            }
+            const liveReasoning = nonEmptyString(rawSubagent.liveReasoning) ?? nonEmptyString(rawSubagent.live_reasoning)
+            if (liveReasoning) {
+                entries.push({
+                    at: base + index,
+                    id: `subagent:${agentId}:thinking`,
+                    content: this.legacyEventEnvelope({
+                        type: 'agent-run-trace',
+                        agentId,
+                        message: { id: 'thinking', type: 'reasoning', message: liveReasoning }
+                    })
+                })
+            }
         })
 
         vm.raw.workflows.forEach((rawWorkflow, index) => {
@@ -1818,12 +1899,15 @@ function subagentEventData(type: string, sub: Record<string, unknown>, ts: numbe
         input
     }
     if (type === 'subagent.started') data.startedAt = ts
-    const result = nonEmptyString(sub.result)
-    if (result) data.result = result
-    const error = nonEmptyString(sub.error)
-    if (error) data.error = error
-    else if (status === 'failed') data.error = 'Subagent failed'
-    return data
+            const result = nonEmptyString(sub.result)
+            if (result) data.result = result
+            const error = nonEmptyString(sub.error)
+            if (error) data.error = error
+            else if (status === 'failed') data.error = 'Subagent failed'
+            const liveText = nonEmptyString(sub.liveText) ?? nonEmptyString(sub.live_text)
+            const activity = liveText ? liveText.trim().split('\n').filter((line) => line.trim().length > 0).at(-1) : null
+            if (activity && status === 'running') data.activity = activity.trim().slice(0, 120)
+            return data
 }
 
 function workflowSummaryText(wf: Record<string, unknown>, type: string): string {

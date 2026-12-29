@@ -2348,4 +2348,43 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn a_subagent_snapshot_is_addressed_to_the_parent_and_bounded() {
+        let parsed = parse_stream_event(&json!({
+            "type": "subagent-snapshot",
+            "sessionId": "parent-1",
+            "childId": "child-1",
+            "attemptId": "a1",
+            "text": "working",
+            "reasoning": "why"
+        }));
+        assert_eq!(
+            parsed,
+            Some(StreamEvent::SubagentSnapshot {
+                session_id: "parent-1".into(),
+                child_id: "child-1".into(),
+                attempt_id: "a1".into(),
+                reasoning: Some("why".into()),
+                text: Some("working".into()),
+            })
+        );
+        assert_eq!(parsed.as_ref().map(StreamEvent::session_id), Some("parent-1"));
+        // A child id is required; something must be said.
+        assert!(parse_stream_event(&json!({
+            "type": "subagent-snapshot", "sessionId": "parent-1", "attemptId": "a1", "text": "x"
+        })).is_none());
+        assert!(parse_stream_event(&json!({
+            "type": "subagent-snapshot", "sessionId": "parent-1", "childId": "child-1", "attemptId": "a1"
+        })).is_none());
+        // Bounded in UTF-16 units, as the plugin measures; one more is refused.
+        let at_limit = "汉".repeat(SUBAGENT_SNAPSHOT_MAX);
+        assert!(parse_stream_event(&json!({
+            "type": "subagent-snapshot", "sessionId": "parent-1", "childId": "child-1", "attemptId": "a1", "text": at_limit
+        })).is_some());
+        let over = "汉".repeat(SUBAGENT_SNAPSHOT_MAX + 1);
+        assert!(parse_stream_event(&json!({
+            "type": "subagent-snapshot", "sessionId": "parent-1", "childId": "child-1", "attemptId": "a1", "text": over
+        })).is_none());
+    }
 }

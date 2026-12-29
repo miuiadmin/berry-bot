@@ -5686,4 +5686,121 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn a_dsh_subagent_streams_its_text_into_its_record_and_settles_on_it() {
+        use crate::dsh_bridges::{Notice, StreamEvent};
+        let mut probe = StreamProbe::new();
+        let start = || StreamEvent::Notice {
+            session_id: "native-1".into(),
+            notice: Notice::SubagentStart {
+                child_id: "ch-1".into(),
+                label: Some("worker".into()),
+                mode: None,
+                name: None,
+            },
+        };
+        let snapshot = |text: Option<&str>, reasoning: Option<&str>| {
+            StreamEvent::SubagentSnapshot {
+                session_id: "native-1".into(),
+                child_id: "ch-1".into(),
+                attempt_id: "a1".into(),
+                reasoning: reasoning.map(str::to_string),
+                text: text.map(str::to_string),
+            }
+        };
+        probe.state.apply_stream(start(), &probe.sink);
+        let started = probe.events();
+        assert!(matches!(
+            started.as_slice(),
+            [e] if matches!(&e.payload, BerryEventPayload::SubagentStarted { subagent }
+                if subagent.agent_id == "ch-1" && subagent.title.as_deref() == Some("worker"))
+        ));
+
+        probe
+            .state
+            .apply_stream(snapshot(Some("Help"), Some("Thin")), &probe.sink);
+        let first = probe.events();
+        let record = first
+            .iter()
+            .find_map(|e| match &e.payload {
+                BerryEventPayload::SubagentUpdated { subagent } => Some(subagent.clone()),
+                _ => None,
+            })
+            .expect("subagent.updated");
+        assert_eq!(record.live_text.as_deref(), Some("Help"));
+        assert_eq!(record.live_reasoning.as_deref(), Some("Thin"));
+
+        // An unchanged snapshot says nothing.
+        probe
+            .state
+            .apply_stream(snapshot(Some("Help"), Some("Thin")), &probe.sink);
+        assert!(probe.events().is_empty());
+
+        probe
+            .state
+            .apply_stream(snapshot(Some("Hello"), Some("Thinking")), &probe.sink);
+        let second = probe.events();
+        assert!(matches!(
+            second.as_slice(),
+            [e] if matches!(&e.payload, BerryEventPayload::SubagentUpdated { subagent }
+                if subagent.live_text.as_deref() == Some("Hello")
+                    && subagent.live_reasoning.as_deref() == Some("Thinking"))
+        ));
+
+        probe.state.apply_stream(
+            StreamEvent::Notice {
+                session_id: "native-1".into(),
+                notice: Notice::SubagentEnd {
+                    child_id: "ch-1".into(),
+                    label: Some("worker".into()),
+                    text: Some("tail".into()),
+                    outcome: Some("completed".into()),
+                },
+            },
+            &probe.sink,
+        );
+        let done = probe.events();
+        let completed = done
+            .iter()
+            .find_map(|e| match &e.payload {
+                BerryEventPayload::SubagentCompleted { subagent } => Some(subagent.clone()),
+                _ => None,
+            })
+            .expect("subagent.completed");
+        // The full streamed text wins over the end notice's tail.
+        assert_eq!(completed.result.as_deref(), Some("Hello"));
+        assert_eq!(completed.live_text, None);
+        assert_eq!(completed.live_reasoning, None);
+
+        // A snapshot that trails the end does not reopen the child.
+        probe.state.apply_stream(snapshot(Some("Hello!"), None), &probe.sink);
+        assert!(probe.events().is_empty());
+    }
+
+    #[test]
+    fn a_subagent_snapshot_without_a_catalog_still_records_the_child() {
+        use crate::dsh_bridges::StreamEvent;
+        let mut probe = StreamProbe::new();
+        probe.state.apply_stream(
+            StreamEvent::SubagentSnapshot {
+                session_id: "native-1".into(),
+                child_id: "ch-2".into(),
+                attempt_id: "a1".into(),
+                reasoning: None,
+                text: Some("Working".into()),
+            },
+            &probe.sink,
+        );
+        let events = probe.events();
+        assert!(matches!(
+            events.first().map(|e| &e.payload),
+            Some(BerryEventPayload::SubagentStarted { subagent }) if subagent.agent_id == "ch-2"
+        ));
+        assert!(matches!(
+            events.last().map(|e| &e.payload),
+            Some(BerryEventPayload::SubagentUpdated { subagent })
+                if subagent.live_text.as_deref() == Some("Working")
+        ));
+    }
 }

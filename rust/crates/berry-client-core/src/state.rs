@@ -2428,58 +2428,8 @@ impl SessionState {
         changes: &mut Vec<StateChange>,
     ) {
         let agent_id = incoming.agent_id.clone();
-        let existed = self.subagents.contains_key(&agent_id);
-        let existing = self.subagents.get(&agent_id).cloned().unwrap_or_default();
-        let mut merged = existing.clone();
-        merged.agent_id = agent_id.clone();
-        if incoming.parent_agent_id.is_some() {
-            merged.parent_agent_id = incoming.parent_agent_id.clone();
-        }
-        if incoming.session_id.is_some() {
-            merged.session_id = incoming.session_id.clone();
-        }
-        if incoming.turn_id.is_some() {
-            merged.turn_id = incoming.turn_id.clone();
-        }
-        if incoming.origin.is_some() {
-            merged.origin = incoming.origin.clone();
-        }
-        if incoming.driver.is_some() {
-            merged.driver = incoming.driver.clone();
-        }
-        if incoming.title.is_some() {
-            merged.title = incoming.title.clone();
-        }
-        if incoming.prompt.is_some() {
-            merged.prompt = incoming.prompt.clone();
-        }
-        if incoming.agent_type.is_some() {
-            merged.agent_type = incoming.agent_type.clone();
-        }
-        if incoming.model.is_some() {
-            merged.model = incoming.model.clone();
-        }
-        merged.status = if !incoming.status.is_empty() {
-            incoming.status.clone()
-        } else if !implied_status.is_empty() {
-            implied_status.to_string()
-        } else if existed {
-            existing.status.clone()
-        } else {
-            "unknown".to_string()
-        };
-        if incoming.workflow_id.is_some() {
-            merged.workflow_id = incoming.workflow_id.clone();
-        }
-        if incoming.result.is_some() {
-            merged.result = incoming.result.clone();
-        }
-        if incoming.error.is_some() {
-            merged.error = incoming.error.clone();
-        }
-        if incoming.tokens.is_some() {
-            merged.tokens = incoming.tokens;
-        }
+        let mut merged = self.subagents.get(&agent_id).cloned().unwrap_or_default();
+        merged.merge_from(incoming, implied_status);
         self.subagents.insert(agent_id.clone(), merged.clone());
         changes.push(StateChange::SubagentChanged {
             session_id: self.session_id.clone(),
