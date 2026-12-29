@@ -102,6 +102,10 @@ async fn a_running_turn_outlives_the_connection_and_the_hub_hears_of_it() {
     let hello = support::handshake(&mut ws2).await;
     assert_eq!(hello["capabilities"]["acceptedReceipt"], true, "{hello}");
     assert_eq!(hello["capabilities"]["spoolDrained"], true, "{hello}");
+    assert!(
+        hello["backgroundSessions"].is_array(),
+        "hello names the sessions whose background work is still running: {hello}"
+    );
     let reported = hello["activeTurns"]
         .as_array()
         .expect("hello names its running turns");

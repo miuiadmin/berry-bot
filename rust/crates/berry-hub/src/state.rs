@@ -138,7 +138,11 @@ pub struct ActiveTurn {
 #[derive(Debug, Clone)]
 pub struct PendingSpoolDrain {
     pub machine_id: String,
+    /// Sessions whose turns the hello named: their turns stay open.
     pub alive: Vec<String>,
+    /// Sessions whose background tasks the hello named (their own turns plus
+    /// warm sessions with jobs still running outside any turn).
+    pub background_alive: Vec<String>,
     pub connected_at: i64,
 }
 

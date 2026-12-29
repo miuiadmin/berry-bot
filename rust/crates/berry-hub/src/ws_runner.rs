@@ -519,7 +519,7 @@ async fn handle_spool_drained(
             crate::queue::mark_runner_background_lost(
                 state,
                 &pending.machine_id,
-                &pending.alive,
+                &pending.background_alive,
                 "runner_reconnected",
             )
             .await;
@@ -711,6 +711,14 @@ async fn handle_hello(
         .flatten()
         .map(|turn| turn.session_id.clone())
         .collect();
+    // A warm agent process keeps its background jobs across turns: a session
+    // the hello names there keeps its tasks alive even with no open turn.
+    let mut background_alive = alive.clone();
+    for session_id in hello.background_sessions.iter().flatten() {
+        if !background_alive.contains(session_id) {
+            background_alive.push(session_id.clone());
+        }
+    }
     let signals_spool_drained =
         crate::availability::advertised_spool_drained(hello.capabilities.as_ref());
     if signals_spool_drained && hello.active_turns.is_some() {
@@ -727,14 +735,21 @@ async fn handle_hello(
                 crate::state::PendingSpoolDrain {
                     machine_id: machine_id.clone(),
                     alive,
+                    background_alive,
                     connected_at,
                 },
             );
     } else {
         // A runner that does not signal spool drain (or that reports no turns):
-        // the background tasks alive are only those of the turns it named.
-        crate::queue::mark_runner_background_lost(state, &machine_id, &alive, "runner_reconnected")
-            .await;
+        // the background tasks alive are those of the sessions it named as
+        // running a turn or still running a job outside one.
+        crate::queue::mark_runner_background_lost(
+            state,
+            &machine_id,
+            &background_alive,
+            "runner_reconnected",
+        )
+        .await;
         // The turns it does not report are over, whatever the session still
         // says: what happened while the two were apart is still on its way
         // (the spool replayed after hello), so wait the settle delay. A turn

@@ -1487,21 +1487,27 @@ async fn runner_disconnect_marks_running_background_tasks_lost() {
 
 /// A runner hello that says which turns it is still running.
 async fn connect_runner_running(hub: &Hub, machine_id: &str, running: Value) -> Ws {
+    connect_runner_with_hello(hub, machine_id, json!({"activeTurns": running})).await
+}
+
+/// A runner hello with `extra` fields merged over the base params.
+async fn connect_runner_with_hello(hub: &Hub, machine_id: &str, extra: Value) -> Ws {
     let mut ws = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
         .await
         .expect("connect runner ws");
+    let mut params = json!({
+        "machineId": machine_id,
+        "runnerVersion": "test-runner-0.1.0",
+        "capabilities": {}
+    });
+    if let (Some(obj), Some(extra)) = (params.as_object_mut(), extra.as_object()) {
+        for (key, value) in extra {
+            obj.insert(key.clone(), value.clone());
+        }
+    }
     send_json(
         &mut ws,
-        &json!({
-            "id": "h1",
-            "method": "runner.hello",
-            "params": {
-                "machineId": machine_id,
-                "runnerVersion": "test-runner-0.1.0",
-                "capabilities": {},
-                "activeTurns": running
-            }
-        }),
+        &json!({"id": "h1", "method": "runner.hello", "params": params}),
     )
     .await;
     let resp = recv_response(&mut ws, "h1", WAIT)
@@ -1631,6 +1637,59 @@ async fn a_runner_that_keeps_its_turns_keeps_their_background_tasks_till_its_hel
         .expect("a replaced runner's tasks are lost at the replacing hello");
     assert_eq!(lost["payload"]["reason"], "runner_reconnected");
     assert!(running_background_ids(&client, &hub, &sid).await.is_empty());
+
+    hub.abort();
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_warm_runners_background_task_survives_a_reconnect_its_hello_names() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skipping: BERRY_TEST_MYSQL_URL is not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let session = create_session(&client, &hub, json!({"machineId": "m1"})).await;
+    let sid = session["id"].as_str().unwrap().to_string();
+
+    let mut runner = connect_runner_with_hello(&hub, "m1", json!({"activeTurns": []})).await;
+    start_background_task(&mut runner, "e-bg-w1", "evt-bg-w1", &sid, "bt-w1").await;
+    assert_eq!(running_background_ids(&client, &hub, &sid).await, ["bt-w1"]);
+
+    drop(runner);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+
+    // Back with no turn on the session, but naming it as a warm session with
+    // background work still running: its task stays alive.
+    let runner = connect_runner_with_hello(
+        &hub,
+        "m1",
+        json!({"activeTurns": [], "backgroundSessions": [sid]}),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        find_lost(events(&client, &hub, &sid).await, "bt-w1").is_none(),
+        "a warm session's task is not judged on a reconnect that names it"
+    );
+    assert_eq!(running_background_ids(&client, &hub, &sid).await, ["bt-w1"]);
+    drop(runner);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+
+    // Back without naming it: the task went with whatever happened before.
+    let runner = connect_runner_with_hello(
+        &hub,
+        "m1",
+        json!({"activeTurns": [], "backgroundSessions": []}),
+    )
+    .await;
+    let lost = background_lost_of(&client, &hub, &sid, "bt-w1")
+        .await
+        .expect("a task no longer named as alive is lost at the hello");
+    assert_eq!(lost["payload"]["reason"], "runner_reconnected");
+    assert!(running_background_ids(&client, &hub, &sid).await.is_empty());
+    drop(runner);
 
     hub.abort();
     db.cleanup().await;

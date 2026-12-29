@@ -31264,6 +31264,16 @@
             "null"
           ]
         },
+        "backgroundSessions": {
+          "description": "Sessions that still have a background task running on this runner even\nwith no turn on them: a warm agent process keeps its jobs across turns,\nso a hub must not tombstone them just because a reconnect does not name\na turn for them. Absent on a runner that keeps no such work, and\nignored by a hub that knows nothing of it.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "capabilities": {
           "anyOf": [
             {

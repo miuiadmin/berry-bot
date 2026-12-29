@@ -1794,6 +1794,13 @@ pub struct RunnerHello {
     /// that knows nothing of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_turns: Option<Vec<RunnerActiveTurn>>,
+    /// Sessions that still have a background task running on this runner even
+    /// with no turn on them: a warm agent process keeps its jobs across turns,
+    /// so a hub must not tombstone them just because a reconnect does not name
+    /// a turn for them. Absent on a runner that keeps no such work, and
+    /// ignored by a hub that knows nothing of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_sessions: Option<Vec<String>>,
     /// This runner makes model calls for the hub (`hub.relay_open`): the ones
     /// to a gateway the hub itself cannot reach. Absent on a runner that
     /// cannot, and ignored by a hub that knows nothing of it.
