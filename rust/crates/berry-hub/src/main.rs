@@ -89,15 +89,15 @@ async fn main() -> ExitCode {
     // systemd stops a service with SIGTERM (SIGINT is only the terminal's).
     // Once a stop arrives, WebSockets send a Close frame and SSE streams end
     // instead of being reset when `deploy-hub.sh` swaps the binary. A
-    // watchdog gives connections 2 s to close; a stuck client must not hold a
-    // swap open longer.
+    // watchdog gives connections 1 s to close (Close frames flush in ~300 ms;
+    // an in-flight relayed model answer would otherwise hold the swap open).
     tokio::spawn({
         let shutdown_signal = shutdown_signal.clone();
         async move {
             wait_for_stop_signal().await;
             shutdown_signal.send_replace(true);
-            tokio::time::sleep(Duration::from_secs(2)).await;
-            tracing::warn!("graceful shutdown timed out after 2s; exiting");
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            tracing::warn!("graceful shutdown timed out after 1s; exiting");
             std::process::exit(0);
         }
     });
