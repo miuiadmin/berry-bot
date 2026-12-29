@@ -1101,6 +1101,78 @@ impl AcpTurnState {
                     let _ = events.send(event);
                 }
             }
+            StreamEvent::SubagentTool {
+                child_id,
+                call_id,
+                name,
+                input,
+                ..
+            } => {
+                self.start_dsh_subagent(&child_id, None, None, None, None, events);
+                let now = crate::turn::now_ms();
+                let tool_id = format!("subagent:{child_id}:{call_id}");
+                let title = name.clone().filter(|name| !name.trim().is_empty());
+                let semantic = acp_canonical_tool(title.as_deref().unwrap_or(""), title.as_deref());
+                let record = ToolCallRecord {
+                    call_id: tool_id.clone(),
+                    native_call_id: Some(call_id.clone()),
+                    name: title.clone(),
+                    native_name: title.clone(),
+                    title,
+                    kind: map_tool_name_kind(&semantic),
+                    status: ToolStatus::InProgress,
+                    input: input.clone(),
+                    agent_id: Some(child_id.clone()),
+                    started_at: Some(now),
+                    ..Default::default()
+                };
+                self.tools.insert(tool_id.clone(), record.clone());
+                let _ = events.send(
+                    AdapterEvent::new(BerryEventPayload::ToolStarted { tool: record })
+                        .with_item(tool_id),
+                );
+            }
+            StreamEvent::SubagentToolResult {
+                child_id,
+                call_id,
+                is_error,
+                output,
+                ..
+            } => {
+                self.start_dsh_subagent(&child_id, None, None, None, None, events);
+                let now = crate::turn::now_ms();
+                let tool_id = format!("subagent:{child_id}:{call_id}");
+                let mut record = self.tools.get(&tool_id).cloned().unwrap_or_else(|| {
+                    ToolCallRecord {
+                        call_id: tool_id.clone(),
+                        native_call_id: Some(call_id.clone()),
+                        agent_id: Some(child_id.clone()),
+                        started_at: Some(now),
+                        ..Default::default()
+                    }
+                });
+                record.status = if is_error {
+                    ToolStatus::Failed
+                } else {
+                    ToolStatus::Completed
+                };
+                record.completed_at = Some(now);
+                if let Some(output) = output {
+                    record.output = Some(Value::String(output.clone()));
+                    if is_error {
+                        record.error = Some(output);
+                    }
+                } else if is_error {
+                    record.error = Some("tool failed".to_string());
+                }
+                self.tools.insert(tool_id.clone(), record.clone());
+                let payload = if is_error {
+                    BerryEventPayload::ToolFailed { tool: record }
+                } else {
+                    BerryEventPayload::ToolCompleted { tool: record }
+                };
+                let _ = events.send(AdapterEvent::new(payload).with_item(tool_id));
+            }
             StreamEvent::End {
                 attempt_id,
                 committed,
@@ -5838,6 +5910,58 @@ mod tests {
             Some(BerryEventPayload::SubagentUpdated { subagent })
                 if subagent.live_text.as_deref() == Some("Working")
         ));
+    }
+
+    #[test]
+    fn a_dsh_subagents_tool_call_is_traced_under_its_record() {
+        use crate::dsh_bridges::StreamEvent;
+        let mut probe = StreamProbe::new();
+        probe.state.apply_stream(
+            StreamEvent::SubagentTool {
+                session_id: "native-1".into(),
+                child_id: "ch-4".into(),
+                call_id: "call-1".into(),
+                name: Some("bash".into()),
+                input: Some(json!({"cmd": "ls"})),
+            },
+            &probe.sink,
+        );
+        let started = probe.events();
+        let tool = started
+            .iter()
+            .find_map(|e| match &e.payload {
+                BerryEventPayload::ToolStarted { tool } => Some(tool.clone()),
+                _ => None,
+            })
+            .expect("tool.started");
+        assert_eq!(tool.agent_id.as_deref(), Some("ch-4"));
+        assert_eq!(tool.call_id, "subagent:ch-4:call-1");
+        assert_eq!(tool.native_call_id.as_deref(), Some("call-1"));
+        assert_eq!(tool.name.as_deref(), Some("bash"));
+        assert_eq!(tool.input, Some(json!({"cmd": "ls"})));
+        assert_eq!(tool.status, ToolStatus::InProgress);
+
+        probe.state.apply_stream(
+            StreamEvent::SubagentToolResult {
+                session_id: "native-1".into(),
+                child_id: "ch-4".into(),
+                call_id: "call-1".into(),
+                is_error: false,
+                output: Some("file.txt".into()),
+            },
+            &probe.sink,
+        );
+        let done = probe.events();
+        let tool = done
+            .iter()
+            .find_map(|e| match &e.payload {
+                BerryEventPayload::ToolCompleted { tool } => Some(tool.clone()),
+                _ => None,
+            })
+            .expect("tool.completed");
+        assert_eq!(tool.call_id, "subagent:ch-4:call-1");
+        assert_eq!(tool.status, ToolStatus::Completed);
+        assert_eq!(tool.output, Some(serde_json::Value::String("file.txt".into())));
     }
 
     #[test]

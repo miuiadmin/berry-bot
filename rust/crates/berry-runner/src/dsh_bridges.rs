@@ -894,6 +894,22 @@ pub enum StreamEvent {
         reasoning: Option<String>,
         text: Option<String>,
     },
+    /// A subagent child's tool call began (`tool/call` of the child session).
+    SubagentTool {
+        session_id: String,
+        child_id: String,
+        call_id: String,
+        name: Option<String>,
+        input: Option<Value>,
+    },
+    /// A subagent child's tool call ended (`tool/result` of the child session).
+    SubagentToolResult {
+        session_id: String,
+        child_id: String,
+        call_id: String,
+        is_error: bool,
+        output: Option<String>,
+    },
     /// The attempt settled durably (`committed`) or failed / was cancelled
     /// (`abandoned`).
     End {
@@ -917,6 +933,8 @@ impl StreamEvent {
         match self {
             StreamEvent::Snapshot { session_id, .. }
             | StreamEvent::SubagentSnapshot { session_id, .. }
+            | StreamEvent::SubagentTool { session_id, .. }
+            | StreamEvent::SubagentToolResult { session_id, .. }
             | StreamEvent::End { session_id, .. }
             | StreamEvent::Notice { session_id, .. }
             | StreamEvent::SteerEndpoint { session_id, .. } => session_id,
@@ -1117,6 +1135,40 @@ pub fn parse_stream_event(raw: &Value) -> Option<StreamEvent> {
                 attempt_id,
                 reasoning,
                 text,
+            })
+        }
+        ("subagent-tool", raw) => {
+            let child_id = bounded(raw.get("childId")?, 128)?;
+            let call_id = bounded(raw.get("callId")?, 128)?;
+            let name = optional_short(raw.get("name"), 120)?;
+            let input = raw
+                .get("input")
+                .filter(|value| value.is_object() || value.is_array())
+                .filter(|value| {
+                    serde_json::to_string(value)
+                        .map(|text| text.len() <= 8192)
+                        .unwrap_or(false)
+                })
+                .cloned();
+            Some(StreamEvent::SubagentTool {
+                session_id,
+                child_id,
+                call_id,
+                name,
+                input,
+            })
+        }
+        ("subagent-tool-result", raw) => {
+            let child_id = bounded(raw.get("childId")?, 128)?;
+            let call_id = bounded(raw.get("callId")?, 128)?;
+            let is_error = raw.get("isError").and_then(Value::as_bool).unwrap_or(false);
+            let output = optional_bounded(raw.get("output"), 8000)?;
+            Some(StreamEvent::SubagentToolResult {
+                session_id,
+                child_id,
+                call_id,
+                is_error,
+                output,
             })
         }
         ("end", raw) => {
@@ -2347,6 +2399,68 @@ mod tests {
                 400
             );
         }
+    }
+
+    #[test]
+    fn a_subagent_tool_frame_is_addressed_to_the_parent_and_bounded() {
+        let call = parse_stream_event(&json!({
+            "type": "subagent-tool",
+            "sessionId": "parent-1",
+            "childId": "child-1",
+            "callId": "call-1",
+            "name": "bash",
+            "input": {"cmd": "ls"}
+        }));
+        assert_eq!(
+            call,
+            Some(StreamEvent::SubagentTool {
+                session_id: "parent-1".into(),
+                child_id: "child-1".into(),
+                call_id: "call-1".into(),
+                name: Some("bash".into()),
+                input: Some(json!({"cmd": "ls"})),
+            })
+        );
+        assert_eq!(call.as_ref().map(StreamEvent::session_id), Some("parent-1"));
+        let result = parse_stream_event(&json!({
+            "type": "subagent-tool-result",
+            "sessionId": "parent-1",
+            "childId": "child-1",
+            "callId": "call-1",
+            "isError": true,
+            "output": "boom"
+        }));
+        assert_eq!(
+            result,
+            Some(StreamEvent::SubagentToolResult {
+                session_id: "parent-1".into(),
+                child_id: "child-1".into(),
+                call_id: "call-1".into(),
+                is_error: true,
+                output: Some("boom".into()),
+            })
+        );
+        // A child id and a call id are required; an oversized input is dropped
+        // rather than refusing the whole frame.
+        assert!(parse_stream_event(&json!({
+            "type": "subagent-tool", "sessionId": "parent-1", "callId": "call-1", "name": "bash"
+        })).is_none());
+        assert!(parse_stream_event(&json!({
+            "type": "subagent-tool-result", "sessionId": "parent-1", "childId": "child-1"
+        })).is_none());
+        let huge = "x".repeat(9000);
+        assert!(matches!(
+            parse_stream_event(&json!({
+                "type": "subagent-tool", "sessionId": "parent-1", "childId": "child-1",
+                "callId": "call-1", "name": "bash", "input": {"cmd": huge}
+            })),
+            Some(StreamEvent::SubagentTool { input: None, .. })
+        ));
+        let over_output = "x".repeat(8001);
+        assert!(parse_stream_event(&json!({
+            "type": "subagent-tool-result", "sessionId": "parent-1", "childId": "child-1",
+            "callId": "call-1", "output": over_output
+        })).is_none());
     }
 
     #[test]

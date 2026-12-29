@@ -1490,6 +1490,77 @@ describe('W1.6 extended events — subagent / workflow / artifact / notice / set
         expect(cancelled.map((event) => event.messageId)).toEqual(['subagent:sub-1:live', 'subagent:sub-1:thinking'])
     })
 
+    it('a subagent child\'s tool call and result project as agent-run-trace rows under its card', () => {
+        const h = createHubHarness()
+        h.hub.handleBerryEvent('s1', fixtureBerryEvent({
+            type: 'tool.started',
+            tool: {
+                callId: 'subagent:sub-2:call-1',
+                nativeCallId: 'call-1',
+                name: 'bash',
+                title: 'bash',
+                status: 'in_progress',
+                input: { cmd: 'ls' },
+                agentId: 'sub-2'
+            }
+        } as unknown as Record<string, unknown>, { seq: 1, timestamp: 1_000 }))
+        const started = received(h)
+        expect(started.map((e) => e.message!.id)).toEqual(['subagent:sub-2:tool:subagent:sub-2:call-1'])
+        expect(started[0]!.message!.content).toEqual({
+            role: 'agent',
+            content: {
+                type: 'event',
+                data: {
+                    type: 'agent-run-trace',
+                    agentId: 'sub-2',
+                    message: {
+                        id: 'subagent:sub-2:call-1',
+                        type: 'tool-call',
+                        callId: 'subagent:sub-2:call-1',
+                        name: 'bash',
+                        input: { cmd: 'ls' }
+                    }
+                }
+            }
+        })
+
+        h.hub.handleBerryEvent('s1', fixtureBerryEvent({
+            type: 'tool.completed',
+            tool: {
+                callId: 'subagent:sub-2:call-1',
+                nativeCallId: 'call-1',
+                name: 'bash',
+                title: 'bash',
+                status: 'completed',
+                input: { cmd: 'ls' },
+                output: 'file.txt',
+                agentId: 'sub-2'
+            }
+        } as unknown as Record<string, unknown>, { seq: 2, timestamp: 1_200 }))
+        const all = received(h)
+        expect(all.map((e) => e.message!.id)).toEqual([
+            'subagent:sub-2:tool:subagent:sub-2:call-1',
+            'subagent:sub-2:tool-result:subagent:sub-2:call-1'
+        ])
+        expect(all[1]!.message!.content).toEqual({
+            role: 'agent',
+            content: {
+                type: 'event',
+                data: {
+                    type: 'agent-run-trace',
+                    agentId: 'sub-2',
+                    message: {
+                        id: 'subagent:sub-2:call-1:result',
+                        type: 'tool-call-result',
+                        callId: 'subagent:sub-2:call-1',
+                        output: 'file.txt',
+                        is_error: false
+                    }
+                }
+            }
+        })
+    })
+
     it('workflow.* projects a readable event row and removes it on workflow.removed', () => {
         const h = createHubHarness()
         h.hub.handleBerryEvent('s1', fixtureBerryEvent(workflowUpdatedPayloadFixture as unknown as Record<string, unknown>, { seq: 1, timestamp: 1_000 }))

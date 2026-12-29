@@ -859,7 +859,26 @@ export class CoreEventHub {
         const record: Record<string, unknown> | null = viewTool && payloadTool
             ? { ...payloadTool, ...(viewTool as unknown as Record<string, unknown>) }
             : ((viewTool ?? payloadTool) as unknown as Record<string, unknown> | null)
-        if (record) this.emitToolMessages(sessionId, record, this.eventTimestamp(event))
+        if (!record) return
+        const timestamp = this.eventTimestamp(event)
+        const agentId = subagentToolAgentId(record)
+        if (agentId) this.emitSubagentToolTrace(sessionId, agentId, record, timestamp)
+        else this.emitToolMessages(sessionId, record, timestamp)
+    }
+
+    /** A subagent's own tool call/result, as trace rows of its agent-run card. */
+    private emitSubagentToolTrace(
+        sessionId: string,
+        agentId: string,
+        toolRecord: Record<string, unknown>,
+        timestamp: number
+    ): void {
+        const rows = subagentToolTraceRows(agentId, toolRecord)
+        if (!rows) return
+        this.emitSyntheticMessage(sessionId, rows.call.id, timestamp, this.legacyEventEnvelope(rows.call.content))
+        if (rows.result) {
+            this.emitSyntheticMessage(sessionId, rows.result.id, timestamp, this.legacyEventEnvelope(rows.result.content))
+        }
     }
 
     private emitToolMessages(sessionId: string, toolRecord: Record<string, unknown>, timestamp: number): void {
@@ -1565,6 +1584,18 @@ export class CoreEventHub {
             // call row is already where the page put it — the moment it began,
             // read from the log — and seating it here at a later moment would
             // move it under the reader; so it is the page's to place.
+            const agentId = subagentToolAgentId(tool)
+            if (agentId) {
+                const rows = subagentToolTraceRows(agentId, tool)
+                if (!rows) return
+                if (timing.startedSeen !== false) {
+                    entries.push({ at: callAt, id: rows.call.id, content: this.legacyEventEnvelope(rows.call.content) })
+                }
+                if (rows.result) {
+                    entries.push({ at: resultAt, id: rows.result.id, content: this.legacyEventEnvelope(rows.result.content) })
+                }
+                return
+            }
             if (timing.startedSeen !== false) {
                 const call = projectToolCallMessage(tool, callAt)
                 if (call) entries.push({ at: callAt, id: call.id, content: call.content as Record<string, unknown>, text: call.text })
@@ -1749,6 +1780,68 @@ export class CoreEventHub {
 // ---------------------------------------------------------------------------
 // Pure event-shape helpers (W1.6 extended event projection)
 // ---------------------------------------------------------------------------
+
+/** The subagent a ToolCallRecord belongs to, when it is a child's tool. */
+function subagentToolAgentId(tool: unknown): string | null {
+    if (!isRecord(tool)) return null
+    return nonEmptyString(tool.agentId) ?? nonEmptyString(tool.agent_id)
+}
+
+type SubagentToolTraceRow = { id: string; content: Record<string, unknown> }
+
+/**
+ * A subagent child's tool call and its outcome as legacy agent-run-trace
+ * messages: the old shell renders them as tool blocks inside the card of the
+ * subagent they belong to. The call id is the protocol's (already unique
+ * across parent and child); ids keep the call and its result apart.
+ */
+function subagentToolTraceRows(
+    agentId: string,
+    inputTool: unknown
+): { call: SubagentToolTraceRow; result: SubagentToolTraceRow | null } | null {
+    if (!isRecord(inputTool)) return null
+    const tool = inputTool
+    const callId = nonEmptyString(tool.callId)
+    if (!callId) return null
+    const name = nonEmptyString(tool.name) ?? nonEmptyString(tool.title) ?? nonEmptyString(tool.nativeName) ?? 'tool'
+    const input = tool.input === undefined || tool.input === null ? {} : tool.input
+    const call: SubagentToolTraceRow = {
+        id: `subagent:${agentId}:tool:${callId}`,
+        content: {
+            type: 'agent-run-trace',
+            agentId,
+            message: { id: callId, type: 'tool-call', callId, name, input }
+        }
+    }
+    const status = (nonEmptyString(tool.status) ?? '').toLowerCase()
+    const hasOutput = tool.output !== undefined && tool.output !== null
+    const error = nonEmptyString(tool.error)
+    let resultPayload: { output: unknown; isError: boolean } | null = null
+    if (status === 'failed') {
+        resultPayload = { output: error ?? (hasOutput ? tool.output : 'Tool failed'), isError: true }
+    } else if (status === 'completed') {
+        resultPayload = { output: hasOutput ? tool.output : (error ?? ''), isError: false }
+    } else if (status === 'cancelled' || status === 'canceled' || status === 'interrupted') {
+        resultPayload = { output: hasOutput ? tool.output : (error ?? status), isError: false }
+    }
+    const result: SubagentToolTraceRow | null = resultPayload
+        ? {
+            id: `subagent:${agentId}:tool-result:${callId}`,
+            content: {
+                type: 'agent-run-trace',
+                agentId,
+                message: {
+                    id: `${callId}:result`,
+                    type: 'tool-call-result',
+                    callId,
+                    output: resultPayload.output,
+                    is_error: resultPayload.isError
+                }
+            }
+        }
+        : null
+    return { call, result }
+}
 
 function formatErrorRecord(err: Record<string, unknown>): string {
     const message = typeof err.message === 'string' && err.message.trim().length > 0 ? err.message.trim() : null

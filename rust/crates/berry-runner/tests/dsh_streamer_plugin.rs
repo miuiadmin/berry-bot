@@ -40,6 +40,8 @@ try {
     stream({ agent: child, frame: { type: 'chunk', attemptId: 'a1', chunk: { type: 'text-delta', text: 'Hello ' } } })
     stream({ agent: child, frame: { type: 'chunk', attemptId: 'a1', chunk: { type: 'reasoning-delta', text: 'why' } } })
     stream({ agent: child, frame: { type: 'chunk', attemptId: 'a1', chunk: { type: 'text-delta', text: 'world' } } })
+    sessionEvent({ id: 'child-1' }, { type: 'tool/call', data: { callId: 'call-1', name: 'bash', arguments: '{"cmd":"ls"}' } })
+    sessionEvent({ id: 'child-1' }, { type: 'tool/result', data: { message: { toolCallId: 'call-1', isError: false, content: [{ type: 'text', text: 'out' }] } } })
     stream({ agent: child, frame: { type: 'end', attemptId: 'a1', outcome: { kind: 'committed', eventType: 'assistant/message' } } })
     // The main conversation's own attempt still streams as a plain snapshot.
     stream({ agent: main, frame: { type: 'start', attemptId: 'm1' } })
@@ -207,6 +209,30 @@ async fn a_subagents_stream_rides_the_parent_bridge_as_subagent_snapshots() {
     assert!(
         child.iter().all(|(session_id, ..)| *session_id == "acp-native-1"),
         "no child snapshot is addressed to the child session"
+    );
+    assert!(
+        snapshots.iter().any(|event| matches!(
+            event,
+            StreamEvent::SubagentTool { session_id, child_id, call_id, name, input }
+                if session_id == "acp-native-1"
+                    && child_id == "child-1"
+                    && call_id == "call-1"
+                    && name.as_deref() == Some("bash")
+                    && input.as_ref() == Some(&serde_json::json!({"cmd": "ls"}))
+        )),
+        "the child's tool call reaches the parent: {snapshots:?}"
+    );
+    assert!(
+        snapshots.iter().any(|event| matches!(
+            event,
+            StreamEvent::SubagentToolResult { session_id, child_id, call_id, is_error, output }
+                if session_id == "acp-native-1"
+                    && child_id == "child-1"
+                    && call_id == "call-1"
+                    && !is_error
+                    && output.as_deref() == Some("out")
+        )),
+        "the child's tool result reaches the parent: {snapshots:?}"
     );
     let main = snapshots
         .iter()

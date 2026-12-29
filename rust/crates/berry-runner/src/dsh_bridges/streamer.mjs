@@ -488,6 +488,23 @@ export function apply(ctx) {
         }
     }
 
+    // The tool call's input as the trace renders it: DSH sends arguments as a
+    // JSON string; keep it parseable and bounded.
+    function toolArguments(value) {
+        if (value === undefined || value === null) return {}
+        if (typeof value === 'string') {
+            try {
+                const parsed = JSON.parse(value)
+                if (parsed && typeof parsed === 'object') {
+                    return boundedJson(parsed, 8000) ?? { raw: value.slice(0, 8000) }
+                }
+            } catch {}
+            return { raw: value.slice(0, 8000) }
+        }
+        if (typeof value === 'object') return boundedJson(value, 8000) ?? {}
+        return { value: String(value).slice(0, 2000) }
+    }
+
     function contentText(value) {
         if (typeof value === 'string') return value
         if (Array.isArray(value)) {
@@ -588,7 +605,19 @@ export function apply(ctx) {
                 }
             } else if (event.type === 'tool/call') {
                 const callId = callIdOf(data)
-                if (callId && !runningTools.has(sessionId + '\n' + callId)) {
+                const child = subagentChildren.get(sessionId)
+                if (callId && child) {
+                    // A child's tool call is the child's trace, not the
+                    // parent's: addressed to the parent, marked with the child.
+                    enqueue({
+                        type: 'subagent-tool',
+                        sessionId: child.parentSessionId,
+                        childId: sessionId,
+                        callId,
+                        name: shortText(data.name, 120) || '',
+                        input: toolArguments(data.arguments),
+                    })
+                } else if (callId && !runningTools.has(sessionId + '\n' + callId)) {
                     const key = sessionId + '\n' + callId
                     const tool = {
                         key,
@@ -601,7 +630,22 @@ export function apply(ctx) {
                 }
             } else if (event.type === 'tool/result') {
                 const callId = callIdOf(data)
-                if (callId) {
+                const child = subagentChildren.get(sessionId)
+                if (callId && child) {
+                    const message = data.message && typeof data.message === 'object' ? data.message : data
+                    const isError = message.isError === true || data.isError === true
+                        || Boolean(data.error && typeof data.error === 'object')
+                    const output = shortText(contentText(message.content ?? data.content), 8000) || ''
+                    enqueue({
+                        type: 'subagent-tool-result',
+                        sessionId: child.parentSessionId,
+                        childId: sessionId,
+                        callId,
+                        isError,
+                        output,
+                    })
+                    clearRunningTool(sessionId + '\n' + callId)
+                } else if (callId) {
                     const meta = boundedJson(data.meta, 4000)
                     const err = data.error && typeof data.error === 'object' ? data.error : null
                     if (meta !== undefined || err) {
