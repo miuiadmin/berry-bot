@@ -689,6 +689,60 @@ impl Store {
         Ok(out)
     }
 
+    /// The journal seqs of one session's tool boundary events
+    /// (`tool.started` / `tool.completed` / `tool.failed` / `tool.cancelled`)
+    /// in an open seq interval, newest first or oldest first, without the
+    /// payloads. A timeline page uses these to find the seq span it has to
+    /// fold: every tool row the page can show has a boundary event (a call
+    /// row its `tool.started`, a result row its terminal event), so reading
+    /// every `tool.*` event of the whole session just to show its newest
+    /// page is wasted work — a 1,800-call session carries ~10 MB of them and
+    /// spent half a second on every open (2026-12-29).
+    pub async fn list_tool_boundary_seqs(
+        &self,
+        session_id: &str,
+        epoch: i64,
+        after_excl: Option<i64>,
+        before_excl: Option<i64>,
+        newest_first: bool,
+        limit: i64,
+    ) -> Result<Vec<i64>> {
+        let mut sql = String::from(
+            "SELECT seq FROM session_events \
+             WHERE session_id = ? AND epoch = ? \
+               AND event_type IN ('tool.started', 'tool.completed', 'tool.failed', 'tool.cancelled')",
+        );
+        if after_excl.is_some() {
+            sql.push_str(" AND seq > ?");
+        }
+        if before_excl.is_some() {
+            sql.push_str(" AND seq < ?");
+        }
+        sql.push_str(if newest_first {
+            " ORDER BY seq DESC LIMIT ?"
+        } else {
+            " ORDER BY seq ASC LIMIT ?"
+        });
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(session_id)
+            .bind(epoch);
+        if let Some(after) = after_excl {
+            query = query.bind(after);
+        }
+        if let Some(before) = before_excl {
+            query = query.bind(before);
+        }
+        let rows = query
+            .bind(limit.clamp(1, 50_000))
+            .fetch_all(&self.pool)
+            .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            out.push(row.try_get("seq")?);
+        }
+        Ok(out)
+    }
+
     /// How many times the silence of one turn was already spoken of — by the
     /// runner or by the hub — and when the last of those lines was said.
     pub async fn turn_stall_notices(

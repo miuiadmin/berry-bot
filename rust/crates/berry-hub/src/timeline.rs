@@ -348,19 +348,16 @@ pub async fn read(
         )
         .await?;
     let notices_truncated = notice_events.len() as i64 >= row_fetch;
-    let tool_budget = TOOL_EVENT_BUDGET.max(row_fetch);
-    let tool_events = store
-        .list_transcript_events_by_seq(
-            &session.id,
-            epoch,
-            TranscriptKinds::Tools,
-            after_seq,
-            before_seq,
-            !forward,
-            tool_budget,
-        )
-        .await?;
-    let tools_truncated = tool_events.len() as i64 >= tool_budget;
+    let (tool_events, tools_truncated) = load_tool_events(
+        store,
+        &session.id,
+        epoch,
+        after_seq,
+        before_seq,
+        forward,
+        row_fetch,
+    )
+    .await?;
 
     let mut candidates: Vec<TimelineRow> = Vec::new();
     for row in message_rows {
@@ -425,6 +422,99 @@ pub async fn read(
 
 fn in_bounds(seq: i64, after: Option<i64>, before: Option<i64>) -> bool {
     after.is_none_or(|a| seq > a) && before.is_none_or(|b| seq < b)
+}
+
+/// The smallest boundary scan one page starts with; a runner whose terminal
+/// event repeats (`dsh` `tool.completed`) doubles it until the scan names a
+/// whole page's worth of calls.
+const TOOL_BOUNDARY_SCAN_MIN: i64 = 32;
+
+/// Read only the tool events a page can show. Every timeline tool row has a
+/// boundary event behind it — a call row its `tool.started`, a result row its
+/// terminal event — so the boundary seqs give the narrowest seq span that can
+/// hold the page's tool rows; the full `tool.*` read is confined to that span
+/// instead of scanning the session's whole tool history (a session with
+/// ~1,800 calls carried ~10 MB of tool events and spent ~0.5 s on every
+/// timeline page, even `limit=20`, 2026-12-29). Returns the events and whether
+/// tool rows beyond the read span may exist.
+async fn load_tool_events(
+    store: &berry_store::Store,
+    session_id: &str,
+    epoch: i64,
+    after_seq: Option<i64>,
+    before_seq: Option<i64>,
+    forward: bool,
+    row_fetch: i64,
+) -> Result<(Vec<TranscriptEventRow>, bool), StoreError> {
+    let tool_budget = TOOL_EVENT_BUDGET.max(row_fetch);
+    let needed_calls = row_fetch.max(1) as usize;
+    let mut boundary_limit = row_fetch
+        .saturating_mul(2)
+        .clamp(TOOL_BOUNDARY_SCAN_MIN, tool_budget);
+    loop {
+        let mut boundaries = store
+            .list_tool_boundary_seqs(
+                session_id,
+                epoch,
+                after_seq,
+                before_seq,
+                !forward,
+                boundary_limit.saturating_add(1),
+            )
+            .await?;
+        let truncated = boundaries.len() as i64 > boundary_limit;
+        if truncated {
+            boundaries.truncate(boundary_limit as usize);
+        }
+        let Some(edge_seq) = boundaries.last().copied() else {
+            // No boundary event in reach: no tool row can be produced.
+            return Ok((Vec::new(), false));
+        };
+        let (tool_after, tool_before) = if forward {
+            (
+                after_seq,
+                Some(match before_seq {
+                    Some(before) => before.min(edge_seq.saturating_add(1)),
+                    None => edge_seq.saturating_add(1),
+                }),
+            )
+        } else {
+            (
+                Some(match after_seq {
+                    Some(after) => after.max(edge_seq.saturating_sub(1)),
+                    None => edge_seq.saturating_sub(1),
+                }),
+                before_seq,
+            )
+        };
+        let events = store
+            .list_transcript_events_by_seq(
+                session_id,
+                epoch,
+                TranscriptKinds::Tools,
+                tool_after,
+                tool_before,
+                !forward,
+                tool_budget,
+            )
+            .await?;
+        let events_hit_budget = events.len() as i64 >= tool_budget;
+        let distinct_calls = events
+            .iter()
+            .filter_map(transcript::payload_call_id)
+            .collect::<HashSet<_>>()
+            .len();
+        if !truncated
+            || distinct_calls >= needed_calls
+            || events_hit_budget
+            || boundary_limit >= tool_budget
+        {
+            let truncated_for_page =
+                (truncated && distinct_calls < needed_calls) || events_hit_budget;
+            return Ok((events, truncated_for_page));
+        }
+        boundary_limit = boundary_limit.saturating_mul(2).min(tool_budget);
+    }
 }
 
 fn message_row_to_timeline(row: MessageRow) -> TimelineRow {
