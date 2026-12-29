@@ -647,6 +647,21 @@ describe('list scope subscription and visibility', () => {
         expect(h.bridge.sessionsNotices).toBe(false)
     })
 
+    it('registers a namespace subscription made before the client exists', async () => {
+        const h = setup({ handler: () => ({ body: {} }) })
+        const stop = h.bridge.onSessionsChanged(() => {}, 'team')
+        const socket = await connectBridge(h)
+        await flushMicrotasks()
+        const scope = socket
+            .framesByMethod('client.subscribe')
+            .filter((frame) => (frame.params as { scope?: string }).scope === 'namespace')
+        expect(scope).toHaveLength(1)
+        expect(scope[0]!.params).toEqual({ scope: 'namespace', namespace: 'team' })
+        stop()
+        await flushMicrotasks()
+        expect(h.emulated()!.calls.filter((call) => call.fn === 'unsubscribeNamespace')).toHaveLength(1)
+    })
+
     it('tells the page visibility once per change and seeds it on init', async () => {
         const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
         try {

@@ -511,6 +511,12 @@ export class BerryCoreBridge {
                     this.visibilityTold = this.pageVisible
                     void client.setVisibility(this.pageVisible).catch(() => { /* sent on connect anyway */ })
                 }
+                if (this.listWants > 0) {
+                    // Subscribed before the client existed: the core stores the
+                    // scope and sends it on every (re)connect.
+                    this.listScopeAcked = false
+                    void client.subscribeNamespace(this.listWantedNamespace).catch(() => { /* hub without scopes */ })
+                }
             } catch (error) {
                 this.initPromise = null
                 if (isCoreBridgeError(error)) throw error
