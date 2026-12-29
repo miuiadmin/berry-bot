@@ -125,7 +125,7 @@ bash rust/scripts/check.sh --help   # 用法
 - [`docs/adr/0001-drop-legacy.md`](docs/adr/0001-drop-legacy.md) — 历史遗留清理决定（删 42 级迁移 / 三家族 / SQLite 特化 / 旧 env / hapi 常量等）
 - [`docs/adr/0002-client-core-ffi.md`](docs/adr/0002-client-core-ffi.md) — 客户端 Berry Core 的 FFI 形态（UniFFI + wasm-bindgen）
 - [`schema/berry-protocol.schema.json`](schema/berry-protocol.schema.json) — 协议类型 JSON Schema（`berry-schema` 生成，改 `berry-protocol` 类型后须重生成）
-- **Berry 2.0 架构计划**：`~/code/test/文档/技术调研/Berry-2.0架构计划-2026-12-29.md`（缺口/修复清单 W0–W7，含 owner 决策）、`~/code/test/文档/技术调研/Berry-2.0-Rust-架构重做方案-2026-12-29.md`（Rust 内核重做方案）
+- **Berry 2.0 架构计划**：[`docs/plans/berry-2.0-architecture-plan.md`](docs/plans/berry-2.0-architecture-plan.md)（缺口/修复清单 W0–W7，含 owner 决策）、[`docs/plans/berry-2.0-rust-redesign.md`](docs/plans/berry-2.0-rust-redesign.md)（Rust 内核重做方案）
 - `~/code/test/文档/技术调研/Berry-近两日提交复盘与避坑-2026-12-29.md` — 12-28/29 提交复盘与避坑清单
 - `~/code/test/文档/技术调研/Berry-对话不稳全面复盘-2026-12-29.md` — 线上「对话不稳」根因与证据
 - `~/code/test/文档/技术调研/Berry-旧Web改造-W1桥接设计.md` — 旧 Web 壳接 Rust Core wasm 的 W1 桥接设计（历史设计，现状见 `docs/architecture.md` §3.11）

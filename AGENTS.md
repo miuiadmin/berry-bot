@@ -27,8 +27,8 @@
 3. [`rust/docs/architecture.md`](rust/docs/architecture.md)（架构总览）
 4. 任务相关：`rust/docs/protocol-v1.md`、`rust/docs/adr/`、`rust/docs/quickstart.md`、`rust/deploy/README.md`
 5. 近期上下文（本地知识库）：
-   - `~/code/test/文档/技术调研/Berry-2.0架构计划-2026-12-29.md`（**Berry 2.0 架构计划**：缺口/修复清单 W0–W7）
-   - `~/code/test/文档/技术调研/Berry-2.0-Rust-架构重做方案-2026-12-29.md`（**Berry 2.0 架构计划**：Rust 内核重做方案）
+   - [rust/docs/plans/berry-2.0-architecture-plan.md](rust/docs/plans/berry-2.0-architecture-plan.md)（**Berry 2.0 架构计划**：缺口/修复清单 W0–W7）
+   - [rust/docs/plans/berry-2.0-rust-redesign.md](rust/docs/plans/berry-2.0-rust-redesign.md)（**Berry 2.0 架构计划**：Rust 内核重做方案）
    - `~/code/test/文档/技术调研/Berry-近两日提交复盘与避坑-2026-12-29.md`
    - `~/code/test/文档/技术调研/Berry-对话不稳全面复盘-2026-12-29.md`
    - `~/code/test/文档/运维状态/Berry-Rust切流记录-2026-12-27.md`、`未完成事项聚合输入-2026-12-28.md`
@@ -92,7 +92,7 @@
 
 ### 3.8 文档与进度
 - 先看 [`rust/docs/README.md`](rust/docs/README.md)：规范写“现在是什么/必须怎样”，dated 研究/复盘/计划写快照 SHA/证据/局限，链接不复制；改代码同批更新对应文档。
-- 计划进度写进文档：Berry 2.0 架构计划 / 避坑 / 复盘与切流记录都在 `~/code/test/文档/`（本地知识库只改不提交）；Parity 与遗留清单在 `文档/技术调研/`、`文档/运维状态/未完成事项聚合输入-2026-12-28.md`。
+- 计划进度写进文档：Berry 2.0 架构计划在 `rust/docs/plans/`（随仓库提交）；避坑 / 复盘与切流记录在 `~/code/test/文档/`（本地知识库只改不提交）；Parity 与遗留清单在 `文档/技术调研/`、`文档/运维状态/未完成事项聚合输入-2026-12-28.md`。
 - Tracker 的“已完成”要能对上代码与验证；未跑测试不得写“已验证”；不要把“已完成”写进安全相关项而没有对抗测试（`allow_always` 的教训）。
 - 公开仓库文档不放内部主机/凭据/未脱敏生产数据；本地知识库路径用 `~/code/test/文档/...` 约定。
 
@@ -110,7 +110,7 @@
 - **P0**：权限 always-allow 规则超授予 + 敏感路径阀可绕过（`permission_rules.rs`/`sensitive_paths.rs`）——优先重写，见 Berry 2.0 架构计划 W1。
 - **P1**：Claude result 后生命周期残余与错误分类清理；Codex 线程/compact/approvals/amendment；DSH warm config_options/subagent 生命周期/idle 顺序/seedHistory 生命周期；merge 状态与 TurnEnded 一致性；图片剥离与 payload 上限；K2 wasm 每事件克隆/fetch 无超时/resync 阻塞；工具记录/时间线正确性与性能；S-09 告警盲区。
 - **已定案**：DSH 0.3 无原生 fork/rewind，当前 `seedHistory` 是正确架构（只修其 bug，不再开原生能力任务）。
-- 详细任务、状态、依赖、owner 拍板项见 **Berry 2.0 架构计划**：缺口/修复清单 `~/code/test/文档/技术调研/Berry-2.0架构计划-2026-12-29.md` 与内核重做方案 `~/code/test/文档/技术调研/Berry-2.0-Rust-架构重做方案-2026-12-29.md`。
+- 详细任务、状态、依赖、owner 拍板项见 **Berry 2.0 架构计划**：缺口/修复清单 [rust/docs/plans/berry-2.0-architecture-plan.md](rust/docs/plans/berry-2.0-architecture-plan.md) 与内核重做方案 [rust/docs/plans/berry-2.0-rust-redesign.md](rust/docs/plans/berry-2.0-rust-redesign.md)。
 
 ---
 
@@ -157,7 +157,7 @@
 | 架构宪法（长期不变量） | [`docs/ARCHITECTURE_CONSTITUTION.md`](docs/ARCHITECTURE_CONSTITUTION.md) |
 | 版本与 API 版本 | [`docs/VERSIONING.md`](docs/VERSIONING.md) |
 | Web 开发说明 | [`web/README.md`](web/README.md) |
-| **Berry 2.0 架构计划** | `~/code/test/文档/技术调研/Berry-2.0架构计划-2026-12-29.md`（W0–W7 缺口/修复清单）、`~/code/test/文档/技术调研/Berry-2.0-Rust-架构重做方案-2026-12-29.md`（内核重做方案） |
+| **Berry 2.0 架构计划** | [rust/docs/plans/berry-2.0-architecture-plan.md](rust/docs/plans/berry-2.0-architecture-plan.md)（W0–W7 缺口/修复清单）、[rust/docs/plans/berry-2.0-rust-redesign.md](rust/docs/plans/berry-2.0-rust-redesign.md)（内核重做方案） |
 | 本地避坑/复盘 | `~/code/test/文档/技术调研/Berry-近两日提交复盘与避坑-2026-12-29.md`、`Berry-对话不稳全面复盘-2026-12-29.md` |
 | 切流/遗留 | `~/code/test/文档/运维状态/Berry-Rust切流记录-2026-12-27.md`、`未完成事项聚合输入-2026-12-28.md` |
 | 旧 TS 时代文档归档 | [`docs/archive/README.md`](docs/archive/README.md) |
