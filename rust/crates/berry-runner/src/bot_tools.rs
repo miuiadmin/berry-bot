@@ -244,6 +244,17 @@ pub fn tool_list() -> Vec<Value> {
             }),
             &["sessionIdPrefix", "requestId"],
         ),
+        tool(
+            "notify",
+            "Send your owner a notification through the hub's configured channels (webhook / Telegram / \
+             ServerChan). Use it sparingly for something they should know now — a finished long task, a blocker \
+             needing their decision — not for routine progress. Pass a short title and the message.",
+            json!({
+                "message": {"type": "string", "description": "The notification message"},
+                "title": {"type": "string", "description": "Short notification title (optional)"}
+            }),
+            &["message"],
+        ),
     ]
 }
 
@@ -269,6 +280,7 @@ pub fn is_bot_tool(name: &str) -> bool {
             | "ping_peer"
             | "spawn_peer"
             | "answer_peer"
+            | "notify"
     )
 }
 
@@ -282,11 +294,49 @@ pub async fn call(bridge: &BotBridge, name: &str, arguments: &Value) -> Value {
         "ping_peer" => ping_peer(bridge, arguments).await,
         "spawn_peer" => spawn_peer(bridge, arguments).await,
         "answer_peer" => answer_peer(bridge, arguments).await,
+        "notify" => notify(bridge, arguments).await,
         other => Err(format!("Unknown tool: {other}")),
     };
     match out {
         Ok(text) => ok(text),
         Err(message) => fail(format!("{name} failed: {message}")),
+    }
+}
+
+/// Send the owner a notification through the hub's channels. The session-tools
+/// notify route admits the bot's session token (a bot home chat is a session).
+async fn notify(bridge: &BotBridge, arguments: &Value) -> Result<String, String> {
+    let message = arguments
+        .get("message")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .ok_or("message must not be empty")?;
+    let mut body = json!({ "message": message });
+    if let Some(title) = arguments
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+    {
+        body["title"] = json!(title);
+    }
+    let resp = bridge
+        .request(
+            reqwest::Method::POST,
+            "/api/v1/session-tools/notify",
+            Some(&body),
+        )
+        .await
+        .map_err(String::from)?;
+    if resp.get("ok").and_then(Value::as_bool) == Some(true) {
+        Ok("Notification sent.".to_string())
+    } else {
+        Ok(resp
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or("Notification not sent.")
+            .to_string())
     }
 }
 
@@ -2451,6 +2501,7 @@ mod tests {
     fn only_the_bot_tools_are_the_bot_tools() {
         assert!(is_bot_tool("bot_item"));
         assert!(is_bot_tool("answer_peer"));
+        assert!(is_bot_tool("notify"));
         assert!(!is_bot_tool("display_image"));
         let names: Vec<String> = tool_list()
             .iter()
@@ -2465,7 +2516,8 @@ mod tests {
                 "inspect_peer",
                 "ping_peer",
                 "spawn_peer",
-                "answer_peer"
+                "answer_peer",
+                "notify"
             ]
         );
         assert!(ping_local_id().starts_with("ping-peer-"));
