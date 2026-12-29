@@ -31,6 +31,14 @@ use crate::adapter::{AdapterEvent, AdapterOutcome, AgentAdapter, TurnContext};
 /// a process that will not is ended here rather than read from forever.
 const POST_RESULT_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// After a `result` this long must pass with nothing else said before the
+/// CLI's stdin is closed. A resumed process answers a queued background
+/// notification first (a `result` with nothing in it), starts a second
+/// `system/init`, and only then takes the prompt this runner wrote: closing
+/// stdin at the first result cut that real turn short after its first tool
+/// call ("Claude ended this turn without a text reply", 2026-12-29).
+const RESULT_QUIET_BEFORE_CLOSE: std::time::Duration = std::time::Duration::from_millis(1000);
+
 /// The adapter scratch key under which Claude's cumulative-usage baseline is
 /// kept in the session state (see `AdapterScratch`).
 pub const CLAUDE_USAGE_BASELINE_KEY: &str = "claude.usageBaseline";
@@ -3279,6 +3287,9 @@ impl ClaudeAdapter {
         // the CLI still gets to close stdout (exit) before the attempt stops
         // reading — a CLI that will not exit must not hold the turn open.
         let mut post_result_deadline: Option<tokio::time::Instant> = None;
+        // When the stdin is closed after a result stood quiet; another frame
+        // before then means a new turn of the same process began.
+        let mut stdin_close_at: Option<tokio::time::Instant> = None;
         loop {
             line_buf.clear();
             tokio::select! {
@@ -3287,6 +3298,19 @@ impl ClaudeAdapter {
                     let _ = child.kill().await;
                 }
                 res = async {
+                    if let Some(close_at) = stdin_close_at {
+                        return match tokio::time::timeout_at(
+                            close_at,
+                            reader.read_line(&mut line_buf),
+                        )
+                        .await
+                        {
+                            Ok(res) => res,
+                            // The result stood quiet: done with this process
+                            // (the sentinel closes stdin below).
+                            Err(_) => Ok(usize::MAX),
+                        };
+                    }
                     match post_result_deadline {
                         Some(deadline) => {
                             match tokio::time::timeout_at(deadline, reader.read_line(&mut line_buf))
@@ -3302,6 +3326,14 @@ impl ClaudeAdapter {
                 } => {
                     match res {
                         Ok(0) => break,
+                        Ok(n) if n == usize::MAX => {
+                            stdin_handle = None;
+                            stdin_close_at = None;
+                            post_result_deadline.get_or_insert(
+                                tokio::time::Instant::now() + POST_RESULT_EXIT_GRACE,
+                            );
+                            continue;
+                        }
                         Ok(_) => {
                             lines_seen += 1;
                             let trimmed = line_buf.trim();
@@ -3392,10 +3424,17 @@ impl ClaudeAdapter {
                             // and closes it when done. The grace below bounds the
                             // wait for a CLI that never exits.
                             if result_seen {
-                                stdin_handle = None;
-                                post_result_deadline.get_or_insert(
-                                    tokio::time::Instant::now() + POST_RESULT_EXIT_GRACE,
+                                // Armed, not fired: another frame before the
+                                // quiet window ends (a second init, a streamed
+                                // answer) means this result closed only an
+                                // earlier harness turn of the same process.
+                                stdin_close_at = Some(
+                                    tokio::time::Instant::now() + RESULT_QUIET_BEFORE_CLOSE,
                                 );
+                            } else {
+                                // Anything else said after a result: the CLI
+                                // went on with a new turn, keep stdin open.
+                                stdin_close_at = None;
                             }
                         }
                         Err(err) => {
