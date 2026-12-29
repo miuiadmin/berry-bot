@@ -9,6 +9,7 @@ import {
     type ComposerSendIntent,
 } from '@/lib/messageDelivery'
 import { isObject, safeStringify } from '@berry/protocol'
+import { recordSlowOperation } from '@/lib/webDiagnostics'
 import { renderEventLabel } from '@/chat/presentation'
 import type { ChatBlock, CliOutputBlock, CodexReview, RoundSummary, UsageData } from '@/chat/types'
 import type { AgentEvent, ToolCallBlock } from '@/chat/types'
@@ -934,6 +935,7 @@ export function useHappyRuntime(props: {
      */
     pendingSendIntentRef?: React.MutableRefObject<ComposerSendIntent>
 }) {
+    const prepareStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
     const isRunning = props.isRunning ?? props.session.thinking
     const activeTurnStartedAt = props.session.activeTurnStartedAt ?? null
     const hydratingWindow = props.viewMode === 'history'
@@ -1161,5 +1163,11 @@ export function useHappyRuntime(props: {
     // The ref is read at send time inside onNew (not at render time), so changes
     // to pendingSchedule do not need to invalidate the adapter or re-run onNew.
 
-    return useExternalStoreRuntime(adapter)
+    const runtime = useExternalStoreRuntime(adapter)
+    recordSlowOperation('runtime_prepare', prepareStartedAt, {
+        messages: props.blocks.length,
+        running: isRunning,
+        hydrating: hydratingWindow,
+    })
+    return runtime
 }

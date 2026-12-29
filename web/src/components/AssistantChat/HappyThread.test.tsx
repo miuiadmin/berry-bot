@@ -233,7 +233,15 @@ describe('ThreadMessagesById', () => {
                 text: `row ${index + offset}`,
             }))
 
-        function Harness({ messages, historyVersion = 0 }: { messages: TestMessage[]; historyVersion?: number }) {
+        function Harness({
+            messages,
+            historyVersion = 0,
+            handleRef,
+        }: {
+            messages: TestMessage[]
+            historyVersion?: number
+            handleRef?: { current: ThreadRenderWindowHandle | null }
+        }) {
             const runtime = useExternalStoreRuntime({
                 messages,
                 convertMessage: (message): ThreadMessageLike => ({
@@ -247,6 +255,7 @@ describe('ThreadMessagesById', () => {
                 <AssistantRuntimeProvider runtime={runtime}>
                     <ThreadMessagesById
                         historyVersion={historyVersion}
+                        handleRef={handleRef}
                         components={{
                             UserMessage: () => <div data-testid="user-message" />,
                             AssistantMessage: () => <div data-testid="assistant-message" />,
@@ -257,14 +266,21 @@ describe('ThreadMessagesById', () => {
             )
         }
 
-        const view = render(<Harness messages={buildMessages(30, 40)} />)
+        const handleRef: { current: ThreadRenderWindowHandle | null } = { current: null }
+        const view = render(<Harness messages={buildMessages(30, 40)} handleRef={handleRef} />)
         const renderedCount = () =>
             view.container.querySelectorAll('[data-testid="user-message"], [data-testid="assistant-message"]').length
-        expect(renderedCount()).toBe(30)
+        expect(renderedCount()).toBe(THREAD_RENDER_WINDOW_ROWS)
+
+        // The reader scrolled to the top: every loaded row is mounted.
+        await act(async () => {
+            handleRef.current?.expandAll()
+        })
+        await waitFor(() => expect(renderedCount()).toBe(30))
 
         // The reader's older page (m-0..m-39) lands above the rows they have
         // (m-40..m-69): history generation bumps, everything loaded stays mounted.
-        view.rerender(<Harness messages={buildMessages(70, 0)} historyVersion={1} />)
+        view.rerender(<Harness messages={buildMessages(70, 0)} historyVersion={1} handleRef={handleRef} />)
         await waitFor(() => expect(renderedCount()).toBe(70))
     })
 
@@ -305,7 +321,7 @@ describe('ThreadMessagesById', () => {
         const view = render(<Harness messages={buildMessages(20, 680)} />)
         const renderedCount = () =>
             view.container.querySelectorAll('[data-testid="user-message"], [data-testid="assistant-message"]').length
-        expect(renderedCount()).toBe(20)
+        expect(renderedCount()).toBe(Math.min(20, THREAD_RENDER_WINDOW_ROWS))
         view.rerender(<Harness messages={buildMessages(700, 0)} />)
         await waitFor(() => expect(renderedCount()).toBe(THREAD_RENDER_WINDOW_ROWS))
     })
