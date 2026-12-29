@@ -56,7 +56,7 @@ pub const DEFAULT_QUESTION_TIMEOUT: Duration = Duration::from_secs(300);
 /// Env override for the question timeout in milliseconds (default 300000).
 pub const QUESTION_TIMEOUT_ENV: &str = "BERRY_RUNNER_QUESTION_TIMEOUT_MS";
 
-fn question_timeout_from_env() -> Duration {
+pub(crate) fn question_timeout_from_env() -> Duration {
     std::env::var(QUESTION_TIMEOUT_ENV)
         .ok()
         .and_then(|raw| raw.trim().parse::<u64>().ok())

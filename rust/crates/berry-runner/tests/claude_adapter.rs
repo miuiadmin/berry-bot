@@ -886,3 +886,146 @@ printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"num_turns
     assert_eq!(requested, 1, "and the always left nothing behind for it");
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
+
+#[test]
+fn ask_user_question_updated_input_rekeys_picks_by_question_text() {
+    use berry_runner::claude::claude_question_updated_input;
+    use serde_json::json;
+
+    let input = json!({
+        "questions": [
+            {"question": "Which color?", "header": "Color", "options": [{"label": "Red"}, {"label": "Blue"}], "multiSelect": false},
+            {"question": "Pick letters?", "header": "Letters", "options": [{"label": "A"}, {"label": "B"}], "multiSelect": true}
+        ]
+    });
+    // The web card answers by index with the labels it showed; a multi-select
+    // joins with a comma, and the CLI looks the answer up by question text.
+    let updated = claude_question_updated_input(&input, &json!({"0": ["Red"], "1": ["A", "B"]}));
+    assert_eq!(updated["answers"]["Which color?"], json!("Red"));
+    assert_eq!(updated["answers"]["Pick letters?"], json!("A,B"));
+    assert_eq!(updated["questions"], input["questions"], "the questions ride back verbatim");
+
+    // The codex pathway nests `{answers: [...]}`; same picks, same shape out.
+    let nested = claude_question_updated_input(&input, &json!({"0": {"answers": ["Blue"]}}));
+    assert_eq!(nested["answers"]["Which color?"], json!("Blue"));
+    assert!(nested["answers"].get("Pick letters?").is_none(), "unanswered stays absent");
+
+    // No picks at all: an empty answers map, never the index-keyed array the
+    // CLI cannot read (that shape locks the turn on an empty result).
+    let empty = claude_question_updated_input(&input, &json!({}));
+    assert_eq!(empty["answers"], json!({}));
+    let skipped = claude_question_updated_input(&input, &json!({"0": [], "1": ["A"]}));
+    assert_eq!(skipped["answers"], json!({"Pick letters?": "A"}));
+}
+
+#[test]
+fn ask_user_question_record_carries_the_questions() {
+    use berry_runner::claude::{
+        build_claude_question_record, is_ask_user_question, parse_claude_tool_permission,
+    };
+    use serde_json::json;
+
+    assert!(is_ask_user_question("AskUserQuestion"));
+    assert!(!is_ask_user_question("Bash"));
+    assert!(!is_ask_user_question("ask_user_question"), "the DSH MCP tool is not Claude's built-in");
+
+    let frame = json!({
+        "type": "control_request",
+        "request_id": "req-q1",
+        "request": {
+            "subtype": "can_use_tool",
+            "tool_name": "AskUserQuestion",
+            "tool_use_id": "tu_q1",
+            "input": {"questions": [{"question": "Ship it?", "header": "Ship", "options": [{"label": "Yes"}, {"label": "No"}], "multiSelect": false}]}
+        }
+    });
+    let parsed = parse_claude_tool_permission(&frame).expect("parses");
+    let record = build_claude_question_record("q-req-q1", "s1", "t1", &parsed);
+    assert_eq!(record.request_id, "q-req-q1");
+    assert_eq!(record.tool_call_id.as_deref(), Some("tu_q1"));
+    assert_eq!(record.prompt.as_deref(), Some("Ship it?"));
+    assert_eq!(record.fields.unwrap()["questions"][0]["question"], json!("Ship it?"));
+}
+
+#[tokio::test]
+async fn claude_ask_user_question_roundtrips_via_question_broker() {
+    use berry_runner::QuestionBroker;
+    use serde_json::json;
+
+    // The fake CLI asks AskUserQuestion over the control channel and reads
+    // the answer (updatedInput.answers) from stdin.
+    let script = r#"#!/bin/sh
+read -r first_line
+printf '%s\n' '{"type":"system","subtype":"init","session_id":"ctrl-q1"}'
+printf '%s\n' '{"type":"control_request","request_id":"rq1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","tool_use_id":"tuq_1","input":{"questions":[{"question":"Which color?","header":"Color","options":[{"label":"Red"},{"label":"Blue"}],"multiSelect":false},{"question":"Pick letters?","header":"Letters","options":[{"label":"A"},{"label":"B"}],"multiSelect":true}]}}}'
+read -r response
+printf '%s\n' "$response" > "$(dirname "$0")/control-response.txt"
+printf '%s\n' '{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"tuq_1","name":"AskUserQuestion","input":{"questions":[{"question":"Which color?"}]}}]}}'
+printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tuq_1","content":"User has answered your questions: Which color?=Red, Pick letters?=A,B"}]}}'
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"num_turns":1}'
+"#;
+    let path = write_fake_claude(script);
+    let dir = path.parent().unwrap().to_path_buf();
+    let adapter = ClaudeAdapter::from_spec(&format!("claude:{}", path.display()));
+    let broker = Arc::new(QuestionBroker::new());
+    let runner =
+        TurnRunner::new("sess-claude-question", Arc::new(adapter)).with_questions(broker.clone());
+    let events = Arc::new(Mutex::new(Vec::<BerryEvent>::new()));
+    let sink = events.clone();
+    let answer_broker = broker.clone();
+    let outcome = runner
+        .run_prompt(
+            "turn_1".to_string(),
+            "hi".to_string(),
+            None,
+            CancellationToken::new(),
+            move |ev| {
+                if let BerryEventPayload::QuestionRequested { question } = &ev.payload {
+                    let broker = answer_broker.clone();
+                    let session = ev.session_id.clone();
+                    let request_id = question.request_id.clone();
+                    tokio::spawn(async move {
+                        let _ = broker
+                            .resolve(
+                                &session,
+                                &request_id,
+                                Some(json!({"0": ["Red"], "1": ["A", "B"]})),
+                            )
+                            .await;
+                    });
+                }
+                sink.lock().unwrap().push(ev);
+            },
+        )
+        .await;
+    assert_eq!(outcome.outcome, "completed");
+    let events = events.lock().unwrap().clone();
+    let names = types(&events);
+    assert!(names.contains(&"question.requested"), "{names:?}");
+    assert!(names.contains(&"question.resolved"), "{names:?}");
+    assert!(
+        !names.contains(&"permission.requested"),
+        "a question is not an approval: {names:?}"
+    );
+    let requested = events
+        .iter()
+        .find_map(|e| match &e.payload {
+            BerryEventPayload::QuestionRequested { question } => Some(question.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(requested.request_id, "q-rq1");
+    assert_eq!(requested.tool_call_id.as_deref(), Some("tuq_1"));
+
+    let response: serde_json::Value = serde_json::from_str(
+        std::fs::read_to_string(dir.join("control-response.txt"))
+            .unwrap()
+            .trim(),
+    )
+    .unwrap();
+    let result = &response["response"]["response"];
+    assert_eq!(result["behavior"], json!("allow"));
+    assert_eq!(result["updatedInput"]["answers"]["Which color?"], json!("Red"));
+    assert_eq!(result["updatedInput"]["answers"]["Pick letters?"], json!("A,B"));
+    let _ = std::fs::remove_dir_all(dir);
+}

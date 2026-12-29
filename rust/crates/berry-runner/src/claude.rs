@@ -13,8 +13,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use berry_protocol::{
     BerryEventPayload, Channel, ErrorRecord, ModelUsageRecord, PermissionOption,
-    PermissionRequestRecord, PlanEntry, PlanRecord, SessionCatalogRecord, SessionCommandRecord,
-    SessionConfigRecord, StreamRef, ToolCallRecord, ToolKind, ToolStatus, UsageRecord,
+    PermissionRequestRecord, PlanEntry, PlanRecord, QuestionRecord, SessionCatalogRecord,
+    SessionCommandRecord, SessionConfigRecord, StreamRef, ToolCallRecord, ToolKind, ToolStatus,
+    UsageRecord,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -619,6 +620,265 @@ pub fn claude_deny_response(message: &str) -> Value {
     })
 }
 
+/// Claude's built-in `AskUserQuestion` is a question, not an approval: the
+/// person picks options (or types their own), and the CLI takes the picks
+/// back through `updatedInput.answers`. An "always allow" rule must never
+/// answer it silently — the asking is the point of the call.
+pub fn is_ask_user_question(tool_name: &str) -> bool {
+    tool_name == "AskUserQuestion"
+}
+
+/// The unified question record for a Claude `AskUserQuestion` call. The
+/// questions travel as `fields.questions`, the shape the web question card
+/// already shares with the ACP / Cursor questions.
+pub fn build_claude_question_record(
+    request_id: &str,
+    session_id: &str,
+    turn_id: &str,
+    request: &ClaudeToolPermissionRequest,
+) -> QuestionRecord {
+    let questions = request
+        .input
+        .get("questions")
+        .filter(|v| v.is_array())
+        .cloned()
+        .unwrap_or_else(|| json!([]));
+    let prompt = questions
+        .as_array()
+        .and_then(|arr| arr.first())
+        .and_then(|first| str_at(first, "question").or_else(|| str_at(first, "header")))
+        .unwrap_or("AskUserQuestion")
+        .to_string();
+    QuestionRecord {
+        request_id: request_id.to_string(),
+        session_id: Some(session_id.to_string()),
+        turn_id: Some(turn_id.to_string()),
+        tool_call_id: request.tool_use_id.clone(),
+        prompt: Some(prompt),
+        fields: Some(json!({ "questions": questions })),
+        title: Some("AskUserQuestion".to_string()),
+        mode: Some("ask_question".to_string()),
+        ..Default::default()
+    }
+}
+
+/// The `updatedInput` an answered `AskUserQuestion` carries back to the CLI.
+///
+/// The web card answers by question index (`{"0": ["Label"], ...}` — the
+/// labels it showed); Claude Code 2.x looks the answer up by the question's
+/// own text and joins a multi-select with a comma. Handing it the index-keyed
+/// array shape makes every lookup miss and locks the turn on an empty
+/// "User has answered your questions: ." — so the picks are re-keyed here,
+/// over the original input (the CLI echoes the questions back verbatim).
+pub fn claude_question_updated_input(input: &Value, answers: &Value) -> Value {
+    let mut indexed: HashMap<String, Vec<String>> = HashMap::new();
+    if let Some(entries) = answers.as_object() {
+        for (key, value) in entries {
+            // The web sends `string[]`; the codex pathway nests `{answers}`.
+            let list = value
+                .as_array()
+                .or_else(|| value.get("answers").and_then(Value::as_array));
+            if let Some(list) = list {
+                let picks: Vec<String> = list
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(String::from)
+                    .collect();
+                if !picks.is_empty() {
+                    indexed.insert(key.clone(), picks);
+                }
+            }
+        }
+    }
+    let mut by_text = serde_json::Map::new();
+    if let Some(questions) = input.get("questions").and_then(Value::as_array) {
+        for (i, question) in questions.iter().enumerate() {
+            let Some(text) = str_at(question, "question").filter(|t| !t.is_empty()) else {
+                continue;
+            };
+            if let Some(picks) = indexed.get(&i.to_string()) {
+                by_text.insert(text.to_string(), Value::String(picks.join(",")));
+            }
+        }
+    }
+    let mut updated = if input.is_object() {
+        input.clone()
+    } else {
+        json!({})
+    };
+    updated["answers"] = Value::Object(by_text);
+    updated
+}
+
+enum ClaudeQuestionWait {
+    Decision(Result<crate::question::QuestionDecision, tokio::sync::oneshot::error::RecvError>),
+    Cancelled,
+    Timeout,
+}
+
+/// Every ending without picks: drop the waiter, say the question cancelled,
+/// and deny the call so the CLI reports it unanswered instead of hanging.
+async fn deny_claude_question(
+    broker: &crate::question::QuestionBroker,
+    session_id: &str,
+    internal_id: &str,
+    generation: u64,
+    events: &crate::adapter::EventSink,
+    reason: &str,
+    stdin: &Arc<tokio::sync::Mutex<tokio::process::ChildStdin>>,
+    native_request_id: &str,
+) {
+    broker
+        .cancel_registration(session_id, internal_id, generation)
+        .await;
+    let _ = events.send(
+        AdapterEvent::new(BerryEventPayload::QuestionCancelled {
+            request_id: internal_id.to_string(),
+            reason: Some(reason.to_string()),
+        })
+        .with_channel(Channel::Control),
+    );
+    write_claude_control_response(
+        stdin,
+        native_request_id,
+        claude_deny_response("The user did not answer the question"),
+    )
+    .await;
+}
+
+/// Wait for the person's answer to a Claude `AskUserQuestion` and hand the
+/// picks back over the control channel. Mirrors the ACP question wait: the
+/// broker is registered before the event so a fast answer cannot race it.
+fn spawn_claude_question(
+    request: ClaudeToolPermissionRequest,
+    ctx: &TurnContext,
+    events: crate::adapter::EventSink,
+    stdin: Arc<tokio::sync::Mutex<tokio::process::ChildStdin>>,
+    cancel: tokio_util::sync::CancellationToken,
+) -> tokio::task::JoinHandle<()> {
+    let session_id = ctx.session_id.clone();
+    let turn_id = ctx.turn_id.clone();
+    let native_request_id = request.request_id.clone();
+    let internal_id = format!("q-{native_request_id}");
+    let record = build_claude_question_record(&internal_id, &session_id, &turn_id, &request);
+    let broker = ctx.questions.clone();
+    let timeout = crate::acp::question_timeout_from_env();
+    tokio::spawn(async move {
+        let input = request.input.clone();
+        let Some(broker) = broker else {
+            // No broker wired (a bare TurnRunner without a hub): say the
+            // question then cancel it instead of hanging the agent.
+            let _ = events.send(
+                AdapterEvent::new(BerryEventPayload::QuestionRequested { question: record })
+                    .with_item(internal_id.clone())
+                    .with_channel(Channel::Control)
+                    .with_native_type("control_request/can_use_tool"),
+            );
+            let _ = events.send(
+                AdapterEvent::new(BerryEventPayload::QuestionCancelled {
+                    request_id: internal_id,
+                    reason: Some("unavailable".to_string()),
+                })
+                .with_channel(Channel::Control),
+            );
+            write_claude_control_response(
+                &stdin,
+                &native_request_id,
+                claude_deny_response("The user did not answer the question"),
+            )
+            .await;
+            return;
+        };
+        let registration = broker
+            .register(session_id.clone(), internal_id.clone())
+            .await;
+        let _ = events.send(
+            AdapterEvent::new(BerryEventPayload::QuestionRequested { question: record })
+                .with_item(internal_id.clone())
+                .with_channel(Channel::Control)
+                .with_native_type("control_request/can_use_tool"),
+        );
+        let outcome = tokio::select! {
+            biased;
+            res = registration.receiver => ClaudeQuestionWait::Decision(res),
+            _ = cancel.cancelled() => ClaudeQuestionWait::Cancelled,
+            _ = tokio::time::sleep(timeout) => ClaudeQuestionWait::Timeout,
+        };
+        match outcome {
+            ClaudeQuestionWait::Decision(Ok(decision)) => match decision.answers {
+                Some(answers) => {
+                    let updated = claude_question_updated_input(&input, &answers);
+                    let _ = events.send(
+                        AdapterEvent::new(BerryEventPayload::QuestionResolved {
+                            request_id: internal_id,
+                            answers: Some(answers),
+                        })
+                        .with_channel(Channel::Control),
+                    );
+                    write_claude_control_response(
+                        &stdin,
+                        &native_request_id,
+                        claude_allow_response(&updated, None),
+                    )
+                    .await;
+                }
+                None => {
+                    deny_claude_question(
+                        &broker,
+                        &session_id,
+                        &internal_id,
+                        registration.generation,
+                        &events,
+                        "declined",
+                        &stdin,
+                        &native_request_id,
+                    )
+                    .await;
+                }
+            },
+            ClaudeQuestionWait::Decision(Err(_)) => {
+                deny_claude_question(
+                    &broker,
+                    &session_id,
+                    &internal_id,
+                    registration.generation,
+                    &events,
+                    "cancelled",
+                    &stdin,
+                    &native_request_id,
+                )
+                .await;
+            }
+            ClaudeQuestionWait::Cancelled => {
+                deny_claude_question(
+                    &broker,
+                    &session_id,
+                    &internal_id,
+                    registration.generation,
+                    &events,
+                    "cancelled",
+                    &stdin,
+                    &native_request_id,
+                )
+                .await;
+            }
+            ClaudeQuestionWait::Timeout => {
+                deny_claude_question(
+                    &broker,
+                    &session_id,
+                    &internal_id,
+                    registration.generation,
+                    &events,
+                    "timeout",
+                    &stdin,
+                    &native_request_id,
+                )
+                .await;
+            }
+        }
+    })
+}
+
 async fn write_claude_control_response(
     stdin: &Arc<tokio::sync::Mutex<tokio::process::ChildStdin>>,
     request_id: &str,
@@ -668,6 +928,11 @@ fn spawn_claude_permission(
     stdin: Arc<tokio::sync::Mutex<tokio::process::ChildStdin>>,
     cancel: tokio_util::sync::CancellationToken,
 ) -> tokio::task::JoinHandle<()> {
+    // A question is answered, not approved: it never rides the permission
+    // rules, so an "always allow" cannot skip the asking.
+    if is_ask_user_question(&request.tool_name) {
+        return spawn_claude_question(request, ctx, events, stdin, cancel);
+    }
     let session_id = ctx.session_id.clone();
     let turn_id = ctx.turn_id.clone();
     let native_request_id = request.request_id.clone();
