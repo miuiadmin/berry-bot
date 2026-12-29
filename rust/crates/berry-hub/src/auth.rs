@@ -229,6 +229,19 @@ pub fn refuse_session_tools(caller: Caller) -> Result<Caller, ApiError> {
     }
 }
 
+/// Refuse both `session-tools` and `bot-tools` agent tokens on human/account
+/// management routes (P0 S-01 / A-01 containment).
+pub fn refuse_tool_tokens(caller: Caller) -> Result<Caller, ApiError> {
+    if caller.is_session_tools() || caller.is_bot_tools() {
+        Err(ApiError::forbidden(
+            "tool_token_forbidden",
+            "agent tool tokens cannot access this route",
+        ))
+    } else {
+        Ok(caller)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Caller {
     /// Static admin token (`BERRY_CLIENT_TOKEN` / `BERRY_HUB_TOKEN`): all

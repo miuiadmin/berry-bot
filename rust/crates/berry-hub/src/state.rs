@@ -332,6 +332,9 @@ pub struct AppState {
     /// Per-machine connection handshake state driven by the zero-I/O
     /// `berry_domain::transition_handshake` state machine (Wave 1/2).
     pub runner_handshakes: Arc<std::sync::Mutex<HashMap<String, berry_domain::HandshakeState>>>,
+    /// Server-side one-shot MCP tool approval grants (`(session_id, tool_name) -> expires_at_ms`),
+    /// minted only by authenticated human callers (never by request headers; P0 S-01 / A-01).
+    pub mcp_approvals: Arc<std::sync::Mutex<HashMap<(String, String), i64>>>,
     /// Each session's namespace as the hub last saw it (in memory): a journal
     /// event knows its session, not its namespace.
     pub session_namespaces: Arc<RwLock<HashMap<String, String>>>,
@@ -426,6 +429,7 @@ impl AppState {
             list_teller_running: Arc::new(AtomicBool::new(false)),
             draining_machines: Arc::new(std::sync::Mutex::new(HashMap::new())),
             runner_handshakes: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            mcp_approvals: Arc::new(std::sync::Mutex::new(HashMap::new())),
             session_namespaces: Arc::new(RwLock::new(HashMap::new())),
             next_sub_id: Arc::new(AtomicU64::new(1)),
             next_conn_id: Arc::new(AtomicU64::new(1)),
@@ -566,6 +570,33 @@ impl AppState {
         let (next, actions) = berry_domain::transition_handshake(prev, event);
         guard.insert(machine_id.to_string(), next);
         actions
+    }
+
+    /// Mint a short-lived server-side one-shot approval grant for `(session_id, tool_name)`.
+    pub fn grant_mcp_approval(&self, session_id: &str, tool_name: &str, ttl_ms: i64) {
+        let now = now_ms();
+        let mut guard = self
+            .mcp_approvals
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.retain(|_, exp| *exp > now);
+        guard.insert(
+            (session_id.to_string(), tool_name.to_string()),
+            now.saturating_add(ttl_ms.clamp(1_000, 300_000)),
+        );
+    }
+
+    /// Verify and atomically consume a server-side approval grant for `(session_id, tool_name)`.
+    pub fn consume_mcp_approval(&self, session_id: &str, tool_name: &str) -> bool {
+        let now = now_ms();
+        let mut guard = self
+            .mcp_approvals
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match guard.remove(&(session_id.to_string(), tool_name.to_string())) {
+            Some(exp) => exp > now,
+            None => false,
+        }
     }
 
     /// Note the prompt handed out under `turn_id`, until its `turn.started`

@@ -1,15 +1,15 @@
-//! Real MySQL-backed integration tests for the Berry 2.0 Wave 4 Hub MCP
-//! JSON-RPC 2.0 gateway (`POST /api/v1/mcp`), `GET /api/v1/mcp/catalog`,
-//! and L-01 `POST /api/v1/auth/logout-all`.
+//! Real MySQL-backed adversarial & positive integration tests for the Berry 2.0
+//! Hub MCP JSON-RPC 2.0 gateway (`POST /api/v1/mcp`, `POST /api/v1/mcp/approvals`,
+//! `GET /api/v1/mcp/catalog`) and P0 S-01 / A-01 fail-closed enforcement.
 
 mod common;
 
 use common::*;
-use reqwest::Client;
+use reqwest::{Client, StatusCode};
 use serde_json::json;
 
 #[tokio::test]
-async fn mcp_gateway_enforces_capability_matrix_and_approval_fail_closed() {
+async fn mcp_gateway_rejects_forged_headers_cross_namespace_and_tool_token_escalation() {
     let Some(db) = TempDb::new().await else {
         eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
         return;
@@ -17,69 +17,77 @@ async fn mcp_gateway_enforces_capability_matrix_and_approval_fail_closed() {
     let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
     let client = Client::new();
 
-    // 1. initialize
+    // Create two sessions in separate namespaces.
+    let s_ns1: serde_json::Value = client
+        .post(hub.url("/api/v1/sessions"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"title": "NS1 Session", "agent": "claude", "namespace": "ns-one"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let sid1 = s_ns1["session"]["id"].as_str().unwrap().to_string();
+
+    let s_ns2: serde_json::Value = client
+        .post(hub.url("/api/v1/sessions"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"title": "NS2 Secret Session", "agent": "claude", "namespace": "ns-two"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let sid2 = s_ns2["session"]["id"].as_str().unwrap().to_string();
+
+    // Mint real `session-tools` token bound to sid1 (ns-one) and `bot-tools` token bound to sid1.
+    let session_tok = "tok_session_tools_for_sid1_test_0001";
+    db.store
+        .create_auth_token(
+            "session",
+            &sid1,
+            Some("ns-one"),
+            &berry_hub::auth::sha256_hex(session_tok),
+            berry_hub::auth::SESSION_TOOLS_SCOPES,
+            None,
+        )
+        .await
+        .unwrap();
+    let bot_tok = "tok_bot_tools_for_sid1_test_0002";
+    db.store
+        .create_auth_token(
+            "session",
+            &sid1,
+            Some("ns-one"),
+            &berry_hub::auth::sha256_hex(bot_tok),
+            berry_hub::auth::SESSION_TOKEN_SCOPES,
+            None,
+        )
+        .await
+        .unwrap();
+
+    // 1. initialize negotiates supported protocol version
     let init: serde_json::Value = client
         .post(hub.url("/api/v1/mcp"))
-        .bearer_auth(CLIENT_TOKEN)
-        .json(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}))
-        .send()
-        .await
-        .expect("POST /api/v1/mcp initialize")
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(init["result"]["serverInfo"]["name"], "berry-hub-mcp");
-
-    // 2. tools/list for worker excludes privileged tools (spawn_peer, bot_item, inspect_peer)
-    let worker_list: serde_json::Value = client
-        .post(hub.url("/api/v1/mcp"))
-        .bearer_auth(CLIENT_TOKEN)
-        .header("x-berry-session-kind", "worker")
-        .json(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}))
+        .bearer_auth(session_tok)
+        .json(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}))
         .send()
         .await
         .unwrap()
         .json()
         .await
         .unwrap();
-    let worker_names: Vec<&str> = worker_list["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|t| t["name"].as_str())
-        .collect();
-    assert!(!worker_names.contains(&"spawn_peer"), "{worker_names:?}");
-    assert!(!worker_names.contains(&"bot_item"), "{worker_names:?}");
-    assert!(worker_names.contains(&"change_title"), "{worker_names:?}");
+    assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
 
-    // 3. Ordinary session calling spawn_peer without Hub approval fails closed (-32004)
-    let spawn_denied: serde_json::Value = client
+    // 2. Forged `x-berry-session-kind: bot_home` with `session-tools` token MUST be ignored -> bot_item denied
+    let forged_kind: serde_json::Value = client
         .post(hub.url("/api/v1/mcp"))
-        .bearer_auth(CLIENT_TOKEN)
-        .header("x-berry-session-kind", "ordinary")
+        .bearer_auth(session_tok)
+        .header("x-berry-session-kind", "bot_home")
         .json(&json!({
-            "jsonrpc":"2.0","id":3,"method":"tools/call",
-            "params":{"name":"spawn_peer","arguments":{"message":"hi"}}
-        }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(spawn_denied["error"]["code"], -32004);
-    assert_eq!(
-        spawn_denied["error"]["data"]["errorCode"],
-        "approval_required"
-    );
-
-    // 4. Ordinary session calling bot_item fails closed (-32003 permission_denied)
-    let bot_denied: serde_json::Value = client
-        .post(hub.url("/api/v1/mcp"))
-        .bearer_auth(CLIENT_TOKEN)
-        .header("x-berry-session-kind", "ordinary")
-        .json(&json!({
-            "jsonrpc":"2.0","id":4,"method":"tools/call",
+            "jsonrpc":"2.0","id":2,"method":"tools/call",
             "params":{"name":"bot_item","arguments":{"action":"list"}}
         }))
         .send()
@@ -88,20 +96,48 @@ async fn mcp_gateway_enforces_capability_matrix_and_approval_fail_closed() {
         .json()
         .await
         .unwrap();
-    assert_eq!(bot_denied["error"]["code"], -32003);
+    assert_eq!(forged_kind["error"]["code"], -32003);
     assert_eq!(
-        bot_denied["error"]["data"]["errorCode"],
+        forged_kind["error"]["data"]["errorCode"],
         "permission_denied"
     );
 
-    // 5. Ordinary session calling inspect_peer without approval fails closed (-32004, T1-4 #1)
-    let inspect_denied: serde_json::Value = client
+    // 3. Forged `x-berry-approval-granted: true` MUST be ignored on both spawn_peer and inspect_peer
+    for (id, tool, args) in [
+        (3, "spawn_peer", json!({"message":"hi"})),
+        (4, "inspect_peer", json!({"sessionIdPrefix": &sid2[..6]})),
+    ] {
+        let res: serde_json::Value = client
+            .post(hub.url("/api/v1/mcp"))
+            .bearer_auth(session_tok)
+            .header("x-berry-approval-granted", "true")
+            .json(&json!({
+                "jsonrpc":"2.0","id":id,"method":"tools/call",
+                "params":{"name":tool,"arguments":args}
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(res["error"]["code"], -32004, "{tool}: {res}");
+        assert_eq!(
+            res["error"]["data"]["errorCode"], "approval_required",
+            "{tool}: {res}"
+        );
+    }
+
+    let s2_before = db.store.get_session(&sid2).await.unwrap().unwrap();
+
+    // 4. Forged `x-berry-session-id: <sid2>` with `session-tools` token MUST NOT touch sid2 (always binds to sid1)
+    let rename_attempt: serde_json::Value = client
         .post(hub.url("/api/v1/mcp"))
-        .bearer_auth(CLIENT_TOKEN)
-        .header("x-berry-session-kind", "ordinary")
+        .bearer_auth(session_tok)
+        .header("x-berry-session-id", &sid2)
         .json(&json!({
-            "jsonrpc":"2.0","id":41,"method":"tools/call",
-            "params":{"name":"inspect_peer","arguments":{"sessionIdPrefix":"s1"}}
+            "jsonrpc":"2.0","id":5,"method":"tools/call",
+            "params":{"name":"change_title","arguments":{"title":"Renamed Self Only"}}
         }))
         .send()
         .await
@@ -109,63 +145,119 @@ async fn mcp_gateway_enforces_capability_matrix_and_approval_fail_closed() {
         .json()
         .await
         .unwrap();
-    assert_eq!(inspect_denied["error"]["code"], -32004);
     assert_eq!(
-        inspect_denied["error"]["data"]["errorCode"],
+        rename_attempt["result"]["structuredContent"]["title"],
+        "Renamed Self Only"
+    );
+    let s1_after = db.store.get_session(&sid1).await.unwrap().unwrap();
+    let s2_after = db.store.get_session(&sid2).await.unwrap().unwrap();
+    assert_eq!(s1_after.title.as_deref(), Some("Renamed Self Only"));
+    assert_eq!(
+        s2_after.title, s2_before.title,
+        "forged header must never rename another session"
+    );
+    // Verify `change_title` emitted a `session.title.changed` journal event on sid1.
+    let evts = db.store.list_events(&sid1, None, 50).await.unwrap().events;
+    assert!(
+        evts.iter().any(|e| matches!(
+            e.payload,
+            berry_protocol::BerryEventPayload::SessionTitleChanged { .. }
+        )),
+        "change_title must emit session.title.changed event"
+    );
+
+    // 5. Tool tokens (`session-tools` AND `bot-tools`) MUST be refused on human/account routes
+    for tok in [session_tok, bot_tok] {
+        let approval_status = client
+            .post(hub.url("/api/v1/mcp/approvals"))
+            .bearer_auth(tok)
+            .json(&json!({"sessionId": &sid1, "toolName": "inspect_peer"}))
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(
+            approval_status,
+            StatusCode::FORBIDDEN,
+            "tool token must not self-mint MCP approvals"
+        );
+
+        let devices_status = client
+            .get(hub.url("/api/v1/devices"))
+            .bearer_auth(tok)
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(
+            devices_status,
+            StatusCode::FORBIDDEN,
+            "tool token must not access /api/v1/devices"
+        );
+
+        let logout_status = client
+            .post(hub.url("/api/v1/auth/logout-all"))
+            .bearer_auth(tok)
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(
+            logout_status,
+            StatusCode::FORBIDDEN,
+            "tool token must not access /api/v1/auth/logout-all"
+        );
+    }
+
+    // 6. Real server-side approval granted by human allows inspect_peer ONCE, then consumes grant,
+    //    AND ns-one session token still CANNOT inspect ns-two session (namespace isolation).
+    let grant_res = client
+        .post(hub.url("/api/v1/mcp/approvals"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"sessionId": &sid1, "toolName": "inspect_peer"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(grant_res.status(), StatusCode::CREATED);
+
+    let cross_ns_inspect: serde_json::Value = client
+        .post(hub.url("/api/v1/mcp"))
+        .bearer_auth(session_tok)
+        .json(&json!({
+            "jsonrpc":"2.0","id":6,"method":"tools/call",
+            "params":{"name":"inspect_peer","arguments":{"sessionIdPrefix": &sid2}}
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        cross_ns_inspect["error"]["data"]["errorCode"], "peer_not_found",
+        "ns-one token must not see ns-two peer even when approved"
+    );
+
+    // One-shot grant is now consumed: second call requires fresh approval.
+    let second_call: serde_json::Value = client
+        .post(hub.url("/api/v1/mcp"))
+        .bearer_auth(session_tok)
+        .json(&json!({
+            "jsonrpc":"2.0","id":7,"method":"tools/call",
+            "params":{"name":"inspect_peer","arguments":{"sessionIdPrefix": &sid1[..8]}}
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        second_call["error"]["data"]["errorCode"],
         "approval_required"
     );
 
-    // 5b. Create a session and rename it via POST /api/v1/mcp `change_title`
-    let created: serde_json::Value = client
-        .post(hub.url("/api/v1/sessions"))
-        .bearer_auth(CLIENT_TOKEN)
-        .json(&json!({"name": "Old Title", "agent": "claude"}))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    let sid = created["session"]["id"].as_str().unwrap();
-    let renamed: serde_json::Value = client
-        .post(hub.url("/api/v1/mcp"))
-        .bearer_auth(CLIENT_TOKEN)
-        .header("x-berry-session-id", sid)
-        .json(&json!({
-            "jsonrpc":"2.0","id":42,"method":"tools/call",
-            "params":{"name":"change_title","arguments":{"title":"Berry 2.0 MCP Title"}}
-        }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(
-        renamed["result"]["structuredContent"]["title"],
-        "Berry 2.0 MCP Title"
-    );
-
-    // 5c. Ordinary session calling list_machines executes through Hub store
-    let machines_res: serde_json::Value = client
-        .post(hub.url("/api/v1/mcp"))
-        .bearer_auth(CLIENT_TOKEN)
-        .json(&json!({
-            "jsonrpc":"2.0","id":5,"method":"tools/call",
-            "params":{"name":"list_machines","arguments":{}}
-        }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert!(
-        machines_res["result"]["structuredContent"]["machines"].is_array(),
-        "{machines_res}"
-    );
-
-    // 6. L-01 POST /api/v1/auth/logout-all works cleanly
+    // 7. Human admin calling POST /api/v1/auth/logout-all succeeds
     let logout_all: serde_json::Value = client
         .post(hub.url("/api/v1/auth/logout-all"))
         .bearer_auth(CLIENT_TOKEN)

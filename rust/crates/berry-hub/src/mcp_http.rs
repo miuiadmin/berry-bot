@@ -1,32 +1,95 @@
-//! Hub HTTP & JSON-RPC 2.0 surface for the unified `berry-mcp` registry,
-//! scoped MCP capability gateway (Wave 4 / Constitution G6), and L-01
-//! `logout-all` token revocation.
+//! Hub HTTP & JSON-RPC 2.0 surface for the unified `berry-mcp` registry and
+//! fail-closed capability gateway (P0 S-01 / A-01).
+//!
+//! Security invariants:
+//! - Session identity (`SessionKind`, `session_id`, `namespace`) is derived
+//!   strictly from the authenticated server-side [`Caller`] token — NEVER from
+//!   caller-supplied HTTP headers (`x-berry-session-kind`, `x-berry-session-id`,
+//!   or `x-berry-approval-granted`).
+//! - Approvals for `Prompt` / `HubEnforcedPrompt` tools are verified against
+//!   one-shot server-side grants minted only by authenticated human callers via
+//!   `POST /api/v1/mcp/approvals` (refuses both `session-tools` and `bot-tools`).
+//! - Every session lookup passes `fetch_session_for_caller` (namespace-scoped).
+//! - `change_title` emits `session.title.changed`; `notify` redacts secrets and
+//!   routes via `Sinks::NoServerChan` (D1 / owner-5).
 
 use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use axum::{Json, Router};
 use berry_mcp::{ApprovalPolicy, CapabilitySet, ExecutionSite, SessionKind};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::auth::{Caller, bearer_from_headers, refuse_tool_tokens, resolve_caller};
 use crate::error::ApiError;
-use crate::http::{parse_json, require_client};
+use crate::http::{
+    append_title_changed_event, fetch_session_for_caller, parse_json, require_client,
+};
 use crate::state::AppState;
+
+const DEFAULT_APPROVAL_TTL_MS: i64 = 60_000;
 
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/mcp/catalog", axum::routing::get(get_mcp_catalog))
+        .route(
+            "/api/v1/mcp/approvals",
+            axum::routing::post(grant_mcp_approval),
+        )
         .route("/api/v1/mcp", axum::routing::post(handle_mcp_rpc))
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GrantApprovalRequest {
+    session_id: String,
+    tool_name: String,
+    #[serde(default)]
+    ttl_ms: Option<i64>,
+}
+
+/// `POST /api/v1/mcp/approvals` — human-only endpoint (refuses `session-tools`
+/// and `bot-tools` tokens) that records a short-lived one-shot server-side
+/// approval grant for `(sessionId, toolName)`.
+async fn grant_mcp_approval(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Result<Json<GrantApprovalRequest>, JsonRejection>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let caller = refuse_tool_tokens(require_client(&state, &headers).await?)?;
+    let req = parse_json(body)?;
+    let sid = req.session_id.trim();
+    let tool = req.tool_name.trim();
+    if sid.is_empty() || tool.is_empty() {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "sessionId and toolName are required",
+        ));
+    }
+    if berry_mcp::lookup_tool(tool).is_none() {
+        return Err(ApiError::bad_request(
+            "unknown_tool",
+            format!("unknown MCP tool: {tool}"),
+        ));
+    }
+    // Verify the human caller owns/can access the target session.
+    let _ = fetch_session_for_caller(&state, &caller, sid).await?;
+    let ttl_ms = req.ttl_ms.unwrap_or(DEFAULT_APPROVAL_TTL_MS);
+    state.grant_mcp_approval(sid, tool, ttl_ms);
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "granted": true, "sessionId": sid, "toolName": tool })),
+    ))
+}
+
 /// `GET /api/v1/mcp/catalog` — returns the single authoritative `berry-mcp`
-/// `tool -> route -> capability` enforcement matrix.
+/// `tool -> route -> capability` enforcement matrix (human callers only).
 async fn get_mcp_catalog(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    let _caller = require_client(&state, &headers).await?;
+    let _caller = refuse_tool_tokens(require_client(&state, &headers).await?)?;
     let tools: Vec<Value> = berry_mcp::catalog()
         .iter()
         .map(|spec| {
@@ -82,41 +145,61 @@ fn rpc_err(id: Option<Value>, code: i64, error_code: &str, message: &str) -> Jso
     }))
 }
 
-fn parse_session_kind(headers: &HeaderMap) -> SessionKind {
-    match headers
-        .get("x-berry-session-kind")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-    {
-        Some("bot_home") => SessionKind::BotHome,
-        Some("worker") => SessionKind::Worker,
-        _ => SessionKind::Ordinary,
+/// Derive `(SessionKind, bound_session_id)` strictly from the server-verified
+/// [`Caller`] token — NEVER trusting caller-supplied headers.
+fn resolve_mcp_identity(caller: &Caller, params: &Value) -> (SessionKind, Option<String>) {
+    if caller.is_bot_tools() {
+        return (
+            SessionKind::BotHome,
+            caller.session_id().map(str::to_string),
+        );
     }
+    if caller.is_session_tools() {
+        return (
+            SessionKind::Ordinary,
+            caller.session_id().map(str::to_string),
+        );
+    }
+    // Authenticated human caller (Admin or regular User): session_id may be
+    // passed in JSON-RPC params and is still verified via `fetch_session_for_caller`.
+    let sid = params
+        .get("sessionId")
+        .or_else(|| params.get("arguments").and_then(|a| a.get("sessionId")))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    (SessionKind::Ordinary, sid)
 }
 
-/// `POST /api/v1/mcp` — unified Hub MCP JSON-RPC 2.0 gateway (Wave 4).
-///
-/// Enforces `berry-mcp`'s single `tool -> route -> capability` contract and
-/// `ApprovalPolicy` fail-closed across every flavor.
+/// `POST /api/v1/mcp` — fail-closed Hub MCP JSON-RPC 2.0 gateway (P0 S-01 / A-01).
 async fn handle_mcp_rpc(
     State(state): State<AppState>,
     headers: HeaderMap,
     body: Result<Json<McpRpcRequest>, JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = resolve_caller(&state, bearer_from_headers(&headers).as_deref()).await?;
     let req = parse_json(body)?;
-    let kind = parse_session_kind(&headers);
+    let (kind, bound_session_id) = resolve_mcp_identity(&caller, &req.params);
     let caps = CapabilitySet::for_session_kind(kind);
 
     match req.method.as_str() {
-        "initialize" => Ok(rpc_ok(
-            req.id,
-            json!({
-                "protocolVersion": "2024-11-05",
-                "capabilities": { "tools": { "listChanged": false } },
-                "serverInfo": { "name": "berry-hub-mcp", "version": env!("CARGO_PKG_VERSION") },
-            }),
-        )),
+        "initialize" => {
+            let negotiated = req
+                .params
+                .get("protocolVersion")
+                .and_then(Value::as_str)
+                .filter(|v| matches!(*v, "2024-11-05" | "2025-03-26" | "2025-06-18"))
+                .unwrap_or("2024-11-05");
+            Ok(rpc_ok(
+                req.id,
+                json!({
+                    "protocolVersion": negotiated,
+                    "capabilities": { "tools": { "listChanged": false } },
+                    "serverInfo": { "name": "berry-hub-mcp", "version": env!("CARGO_PKG_VERSION") },
+                }),
+            ))
+        }
         "tools/list" => {
             let tools: Vec<Value> = berry_mcp::tools_for_session(kind, &caps)
                 .into_iter()
@@ -169,28 +252,24 @@ async fn handle_mcp_rpc(
                     &format!("tool {name} is denied for session kind {kind:?}"),
                 ));
             }
-            let approved_header = headers
-                .get("x-berry-approval-granted")
-                .and_then(|v| v.to_str().ok())
-                .is_some_and(|v| v.trim() == "1" || v.trim() == "true");
             if matches!(
                 approval,
                 ApprovalPolicy::HubEnforcedPrompt | ApprovalPolicy::Prompt
-            ) && !approved_header
-            {
-                return Ok(rpc_err(
-                    req.id,
-                    -32004,
-                    "approval_required",
-                    &format!("tool {name} requires explicit approval before execution"),
-                ));
+            ) {
+                let approved = bound_session_id
+                    .as_deref()
+                    .is_some_and(|sid| state.consume_mcp_approval(sid, name));
+                if !approved {
+                    return Ok(rpc_err(
+                        req.id,
+                        -32004,
+                        "approval_required",
+                        &format!("tool {name} requires server-side approval before execution"),
+                    ));
+                }
             }
 
-            let session_id = headers
-                .get("x-berry-session-id")
-                .and_then(|v| v.to_str().ok())
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
+            let session_id = bound_session_id.as_deref();
 
             match name {
                 "change_title" => {
@@ -199,7 +278,7 @@ async fn handle_mcp_rpc(
                             req.id,
                             -32602,
                             "missing_session",
-                            "x-berry-session-id header is required for change_title",
+                            "bound session identity is required for change_title",
                         ));
                     };
                     let title: String = args
@@ -220,18 +299,16 @@ async fn handle_mcp_rpc(
                             "title must not be empty",
                         ));
                     }
-                    let Some(session) = state
-                        .store
-                        .get_session(sid)
-                        .await
-                        .map_err(ApiError::from_store)?
-                    else {
-                        return Ok(rpc_err(
-                            req.id,
-                            -32004,
-                            "session_not_found",
-                            "session not found",
-                        ));
+                    let session = match fetch_session_for_caller(&state, &caller, sid).await {
+                        Ok(s) => s,
+                        Err(_) => {
+                            return Ok(rpc_err(
+                                req.id,
+                                -32004,
+                                "session_not_found",
+                                "session not found or outside caller scope",
+                            ));
+                        }
                     };
                     if session.title_locked {
                         return Ok(rpc_ok(
@@ -247,6 +324,7 @@ async fn handle_mcp_rpc(
                         .set_session_title(sid, &title)
                         .await
                         .map_err(ApiError::from_store)?;
+                    let _ = append_title_changed_event(&state, sid, &title).await;
                     Ok(rpc_ok(
                         req.id,
                         json!({
@@ -307,7 +385,10 @@ async fn handle_mcp_rpc(
                         .list_sessions(caller.namespace(), 100)
                         .await
                         .map_err(ApiError::from_store)?;
-                    let Some(peer) = rows.into_iter().find(|s| s.id.starts_with(prefix)) else {
+                    let Some(peer) = rows
+                        .into_iter()
+                        .find(|s| session_id != Some(s.id.as_str()) && s.id.starts_with(prefix))
+                    else {
                         return Ok(rpc_err(
                             req.id,
                             -32004,
@@ -337,9 +418,20 @@ async fn handle_mcp_rpc(
                             req.id,
                             -32602,
                             "missing_session",
-                            "x-berry-session-id header is required for goal",
+                            "bound session identity is required for goal",
                         ));
                     };
+                    if fetch_session_for_caller(&state, &caller, sid)
+                        .await
+                        .is_err()
+                    {
+                        return Ok(rpc_err(
+                            req.id,
+                            -32004,
+                            "session_not_found",
+                            "session not found or outside caller scope",
+                        ));
+                    }
                     let proj = state
                         .store
                         .get_session_state(sid)
@@ -355,12 +447,12 @@ async fn handle_mcp_rpc(
                     ))
                 }
                 "notify" => {
-                    let message = args
+                    let raw_message = args
                         .get("message")
                         .and_then(Value::as_str)
                         .map(str::trim)
                         .unwrap_or_default();
-                    if message.is_empty() {
+                    if raw_message.is_empty() {
                         return Ok(rpc_err(
                             req.id,
                             -32602,
@@ -368,18 +460,21 @@ async fn handle_mcp_rpc(
                             "message must not be empty",
                         ));
                     }
-                    let title = args
+                    let raw_title = args
                         .get("title")
                         .and_then(Value::as_str)
                         .map(str::trim)
                         .filter(|t| !t.is_empty())
                         .unwrap_or("Berry Notification");
+                    let title = berry_protocol::bots::redact_secrets(raw_title);
+                    let message = berry_protocol::bots::redact_secrets(raw_message);
                     if let Some(notifier) = &state.notifier {
+                        // D1 / owner-5: agent notifications never consume emergency ServerChan quota.
                         notifier.notify_text_detached(
-                            crate::notify::Sinks::All,
+                            crate::notify::Sinks::NoServerChan,
                             "mcp.notify",
-                            title,
-                            message,
+                            &title,
+                            &message,
                         );
                     }
                     Ok(rpc_ok(
@@ -420,9 +515,20 @@ async fn handle_mcp_rpc(
                             req.id,
                             -32602,
                             "missing_session",
-                            "x-berry-session-id header is required for session_job",
+                            "bound session identity is required for session_job",
                         ));
                     };
+                    if fetch_session_for_caller(&state, &caller, sid)
+                        .await
+                        .is_err()
+                    {
+                        return Ok(rpc_err(
+                            req.id,
+                            -32004,
+                            "session_not_found",
+                            "session not found or outside caller scope",
+                        ));
+                    }
                     let tasks: Vec<Value> = state
                         .store
                         .list_session_tasks(sid)

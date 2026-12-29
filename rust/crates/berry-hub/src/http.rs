@@ -858,7 +858,7 @@ pub(crate) fn derive_prompt_title(prompt: &str) -> Option<String> {
 
 /// Append + broadcast a `session.title.changed` event (hub source, state
 /// channel) with a unique event id so consecutive renames never dedupe.
-async fn append_title_changed_event(
+pub(crate) async fn append_title_changed_event(
     state: &AppState,
     session_id: &str,
     title: &str,

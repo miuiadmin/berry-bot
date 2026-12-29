@@ -10,8 +10,8 @@ use berry_store::{FirstUserOutcome, StoreError};
 use serde_json::{Value, json};
 
 use crate::auth::{
-    Caller, bearer_from_headers, generate_token, hash_password, sha256_hex, token_matches,
-    verify_password_with_dummy,
+    Caller, bearer_from_headers, generate_token, hash_password, refuse_tool_tokens, sha256_hex,
+    token_matches, verify_password_with_dummy,
 };
 use crate::error::ApiError;
 use crate::http::{is_valid_namespace, parse_json, require_client};
@@ -32,7 +32,7 @@ async fn logout_all(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = refuse_tool_tokens(require_client(&state, &headers).await?)?;
     let revoked = match caller.user_id() {
         Some(uid) => state
             .store
@@ -265,7 +265,7 @@ async fn me(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<MeResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = refuse_tool_tokens(require_client(&state, &headers).await?)?;
     match caller {
         Caller::Admin => Ok(Json(MeResponse {
             user: None,
@@ -296,7 +296,7 @@ async fn me(
 /// `POST /api/v1/auth/logout` -> 204. Revokes the presented user token;
 /// static admin tokens are stateless config values, so logout is a no-op 204.
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<StatusCode, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = refuse_tool_tokens(require_client(&state, &headers).await?)?;
     if let Caller::User { token_id, .. } = caller {
         state
             .store

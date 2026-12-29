@@ -9,6 +9,7 @@ use berry_protocol::{DeviceDto, DeviceListResponse, RegisterDeviceRequest};
 use berry_store::DeviceRow;
 use serde::Serialize;
 
+use crate::auth::refuse_tool_tokens;
 use crate::error::ApiError;
 use crate::http::{parse_json, require_client};
 use crate::state::AppState;
@@ -40,7 +41,7 @@ async fn register_device(
     headers: HeaderMap,
     body: Result<Json<RegisterDeviceRequest>, JsonRejection>,
 ) -> Result<Json<DeviceResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = refuse_tool_tokens(require_client(&state, &headers).await?)?;
     let req = parse_json(body)?;
     let platform = req.platform.trim();
     if platform.is_empty() || platform.chars().count() > DEVICE_PLATFORM_MAX_CHARS {
@@ -80,7 +81,7 @@ async fn list_devices(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<DeviceListResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = refuse_tool_tokens(require_client(&state, &headers).await?)?;
     let rows = state
         .store
         .list_devices(caller.user_id())
@@ -96,7 +97,7 @@ async fn delete_device(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = refuse_tool_tokens(require_client(&state, &headers).await?)?;
     let deleted = state
         .store
         .delete_device(&id, caller.user_id())
