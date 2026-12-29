@@ -1165,6 +1165,9 @@ export const HappyThread = memo(function HappyThread(props: {
             rows: props.rawMessagesCount,
             blocks: props.normalizedMessagesCount,
             live: props.session.thinking,
+            mounted: typeof document !== 'undefined'
+                ? document.querySelectorAll('.happy-thread-messages > [id]').length
+                : undefined,
         }),
     )
     const { preferences: headerMetadata } = useSessionHeaderMetadata()

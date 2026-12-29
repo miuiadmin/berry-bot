@@ -12,6 +12,7 @@ import { hasWarmSessionPage, saveSessionPreview, saveWarmSessionPage, sessionPre
 import { readSessionWithLiveUpdates } from '@/lib/sessionDetailRead'
 import { SESSION_DETAIL_STALE_TIME_MS } from './useSession'
 import { waitBlocks, waitFor, waitRemainingMs, waitUntil, type Wait } from '@berry/protocol/wait'
+import { isCoreModeEnabled } from '@/core-bridge/config'
 
 export const EAGER_PREFETCH_TOP_N = 5
 const PREFETCH_STAGGER_MS = 200
@@ -36,6 +37,16 @@ type Job = { id: string; kind: 'page' | 'detail'; version: string; active: boole
 type Plan = { jobs: Job[]; versions: Map<string, string>; slots: number; sseConnected: boolean }
 
 function makePlan(sessions: SessionSummary[], baseline: boolean, selected: string | null, recent: string[]): Pick<Plan, 'jobs' | 'versions'> {
+    // In core mode a session's detail read loads its full snapshot (hundreds
+    // of KB to ~2 MB of recent events), and a baseline prefetch warmed details
+    // for up to 50 sessions — 43 distinct snapshots / tens of MB in half a
+    // minute on a phone, saturating the network and main thread while the
+    // person was opening a conversation (2026-12-29). On core mode the
+    // background prefetch warms message pages only, and alternates with an
+    // open conversation: while a session is selected the page stops competing
+    // with it for CPU, network and hub time.
+    const core = isCoreModeEnabled()
+    if (core && selected) return { jobs: [], versions: new Map() }
     const candidates = sessions.filter(s => s.id !== selected && s.metadata?.lifecycleState !== 'archived')
     const byId = new Map(candidates.map(s => [s.id, s]))
     const ordered = new Set<string>(recent.filter(id => byId.has(id)))
@@ -52,6 +63,9 @@ function makePlan(sessions: SessionSummary[], baseline: boolean, selected: strin
     }
     // Preserve the inexpensive detail warmup for a few additional online
     // sessions. A Hub with many idle CLIs should not prefetch all their tails.
+    // Core mode skips it: getSession there reads the session's snapshot, not a
+    // small detail JSON.
+    if (core) return { jobs, versions }
     const details = new Set(versions.keys())
     if (!baseline) {
         for (const s of candidates) {

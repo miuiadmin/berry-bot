@@ -849,6 +849,9 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
         () => ({
             rows: props.messages.length,
             thinking: props.session.thinking === true,
+            mounted: typeof document !== 'undefined'
+                ? document.querySelectorAll('.happy-thread-messages > [id]').length
+                : undefined,
         }),
     )
     const { haptic } = usePlatform()
