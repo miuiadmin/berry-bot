@@ -903,8 +903,9 @@ where
         Duration::from_secs(5),
     );
     liveness.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    // Live events leave in small batches (up to 64 events or every 20 ms) as
-    // `runner.event` requests; the hub's answer confirms them out of the spool.
+    // Live events leave in batches (up to 64 events at once; a smaller one on
+    // this interval once the frame before it is answered) as `runner.event`
+    // requests; the hub's answer confirms them out of the spool.
     let mut flush_tick = tokio::time::interval_at(
         tokio::time::Instant::now() + Duration::from_millis(20),
         Duration::from_millis(20),
@@ -971,7 +972,7 @@ where
                 }
             }
             _ = flush_tick.tick() => {
-                shared.outbox.flush_live_events().await;
+                shared.outbox.flush_live_events_paced().await;
             }
             _ = ticker.tick() => {
                 let notif = RpcNotification {

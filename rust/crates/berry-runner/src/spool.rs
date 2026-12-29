@@ -5,8 +5,8 @@
 //! outbound `runner.event` is appended to `<spool_dir>/events.jsonl` first
 //! (bounded by `BERRY_RUNNER_SPOOL_MAX_EVENTS` / `BERRY_RUNNER_SPOOL_MAX_BYTES`;
 //! streaming deltas are evicted first, durable events last), then sent live in
-//! small batches (up to 64 events or every 20 ms) as `runner.event`
-//! **requests**. The hub's response (`{accepted, duplicates}` or an error)
+//! batches (up to 64 events at once; a smaller one on the writer's interval
+//! once the frame before it is answered) as `runner.event` **requests**. The hub's response (`{accepted, duplicates}` or an error)
 //! acknowledges the batch: only then are those events removed from the spool —
 //! not when the bytes reached the socket, so a half-open connection or a
 //! refused batch keeps them for the next connection. A refused batch of more
@@ -23,7 +23,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use berry_protocol::protocol::methods;
 use berry_protocol::{
@@ -46,10 +46,16 @@ pub const DEFAULT_SPOOL_MAX_EVENTS: usize = 50_000;
 pub const DEFAULT_SPOOL_MAX_BYTES: usize = 64 * 1024 * 1024;
 /// Max events per replayed `runner.event` batch (protocol M-11 limit).
 pub const SPOOL_MAX_BATCH: usize = 256;
-/// Max events one live `runner.event` request carries: the writer flushes a
-/// batch when it reaches this size or every live-batch interval, whichever
-/// first.
+/// Max events one live `runner.event` request carries: a batch this size
+/// leaves at once; a smaller one goes out on the writer's interval when no
+/// earlier frame is still unanswered ([`Outbox::flush_live_events_paced`]).
 pub const LIVE_BATCH_MAX: usize = 64;
+/// Acknowledged bytes below this are left in the spool file even once they
+/// outweigh the kept lines: writing a small file anew saves less than it costs.
+pub const SPOOL_COMPACTION_MIN_BYTES: usize = 1024 * 1024;
+/// How long the oldest buffered live event waits for an earlier frame's
+/// answer before its frame goes out regardless.
+pub const LIVE_PACING_MAX_WAIT: Duration = Duration::from_millis(200);
 /// Prefix of a live batch request id (replay ids use `spool-replay-`).
 pub const LIVE_BATCH_ID_PREFIX: &str = "live-batch-";
 pub const SPOOL_FILE_NAME: &str = "events.jsonl";
@@ -85,10 +91,24 @@ pub fn resolve_spool_max_bytes(raw: Option<&str>) -> usize {
         .unwrap_or(DEFAULT_SPOOL_MAX_BYTES)
 }
 
+/// One kept event, with what its line takes on disk.
+struct SpoolEntry {
+    event: BerryEvent,
+    /// The length of this entry's line in the spool file, newline excluded.
+    /// Kept so that taking the entry out is accounted without serializing it
+    /// again: an answer used to cost a pass over every event still waiting,
+    /// which grew with the backlog it was meant to shrink (2026-12-29).
+    line_bytes: usize,
+}
+
 struct SpoolInner {
-    entries: VecDeque<BerryEvent>,
+    entries: VecDeque<SpoolEntry>,
     ids: HashSet<String>,
+    /// Approximate bytes of the kept entries' lines.
     approx_bytes: usize,
+    /// Bytes the spool file holds: the kept entries' lines and the lines of
+    /// entries acknowledged since the file was last written anew.
+    file_bytes: usize,
     dropped: u64,
     dirty: bool,
     file: PathBuf,
@@ -109,18 +129,18 @@ impl SpoolInner {
             let index = self
                 .entries
                 .iter()
-                .position(|ev| {
+                .position(|entry| {
                     matches!(
-                        ev.payload,
+                        entry.event.payload,
                         BerryEventPayload::MessageDelta { .. }
                             | BerryEventPayload::ThinkingDelta { .. }
                     )
                 })
                 .or_else(|| (!self.entries.is_empty()).then_some(0));
             let Some(index) = index else { break };
-            if let Some(ev) = self.entries.remove(index) {
-                self.ids.remove(&ev.event_id);
-                self.approx_bytes = self.approx_bytes.saturating_sub(event_size(&ev));
+            if let Some(entry) = self.entries.remove(index) {
+                self.ids.remove(&entry.event.event_id);
+                self.approx_bytes = self.approx_bytes.saturating_sub(entry.line_bytes);
                 self.dropped += 1;
                 self.dirty = true;
             } else {
@@ -130,8 +150,25 @@ impl SpoolInner {
     }
 }
 
-fn event_size(ev: &BerryEvent) -> usize {
-    serde_json::to_string(ev).map(|s| s.len()).unwrap_or(0)
+impl SpoolInner {
+    /// The bytes the kept entries take in the spool file, newlines included.
+    fn kept_file_bytes(&self) -> usize {
+        self.approx_bytes + self.entries.len()
+    }
+
+    /// Whether the spool file is due to be written anew. It always is when
+    /// nothing is kept (the file is emptied at once). Otherwise the lines of
+    /// acknowledged entries in it must have grown to at least the kept lines
+    /// and past a floor: writing the file anew costs a pass over every kept
+    /// entry, so it waits until it saves at least as much as it costs.
+    fn compaction_due(&self) -> bool {
+        if self.entries.is_empty() {
+            return true;
+        }
+        let kept = self.kept_file_bytes();
+        let acknowledged = self.file_bytes.saturating_sub(kept);
+        acknowledged >= SPOOL_COMPACTION_MIN_BYTES && acknowledged >= kept
+    }
 }
 
 /// Bounded durable spool of outbound events.
@@ -152,7 +189,7 @@ impl Spool {
             let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
         }
         let file = dir.join(SPOOL_FILE_NAME);
-        let mut entries: VecDeque<BerryEvent> = VecDeque::new();
+        let mut entries: VecDeque<SpoolEntry> = VecDeque::new();
         let mut ids: HashSet<String> = HashSet::new();
         let mut loaded_ok = true;
         match std::fs::read_to_string(&file) {
@@ -167,7 +204,10 @@ impl Spool {
                     match serde_json::from_str::<BerryEvent>(line) {
                         Ok(event) => {
                             if ids.insert(event.event_id.clone()) {
-                                entries.push_back(event);
+                                entries.push_back(SpoolEntry {
+                                    event,
+                                    line_bytes: line.len(),
+                                });
                             } else {
                                 duplicates += 1;
                             }
@@ -195,6 +235,7 @@ impl Spool {
             entries,
             ids,
             approx_bytes: 0,
+            file_bytes: 0,
             dropped: 0,
             dirty: false,
             file,
@@ -202,8 +243,7 @@ impl Spool {
             max_events: max_events.max(1),
             max_bytes: max_bytes.max(1),
         };
-        let total: usize = inner.entries.iter().map(event_size).sum();
-        inner.approx_bytes = total;
+        inner.approx_bytes = inner.entries.iter().map(|entry| entry.line_bytes).sum();
         let before = inner.entries.len();
         inner.drop_oldest_until_within_limits();
         // Always compact the file on open (drops corrupt/duplicate/over-cap lines).
@@ -262,9 +302,13 @@ impl Spool {
                 tracing::warn!(error = %err, path = %inner.file.display(), "failed to open spool file");
             }
         }
+        inner.file_bytes += line.len() + 1;
         inner.approx_bytes += line.len();
         inner.ids.insert(event.event_id.clone());
-        inner.entries.push_back(event.clone());
+        inner.entries.push_back(SpoolEntry {
+            event: event.clone(),
+            line_bytes: line.len(),
+        });
         inner.drop_oldest_until_within_limits();
     }
 
@@ -286,7 +330,12 @@ impl Spool {
     /// spool until acknowledged).
     pub fn take_pending(&self, limit: usize) -> Vec<BerryEvent> {
         let inner = lock_or_recover(&self.inner);
-        inner.entries.iter().take(limit.max(1)).cloned().collect()
+        inner
+            .entries
+            .iter()
+            .take(limit.max(1))
+            .map(|entry| entry.event.clone())
+            .collect()
     }
 
     /// Snapshot all pending events.
@@ -294,12 +343,16 @@ impl Spool {
         lock_or_recover(&self.inner)
             .entries
             .iter()
-            .cloned()
+            .map(|entry| entry.event.clone())
             .collect()
     }
 
     /// Remove acknowledged (or permanently rejected) events by event id.
     /// Returns how many were removed.
+    ///
+    /// The cost is that of the events named, never of the events still
+    /// waiting: frames are answered in the order they left, so what an answer
+    /// names is at the front of the spool and leaves from there.
     pub fn ack_ids(&self, ids: &[String]) -> usize {
         let mut removed = 0usize;
         {
@@ -307,30 +360,51 @@ impl Spool {
             if ids.is_empty() || inner.entries.is_empty() {
                 return 0;
             }
-            let wanted: HashSet<String> = ids.iter().cloned().collect();
-            let drained = std::mem::take(&mut inner.entries);
-            let mut kept: VecDeque<BerryEvent> = VecDeque::with_capacity(drained.len());
-            let mut bytes = 0usize;
-            for ev in drained {
-                if wanted.contains(&ev.event_id) && inner.ids.remove(&ev.event_id) {
-                    removed += 1;
-                } else {
-                    bytes += event_size(&ev);
-                    kept.push_back(ev);
+            let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
+            while let Some(entry) = inner.entries.front() {
+                if !wanted.contains(entry.event.event_id.as_str()) {
+                    break;
                 }
+                let entry = inner
+                    .entries
+                    .pop_front()
+                    .expect("the front was just looked at");
+                inner.ids.remove(&entry.event.event_id);
+                inner.approx_bytes = inner.approx_bytes.saturating_sub(entry.line_bytes);
+                removed += 1;
             }
-            inner.entries = kept;
-            inner.approx_bytes = bytes;
+            if removed < wanted.len() && wanted.iter().any(|id| inner.ids.contains(*id)) {
+                // A name that is not at the front: an answer that overtook
+                // another. Looked for in one pass over the rest; an answer
+                // repeating names already gone finds nothing and costs one
+                // lookup per name.
+                let drained = std::mem::take(&mut inner.entries);
+                let mut kept: VecDeque<SpoolEntry> = VecDeque::with_capacity(drained.len());
+                for entry in drained {
+                    if wanted.contains(entry.event.event_id.as_str())
+                        && inner.ids.remove(&entry.event.event_id)
+                    {
+                        inner.approx_bytes = inner.approx_bytes.saturating_sub(entry.line_bytes);
+                        removed += 1;
+                    } else {
+                        kept.push_back(entry);
+                    }
+                }
+                inner.entries = kept;
+            }
             if removed > 0 {
                 inner.dirty = true;
             }
-            // Amortize rewrites; a crash before the flush only means the hub
-            // sees duplicate eventIds (deduplicated by (session_id, event_id)).
+            // The file is written anew only when that pays for itself
+            // ([`SpoolInner::compaction_due`]); until then an acknowledged
+            // entry's line stays in it, and a crash before the rewrite only
+            // means the hub sees duplicate eventIds (deduplicated by
+            // (session_id, event_id)).
             if inner.dirty
-                && (removed >= 64 || inner.entries.is_empty())
+                && inner.compaction_due()
                 && let Err(err) = rewrite_locked(&mut inner)
             {
-                tracing::warn!(error = %err, "failed to flush spool after ack");
+                tracing::warn!(error = %err, "failed to compact spool after ack");
             }
         }
         removed
@@ -361,8 +435,8 @@ fn rewrite_locked(inner: &mut SpoolInner) -> Result<(), String> {
     use std::io::Write;
     let content_capacity = inner.approx_bytes;
     let mut content = String::with_capacity(content_capacity);
-    for ev in &inner.entries {
-        if let Ok(line) = serde_json::to_string(ev) {
+    for entry in &inner.entries {
+        if let Ok(line) = serde_json::to_string(&entry.event) {
             content.push_str(&line);
             content.push('\n');
         }
@@ -406,6 +480,7 @@ fn rewrite_locked(inner: &mut SpoolInner) -> Result<(), String> {
     }
     if write_result.is_ok() {
         inner.dirty = false;
+        inner.file_bytes = content.len();
     }
     write_result
 }
@@ -461,6 +536,31 @@ struct OutboxState {
     replaying: bool,
     /// Live events waiting to go out as one `runner.event` request.
     live_batch: Vec<BerryEvent>,
+    /// When the oldest of `live_batch` was buffered (`None` while it is empty).
+    live_batch_since: Option<Instant>,
+}
+
+impl OutboxState {
+    /// Drop the events buffered for the live connection (they stay in the
+    /// spool).
+    fn drop_live_batch(&mut self) {
+        self.live_batch.clear();
+        self.live_batch_since = None;
+    }
+
+    /// Buffer one more event for the next live frame.
+    fn buffer_live(&mut self, event: &BerryEvent) {
+        if self.live_batch.is_empty() {
+            self.live_batch_since = Some(Instant::now());
+        }
+        self.live_batch.push(event.clone());
+    }
+
+    /// Take the buffered events as the next live frame.
+    fn take_live_batch(&mut self) -> Vec<BerryEvent> {
+        self.live_batch_since = None;
+        std::mem::take(&mut self.live_batch)
+    }
 }
 
 /// Spool-aware outbound frame sink shared by event emitters, command receipts
@@ -491,6 +591,7 @@ impl Outbox {
                 tx: None,
                 replaying: false,
                 live_batch: Vec::new(),
+                live_batch_since: None,
             }),
             pending_receipts: Mutex::new(HashMap::new()),
             live_again: tokio::sync::Notify::new(),
@@ -595,7 +696,7 @@ impl Outbox {
         state.tx = None;
         state.replaying = false;
         // The spool holds these events; the next connection replays them.
-        state.live_batch.clear();
+        state.drop_live_batch();
         drop(state);
         lock_or_recover(&self.pending_live).clear();
         self.gone.notify_waiters();
@@ -607,7 +708,7 @@ impl Outbox {
         let mut state = lock_or_recover(&self.state);
         state.replaying = true;
         // Anything unsent is in the spool already and comes back in the replay.
-        state.live_batch.clear();
+        state.drop_live_batch();
         drop(state);
         lock_or_recover(&self.pending_live).clear();
     }
@@ -661,9 +762,9 @@ impl Outbox {
             // Appending under the state lock keeps ordering with replay.
             spool.append(event);
             if !state.replaying && state.tx.is_some() {
-                state.live_batch.push(event.clone());
+                state.buffer_live(event);
                 if state.live_batch.len() >= LIVE_BATCH_MAX {
-                    full_batch = Some(std::mem::take(&mut state.live_batch));
+                    full_batch = Some(state.take_live_batch());
                 }
             }
             drop(state);
@@ -673,9 +774,9 @@ impl Outbox {
                 tracing::warn!("runner disconnected; dropping event (no spool configured)");
                 return false;
             }
-            state.live_batch.push(event.clone());
+            state.buffer_live(event);
             if state.live_batch.len() >= LIVE_BATCH_MAX {
-                full_batch = Some(std::mem::take(&mut state.live_batch));
+                full_batch = Some(state.take_live_batch());
             }
             drop(state);
         }
@@ -694,15 +795,37 @@ impl Outbox {
             let batch = {
                 let mut state = lock_or_recover(&self.state);
                 if state.replaying || state.tx.is_none() {
-                    state.live_batch.clear();
+                    state.drop_live_batch();
                     return;
                 }
                 if state.live_batch.is_empty() {
                     return;
                 }
-                std::mem::take(&mut state.live_batch)
+                state.take_live_batch()
             };
             self.send_batch(batch).await;
+        }
+    }
+
+    /// The writer's interval for live events. While an earlier live frame of
+    /// this connection is still unanswered, what is buffered keeps
+    /// accumulating — unless the oldest of it has waited
+    /// [`LIVE_PACING_MAX_WAIT`], or a full frame is buffered, which leaves at
+    /// once in [`Outbox::send_event`]. The next frame is then sized by how
+    /// long the hub took to answer the last one: a hub that is busy is sent
+    /// fewer, fuller frames instead of a steady fifty a second it cannot keep
+    /// up with, each with its own transaction per session (2026-12-29).
+    pub async fn flush_live_events_paced(&self) {
+        let due = {
+            let state = lock_or_recover(&self.state);
+            state.live_batch.is_empty()
+                || state
+                    .live_batch_since
+                    .is_none_or(|since| since.elapsed() >= LIVE_PACING_MAX_WAIT)
+                || lock_or_recover(&self.pending_live).is_empty()
+        };
+        if due {
+            self.flush_live_events().await;
         }
     }
 
@@ -916,7 +1039,7 @@ mod tests {
     #[test]
     fn spool_enforces_max_bytes() {
         let dir = temp_dir("bytes");
-        let cap = event_size(&event("s1", 1)) + 8;
+        let cap = serde_json::to_string(&event("s1", 1)).unwrap().len() + 8;
         let spool = Spool::open(&dir, 100, cap).unwrap();
         spool.append(&event("s1", 1));
         spool.append(&event("s1", 2));
@@ -1045,6 +1168,150 @@ mod tests {
             event_ids_from_frame(&encode_event_notification(&e3).unwrap()),
             vec!["evt-s1-3".to_string()]
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_answer_costs_what_it_names_and_the_file_waits_until_rewriting_pays() {
+        let dir = temp_dir("ack-cost");
+        let spool = Spool::open(&dir, 200_000, 64_000_000).unwrap();
+        let line = serde_json::to_string(&event("s1", 1)).unwrap().len() + 1;
+        // Enough lines that the acknowledged ones can outweigh the kept ones
+        // past the floor.
+        let floor_lines = SPOOL_COMPACTION_MIN_BYTES / line;
+        let total = 2 * floor_lines + 2_000;
+        let names: Vec<String> = (1..=total).map(|seq| format!("evt-s1-{seq}")).collect();
+        for seq in 1..=total {
+            spool.append(&event("s1", seq as i64));
+        }
+        let file = || std::fs::read_to_string(dir.join(SPOOL_FILE_NAME)).unwrap();
+        assert_eq!(file().lines().count(), total);
+
+        // A small answer takes what it names; 64 lines are no reason to write
+        // the file anew.
+        assert_eq!(spool.ack_ids(&names[..64]), 64);
+        assert_eq!(spool.pending_len(), total - 64);
+        assert_eq!(
+            file().lines().count(),
+            total,
+            "not written anew for 64 lines"
+        );
+
+        // A name that is not at the front is found, the order of the rest is
+        // kept, and a name already gone counts for nothing.
+        let late = [
+            names[total - 1].clone(),
+            names[0].clone(),
+            names[65].clone(),
+        ];
+        assert_eq!(spool.ack_ids(&late), 2);
+        assert_eq!(spool.pending_len(), total - 66);
+        let kept: Vec<String> = spool
+            .snapshot()
+            .iter()
+            .map(|e| e.event_id.clone())
+            .collect();
+        assert_eq!(kept[..2], ["evt-s1-65", "evt-s1-67"]);
+        assert!(kept.iter().all(|id| id != &names[total - 1]));
+        // An answer repeating names already gone removes nothing.
+        assert_eq!(spool.ack_ids(&names[..64]), 0);
+        assert_eq!(spool.pending_len(), total - 66);
+
+        // Acknowledged lines past the floor, but fewer than the kept lines:
+        // the file stays as it is.
+        let cut = floor_lines + 500;
+        assert_eq!(spool.ack_ids(&names[67..cut]), cut - 67);
+        assert!(spool.pending_len() * line > SPOOL_COMPACTION_MIN_BYTES);
+        assert_eq!(file().lines().count(), total);
+
+        // Once they outweigh the kept lines the file is written anew, with
+        // the kept lines only.
+        let half = (total - cut) / 2 + 1;
+        assert_eq!(spool.ack_ids(&names[cut..cut + half]), half);
+        let raw = file();
+        let on_disk: Vec<String> = raw
+            .lines()
+            .map(|line| serde_json::from_str::<BerryEvent>(line).unwrap().event_id)
+            .collect();
+        let kept: Vec<String> = spool
+            .snapshot()
+            .iter()
+            .map(|e| e.event_id.clone())
+            .collect();
+        assert_eq!(on_disk, kept, "the kept lines only, in their order");
+        let live = spool.pending_len();
+        assert_eq!(
+            kept[..3],
+            ["evt-s1-65", "evt-s1-67", names[cut + half].as_str()]
+        );
+
+        // The rest acknowledged empties the file.
+        let rest: Vec<String> = spool
+            .snapshot()
+            .iter()
+            .map(|e| e.event_id.clone())
+            .collect();
+        assert_eq!(spool.ack_ids(&rest), live);
+        assert_eq!(spool.pending_len(), 0);
+        assert!(file().trim().is_empty(), "emptied at once");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn an_unanswered_frame_holds_the_next_one_back_unless_it_is_full_or_old() {
+        let dir = temp_dir("paced");
+        let spool = std::sync::Arc::new(Spool::open(&dir, 1_000, 10_000_000).unwrap());
+        let outbox = Outbox::new(Some(spool.clone()));
+        let (tx, mut rx) = mpsc::channel::<String>(256);
+        outbox.attach(tx);
+        assert!(outbox.send_event(&event("s1", 1)).await);
+        outbox.flush_live_events_paced().await;
+        let (first, ids) = batches_from(&rx.recv().await.expect("first frame"));
+        assert_eq!(ids, vec!["evt-s1-1"]);
+
+        // The hub has not answered: a smaller frame keeps accumulating.
+        for seq in 2..=LIVE_BATCH_MAX {
+            assert!(outbox.send_event(&event("s1", seq as i64)).await);
+        }
+        outbox.flush_live_events_paced().await;
+        assert!(
+            rx.try_recv().is_err(),
+            "{} events wait for the answer",
+            LIVE_BATCH_MAX - 1
+        );
+
+        // A full frame does not wait for it.
+        assert!(
+            outbox
+                .send_event(&event("s1", LIVE_BATCH_MAX as i64 + 1))
+                .await
+        );
+        let (second, ids) = batches_from(&rx.recv().await.expect("a full frame leaves at once"));
+        assert_eq!(ids.len(), LIVE_BATCH_MAX);
+
+        // Nor does one whose oldest event has waited long enough.
+        let last = LIVE_BATCH_MAX as i64 + 2;
+        assert!(outbox.send_event(&event("s1", last)).await);
+        lock_or_recover(&outbox.state).live_batch_since =
+            Some(Instant::now() - LIVE_PACING_MAX_WAIT);
+        outbox.flush_live_events_paced().await;
+        let (third, ids) = batches_from(&rx.recv().await.expect("an old event does not wait"));
+        assert_eq!(ids, vec![format!("evt-s1-{last}")]);
+
+        // Every frame answered: the interval flushes a small frame again.
+        let ok = |accepted: u64| json!({"accepted": accepted, "duplicates": 0});
+        for (id, events) in [(first, 1u64), (second, LIVE_BATCH_MAX as u64), (third, 1)] {
+            assert!(
+                outbox
+                    .handle_event_response(&id, None, Some(&ok(events)))
+                    .await
+            );
+        }
+        assert_eq!(spool.pending_len(), 0);
+        assert!(outbox.send_event(&event("s1", last + 1)).await);
+        outbox.flush_live_events_paced().await;
+        let (_, ids) = batches_from(&rx.recv().await.expect("answered: no longer held back"));
+        assert_eq!(ids, vec![format!("evt-s1-{}", last + 1)]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
