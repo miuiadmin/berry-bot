@@ -350,6 +350,26 @@ async fn status(client: &reqwest::Client, hub: &Hub) -> Value {
     resp.json().await.expect("catalog json")
 }
 
+/// The model catalog's status once it names sources, or as it is after
+/// `WAIT` times ten: the wait is on what the test reads next.
+async fn wait_for_sources(client: &reqwest::Client, hub: &Hub) -> Value {
+    let deadline = tokio::time::Instant::now() + WAIT * 10;
+    loop {
+        let catalog = status(client, hub).await;
+        if catalog["catalog"]["sources"]
+            .as_array()
+            .is_some_and(|sources| !sources.is_empty())
+        {
+            return catalog;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the catalog never named a source: {catalog}"
+        );
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+}
+
 /// Wait until the catalog holds a gateway with a key, and return its id.
 async fn wait_for_gateway(client: &reqwest::Client, hub: &Hub) -> String {
     for _ in 0..50 {
@@ -952,17 +972,10 @@ async fn a_gateway_the_hub_has_no_key_for_is_refused_by_the_relay() {
         .expect("start hub");
     let client = reqwest::Client::new();
     let mut runner = connect_runner_with_setup(&hub, &gateway).await;
-    for _ in 0..50 {
-        let catalog = status(&client, &hub).await;
-        if catalog["machines"]
-            .as_array()
-            .is_some_and(|m| !m.is_empty())
-        {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(40)).await;
-    }
-    let catalog = status(&client, &hub).await;
+    // The catalog's sources come of the runner's setup, read after its hello
+    // and stored a moment later: wait for them, not for the machine (which is
+    // listed first) — on a busy runner of CI the two were two seconds apart.
+    let catalog = wait_for_sources(&client, &hub).await;
     let source_id = catalog["catalog"]["sources"][0]["id"]
         .as_str()
         .unwrap()

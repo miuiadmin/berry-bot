@@ -28,8 +28,7 @@ use sqlx::Row;
 
 use crate::error::ApiError;
 use crate::http::{
-    prompt_session_info, record_command, runner_for_session, runner_sender_for_session,
-    send_command_frame, session_cwd,
+    prompt_session_info, record_command, runner_for_session, send_command_frame, session_cwd,
 };
 use crate::state::{ActiveTurn, AppState, SuspendedTurn, broadcast_event, now_ms, runner_request};
 use crate::ws_util::notification;
@@ -402,7 +401,7 @@ pub async fn steer_queued_prompt(
 
     // A steered prompt is dispatched immediately, so an online runner is
     // required; when unavailable the queue is left untouched.
-    let runner = runner_sender_for_session(state, session).await?;
+    let (_, runner) = runner_for_session(state, session).await?;
 
     // DSH can take a prompt into the running turn's next step instead of
     // cancelling the turn (its sidecar bridge exposes agent.steer). Try that
@@ -557,6 +556,7 @@ pub async fn steer_queued_prompt(
                 command_id: Some(item.command_id.clone()),
                 prompt_message_id: Some(item.client_message_id.clone()),
                 started: false,
+                conn_id: Some(runner.conn_id),
             },
         );
     }
@@ -568,7 +568,7 @@ pub async fn steer_queued_prompt(
 
     // 1. Cancel the currently running turn (reason `steer`).
     if let Some(frame) = &cancel_frame
-        && let Err(err) = send_command_frame(&runner, frame).await
+        && let Err(err) = send_command_frame(&runner.tx, frame).await
     {
         forget_client_stopped_turn(state, session_id);
         restore_active(
@@ -640,7 +640,7 @@ pub async fn steer_queued_prompt(
             return Err(ApiError::internal("failed to serialize command params"));
         }
     };
-    if let Err(err) = send_command_frame(&runner, &frame).await {
+    if let Err(err) = send_command_frame(&runner.tx, &frame).await {
         // Roll back the durable queue row (original queue_id => still the head),
         // the active bookkeeping, and tell clients the prompt is queued again.
         restore_queue_row(state, &item, session_id).await;
@@ -741,7 +741,7 @@ async fn dispatch_next_queued_locked(state: &AppState, session_id: &str) {
             }
         };
         // No online runner: keep the prompt queued (runner.hello retries dispatch).
-        let Ok(runner) = runner_sender_for_session(state, &session).await else {
+        let Ok((_, runner)) = runner_for_session(state, &session).await else {
             return;
         };
         let now = now_ms();
@@ -813,6 +813,7 @@ async fn dispatch_next_queued_locked(state: &AppState, session_id: &str) {
                     command_id: Some(item.command_id.clone()),
                     prompt_message_id: Some(item.client_message_id.clone()),
                     started: false,
+                    conn_id: Some(runner.conn_id),
                 },
             );
         }
@@ -847,7 +848,7 @@ async fn dispatch_next_queued_locked(state: &AppState, session_id: &str) {
             tracing::warn!(error = %err, session_id = %session_id, "failed to mark dispatched message state");
         }
 
-        if let Err(err) = send_command_frame(&runner, &frame).await {
+        if let Err(err) = send_command_frame(&runner.tx, &frame).await {
             tracing::warn!(error = %err, session_id = %session_id, "failed to send queued prompt; re-queueing");
             // Restore the row at its original queue_id so it stays the head.
             restore_queue_row(state, &item, session_id).await;
@@ -1135,12 +1136,19 @@ pub const RUNNER_TURNS_SETTLE_DELAY_SECS: u64 = 10;
 /// [`UNTAKEN_PROMPT_MAX_AGE_MS`] old.
 ///
 /// `running` names the sessions whose turns the runner says it is still
-/// running; they are not touched.
+/// running; they are not touched. Neither is a turn that went to `conn_id`
+/// — the connection whose hello (or spool-drained signal) this answers: its
+/// prompt was handed to it after it registered, or it reported the turn, so
+/// the turn began after the hello that could have named it. This runs a
+/// moment after the hello (until the spool is drained), and a prompt can be
+/// dispatched the moment the machine is online: such a turn used to be
+/// ended here as if the runner that runs it had gone (2026-12-29).
 pub async fn end_turns_the_runner_no_longer_runs(
     state: &AppState,
     machine_id: &str,
     running: &[String],
     connected_at: i64,
+    conn_id: Option<u64>,
 ) {
     let reason = "runner_restarted";
     let since = now_ms() - UNTAKEN_PROMPT_MAX_AGE_MS;
@@ -1148,6 +1156,15 @@ pub async fn end_turns_the_runner_no_longer_runs(
         if running.iter().any(|id| id == &session_id) {
             continue;
         }
+        let own = match conn_id {
+            Some(conn_id) => state
+                .active_turns
+                .read()
+                .await
+                .get(&session_id)
+                .is_some_and(|turn| turn.conn_id == Some(conn_id)),
+            None => false,
+        };
         let turn = match state.store.get_session_state(&session_id).await {
             Ok(Some(projection)) => projection.active_turn,
             Ok(None) => None,
@@ -1156,10 +1173,13 @@ pub async fn end_turns_the_runner_no_longer_runs(
                 continue;
             }
         };
+        let turn = turn.filter(|_| !own);
         let Some(turn) = turn else {
-            // No turn stands in the session's record, and yet a prompt may be
-            // out: handed to the runner, which went before the agent began.
-            // It is taken back all the same.
+            // No turn stands in the session's record that another connection
+            // left — none at all, or the connection's own. A prompt handed to
+            // a runner that went before the agent began may still be out: it
+            // is taken back all the same (the connection's own is newer than
+            // its hello, and is left alone).
             take_back_untaken_prompts(state, &session_id, connected_at, since).await;
             continue;
         };
@@ -1437,17 +1457,26 @@ pub async fn reclaim_unaccepted_prompts(state: &AppState, machine_id: &str, conn
     }
 }
 
-/// After a runner (re)connects, clear any stale active tracking for its
-/// sessions, put back the turns the runner says it is still running, and try
-/// to dispatch the head of each session's durable queue (left alone while a
-/// turn is active). A turn outlives the connection it was dispatched on: a
-/// hub that restarted, or that lost the connection, hears of it here and
-/// keeps queuing prompts behind it instead of taking the session for idle.
-/// A runner that reports nothing gets the old treatment: everything cleared.
+/// After a runner (re)connects, clear the active tracking that belongs to
+/// other connections for its sessions, put back the turns the runner says it
+/// is still running, and try to dispatch the head of each session's durable
+/// queue (left alone while a turn is active). A turn outlives the connection
+/// it was dispatched on: a hub that restarted, or that lost the connection,
+/// hears of it here and keeps queuing prompts behind it instead of taking the
+/// session for idle. A runner that reports nothing gets the old treatment:
+/// everything of the other connections is cleared.
+///
+/// What went to `conn_id` — this very connection — since its handle was
+/// registered stays. The handle is registered before this runs (a prompt can
+/// be dispatched the moment a machine is online), so a prompt may already be
+/// out on it; clearing its placeholder left the turn's `turn.started` with
+/// no prompt to note as taken, and the prompt was run again at the runner's
+/// next start (2026-12-29).
 pub async fn dispatch_queue_for_machine(
     state: &AppState,
     machine_id: &str,
     running: &[RunnerActiveTurn],
+    conn_id: u64,
 ) {
     let _gate = state.queue_gate.lock().await;
     let session_ids = machine_session_ids(state, machine_id).await;
@@ -1461,7 +1490,7 @@ pub async fn dispatch_queue_for_machine(
         .await
         .retain(|session_id, _| !session_ids.iter().any(|id| id == session_id));
     for session_id in &session_ids {
-        clear_session_active_turns_locked(state, session_id).await;
+        clear_session_active_turns_locked(state, session_id, Some(conn_id)).await;
     }
     let now = now_ms();
     for turn in running {
@@ -1485,6 +1514,7 @@ pub async fn dispatch_queue_for_machine(
                 // only now still notes when the agent took it.
                 prompt_message_id: turn.prompt_message_id.clone(),
                 started: true,
+                conn_id: Some(conn_id),
             },
         );
         // The runner says it still runs this turn: the row says so too.
@@ -1507,11 +1537,6 @@ pub async fn dispatch_queue_for_machine(
     }
 }
 
-async fn clear_session_active_turns_locked(state: &AppState, session_id: &str) {
-    state.active_turns.write().await.remove(session_id);
-    state.stale_turns.write().await.remove(session_id);
-}
-
 async fn machine_session_ids(state: &AppState, machine_id: &str) -> Vec<String> {
     match sqlx::query(
         "SELECT id FROM sessions WHERE machine_id = ? ORDER BY updated_at ASC, id ASC",
@@ -1529,6 +1554,20 @@ async fn machine_session_ids(state: &AppState, machine_id: &str) -> Vec<String> 
             Vec::new()
         }
     }
+}
+
+/// Forget the session's active turn and its superseded turns, unless the
+/// turn went to connection `keep`: that one is where it belongs.
+async fn clear_session_active_turns_locked(state: &AppState, session_id: &str, keep: Option<u64>) {
+    let mut guard = state.active_turns.write().await;
+    if guard
+        .get(session_id)
+        .is_none_or(|turn| turn.conn_id != keep)
+    {
+        guard.remove(session_id);
+    }
+    drop(guard);
+    state.stale_turns.write().await.remove(session_id);
 }
 
 /// Update active-turn tracking for one event. Returns `true` when a
@@ -1554,6 +1593,7 @@ async fn observe_turn_event(state: &AppState, session_id: &str, event: &BerryEve
                     command_id: None,
                     prompt_message_id: None,
                     started: false,
+                    conn_id: None,
                 });
             entry.turn_id = turn_id;
             entry.started_at_ms = started;

@@ -166,6 +166,7 @@ async fn every_hub_side_signal_fires_once_and_the_live_turn_is_not_an_orphan() {
             command_id: None,
             prompt_message_id: None,
             started: true,
+            conn_id: None,
         },
     );
     let mut fresh = AlertMemory::default();

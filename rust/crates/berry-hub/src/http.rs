@@ -3488,7 +3488,7 @@ pub async fn dispatch_prompt(
     let cwd = session_cwd(&session);
     // Serialize the active-check + dispatch/enqueue transition.
     let gate = state.queue_gate.lock().await;
-    let runner = runner_sender_for_session(state, &session).await?;
+    let (_, runner) = runner_for_session(state, &session).await?;
 
     let response = if crate::queue::active_turn(state, session_id).await.is_some() {
         crate::queue::enqueue_prompt_locked(
@@ -3542,6 +3542,7 @@ pub async fn dispatch_prompt(
                     command_id: Some(command_id.clone()),
                     prompt_message_id: Some(msg_id.clone()),
                     started: false,
+                    conn_id: Some(runner.conn_id),
                 },
             );
         }
@@ -3588,7 +3589,7 @@ pub async fn dispatch_prompt(
                 false
             }
         };
-        if let Err(err) = send_command_frame(&runner, &frame).await {
+        if let Err(err) = send_command_frame(&runner.tx, &frame).await {
             {
                 let mut guard = state.active_turns.write().await;
                 let ours = guard

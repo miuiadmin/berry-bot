@@ -130,6 +130,17 @@ pub struct ActiveTurn {
     /// reported the turn as running); false for the placeholder installed at
     /// dispatch while the runner has not said it began.
     pub started: bool,
+    /// The connection the prompt was handed to — or, for a turn a runner
+    /// reported in its hello, the connection that reported it. `None` when
+    /// the hub did not hand it out on any live connection: a turn restored
+    /// from a session row at start, or one that began with no placeholder.
+    ///
+    /// A runner's hello clears what was handed to another connection, and
+    /// keeps what went to its own since it registered: that used to be
+    /// cleared too, and the turn's `turn.started` then had no prompt to note
+    /// as taken — so at the runner's next start the prompt was handed out
+    /// and run a second time (2026-12-29).
+    pub conn_id: Option<u64>,
 }
 
 /// A runner's hello that names the turns it still runs, waiting for its
@@ -416,6 +427,7 @@ impl AppState {
                         command_id: row.dispatched_command_id,
                         prompt_message_id: row.active_prompt_message_id,
                         started,
+                        conn_id: None,
                     });
                 }
             }

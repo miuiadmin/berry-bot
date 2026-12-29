@@ -1461,3 +1461,129 @@ async fn a_spool_drained_signal_settles_the_turns_a_restarted_runner_left() {
     assert_eq!(ended["source"]["kind"], "hub");
     db.cleanup().await;
 }
+
+/// A prompt can go out on a connection the moment its handle is registered —
+/// before the hello's own step that clears what belonged to the connection
+/// before it has run. That step used to clear the new prompt's placeholder
+/// as well: the turn's `turn.started` then had no prompt to note as taken,
+/// and at the runner's next start the prompt was taken for one no agent ever
+/// ran, and run again (2026-12-29; seen end to end in `berry-e2e`'s
+/// `hub_runner_restart_keeps_both_turns_and_their_answers`).
+#[tokio::test]
+async fn a_prompt_that_went_out_on_a_connections_own_hello_is_not_taken_for_never_run() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        "/api/v1/sessions",
+        json!({"machineId": "m-race"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "create session: {body}");
+    let session_id = body["session"]["id"].as_str().unwrap().to_string();
+    let mut runner = connect_runner(&hub, "m-race").await;
+    let mut client_ws = connect_subscribed_client(&hub, &session_id).await;
+
+    // The prompt goes out to the connection…
+    let (status, body) = send_prompt(&client, &hub, &session_id, "cm-race").await;
+    assert_eq!(
+        (status, body["state"].clone()),
+        (202, json!("dispatched")),
+        "{body}"
+    );
+    let prompt = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("the prompt reaches the runner");
+    let turn_id = prompt["params"]["turnId"]
+        .as_str()
+        .expect("the hub numbered the turn")
+        .to_string();
+
+    // …and the hello's own step runs after it, as it does when the two
+    // overlap: what went to this connection stays.
+    let conn_id = hub
+        .state
+        .runners
+        .read()
+        .await
+        .get("m-race")
+        .expect("the connection is registered")
+        .conn_id;
+    berry_hub::queue::dispatch_queue_for_machine(&hub.state, "m-race", &[], conn_id).await;
+
+    // The agent takes the prompt, and that is noted.
+    runner_send_event(
+        &mut runner,
+        "e-start-race",
+        vec![turn_started("evt-start-race", &session_id, &turn_id, T1)],
+    )
+    .await;
+    recv_event(&mut client_ws, "turn.started").await;
+    assert_eq!(
+        wait_invoked(&client, &hub, &session_id, "cm-race").await,
+        T1
+    );
+
+    // The turn is the connection's own, begun after its hello: the settling
+    // that follows the hello (once the spool is drained) does not end it as
+    // one the runner no longer runs.
+    berry_hub::queue::end_turns_the_runner_no_longer_runs(
+        &hub.state,
+        "m-race",
+        &[],
+        berry_hub::state::now_ms() + 1,
+        Some(conn_id),
+    )
+    .await;
+    assert!(
+        hub.state
+            .active_turns
+            .read()
+            .await
+            .contains_key(&session_id),
+        "the turn is still running"
+    );
+    assert!(
+        recv_until_method(&mut client_ws, "hub.event", Duration::from_millis(400))
+            .await
+            .is_none_or(|frame| frame["params"]["event"]["payload"]["type"] != "turn.ended"),
+        "nothing ended the turn"
+    );
+
+    // The turn ends and the runner goes: the one that comes back finds no
+    // prompt to run again.
+    runner_send_event(
+        &mut runner,
+        "e-end-race",
+        vec![turn_ended("evt-end-race", &session_id, &turn_id)],
+    )
+    .await;
+    recv_event(&mut client_ws, "turn.ended").await;
+    drop(runner);
+    berry_hub::queue::end_turns_the_runner_no_longer_runs(
+        &hub.state,
+        "m-race",
+        &[],
+        berry_hub::state::now_ms() + 1,
+        Some(conn_id),
+    )
+    .await;
+    let row = row_of(&client, &hub, &session_id, "cm-race").await;
+    assert_eq!(
+        row["deliveryState"], "dispatched",
+        "a prompt the agent ran is not handed out again: {row}"
+    );
+    assert!(
+        recv_until_method(&mut client_ws, "hub.event", Duration::from_millis(400))
+            .await
+            .is_none_or(|frame| frame["params"]["event"]["payload"]["type"] != "prompt.requeued"),
+        "nothing says the prompt went back to the queue"
+    );
+    db.cleanup().await;
+}

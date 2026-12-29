@@ -68,6 +68,7 @@ async fn open_turn(db: &TempDb, hub: &Hub, session: &str, since_ms: i64) -> i64 
             command_id: None,
             prompt_message_id: None,
             started: true,
+            conn_id: None,
         },
     );
     now_ms()

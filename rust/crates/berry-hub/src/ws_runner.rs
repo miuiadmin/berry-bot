@@ -572,6 +572,7 @@ async fn handle_spool_drained(
                 &pending.machine_id,
                 &pending.alive,
                 pending.connected_at,
+                Some(conn_id),
             )
             .await;
         }
@@ -735,6 +736,7 @@ async fn handle_hello(
         state,
         &machine_id,
         hello.active_turns.as_deref().unwrap_or(&[]),
+        conn_id,
     )
     .await;
     // A `resume` upgrade: this hello on the new build is the moment the turns
@@ -822,6 +824,7 @@ async fn handle_hello(
                     &machine_id,
                     &alive,
                     connected_at,
+                    Some(conn_id),
                 )
                 .await;
             });
