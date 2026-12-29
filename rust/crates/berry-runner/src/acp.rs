@@ -1280,27 +1280,31 @@ impl AcpTurnState {
         self.live.settled_thinking.clear();
     }
 
-    /// Close the streams open now (message, then thinking). What the agent
+    /// Close the streams open now (thinking, then message). What the agent
     /// says after — the next step's text, past a tool call — is another
     /// stream: one that was settled is never written to again.
+    ///
+    /// Thinking settles before message so chronological order is preserved and
+    /// turn-end classification (`TurnEndReading`) sees the text reply last
+    /// instead of flagging a completed answer as "ended without a text reply".
     fn flush_streams(&mut self, events: &crate::adapter::EventSink) {
         let open_text = !self.text.is_empty() && !self.text_settled;
         let open_thinking = !self.thinking.is_empty() && !self.thinking_settled;
-        if open_text {
-            self.text_settled = true;
-            let _ = events.send(AdapterEvent::new(BerryEventPayload::MessageSettled {
-                stream: self.text_stream(),
-                item_id: Some(self.text_stream().stream_id),
-                final_text: self.text.clone(),
-                supersedes_stream_id: None,
-            }));
-        }
         if open_thinking {
             self.thinking_settled = true;
             let _ = events.send(AdapterEvent::new(BerryEventPayload::ThinkingSettled {
                 stream: self.thinking_stream(),
                 item_id: Some(self.thinking_stream().stream_id),
                 final_text: self.thinking.clone(),
+                supersedes_stream_id: None,
+            }));
+        }
+        if open_text {
+            self.text_settled = true;
+            let _ = events.send(AdapterEvent::new(BerryEventPayload::MessageSettled {
+                stream: self.text_stream(),
+                item_id: Some(self.text_stream().stream_id),
+                final_text: self.text.clone(),
                 supersedes_stream_id: None,
             }));
         }
@@ -5917,6 +5921,38 @@ mod tests {
                 "end first: {end_first}"
             );
         }
+    }
+
+    #[test]
+    fn flush_streams_settles_thinking_before_message_so_turn_end_reads_text() {
+        let mut probe = StreamProbe::new();
+        probe.thought("**Summarizing changes**");
+        probe.message("All checks passed.");
+        probe.flush();
+
+        let events = probe.events();
+        let thinking_pos = events
+            .iter()
+            .position(|e| matches!(e.payload, BerryEventPayload::ThinkingSettled { .. }))
+            .expect("thinking.settled emitted");
+        let message_pos = events
+            .iter()
+            .position(|e| matches!(e.payload, BerryEventPayload::MessageSettled { .. }))
+            .expect("message.settled emitted");
+        assert!(
+            thinking_pos < message_pos,
+            "thinking.settled ({thinking_pos}) must precede message.settled ({message_pos})"
+        );
+
+        let mut reading = crate::turn_notices::TurnEndReading::Nothing;
+        for ev in &events {
+            reading.observe(&ev.payload);
+        }
+        assert_eq!(reading, crate::turn_notices::TurnEndReading::Text);
+        assert_eq!(
+            crate::turn_notices::turn_end_notice("DeepSeek Harness", &reading),
+            None
+        );
     }
 
     #[test]
