@@ -223,12 +223,17 @@ fi
 
 # ---------- swap ----------
 cd "$BIN_DIR"
+# 上传来的构建还在，才动中枢。这里的脚本在它的 ssh 断掉之后还可能活着，而发起部署的那一头
+# 一看连接断了就把上传目录清了：2026-12-29 22:48 那次构建没有换上去，中枢却被停了又在旧
+# 构建上拉起，台账还记成「主机护栏回滚」（护栏没有跑过）。
+[ -f "$DIR/berry-hub" ] || fail 2 "上传的构建不在了（$DIR/berry-hub）：没有动中枢"
 cp -p berry-hub "berry-hub.prev-$LABEL"
 if [ -x "$DIR/berry-importer" ]; then
   cp -p berry-importer "berry-importer.prev-$LABEL"
   install -m 755 "$DIR/berry-importer" berry-importer.new && mv -f berry-importer.new berry-importer
 fi
-install -m 755 "$DIR/berry-hub" berry-hub.new && mv -f berry-hub.new berry-hub
+install -m 755 "$DIR/berry-hub" berry-hub.new && mv -f berry-hub.new berry-hub \
+  || fail 2 "构建换不到磁盘上（$DIR/berry-hub）：没有停中枢"
 systemctl stop "$UNIT" 2>/dev/null || true
 systemctl reset-failed "$UNIT" 2>/dev/null || true
 systemctl start "$UNIT"
