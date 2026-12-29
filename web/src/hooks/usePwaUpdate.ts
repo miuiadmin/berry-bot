@@ -12,8 +12,8 @@ import {
 import { hardResetPwa } from '@/lib/pwaReset'
 import { flushWebDiagnostics, recordReloadDiagnostic, recordShellUpdateDiagnostic } from '@/lib/webDiagnostics'
 
-export const PWA_UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000
-export const PWA_UPDATE_VISIBILITY_COOLDOWN_MS = 5 * 60 * 1000
+export const PWA_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000
+export const PWA_UPDATE_VISIBILITY_COOLDOWN_MS = 60 * 1000
 export const PWA_UPDATE_RELOAD_FALLBACK_MS = 2000
 
 async function notifyWaitingServiceWorkerSkipWaiting(): Promise<void> {
