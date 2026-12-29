@@ -593,6 +593,11 @@ impl SessionStateProjection {
                 }
                 turn.ended_at = ts_opt(event.timestamp);
                 turn.outcome = Some(outcome.clone());
+                // The turn is over: its status must say so too, or a record
+                // that was `running` stays `running` for good and whoever
+                // reads the turn back thinks the session is still working
+                // (2026-12-29).
+                turn.status = Some(outcome.clone());
                 if stop_reason.is_some() {
                     turn.stop_reason = stop_reason.clone();
                 }

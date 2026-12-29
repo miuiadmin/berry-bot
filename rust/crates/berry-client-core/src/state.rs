@@ -1850,6 +1850,11 @@ impl SessionState {
                 }
                 turn.ended_at = ts_opt(event.timestamp);
                 turn.outcome = Some(outcome.clone());
+                // A finished turn's status says how it ended; leaving it
+                // `running` (as it was set at turn.started) kept any reader
+                // of the turn list believing the turn was still on
+                // (2026-12-29).
+                turn.status = Some(outcome.clone());
                 if stop_reason.is_some() {
                     turn.stop_reason = stop_reason.clone();
                 }

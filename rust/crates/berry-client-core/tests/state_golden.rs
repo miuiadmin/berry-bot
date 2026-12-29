@@ -771,6 +771,8 @@ fn turn_started_updated_ended_records_outcome_and_clears_active() {
     let turn = &s.turns[0];
     assert_eq!(turn.turn_id, "turn_1");
     assert_eq!(turn.outcome.as_deref(), Some("completed"));
+    // A finished turn's status says so: it was `running` at turn.started.
+    assert_eq!(turn.status.as_deref(), Some("completed"));
     assert_eq!(turn.stop_reason.as_deref(), Some("end_turn"));
     assert_eq!(turn.num_turns, Some(3));
     assert_eq!(turn.duration_ms, Some(1234));
