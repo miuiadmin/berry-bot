@@ -11,11 +11,12 @@
 
 use std::future::Future;
 
+use berry_client_core::rest::SessionListQuery;
 use berry_client_core::{
     BerryClient, BerryClientConfig, ClientError, ClientNotification, PromptAck,
 };
 use berry_protocol::{
-    CreateSessionRequest, EventCursor, GoalCommandRequest, PatchSessionRequest,
+    AttachmentRef, CreateSessionRequest, EventCursor, GoalCommandRequest, PatchSessionRequest,
     PlanResponseRequest, SetSessionModeRequest,
 };
 use serde::Serialize;
@@ -96,6 +97,10 @@ fn notification_kind(notification: &ClientNotification) -> &'static str {
         ClientNotification::Connected { .. } => "connected",
         ClientNotification::Disconnected { .. } => "disconnected",
         ClientNotification::Error { .. } => "error",
+        ClientNotification::Event { .. } => "event",
+        ClientNotification::SessionsChanged { .. } => "sessions_changed",
+        ClientNotification::BotsChanged { .. } => "bots_changed",
+        ClientNotification::ScopeSubscribed { .. } => "scope_subscribed",
     }
 }
 
@@ -180,6 +185,15 @@ impl BerryClientWasm {
         unit(async move { client.connect_ws().await })
     }
 
+    /// Like [`connectWsWithReconnect`](#method.connect_ws_with_reconnect) but a
+    /// failed first attempt does not reject: the supervisor keeps retrying with
+    /// backoff and progress arrives as `disconnected` / `connected` notifications.
+    #[wasm_bindgen(js_name = connectWsPersistent)]
+    pub fn connect_ws_persistent(&self) -> js_sys::Promise {
+        let client = self.client.clone();
+        unit(async move { client.connect_ws_persistent().await })
+    }
+
     #[wasm_bindgen(js_name = disconnectWs)]
     pub fn disconnect_ws(&self) -> js_sys::Promise {
         let client = self.client.clone();
@@ -216,6 +230,29 @@ impl BerryClientWasm {
                 None => Ok(JsValue::NULL),
             }
         })
+    }
+
+    /// Synchronous best-effort view (`SessionView` JSON), for the shell's
+    /// render-time reads; `null` when the session is unknown.
+    #[wasm_bindgen(js_name = sessionViewJsonSync)]
+    pub fn session_view_json_sync(&self, session_id: &str) -> Result<Option<String>, JsValue> {
+        match self.client.try_session_view(session_id) {
+            Some(view) => Ok(Some(serde_json::to_string(&view).map_err(|err| {
+                JsValue::from_str(&format!("cannot encode view: {err}"))
+            })?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Synchronous best-effort full snapshot (`ClientSnapshot` JSON).
+    #[wasm_bindgen(js_name = snapshotJsonSync)]
+    pub fn snapshot_json_sync(&self) -> Result<Option<String>, JsValue> {
+        match self.client.try_snapshot() {
+            Some(snapshot) => Ok(Some(serde_json::to_string(&snapshot).map_err(|err| {
+                JsValue::from_str(&format!("cannot encode snapshot: {err}"))
+            })?)),
+            None => Ok(None),
+        }
     }
 
     /// The failed-prompt outbox as JSON (`OutboxEntry[]`).
@@ -272,6 +309,41 @@ impl BerryClientWasm {
                 .map_err(to_js)?;
             encode(&response)
         })
+    }
+
+    /// `GET /api/v1/sessions` with filters and conditional ETag read
+    /// (`SessionListQuery` JSON → `SessionListPage` JSON).
+    #[wasm_bindgen(js_name = listSessionsFiltered)]
+    pub fn list_sessions_filtered(&self, query_json: &str) -> js_sys::Promise {
+        let client = self.client.clone();
+        let query_json = query_json.to_string();
+        promise(async move {
+            let query: SessionListQuery = parse_required(&query_json, "SessionListQuery")?;
+            let page = client.list_sessions_filtered(query).await.map_err(to_js)?;
+            encode(&page)
+        })
+    }
+
+    /// Subscribe to `hub.sessions.changed` / `hub.bots.changed` for the
+    /// list scope (`scope: "namespace"`; `None` = caller's own / all for admins).
+    #[wasm_bindgen(js_name = subscribeNamespace)]
+    pub fn subscribe_namespace(&self, namespace: Option<String>) -> js_sys::Promise {
+        let client = self.client.clone();
+        unit(async move { client.subscribe_namespace(namespace.as_deref()).await })
+    }
+
+    /// Leave the list scope subscription.
+    #[wasm_bindgen(js_name = unsubscribeNamespace)]
+    pub fn unsubscribe_namespace(&self) -> js_sys::Promise {
+        let client = self.client.clone();
+        unit(async move { client.unsubscribe_namespace().await })
+    }
+
+    /// Tell the hub whether the page is on screen (`client.visibility`).
+    #[wasm_bindgen(js_name = setVisibility)]
+    pub fn set_visibility(&self, visible: bool) -> js_sys::Promise {
+        let client = self.client.clone();
+        unit(async move { client.set_visibility(visible).await })
     }
 
     #[wasm_bindgen(js_name = createSession)]
@@ -389,6 +461,37 @@ impl BerryClientWasm {
         promise(async move {
             let ack: PromptAck = client
                 .send_prompt(&session_id, &prompt, client_message_id.as_deref())
+                .await
+                .map_err(to_js)?;
+            encode(&ack)
+        })
+    }
+
+    /// [`sendPrompt`](#method.send_prompt) with a caller-chosen `commandId`
+    /// and optional attachments (`AttachmentRef[]` JSON).
+    #[wasm_bindgen(js_name = sendPromptWith)]
+    pub fn send_prompt_with(
+        &self,
+        session_id: &str,
+        prompt: &str,
+        client_message_id: Option<String>,
+        command_id: Option<String>,
+        attachments_json: Option<String>,
+    ) -> js_sys::Promise {
+        let client = self.client.clone();
+        let session_id = session_id.to_string();
+        let prompt = prompt.to_string();
+        promise(async move {
+            let attachments: Option<Vec<AttachmentRef>> =
+                parse_optional(attachments_json, "attachments")?;
+            let ack: PromptAck = client
+                .send_prompt_with(
+                    &session_id,
+                    &prompt,
+                    client_message_id.as_deref(),
+                    command_id.as_deref(),
+                    attachments,
+                )
                 .await
                 .map_err(to_js)?;
             encode(&ack)
@@ -718,6 +821,26 @@ impl BerryClientWasm {
                 .await
                 .map_err(to_js)?;
             Ok(JsValue::from_f64(applied as f64))
+        })
+    }
+
+    /// REST snapshot → local state with an explicit `limit`; resolves with
+    /// the `SnapshotSyncOutcome` JSON (`{session, cursor, recentEvents, state,
+    /// changes, applied}`).
+    #[wasm_bindgen(js_name = syncFromSnapshotOutcome)]
+    pub fn sync_from_snapshot_outcome(
+        &self,
+        session_id: &str,
+        limit: Option<f64>,
+    ) -> js_sys::Promise {
+        let client = self.client.clone();
+        let session_id = session_id.to_string();
+        promise(async move {
+            let outcome = client
+                .sync_from_snapshot_with_limit(&session_id, limit.map(|value| value as u32))
+                .await
+                .map_err(to_js)?;
+            encode(&outcome)
         })
     }
 

@@ -163,7 +163,8 @@ export interface CoreFacadeOptions {
     configInput?: CoreConfigInput
     fetchImpl?: FetchLike
     webSocketFactory?: (url: string) => WebSocketLike
-    loadCore?: BerryCoreBridgeOptions['loadCore']
+    loadClient?: BerryCoreBridgeOptions['loadClient']
+    wasm?: BerryCoreBridgeOptions['wasm']
     storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null
     now?: () => number
     auth?: CoreAuth
@@ -416,7 +417,8 @@ export class CoreFacade implements LegacyTransport {
 
     private readonly fetchImpl: FetchLike | undefined
     private readonly webSocketFactory: ((url: string) => WebSocketLike) | undefined
-    private readonly loadCore: BerryCoreBridgeOptions['loadCore']
+    private readonly loadClient: BerryCoreBridgeOptions['loadClient']
+    private readonly wasm: BerryCoreBridgeOptions['wasm']
     private readonly nowFn: () => number
     private readonly snapshotEventLimit: number | undefined
     private readonly reconnect: BerryCoreBridgeOptions['reconnect']
@@ -432,7 +434,8 @@ export class CoreFacade implements LegacyTransport {
         this.config = options.config ?? resolveCoreConfig(options.configInput)
         this.fetchImpl = options.fetchImpl
         this.webSocketFactory = options.webSocketFactory
-        this.loadCore = options.loadCore
+        this.loadClient = options.loadClient
+        this.wasm = options.wasm
         this.nowFn = options.now ?? (() => Date.now())
         this.snapshotEventLimit = options.snapshotEventLimit
         this.reconnect = options.reconnect
@@ -503,9 +506,8 @@ export class CoreFacade implements LegacyTransport {
         this.disposeBridge()
         const bridge = createBerryCoreBridge({
             config: { hubBaseUrl: this.config.httpBase, token: candidate },
-            fetchImpl: this.fetchImpl,
-            webSocketFactory: this.webSocketFactory,
-            loadCore: this.loadCore,
+            loadClient: this.loadClient,
+            wasm: this.wasm,
             reconnect: this.reconnect,
             snapshotEventLimit: this.snapshotEventLimit,
             now: this.nowFn

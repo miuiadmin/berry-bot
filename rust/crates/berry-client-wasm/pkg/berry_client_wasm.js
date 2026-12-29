@@ -76,6 +76,16 @@ export class BerryClientWasm {
         wasm.berryclientwasm_clearListener(this.__wbg_ptr);
     }
     /**
+     * Like [`connectWsWithReconnect`](#method.connect_ws_with_reconnect) but a
+     * failed first attempt does not reject: the supervisor keeps retrying with
+     * backoff and progress arrives as `disconnected` / `connected` notifications.
+     * @returns {Promise<any>}
+     */
+    connectWsPersistent() {
+        const ret = wasm.berryclientwasm_connectWsPersistent(this.__wbg_ptr);
+        return ret;
+    }
+    /**
      * Connect the WebSocket and keep it alive (reconnect + heartbeat +
      * automatic re-subscribe of every subscribed session).
      * @returns {Promise<any>}
@@ -235,6 +245,18 @@ export class BerryClientWasm {
         var ptr0 = isLikeNone(agent) ? 0 : passStringToWasm0(agent, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         var len0 = WASM_VECTOR_LEN;
         const ret = wasm.berryclientwasm_listModels(this.__wbg_ptr, ptr0, len0);
+        return ret;
+    }
+    /**
+     * `GET /api/v1/sessions` with filters and conditional ETag read
+     * (`SessionListQuery` JSON → `SessionListPage` JSON).
+     * @param {string} query_json
+     * @returns {Promise<any>}
+     */
+    listSessionsFiltered(query_json) {
+        const ptr0 = passStringToWasm0(query_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.berryclientwasm_listSessionsFiltered(this.__wbg_ptr, ptr0, len0);
         return ret;
     }
     /**
@@ -519,6 +541,40 @@ export class BerryClientWasm {
         return ret;
     }
     /**
+     * [`sendPrompt`](#method.send_prompt) with a caller-chosen `commandId`
+     * and optional attachments (`AttachmentRef[]` JSON).
+     * @param {string} session_id
+     * @param {string} prompt
+     * @param {string | null} [client_message_id]
+     * @param {string | null} [command_id]
+     * @param {string | null} [attachments_json]
+     * @returns {Promise<any>}
+     */
+    sendPromptWith(session_id, prompt, client_message_id, command_id, attachments_json) {
+        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4;
+        try {
+            ptr0 = passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passStringToWasm0(prompt, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = isLikeNone(client_message_id) ? 0 : passStringToWasm0(client_message_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len2 = WASM_VECTOR_LEN;
+            ptr3 = isLikeNone(command_id) ? 0 : passStringToWasm0(command_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len3 = WASM_VECTOR_LEN;
+            ptr4 = isLikeNone(attachments_json) ? 0 : passStringToWasm0(attachments_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len4 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr4) { wasm.__wbindgen_free(ptr4, len4 * 1, 1); }
+            if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.berryclientwasm_sendPromptWith(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4);
+        return ret;
+    }
+    /**
      * @param {string} session_id
      * @param {string} prompt
      * @param {string | null} [client_message_id]
@@ -541,6 +597,26 @@ export class BerryClientWasm {
         }
         const ret = wasm.berryclientwasm_sendPrompt(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2);
         return ret;
+    }
+    /**
+     * Synchronous best-effort view (`SessionView` JSON), for the shell's
+     * render-time reads; `null` when the session is unknown.
+     * @param {string} session_id
+     * @returns {string | undefined}
+     */
+    sessionViewJsonSync(session_id) {
+        const ptr0 = passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.berryclientwasm_sessionViewJsonSync(this.__wbg_ptr, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        let v2;
+        if (ret[0] !== 0) {
+            v2 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v2;
     }
     /**
      * One session's view JSON (`SessionView`), or `null` when unknown.
@@ -583,11 +659,36 @@ export class BerryClientWasm {
         return ret;
     }
     /**
+     * Tell the hub whether the page is on screen (`client.visibility`).
+     * @param {boolean} visible
+     * @returns {Promise<any>}
+     */
+    setVisibility(visible) {
+        const ret = wasm.berryclientwasm_setVisibility(this.__wbg_ptr, visible);
+        return ret;
+    }
+    /**
      * @returns {Promise<any>}
      */
     shutdown() {
         const ret = wasm.berryclientwasm_shutdown(this.__wbg_ptr);
         return ret;
+    }
+    /**
+     * Synchronous best-effort full snapshot (`ClientSnapshot` JSON).
+     * @returns {string | undefined}
+     */
+    snapshotJsonSync() {
+        const ret = wasm.berryclientwasm_snapshotJsonSync(this.__wbg_ptr);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
     }
     /**
      * Full UI snapshot JSON (`ClientSnapshot`: connection + every known
@@ -619,6 +720,33 @@ export class BerryClientWasm {
         return ret;
     }
     /**
+     * Subscribe to `hub.sessions.changed` / `hub.bots.changed` for the
+     * list scope (`scope: "namespace"`; `None` = caller's own / all for admins).
+     * @param {string | null} [namespace]
+     * @returns {Promise<any>}
+     */
+    subscribeNamespace(namespace) {
+        var ptr0 = isLikeNone(namespace) ? 0 : passStringToWasm0(namespace, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        var len0 = WASM_VECTOR_LEN;
+        const ret = wasm.berryclientwasm_subscribeNamespace(this.__wbg_ptr, ptr0, len0);
+        return ret;
+    }
+    /**
+     * REST snapshot → local state with an explicit `limit`; resolves with
+     * the `SnapshotSyncOutcome` JSON (`{session, cursor, recentEvents, state,
+     * changes, applied}`).
+     * @param {string} session_id
+     * @param {number | null} [limit]
+     * @returns {Promise<any>}
+     */
+    syncFromSnapshotOutcome(session_id, limit) {
+        const val2 = +(isLikeNone(limit) ? 0 : limit);
+        const ptr0 = passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.berryclientwasm_syncFromSnapshotOutcome(this.__wbg_ptr, ptr0, len0, !isLikeNone(limit), val2);
+        return ret;
+    }
+    /**
      * REST snapshot → local state (returns the number of recent events
      * applied).
      * @param {string} session_id
@@ -628,6 +756,14 @@ export class BerryClientWasm {
         const ptr0 = passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
         const ret = wasm.berryclientwasm_syncFromSnapshot(this.__wbg_ptr, ptr0, len0);
+        return ret;
+    }
+    /**
+     * Leave the list scope subscription.
+     * @returns {Promise<any>}
+     */
+    unsubscribeNamespace() {
+        const ret = wasm.berryclientwasm_unsubscribeNamespace(this.__wbg_ptr);
         return ret;
     }
     /**
@@ -1919,10 +2055,21 @@ function __wbg_get_imports() {
             getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
             getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
         }, arguments); },
+        __wbg_get_e80d3d45df1f791f: function() { return handleError(function (arg0, arg1, arg2, arg3) {
+            const ret = arg1.get(getStringFromWasm0(arg2, arg3));
+            var ptr1 = isLikeNone(ret) ? 0 : passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            var len1 = WASM_VECTOR_LEN;
+            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
+            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
+        }, arguments); },
         __wbg_get_f60da4b03334108f: function() { return handleError(function (arg0, arg1) {
             const ret = Reflect.get(arg0, arg1);
             return ret;
         }, arguments); },
+        __wbg_headers_c4600baa9bc80c36: function(arg0) {
+            const ret = arg0.headers;
+            return ret;
+        },
         __wbg_instanceof_ErrorEvent_12503218b85927ff: function(arg0) {
             let result;
             try {
@@ -2134,23 +2281,23 @@ function __wbg_get_imports() {
             return ret;
         },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 674, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 716, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___wasm_bindgen_4323fe50e902b602___JsValue__core_7d5f0a2ba6a62c33___result__Result_____wasm_bindgen_4323fe50e902b602___JsError___true_);
             return ret;
         },
         __wbindgen_generic_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("CloseEvent")], shim_idx: 376, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("CloseEvent")], shim_idx: 414, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___web_sys_8872e7db6f8a7d12___features__gen_CloseEvent__CloseEvent______true_);
             return ret;
         },
         __wbindgen_generic_0000000000000003: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 377, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 415, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___web_sys_8872e7db6f8a7d12___features__gen_Event__Event______true_);
             return ret;
         },
         __wbindgen_generic_0000000000000004: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("MessageEvent")], shim_idx: 376, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___web_sys_8872e7db6f8a7d12___features__gen_CloseEvent__CloseEvent______true__90);
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("MessageEvent")], shim_idx: 414, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___web_sys_8872e7db6f8a7d12___features__gen_CloseEvent__CloseEvent______true__99);
             return ret;
         },
         __wbindgen_generic_0000000000000005: function(arg0) {
@@ -2186,8 +2333,8 @@ function wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___web_sys_
     wasm.wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___web_sys_8872e7db6f8a7d12___features__gen_Event__Event______true_(arg0, arg1, arg2);
 }
 
-function wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___web_sys_8872e7db6f8a7d12___features__gen_CloseEvent__CloseEvent______true__90(arg0, arg1, arg2) {
-    wasm.wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___web_sys_8872e7db6f8a7d12___features__gen_CloseEvent__CloseEvent______true__90(arg0, arg1, arg2);
+function wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___web_sys_8872e7db6f8a7d12___features__gen_CloseEvent__CloseEvent______true__99(arg0, arg1, arg2) {
+    wasm.wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___web_sys_8872e7db6f8a7d12___features__gen_CloseEvent__CloseEvent______true__99(arg0, arg1, arg2);
 }
 
 function wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___wasm_bindgen_4323fe50e902b602___JsValue__core_7d5f0a2ba6a62c33___result__Result_____wasm_bindgen_4323fe50e902b602___JsError___true_(arg0, arg1, arg2) {

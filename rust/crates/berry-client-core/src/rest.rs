@@ -7,12 +7,12 @@
 //! [`ClientError::RunnerUnavailable`] for HTTP 409 `runner_unavailable`).
 
 use berry_protocol::{
-    CommandResponse, CreateSessionRequest, CreateSessionResponse, DeviceDto, DeviceListResponse,
-    EventBatchResponse, EventCursor, ForkSessionRequest, GoalCommandRequest, GoalCommandResponse,
-    HealthResponse, ModelCatalogResponse, PatchSessionRequest, PlanResponseRequest,
-    PlanResponseResponse, QueuedPromptActionResponse, RegisterDeviceRequest, RewindSessionRequest,
-    RpcError, SearchResponse, SessionDto, SessionListResponse, SessionQueueResponse,
-    SetSessionModeRequest, SetSessionModeResponse, UsageSummaryResponse,
+    AttachmentRef, CommandResponse, CreateSessionRequest, CreateSessionResponse, DeviceDto,
+    DeviceListResponse, EventBatchResponse, EventCursor, ForkSessionRequest, GoalCommandRequest,
+    GoalCommandResponse, HealthResponse, ModelCatalogResponse, PatchSessionRequest,
+    PlanResponseRequest, PlanResponseResponse, QueuedPromptActionResponse, RegisterDeviceRequest,
+    RewindSessionRequest, RpcError, SearchResponse, SessionDto, SessionListResponse,
+    SessionQueueResponse, SetSessionModeRequest, SetSessionModeResponse, UsageSummaryResponse,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use reqwest::Method;
@@ -139,6 +139,7 @@ struct HttpRequest {
     method: Method,
     url: String,
     token: Option<String>,
+    headers: Vec<(String, String)>,
     body: Option<Result<Vec<u8>, String>>,
 }
 
@@ -147,13 +148,51 @@ impl HttpRequest {
         self.body = Some(serde_json::to_vec(value).map_err(|err| err.to_string()));
         self
     }
+
+    fn header(mut self, name: &str, value: &str) -> Self {
+        self.headers.push((name.to_string(), value.to_string()));
+        self
+    }
 }
 
-/// Transport-agnostic REST response: status and raw body bytes.
+/// Transport-agnostic REST response: status, ETag (when the server sent one)
+/// and raw body bytes.
 #[derive(Debug, Clone)]
 struct HttpResponse {
     status: u16,
+    etag: Option<String>,
     bytes: Vec<u8>,
+}
+
+/// Filter/query for `GET /api/v1/sessions` (shared by native and wasm callers).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionListQuery {
+    #[serde(default)]
+    pub namespace: Option<String>,
+    #[serde(default)]
+    pub limit: Option<i64>,
+    /// `all` (default) / `true|only` / `exclude|active`
+    #[serde(default)]
+    pub archived: Option<String>,
+    /// `true` / `false`
+    #[serde(default)]
+    pub pinned: Option<String>,
+    /// Conditional read: `If-None-Match` (HTTP 304 when unchanged).
+    #[serde(default)]
+    pub if_none_match: Option<String>,
+}
+
+/// Result of a conditional session-list read: `not_modified` for HTTP 304
+/// (with the current ETag), otherwise the decoded page.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionListPage {
+    pub not_modified: bool,
+    #[serde(default)]
+    pub etag: Option<String>,
+    #[serde(default)]
+    pub data: Option<SessionListResponse>,
 }
 
 #[derive(Debug, Clone)]
@@ -219,6 +258,7 @@ impl RestClient {
             method,
             url: url.to_string(),
             token: self.token.clone(),
+            headers: Vec::new(),
             body: None,
         }
     }
@@ -309,6 +349,47 @@ impl RestClient {
         let url = self.url("/api/v1/sessions", &query);
         let resp = self.send(self.request(Method::GET, &url)).await?;
         decode_json(resp).await
+    }
+
+    /// `GET /api/v1/sessions` with the full query (filters + conditional
+    /// `If-None-Match`), returning the ETag and handling HTTP 304.
+    pub async fn list_sessions_filtered(
+        &self,
+        query: &SessionListQuery,
+    ) -> Result<SessionListPage, ClientError> {
+        let mut params: Vec<(&str, String)> = Vec::new();
+        if let Some(limit) = query.limit {
+            params.push(("limit", limit.to_string()));
+        }
+        if let Some(ns) = query.namespace.as_deref().filter(|s| !s.is_empty()) {
+            params.push(("namespace", ns.to_string()));
+        }
+        if let Some(archived) = query.archived.as_deref().filter(|s| !s.is_empty()) {
+            params.push(("archived", archived.to_string()));
+        }
+        if let Some(pinned) = query.pinned.as_deref().filter(|s| !s.is_empty()) {
+            params.push(("pinned", pinned.to_string()));
+        }
+        let url = self.url("/api/v1/sessions", &params);
+        let mut request = self.request(Method::GET, &url);
+        if let Some(etag) = query.if_none_match.as_deref().filter(|s| !s.is_empty()) {
+            request = request.header("If-None-Match", etag);
+        }
+        let resp = self.send(request).await?;
+        if resp.status == 304 {
+            return Ok(SessionListPage {
+                not_modified: true,
+                etag: resp.etag,
+                data: None,
+            });
+        }
+        let etag = resp.etag.clone();
+        let data: SessionListResponse = decode_json(resp).await?;
+        Ok(SessionListPage {
+            not_modified: false,
+            etag,
+            data: Some(data),
+        })
     }
 
     /// `GET /api/v1/sessions/:id`
@@ -440,6 +521,7 @@ impl RestClient {
         prompt: &str,
         client_message_id: Option<&str>,
         command_id: Option<&str>,
+        attachments: Option<&[AttachmentRef]>,
     ) -> Result<PromptAck, ClientError> {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
@@ -449,11 +531,14 @@ impl RestClient {
             client_message_id: Option<&'a str>,
             #[serde(skip_serializing_if = "Option::is_none")]
             command_id: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            attachments: Option<&'a [AttachmentRef]>,
         }
         let body = PromptBody {
             prompt,
             client_message_id: client_message_id.filter(|s| !s.is_empty()),
             command_id: command_id.filter(|s| !s.is_empty()),
+            attachments: attachments.filter(|list| !list.is_empty()),
         };
         let path = format!("{}/prompt", session_path(id));
         let url = self.url(&path, &[]);
@@ -873,6 +958,9 @@ impl RestClient {
         if let Some(token) = &req.token {
             builder = builder.bearer_auth(token);
         }
+        for (name, value) in &req.headers {
+            builder = builder.header(name.as_str(), value.as_str());
+        }
         if let Some(body) = req.body {
             let bytes = body.map_err(|err| {
                 ClientError::Protocol(format!("failed to encode request body: {err}"))
@@ -886,12 +974,21 @@ impl RestClient {
             .await
             .map_err(|err| ClientError::Transport(err.to_string()))?;
         let status = resp.status().as_u16();
+        let etag = resp
+            .headers()
+            .get(reqwest::header::ETAG)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
         let bytes = resp
             .bytes()
             .await
             .map_err(|err| ClientError::Transport(err.to_string()))?
             .to_vec();
-        Ok(HttpResponse { status, bytes })
+        Ok(HttpResponse {
+            status,
+            etag,
+            bytes,
+        })
     }
 }
 
@@ -921,6 +1018,9 @@ impl RestClient {
                 .set("Authorization", &format!("Bearer {token}"))
                 .map_err(transport)?;
         }
+        for (name, value) in &req.headers {
+            headers.set(name, value).map_err(transport)?;
+        }
         let options = web_sys::RequestInit::new();
         options.set_method(req.method.as_str());
         options.set_headers(&headers);
@@ -943,11 +1043,16 @@ impl RestClient {
             ClientError::Transport("fetch did not resolve to a Response".to_string())
         })?;
         let status = response.status();
+        let etag = response.headers().get("etag").map_err(transport)?;
         let buffer = JsFuture::from(response.array_buffer().map_err(transport)?)
             .await
             .map_err(transport)?;
         let bytes = js_sys::Uint8Array::new(&buffer).to_vec();
-        Ok(HttpResponse { status, bytes })
+        Ok(HttpResponse {
+            status,
+            etag,
+            bytes,
+        })
     }
 }
 

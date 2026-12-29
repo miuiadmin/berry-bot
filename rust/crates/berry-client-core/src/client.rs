@@ -18,20 +18,23 @@ use std::time::Duration;
 
 use berry_protocol::EventCursor;
 use berry_protocol::{
-    API_VERSION, BerryEvent, ClientSubscribeParams, CommandResponse, CreateSessionRequest,
+    API_VERSION, AttachmentRef, BerryEvent, BotChange, ClientSubscribeParams,
+    ClientSubscribeScopeParams, ClientVisibilityParams, CommandResponse, CreateSessionRequest,
     CreateSessionResponse, DeviceDto, DeviceListResponse, EventBatchKind, EventBatchResponse,
     GoalCommandRequest, GoalCommandResponse, HealthResponse, HubHello, HubWelcome,
     ModelCatalogResponse, PROTOCOL_VERSION, PatchSessionRequest, PlanResponseRequest,
     PlanResponseResponse, QueuedPromptActionResponse, SearchResponse, SessionDto,
-    SessionListResponse, SessionQueueResponse, SetSessionModeRequest, SetSessionModeResponse,
-    UsageSummaryResponse, methods,
+    SessionListChange, SessionListResponse, SessionQueueResponse, SetSessionModeRequest,
+    SetSessionModeResponse, UsageSummaryResponse, methods,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::ClientError;
 use crate::frame::HubFrame;
-use crate::rest::{MachineListResponse, PromptAck, RemoteSnapshot, RestClient};
+use crate::rest::{
+    MachineListResponse, PromptAck, RemoteSnapshot, RestClient, SessionListPage, SessionListQuery,
+};
 use crate::runtime::{self, MaybeSendSync, TaskHandle};
 use crate::snapshot_state::{SnapshotState, apply_remote_snapshot};
 #[cfg(not(target_arch = "wasm32"))]
@@ -51,6 +54,10 @@ use futures_util::StreamExt;
 /// [`BerryClient::connect_ws_with_reconnect`] when
 /// [`BerryClientConfig::ws_ping_interval_ms`] is `None` (15 s).
 pub const DEFAULT_WS_PING_INTERVAL_MS: u64 = 15_000;
+/// Default `limit` for snapshot resyncs (recent events fetched).
+pub const DEFAULT_SNAPSHOT_EVENT_LIMIT: u32 = 200;
+/// Upper bound for the snapshot `limit` query.
+pub const MAX_SNAPSHOT_EVENT_LIMIT: u32 = 500;
 
 /// Configuration for [`BerryClient`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -84,6 +91,11 @@ pub struct BerryClientConfig {
     /// and the supervisor reconnects. Override mainly for tests.
     #[serde(default)]
     pub ws_ping_interval_ms: Option<u64>,
+    /// `limit` used by automatic snapshot resyncs (and the default of the
+    /// snapshot sync helpers). `None` uses [`DEFAULT_SNAPSHOT_EVENT_LIMIT`]
+    /// (200); values are clamped to `1..=MAX_SNAPSHOT_EVENT_LIMIT`.
+    #[serde(default)]
+    pub snapshot_event_limit: Option<u32>,
 }
 
 impl BerryClientConfig {
@@ -99,6 +111,7 @@ impl BerryClientConfig {
             client_version: None,
             reconnect_base_delay_ms: None,
             ws_ping_interval_ms: None,
+            snapshot_event_limit: None,
         }
     }
 
@@ -123,6 +136,14 @@ impl BerryClientConfig {
 
     /// Effective WS heartbeat interval: `None` disables it (`Some(0)`),
     /// otherwise `ws_ping_interval_ms` or the 15 s default.
+    /// Effective snapshot `limit`: configured value clamped to
+    /// `1..=MAX_SNAPSHOT_EVENT_LIMIT`, else [`DEFAULT_SNAPSHOT_EVENT_LIMIT`].
+    pub fn snapshot_event_limit(&self) -> u32 {
+        self.snapshot_event_limit
+            .unwrap_or(DEFAULT_SNAPSHOT_EVENT_LIMIT)
+            .clamp(1, MAX_SNAPSHOT_EVENT_LIMIT)
+    }
+
     pub fn ws_ping_interval(&self) -> Option<std::time::Duration> {
         match self.ws_ping_interval_ms {
             Some(0) => None,
@@ -181,6 +202,38 @@ pub enum ClientNotification {
     Disconnected { message: String },
     /// Hub or transport error worth surfacing (e.g. `hub.error`).
     Error { message: String },
+    /// One live `hub.event` was applied to the state machine: the event and
+    /// the state changes it produced. Live events arrive as this
+    /// notification instead of [`ClientNotification::StateChanges`]; replay
+    /// and snapshot paths still report `StateChanges`.
+    Event {
+        session_id: String,
+        event: Box<BerryEvent>,
+        changes: Vec<StateChange>,
+    },
+    /// `hub.sessions.changed`: rows of the subscribed list scope changed.
+    SessionsChanged { sessions: Vec<SessionListChange> },
+    /// `hub.bots.changed`: bots of the subscribed list scope changed.
+    BotsChanged { changes: Vec<BotChange> },
+    /// The hub acknowledged a `scope: "namespace"` subscription.
+    ScopeSubscribed { namespace: Option<String> },
+}
+
+/// Outcome of one REST snapshot sync (`sync_from_snapshot_with_limit`):
+/// the snapshot that was applied (session DTO, cursor, recent events, state
+/// projection), the state changes it produced and how many events were
+/// replayed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotSyncOutcome {
+    pub session: SessionDto,
+    pub cursor: EventCursor,
+    #[serde(default)]
+    pub recent_events: Vec<BerryEvent>,
+    #[serde(default)]
+    pub state: Option<SnapshotState>,
+    pub changes: Vec<StateChange>,
+    pub applied: usize,
 }
 
 /// Result of a REST replay pass (`BerryClient::replay_session`).
@@ -258,6 +311,12 @@ struct BerryClientInner {
     /// re-subscribed automatically (with each session's local cursor) after a
     /// reconnect driven by [`BerryClient::connect_ws_with_reconnect`].
     ws_subscriptions: Mutex<BTreeSet<String>>,
+    /// Subscribed list scope (`Some(namespace)` where `None` = caller's own /
+    /// all for admins); re-sent after every reconnect.
+    namespace_subscription: Mutex<Option<Option<String>>>,
+    /// Last page visibility told to the hub (`client.visibility`);
+    /// re-sent after every reconnect.
+    page_visible: Mutex<Option<bool>>,
     /// True while the reconnect supervisor should keep reconnecting.
     reconnect_enabled: AtomicBool,
     /// Wake-up signal for the reconnect supervisor's backoff sleep.
@@ -309,6 +368,8 @@ impl BerryClient {
                 ws_sender: tokio::sync::Mutex::new(None),
                 ws_task: Mutex::new(None),
                 ws_subscriptions: Mutex::new(BTreeSet::new()),
+                namespace_subscription: Mutex::new(None),
+                page_visible: Mutex::new(None),
                 reconnect_enabled: AtomicBool::new(false),
                 reconnect_stop: tokio::sync::Notify::new(),
                 storage: Mutex::new(storage),
@@ -369,6 +430,25 @@ impl BerryClient {
     }
 
     /// Read-only view of one session.
+    /// Synchronous best-effort view read (`try_read`): always available on
+    /// the single-threaded wasm target when called from JS; on native it
+    /// returns `None` while another task holds the state lock for writing.
+    pub fn try_session_view(&self, session_id: &str) -> Option<SessionView> {
+        match self.inner.state.try_read() {
+            Ok(state) => state.sessions.get(session_id).map(SessionState::to_view),
+            Err(_) => None,
+        }
+    }
+
+    /// Synchronous best-effort full snapshot (see [`BerryClient::try_session_view`]).
+    pub fn try_snapshot(&self) -> Option<ClientSnapshot> {
+        self.inner
+            .state
+            .try_read()
+            .ok()
+            .map(|state| state.snapshot())
+    }
+
     pub async fn session_view(&self, session_id: &str) -> Option<SessionView> {
         self.inner.state.read().await.session_view(session_id)
     }
@@ -455,6 +535,14 @@ impl BerryClient {
         limit: Option<i64>,
     ) -> Result<SessionListResponse, ClientError> {
         self.inner.rest.list_sessions(namespace, limit).await
+    }
+
+    /// `GET /api/v1/sessions` with filters and conditional ETag read.
+    pub async fn list_sessions_filtered(
+        &self,
+        query: SessionListQuery,
+    ) -> Result<SessionListPage, ClientError> {
+        self.inner.rest.list_sessions_filtered(&query).await
     }
 
     pub async fn create_session(
@@ -564,12 +652,33 @@ impl BerryClient {
         prompt: &str,
         client_message_id: Option<&str>,
     ) -> Result<PromptAck, ClientError> {
+        self.send_prompt_with(session_id, prompt, client_message_id, None, None)
+            .await
+    }
+
+    /// [`BerryClient::send_prompt`] with an optional `commandId` (idempotency
+    /// key chosen by the caller) and file attachments. A failed send is kept
+    /// in the outbox like `send_prompt` (without the attachments).
+    pub async fn send_prompt_with(
+        &self,
+        session_id: &str,
+        prompt: &str,
+        client_message_id: Option<&str>,
+        command_id: Option<&str>,
+        attachments: Option<Vec<AttachmentRef>>,
+    ) -> Result<PromptAck, ClientError> {
         let client_message_id = client_message_id
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .unwrap_or_else(|| self.next_client_message_id());
         match self
-            .send_prompt_once(session_id, prompt, &client_message_id)
+            .send_prompt_once(
+                session_id,
+                prompt,
+                &client_message_id,
+                command_id,
+                attachments.as_deref(),
+            )
             .await
         {
             Ok(ack) => {
@@ -581,7 +690,7 @@ impl BerryClient {
                     session_id: session_id.to_string(),
                     prompt: prompt.to_string(),
                     client_message_id,
-                    command_id: None,
+                    command_id: command_id.filter(|s| !s.is_empty()).map(str::to_string),
                     created_at: now_ms(),
                     attempts: 1,
                     last_error: Some(err.to_string()),
@@ -613,7 +722,13 @@ impl BerryClient {
             )));
         };
         match self
-            .send_prompt_once(&entry.session_id, &entry.prompt, &entry.client_message_id)
+            .send_prompt_once(
+                &entry.session_id,
+                &entry.prompt,
+                &entry.client_message_id,
+                entry.command_id.as_deref(),
+                None,
+            )
             .await
         {
             Ok(ack) => {
@@ -859,26 +974,81 @@ impl BerryClient {
     /// `StateChanges` notification carries the reset, every applied event's
     /// changes and a final `SnapshotApplied` with the snapshot cursor.
     pub async fn sync_from_snapshot(&self, session_id: &str) -> Result<usize, ClientError> {
-        let snapshot = self.inner.rest.fetch_snapshot(session_id, None).await?;
-        let (changes, applied) = {
-            let mut state = self.inner.state.write().await;
-            apply_remote_snapshot(&mut state, session_id, &snapshot)
-                .map_err(|err| ClientError::Protocol(err.to_string()))?
-        };
-        let session = {
-            self.inner
-                .state
-                .read()
-                .await
-                .sessions
-                .get(session_id)
-                .cloned()
-        };
-        if let Some(session) = session {
-            self.inner.persist_session(&session);
+        Ok(self
+            .sync_from_snapshot_with_limit(session_id, None)
+            .await?
+            .applied)
+    }
+
+    /// [`BerryClient::sync_from_snapshot`] with an explicit `limit` (clamped
+    /// to `1..=MAX_SNAPSHOT_EVENT_LIMIT`; `None` sends no limit, so the hub
+    /// uses its default) returning the full outcome: the snapshot applied,
+    /// its changes and the replayed count.
+    pub async fn sync_from_snapshot_with_limit(
+        &self,
+        session_id: &str,
+        limit: Option<u32>,
+    ) -> Result<SnapshotSyncOutcome, ClientError> {
+        self.inner
+            .fetch_and_apply_snapshot(
+                session_id,
+                limit.map(|limit| limit.clamp(1, MAX_SNAPSHOT_EVENT_LIMIT)),
+            )
+            .await
+    }
+
+    /// Subscribe to the list-change scope (`scope: "namespace"`): the hub
+    /// then pushes `hub.sessions.changed` / `hub.bots.changed` as
+    /// [`ClientNotification::SessionsChanged`] / `BotsChanged`, acknowledged
+    /// by [`ClientNotification::ScopeSubscribed`]. Remembered across reconnects.
+    pub async fn subscribe_namespace(&self, namespace: Option<&str>) -> Result<(), ClientError> {
+        let params = serde_json::to_value(ClientSubscribeScopeParams {
+            scope: "namespace".to_string(),
+            namespace: namespace.filter(|s| !s.is_empty()).map(str::to_string),
+        })
+        .map_err(|err| ClientError::Protocol(format!("failed to encode scope subscribe: {err}")))?;
+        {
+            *self
+                .inner
+                .namespace_subscription
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()) =
+                Some(namespace.filter(|s| !s.is_empty()).map(str::to_string));
         }
-        self.inner.notify_changes(changes);
-        Ok(applied)
+        self.inner
+            .send_notification_if_connected(methods::CLIENT_SUBSCRIBE, params)
+            .await
+    }
+
+    /// Leave the list-change scope subscription (`client.unsubscribe {scope:"namespace"}`).
+    pub async fn unsubscribe_namespace(&self) -> Result<(), ClientError> {
+        *self
+            .inner
+            .namespace_subscription
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = None;
+        self.inner
+            .send_notification_if_connected(
+                methods::CLIENT_UNSUBSCRIBE,
+                serde_json::json!({ "scope": "namespace" }),
+            )
+            .await
+    }
+
+    /// Tell the hub whether the page is on screen (`client.visibility`); a
+    /// visible page gets its events itself, a hidden one is woken by Web Push.
+    /// Remembered and re-sent after every reconnect.
+    pub async fn set_visibility(&self, visible: bool) -> Result<(), ClientError> {
+        *self
+            .inner
+            .page_visible
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(visible);
+        let params = serde_json::to_value(ClientVisibilityParams { visible })
+            .map_err(|err| ClientError::Protocol(format!("failed to encode visibility: {err}")))?;
+        self.inner
+            .send_notification_if_connected(methods::CLIENT_VISIBILITY, params)
+            .await
     }
 
     // -- WebSocket ----------------------------------------------------------
@@ -919,6 +1089,7 @@ impl BerryClient {
                 .unwrap_or_else(|poison| poison.into_inner());
             *task = Some(handle);
         }
+        self.inner.send_client_state().await;
         Ok(())
     }
 
@@ -971,7 +1142,7 @@ impl BerryClient {
         self.inner.reconnect_enabled.store(true, Ordering::SeqCst);
         let inner = self.inner.clone();
         let handle = runtime::spawn(async move {
-            run_reconnect_supervisor(inner, receiver).await;
+            run_reconnect_supervisor(inner, Some(receiver)).await;
         });
         {
             let mut task = self
@@ -981,7 +1152,68 @@ impl BerryClient {
                 .unwrap_or_else(|poison| poison.into_inner());
             *task = Some(handle);
         }
+        self.inner.send_client_state().await;
         Ok(())
+    }
+
+    /// Like [`BerryClient::connect_ws_with_reconnect`] but tolerates a failed
+    /// first attempt: the same supervisor keeps retrying with backoff and
+    /// reports progress through `Disconnected` / `Connected` notifications
+    /// (`Reconnecting` is the connection status in between). Use this when the
+    /// process starts before the network is up (e.g. a browser page opening
+    /// while the hub is unreachable).
+    pub async fn connect_ws_persistent(&self) -> Result<(), ClientError> {
+        self.stop_socket().await;
+        {
+            let mut state = self.inner.state.write().await;
+            state.connection.status = ConnectionStatus::Connecting;
+            state.connection.last_error = None;
+            state.connection.reconnect_attempt = 0;
+        }
+        match self.inner.open_ws_socket().await {
+            Ok(receiver) => {
+                {
+                    let mut state = self.inner.state.write().await;
+                    state.connection.status = ConnectionStatus::Connected;
+                    state.connection.last_connected_at = Some(now_ms());
+                    state.connection.reconnect_attempt = 0;
+                }
+                self.inner.reconnect_enabled.store(true, Ordering::SeqCst);
+                let inner = self.inner.clone();
+                let handle = runtime::spawn(async move {
+                    run_reconnect_supervisor(inner, Some(receiver)).await;
+                });
+                {
+                    let mut task = self
+                        .inner
+                        .ws_task
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner());
+                    *task = Some(handle);
+                }
+                self.inner.send_client_state().await;
+                Ok(())
+            }
+            Err(err) => {
+                // Same state a dropped connection leaves: retrying in the
+                // background, the error reported once as `Disconnected`.
+                self.inner.set_disconnected(err.to_string()).await;
+                self.inner.reconnect_enabled.store(true, Ordering::SeqCst);
+                let inner = self.inner.clone();
+                let handle = runtime::spawn(async move {
+                    run_reconnect_supervisor(inner, None).await;
+                });
+                {
+                    let mut task = self
+                        .inner
+                        .ws_task
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner());
+                    *task = Some(handle);
+                }
+                Ok(())
+            }
+        }
     }
 
     /// Close the WebSocket, stop the read loop (and any reconnect supervisor),
@@ -1346,11 +1578,19 @@ impl BerryClient {
         session_id: &str,
         prompt: &str,
         client_message_id: &str,
+        command_id: Option<&str>,
+        attachments: Option<&[AttachmentRef]>,
     ) -> Result<PromptAck, ClientError> {
         let ack = self
             .inner
             .rest
-            .prompt(session_id, prompt, Some(client_message_id), None)
+            .prompt(
+                session_id,
+                prompt,
+                Some(client_message_id),
+                command_id,
+                attachments,
+            )
             .await?;
         if ack.is_queued() {
             tracing::debug!(
@@ -1466,6 +1706,32 @@ impl WsPingState {
     }
 }
 
+/// The first resync reason a live event's changes ask for, if any. A stream
+/// whose deltas did not line up (`stream_desync` / `stream_offset_mismatch`)
+/// is caught up by the stream tail itself, not by a full snapshot reload.
+fn resync_reason_from_changes(changes: &[StateChange], session_id: &str) -> Option<String> {
+    for change in changes {
+        match change {
+            StateChange::StreamDesync { .. } => continue,
+            StateChange::NeedsResync {
+                session_id: changed,
+                reason,
+            } if changed == session_id => {
+                if reason.starts_with("stream_offset_mismatch") {
+                    continue;
+                }
+                return Some(if reason.is_empty() {
+                    "needs_resync".to_string()
+                } else {
+                    reason.clone()
+                });
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 async fn run_read_loop(inner: Arc<BerryClientInner>, receiver: WsReceiver) -> String {
     run_read_loop_with_ping(inner, receiver, None).await
 }
@@ -1517,18 +1783,45 @@ async fn run_read_loop_with_ping(
                 match frame {
                     HubFrame::Welcome(welcome) => inner.set_welcome(&welcome).await,
                     HubFrame::Event(notification) => {
-                        let _ = inner.apply_event(&notification.event).await;
+                        let changes = inner.apply_live_event(&notification.event).await;
+                        let session_id = &notification.event.session_id;
+                        if let Some(reason) = resync_reason_from_changes(&changes, session_id)
+                            && inner.is_subscribed(session_id)
+                        {
+                            inner.resync_subscribed(session_id, &reason).await;
+                        }
                     }
                     HubFrame::SnapshotRequired(required) => {
                         let _ = inner
                             .mark_snapshot_required(&required.session_id, &required.reason)
                             .await;
+                        if inner.is_subscribed(&required.session_id) {
+                            inner
+                                .resync_subscribed(&required.session_id, &required.reason)
+                                .await;
+                        }
                     }
                     HubFrame::EventGap {
                         session_id: Some(session_id),
                         ..
                     } => {
                         let _ = inner.mark_snapshot_required(&session_id, "event_gap").await;
+                        if inner.is_subscribed(&session_id) {
+                            inner.resync_subscribed(&session_id, "event_gap").await;
+                        }
+                    }
+                    HubFrame::ScopeSubscribed { namespace } => {
+                        inner.notify(ClientNotification::ScopeSubscribed { namespace });
+                    }
+                    HubFrame::SessionsChanged(notice) => {
+                        inner.notify(ClientNotification::SessionsChanged {
+                            sessions: notice.sessions,
+                        });
+                    }
+                    HubFrame::BotsChanged(notice) => {
+                        inner.notify(ClientNotification::BotsChanged {
+                            changes: notice.changes,
+                        });
                     }
                     HubFrame::Error(err) => {
                         inner.notify(ClientNotification::Error {
@@ -1655,25 +1948,27 @@ async fn run_sse_reconnect(
 /// ends while reconnecting is enabled, backs off exponentially, reconnects
 /// (re-sending `client.hello`) and re-subscribes all remembered sessions with
 /// their local cursors.
-async fn run_reconnect_supervisor(inner: Arc<BerryClientInner>, mut receiver: WsReceiver) {
+async fn run_reconnect_supervisor(inner: Arc<BerryClientInner>, mut receiver: Option<WsReceiver>) {
     let mut attempt: u32 = 0;
     let ping_interval = inner.config.ws_ping_interval();
     loop {
-        let message = {
-            let read = run_read_loop_with_ping(
-                inner.clone(),
-                receiver,
-                ping_interval.map(WsPingState::new),
-            );
-            tokio::pin!(read);
-            tokio::select! {
-                _ = inner.reconnect_stop.notified() => return,
-                message = &mut read => message,
+        if let Some(connected) = receiver.take() {
+            let message = {
+                let read = run_read_loop_with_ping(
+                    inner.clone(),
+                    connected,
+                    ping_interval.map(WsPingState::new),
+                );
+                tokio::pin!(read);
+                tokio::select! {
+                    _ = inner.reconnect_stop.notified() => return,
+                    message = &mut read => message,
+                }
+            };
+            inner.set_disconnected(message).await;
+            if !inner.reconnect_enabled.load(Ordering::SeqCst) {
+                return;
             }
-        };
-        inner.set_disconnected(message).await;
-        if !inner.reconnect_enabled.load(Ordering::SeqCst) {
-            return;
         }
         loop {
             let delay = inner.reconnect_delay(attempt);
@@ -1700,7 +1995,7 @@ async fn run_reconnect_supervisor(inner: Arc<BerryClientInner>, mut receiver: Ws
                         state.connection.last_error = None;
                     }
                     inner.resubscribe_all().await;
-                    receiver = next_receiver;
+                    receiver = Some(next_receiver);
                     break;
                 }
                 Err(err) => {
@@ -1742,7 +2037,8 @@ impl BerryClientInner {
     }
 
     /// Re-send `client.subscribe` for every remembered session, resuming from
-    /// each session's local cursor.
+    /// each session's local cursor, then the scope subscription and
+    /// visibility (connection-scoped notifications).
     async fn resubscribe_all(&self) {
         let sessions: Vec<String> = {
             let guard = self
@@ -1751,45 +2047,46 @@ impl BerryClientInner {
                 .unwrap_or_else(|poison| poison.into_inner());
             guard.iter().cloned().collect()
         };
-        if sessions.is_empty() {
-            return;
-        }
-        let mut requests = Vec::with_capacity(sessions.len());
-        {
-            let state = self.state.read().await;
-            for session_id in sessions {
-                let after = state.sessions.get(&session_id).and_then(|s| s.cursor);
-                requests.push((session_id, after));
-            }
-        }
-        let mut guard = self.ws_sender.lock().await;
-        let Some(sender) = guard.as_mut() else {
-            return;
-        };
-        for (session_id, after) in requests {
-            let params = match serde_json::to_value(ClientSubscribeParams {
-                session_id: session_id.clone(),
-                after,
-            }) {
-                Ok(params) => params,
-                Err(err) => {
-                    tracing::warn!(
-                        error = %err,
-                        session_id = %session_id,
-                        "failed to encode resubscribe"
-                    );
-                    continue;
-                }
+        if !sessions.is_empty() {
+            let requests: Vec<(String, Option<EventCursor>)> = {
+                let state = self.state.read().await;
+                sessions
+                    .into_iter()
+                    .map(|session_id| {
+                        let after = state.sessions.get(&session_id).and_then(|s| s.cursor);
+                        (session_id, after)
+                    })
+                    .collect()
             };
-            if let Err(err) = sender.send_request(methods::CLIENT_SUBSCRIBE, params).await {
-                tracing::warn!(
-                    error = %err,
-                    session_id = %session_id,
-                    "failed to resubscribe after reconnect"
-                );
-                break;
+            let mut guard = self.ws_sender.lock().await;
+            if let Some(sender) = guard.as_mut() {
+                for (session_id, after) in requests {
+                    let params = match serde_json::to_value(ClientSubscribeParams {
+                        session_id: session_id.clone(),
+                        after,
+                    }) {
+                        Ok(params) => params,
+                        Err(err) => {
+                            tracing::warn!(
+                                error = %err,
+                                session_id = %session_id,
+                                "failed to encode resubscribe"
+                            );
+                            continue;
+                        }
+                    };
+                    if let Err(err) = sender.send_request(methods::CLIENT_SUBSCRIBE, params).await {
+                        tracing::warn!(
+                            error = %err,
+                            session_id = %session_id,
+                            "failed to resubscribe after reconnect"
+                        );
+                        break;
+                    }
+                }
             }
         }
+        self.send_client_state().await;
     }
 
     /// Send an application-level `client.ping` request over the current WS
@@ -1952,6 +2249,8 @@ impl BerryClientInner {
         }
     }
 
+    /// Apply one event on a non-live path (direct API / REST replay):
+    /// notifies the resulting `StateChanges`.
     async fn apply_event(&self, event: &BerryEvent) -> Vec<StateChange> {
         let (changes, session) = {
             let mut state = self.state.write().await;
@@ -1964,6 +2263,151 @@ impl BerryClientInner {
         }
         self.notify_changes(changes.clone());
         changes
+    }
+
+    /// Apply one live `hub.event`: state machine + persistence, then notify
+    /// `ClientNotification::Event` (event + its changes) — live events do not
+    /// also emit `StateChanges`, so subscribers see each change once.
+    async fn apply_live_event(&self, event: &BerryEvent) -> Vec<StateChange> {
+        let (changes, session) = {
+            let mut state = self.state.write().await;
+            let changes = apply_event(&mut state, event);
+            let session = state.sessions.get(&event.session_id).cloned();
+            (changes, session)
+        };
+        if let Some(session) = session {
+            self.persist_session(&session);
+        }
+        self.notify(ClientNotification::Event {
+            session_id: event.session_id.clone(),
+            event: Box::new(event.clone()),
+            changes: changes.clone(),
+        });
+        changes
+    }
+
+    fn is_subscribed(&self, session_id: &str) -> bool {
+        self.ws_subscriptions
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .contains(session_id)
+    }
+
+    /// Fetch the hub snapshot for `session_id` with `limit` and apply it to
+    /// the state machine under one state lock; persists and notifies changes.
+    async fn fetch_and_apply_snapshot(
+        &self,
+        session_id: &str,
+        limit: Option<u32>,
+    ) -> Result<SnapshotSyncOutcome, ClientError> {
+        let snapshot = self.rest.fetch_snapshot(session_id, limit).await?;
+        let (changes, applied) = {
+            let mut state = self.state.write().await;
+            apply_remote_snapshot(&mut state, session_id, &snapshot)
+                .map_err(|err| ClientError::Protocol(err.to_string()))?
+        };
+        let session = { self.state.read().await.sessions.get(session_id).cloned() };
+        if let Some(session) = session {
+            self.persist_session(&session);
+        }
+        self.notify_changes(changes.clone());
+        Ok(SnapshotSyncOutcome {
+            session: snapshot.session,
+            cursor: snapshot.cursor,
+            recent_events: snapshot.recent_events,
+            state: snapshot.state,
+            changes,
+            applied,
+        })
+    }
+
+    /// Automatic resync of a subscribed session: apply a fresh snapshot, then
+    /// re-subscribe from the new cursor. Failures are logged and leave the
+    /// session flagged `needs_resync` for the next trigger.
+    async fn resync_subscribed(&self, session_id: &str, reason: &str) {
+        let limit = self.config.snapshot_event_limit();
+        if let Err(err) = self.fetch_and_apply_snapshot(session_id, Some(limit)).await {
+            tracing::warn!(
+                error = %err,
+                session_id,
+                reason,
+                "automatic snapshot resync failed"
+            );
+            return;
+        }
+        self.resubscribe_session(session_id).await;
+    }
+
+    /// Re-send `client.subscribe` for one session from its current local cursor.
+    async fn resubscribe_session(&self, session_id: &str) {
+        let after = {
+            let state = self.state.read().await;
+            state.sessions.get(session_id).and_then(|s| s.cursor)
+        };
+        let params = match serde_json::to_value(ClientSubscribeParams {
+            session_id: session_id.to_string(),
+            after,
+        }) {
+            Ok(params) => params,
+            Err(err) => {
+                tracing::warn!(error = %err, session_id, "failed to encode resubscribe");
+                return;
+            }
+        };
+        let mut guard = self.ws_sender.lock().await;
+        if let Some(sender) = guard.as_mut()
+            && let Err(err) = sender.send_request(methods::CLIENT_SUBSCRIBE, params).await
+        {
+            tracing::warn!(error = %err, session_id, "failed to resubscribe after resync");
+        }
+    }
+
+    /// Send a notification frame when a socket is open (no-op otherwise).
+    async fn send_notification_if_connected(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<(), ClientError> {
+        let mut guard = self.ws_sender.lock().await;
+        if let Some(sender) = guard.as_mut() {
+            sender.send_notification(method, params).await?;
+        }
+        Ok(())
+    }
+
+    /// Re-send the connection-scoped notifications (`client.subscribe` scope
+    /// namespace + `client.visibility`) after a connect / reconnect.
+    async fn send_client_state(&self) {
+        let scope = self
+            .namespace_subscription
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone();
+        let visible = *self
+            .page_visible
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let mut guard = self.ws_sender.lock().await;
+        let Some(sender) = guard.as_mut() else {
+            return;
+        };
+        if let Some(namespace) = scope {
+            if let Ok(params) = serde_json::to_value(ClientSubscribeScopeParams {
+                scope: "namespace".to_string(),
+                namespace,
+            }) {
+                let _ = sender
+                    .send_notification(methods::CLIENT_SUBSCRIBE, params)
+                    .await;
+            }
+        }
+        if let Some(visible) = visible
+            && let Ok(params) = serde_json::to_value(ClientVisibilityParams { visible })
+        {
+            let _ = sender
+                .send_notification(methods::CLIENT_VISIBILITY, params)
+                .await;
+        }
     }
 
     async fn mark_snapshot_required(&self, session_id: &str, reason: &str) -> Vec<StateChange> {

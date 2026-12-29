@@ -1729,7 +1729,7 @@ async fn rest_client_round_trip_against_fake_hub() {
 
     // prompt: 202 -> ack, body {prompt, clientMessageId, commandId}
     let ack = rest
-        .prompt("sess_1", "hello", Some("cm_x"), Some("cmd_y"))
+        .prompt("sess_1", "hello", Some("cm_x"), Some("cmd_y"), None)
         .await
         .expect("prompt");
     assert_eq!(ack.command_id, "cmd_y");
@@ -1748,7 +1748,7 @@ async fn rest_client_round_trip_against_fake_hub() {
 
     // prompt: 409 runner_unavailable -> ClientError::RunnerUnavailable
     let err = rest
-        .prompt("no-runner", "hello", None, None)
+        .prompt("no-runner", "hello", None, None, None)
         .await
         .unwrap_err();
     assert!(err.is_runner_unavailable());

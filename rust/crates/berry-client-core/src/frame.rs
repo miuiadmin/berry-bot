@@ -11,7 +11,8 @@
 use std::time::Duration;
 
 use berry_protocol::{
-    EventCursor, HubEventNotification, HubSnapshotRequired, HubWelcome, RpcError, methods,
+    EventCursor, HubBotsChanged, HubEventNotification, HubSessionsChanged, HubSnapshotRequired,
+    HubWelcome, RpcError, methods,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -32,6 +33,12 @@ pub enum HubFrame {
     },
     /// `hub.event` notification carrying one `BerryEvent`.
     Event(Box<HubEventNotification>),
+    /// `hub.subscribed` acknowledgement of a `scope: "namespace"` subscription.
+    ScopeSubscribed { namespace: Option<String> },
+    /// `hub.sessions.changed` notice: rows of the subscribed list scope moved.
+    SessionsChanged(HubSessionsChanged),
+    /// `hub.bots.changed` notice: bots of the subscribed list scope moved.
+    BotsChanged(HubBotsChanged),
     /// `hub.snapshot-required` notification.
     SnapshotRequired(HubSnapshotRequired),
     /// `hub.event-gap` notification (raw payload preserved).
@@ -113,8 +120,26 @@ pub fn parse_hub_frame(frame: &Value) -> HubFrame {
             Err(_) => HubFrame::Other(frame.clone()),
         },
         methods::HUB_SUBSCRIBED => {
-            parse_subscribed(&params).unwrap_or_else(|| HubFrame::Other(frame.clone()))
+            if params.get("scope").and_then(Value::as_str) == Some("namespace") {
+                HubFrame::ScopeSubscribed {
+                    namespace: params
+                        .get("namespace")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                }
+            } else {
+                parse_subscribed(&params).unwrap_or_else(|| HubFrame::Other(frame.clone()))
+            }
         }
+        methods::HUB_SESSIONS_CHANGED => match serde_json::from_value::<HubSessionsChanged>(params)
+        {
+            Ok(notice) => HubFrame::SessionsChanged(notice),
+            Err(_) => HubFrame::Other(frame.clone()),
+        },
+        methods::HUB_BOTS_CHANGED => match serde_json::from_value::<HubBotsChanged>(params) {
+            Ok(notice) => HubFrame::BotsChanged(notice),
+            Err(_) => HubFrame::Other(frame.clone()),
+        },
         methods::HUB_EVENT => match serde_json::from_value::<HubEventNotification>(params) {
             Ok(notification) => HubFrame::Event(Box::new(notification)),
             Err(_) => HubFrame::Other(frame.clone()),
