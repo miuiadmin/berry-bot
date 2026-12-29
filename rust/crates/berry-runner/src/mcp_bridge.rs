@@ -323,17 +323,21 @@ pub(crate) async fn handle(message: &Value, launch: &Launch) -> Option<Value> {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
             Some(match (&launch.bot, &launch.tools, name) {
-                // The bot's tools reach the hub; they take as long as a call.
+                // A bot's home chat: the bot's tools reach the hub with the
+                // bot's token (its peer tools included).
                 (Some(bridge), _, name) if bot_tools::is_bot_tool(name) => {
                     bot_tools::call(bridge, name, &arguments).await
+                }
+                // An ordinary session the hub gave its token: its own tools.
+                // Checked before the bot-only refusal below — the peer tool
+                // names (list_peers, ping_peer, ...) are shared with the bot's,
+                // and here they are the session's, served with its token.
+                (None, Some(hub), name) if session_tools::is_session_tool(name) => {
+                    session_tools::call(hub, name, &arguments).await
                 }
                 (None, _, name) if bot_tools::is_bot_tool(name) => fail(format!(
                     "Unknown tool: {name} (the bot's tools are served only to a bot's home chat)"
                 )),
-                // So does the session's own.
-                (None, Some(hub), name) if session_tools::is_session_tool(name) => {
-                    session_tools::call(hub, name, &arguments).await
-                }
                 (_, _, name) if session_tools::is_session_tool(name) => fail(format!(
                     "Unknown tool: {name} (served only to a session the hub gave its tools)"
                 )),
@@ -474,6 +478,28 @@ mod tests {
                 .unwrap()
                 .contains("only to a bot's home chat")
         );
+    }
+
+    #[tokio::test]
+    async fn a_session_s_peer_tools_are_the_session_s_not_the_bot_s() {
+        // list_peers / ping_peer / ... are names the bot's tools also use. An
+        // ordinary session the hub gave its token must reach the SESSION peer
+        // routes, not be refused as "a bot's home chat". The hub here is a
+        // stand-in origin, so the call fails on the network — but it must fail
+        // as a session tool, not the bot refusal.
+        for name in ["list_peers", "inspect_peer", "ping_peer", "spawn_peer"] {
+            let call = handle(
+                &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":name,"arguments":{"sessionId":"s2","message":"hi"}}}),
+                &with_tools(true),
+            )
+            .await
+            .unwrap();
+            let text = call["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(
+                !text.contains("bot's home chat"),
+                "{name} was refused as a bot tool: {text}"
+            );
+        }
     }
 
     #[tokio::test]
