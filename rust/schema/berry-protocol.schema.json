@@ -3715,6 +3715,22 @@
                 "null"
               ]
             },
+            "liveReasoning": {
+              "default": null,
+              "description": "The child's reasoning so far, while it is running (cumulative).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "liveText": {
+              "default": null,
+              "description": "The child's answer text so far, while it is running (cumulative, as\nthe agent's own live stream is). Cleared once the subagent is terminal\nand its text is kept as `result`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "mode": {
               "default": null,
               "type": [
@@ -5968,6 +5984,22 @@
             },
             "error": {
               "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "liveReasoning": {
+              "default": null,
+              "description": "The child's reasoning so far, while it is running (cumulative).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "liveText": {
+              "default": null,
+              "description": "The child's answer text so far, while it is running (cumulative, as\nthe agent's own live stream is). Cleared once the subagent is terminal\nand its text is kept as `result`.",
               "type": [
                 "string",
                 "null"
@@ -15126,6 +15158,22 @@
                 "null"
               ]
             },
+            "liveReasoning": {
+              "default": null,
+              "description": "The child's reasoning so far, while it is running (cumulative).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "liveText": {
+              "default": null,
+              "description": "The child's answer text so far, while it is running (cumulative, as\nthe agent's own live stream is). Cleared once the subagent is terminal\nand its text is kept as `result`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "mode": {
               "default": null,
               "type": [
@@ -20772,6 +20820,22 @@
             },
             "error": {
               "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "liveReasoning": {
+              "default": null,
+              "description": "The child's reasoning so far, while it is running (cumulative).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "liveText": {
+              "default": null,
+              "description": "The child's answer text so far, while it is running (cumulative, as\nthe agent's own live stream is). Cleared once the subagent is terminal\nand its text is kept as `result`.",
               "type": [
                 "string",
                 "null"
@@ -30130,6 +30194,22 @@
                 "null"
               ]
             },
+            "liveReasoning": {
+              "default": null,
+              "description": "The child's reasoning so far, while it is running (cumulative).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "liveText": {
+              "default": null,
+              "description": "The child's answer text so far, while it is running (cumulative, as\nthe agent's own live stream is). Cleared once the subagent is terminal\nand its text is kept as `result`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "mode": {
               "default": null,
               "type": [
@@ -33736,6 +33816,22 @@
         },
         "error": {
           "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "liveReasoning": {
+          "default": null,
+          "description": "The child's reasoning so far, while it is running (cumulative).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "liveText": {
+          "default": null,
+          "description": "The child's answer text so far, while it is running (cumulative, as\nthe agent's own live stream is). Cleared once the subagent is terminal\nand its text is kept as `result`.",
           "type": [
             "string",
             "null"
