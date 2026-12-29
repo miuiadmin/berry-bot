@@ -744,6 +744,31 @@ impl Outbox {
         state.tx.is_some() && !state.replaying
     }
 
+    /// Nothing is waiting to go out or to be acknowledged by the hub: the
+    /// spool is empty, no live batch is in flight or held back, the outbound
+    /// queue has drained, and no command receipt is still waiting for a
+    /// connection. A graceful exit (an upgrade or restart) waits for this so
+    /// the last turn's events and receipt reach the hub before this process
+    /// ends.
+    pub fn is_quiet(&self) -> bool {
+        if self.spool.as_ref().is_some_and(|spool| !spool.is_empty()) {
+            return false;
+        }
+        {
+            let state = lock_or_recover(&self.state);
+            if !state.live_batch.is_empty() || !state.again.is_empty() {
+                return false;
+            }
+            if let Some(tx) = &state.tx
+                && tx.capacity() < tx.max_capacity()
+            {
+                return false;
+            }
+        }
+        lock_or_recover(&self.pending_live).is_empty()
+            && lock_or_recover(&self.pending_receipts).is_empty()
+    }
+
     /// Send a non-event frame (receipt, terminal output, notification). Not
     /// spooled: when disconnected the frame is dropped with a warning.
     pub async fn send_raw(&self, text: String) -> bool {

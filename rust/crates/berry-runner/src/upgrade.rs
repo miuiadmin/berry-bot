@@ -25,6 +25,7 @@ use std::time::Duration;
 use berry_protocol::{RpcError, RunnerUpgradeParams, RunnerUpgradeResult};
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
+use tokio_util::sync::CancellationToken;
 
 /// How long the whole fetch may take: tens of megabytes over a slow link. The
 /// hub, which waits for the answer, gives up a little after this.
@@ -520,9 +521,11 @@ pub async fn upgrade(
     })
 }
 
-/// End this process once nothing is running, on the build beside the
-/// executable; one such wait runs at a time.
-pub fn watch_for_idle(idle: Idle) {
+/// Put the build beside the executable in place once nothing is running and
+/// stop this process through `shutdown` so the supervisor starts the new one;
+/// one such wait runs at a time. The connection loop drains what is queued
+/// and `run_forever` settles before the process ends — no bare exit.
+pub fn watch_for_idle(idle: Idle, shutdown: CancellationToken) {
     if WATCHING.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -543,8 +546,8 @@ pub fn watch_for_idle(idle: Idle) {
                     tracing::info!(
                         "nothing is running: starting again on the build put beside this runner's executable"
                     );
-                    tokio::time::sleep(Duration::from_millis(500)).await;
-                    std::process::exit(0);
+                    shutdown.cancel();
+                    return;
                 }
                 Ok(false) => {
                     // Nothing is staged any more.

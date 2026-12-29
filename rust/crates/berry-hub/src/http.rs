@@ -3488,9 +3488,34 @@ pub async fn dispatch_prompt(
     let cwd = session_cwd(&session);
     // Serialize the active-check + dispatch/enqueue transition.
     let gate = state.queue_gate.lock().await;
-    let (_, runner) = runner_for_session(state, &session).await?;
+    // A session whose machine has no runner connected right now still
+    // accepts the prompt: it goes into the durable queue and the dispatcher
+    // hands it over on the machine's next hello, instead of refusing it with
+    // 409 and losing what the person wrote. A namespace or agent mismatch
+    // stays a 409 even when the runner is gone? — those can only be judged
+    // against a live runner, so a truly absent machine takes the queue; an
+    // online runner that does not serve this session still refuses.
+    let machine_id = session
+        .machine_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty());
+    let machine_online = match machine_id {
+        Some(machine_id) => state.runners.read().await.contains_key(machine_id),
+        None => false,
+    };
+    let online_runner = if machine_id.is_some() && !machine_online {
+        // Offline: durable queue, handed over on the machine's next hello.
+        None
+    } else {
+        // Online (or no machine): namespace and agent checks still apply and
+        // a mismatch stays 409 runner_unavailable / agent_unsupported.
+        Some(runner_for_session(state, &session).await?.1)
+    };
 
-    let response = if crate::queue::active_turn(state, session_id).await.is_some() {
+    let response = if online_runner.is_none()
+        || crate::queue::active_turn(state, session_id).await.is_some()
+    {
         crate::queue::enqueue_prompt_locked(
             state,
             &session,
@@ -3502,6 +3527,7 @@ pub async fn dispatch_prompt(
         )
         .await?
     } else {
+        let runner = online_runner.expect("an online runner was checked above");
         let command_id = match command_id {
             Some(id) if !id.trim().is_empty() => id.to_string(),
             _ => state.gen_id("cmd"),
@@ -3643,10 +3669,14 @@ pub async fn dispatch_cancel(
         Some(id) if !id.trim().is_empty() => id.to_string(),
         _ => state.gen_id("cmd"),
     };
+    let active_turn_id = crate::queue::active_turn(state, session_id)
+        .await
+        .and_then(|turn| turn.turn_id);
     let params = CancelCommandParams {
         command_id: command_id.clone(),
         session_id: session_id.to_string(),
         reason: reason.map(str::to_string),
+        turn_id: active_turn_id,
     };
     let params_value = serde_json::to_value(&params)
         .map_err(|_| ApiError::internal("failed to serialize command params"))?;

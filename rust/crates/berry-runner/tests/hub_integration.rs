@@ -255,6 +255,7 @@ async fn fake_hub(listener: TcpListener, behavior: HubBehavior) -> HubResult {
                                         command_id: "cmd-cancel".into(),
                                         session_id: "sess-1".into(),
                                         reason: Some("test cancel".into()),
+                                        turn_id: None,
                                     })
                                     .unwrap(),
                                 ),

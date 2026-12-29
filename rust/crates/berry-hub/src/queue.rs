@@ -531,6 +531,7 @@ pub async fn steer_queued_prompt(
                 command_id: cancel_id.clone(),
                 session_id: session_id.clone(),
                 reason: Some("steer".to_string()),
+                turn_id: old_turn_id.clone(),
             };
             match serde_json::to_value(&params) {
                 Ok(value) => Some(notification(methods::HUB_COMMAND_CANCEL, value)),
@@ -705,6 +706,33 @@ pub async fn handle_turn_end_transitions(state: &AppState, turn_events: &[(Strin
 /// Dispatch the durable queue head to the session's online runner.
 /// Leaves the queue untouched when there is no online runner (retried on
 /// `runner.hello`).
+/// Every 30 seconds, hand the head of every session with durable queued
+/// prompts to its runner when one is online and no turn is active. The
+/// event-driven paths (turn end, steer, cancel, hello) dispatch at once;
+/// this covers what they cannot see — a process that died between removing
+/// the queue row and the runner taking the prompt, a lost event, a runner
+/// that came back without a hello replay — so a prompt can never sit in the
+/// queue with an idle session and an online runner.
+pub fn spawn_queue_reconciler(state: AppState) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            let sessions = match state.store.sessions_with_queued_prompts().await {
+                Ok(sessions) => sessions,
+                Err(err) => {
+                    tracing::warn!(error = %err, "queue reconciler could not list sessions with queued prompts");
+                    continue;
+                }
+            };
+            for session_id in sessions {
+                if active_turn(&state, &session_id).await.is_none() {
+                    dispatch_next_queued(&state, &session_id).await;
+                }
+            }
+        }
+    });
+}
+
 pub async fn dispatch_next_queued(state: &AppState, session_id: &str) {
     let _gate = state.queue_gate.lock().await;
     dispatch_next_queued_locked(state, session_id).await;
@@ -962,6 +990,7 @@ pub const SUSPENDED_TURN_MAX_MS: i64 = 10 * 60 * 1000;
 /// they are, for the machine's next runner. Takes no queue lock: callers
 /// run the queue's own next steps.
 async fn end_turns(state: &AppState, turns: Vec<(String, ActiveTurn)>, reason: &str, said: &str) {
+    let mut ended: Vec<(String, BerryEvent)> = Vec::new();
     for (session_id, turn) in turns {
         let now = now_ms();
         let mut event = build_hub_event(
@@ -980,14 +1009,26 @@ async fn end_turns(state: &AppState, turns: Vec<(String, ActiveTurn)>, reason: &
             },
         );
         event.turn_id = turn.turn_id.clone();
-        if let Err(err) = append_hub_event(state, &session_id, event).await {
-            tracing::warn!(
+        match append_hub_turn_event(state, &session_id, event).await {
+            Ok(Some(event)) => ended.push((session_id, event)),
+            Ok(None) => {}
+            Err(err) => tracing::warn!(
                 error = %err,
                 session_id = %session_id,
                 reason,
                 "failed to end a turn its runner left"
-            );
+            ),
         }
+    }
+    if ended.is_empty() {
+        return;
+    }
+    handle_turn_end_transitions(state, &ended).await;
+    for (session_id, event) in &ended {
+        state.receipts.turn_arrived(state, session_id, event);
+    }
+    for (session_id, _) in &ended {
+        dispatch_next_queued(state, session_id).await;
     }
 }
 
@@ -1009,41 +1050,13 @@ pub async fn abandon_active_turn(state: &AppState, session_id: &str, reason: &st
     }
 }
 
-/// Every minute, end the turns whose runner has not come back for
-/// [`SUSPENDED_TURN_MAX_MS`]: whatever became of them, nobody is left to say.
-pub fn spawn_suspended_turn_sweeper(state: AppState) {
-    tokio::spawn(async move {
-        loop {
-            let expired = {
-                let _gate = state.queue_gate.lock().await;
-                let now = now_ms();
-                let mut suspended = state.suspended_turns.write().await;
-                let ids: Vec<String> = suspended
-                    .iter()
-                    .filter(|(_, held)| now - held.since_ms >= SUSPENDED_TURN_MAX_MS)
-                    .map(|(session_id, _)| session_id.clone())
-                    .collect();
-                ids.into_iter()
-                    .filter_map(|session_id| {
-                        suspended
-                            .remove(&session_id)
-                            .map(|held| (session_id, held.turn))
-                    })
-                    .collect::<Vec<_>>()
-            };
-            if !expired.is_empty() {
-                end_turns(
-                    &state,
-                    expired,
-                    "runner_away",
-                    "the machine's runner has been away for too long; the turn was cut — send again to continue",
-                )
-                .await;
-            }
-            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-        }
-    });
-}
+/// A turn whose runner's connection went away is not ended by a timer: a
+/// real long turn (a workflow running for hours) can outlive any fixed
+/// silence. It stays suspended until the runner comes back and reports
+/// whether it still runs it ([`end_turns_the_runner_no_longer_runs`]) — or
+/// until the person stops it or deletes the session. This used to cut turns
+/// after [`SUSPENDED_TURN_MAX_MS`] and is deliberately gone; the state stays
+/// for the hello reconciliation to consume.
 
 /// Mark every non-terminal background task of `machine_id`'s sessions as lost
 /// (the legacy session cache cleared `backgroundTasks` on process death /
@@ -1152,6 +1165,7 @@ pub async fn end_turns_the_runner_no_longer_runs(
 ) {
     let reason = "runner_restarted";
     let since = now_ms() - UNTAKEN_PROMPT_MAX_AGE_MS;
+    let mut ended: Vec<(String, BerryEvent)> = Vec::new();
     for session_id in machine_session_ids(state, machine_id).await {
         if running.iter().any(|id| id == &session_id) {
             continue;
@@ -1200,9 +1214,13 @@ pub async fn end_turns_the_runner_no_longer_runs(
         if !turn_id.is_empty() {
             event.turn_id = Some(turn_id.clone());
         }
-        if let Err(err) = append_hub_event(state, &session_id, event).await {
-            tracing::warn!(error = %err, session_id = %session_id, turn_id = %turn_id, "failed to end the turn a restarted runner left");
-            continue;
+        match append_hub_turn_event(state, &session_id, event).await {
+            Ok(Some(event)) => ended.push((session_id.clone(), event)),
+            Ok(None) => {}
+            Err(err) => {
+                tracing::warn!(error = %err, session_id = %session_id, turn_id = %turn_id, "failed to end the turn a restarted runner left");
+                continue;
+            }
         }
         tracing::info!(
             session_id = %session_id,
@@ -1211,6 +1229,15 @@ pub async fn end_turns_the_runner_no_longer_runs(
             "a turn the runner that came back no longer runs is ended"
         );
         take_back_untaken_prompts(state, &session_id, connected_at, since).await;
+    }
+    if !ended.is_empty() {
+        handle_turn_end_transitions(state, &ended).await;
+        for (session_id, event) in &ended {
+            state.receipts.turn_arrived(state, session_id, event);
+        }
+        for (session_id, _) in &ended {
+            dispatch_next_queued(state, session_id).await;
+        }
     }
 }
 
@@ -1986,6 +2013,36 @@ pub(crate) async fn append_hub_event(
 ) -> Result<(), ApiError> {
     let _ = append_hub_event_seq(state, session_id, event).await?;
     Ok(())
+}
+
+/// Store a hub-written turn event with the same post-append effects a
+/// runner's event gets: broadcast, outbound notifications / Web Push (unless
+/// the person stopped the turn), and the bots' ledger. Returns the stored
+/// event (carrying its seq) when it was new, `None` for a duplicate.
+pub(crate) async fn append_hub_turn_event(
+    state: &AppState,
+    session_id: &str,
+    event: BerryEvent,
+) -> Result<Option<BerryEvent>, ApiError> {
+    let outcome = state
+        .store
+        .append_event(session_id, event)
+        .await
+        .map_err(ApiError::from_store)?;
+    if outcome.deduplicated {
+        return Ok(None);
+    }
+    let event = outcome.event;
+    broadcast_event(state, session_id, &event).await;
+    let stopped_by_client = turn_stopped_by_client(state, session_id, &event).await;
+    if !stopped_by_client {
+        if let Some(notifier) = &state.notifier {
+            notifier.notify_event_detached(&event);
+        }
+        crate::push::event_arrived(state, &event);
+    }
+    crate::bots::event_arrived(state, session_id, &event);
+    Ok(Some(event))
 }
 
 /// Re-insert a removed queue row at its original `queue_id` after a failed

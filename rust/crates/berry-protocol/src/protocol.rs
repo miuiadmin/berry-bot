@@ -1170,6 +1170,11 @@ pub struct CancelCommandParams {
     pub session_id: String,
     #[serde(default)]
     pub reason: Option<String>,
+    /// The turn this cancel was aimed at. The runner cancels only that turn:
+    /// a late cancel for a turn that already ended must not stop the turn
+    /// that started after it.
+    #[serde(default)]
+    pub turn_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

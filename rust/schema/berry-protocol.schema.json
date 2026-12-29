@@ -10288,6 +10288,14 @@
         },
         "sessionId": {
           "type": "string"
+        },
+        "turnId": {
+          "default": null,
+          "description": "The turn this cancel was aimed at. The runner cancels only that turn:\na late cancel for a turn that already ended must not stop the turn\nthat started after it.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

@@ -556,7 +556,7 @@ pub fn spawn_background_tasks(state: &AppState) {
     spawn_catalog_reloader(state.clone());
     crate::model_catalog_http::spawn_catalog_probes(state.clone());
     spawn_leftover_prompt_sweeper(state.clone());
-    crate::queue::spawn_suspended_turn_sweeper(state.clone());
+    crate::queue::spawn_queue_reconciler(state.clone());
     if state.config.session_tasks_tick_ms > 0 {
         crate::session_tasks::spawn(state.clone());
     }

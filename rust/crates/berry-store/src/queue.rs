@@ -123,6 +123,22 @@ impl Store {
         rows.iter().map(row_to_queued_prompt).collect()
     }
 
+    /// Every session that has at least one durable queued prompt — what the
+    /// hub's queue reconciler walks so a prompt left behind by a dropped
+    /// dispatch, a crash or an offline runner is handed out once one is
+    /// there again.
+    pub async fn sessions_with_queued_prompts(&self) -> Result<Vec<String>> {
+        let rows = sqlx::query(
+            "SELECT DISTINCT session_id FROM session_prompt_queue ORDER BY session_id ASC",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .iter()
+            .filter_map(|row| row.try_get::<String, _>("session_id").ok())
+            .collect())
+    }
+
     /// Fetch one queued prompt by `(session_id, client_message_id)`.
     pub async fn find_queued_prompt(
         &self,

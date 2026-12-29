@@ -488,40 +488,43 @@ async fn prompt_routing() {
     assert_eq!(cancel["params"]["sessionId"], session_id);
     assert_eq!(cancel["params"]["reason"], "user stop");
 
-    // Disconnect the runner: hub should clean up and then answer 409.
+    // Disconnect the runner: a prompt written while the machine is offline
+    // is accepted into the durable queue (not refused with 409) and handed
+    // over on the machine's next hello.
     let _ = runner.send(WsMessage::Close(None)).await;
     drop(runner);
 
-    let mut gone = false;
+    let mut machine_offline = false;
     for _ in 0..100 {
-        let resp = client
-            .post(hub.url(&format!("/api/v1/sessions/{session_id}/prompt")))
-            .bearer_auth(CLIENT_TOKEN)
-            .json(&json!({"prompt": "again"}))
-            .send()
+        let machine = db
+            .store
+            .get_machine("m1")
             .await
-            .unwrap();
-        if resp.status() == 409 {
-            let body: Value = resp.json().await.unwrap();
-            assert_eq!(body["error"]["code"], "runner_unavailable");
-            gone = true;
+            .unwrap()
+            .expect("machine row");
+        if machine.online_state == "offline" {
+            machine_offline = true;
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert!(
-        gone,
-        "expected 409 runner_unavailable after runner disconnect"
-    );
+    assert!(machine_offline, "machine row marked offline");
 
-    // Machine row marked offline.
-    let machine = db
-        .store
-        .get_machine("m1")
+    let resp = client
+        .post(hub.url(&format!("/api/v1/sessions/{session_id}/prompt")))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"prompt": "again", "clientMessageId": "cm-offline"}))
+        .send()
         .await
-        .unwrap()
-        .expect("machine row");
-    assert_eq!(machine.online_state, "offline");
+        .unwrap();
+    assert_eq!(resp.status(), 202, "an offline prompt is queued");
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["state"], "queued");
+    assert_eq!(
+        db.store.count_queued_prompts(&session_id).await.unwrap(),
+        1,
+        "the prompt is in the durable queue"
+    );
 
     hub.abort();
     db.cleanup().await;

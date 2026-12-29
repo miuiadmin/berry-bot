@@ -85,7 +85,7 @@ struct Shared {
     /// spool before live delivery and replayed after reconnect.
     outbox: Arc<Outbox>,
     sessions: Mutex<HashMap<String, Arc<TurnRunner>>>,
-    active: Mutex<HashMap<String, CancellationToken>>,
+    active: Mutex<HashMap<String, ActiveRun>>,
     /// Per-session turn serialization (H-16).
     session_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Spawned prompt task handles (joined when the runner stops, so late
@@ -115,6 +115,20 @@ struct Shared {
     next_ask_id: AtomicU64,
     /// Model calls made for the hub (`hub.relay_open`), by call id.
     relay_calls: Arc<RelayCallManager>,
+    /// Cancelled when this process is to end for an upgrade or restart. The
+    /// connection loop drains what is queued and leaves; `run_forever`
+    /// settles and flushes before returning so the supervisor starts the new
+    /// build only after this one is done cleanly.
+    shutdown: CancellationToken,
+}
+
+/// The turn this runner has in flight for a session: the token that cancels
+/// it and the hub's turn id, so a late cancel aimed at an earlier turn does
+/// not stop this one.
+#[derive(Clone)]
+struct ActiveRun {
+    token: CancellationToken,
+    turn_id: String,
 }
 
 /// One turn a prompt task is running, for [`RunnerHello::active_turns`].
@@ -125,7 +139,11 @@ struct RunningTurn {
 }
 
 impl Shared {
-    fn build(config: &RunnerConfig, outbox: Arc<Outbox>) -> Result<Arc<Self>, String> {
+    fn build(
+        config: &RunnerConfig,
+        outbox: Arc<Outbox>,
+        shutdown: CancellationToken,
+    ) -> Result<Arc<Self>, String> {
         let registry = Arc::new(AgentRegistry::build(
             &config.agent_spec,
             &config.agent_specs,
@@ -176,6 +194,7 @@ impl Shared {
             ))),
             asks: Mutex::new(HashMap::new()),
             next_ask_id: AtomicU64::new(0),
+            shutdown,
         }))
     }
 
@@ -228,14 +247,27 @@ impl Shared {
         }
     }
 
+    /// Whether this runner can stop without cutting anything off: no turn
+    /// is running or waiting to start, no warm agent still has background
+    /// work, and nothing this process made (events, receipts) is still
+    /// waiting to be acknowledged by the hub.
+    fn is_idle(&self) -> bool {
+        lock_or_recover(&self.running).is_empty()
+            && lock_or_recover(&self.active).is_empty()
+            && self.registry.background_sessions().is_empty()
+            && self.outbox.is_quiet()
+    }
+
     /// Stop everything: the turns, the questions, the asks. For a runner that
     /// is going away — a dropped connection is not that.
     async fn settle(&self) {
         fail_asks(self);
         self.terminals().close_all();
         self.relay_calls.abort_all();
-        let tokens: Vec<CancellationToken> =
-            lock_or_recover(&self.active).values().cloned().collect();
+        let tokens: Vec<CancellationToken> = lock_or_recover(&self.active)
+            .values()
+            .map(|run| run.token.clone())
+            .collect();
         for token in tokens {
             token.cancel();
         }
@@ -450,7 +482,7 @@ pub async fn run_forever(config: RunnerConfig, shutdown: CancellationToken) -> R
         }
     }
     let outbox = Outbox::new(open_spool(&config));
-    let shared = Shared::build(&config, outbox.clone())?;
+    let shared = Shared::build(&config, outbox.clone(), shutdown.clone())?;
     let mut wait = INITIAL_BACKOFF;
     loop {
         if shutdown.is_cancelled() {
@@ -496,8 +528,9 @@ pub async fn run_once(config: &RunnerConfig) -> Result<(), String> {
     crate::machine_id::check_no_legacy_runner(&config.machine_id)?;
     startup_cleanup(config);
     let outbox = Outbox::new(open_spool(config));
-    let shared = Shared::build(config, outbox.clone())?;
-    let result = run_once_inner(config, None, &shared).await;
+    let shutdown = CancellationToken::new();
+    let shared = Shared::build(config, outbox.clone(), shutdown.clone())?;
+    let result = run_once_inner(config, Some(&shutdown), &shared).await;
     shared.settle().await;
     if let Some(spool) = outbox.spool() {
         spool.flush();
@@ -946,6 +979,24 @@ where
         tokio::select! {
             biased;
             _ = &mut shutdown_wait => {
+                // Flush frames already queued to the hub (the last turn's
+                // events and its receipt) before the connection closes, so
+                // an upgrade does not outrun them. Bounded: a dead socket
+                // must not hold the process open.
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while Instant::now() < deadline {
+                    match out_rx.try_recv() {
+                        Ok(text) => {
+                            if sink.send(Message::Text(text.into())).await.is_err() {
+                                break;
+                            }
+                        }
+                        Err(mpsc::error::TryRecvError::Empty)
+                        | Err(mpsc::error::TryRecvError::Disconnected) => break,
+                    }
+                }
+                let _ = sink.flush().await;
+                let _ = sink.send(Message::Close(None)).await;
                 tracing::info!("runner shutting down");
                 return Ok(());
             }
@@ -1187,6 +1238,7 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
             let outbox = shared.outbox.clone();
             let shared = shared.clone();
             tokio::spawn(async move {
+                let shutdown = shared.shutdown.clone();
                 let answer =
                     tokio::task::spawn_blocking(move || -> Result<LocalResponse, RpcError> {
                         let request: LocalRequest =
@@ -1221,8 +1273,7 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
                 }
                 if restart {
                     tracing::info!("restarting as the hub asked");
-                    tokio::time::sleep(Duration::from_millis(500)).await;
-                    std::process::exit(0);
+                    shutdown.cancel();
                 }
             });
         }
@@ -1238,13 +1289,14 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
             tokio::spawn(async move {
                 let idle = {
                     let shared = shared.clone();
-                    Arc::new(move || lock_or_recover(&shared.running).is_empty())
+                    Arc::new(move || shared.is_idle())
                 };
                 let idle_after = idle.clone();
+                let shutdown_after = shared.shutdown.clone();
                 let answer = match serde_json::from_value::<RunnerUpgradeParams>(params) {
                     Ok(params) => {
                         match crate::upgrade::upgrade(&hub_url, &params, idle, move || {
-                            crate::upgrade::watch_for_idle(idle_after)
+                            crate::upgrade::watch_for_idle(idle_after, shutdown_after)
                         })
                         .await
                         {
@@ -1270,8 +1322,7 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
                 }
                 if restarting {
                     tracing::info!("starting again on the build the hub sent");
-                    tokio::time::sleep(Duration::from_millis(500)).await;
-                    std::process::exit(0);
+                    shared.shutdown.cancel();
                 }
             });
         }
@@ -1279,16 +1330,44 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
             let params = frame.params.unwrap_or(Value::Null);
             match serde_json::from_value::<CancelCommandParams>(params) {
                 Ok(params) => {
-                    let token = lock_or_recover(&shared.active)
+                    let run = lock_or_recover(&shared.active)
                         .get(&params.session_id)
                         .cloned();
-                    match token {
-                        Some(token) => {
-                            tracing::info!(command_id = %params.command_id, session_id = %params.session_id, "hub.command.cancel received");
-                            token.cancel();
+                    match run {
+                        Some(run)
+                            if params
+                                .turn_id
+                                .as_deref()
+                                .is_none_or(|wanted| wanted == run.turn_id) =>
+                        {
+                            tracing::info!(command_id = %params.command_id, session_id = %params.session_id, turn_id = %run.turn_id, "hub.command.cancel received");
+                            run.token.cancel();
+                            // The cancel command is a command of its own: the
+                            // turn's prompt receipt does not answer for it.
+                            send_receipt(&shared.outbox, &params.command_id, "applied", None).await;
+                        }
+                        Some(run) => {
+                            tracing::info!(
+                                command_id = %params.command_id,
+                                session_id = %params.session_id,
+                                wanted = ?params.turn_id,
+                                current = %run.turn_id,
+                                "cancel aimed at an earlier turn; the current turn is left running"
+                            );
+                            send_receipt(
+                                &shared.outbox,
+                                &params.command_id,
+                                "rejected",
+                                Some(RpcError::new(
+                                    "turn_mismatch",
+                                    "the cancel names a turn that is no longer the session's active turn",
+                                )),
+                            )
+                            .await;
                         }
                         None => {
                             tracing::info!(session_id = %params.session_id, "cancel for session with no active turn");
+                            send_receipt(&shared.outbox, &params.command_id, "applied", None).await;
                         }
                     }
                 }
@@ -2078,21 +2157,27 @@ fn fail_prompt(shared: Arc<Shared>, params: PromptCommandParams, reason: String)
 
 fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<TurnRunner>) {
     let cancel = CancellationToken::new();
+    let turn_id = runner.turn_id_for_params(params.turn_id.as_deref(), params.turn_number);
     let previous = {
         let mut active = lock_or_recover(&shared.active);
         // A newer prompt supersedes any previous turn for the same session.
-        active.insert(params.session_id.clone(), cancel.clone())
+        active.insert(
+            params.session_id.clone(),
+            ActiveRun {
+                token: cancel.clone(),
+                turn_id: turn_id.clone(),
+            },
+        )
     };
     if let Some(prev) = previous
-        && prev != cancel
+        && prev.token != cancel
     {
         tracing::info!(
             session_id = %params.session_id,
             "new prompt supersedes an active turn; cancelling previous turn"
         );
-        prev.cancel();
+        prev.token.cancel();
     }
-    let turn_id = runner.turn_id_for_params(params.turn_id.as_deref(), params.turn_number);
     let cwd = params
         .cwd
         .as_ref()
@@ -2100,7 +2185,6 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
         .or_else(|| shared.config.cwd.clone());
     let command_id = params.command_id.clone();
     let session_id = params.session_id.clone();
-    let prompt_message_id = params.client_message_id.clone();
     let prompt = params.prompt;
     let requested_attachments = params.attachments.clone().unwrap_or_default();
     let history = params
@@ -2115,6 +2199,17 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
             .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
             .clone()
     };
+
+    // The hub is told this session's turn as soon as the prompt is accepted
+    // by this runner: not after a session lock, a global permit or an
+    // attachment download — a reconnect or an upgrade in that window must
+    // see the turn as running, not idle.
+    shared.note_running(
+        &session_id,
+        &turn_id,
+        crate::turn::now_ms(),
+        params.client_message_id.clone(),
+    );
 
     let task_shared = shared.clone();
     let handle = tokio::spawn(async move {
@@ -2173,15 +2268,6 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
             }
             had
         };
-        // Running from here until the adapter is done, whatever happens to
-        // the hub connection in between: the next `runner.hello` tells the hub
-        // so it keeps this session busy.
-        task_shared.note_running(
-            &session_id,
-            &turn_id,
-            crate::turn::now_ms(),
-            prompt_message_id,
-        );
         let outcome = runner
             .run_prompt_with_emitter(
                 turn_id.clone(),
@@ -2193,23 +2279,11 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
                 emit,
             )
             .await;
-        task_shared.forget_running(&session_id, &turn_id);
         crate::attachments::remove_turn(
             task_shared.config.state_dir.as_deref(),
             &session_id,
             &turn_id,
         );
-
-        {
-            let mut active = lock_or_recover(&task_shared.active);
-            let same = active
-                .get(&session_id)
-                .map(|current| current == &cancel)
-                .unwrap_or(false);
-            if same {
-                active.remove(&session_id);
-            }
-        }
 
         let (state, error) = match outcome.outcome.as_str() {
             "completed" | "cancelled" => ("applied", None),
@@ -2232,6 +2306,19 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
             }
         };
         send_receipt(&outbox, &command_id, state, error).await;
+        // Only now is the turn over for an upgrade: its events and receipt
+        // are queued to the hub and the session is free again.
+        task_shared.forget_running(&session_id, &turn_id);
+        {
+            let mut active = lock_or_recover(&task_shared.active);
+            let same = active
+                .get(&session_id)
+                .map(|current| current.token == cancel)
+                .unwrap_or(false);
+            if same {
+                active.remove(&session_id);
+            }
+        }
     });
     let mut tasks = lock_or_recover(&shared.tasks);
     tasks.retain(|h| !h.is_finished());
