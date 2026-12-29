@@ -648,9 +648,10 @@ impl SessionStateProjection {
             }
 
             // ---- goals ---------------------------------------------------
-            GoalUpdated { goal } => {
-                self.goal = Some(goal.clone());
-            }
+            GoalUpdated { goal } => match self.goal.as_mut() {
+                Some(current) if current.goal_id == goal.goal_id => current.merge_from(goal),
+                _ => self.goal = Some(goal.clone()),
+            },
             GoalCleared { goal_id, .. } => {
                 let stale = match (&self.goal, goal_id) {
                     (Some(current), Some(id)) if !id.is_empty() => current.goal_id != *id,
@@ -1137,59 +1138,20 @@ impl SessionStateProjection {
             .iter()
             .position(|w| w.workflow_id == workflow_id);
         let existed = existing_index.is_some();
-        let existing = existing_index
+        let mut merged = existing_index
             .map(|idx| self.workflows[idx].clone())
             .unwrap_or_default();
-        let mut merged = existing.clone();
-        merged.workflow_id = workflow_id.clone();
-        if incoming.session_id.is_some() {
-            merged.session_id = incoming.session_id.clone();
+        let mut reading = incoming.clone();
+        if reading.status.is_empty() {
+            if !implied_status.is_empty() {
+                reading.status = implied_status.to_string();
+            } else if !existed {
+                reading.status = "unknown".to_string();
+            }
         }
-        if incoming.turn_id.is_some() {
-            merged.turn_id = incoming.turn_id.clone();
-        }
-        if incoming.name.is_some() {
-            merged.name = incoming.name.clone();
-        }
-        if incoming.description.is_some() {
-            merged.description = incoming.description.clone();
-        }
-        merged.status = if !incoming.status.is_empty() {
-            incoming.status.clone()
-        } else if !implied_status.is_empty() {
-            implied_status.to_string()
-        } else if existed {
-            existing.status.clone()
-        } else {
-            "unknown".to_string()
-        };
-        if incoming.background.is_some() {
-            merged.background = incoming.background;
-        }
-        if incoming.job_id.is_some() {
-            merged.job_id = incoming.job_id.clone();
-        }
-        if !incoming.phases.is_empty() {
-            merged.phases = incoming.phases.clone();
-        }
-        if !incoming.agents.is_empty() {
-            merged.agents = incoming.agents.clone();
-        }
-        if incoming.return_value.is_some() {
-            merged.return_value = incoming.return_value.clone();
-        }
-        if incoming.error.is_some() {
-            merged.error = incoming.error.clone();
-        }
-        if incoming.script_path.is_some() {
-            merged.script_path = incoming.script_path.clone();
-        }
-        if incoming.started_at.is_some() {
-            merged.started_at = incoming.started_at;
-        }
-        if incoming.updated_at.is_some() {
-            merged.updated_at = incoming.updated_at;
-        } else if event.timestamp != 0 {
+        merged.merge_from(&reading);
+        merged.workflow_id = workflow_id;
+        if reading.updated_at.is_none() && event.timestamp != 0 {
             merged.updated_at = Some(event.timestamp);
         }
         match existing_index {
@@ -1246,75 +1208,24 @@ impl SessionStateProjection {
         }
         let existing_index = self.background.iter().position(|t| t.task_id == task_id);
         let existed = existing_index.is_some();
-        let existing = existing_index
+        let mut merged = existing_index
             .map(|idx| self.background[idx].clone())
             .unwrap_or_default();
-        let mut merged = existing.clone();
-        merged.task_id = task_id.clone();
-        if incoming.session_id.is_some() {
-            merged.session_id = incoming.session_id.clone();
+        let mut reading = incoming.clone();
+        if reading.status.is_empty() {
+            if let Some(status) = implied_status {
+                reading.status = status.to_string();
+            } else if !existed {
+                reading.status = "unknown".to_string();
+            }
         }
-        if incoming.turn_id.is_some() {
-            merged.turn_id = incoming.turn_id.clone();
-        }
-        if !incoming.kind.is_empty() {
-            merged.kind = incoming.kind.clone();
-        }
-        if incoming.label.is_some() {
-            merged.label = incoming.label.clone();
-        }
-        if incoming.description.is_some() {
-            merged.description = incoming.description.clone();
-        }
-        if incoming.command.is_some() {
-            merged.command = incoming.command.clone();
-        }
-        merged.status = if !incoming.status.is_empty() {
-            incoming.status.clone()
-        } else if let Some(status) = implied_status {
-            status.to_string()
-        } else if existed {
-            existing.status.clone()
-        } else {
-            "unknown".to_string()
-        };
-        merged.awaited = incoming.awaited.or(existing.awaited);
-        merged.needs_user_action = incoming.needs_user_action.or(existing.needs_user_action);
+        merged.merge_from(&reading);
+        merged.task_id = task_id;
         if mark_attention && merged.needs_user_action.is_none() {
             merged.needs_user_action = Some(true);
         }
-        if incoming.parent_task_id.is_some() {
-            merged.parent_task_id = incoming.parent_task_id.clone();
-        }
-        if incoming.native_item_id.is_some() {
-            merged.native_item_id = incoming.native_item_id.clone();
-        }
-        if incoming.tool_call_id.is_some() {
-            merged.tool_call_id = incoming.tool_call_id.clone();
-        }
-        if incoming.exit_code.is_some() {
-            merged.exit_code = incoming.exit_code;
-        }
-        if incoming.output_path.is_some() {
-            merged.output_path = incoming.output_path.clone();
-        }
-        if incoming.stoppable.is_some() {
-            merged.stoppable = incoming.stoppable;
-        }
-        if incoming.started_at.is_some() {
-            merged.started_at = incoming.started_at;
-        }
-        if incoming.settled_at.is_some() {
-            merged.settled_at = incoming.settled_at;
-        } else if event.payload.type_name() == "background.finished" && merged.settled_at.is_none()
-        {
+        if event.payload.type_name() == "background.finished" && merged.settled_at.is_none() {
             merged.settled_at = ts_opt(event.timestamp);
-        }
-        if incoming.provenance.is_some() {
-            merged.provenance = incoming.provenance.clone();
-        }
-        if incoming.confidence.is_some() {
-            merged.confidence = incoming.confidence.clone();
         }
         match existing_index {
             Some(idx) => self.background[idx] = merged,
@@ -1516,63 +1427,21 @@ impl SessionStateProjection {
         let call_id = record.call_id.clone();
         let existing_index = self.tools.iter().position(|t| t.call_id == call_id);
         let existed = existing_index.is_some();
-        let existing = existing_index
+        let mut merged = existing_index
             .map(|idx| self.tools[idx].clone())
             .unwrap_or_default();
-        let mut merged = existing.clone();
-        merged.call_id = call_id.clone();
-        if record.native_call_id.is_some() {
-            merged.native_call_id = record.native_call_id.clone();
-        }
-        if record.name.is_some() {
-            merged.name = record.name.clone();
-        }
-        if record.native_name.is_some() {
-            merged.native_name = record.native_name.clone();
-        }
-        if record.title.is_some() {
-            merged.title = record.title.clone();
-        }
-        if record.kind != berry_protocol::ToolKind::Other
-            || existing.kind == berry_protocol::ToolKind::Other
-        {
-            merged.kind = record.kind;
-        }
-        let status = if record.status != ToolStatus::Pending {
-            record.status
-        } else {
-            match implied {
+        let mut reading = record.clone();
+        if reading.status == ToolStatus::Pending {
+            reading.status = match implied {
                 Some(s) if is_terminal_tool_status(s) => s,
-                Some(s) if !existed || existing.status == ToolStatus::Pending => s,
-                Some(_) => existing.status,
-                None if !existed || existing.status == ToolStatus::Pending => {
-                    ToolStatus::InProgress
-                }
-                None => existing.status,
-            }
-        };
-        merged.status = status;
-        if record.scope.is_some() {
-            merged.scope = record.scope.clone();
+                Some(s) if !existed || merged.status == ToolStatus::Pending => s,
+                Some(_) => merged.status,
+                None if !existed || merged.status == ToolStatus::Pending => ToolStatus::InProgress,
+                None => merged.status,
+            };
         }
-        if record.input.is_some() {
-            merged.input = record.input.clone();
-        }
-        if record.output.is_some() {
-            merged.output = record.output.clone();
-        }
-        if record.changes.is_some() {
-            merged.changes = record.changes.clone();
-        }
-        if record.progress.is_some() {
-            merged.progress = record.progress.clone();
-        }
-        if record.exit_code.is_some() {
-            merged.exit_code = record.exit_code;
-        }
-        if record.error.is_some() {
-            merged.error = record.error.clone();
-        }
+        merged.merge_from(&reading);
+        merged.call_id = call_id;
         match existing_index {
             Some(idx) => self.tools[idx] = merged,
             None => self.tools.push(merged),

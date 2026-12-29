@@ -15,7 +15,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 
-use berry_protocol::{ToolCallRecord, ToolKind, ToolStatus};
+use berry_protocol::{ToolCallRecord, ToolStatus};
 use berry_store::{Store, StoreError, TranscriptEventRow, TranscriptKinds};
 use serde::Serialize;
 use serde_json::Value;
@@ -153,61 +153,22 @@ pub(crate) fn fold_tool_event(fold: &mut ToolFold, row: &TranscriptEventRow) -> 
         fold.started_at = row.timestamp;
         fold.record = ToolCallRecord::default();
     }
-    let existing = fold.record.clone();
-    let mut merged = existing.clone();
-    merged.call_id = record.call_id.clone();
-    if record.native_call_id.is_some() {
-        merged.native_call_id = record.native_call_id.clone();
-    }
-    if record.name.is_some() {
-        merged.name = record.name.clone();
-    }
-    if record.native_name.is_some() {
-        merged.native_name = record.native_name.clone();
-    }
-    if record.title.is_some() {
-        merged.title = record.title.clone();
-    }
-    if record.kind != ToolKind::Other || existing.kind == ToolKind::Other {
-        merged.kind = record.kind;
-    }
-    merged.status = if record.status != ToolStatus::Pending {
-        record.status
-    } else {
-        match implied {
+    let mut reading = record.clone();
+    if reading.status == ToolStatus::Pending {
+        reading.status = match implied {
             Some(status) if is_terminal(status) => status,
-            Some(status) if !existed || existing.status == ToolStatus::Pending => status,
-            Some(_) => existing.status,
-            None if !existed || existing.status == ToolStatus::Pending => ToolStatus::InProgress,
-            None => existing.status,
-        }
-    };
-    if record.scope.is_some() {
-        merged.scope = record.scope.clone();
+            Some(status) if !existed || fold.record.status == ToolStatus::Pending => status,
+            Some(_) => fold.record.status,
+            None if !existed || fold.record.status == ToolStatus::Pending => ToolStatus::InProgress,
+            None => fold.record.status,
+        };
     }
-    if record.input.is_some() {
-        merged.input = record.input.clone();
-    }
-    if record.output.is_some() {
-        merged.output = record.output.clone();
-    }
-    if record.changes.is_some() {
-        merged.changes = record.changes.clone();
-    }
-    if record.progress.is_some() {
-        merged.progress = record.progress.clone();
-    }
-    if record.exit_code.is_some() {
-        merged.exit_code = record.exit_code;
-    }
-    if record.error.is_some() {
-        merged.error = record.error.clone();
-    }
-    if is_terminal(merged.status) {
+    fold.record.merge_from(&reading);
+    fold.record.call_id = record.call_id.clone();
+    if is_terminal(fold.record.status) {
         fold.ended_at = Some(row.timestamp);
         fold.ended_seq = Some(row.seq);
     }
-    fold.record = merged;
     fold.last_seq = row.seq;
     fold.last_at = row.timestamp;
     true
