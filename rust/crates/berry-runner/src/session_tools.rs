@@ -27,6 +27,7 @@ pub const CHANGE_TITLE: &str = "change_title";
 /// their own gating. The hub pins the caller to its owner's namespace.
 pub const LIST_PEERS: &str = "list_peers";
 pub const INSPECT_PEER: &str = "inspect_peer";
+pub const PING_PEER: &str = "ping_peer";
 
 const LIST_PEERS_DESCRIPTION: &str = "List the other Berry Bot chat sessions of this session's owner \
      (newest first, the current session excluded): id, name, agent, status, updatedAt. \
@@ -35,6 +36,11 @@ const LIST_PEERS_DESCRIPTION: &str = "List the other Berry Bot chat sessions of 
 const INSPECT_PEER_DESCRIPTION: &str = "Read one peer Berry Bot session of this session's owner: its \
      summary (id, name, agent, status, cwd) and recent message snippets. Pass the peer's session id \
      (from list_peers). Only sessions of the same owner are visible.";
+
+const PING_PEER_DESCRIPTION: &str = "Send a message to a peer Berry Bot session of this session's owner \
+     (pass its sessionId from list_peers). The message is delivered as a prompt to that session — queued \
+     if it is mid-turn, dispatched otherwise — and shows in its chat. Use it to collaborate, hand off work, \
+     or ask a peer agent a question. You cannot message your own session this way.";
 
 /// What the bridge is told of the hub's title rule: `1` when the agent is to
 /// rename at the end of every turn.
@@ -149,11 +155,31 @@ pub fn tool_list(per_turn: bool) -> Vec<Value> {
                 "additionalProperties": false
             }
         }),
+        json!({
+            "name": PING_PEER,
+            "title": "Ping Peer Session",
+            "description": PING_PEER_DESCRIPTION,
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "sessionId": {
+                        "type": "string",
+                        "description": "The peer session's id (from list_peers)"
+                    },
+                    "message": {
+                        "type": "string",
+                        "description": "The message to deliver to the peer session"
+                    }
+                },
+                "required": ["sessionId", "message"],
+                "additionalProperties": false
+            }
+        }),
     ]
 }
 
 pub fn is_session_tool(name: &str) -> bool {
-    name == CHANGE_TITLE || name == LIST_PEERS || name == INSPECT_PEER
+    name == CHANGE_TITLE || name == LIST_PEERS || name == INSPECT_PEER || name == PING_PEER
 }
 
 /// The title rule the runner put in the bridge's environment.
@@ -243,6 +269,19 @@ impl SessionHub {
         )
         .await
     }
+
+    /// Deliver a message to a peer session through the hub's peer route (the
+    /// same prompt dispatch a client uses).
+    async fn ping_peer(&self, id: &str, message: &str) -> Result<Value, Refused> {
+        hub_request(
+            &self.hub,
+            &self.token,
+            reqwest::Method::POST,
+            &format!("/api/v1/peer/sessions/{id}/message"),
+            Some(&json!({ "message": message })),
+        )
+        .await
+    }
 }
 
 fn ok(text: String) -> Value {
@@ -287,6 +326,25 @@ pub async fn call(hub: &SessionHub, name: &str, arguments: &Value) -> Value {
             };
             let message_limit = int_arg(arguments, "messageLimit", 30).clamp(1, 100);
             peer_answer(hub.inspect_peer(id, message_limit).await)
+        }
+        PING_PEER => {
+            let Some(id) = arguments
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+            else {
+                return fail("sessionId must not be empty".to_string());
+            };
+            let Some(message) = arguments
+                .get("message")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|m| !m.is_empty())
+            else {
+                return fail("message must not be empty".to_string());
+            };
+            peer_answer(hub.ping_peer(id, message).await)
         }
         _ => fail(format!("Unknown tool: {name}")),
     }
@@ -438,7 +496,7 @@ mod tests {
     #[test]
     fn the_tool_is_listed_with_the_rule_the_hub_stated() {
         let tools = tool_list(true);
-        assert_eq!(tools.len(), 3);
+        assert_eq!(tools.len(), 4);
         assert_eq!(tools[0]["name"], "change_title");
         assert_eq!(tools[0]["inputSchema"]["required"], json!(["title"]));
         assert_eq!(tools[0]["description"], CHANGE_TITLE_DESCRIPTION_PER_TURN);
@@ -447,9 +505,12 @@ mod tests {
         assert_eq!(tools[1]["name"], "list_peers");
         assert_eq!(tools[2]["name"], "inspect_peer");
         assert_eq!(tools[2]["inputSchema"]["required"], json!(["sessionId"]));
+        assert_eq!(tools[3]["name"], "ping_peer");
+        assert_eq!(tools[3]["inputSchema"]["required"], json!(["sessionId", "message"]));
         assert!(is_session_tool("change_title"));
         assert!(is_session_tool("list_peers"));
         assert!(is_session_tool("inspect_peer"));
+        assert!(is_session_tool("ping_peer"));
         assert!(!is_session_tool("bot_item"));
     }
 
