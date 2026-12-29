@@ -1123,42 +1123,49 @@ impl WorkflowState {
         self.emit(&call_id, payload, true)
     }
 
-    /// Turn ended: settle any in-flight running workflow as failed so no
-    /// workflow is left open across turns. Backgrounded workflows are left
-    /// for the caller's background tracking.
+    /// Turn ended: settle any in-flight workflow as failed, and a backgrounded
+    /// one as cancelled — the turn's process ends with the turn, so a workflow
+    /// it still lists as backgrounded can never report back.
     pub fn flush(&mut self, now_ms: i64) -> Vec<AdapterEvent> {
         let open: Vec<String> = self
             .active
             .iter()
             .filter(|(_, record)| {
-                !matches!(
-                    record.status.as_str(),
-                    "completed" | "failed" | "cancelled" | "backgrounded"
-                )
+                !matches!(record.status.as_str(), "completed" | "failed" | "cancelled")
             })
             .map(|(id, _)| id.clone())
             .collect();
         let mut out = Vec::new();
         for call_id in open {
             if let Some(mut record) = self.active.remove(&call_id) {
-                record.status = "failed".to_string();
-                record.error = Some("turn ended before workflow settled".to_string());
+                let backgrounded = record.status == "backgrounded";
+                record.status = if backgrounded {
+                    "cancelled".to_string()
+                } else {
+                    "failed".to_string()
+                };
+                record.error = Some(if backgrounded {
+                    "turn ended before the background workflow finished".to_string()
+                } else {
+                    "turn ended before workflow settled".to_string()
+                });
                 record.updated_at = Some(now_ms);
                 for phase in &mut record.phases {
                     if phase.status.as_deref() != Some("completed") {
-                        phase.status = Some("failed".to_string());
+                        phase.status = Some(record.status.clone());
                     }
                 }
                 for agent in &mut record.agents {
                     if matches!(agent.state.as_deref(), Some("running") | Some("queued")) {
-                        agent.state = Some("failed".to_string());
+                        agent.state = Some(record.status.clone());
                     }
                 }
-                out.extend(self.emit(
-                    &call_id,
-                    BerryEventPayload::WorkflowFailed { workflow: record },
-                    true,
-                ));
+                let payload = if backgrounded {
+                    BerryEventPayload::WorkflowCancelled { workflow: record }
+                } else {
+                    BerryEventPayload::WorkflowFailed { workflow: record }
+                };
+                out.extend(self.emit(&call_id, payload, true));
             }
         }
         self.inputs.clear();

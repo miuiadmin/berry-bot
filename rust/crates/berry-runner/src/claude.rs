@@ -29,21 +29,26 @@ use crate::adapter::{AdapterEvent, AdapterOutcome, AgentAdapter, TurnContext};
 /// the attempt stops reading and ends the turn anyway. On a stream-json input
 /// the CLI stays up until stdin ends; once it ends the CLI exits on its own —
 /// a process that will not is ended here rather than read from forever.
-const POST_RESULT_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(15);
+/// Live background work (a workflow, a background agent) is waited for
+/// instead: the grace starts once that work has drained.
+const POST_RESULT_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// After a `result` this long must pass with nothing else said before the
-/// CLI's stdin is closed. A resumed process answers a queued background
-/// notification first (a `result` with nothing in it), starts a second
-/// `system/init`, and only then takes the prompt this runner wrote: closing
-/// stdin at the first result cut that real turn short after its first tool
-/// call ("Claude ended this turn without a text reply", 2026-12-29).
+/// After a real `result` this long must pass with nothing else said before
+/// the CLI's stdin is closed.
 const RESULT_QUIET_BEFORE_CLOSE: std::time::Duration = std::time::Duration::from_millis(1000);
 
-/// Once a result was seen, this much silence ends the attempt whatever else
-/// is left open. A frame between the result and the quiet close (a trailing
-/// harness line) disarms the close; without this bound the read loop then
-/// waited on stdout forever and the turn stayed open (2026-12-29: seven
-/// turns "Thinking" with stall notices until cancelled by hand).
+/// A resumed process answers a queued background notification first: an
+/// empty `result` (`num_turns: 0`) and then, usually within a second or two,
+/// a second `system/init` for the prompt this runner wrote. That first result
+/// is not the turn's end, so its quiet window is longer than a real result's
+/// and a new turn frame disarms it.
+const PRELIMINARY_RESULT_QUIET: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Absolute cap after stdin closed and no live background work is left, even
+/// if the CLI keeps emitting trailing frames; without this bound a CLI that
+/// never exits held the attempt open (2026-12-29). It never runs while
+/// background work is live: a workflow that works silently for minutes is
+/// not a stuck turn.
 const RESULT_SILENCE_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// [`RESULT_SILENCE_LIMIT`], overridable for a test through
@@ -55,6 +60,35 @@ fn result_silence_limit() -> std::time::Duration {
         .filter(|ms| *ms > 0)
         .map(std::time::Duration::from_millis)
         .unwrap_or(RESULT_SILENCE_LIMIT)
+}
+
+/// A `result` the CLI prints before taking the prompt it was given: a queued
+/// background notification answered with nothing (`num_turns: 0`). It must
+/// not set the turn's outcome or start a real result's close.
+fn result_is_preliminary(value: &Value) -> bool {
+    let is_error = value
+        .get("is_error")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || value
+            .get("subtype")
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.starts_with("error"))
+        || value.get("error").is_some_and(|v| !v.is_null());
+    !is_error && value.get("num_turns").and_then(Value::as_u64) == Some(0)
+}
+
+/// Kill the child's whole process group: tools, MCP servers and background
+/// workflows it started live in the same group (see `process_group(0)` at
+/// spawn) and would otherwise keep stdout open or keep running on their own.
+fn kill_claude_process_group(pid: Option<u32>) {
+    let Some(pid) = pid else { return };
+    #[cfg(unix)]
+    unsafe {
+        libc::kill(-(pid as i32), libc::SIGKILL);
+    }
+    #[cfg(not(unix))]
+    let _ = pid;
 }
 
 /// The adapter scratch key under which Claude's cumulative-usage baseline is
@@ -351,6 +385,19 @@ impl ClaudeTurnState {
             message_index: 1,
             ..Default::default()
         }
+    }
+
+    /// Background work the CLI process is still running after its `result`:
+    /// background tasks, workflow agents, subagents. The process must live
+    /// until this drains — the post-result exit timers wait for it.
+    pub fn has_live_background_work(&self) -> bool {
+        self.background.has_live()
+            || !self.subagents.active.is_empty()
+            || self
+                .workflow
+                .active
+                .values()
+                .any(|record| matches!(record.status.as_str(), "running" | "backgrounded"))
     }
 
     fn text_stream_id(&self) -> String {
@@ -2433,6 +2480,10 @@ pub fn parse_claude_line_at(
                 .unwrap_or(false)
                 || subtype.map(|s| s.starts_with("error")).unwrap_or(false)
                 || value.get("error").is_some_and(|v| v != &Value::Null);
+            // A resumed CLI answers a queued background notice with an empty
+            // result (`num_turns: 0`) before taking the runner's prompt. That
+            // is not the turn's outcome; the real turn follows.
+            let preliminary = result_is_preliminary(&value);
             let model = str_at(&value, "model").or(state.model.as_deref());
 
             if let Some(usage) = value.get("usage").filter(|v| v.is_object()) {
@@ -2649,6 +2700,10 @@ pub fn parse_claude_line_at(
                     ..Default::default()
                 };
                 out.extend(state.diag.claude_terminal_error(error));
+            } else if preliminary {
+                // The empty result of an answered background notice: leave
+                // the outcome unset for the real turn's result to decide.
+                state.outcome = None;
             } else {
                 state.outcome = Some("completed".into());
                 out.extend(state.diag.resolve());
@@ -3223,6 +3278,11 @@ impl ClaudeAdapter {
         if let Some(cwd) = &ctx.cwd {
             cmd.current_dir(cwd);
         }
+        // Own process group: cancel / post-result timeout kills the CLI and
+        // everything it started (tool shells, MCP servers, workflow agents)
+        // together; a grandchild holding stdout cannot keep the turn open.
+        #[cfg(unix)]
+        cmd.process_group(0);
         let mut child = match cmd.spawn() {
             Ok(child) => child,
             Err(err) => {
@@ -3302,28 +3362,56 @@ impl ClaudeAdapter {
         let mut cancelled = false;
         let mut lines_seen = 0u64;
         let mut line_buf = String::new();
-        // Set once the turn's `result` arrived and stdin was closed: how long
-        // the CLI still gets to close stdout (exit) before the attempt stops
-        // reading — a CLI that will not exit must not hold the turn open.
+        // After a result, once stdin is closed and no live background work
+        // is left, how long the CLI still gets to close stdout (exit) before
+        // the attempt stops reading — a CLI that will not exit must not hold
+        // the turn open.
         let mut post_result_deadline: Option<tokio::time::Instant> = None;
-        // When the stdin is closed after a result stood quiet; another frame
-        // before then means a new turn of the same process began.
+        // Absolute bound for the above, restarted whenever background work
+        // drains; never runs while background work is live.
+        let mut post_result_cap: Option<tokio::time::Instant> = None;
+        // When an unclosed stdin is to be closed after a result stood quiet;
+        // a frame that begins another turn before then disarms it.
         let mut stdin_close_at: Option<tokio::time::Instant> = None;
-        // Set once any result frame was seen: from then on the attempt always
-        // carries a deadline (see RESULT_SILENCE_LIMIT).
+        // Set once the CLI's stdin was closed (the result stood quiet).
+        let mut stdin_closed_at: Option<tokio::time::Instant> = None;
+        // Set when a real result closed a turn: used to recognise a new turn
+        // of the same process beginning before stdin was closed.
         let mut seen_result = false;
+        // A result (real or the empty preliminary one) is standing and the
+        // CLI waits for its next input: close stdin once answerable work has
+        // drained and nothing new began.
+        let mut result_awaiting_close = false;
+        // Cancel may leave stdout held open by a process outside the group;
+        // this bounds that wait.
+        let mut cancel_deadline: Option<tokio::time::Instant> = None;
+        // Set when the post-result bound passed: kill the group at once
+        // instead of giving the CLI another wait window.
+        let mut force_killed = false;
         loop {
             line_buf.clear();
             tokio::select! {
                 _ = ctx.cancel.cancelled(), if !cancelled => {
                     cancelled = true;
-                    let _ = child.kill().await;
+                    // The CLI and its whole group (tools, MCP servers,
+                    // workflow agents) end now; the reader is bounded below
+                    // in case something outside the group holds stdout.
+                    kill_claude_process_group(child_pid);
+                    let _ = child.start_kill();
+                    cancel_deadline = Some(
+                        tokio::time::Instant::now() + std::time::Duration::from_secs(2),
+                    );
                 }
                 res = async {
-                    let deadline = match (stdin_close_at, post_result_deadline) {
-                        (Some(quiet), Some(hard)) => Some(quiet.min(hard)),
-                        (quiet, hard) => quiet.or(hard),
-                    };
+                    let deadline = [
+                        stdin_close_at,
+                        post_result_deadline,
+                        post_result_cap,
+                        cancel_deadline,
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .min();
                     match deadline {
                         Some(at) => match tokio::time::timeout_at(
                             at,
@@ -3333,7 +3421,7 @@ impl ClaudeAdapter {
                         {
                             Ok(res) => res,
                             // A deadline passed: `usize::MAX` tells the loop
-                            // which one (close stdin, or end the attempt).
+                            // which one it was.
                             Err(_) => Ok(usize::MAX),
                         },
                         None => reader.read_line(&mut line_buf).await,
@@ -3343,20 +3431,37 @@ impl ClaudeAdapter {
                         Ok(0) => break,
                         Ok(n) if n == usize::MAX => {
                             let now = tokio::time::Instant::now();
+                            if cancel_deadline.is_some_and(|at| now + std::time::Duration::from_millis(1) >= at) {
+                                tracing::warn!(
+                                    session_id = %ctx.session_id,
+                                    "claude: stdout stayed open after cancel; ending the turn"
+                                );
+                                force_killed = true;
+                                break;
+                            }
                             if stdin_close_at.is_some_and(|at| now + std::time::Duration::from_millis(1) >= at) {
-                                // The result stood quiet: close the CLI's stdin
-                                // and give it the grace to exit.
+                                // The result stood quiet: close the CLI's
+                                // stdin and let it exit, or wait for live
+                                // background work to drain first.
                                 stdin_close_at = None;
                                 stdin_handle = None;
-                                post_result_deadline = Some(now + POST_RESULT_EXIT_GRACE);
+                                stdin_closed_at = Some(now);
+                                if state.has_live_background_work() {
+                                    post_result_deadline = None;
+                                    post_result_cap = None;
+                                } else {
+                                    post_result_deadline = Some(now + POST_RESULT_EXIT_GRACE);
+                                    post_result_cap = Some(now + result_silence_limit());
+                                }
                                 continue;
                             }
-                            // The silence limit after a result passed: stop
-                            // reading and end the turn rather than wait on.
+                            // The post-result bound passed: stop reading and
+                            // end the turn rather than wait on.
                             tracing::warn!(
                                 session_id = %ctx.session_id,
                                 "claude: no end after a result; ending the turn"
                             );
+                            force_killed = true;
                             break;
                         }
                         Ok(_) => {
@@ -3364,6 +3469,7 @@ impl ClaudeAdapter {
                             let trimmed = line_buf.trim();
                             let mut control = false;
                             let mut result_seen = false;
+                            let mut preliminary_result = false;
                             // What a CLI process says when it begins another turn in
                             // the same process (e.g. it answers a queued background
                             // notice first): the streamed answer or a second
@@ -3428,7 +3534,27 @@ impl ClaudeAdapter {
                                         });
                                     }
                                 } else if str_at(&frame, "type") == Some("result") {
-                                    result_seen = true;
+                                    if result_is_preliminary(&frame) {
+                                        preliminary_result = true;
+                                    } else {
+                                        result_seen = true;
+                                    }
+                                }
+                            }
+                            // Another turn of the same process began (a second
+                            // `system/init` or a streamed answer): disarm the
+                            // quiet close and drop any state of the earlier
+                            // turn's result. Trailing harness frames are not
+                            // this and leave both standing.
+                            if new_turn_frame && (stdin_close_at.is_some() || result_awaiting_close) {
+                                result_awaiting_close = false;
+                                stdin_close_at = None;
+                                post_result_deadline = None;
+                                post_result_cap = None;
+                                if seen_result {
+                                    seen_result = false;
+                                    state.outcome = None;
+                                    state.error = None;
                                 }
                             }
                             if !control {
@@ -3460,33 +3586,61 @@ impl ClaudeAdapter {
                             // written: that task holds its own clone of the pipe
                             // and closes it when done. The grace below bounds the
                             // wait for a CLI that never exits.
+                            let now = tokio::time::Instant::now();
+                            let live = state.has_live_background_work();
                             if result_seen {
-                                // Armed, not fired: another frame before the
-                                // quiet window ends (a second init, a streamed
-                                // answer) means this result closed only an
-                                // earlier harness turn of the same process.
                                 seen_result = true;
-                                stdin_close_at = Some(
-                                    tokio::time::Instant::now() + RESULT_QUIET_BEFORE_CLOSE,
-                                );
-                            } else if stdin_close_at.is_some() && new_turn_frame {
-                                // Another turn of the same process began: the
-                                // result closed only an earlier harness turn,
-                                // keep stdin open for this one.
-                                stdin_close_at = None;
+                                result_awaiting_close = true;
+                            } else if preliminary_result && stdin_handle.is_some() {
+                                // The empty result of an answered background
+                                // notice: wait briefly for the real turn's
+                                // `system/init`, then close like a result.
+                                result_awaiting_close = true;
                             }
-                            // A trailing harness frame after the result (the CLI
-                            // prints `command_lifecycle`; 2026-12-29) leaves the
-                            // armed quiet close standing: disarming on it made
-                            // every turn end by the 120s silence limit and the
-                            // session read "responding" long after the reply.
-                            if seen_result {
-                                // After a result the attempt always has a
-                                // deadline: silence ends it (RESULT_SILENCE_LIMIT),
-                                // and every line that does come pushes it on.
-                                post_result_deadline = Some(
-                                    tokio::time::Instant::now() + result_silence_limit(),
-                                );
+                            if result_awaiting_close {
+                                if stdin_handle.is_some() {
+                                    if !live && stdin_close_at.is_none() {
+                                        let quiet = if seen_result {
+                                            RESULT_QUIET_BEFORE_CLOSE
+                                        } else {
+                                            PRELIMINARY_RESULT_QUIET
+                                        };
+                                        stdin_close_at = Some(now + quiet);
+                                    }
+                                } else if stdin_closed_at.is_none() {
+                                    stdin_closed_at = Some(now);
+                                }
+                            }
+                            // A result is standing and background work has now
+                            // drained (or a new result arrived after stdin was
+                            // closed): start the quiet close when there is
+                            // still an input to close.
+                            if result_awaiting_close
+                                && stdin_handle.is_some()
+                                && stdin_close_at.is_none()
+                                && stdin_closed_at.is_none()
+                                && !live
+                            {
+                                let quiet = if seen_result {
+                                    RESULT_QUIET_BEFORE_CLOSE
+                                } else {
+                                    PRELIMINARY_RESULT_QUIET
+                                };
+                                stdin_close_at = Some(now + quiet);
+                            }
+                            // Once stdin is closed and no background work is
+                            // live, a CLI that will not exit is bounded. While
+                            // background work is live (a workflow may work
+                            // silently for minutes), there is no bound: the
+                            // process must live until that work drains.
+                            if stdin_closed_at.is_some() && !live && result_awaiting_close {
+                                post_result_deadline = Some(now + POST_RESULT_EXIT_GRACE);
+                                if post_result_cap.is_none() {
+                                    post_result_cap = Some(now + result_silence_limit());
+                                }
+                            } else if live || !result_awaiting_close {
+                                post_result_deadline = None;
+                                post_result_cap = None;
                             }
                         }
                         Err(err) => {
@@ -3510,14 +3664,26 @@ impl ClaudeAdapter {
                 handle.abort();
             }
         }
+        if force_killed || cancelled {
+            // End the whole group at once; waiting another 5s on a CLI the
+            // timers already gave up on only delays the turn's end.
+            kill_claude_process_group(child_pid);
+            let _ = child.start_kill();
+        }
         if ctx.cancel.is_cancelled() {
             cancelled = true;
         }
-        let exit_status = match tokio::time::timeout(Duration::from_secs(5), child.wait()).await {
+        let wait_for = if force_killed || cancelled {
+            Duration::from_secs(1)
+        } else {
+            Duration::from_secs(5)
+        };
+        let exit_status = match tokio::time::timeout(wait_for, child.wait()).await {
             Ok(Ok(status)) => Some(status),
             _ => {
-                let _ = child.kill().await;
-                let _ = child.wait().await;
+                kill_claude_process_group(child_pid);
+                let _ = child.start_kill();
+                let _ = tokio::time::timeout(Duration::from_secs(1), child.wait()).await;
                 None
             }
         };
