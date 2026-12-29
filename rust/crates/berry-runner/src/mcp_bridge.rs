@@ -420,11 +420,29 @@ mod tests {
         let skill_dir = dir.join(".claude").join("skills").join("flavor-probe");
         std::fs::create_dir_all(&skill_dir).unwrap();
         std::fs::write(skill_dir.join("SKILL.md"), "probe body").unwrap();
-        let found = call_tool("skill_lookup", &json!({"name": "flavor-probe"}), &dir, "claude");
+        let found = call_tool(
+            "skill_lookup",
+            &json!({"name": "flavor-probe"}),
+            &dir,
+            "claude",
+        );
         assert_eq!(found["isError"], false, "{found}");
-        assert!(found["content"][0]["text"].as_str().unwrap().contains("probe body"));
-        let miss = call_tool("skill_lookup", &json!({"name": "flavor-probe"}), &dir, "dsh");
-        assert_eq!(miss["isError"], true, "dsh roots must not see a Claude-only skill: {miss}");
+        assert!(
+            found["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("probe body")
+        );
+        let miss = call_tool(
+            "skill_lookup",
+            &json!({"name": "flavor-probe"}),
+            &dir,
+            "dsh",
+        );
+        assert_eq!(
+            miss["isError"], true,
+            "dsh roots must not see a Claude-only skill: {miss}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

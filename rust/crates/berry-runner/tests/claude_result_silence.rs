@@ -12,10 +12,8 @@ use berry_runner::claude::ClaudeAdapter;
 use tokio_util::sync::CancellationToken;
 
 fn write_script(name: &str, body: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "berry-claude-frames-{name}-{}",
-        std::process::id()
-    ));
+    let dir =
+        std::env::temp_dir().join(format!("berry-claude-frames-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let script = dir.join("fake-claude.sh");
     std::fs::write(&script, body).unwrap();
