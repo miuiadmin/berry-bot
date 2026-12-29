@@ -303,6 +303,9 @@ pub struct RunnerConfig {
     pub stream_hold_ms: u64,
     /// Global concurrent-turn limit (`0` = unlimited).
     pub max_concurrent_turns: usize,
+    /// How long one frame may take to go out on the hub socket before the
+    /// connection is taken for dead ([`DEFAULT_SOCKET_WRITE_WAIT_MS`]).
+    pub socket_write_wait_ms: u64,
 }
 
 impl RunnerConfig {
@@ -344,9 +347,19 @@ impl Default for RunnerConfig {
             turn_stall_ms: DEFAULT_TURN_STALL_MS,
             stream_hold_ms: DEFAULT_STREAM_HOLD_MS,
             max_concurrent_turns: DEFAULT_MAX_CONCURRENT_TURNS,
+            socket_write_wait_ms: DEFAULT_SOCKET_WRITE_WAIT_MS,
         }
     }
 }
+
+/// A hub that is reading takes a frame off the socket at once. One that has
+/// taken none for this long is not there any more: the connection went
+/// half-open — a NAT or a VPN dropped it without telling either end — and
+/// the stack keeps retransmitting to it for about fifteen minutes before it
+/// says so. On 2026-12-29 the company machine's events reached the hub that
+/// late, all at once: the runner's one loop was waiting in that write, and
+/// its "hub silent for 45 s" watch could not fire from inside it.
+pub const DEFAULT_SOCKET_WRITE_WAIT_MS: u64 = 20_000;
 
 /// Default global concurrent turn limit.
 pub const DEFAULT_MAX_CONCURRENT_TURNS: usize = 8;
@@ -521,6 +534,7 @@ impl RunnerConfig {
             turn_stall_ms,
             stream_hold_ms,
             max_concurrent_turns,
+            socket_write_wait_ms: DEFAULT_SOCKET_WRITE_WAIT_MS,
         })
     }
 }

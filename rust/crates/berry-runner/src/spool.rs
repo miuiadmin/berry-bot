@@ -792,6 +792,18 @@ impl Outbox {
         }
     }
 
+    /// Put a frame of the connection's own on its queue without waiting —
+    /// for the loop that drains that queue, which must not wait on it: its
+    /// heartbeat. Not ordered with events. `false` when the queue is full or
+    /// gone, and the frame is dropped (the next heartbeat is an interval
+    /// away).
+    pub fn post(&self, text: String) -> bool {
+        lock_or_recover(&self.state)
+            .tx
+            .clone()
+            .is_some_and(|tx| tx.try_send(text).is_ok())
+    }
+
     /// Send (or spool) one runner event. Returns `true` when the event was
     /// queued live or durably spooled.
     pub async fn send_event(&self, event: &BerryEvent) -> bool {
@@ -1495,6 +1507,25 @@ mod tests {
     /// A turn ends while the connection's interval is mid-flight with the
     /// turn's earlier events: the receipt's flush waits for that frame, and
     /// nothing overtakes it.
+    #[tokio::test]
+    async fn the_connections_own_frames_are_queued_without_waiting_for_room() {
+        let outbox = Outbox::new(None);
+        assert!(
+            !outbox.post("before any connection".into()),
+            "no connection: not kept"
+        );
+        let (tx, mut rx) = mpsc::channel::<String>(1);
+        outbox.attach(tx);
+        assert!(outbox.post("heartbeat 1".into()));
+        assert!(
+            !outbox.post("heartbeat 2".into()),
+            "the queue holds one frame: the second is dropped, not waited for"
+        );
+        assert_eq!(rx.try_recv().as_deref(), Ok("heartbeat 1"));
+        outbox.detach();
+        assert!(!outbox.post("after the connection".into()));
+    }
+
     #[tokio::test]
     async fn the_interval_leaves_a_sender_mid_flight_to_finish_first() {
         let outbox = Outbox::new(None);

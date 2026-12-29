@@ -452,6 +452,93 @@ fn startup_cleanup(config: &RunnerConfig) {
 /// failed attempt.
 const STABLE_CONNECTION: Duration = Duration::from_secs(15);
 
+/// Put one frame on the hub socket, or say why not: the socket failed, or
+/// the hub took no frame off it for `wait` — it is not there any more
+/// ([`crate::config::DEFAULT_SOCKET_WRITE_WAIT_MS`]).
+async fn send_on_socket<S>(
+    sink: &mut S,
+    message: Message,
+    wait: Duration,
+    what: &str,
+) -> Result<(), String>
+where
+    S: futures_util::Sink<Message> + Unpin,
+    S::Error: std::fmt::Display,
+{
+    match tokio::time::timeout(wait, sink.send(message)).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(e)) => Err(format!("{what}: ws send failed: {e}")),
+        Err(_) => Err(format!(
+            "{what}: the hub took no frame off the socket for {} ms",
+            wait.as_millis()
+        )),
+    }
+}
+
+/// The connection's writer: puts the frames of its queue on the socket, one
+/// at a time, until the queue ends (`Ok(())`), a frame cannot go out
+/// (`Err`: the socket failed, or the hub took none for `wait`), or `close`
+/// is asked for — then what is queued still goes out first, a Close frame
+/// after it, and the writer ends (`Ok(())`).
+///
+/// Once the connection is up this task is the only one that writes its
+/// socket, so that a write which does not complete holds up nothing but
+/// itself. The loop that reads the hub goes on, and with it the watch that
+/// reconnects after 45 silent seconds: it sees the writer end and leaves.
+/// When the loop wrote the socket itself, a hub that had stopped reading
+/// held it in that write for as long as the stack keeps retransmitting —
+/// fifteen minutes on 2026-12-29, with a machine's events arriving that
+/// late — and nothing else on the connection moved.
+async fn socket_writer<S>(
+    mut sink: S,
+    mut frames: mpsc::Receiver<String>,
+    wait: Duration,
+    close: CancellationToken,
+) -> Result<(), String>
+where
+    S: futures_util::Sink<Message> + Unpin,
+    S::Error: std::fmt::Display,
+{
+    loop {
+        let text = tokio::select! {
+            text = frames.recv() => match text {
+                Some(text) => text,
+                None => return Ok(()),
+            },
+            () = close.cancelled() => {
+                // What is queued goes out first — the last turn's events
+                // and its receipt — so that an upgrade does not outrun them.
+                while let Ok(text) = frames.try_recv() {
+                    send_on_socket(
+                        &mut sink,
+                        Message::Text(text.into()),
+                        wait,
+                        "a queued frame",
+                    )
+                    .await?;
+                }
+                // A hub that took no frame will not take a Close: it is not
+                // waited for.
+                send_on_socket(&mut sink, Message::Close(None), CLOSE_WAIT, "the close").await?;
+                return Ok(());
+            }
+        };
+        send_on_socket(
+            &mut sink,
+            Message::Text(text.into()),
+            wait,
+            "a queued frame",
+        )
+        .await?;
+    }
+}
+
+/// How long a frame waits to go out on the loop's way out (a stop, an
+/// upgrade): a dead socket must not hold the process open.
+const SHUTDOWN_DRAIN_WAIT: Duration = Duration::from_secs(2);
+/// How long the Close frame at the end of a connection waits to go out.
+const CLOSE_WAIT: Duration = Duration::from_millis(300);
+
 /// Run forever, reconnecting with exponential backoff (500ms → 30s) until
 /// `shutdown` is cancelled. The offline event spool, the sessions and their
 /// running turns live across reconnects: a turn is not the connection's, so a
@@ -572,7 +659,7 @@ async fn run_once_inner(
     let (mut sink, mut stream) = ws.split();
     let outbound_capacity =
         resolve_outbound_queue_capacity(std::env::var(OUTBOUND_QUEUE_ENV).ok().as_deref());
-    let (out_tx, mut out_rx) = mpsc::channel::<String>(outbound_capacity);
+    let (out_tx, out_rx) = mpsc::channel::<String>(outbound_capacity);
 
     // The turns still running from before this connection: the hub keeps
     // queuing prompts behind them instead of taking the session for idle.
@@ -655,9 +742,14 @@ async fn run_once_inner(
         ),
     };
     let hello_text = serde_json::to_string(&hello).map_err(|e| format!("serialize hello: {e}"))?;
-    sink.send(Message::Text(hello_text.into()))
-        .await
-        .map_err(|e| format!("send runner.hello failed: {e}"))?;
+    let write_wait = Duration::from_millis(config.socket_write_wait_ms.max(1));
+    send_on_socket(
+        &mut sink,
+        Message::Text(hello_text.into()),
+        write_wait,
+        "runner.hello",
+    )
+    .await?;
 
     let hello_wait = async {
         loop {
@@ -723,8 +815,14 @@ async fn run_once_inner(
         *terminals = Arc::new(TerminalManager::new(out_tx.clone(), config.cwd.clone()));
     }
     let mut replay_buffered: Vec<String> = Vec::new();
-    if let Err(err) =
-        replay_spool(&shared.outbox, &mut sink, &mut stream, &mut replay_buffered).await
+    if let Err(err) = replay_spool(
+        &shared.outbox,
+        &mut sink,
+        &mut stream,
+        &mut replay_buffered,
+        write_wait,
+    )
+    .await
     {
         shared.outbox.detach();
         return Err(err);
@@ -744,15 +842,20 @@ async fn run_once_inner(
         }
     }
 
+    let close = CancellationToken::new();
+    let mut writer = tokio::spawn(socket_writer(sink, out_rx, write_wait, close.clone()));
     let result = event_loop(
         shared,
-        &mut sink,
         &mut stream,
-        &mut out_rx,
+        &mut writer,
+        close.clone(),
         replay_buffered,
         shutdown,
     )
     .await;
+    // The loop has left: the socket closes with it. (`abort` on a task that
+    // already ended does nothing.)
+    writer.abort();
 
     // Detach first so events of the turns still running are spooled instead of
     // being dropped into a dead outbound queue.
@@ -777,6 +880,7 @@ async fn replay_spool<S, R>(
     sink: &mut S,
     stream: &mut R,
     buffered: &mut Vec<String>,
+    write_wait: Duration,
 ) -> Result<usize, String>
 where
     S: futures_util::Sink<Message> + Unpin,
@@ -826,10 +930,14 @@ where
         };
         let text =
             serde_json::to_string(&request).map_err(|e| format!("serialize spool replay: {e}"))?;
-        sink.send(Message::Text(text.into()))
-            .await
-            .map_err(|e| format!("ws send failed during spool replay: {e}"))?;
-        let response = wait_for_rpc_response(sink, stream, &req_id, buffered).await?;
+        send_on_socket(
+            sink,
+            Message::Text(text.into()),
+            write_wait,
+            "a spool replay request",
+        )
+        .await?;
+        let response = wait_for_rpc_response(sink, stream, &req_id, buffered, write_wait).await?;
         if let Some(err) = response.error {
             if batch.len() > 1 {
                 // One oversized/invalid event must not take the whole batch
@@ -873,6 +981,7 @@ async fn wait_for_rpc_response<S, R>(
     stream: &mut R,
     req_id: &str,
     buffered: &mut Vec<String>,
+    write_wait: Duration,
 ) -> Result<AnyFrame, String>
 where
     S: futures_util::Sink<Message> + Unpin,
@@ -908,7 +1017,8 @@ where
                     }
                 }
                 Some(Ok(Message::Ping(payload))) => {
-                    let _ = sink.send(Message::Pong(payload)).await;
+                    let _ =
+                        send_on_socket(sink, Message::Pong(payload), write_wait, "a pong").await;
                 }
                 Some(Ok(Message::Close(_))) => {
                     return Err("hub closed connection during spool replay".into());
@@ -925,17 +1035,15 @@ where
     }
 }
 
-async fn event_loop<S, R>(
+async fn event_loop<R>(
     shared: &Arc<Shared>,
-    sink: &mut S,
     stream: &mut R,
-    out_rx: &mut mpsc::Receiver<String>,
+    writer: &mut tokio::task::JoinHandle<Result<(), String>>,
+    close: CancellationToken,
     initial_frames: Vec<String>,
     shutdown: Option<&CancellationToken>,
 ) -> Result<(), String>
 where
-    S: futures_util::Sink<Message> + Unpin,
-    S::Error: std::fmt::Display,
     R: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
 {
     let heartbeat_ms = shared.config.heartbeat_ms.max(1);
@@ -979,24 +1087,21 @@ where
         tokio::select! {
             biased;
             _ = &mut shutdown_wait => {
-                // Flush frames already queued to the hub (the last turn's
-                // events and its receipt) before the connection closes, so
-                // an upgrade does not outrun them. Bounded: a dead socket
-                // must not hold the process open.
-                let deadline = Instant::now() + Duration::from_secs(2);
-                while Instant::now() < deadline {
-                    match out_rx.try_recv() {
-                        Ok(text) => {
-                            if sink.send(Message::Text(text.into())).await.is_err() {
-                                break;
-                            }
-                        }
-                        Err(mpsc::error::TryRecvError::Empty)
-                        | Err(mpsc::error::TryRecvError::Disconnected) => break,
-                    }
+                // The writer puts what is already queued to the hub on the
+                // wire (the last turn's events and its receipt) and the
+                // Close frame after it, before the connection closes, so an
+                // upgrade does not outrun them. Bounded: a dead socket must
+                // not hold the process open.
+                close.cancel();
+                if !writer.is_finished()
+                    && tokio::time::timeout(SHUTDOWN_DRAIN_WAIT, &mut *writer)
+                        .await
+                        .is_err()
+                {
+                    tracing::debug!(
+                        "the connection's writer did not finish within the shutdown's wait"
+                    );
                 }
-                let _ = sink.flush().await;
-                let _ = sink.send(Message::Close(None)).await;
                 tracing::info!("runner shutting down");
                 return Ok(());
             }
@@ -1013,9 +1118,9 @@ where
                                     handle_incoming(text, shared).await;
                                 }
                             }
-                            Message::Ping(payload) => {
-                                let _ = sink.send(Message::Pong(payload)).await;
-                            }
+                            // A ping is answered while it is being read
+                            // (tungstenite puts the pong on the wire itself).
+                            Message::Ping(_) => {}
                             Message::Close(_) => {
                                 return Err("hub closed connection".into());
                             }
@@ -1029,17 +1134,14 @@ where
                     None => return Err("hub connection ended".into()),
                 }
             }
-            outgoing = out_rx.recv() => {
-                match outgoing {
-                    Some(text) => {
-                        sink.send(Message::Text(text.into()))
-                            .await
-                            .map_err(|e| format!("ws send failed: {e}"))?;
-                    }
-                    None => {
-                        return Ok(());
-                    }
-                }
+            // The writer ended: the socket failed, or the hub stopped taking
+            // frames. Nothing waits on a hub like that.
+            ended = &mut *writer => {
+                return match ended {
+                    Ok(Ok(())) => Err("the hub connection's queue ended".into()),
+                    Ok(Err(reason)) => Err(reason),
+                    Err(e) => Err(format!("the hub connection's writer task failed: {e}")),
+                };
             }
             _ = flush_tick.tick() => {
                 shared.outbox.flush_live_events_paced().await;
@@ -1051,9 +1153,10 @@ where
                 };
                 let text = serde_json::to_string(&notif)
                     .map_err(|e| format!("serialize heartbeat: {e}"))?;
-                sink.send(Message::Text(text.into()))
-                    .await
-                    .map_err(|e| format!("ws heartbeat send failed: {e}"))?;
+                // Queued without waiting — this loop is what drains the queue.
+                if !shared.outbox.post(text) {
+                    tracing::debug!("the outbound queue is full or gone; a heartbeat is skipped");
+                }
             }
             _ = liveness.tick() => {
                 if last_rx.elapsed() > Duration::from_secs(45) {
@@ -2323,4 +2426,190 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
     let mut tasks = lock_or_recover(&shared.tasks);
     tasks.retain(|h| !h.is_finished());
     tasks.push(handle);
+}
+
+#[cfg(test)]
+mod socket_writer_tests {
+    use super::*;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    /// The hub's end of a socket nobody reads from: never ready, never failing.
+    struct NobodyReading;
+
+    impl futures_util::Sink<Message> for NobodyReading {
+        type Error = std::convert::Infallible;
+
+        fn poll_ready(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Pending
+        }
+
+        fn start_send(self: Pin<&mut Self>, _: Message) -> Result<(), Self::Error> {
+            Ok(())
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Pending
+        }
+
+        fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Pending
+        }
+    }
+
+    /// The hub's end of a socket that is read: every frame is taken at once
+    /// and kept.
+    #[derive(Default)]
+    struct ReadsAll(Arc<Mutex<Vec<String>>>);
+
+    impl futures_util::Sink<Message> for ReadsAll {
+        type Error = std::convert::Infallible;
+
+        fn poll_ready(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn start_send(self: Pin<&mut Self>, message: Message) -> Result<(), Self::Error> {
+            let taken = match message {
+                Message::Text(text) => text.to_string(),
+                Message::Close(_) => "<Close>".to_string(),
+                other => format!("<{:?}>", other),
+            };
+            lock_or_recover(&self.0).push(taken);
+            Ok(())
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_frame_nobody_takes_ends_the_writer_after_the_wait() {
+        let (tx, rx) = mpsc::channel::<String>(4);
+        tx.try_send("first".to_string()).unwrap();
+        drop(tx);
+        let wait = Duration::from_millis(80);
+        let started = Instant::now();
+        let ended = tokio::time::timeout(
+            Duration::from_secs(5),
+            socket_writer(NobodyReading, rx, wait, CancellationToken::new()),
+        )
+        .await
+        .expect("the writer does not wait on a hub that takes nothing");
+        let err = ended.expect_err("a frame that cannot go out ends the writer");
+        assert!(
+            err.contains("a queued frame: the hub took no frame off the socket for 80 ms"),
+            "{err}"
+        );
+        assert!(
+            started.elapsed() >= wait,
+            "it waited the wait, no longer by much"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_hub_that_reads_gets_every_frame_in_order_and_the_writer_ends_with_the_queue() {
+        let (tx, rx) = mpsc::channel::<String>(8);
+        let taken = Arc::new(Mutex::new(Vec::new()));
+        let writer = tokio::spawn(socket_writer(
+            ReadsAll(taken.clone()),
+            rx,
+            Duration::from_secs(60),
+            CancellationToken::new(),
+        ));
+        let count = 300;
+        for n in 0..count {
+            tx.send(format!("frame {n}")).await.unwrap();
+        }
+        drop(tx);
+        tokio::time::timeout(Duration::from_secs(5), writer)
+            .await
+            .expect("the writer ends with the queue")
+            .expect("the writer task")
+            .expect("every frame went out");
+        let taken = lock_or_recover(&taken).clone();
+        let expected: Vec<String> = (0..count).map(|n| format!("frame {n}")).collect();
+        assert_eq!(taken, expected);
+    }
+
+    #[tokio::test]
+    async fn asked_to_close_the_writer_sends_what_is_queued_then_a_close() {
+        let (tx, rx) = mpsc::channel::<String>(8);
+        for n in 0..3 {
+            tx.try_send(format!("frame {n}")).unwrap();
+        }
+        // The sending side stays open: a frame produced after the close was
+        // asked for is not waited for.
+        let taken = Arc::new(Mutex::new(Vec::new()));
+        let close = CancellationToken::new();
+        close.cancel();
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            socket_writer(ReadsAll(taken.clone()), rx, Duration::from_secs(60), close),
+        )
+        .await
+        .expect("the writer ends once it has closed")
+        .expect("every queued frame and the close went out");
+        let taken = lock_or_recover(&taken).clone();
+        assert_eq!(taken, vec!["frame 0", "frame 1", "frame 2", "<Close>"]);
+    }
+
+    #[tokio::test]
+    async fn a_socket_that_fails_says_so_and_one_that_takes_the_frame_says_nothing() {
+        struct Closed;
+
+        impl futures_util::Sink<Message> for Closed {
+            type Error = &'static str;
+
+            fn poll_ready(
+                self: Pin<&mut Self>,
+                _: &mut Context<'_>,
+            ) -> Poll<Result<(), Self::Error>> {
+                Poll::Ready(Err("connection reset"))
+            }
+
+            fn start_send(self: Pin<&mut Self>, _: Message) -> Result<(), Self::Error> {
+                Err("connection reset")
+            }
+
+            fn poll_flush(
+                self: Pin<&mut Self>,
+                _: &mut Context<'_>,
+            ) -> Poll<Result<(), Self::Error>> {
+                Poll::Ready(Err("connection reset"))
+            }
+
+            fn poll_close(
+                self: Pin<&mut Self>,
+                _: &mut Context<'_>,
+            ) -> Poll<Result<(), Self::Error>> {
+                Poll::Ready(Err("connection reset"))
+            }
+        }
+
+        let wait = Duration::from_secs(60);
+        let err = send_on_socket(
+            &mut Closed,
+            Message::Pong(Vec::new().into()),
+            wait,
+            "a pong",
+        )
+        .await
+        .expect_err("a failed socket");
+        assert_eq!(err, "a pong: ws send failed: connection reset");
+        let taken = ReadsAll::default();
+        send_on_socket(
+            &mut { taken },
+            Message::Text("hello".into()),
+            wait,
+            "runner.hello",
+        )
+        .await
+        .expect("a hub that reads takes the frame");
+    }
 }
