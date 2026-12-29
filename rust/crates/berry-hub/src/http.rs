@@ -869,12 +869,11 @@ async fn list_sessions(
     for row in &rows {
         // A row of the list leaves out what only the session's page reads.
         let mut dto = crate::session_view::session_dto(row, true);
-        apply_read_fields(
-            &mut dto,
-            row.transcript_seq,
-            row.epoch,
-            read_states.get(&row.id),
-        );
+        let read = read_states.get(&row.id);
+        let last_read = read.map(|r| r.last_read_seq).unwrap_or(0);
+        let unread =
+            unread_content_count(&state, &row.id, row.epoch, row.transcript_seq, last_read).await;
+        apply_read_fields(&mut dto, row.epoch, read, unread);
         apply_active_turn(&mut dto, active_turns.get(&row.id));
         runners.decorate(&mut dto, row);
         if let Some(summary) = task_summaries.iter().find(|s| s.session_id == row.id) {
@@ -967,15 +966,15 @@ fn initial_read_version(epoch: i64) -> i64 {
     epoch.saturating_mul(1_000_000_000).saturating_add(1)
 }
 
-/// Fill per-caller read fields on a `SessionDto`. `unreadCount` counts
-/// transcript content only (`max(0, transcriptSeq - lastReadSeq)`); a caller
-/// with no record has `lastReadSeq=0`, `manualUnread=false`, and the epoch's
-/// initial version.
+/// Fill per-caller read fields on a `SessionDto`. `unreadCount` is the number
+/// of conversation-content rows after the caller's read cursor (computed by
+/// [`unread_content_count`]); a caller with no record has `lastReadSeq=0`,
+/// `manualUnread=false`, and the epoch's initial version.
 fn apply_read_fields(
     dto: &mut SessionDto,
-    transcript_seq: i64,
     epoch: i64,
     read: Option<&SessionReadStateRow>,
+    unread_count: i64,
 ) {
     let last_read = read.map(|r| r.last_read_seq).unwrap_or(0);
     dto.last_read_seq = Some(last_read);
@@ -984,9 +983,39 @@ fn apply_read_fields(
         read.map(|r| r.version)
             .unwrap_or_else(|| initial_read_version(epoch)),
     );
-    // Only content events move the transcript watermark (migration 0017);
-    // streaming ticks must not report as unread.
-    dto.unread_count = Some((transcript_seq - last_read).max(0));
+    dto.unread_count = Some(unread_count);
+}
+
+/// How many conversation-content rows of the session's current epoch the
+/// caller has not read yet: what an unread badge counts. Counting rows — not
+/// subtracting seq numbers (`transcriptSeq - lastReadSeq`) — is the
+/// difference between "1 new message" and "2442": streamed deltas between two
+/// content events consume seq numbers too.
+async fn unread_content_count(
+    state: &AppState,
+    session_id: &str,
+    epoch: i64,
+    transcript_seq: i64,
+    last_read_seq: i64,
+) -> i64 {
+    if transcript_seq <= last_read_seq {
+        return 0;
+    }
+    match state
+        .store
+        .count_content_events_after(session_id, epoch, last_read_seq)
+        .await
+    {
+        Ok(count) => count,
+        Err(err) => {
+            tracing::warn!(
+                error = %err,
+                session_id = %session_id,
+                "could not count unread content; falling back to the revision gap"
+            );
+            transcript_seq - last_read_seq
+        }
+    }
 }
 
 /// Whether a session has an active turn (including a dispatched prompt whose
@@ -1020,7 +1049,10 @@ pub(crate) async fn decorate_session_dto_for_caller(
         .await
         .map_err(ApiError::from_store)?;
     let mut dto = crate::session_view::session_dto(row, false);
-    apply_read_fields(&mut dto, row.transcript_seq, row.epoch, read.as_ref());
+    let last_read = read.as_ref().map(|r| r.last_read_seq).unwrap_or(0);
+    let unread =
+        unread_content_count(state, &row.id, row.epoch, row.transcript_seq, last_read).await;
+    apply_read_fields(&mut dto, row.epoch, read.as_ref(), unread);
     let active = state.active_turns.read().await.get(&row.id).cloned();
     apply_active_turn(&mut dto, active.as_ref());
     crate::availability::MachineDirectory::snapshot(state)
@@ -1901,10 +1933,18 @@ async fn mark_session_read(
         .await
         .map_err(ApiError::from_store)?;
     crate::list_changes::note(&state, &session.namespace, &id, "read").await;
+    let unread = unread_content_count(
+        &state,
+        &id,
+        session.epoch,
+        session.transcript_seq,
+        row.last_read_seq,
+    )
+    .await;
     Ok(Json(SessionReadStateResponse {
         last_read_seq: row.last_read_seq,
         last_read_at: Some(row.last_read_at),
-        unread_count: (session.transcript_seq - row.last_read_seq).max(0),
+        unread_count: unread,
         manual_unread: row.manual_unread,
         version: row.version,
     }))
@@ -1927,10 +1967,18 @@ async fn get_session_read_state(
         .await
         .map_err(ApiError::from_store)?;
     let last_read_seq = row.as_ref().map(|r| r.last_read_seq).unwrap_or(0);
+    let unread = unread_content_count(
+        &state,
+        &id,
+        session.epoch,
+        session.transcript_seq,
+        last_read_seq,
+    )
+    .await;
     Ok(Json(SessionReadStateResponse {
         last_read_seq,
         last_read_at: row.as_ref().map(|r| r.last_read_at),
-        unread_count: (session.transcript_seq - last_read_seq).max(0),
+        unread_count: unread,
         manual_unread: row.as_ref().is_some_and(|r| r.manual_unread),
         version: row
             .as_ref()
@@ -2046,10 +2094,18 @@ async fn set_session_read_state(
             .map_err(ApiError::from_store)?
     };
     crate::list_changes::note(&state, &session.namespace, &id, "read").await;
+    let unread = unread_content_count(
+        &state,
+        &id,
+        session.epoch,
+        session.transcript_seq,
+        row.last_read_seq,
+    )
+    .await;
     Ok(Json(SessionReadStateResponse {
         last_read_seq: row.last_read_seq,
         last_read_at: Some(row.last_read_at),
-        unread_count: (session.transcript_seq - row.last_read_seq).max(0),
+        unread_count: unread,
         manual_unread: row.manual_unread,
         version: row.version,
     }))

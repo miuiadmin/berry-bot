@@ -4,6 +4,7 @@
 
 pub mod bots;
 pub mod event;
+pub mod event_class;
 pub mod event_id;
 pub mod model_launch;
 pub mod modes;

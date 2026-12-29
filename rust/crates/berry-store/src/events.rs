@@ -72,26 +72,17 @@ pub(crate) fn row_to_event(row: &MySqlRow) -> Result<BerryEvent> {
     })
 }
 
-pub(crate) const CONTENT_EVENT_TYPES_SQL: &str = "'message.settled','notice','artifact.image','artifact.diff','error.occurred','error.retry','error.resolved','context.compaction.started','context.compaction.summary','context.compaction.completed','context.compaction.failed','plan.updated','plan.removed','goal.command','goal.updated','goal.cleared','background.started','background.updated','background.finished','background.lost','background.attention','subagent.started','subagent.updated','subagent.completed','subagent.failed','subagent.cancelled','workflow.started','workflow.updated','workflow.backgrounded','workflow.completed','workflow.failed','workflow.cancelled','workflow.removed','permission.requested','permission.resolved','permission.cancelled','question.requested','question.resolved','question.cancelled'";
+/// SQL body for the conversation-content event types (one list, defined in
+/// `berry_protocol::event_class`).
+pub(crate) fn content_event_types_sql() -> String {
+    berry_protocol::event_class::content_event_types_sql()
+}
 
-/// Whether an event changes the session's visible transcript: new rows (a
-/// settled message, notice, error, plan/goal update, permission or question
-/// card, background/subagent/workflow update, image/diff). Streaming deltas,
-/// tool ticks and usage updates are not new reading.
+/// Whether an event is conversation content: a row a person reads in the
+/// transcript. Only content advances a session's content revision
+/// (`transcript_seq`) and the unread mark.
 pub(crate) fn is_content_event_type(event_type: &str) -> bool {
-    matches!(
-        event_type,
-        "message.settled" | "notice" | "command.completed"
-    ) || event_type.starts_with("artifact.")
-        || event_type.starts_with("error.")
-        || event_type.starts_with("context.compaction.")
-        || event_type.starts_with("plan.")
-        || event_type.starts_with("goal.")
-        || (event_type.starts_with("background.") && event_type != "background.snapshot")
-        || event_type.starts_with("subagent.")
-        || event_type.starts_with("workflow.")
-        || event_type.starts_with("permission.")
-        || event_type.starts_with("question.")
+    berry_protocol::event_class::is_content_event(event_type)
 }
 
 /// Append a batch of events in one transaction: one session lock, one
@@ -637,6 +628,30 @@ impl Store {
     /// Tool / reasoning-settled events whose journal seq lies in an open
     /// interval (`after` and `before` exclusive), newest first or oldest
     /// first. The timeline endpoint pages by seq (M7.4) instead of by time.
+    /// How many conversation-content rows of the session's current epoch come
+    /// after `after_seq`: one caller's unread count. Counting rows — not
+    /// subtracting seq numbers, which streamed deltas also consume — is what
+    /// makes the badge a number of things to read.
+    pub async fn count_content_events_after(
+        &self,
+        session_id: &str,
+        epoch: i64,
+        after_seq: i64,
+    ) -> Result<i64> {
+        let sql = format!(
+            "SELECT CAST(COUNT(*) AS SIGNED) FROM session_events \
+             WHERE session_id = ? AND epoch = ? AND seq > ? AND event_type IN ({})",
+            content_event_types_sql()
+        );
+        let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(session_id)
+            .bind(epoch)
+            .bind(after_seq)
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(count)
+    }
+
     pub async fn list_transcript_events_by_seq(
         &self,
         session_id: &str,

@@ -476,7 +476,7 @@ impl Store {
         // 3. The forked session row + its epoch-0 head row.
         let transcript_sql = format!(
             "SELECT COALESCE(MAX(seq), 0) FROM session_events WHERE session_id = ? AND epoch = 0 AND event_type IN ({})",
-            crate::events::CONTENT_EVENT_TYPES_SQL
+            crate::events::content_event_types_sql()
         );
         let transcript_seq: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(transcript_sql))
             .bind(&new_session_id)
@@ -618,7 +618,7 @@ impl Store {
 
         let transcript_sql = format!(
             "SELECT COALESCE(MAX(seq), 0) FROM session_events WHERE session_id = ? AND epoch = ? AND event_type IN ({})",
-            crate::events::CONTENT_EVENT_TYPES_SQL
+            crate::events::content_event_types_sql()
         );
         let transcript_seq: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(transcript_sql))
             .bind(session_id)
