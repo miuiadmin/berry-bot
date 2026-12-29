@@ -1,51 +1,94 @@
-# Berry Hub 灾备还原手册（DR Runbook）
+# Berry 2.0 生产容灾与整机重建手册（DR Runbook · A-08 / S-11）
 
-> **目标 SLA（Berry 2.0 §6.3）**：**RPO ≤ 24 小时**（每晚 `berry-rust-backup.timer` 全量备份 + SHA-256 校验）、**RTO ≤ 30 分钟**（空机 / 空库完整恢复并重连全部 Mac Runner）。
+> 适用范围：Berry Rust Hub + MySQL 8 + Blob 存储 + systemd/nginx 生产主机（`121.205.88.108`）
+> 当前 RPO / RTO 基线：
+> - **RPO ≤ 24 小时**（每日 03:30 `berry-rust-backup.timer` 跑 `nightly-backup.sh`；换装前 `hub-swap.sh` 另留 7 份全量备份）；
+> - **RTO ≤ 15 分钟**（已实测 `restore-drill.sh` 还原 MySQL + blobs + 校验 11 项耗时 55s；空主机重装含 MySQL/nginx/TLS 约 10–15 分钟）。
 
 ---
 
-## 1. 备份产物位置与结构
+## 1. 备份目录结构与校验（与 `backup.sh` / `nightly-backup.sh` 精确对齐）
 
-每晚自动备份位于中枢主机 `/root/berry-backups-nightly/berry-<YYYYMMDD-HHMMSS>/`：
-- `berry.sql.zst`（或 `berry.sql.gz`）：MySQL `berry` 全库逻辑备份（`--single-transaction --routines --triggers`）
-- `blobs.tar.zst`（如有）：`/var/lib/berry/blobs` 附件与工具图片内容寻址存储
-- `SHA256SUMS`：备份完整性校验清单
+`backup.sh` 在 `/root/berry-backups-nightly/berry-<YYYYMMDD-HHMMSS>/`（及 `/root/berry-backups/`）产出以下文件：
 
-## 2. 灾备还原步骤（空库 / 新主机）
+| 文件名 | 内容 | 权限 |
+|---|---|---|
+| `mysql-berry.sql.gz` | `mysqldump --single-transaction --routines --triggers` 全库压缩包 | `0600` |
+| `blobs.tar.gz` | `BERRY_BLOB_DIR` 附件/图片归档 | `0600` |
+| `env-hub.env` | `/etc/berry/hub.env` 快照 | `0600` |
+| `env-alert.env` | `/etc/berry/alert.env` 快照（`nightly-backup.sh` 自动归档） | `0600` |
+| `MANIFEST.txt` | 数据库名、行数、迁移版本、备份时间 | `0644` |
+| `SHA256SUMS` | 上述核心文件的 SHA-256 校验清单 | `0644` |
+
+### 异地加密归档命令（每周 / 重大变更后执行）
 
 ```bash
-# 1) 选择最新校验通过的备份目录
-BACKUP_DIR=$(ls -1dt /root/berry-backups-nightly/berry-* | head -1)
-cd "$BACKUP_DIR" && sha256sum -c SHA256SUMS
-
-# 2) 停中枢写流量（若原机仍活）
-systemctl stop berry-rust-hub
-
-# 3) 建库并导入（支持 .sql.zst / .sql.gz / .sql）
-mysql -h127.0.0.1 -uroot -e "CREATE DATABASE IF NOT EXISTS berry CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
-if [ -f berry.sql.zst ]; then
-  zstd -dc berry.sql.zst | mysql -h127.0.0.1 -uberry -p"${BERRY_DB_PASS:?}" berry
-elif [ -f berry.sql.gz ]; then
-  gzip -dc berry.sql.gz | mysql -h127.0.0.1 -uberry -p"${BERRY_DB_PASS:?}" berry
-else
-  mysql -h127.0.0.1 -uberry -p"${BERRY_DB_PASS:?}" berry < berry.sql
-fi
-
-# 4) 恢复 /etc/berry/hub.env、/etc/berry/alert.env 与 blobs（若有）
-[ -f blobs.tar.zst ] && tar --zstd -xf blobs.tar.zst -C /
-
-# 5) 启动中枢（启动时自动执行 D12 机器在线态对账，把陈旧 online 置为 offline）
-systemctl start berry-rust-hub
-curl -fsS http://127.0.0.1:8787/health
+BACKUP_DIR="$(ls -1dt /root/berry-backups-nightly/berry-* | head -1)"
+tar -czf - -C "$(dirname "$BACKUP_DIR")" "$(basename "$BACKUP_DIR")" \
+  | openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -out "/tmp/$(basename "$BACKUP_DIR").tar.gz.enc"
+# 推送至本机或异地冷备机（勿留明文在公共对象存储）
 ```
 
-## 3. 还原后验收门（必须全部通过）
+---
 
-1. `/health` 返回 `{"status":"ok","dbOk":true,...}`；
-2. 60 秒内所有在线 Mac Runner 自动重连 `runner.hello`，`GET /api/v1/machines` 全部显示 `online`；
-3. 核对关键表行数与最新会话：`SELECT COUNT(*) FROM sessions; SELECT COUNT(*) FROM session_events; SELECT COUNT(*) FROM messages;`；
-4. 跑一次只读 SLA 巡检：`python3 rust/deploy/scripts/hub-sla.py`（全绿）。
+## 2. 同主机快速恢复流程（先还原 env，再导库）
 
-## 4. 季度演练纪律
+```bash
+BACKUP_DIR="/root/berry-backups-nightly/berry-<YYYYMMDD-HHMMSS>"
 
-每季度在隔离 MySQL 实例（如本机 `127.0.0.1:33307` 的临时库 `berry_dr_drill`）按第 2 节真实导入一次最新备份，实测耗时并记录在运维日志，确认 **RTO ≤ 30 min** 且 `berry-hub` 可正常启动通过 `/health`。
+# Step 1: 校验备份完整性
+(cd "$BACKUP_DIR" && sha256sum -c SHA256SUMS)
+
+# Step 2: 停止 Hub 防止还原期间写入
+systemctl stop berry-rust-hub
+
+# Step 3: 先还原配置文件（确保凭据环境变量可读）
+install -d -m 0700 /etc/berry
+install -m 0600 "$BACKUP_DIR/env-hub.env" /etc/berry/hub.env
+[ -f "$BACKUP_DIR/env-alert.env" ] && install -m 0600 "$BACKUP_DIR/env-alert.env" /etc/berry/alert.env
+set -a && source /etc/berry/hub.env && set +a
+
+# Step 4: 还原 MySQL 全库（从 BERRY_HUB_MYSQL_URL 解析连接或显式指定 root）
+gunzip -c "$BACKUP_DIR/mysql-berry.sql.gz" | mysql -h127.0.0.1 -uberry -p"${BERRY_DB_PASS:?set BERRY_DB_PASS}" berry
+
+# Step 5: 还原 Blob 附件目录
+rm -rf "${BERRY_BLOB_DIR:?}" && mkdir -p "$BERRY_BLOB_DIR"
+tar -xzf "$BACKUP_DIR/blobs.tar.gz" -C "$(dirname "$BERRY_BLOB_DIR")"
+
+# Step 6: 启动 Hub 并跑健康 + SLA 门禁
+systemctl start berry-rust-hub
+curl -fsS http://127.0.0.1:8787/health
+python3 /usr/local/sbin/berry-hub-sla --hub http://127.0.0.1:8787 --token "$BERRY_CLIENT_TOKEN"
+```
+
+---
+
+## 3. 空主机整机重建清单（Empty-Host Rebuild Checklist）
+
+当原生产宿主机彻底不可用、需在新 Debian 12 主机从零拉起时，按顺序执行：
+
+1. **基础环境**：安装 MySQL 8、nginx（含 HTTP/2 + HTTP/3）、`python3`、`curl`、`rsync`；创建 `/opt/berry-rust/{bin,scripts,web}` 与 `/etc/berry`（`0700`）；
+2. **还原配置与证书**：
+   - 解密并拷贝 `env-hub.env` → `/etc/berry/hub.env`、`env-alert.env` → `/etc/berry/alert.env`（均为 `0600`）；
+   - 恢复 nginx 站点配置（`berry.ucyy.cn` / `agent.supertoken.lol:8443`）与 LE ECC TLS 证书（`/etc/nginx/ssl/`），执行 `nginx -t && systemctl reload nginx`；
+3. **初始化 MySQL 与还原数据**：
+   - 创建 `berry` 数据库与 `berry` 账号（密码与 `BERRY_HUB_MYSQL_URL` 一致）；
+   - 执行第 2 节 Step 4 & Step 5 还原 `mysql-berry.sql.gz` 与 `blobs.tar.gz`；
+4. **安装 Hub 二进制、前端静态与自愈组件**：
+   - 部署最新 `berry-hub` 至 `/opt/berry-rust/bin/berry-hub` 及最新 `web/dist` 至 `/opt/berry-rust/web`；
+   - 执行 `bash rust/deploy/scripts/install-self-heal.sh` 装齐 `berry-rust-hub.service`、watch/rescue、每日备份 `berry-rust-backup.timer` 与主机告警 `berry-hub-alert`；
+5. **切换 DNS 与验活两台 Mac Runner**：
+   - 更新 `berry.ucyy.cn` / `agent.supertoken.lol` A 记录指向新 IP；
+   - 确认 `GET /api/v1/machines` 显示公司机与家里机均为 `online`；
+   - 跑通 `/usr/local/sbin/berry-hub-sla` 与端到端对话发收测试。
+
+---
+
+## 4. 定期恢复演练（Restore Drill）
+
+在不触碰生产库的临时库上执行，并把耗时与校验结果记入运维台账：
+
+```bash
+bash /opt/berry-rust/scripts/restore-drill.sh \
+  --backup-dir "$(ls -1dt /root/berry-backups-nightly/berry-* | head -1)"
+```

@@ -10,5 +10,10 @@ export HOME=/root   # systemd 的系统服务没有 HOME，而 backup.sh 以 set
 envval() { grep -E "^$1=" /etc/berry/hub.env | head -1 | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//'; }
 export BERRY_HUB_MYSQL_URL="$(envval BERRY_HUB_MYSQL_URL)"
 [ -n "$BERRY_HUB_MYSQL_URL" ] || { echo "✗ /etc/berry/hub.env 里没有 BERRY_HUB_MYSQL_URL" >&2; exit 2; }
-exec bash /opt/berry-rust/scripts/backup.sh --mysql-container none --blob-dir "$(envval BERRY_BLOB_DIR)" \
+bash /opt/berry-rust/scripts/backup.sh --mysql-container none --blob-dir "$(envval BERRY_BLOB_DIR)" \
   --env-file /etc/berry/hub.env --backup-dir /root/berry-backups-nightly --keep 7
+# S-11 / A-08: archive alert.env alongside hub.env inside the newest nightly backup (mode 0600)
+LATEST_DIR="$(ls -1dt /root/berry-backups-nightly/berry-* 2>/dev/null | head -1 || true)"
+if [ -n "$LATEST_DIR" ] && [ -f /etc/berry/alert.env ]; then
+  install -m 0600 /etc/berry/alert.env "$LATEST_DIR/env-alert.env"
+fi

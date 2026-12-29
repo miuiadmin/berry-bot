@@ -732,9 +732,9 @@ async fn unread_content_count(
             tracing::warn!(
                 error = %err,
                 session_id = %session_id,
-                "could not count unread content; falling back to the revision gap"
+                "could not count unread content; returning 0 instead of raw seq gap (D8)"
             );
-            transcript_seq - last_read_seq
+            0
         }
     }
 }
