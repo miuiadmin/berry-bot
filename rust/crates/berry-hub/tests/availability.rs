@@ -132,9 +132,18 @@ async fn a_session_names_what_keeps_it_from_taking_a_prompt() {
     let dsh_id = dsh["id"].as_str().unwrap().to_string();
     let seen = listed_availability(&client, &hub, &dsh_id).await;
     assert!(is_unavailable_with(&seen, "machine_offline"), "{seen}");
-    let (status, body) = post_prompt(&client, &hub, &dsh_id).await;
-    assert_eq!(status, 409);
-    assert_eq!(body["error"]["code"], "runner_unavailable");
+    // Availability still says the machine is offline, but a prompt written
+    // meanwhile is accepted into the durable queue instead of refused.
+    let offline = create_session(
+        &client,
+        &hub,
+        json!({"machineId": HOME, "agent": "dsh", "cwd": "/tmp"}),
+    )
+    .await;
+    let offline_id = offline["id"].as_str().unwrap().to_string();
+    let (status, body) = post_prompt(&client, &hub, &offline_id).await;
+    assert_eq!(status, 202, "offline prompt is queued: {body}");
+    assert_eq!(body["state"], "queued");
 
     // Importing the machine gives it a row and a name, not a runner.
     store
