@@ -3,6 +3,7 @@
 //!
 //! Parsing is split into a pure function `parse_claude_line` so it can be
 //! unit tested with fixture lines without a real `claude` binary.
+pub mod interactions;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

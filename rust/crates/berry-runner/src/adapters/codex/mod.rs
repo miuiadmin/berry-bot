@@ -23,6 +23,8 @@
 //!
 //! Parsing lives in the pure function [`parse_codex_notification`] so fixture
 //! tests can exercise concrete notification shapes without a Codex binary.
+pub mod launch;
+pub mod parse;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;

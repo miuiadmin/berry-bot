@@ -5,6 +5,7 @@
 #   A3. 巨石文件棘轮上限（新生产源码 <= 1500 行；既有巨石受 architecture-limits.json 封顶、只降不升）
 #   A4. 核心文档相对链接完整性校验（杜绝死链）
 #   A5. 单一真源补强（berry-testkit 仅 dev 依赖；工具终态谓词不得本地重定义）
+#   A6. Runner 适配器布局（四适配器在 src/adapters/<flavor>/，共用基座在 src/kit/）
 #
 # 用法：
 #   bash rust/scripts/check-architecture.sh           # 全量检查（check.sh / CI 调用）
@@ -198,6 +199,26 @@ def check_single_source_guards():
 check_single_source_guards()
 
 # ---------------------------------------------------------------------------
+# A6. Runner 适配器布局（Wave 3 / G12）
+# ---------------------------------------------------------------------------
+def check_adapter_layout():
+    base = root / "rust/crates/berry-runner/src"
+    for flavor in ("claude", "codex", "acp", "pi"):
+        legacy = base / f"{flavor}.rs"
+        if legacy.exists():
+            errors.append(
+                f"[A6 适配器布局] rust/crates/berry-runner/src/{flavor}.rs 必须迁入 adapters/{flavor}/mod.rs（见 redesign Wave 3）"
+            )
+        if not (base / "adapters" / flavor / "mod.rs").exists():
+            errors.append(
+                f"[A6 适配器布局] 缺少 rust/crates/berry-runner/src/adapters/{flavor}/mod.rs"
+            )
+    if not (base / "kit" / "mod.rs").exists():
+        errors.append("[A6 适配器布局] 缺少 rust/crates/berry-runner/src/kit/mod.rs（共用基座边界）")
+
+check_adapter_layout()
+
+# ---------------------------------------------------------------------------
 # A3. 巨石文件生产代码棘轮
 # ---------------------------------------------------------------------------
 limits_path = root / "rust/scripts/architecture-limits.json"
@@ -281,5 +302,5 @@ if errors:
     sys.exit(1)
 
 mode = "staged" if staged else "full"
-print(f"ok: Berry 2.0 架构宪法核验通过（mode={mode}，A1 依赖红线 / A2 前端防回退 / A3 巨石棘轮 / A4 文档链接 / A5 单一真源）")
+print(f"ok: Berry 2.0 架构宪法核验通过（mode={mode}，A1 依赖红线 / A2 前端防回退 / A3 巨石棘轮 / A4 文档链接 / A5 单一真源 / A6 适配器布局）")
 PYEOF

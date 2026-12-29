@@ -29,7 +29,7 @@
 | `berry-mcp` | 统一 MCP 注册表 | 单一 `ToolSpec` 注册表 + `tool -> route -> capability` 矩阵 + 审批策略（fail-closed）；Hub MCP 网关、Runner 薄 bridge 与各 adapter 共用同一份注册表。零 SQL / 零 I/O。 |
 | `berry-store` | MySQL 仓储库 | sqlx（MySQL 8）：`migrations/0001…0035`、仓储（sessions / events / messages / queue / auth / devices / machines / models / search / 模型目录 `catalog` / 中继令牌与调用审计 `relay` / 会话任务 `session_tasks` / 工具记录 `session_tool_records` 0033 / 轮次计数 0034 / Checkpoint 基线 `session_checkpoints` 0035）；事件日志事务内 `(epoch, seq)` 分配、幂等、游标分页与 `snapshot_required`；迁移编号唯一/只增不改由 `check-migrations.sh` 守门。 |
 | `berry-hub` | 服务端 bin | axum：REST `/api/v1/*`、WS `/ws/v1/client` `/ws/v1/runner` `/ws/v1/terminal`、SSE、Bearer 鉴权 + 多用户 namespace 隔离、模型目录与模型网关（`model_catalog` / `model_catalog_http` / `relay` / `model_keys`，见 §3.1）、队列、会话任务调度（`session_tasks` / `session_tasks_http`，见 §3.3）、权限/提问路由、出站通知（webhook / Telegram / ServerChan）。 |
-| `berry-runner` | Berry Agent daemon bin + 测试 mock bins | WS 客户端 + 心跳/重连；`AgentAdapter`（通用 ACP、Claude stream-json、Codex app-server、Pi、9 个声明式 ACP flavor）；按会话的模型启动（`model_launch`：Claude Code 环境注入、dsh 叠加提供方）、本机设置采集与网关探测（`collect` / `probe`）；权限审批 / 提问 broker；终端 PTY（portable-pty）。测试用 `berry-test-mock-agent` / `-codex` / `-pi`。 |
+| `berry-runner` | Berry Agent daemon bin + 测试 mock bins | WS 客户端 + 心跳/重连；`AgentAdapter`（通用 ACP、Claude stream-json、Codex app-server、Pi、9 个声明式 ACP flavor）——四适配器位于 `src/adapters/{claude,codex,acp,pi}/`，共用基座在 `src/kit/`（A6 守门）；按会话的模型启动（`model_launch`：Claude Code 环境注入、dsh 叠加提供方）、本机设置采集与网关探测（`collect` / `probe`）；权限审批 / 提问 broker；终端 PTY（portable-pty）。测试用 `berry-test-mock-agent` / `-codex` / `-pi`。 |
 | `berry-client-core` | 客户端核心库 | 平台无关：完整 `BerryClient`（REST / WS 重连心跳 / 订阅游标 / 快照同步与自动 resync / outbox / `ClientStorage`）与事件状态机 `apply_event`、`ClientSnapshot` / `SessionView`；native 用 SQLite 存储，wasm32 用浏览器 fetch/WebSocket + localStorage（K2 已全量运行在 wasm32，见 §3.11）。 |
 | `berry-client-wasm` | wasm-bindgen 封装 | `BerryClientWasm`（约 21 个 web 桥用到的方法：连接/订阅/发送/视图/快照/存储等）→ `pkg/` 供旧 `web/` 壳经 `web/src/core-bridge/` 接入；同时保留旧 `BerryCoreWasm` 兼容导出（后续可删）。pkg ~3.74MB raw / ~644KB gzip。 |
 | `berry-client-uniffi` | UniFFI 封装 | `BerryClientFfi`（async REST/WS/SSE 方法 + listener 回调）→ `generated/{kotlin,swift}` 供旧 `android/`/`ios/` 后续改造（当前暂停）；`ClientNotification` 含 `event/sessions_changed/bots_changed/scope_subscribed` 等变体映射。 |
@@ -53,7 +53,7 @@ berry-protocol（含 tool_semantics：tool_reading / merge_tool_record / close_t
 berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / runner / mock 二进制）
 ```
 
-> `berry-testkit` 已成独立 crate（仅开发期依赖，A5 守门）；`berry-runner-agents` 仍未单独成 crate——四适配器与测试 mock 二进制在 `berry-runner` 内（`src/kit/` 为共用基座边界）。
+> `berry-testkit` 已成独立 crate（仅开发期依赖，A5 守门）；`berry-runner-agents` 仍未单独成 crate——四适配器在 `berry-runner/src/adapters/`、共用基座在 `src/kit/`，测试 mock 二进制在 `src/bin/`。
 
 ## 3. 数据流
 

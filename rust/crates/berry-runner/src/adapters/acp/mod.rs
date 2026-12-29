@@ -23,6 +23,8 @@
 //! pending, the runner sends the `session/cancel` notification and waits up to
 //! 1 second for the agent to answer the in-flight prompt request; whether or
 //! not an answer arrives the outcome is `cancelled` and the child is killed.
+pub mod options;
+pub mod parse;
 
 use std::collections::HashMap;
 use std::process::Stdio;

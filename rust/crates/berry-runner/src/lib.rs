@@ -3,9 +3,18 @@
 //! agent adapter (ACP, Claude CLI or mock) and streams unified `BerryEvent`s
 //! back to the hub.
 
-pub mod acp;
-pub mod acp_options;
-pub mod acp_parse;
+pub mod adapters;
+pub use adapters::acp;
+pub use adapters::acp::options as acp_options;
+pub use adapters::acp::parse as acp_parse;
+pub use adapters::claude;
+pub use adapters::claude::interactions as claude_interactions;
+pub use adapters::codex;
+pub use adapters::codex::launch as codex_launch;
+pub use adapters::codex::parse as codex_parse;
+pub use adapters::pi;
+pub use adapters::pi::extension as pi_extension;
+
 pub mod adapter;
 pub mod agent_sessions;
 pub mod attachments;
@@ -13,12 +22,7 @@ pub mod auth;
 pub mod background;
 pub mod bot_launch;
 pub mod bot_tools;
-pub mod claude;
-pub mod claude_interactions;
 pub mod cli;
-pub mod codex;
-pub mod codex_launch;
-pub mod codex_parse;
 pub mod collect;
 pub mod commands;
 pub mod compaction;
@@ -37,8 +41,6 @@ pub mod mcp_http;
 pub mod model_launch;
 pub mod permission;
 pub mod permission_rules;
-pub mod pi;
-pub mod pi_extension;
 pub mod probe;
 pub mod process;
 pub mod prompt_dedup;

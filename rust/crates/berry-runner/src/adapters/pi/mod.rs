@@ -18,6 +18,7 @@
 //!
 //! Parsing lives in the pure function [`parse_pi_event`] so fixture tests can
 //! exercise concrete event shapes without a Pi binary.
+pub mod extension;
 
 use std::collections::{BTreeMap, HashMap};
 use std::process::Stdio;
