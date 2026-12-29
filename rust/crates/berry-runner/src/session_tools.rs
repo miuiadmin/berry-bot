@@ -37,13 +37,13 @@ const LIST_PEERS_DESCRIPTION: &str = "List the other Berry Bot chat sessions of 
      Use it to find a peer session to collaborate with.";
 
 const INSPECT_PEER_DESCRIPTION: &str = "Read one peer Berry Bot session of this session's owner: its \
-     summary (id, name, agent, status, cwd) and recent message snippets. Pass the peer's session id \
-     (from list_peers). Only sessions of the same owner are visible.";
+     summary (id, name, agent, status, cwd) and recent message snippets. Pass the peer's session id or unique \
+     prefix as sessionIdPrefix (from list_peers). Only sessions of the same owner are visible.";
 
 const PING_PEER_DESCRIPTION: &str = "Send a message to a peer Berry Bot session of this session's owner \
-     (pass its sessionId from list_peers). The message is delivered as a prompt to that session — queued \
-     if it is mid-turn, dispatched otherwise — and shows in its chat. Use it to collaborate, hand off work, \
-     or ask a peer agent a question. You cannot message your own session this way.";
+     (pass its sessionIdPrefix — id or unique prefix — from list_peers). The message is delivered as a prompt to \
+     that session — queued if it is mid-turn, dispatched otherwise — and shows in its chat. Use it to collaborate, \
+     hand off work, or ask a peer agent a question. You cannot message your own session this way.";
 
 const SESSION_JOB_DESCRIPTION: &str = "List this Berry Bot session's own background jobs / scheduled tasks \
      (kind, text, status, schedule, runs). Use it to check what recurring or background work this session has.";
@@ -181,16 +181,16 @@ pub fn tool_list(per_turn: bool) -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "sessionId": {
+                    "sessionIdPrefix": {
                         "type": "string",
-                        "description": "The peer session's id (from list_peers)"
+                        "description": "The peer session's id or unique prefix (from list_peers)"
                     },
                     "messageLimit": {
                         "type": "integer",
                         "description": "Recent message page size (default 30, max 100)"
                     }
                 },
-                "required": ["sessionId"],
+                "required": ["sessionIdPrefix"],
                 "additionalProperties": false
             }
         }),
@@ -201,16 +201,16 @@ pub fn tool_list(per_turn: bool) -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "sessionId": {
+                    "sessionIdPrefix": {
                         "type": "string",
-                        "description": "The peer session's id (from list_peers)"
+                        "description": "The peer session's id or unique prefix (from list_peers), not this chat"
                     },
                     "message": {
                         "type": "string",
                         "description": "The message to deliver to the peer session"
                     }
                 },
-                "required": ["sessionId", "message"],
+                "required": ["sessionIdPrefix", "message"],
                 "additionalProperties": false
             }
         }),
@@ -468,25 +468,15 @@ pub async fn call(hub: &SessionHub, name: &str, arguments: &Value) -> Value {
             peer_answer(hub.list_peers(limit).await)
         }
         INSPECT_PEER => {
-            let Some(id) = arguments
-                .get("sessionId")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|id| !id.is_empty())
-            else {
-                return fail("sessionId must not be empty".to_string());
+            let Some(id) = peer_target(arguments) else {
+                return fail("sessionIdPrefix must not be empty".to_string());
             };
             let message_limit = int_arg(arguments, "messageLimit", 30).clamp(1, 100);
             peer_answer(hub.inspect_peer(id, message_limit).await)
         }
         PING_PEER => {
-            let Some(id) = arguments
-                .get("sessionId")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|id| !id.is_empty())
-            else {
-                return fail("sessionId must not be empty".to_string());
+            let Some(id) = peer_target(arguments) else {
+                return fail("sessionIdPrefix must not be empty".to_string());
             };
             let Some(message) = arguments
                 .get("message")
@@ -548,6 +538,16 @@ fn int_arg(arguments: &Value, key: &str, default: i64) -> i64 {
         .get(key)
         .and_then(Value::as_i64)
         .unwrap_or(default)
+}
+
+/// The peer a tool targets: `sessionIdPrefix` (the unified name, id or unique
+/// prefix), falling back to the older `sessionId`. The hub resolves either.
+fn peer_target(arguments: &Value) -> Option<&str> {
+    ["sessionIdPrefix", "sessionId"]
+        .iter()
+        .find_map(|key| arguments.get(key).and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
 }
 
 /// A peer tool's answer: the hub's JSON carried back as text the agent reads,
@@ -704,11 +704,14 @@ mod tests {
         // The peer tools (P2) ride the same session token.
         assert_eq!(tools[1]["name"], "list_peers");
         assert_eq!(tools[2]["name"], "inspect_peer");
-        assert_eq!(tools[2]["inputSchema"]["required"], json!(["sessionId"]));
+        assert_eq!(
+            tools[2]["inputSchema"]["required"],
+            json!(["sessionIdPrefix"])
+        );
         assert_eq!(tools[3]["name"], "ping_peer");
         assert_eq!(
             tools[3]["inputSchema"]["required"],
-            json!(["sessionId", "message"])
+            json!(["sessionIdPrefix", "message"])
         );
         assert_eq!(tools[4]["name"], "session_job");
         assert_eq!(tools[5]["name"], "notify");
