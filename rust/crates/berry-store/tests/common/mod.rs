@@ -55,6 +55,8 @@ pub struct TempDb {
     pub store: Store,
     admin: String,
     name: String,
+    /// Set once the database has been dropped (by `cleanup` or `Drop`).
+    cleaned: bool,
 }
 
 impl TempDb {
@@ -91,10 +93,11 @@ impl TempDb {
             store,
             admin,
             name,
+            cleaned: false,
         })
     }
 
-    pub async fn cleanup(self) {
+    pub async fn cleanup(mut self) {
         self.store.close().await;
         if let Ok(pool) = MySqlPoolOptions::new()
             .max_connections(1)
@@ -109,5 +112,45 @@ impl TempDb {
             .await;
             pool.close().await;
         }
+        self.cleaned = true;
+    }
+}
+
+/// A test that is dropped without calling `cleanup` still takes its database
+/// with it. Drop cannot await: one short thread with its own runtime closes
+/// the pool and drops the database, so a failed or forgetful test cannot grow
+/// the local MySQL forever.
+impl Drop for TempDb {
+    fn drop(&mut self) {
+        if self.cleaned {
+            return;
+        }
+        self.cleaned = true;
+        let admin = std::mem::take(&mut self.admin);
+        let name = std::mem::take(&mut self.name);
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let _ = std::thread::Builder::new()
+            .name("tempdb-drop".into())
+            .spawn(move || {
+                if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                    rt.block_on(async move {
+                        if let Ok(pool) = MySqlPoolOptions::new()
+                            .max_connections(1)
+                            .connect(&admin)
+                            .await
+                        {
+                            let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+                                "DROP DATABASE IF EXISTS `{name}`"
+                            )))
+                            .execute(&pool)
+                            .await;
+                            pool.close().await;
+                        }
+                    });
+                }
+                let _ = done_tx.send(());
+            });
+        // Never let a wedged database hold the end of a test for long.
+        let _ = done_rx.recv_timeout(std::time::Duration::from_secs(3));
     }
 }

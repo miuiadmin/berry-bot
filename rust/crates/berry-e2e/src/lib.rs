@@ -30,6 +30,8 @@ pub struct TempDb {
     pub url: String,
     admin: String,
     name: String,
+    /// Set once the database has been dropped (by `cleanup` or `Drop`).
+    cleaned: bool,
 }
 
 impl TempDb {
@@ -79,10 +81,15 @@ impl TempDb {
         .expect("create temp database");
         pool.close().await;
         let url = format!("{admin}{name}");
-        Some(Self { url, admin, name })
+        Some(Self {
+            url,
+            admin,
+            name,
+            cleaned: false,
+        })
     }
 
-    pub async fn cleanup(self) {
+    pub async fn cleanup(mut self) {
         if let Ok(pool) = MySqlPoolOptions::new()
             .max_connections(1)
             .connect(&self.admin)
@@ -96,6 +103,42 @@ impl TempDb {
             .await;
             pool.close().await;
         }
+        self.cleaned = true;
+    }
+}
+
+/// A test dropped without `cleanup` still takes its database with it.
+impl Drop for TempDb {
+    fn drop(&mut self) {
+        if self.cleaned {
+            return;
+        }
+        self.cleaned = true;
+        let admin = std::mem::take(&mut self.admin);
+        let name = std::mem::take(&mut self.name);
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let _ = std::thread::Builder::new()
+            .name("tempdb-drop".into())
+            .spawn(move || {
+                if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                    rt.block_on(async move {
+                        if let Ok(pool) = MySqlPoolOptions::new()
+                            .max_connections(1)
+                            .connect(&admin)
+                            .await
+                        {
+                            let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+                                "DROP DATABASE IF EXISTS `{name}`"
+                            )))
+                            .execute(&pool)
+                            .await;
+                            pool.close().await;
+                        }
+                    });
+                }
+                let _ = done_tx.send(());
+            });
+        let _ = done_rx.recv_timeout(std::time::Duration::from_secs(3));
     }
 }
 
