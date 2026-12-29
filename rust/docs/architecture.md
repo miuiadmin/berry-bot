@@ -238,7 +238,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 
 - **通知**：webhook / Telegram / ServerChan / Web Push；`GET /api/v1/notify/status` 报告各通道结果；ServerChan 免费档每日 5 条由中枢/主机共享（中枢 `BERRY_SERVERCHAN_DAILY_CAP`，默认 0=不限，生产手工设 2；建议安全默认 2 + agent notify 不花）；hub 告警目前只走 Web Push，0 订阅/失败仅 debug 日志（owner-4）。
 - **告警**：hub 已有 runner 离线、prompt 未被取、未配对 turn、ingest lag、5xx、备份/磁盘/站点（host）；已知盲区：accepted 后 `turn.started` 不来、hub 重启后 `online_state` 仍 online、active turn 永久沉默只写 notice、half-open 45s watchdog 无测试（W0-ops）。
-- **升级**：runner 构建只从 tip 发布，canary 机器 + 30 分钟 soak，一次一台；模式 `idle/stalled/drain/forced/resume`（默认 `stalled`，12-30 改：只切没人驱动的回合——已开始、不是在等人、agent 沉默超过 `BERRY_HUB_UPGRADE_CUT_QUIET_MS`（默认 10 分钟）——没答完的把 prompt 记下来在新构建上重发，答过的不重发；正在作答的回合不动，构建 staged 等空闲再换。此前默认 `resume` 会把所有在跑的回合都切掉；`742557c8`/`68fc2a7c`/`f04f9267`）。`drain` 扣住新派发最多 3 分钟（`40264a2f`：此前没有时限，一台机器上有个两小时的回合，别的会话就一直收不到消息）；自动升级不查忙闲是当前风险（P-05）。
+- **升级**：runner 构建只从 tip 发布，canary 机器 + 30 分钟 soak，一次一台；模式 `idle/stalled/drain/forced/resume`（默认 `stalled`，12-30 改：只切没人驱动的回合——已开始、不是在等人、按中枢的可见进展钟（与 stall 提示同一口径，中枢重启后退回读该回合最后一条非 notice 事件）沉默超过 `BERRY_HUB_UPGRADE_CUT_QUIET_MS`（默认 10 分钟）——没答完的把 prompt 记下来在新构建上重发，答过的不重发；正在作答的回合不动，构建 staged 等空闲再换。此前默认 `resume` 会把所有在跑的回合都切掉；`742557c8`/`68fc2a7c`/`f04f9267`）。`drain` 扣住新派发最多 3 分钟（`40264a2f`：此前没有时限，一台机器上有个两小时的回合，别的会话就一直收不到消息）；自动升级不查忙闲是当前风险（P-05）。
 - **部署**：`deploy-hub.sh`/`deploy-web.sh` 从 tip 干净树构建 → 迁移预检 → 健康门禁 → 自动回滚 → 台账；回滚只换二进制不碰库；部署窗口 10:00–12:00/15:00–18:00 北京目前仅文档，未强制/未记录（W7-4）；`prod-smoke.py` 未接 hub-swap（建议 opt-in）；主机优雅关闭/交换路径已有（`c98a26e8`/`26057e52`/`801b0da8`）。
 
 ### 3.17 DSH fork/rewind 与 seedHistory（定案）

@@ -96,11 +96,13 @@ pub fn due(
     )
 }
 
-/// How long one open turn has been heard of nothing for, and whether it gave
-/// its answer already — what a rule that acts on a silent turn reads.
+/// How long one open turn has shown nothing for, and whether it gave its
+/// answer already — what a rule that acts on a silent turn reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Silence {
-    /// Since the agent's last word that was not a line about its silence.
+    /// Since the agent's last word that was visible progress — the same
+    /// clock the hub's own line reads (`last_visible_progress`, D7): a
+    /// thinking-only loop or a usage tick is not progress.
     pub silent_ms: u64,
     /// The turn produced its `usage.round_summary`: it answered, and is open
     /// all the same.
@@ -109,8 +111,14 @@ pub struct Silence {
 
 /// [`Silence`] of one turn of a connected runner — `None` when it is not one
 /// to call silent: not started (a prompt still on its way), or waiting on the
-/// person (a permission, a question). A line said of the turn — the runner's
-/// or the hub's — is not a word of the agent's and does not count.
+/// person (a permission, a question).
+///
+/// The clock is the hub's visible-progress one, kept in memory. A hub that
+/// started again since the turn's last word has none for it: then the turn's
+/// last event that was not a line about its silence is read from the record
+/// instead — under-reporting a silence (a thinking loop reads as progress)
+/// rather than calling a turn at work silent, since what reads this decides
+/// whether to cut a turn.
 pub async fn silence(
     state: &AppState,
     session_id: &str,
@@ -128,7 +136,9 @@ pub async fn silence(
         return None;
     }
     let (last_at, answered_at) = state.store.turn_activity(session_id, turn_id).await.ok()?;
-    let activity = last_at
+    let activity = state
+        .last_visible_progress_at(session_id)
+        .or(last_at)
         .unwrap_or(turn.started_at_ms)
         .max(turn.started_at_ms);
     Some(Silence {
