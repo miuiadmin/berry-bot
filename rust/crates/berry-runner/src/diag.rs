@@ -72,22 +72,41 @@ fn get_bool(value: &Value, keys: &[&str]) -> Option<bool> {
 
 /// Classify an error message/code into the unified `ErrorRecord.kind`.
 pub fn classify_error_kind(message: &str, code: Option<&str>) -> &'static str {
-    let lower_message = message.to_ascii_lowercase();
-    let lower_code = code.unwrap_or("").to_ascii_lowercase();
-    if lower_message.contains("rate limit")
-        || lower_message.contains("rate_limit")
-        || lower_message.contains("too many requests")
-        || lower_message.contains("429")
-        || lower_code.contains("rate")
+    let message = message.to_ascii_lowercase();
+    let code = code.unwrap_or("").to_ascii_lowercase();
+    let has = |needle: &str| message.contains(needle) || code.contains(needle);
+    if has("authentication_failed")
+        || has("authentication_error")
+        || has("invalid_api_key")
+        || has("invalid api key")
+        || has("unauthorized")
+        || has("401")
     {
+        return "auth";
+    }
+    if has("prompt is too long")
+        || has("prompt_too_long")
+        || has("context window")
+        || has("context length")
+        || has("context_length")
+        || has("too many tokens")
+    {
+        return "context_length";
+    }
+    if has("overloaded") || has("529") {
+        return "overloaded";
+    }
+    if has("rate limit") || has("rate_limit") || has("too many requests") || has("429") {
         return "rate_limit";
     }
-    if lower_message.contains("usage limit")
-        || lower_message.contains("quota")
-        || lower_message.contains("insufficient")
-        || lower_code.contains("usage")
-    {
+    if has("usage limit") || has("quota") || has("insufficient") {
         return "usage_limit";
+    }
+    if has("invalid_request") || has("invalid request") || has("400") {
+        return "invalid_request";
+    }
+    if has("timeout") || has("timed out") {
+        return "timeout";
     }
     "provider_error"
 }
@@ -278,6 +297,27 @@ impl DiagState {
             max_attempts,
             retry_after_ms,
         })]
+    }
+
+    /// A terminal error ends the turn: a retry entry being tracked is
+    /// resolved first (unless the terminal error carries its id), and one
+    /// `error.occurred` is emitted. The caller reuses the id of an error it
+    /// already emitted this turn, so a synthetic API-error message and the
+    /// `result` that follows are one entry (MF-08).
+    pub fn claude_terminal_error(&mut self, error: ErrorRecord) -> Vec<AdapterEvent> {
+        let mut out = Vec::new();
+        if let Some(active) = self.active_error_id.take()
+            && active != error.id
+        {
+            out.push(AdapterEvent::new(BerryEventPayload::ErrorResolved {
+                error_id: Some(active),
+            }));
+        }
+        self.last_retry_key = None;
+        out.push(AdapterEvent::new(BerryEventPayload::ErrorOccurred {
+            error,
+        }));
+        out
     }
 
     /// Handle a Claude `rate_limit_event` frame. `allowed` status events are

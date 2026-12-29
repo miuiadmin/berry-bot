@@ -284,6 +284,10 @@ pub struct ClaudeTurnState {
     /// Set when a result advanced the baseline; the read loop writes it into
     /// the persisted adapter scratch.
     pub usage_baseline_dirty: bool,
+    /// Id of the error this turn already reported: the `result` that follows
+    /// an API-error message updates that one entry instead of adding a
+    /// second (MF-08).
+    pub last_error_id: Option<String>,
     pub goal: crate::goal::GoalState,
     pub background: crate::background::BackgroundState,
     pub subagents: crate::subagent::SubagentState,
@@ -632,14 +636,47 @@ fn parse_claude_model_usage(value: Option<&Value>) -> Vec<ModelUsageRecord> {
     out
 }
 
-fn classify_claude_result_error(message: &str, subtype: Option<&str>) -> &'static str {
-    match subtype {
-        Some("error_max_turns") => "max_turns",
-        Some("error_max_budget_usd") => "max_budget",
+fn classify_claude_result_error(message: &str, code: Option<&str>) -> &'static str {
+    match code {
+        Some("error_max_turns") | Some("max_turns") => "max_turns",
+        Some("error_max_budget_usd") | Some("max_budget") => "max_budget",
         Some("error_max_structured_output_retries") => "structured_output",
         Some("error_during_execution") => "execution_error",
-        _ => crate::diag::classify_error_kind(message, subtype),
+        Some("prompt_too_long") => "context_length",
+        other => crate::diag::classify_error_kind(message, other),
     }
+}
+
+/// The provider's words inside a Claude synthetic API-error message: the
+/// content text block ("Prompt is too long ..."), else the error string.
+fn claude_synthetic_error_text(frame: &Value) -> String {
+    if let Some(text) = frame
+        .get("message")
+        .and_then(|m| m.get("content"))
+        .and_then(Value::as_array)
+        .and_then(|blocks| {
+            blocks.iter().find_map(|block| {
+                (str_at(block, "type") == Some("text"))
+                    .then(|| str_at(block, "text"))
+                    .flatten()
+                    .map(String::from)
+            })
+        })
+        .filter(|text| !text.trim().is_empty())
+    {
+        return text;
+    }
+    frame
+        .get("error")
+        .and_then(|error| {
+            error.as_str().map(String::from).or_else(|| {
+                error
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .map(String::from)
+            })
+        })
+        .unwrap_or_else(|| "Claude API error".to_string())
 }
 
 /// One Claude CLI control-protocol `can_use_tool` request.
@@ -2012,11 +2049,19 @@ pub fn parse_claude_line_at(
                 .and_then(Value::as_str)
                 .filter(|id| !id.is_empty())
                 .map(String::from);
+            let message_model = message.and_then(|m| m.get("model")).and_then(Value::as_str);
+            // A provider API error arrives as a synthetic assistant message:
+            // model `<synthetic>`, `is_api_error_message: true`, and the
+            // provider's words in an ordinary text block. It is the provider
+            // refusing, not the assistant speaking: no model is taken from it
+            // and its text is never streamed as an answer (MF-08).
+            let synthetic_error = message_model.is_some_and(|m| m == "<synthetic>")
+                || value
+                    .get("is_api_error_message")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
             if sidechain.is_none() {
-                if let Some(model) = message
-                    .and_then(|m| m.get("model"))
-                    .and_then(Value::as_str)
-                    .filter(|m| !m.is_empty())
+                if let Some(model) = message_model.filter(|m| !m.is_empty() && *m != "<synthetic>")
                 {
                     state.model = Some(model.to_string());
                 }
@@ -2030,26 +2075,51 @@ pub fn parse_claude_line_at(
                 if state.current_message_id.is_none() && message_id.is_some() {
                     state.current_message_id = message_id;
                 }
-                if let Some(error) = value.get("error").filter(|v| !v.is_null()) {
-                    let message_text = error
-                        .as_str()
+                if synthetic_error || value.get("error").is_some_and(|v| !v.is_null()) {
+                    let text = claude_synthetic_error_text(&value);
+                    let api_type = str_at(&value, "api_error_type")
+                        .or_else(|| str_at(&value, "apiErrorType"))
+                        .map(String::from);
+                    let api_status = value
+                        .get("api_error_status")
+                        .or_else(|| value.get("apiErrorStatus"))
+                        .and_then(Value::as_i64);
+                    let error_code = value
+                        .get("error")
+                        .filter(|v| v.is_string())
+                        .and_then(Value::as_str)
                         .map(String::from)
-                        .or_else(|| str_at(error, "message").map(String::from))
-                        .unwrap_or_else(|| error.to_string());
-                    let kind = crate::diag::classify_error_kind(&message_text, None);
-                    out.push(
-                        AdapterEvent::new(BerryEventPayload::ErrorOccurred {
-                            error: ErrorRecord {
-                                id: format!("claude-assistant-error-{}", state.turn_id),
-                                kind: kind.to_string(),
-                                message: message_text,
-                                retryable: Some(false),
-                                source: Some("claude".to_string()),
-                                ..Default::default()
-                            },
-                        })
-                        .with_native_type("assistant/error"),
+                        .or_else(|| api_type.clone());
+                    let kind = crate::diag::classify_error_kind(
+                        &text,
+                        api_type.as_deref().or(error_code.as_deref()),
                     );
+                    let id = state
+                        .last_error_id
+                        .clone()
+                        .unwrap_or_else(|| format!("claude-api-error-{}", state.turn_id));
+                    state.last_error_id = Some(id.clone());
+                    let error = ErrorRecord {
+                        id,
+                        kind: kind.to_string(),
+                        message: text,
+                        code: error_code,
+                        retryable: Some(matches!(kind, "rate_limit" | "overloaded" | "timeout")),
+                        source: Some("claude".to_string()),
+                        http_status_code: api_status,
+                        origin: api_type,
+                        native_info: Some(json!({
+                            "isApiErrorMessage": true,
+                            "apiErrorStatus": api_status,
+                            "apiErrorOrigin": value.get("api_error_origin").cloned().unwrap_or(Value::Null),
+                            "apiErrorParams": value.get("api_error_params").cloned().unwrap_or(Value::Null),
+                            "error": value.get("error").cloned().unwrap_or(Value::Null),
+                            "model": message_model,
+                        })),
+                        ..Default::default()
+                    };
+                    out.extend(state.diag.claude_terminal_error(error));
+                    return out;
                 }
             }
             // The main conversation's calls alone say what its context is; a
@@ -2510,21 +2580,40 @@ pub fn parse_claude_line_at(
                     .or_else(|| str_at(&value, "error").map(String::from))
                     .unwrap_or_else(|| format!("claude error: {}", subtype.unwrap_or("unknown")));
                 state.error = Some(message.clone());
-                let kind = classify_claude_result_error(&message, subtype);
-                out.push(
-                    AdapterEvent::new(BerryEventPayload::ErrorOccurred {
-                        error: ErrorRecord {
-                            id: format!("claude-result-error-{}", state.turn_id),
-                            kind: kind.to_string(),
-                            message,
-                            code: subtype.map(String::from),
-                            retryable: Some(false),
-                            source: Some("claude".to_string()),
-                            ..Default::default()
-                        },
-                    })
-                    .with_native_type("result/error"),
-                );
+                let api_type = str_at(&value, "api_error_type")
+                    .or_else(|| str_at(&value, "apiErrorType"))
+                    .map(String::from);
+                let api_status = value
+                    .get("api_error_status")
+                    .or_else(|| value.get("apiErrorStatus"))
+                    .and_then(Value::as_i64);
+                let terminal_reason = str_at(&value, "terminal_reason").map(String::from);
+                let code = api_type
+                    .clone()
+                    .or_else(|| terminal_reason.clone())
+                    .or_else(|| subtype.filter(|s| *s != "success").map(String::from));
+                let kind = classify_claude_result_error(&message, code.as_deref());
+                let id = state
+                    .last_error_id
+                    .clone()
+                    .unwrap_or_else(|| format!("claude-result-error-{}", state.turn_id));
+                state.last_error_id = Some(id.clone());
+                let error = ErrorRecord {
+                    id,
+                    kind: kind.to_string(),
+                    message,
+                    code,
+                    retryable: Some(matches!(kind, "rate_limit" | "overloaded" | "timeout")),
+                    source: Some("claude".to_string()),
+                    http_status_code: api_status,
+                    origin: api_type,
+                    native_info: Some(json!({
+                        "terminalReason": terminal_reason,
+                        "subtype": subtype,
+                    })),
+                    ..Default::default()
+                };
+                out.extend(state.diag.claude_terminal_error(error));
             } else {
                 state.outcome = Some("completed".into());
                 out.extend(state.diag.resolve());
