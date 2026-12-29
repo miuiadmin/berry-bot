@@ -1558,6 +1558,32 @@ describe('W1.6 extended events — subagent / workflow / artifact / notice / set
         })
     })
 
+    it('snapshot sync does not emit orphan agent-run-trace rows for terminal subagents', () => {
+        const h = createHubHarness()
+        h.setToolTimings([
+            ['subagent:sub-done:call-1', { firstSeen: 1_000, lastSeen: 1_200 }]
+        ])
+        h.setView(rawView({
+            lastSeq: 10,
+            subagents: [
+                { agentId: 'sub-done', status: 'completed', title: 'Finished research' }
+            ],
+            tools: [
+                {
+                    callId: 'subagent:sub-done:call-1',
+                    name: 'bash',
+                    status: 'completed',
+                    input: { cmd: 'ls' },
+                    output: 'ok',
+                    agentId: 'sub-done'
+                } as unknown as Record<string, unknown>
+            ]
+        }))
+
+        h.hub.handleStateChanges([{ type: 'snapshot_applied', sessionId: 's1', epoch: 0 }])
+        expect(received(h).map((e) => e.message!.id)).toEqual([])
+    })
+
     it('workflow.* projects a readable event row and removes it on workflow.removed', () => {
         const h = createHubHarness()
         h.hub.handleBerryEvent('s1', fixtureBerryEvent(workflowUpdatedPayloadFixture as unknown as Record<string, unknown>, { seq: 1, timestamp: 1_000 }))

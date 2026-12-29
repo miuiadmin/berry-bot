@@ -1621,6 +1621,15 @@ export class CoreEventHub {
         const timings = this.bridgeToolTimings(sessionId)
         const entries: Array<{ at: number; id: string; content: Record<string, unknown>; text?: string | null }> = []
 
+        const terminalSubagentIds = new Set<string>()
+        vm.raw.subagents.forEach((rawSubagent) => {
+            if (!isRecord(rawSubagent)) return
+            const agentId = nonEmptyString(rawSubagent.agentId) ?? nonEmptyString(rawSubagent.agent_id)
+            if (!agentId) return
+            const status = nonEmptyString(rawSubagent.status) ?? 'running'
+            if (status !== 'running') terminalSubagentIds.add(agentId)
+        })
+
         vm.raw.tools.forEach((tool) => {
             const callId = typeof tool.callId === 'string' ? tool.callId : ''
             if (!callId) return
@@ -1639,6 +1648,10 @@ export class CoreEventHub {
             // move it under the reader; so it is the page's to place.
             const agentId = subagentToolAgentId(tool)
             if (agentId) {
+                // Terminal subagents are not re-seated at the live tail below;
+                // emitting orphan trace rows for them would synthesize a fresh
+                // CodexAgent card stuck in `running` state.
+                if (terminalSubagentIds.has(agentId)) return
                 const rows = subagentToolTraceRows(agentId, tool)
                 if (!rows) return
                 if (timing.startedSeen !== false) {

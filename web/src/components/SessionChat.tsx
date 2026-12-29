@@ -683,23 +683,6 @@ export function resolveLatestCompletedBoundaryIdForView(
     return cards.length === 1 ? cards[0].id : null
 }
 
-function hasAbortableAgentRun(blocks: readonly ChatBlock[]): boolean {
-    for (const block of blocks) {
-        if (block.kind === 'tool-call') {
-            if (
-                block.tool.name === 'CodexAgent'
-                && (block.tool.state === 'running' || block.tool.state === 'pending')
-            ) {
-                return true
-            }
-            if (hasAbortableAgentRun(block.children)) {
-                return true
-            }
-        }
-    }
-    return false
-}
-
 type PendingRequestNavigation = {
     requestId: string
     version: number
@@ -2107,10 +2090,6 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
     // cleared). Complements — never replaces — the persistent goal section in
     // the SessionStatusPanel above.
     const goalModeBanner = useGoalModeTransitionBanner(reduced.latestGoal)
-    const hasRunningChildAgent = useMemo(
-        () => hasAbortableAgentRun(reduced.blocks),
-        [reduced.blocks]
-    )
 
     // What is parked in the queue: sent, and the agent has not taken it. Read here for the stop's
     // notice (how many, and sending them), which is drawn outside the rows' own actions.
@@ -2708,7 +2687,10 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
         isSyncingTail: props.isSyncingTail,
         isLoadingMore: props.isLoadingMoreMessages,
         isSending: props.composerLocked ?? props.isSending,
-        isRunning: props.session.thinking || hasRunningChildAgent,
+        // Only the session's authoritative turn state drives thread running
+        // (`Thinking` indicator, Stop button, and history-action lock): a
+        // stale child-agent card left in the window cache must not pin them on.
+        isRunning: props.session.thinking,
         onSendMessage: handleSend,
         attachmentOrderRef,
         onAbort: handleAbort,
