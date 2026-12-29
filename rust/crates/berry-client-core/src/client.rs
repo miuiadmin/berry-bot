@@ -498,17 +498,19 @@ impl BerryClient {
             let mut state = self.inner.state.write().await;
             state_apply_snapshot(&mut state, snapshot)
         };
-        let session = {
-            self.inner
-                .state
-                .read()
-                .await
-                .sessions
-                .get(&snapshot.session_id)
-                .cloned()
-        };
-        if let Some(session) = session {
-            self.inner.persist_session(&session);
+        if self.inner.has_storage() {
+            let session = {
+                self.inner
+                    .state
+                    .read()
+                    .await
+                    .sessions
+                    .get(&snapshot.session_id)
+                    .cloned()
+            };
+            if let Some(session) = session {
+                self.inner.persist_session(&session);
+            }
         }
         self.inner.notify_changes(changes.clone());
         changes
@@ -530,17 +532,19 @@ impl BerryClient {
             let mut state = self.inner.state.write().await;
             crate::snapshot_state::apply_snapshot_state(&mut state, session_id, snapshot_state)
         };
-        let session = {
-            self.inner
-                .state
-                .read()
-                .await
-                .sessions
-                .get(session_id)
-                .cloned()
-        };
-        if let Some(session) = session {
-            self.inner.persist_session(&session);
+        if self.inner.has_storage() {
+            let session = {
+                self.inner
+                    .state
+                    .read()
+                    .await
+                    .sessions
+                    .get(session_id)
+                    .cloned()
+            };
+            if let Some(session) = session {
+                self.inner.persist_session(&session);
+            }
         }
         self.inner.notify_changes(changes.clone());
         changes
@@ -1630,17 +1634,19 @@ impl BerryClient {
             let mut state = self.inner.state.write().await;
             append_local_user_message(&mut state, session_id, client_message_id, prompt)
         };
-        let session = {
-            self.inner
-                .state
-                .read()
-                .await
-                .sessions
-                .get(session_id)
-                .cloned()
-        };
-        if let Some(session) = session {
-            self.inner.persist_session(&session);
+        if self.inner.has_storage() {
+            let session = {
+                self.inner
+                    .state
+                    .read()
+                    .await
+                    .sessions
+                    .get(session_id)
+                    .cloned()
+            };
+            if let Some(session) = session {
+                self.inner.persist_session(&session);
+            }
         }
         self.inner.notify_changes(changes);
         Ok(ack)
@@ -2268,6 +2274,13 @@ impl BerryClientInner {
             .clone()
     }
 
+    fn has_storage(&self) -> bool {
+        self.storage
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_some()
+    }
+
     fn persist_session(&self, session: &SessionState) {
         if let Some(storage) = self.storage()
             && let Err(err) = storage.save_session(session)
@@ -2303,10 +2316,15 @@ impl BerryClientInner {
     /// Apply one event on a non-live path (direct API / REST replay):
     /// notifies the resulting `StateChanges`.
     async fn apply_event(&self, event: &BerryEvent) -> Vec<StateChange> {
+        let should_persist = self.has_storage();
         let (changes, session) = {
             let mut state = self.state.write().await;
             let changes = apply_event(&mut state, event);
-            let session = state.sessions.get(&event.session_id).cloned();
+            let session = if should_persist {
+                state.sessions.get(&event.session_id).cloned()
+            } else {
+                None
+            };
             (changes, session)
         };
         if let Some(session) = session {
@@ -2319,11 +2337,27 @@ impl BerryClientInner {
     /// Apply one live `hub.event`: state machine + persistence, then notify
     /// `ClientNotification::Event` (event + its changes) — live events do not
     /// also emit `StateChanges`, so subscribers see each change once.
+    ///
+    /// Wave 5 (`k2k3-1`): avoid deep-cloning the entire `SessionState` when no
+    /// storage backend is configured or on high-frequency ephemeral streaming
+    /// deltas (`MessageDelta` / `ThinkingDelta` / `UsageThinking`); settled,
+    /// tool, and terminal events still persist durably.
     async fn apply_live_event(&self, event: &BerryEvent) -> Vec<StateChange> {
+        let is_ephemeral_delta = matches!(
+            event.payload,
+            berry_protocol::BerryEventPayload::MessageDelta { .. }
+                | berry_protocol::BerryEventPayload::ThinkingDelta { .. }
+                | berry_protocol::BerryEventPayload::UsageThinking { .. }
+        );
+        let should_persist = self.has_storage() && !is_ephemeral_delta;
         let (changes, session) = {
             let mut state = self.state.write().await;
             let changes = apply_event(&mut state, event);
-            let session = state.sessions.get(&event.session_id).cloned();
+            let session = if should_persist {
+                state.sessions.get(&event.session_id).cloned()
+            } else {
+                None
+            };
             (changes, session)
         };
         if let Some(session) = session {
@@ -2357,9 +2391,11 @@ impl BerryClientInner {
             apply_remote_snapshot(&mut state, session_id, &snapshot)
                 .map_err(|err| ClientError::Protocol(err.to_string()))?
         };
-        let session = { self.state.read().await.sessions.get(session_id).cloned() };
-        if let Some(session) = session {
-            self.persist_session(&session);
+        if self.has_storage() {
+            let session = { self.state.read().await.sessions.get(session_id).cloned() };
+            if let Some(session) = session {
+                self.persist_session(&session);
+            }
         }
         self.notify_changes(changes.clone());
         Ok(SnapshotSyncOutcome {

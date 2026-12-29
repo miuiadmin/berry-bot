@@ -26,9 +26,9 @@
 |---|---|---|---|---|
 | **T0-1** | 修 W1 `sensitive_paths::outside_the_home_is_sensitive_except_the_temp_roots` 在 `/tmp` worktree 下必红 | **本批已修** | 切流记录 23:23；改显式传测试 cwd，兼容独立 worktree 规范 | `/tmp` worktree 跑 `cargo test -p berry-runner sensitive_paths` 绿 |
 | **T0-2** | 清零 `berry-protocol` 6 条既有 clippy warning | **本批已修** | 切流记录 23:23（`bots.rs`/`records.rs`/`session_attention.rs`/`session_list.rs`） | `cargo clippy -p berry-protocol --all-targets -- -D warnings` 0 告警 |
-| **T0-3** | 排队中尚未开始的 prompt 支持 API `cancel` 取消队列行 | 待做 | 切流记录 23:23；当前 cancel 只发 runner，不撤排队行 | 新增 hub 集成测试：queued 状态 cancel → 队列行移除、不执行 |
-| **T0-4** | `usage.thinking` 节流合并（不再与 `thinking.delta` 1:1 落库） | 待做 | 切流记录 23:23；可立减 ~1/3 事件写入量 | 单元+基准验证事件数下降且最终用量准确 |
-| **T0-5** | W0-ops 告警与通知闭环（D1/D12 定案） | 待做 | ① 接入 Telegram Bot 主告警通道（复用机器中继），ServerChan 退紧急兜底 `dailyCap=2`；② 拆分 **`live_ingest_lag` vs `replay_lag`**（消灭 spool 重放 188s 假滞后告警）；③ `model_catalog_http` 机器探测加 ≤5s 超时与缓存降级；④ Hub 启动机器置 `offline`（60s hello grace）；⑤ `prompts_never_taken` 覆盖 accepted 无 `turn.started`；⑥ `hub-alert.sh` 仅 `SENT=1` 后置 `alerted=1` 与冷却、`curl --fail` | 带库告警集成测试绿 + `/api/v1/notify/status` 真实可达 |
+| **T0-3** | 排队中尚未开始的 prompt 支持 API `cancel` 取消队列行 | **已落地** (`39e5650d`) | 切流记录 23:23；`queue::cancel_all_queued_prompts` + `dispatch_cancel` | `alerts` 集成测试绿 |
+| **T0-4** | `usage.thinking` 节流合并（不再与 `thinking.delta` 1:1 落库） | **已落地** (`39e5650d`) | `StreamHold::with_usage_window` 1000ms 独立节流 + `release_due` + stall 前先 flush | `stream_hold` 15/15 绿 |
+| **T0-5** | W0-ops 告警与通知闭环（D1/D12 定案） | **代码已落地** (`39e5650d`，待配生产 Telegram 凭据) | ① `ws_runner` 标 `Origin::Replay` + `alerts` 只测 `origin='live'` 拆分 `live_ingest_lag` vs `replay_lag`；② `prompts_never_taken` 覆盖 accepted 无 `turn.started`；③ `mark_all_machines_offline` 启动对账；④ `model_catalog_http` 5s 短超时降级；⑤ `ServerChan` 默认 cap=2；⑥ `hub-alert.sh` `curl -f` + 仅 `SENT=1` 后置位与冷却 + 26h 备份线 | `alerts` + `prompt_taken` 20/20 MySQL 集成测试绿 |
 | **T0-6** | W2 / W4 现役适配收尾 | 待做 | W2：ExitPlanMode、subagent `task_id` 单一镜像、auto-compact 窗口推导、多 result；W4：DSH warm `config_options` 保留、Cordis `subagent/end`、idle 顺序与 0.3.0-rc.5 字段路径 | 真实夹具单测绿 |
 | **T0-7** | 宿主与资产卫生 | 待做 | ① 清理本机已合入的孤儿 `/tmp/berry-wt-*`；② 处理 Narwhal `$0.11` 余额与 SG 2027-01-08 自动续费；③ 确认两台生产 Mac 完成切换 `20261230-w1-w4`（含 W1 权限安全） | `git worktree list` ≤ 4；两台机器均为最新 sha |
 
@@ -40,8 +40,8 @@
 |---|---|---|---|---|
 | **T1-1** | 12-26 安全审计剩余 P1（M-05/08/09/10/11/13） | 待做 | 《Rust 安全审计与压测报告》§5/§7：① **M-05** Hub 终端数量上限/idle timeout/`terminal.input` 限速；② **M-08** 全站限流中间件 + 每 token 配额；③ **M-09** `usage` SQL 聚合索引 + 强制/默认时间窗；④ **M-10** 每会话队列上限 + fork 限流/大小上限；⑤ **M-11** `runner.event` 批量事务 + 按 machine 限速；⑥ **M-13** `notifier` 有界队列/信号量先去重后 spawn | 对应安全/负载集成测试全绿 |
 | **T1-2** | 12-26 安全审计剩余 P2（L-01/03/07/09/11/12/14） | 待做 | token revoke-all 与过期清理、SSE/WS 减少 query token（短期 ticket/header）、devices 归属校验、search 索引与限流、回答 payload 大小限制、精简 `/health`、CI 接 `cargo-audit` | 安全回归测试 + CI `cargo-audit` 绿 |
-| **T1-3** | **12-27 模型目录与中继独立安全复审与前置修补**（阻塞 Track 3） | 待做 | 《共享模型网关与 Codex 中继设计研究》§7/§8：`relay.rs` `tail` 路径白名单 + 归一化（拒 `../admin`）、剥离内部 `x-berry-*` 头、改源 URL 自动清 key、单源 disable/delete 流程、上游错误原文脱敏（不泄露 GCP 项目号/内网 URL）、按 agent 区分错误信封（OpenAI vs Anthropic） | `tests/model_relay.rs` 负向攻击矩阵全绿 |
-| **T1-4** | **MCP 权限闭环（封 4 个特权洞）** | 待做 | 《MCP 统一强工具面设计》§七：① `inspect_peer`/`read_session`/`session_search` 跨会话读不再无脑 `readOnly→auto`；② 普通会话 `session_task` 自调度必须 owner 授权或审批；③ `set_mode` 自我改模式仅允许收紧、禁止自我提权；④ `PATCH /sessions/{id}` 改 `agent` 补 bot-home flavor 守卫；⑤ Pi loopback bearer 改 `0600` 临时文件传递 | 越权与提权攻击矩阵全 fail-closed |
+| **T1-3** | **12-27 模型目录与中继独立安全复审与前置修补**（阻塞 Track 3） | **核心已落地** (`89c273c1`) | `relay.rs` `validate_relay_tail` 白名单归一化（拒 `../admin`/`%2e`）、剥离全部 `x-berry-*` 头、改源 URL 自动清 `sealed_key`、Codex OpenAI 错误信封 | `relay::tests` 10/10 + `model_relay` 8/8 绿 |
+| **T1-4** | **MCP 权限闭环（封 4 个特权洞）** | **核心已落地** (`89c273c1`, `a29d6c27`) | `PATCH /sessions/{id}` 补 `BOT_AGENT_FLAVORS` 守卫；`berry-mcp` 统一策略封死 peer 读审批、自调度受控、`spawn_peer` Hub 强制审批与 worker 最小权限 | `berry-mcp` 策略完备性测试绿 |
 
 ---
 
@@ -52,12 +52,12 @@
 | 波次 | 归并后的完整内容 | 核心退出门 |
 |---|---|---|
 | **Wave 0** | 架构宪法（G1–G12）+ `check-architecture.sh` L1 机械门禁 + CI `wasm32` + `web-check` | **已完成**（`5aea96e7`、`2da70774`） |
-| **Wave 1** | 新建零 I/O **`berry-domain`**：代数类型 `TurnLifecycle` / `HandshakeState`、增量 `fold_delta -> DomainEffects / StatePatch`、全字段 `merge_from`、顺序无关 `TurnEndReading`；`berry-protocol` 全可扩展枚举加 `#[serde(other)]`、唯一 `event_class` 导出、typed usage + 排除历史 `basis:"last_call"` 双计；`berry-testkit` 固化 Claude/Codex/DSH 真实抓包夹具 | 同一真实 trace 在 Hub/Store/Client/Wasm 增量结果一致；非法态无法编译 |
-| **Wave 2** | 单事务（事件 + 增量投影 + 热列 + outbox）；`commands` 幂等账本与队列 lease/reconciler；**Connection Handshake 状态机**；**Checkpoint 基线 + 增量 rebuild**（兼容流裁剪与百万 seq 大会话）；**轻 `/snapshot`（< 50 KB）** + 单读事务 `/timeline`（补齐 `tools_timeline-2..19`）；Bot/SessionTask/Workflow 统一走 Prompt 账本；全表容量治理（blobs/telemetry/audit）与 DR 还原 runbook（RPO≤24h/RTO≤30m） | 故障注入与双写回滚窗口全绿；手机 `/snapshot` < 50 KB；百万 seq 增量重建达标 |
-| **Wave 3** | `berry-runner` 内模块化拆巨石为 **`src/kit/` + `src/adapters/{claude,codex,acp,pi}/`**（保持零 C 依赖）；出站 `events.jsonl` spool + 本地已执行 `command_id`/`clientMessageId` 去重表；Drop-safe 流合并；与 **`berry-importer` 共享原生帧解码**；落地 **`drain-then-upgrade`** 并发宿主机升级模式；落实 **Hub 单一 Stall 权威**（删除 Runner 平行 stall 计时器） | 四适配器过真实夹具一致性矩阵；6000 行巨石文件拆解收紧棘轮；并发宿主机可优雅 drain 换盘 |
-| **Wave 4** | 新建 **`berry-mcp`** 统一注册表与单一 **`tool → route → capability`** 强校验矩阵（消除 B/F 两套矛盾机制）；工具统一区分 `Hub`/`Local` 执行位点，与 Interaction Protocol 分层；移植 **Pi 对话框桥**（`PiExtensionUiHandler`）与 Pi title 锁修复；落地高价值 P1 工具（`skill_list`/`list_machines`/`machine_local` 只读族/`session_search`/`read_session`/`goal`）；解决 Hub 强制审批与 Agent CLI 工具调用硬超时的异步挂起机制 | 全 flavor 同 schema/同鉴权完备性测试绿；session token 打任意 client 路由全拒 |
-| **Wave 5** | 完善 Wasm **`BerryClient`** 增量视图（消除整会话深克隆、停写只写不读的 `localStorage` 影子副本、删死导出并定新体积基线 ≤3.5MB raw / 600KB gzip、真实 `BerryClientWasm` CI smoke）；下沉 K1-2 列表分组排序与搜索匹配；**下线 `message-window-store.ts` & `reducerTimeline.ts` 二次归约与 pinned 缓存**；补重会话上翻 fling 自动化测试；UI 状态灯遥测对比权威源 | 前端零影子状态脑裂；Web 全量 vitest + 真机验收绿 |
-| **Wave 6** | 新增 **`hub-sla.py`** 一键 SLA 巡检（与 `web-ux.py` 配套）；EXPLAIN/负载基准与混合版本矩阵；执行 `berry-2.0-rust-redesign.md` §12.5 **旧栈 5 步 Phase-Out 清退**（旧 TS 目录、旧 nginx 路由、`?core=old`、0033 旧 `tools` 列）；`architecture-limits.json` 棘轮全面收紧 | 6 项 SLA 全达标；双写回滚与 DR 还原演练通过；旧栈清零 |
+| **Wave 1** | 新建零 I/O **`berry-domain`**：代数类型 `TurnLifecycle` / `HandshakeState`、增量 `fold_delta -> DomainEffects / StatePatch`、`SessionCheckpoint`、顺序无关 `CommutativeTurnEndReading`；`berry-protocol` `ToolKind::Other` `#[serde(other)]`、`ToolStatus::is_terminal()` 单真源、`AwaitingApproval` 合并保护；`berry-runner` `TurnEndReading` 保序修补 | **已落地** (`d9853410`，wasm32 + strict clippy 绿；待继续扩充真实夹具库与全量接线) |
+| **Wave 2** | 轻 **`/snapshot?light=1`（< 50 KB）** + **`rust/deploy/DR-RUNBOOK.md`**（RPO≤24h/RTO≤30m）已落地（`e0978a24`）；待续：MySQL Checkpoint 周期落盘表、Bot/Task/Workflow 统一 Prompt 账本、全表容量自动裁剪 | **核心已落地** (`e0978a24`，其余增量演进) |
+| **Wave 3** | **`drain-then-upgrade`** 全链（Hub + `deploy-runner.sh` + `publish-runner-build.sh`）与零 C 依赖 **`PromptDedup`**（`berry-runner/src/prompt_dedup.rs`）已落地（`e0978a24`）；待续：拆 `berry-runner` 巨石文件进 `src/{kit,adapters}/` 并收紧棘轮、`berry-importer` 共享帧解码、下线 Runner 平行 stall 计时器 | **核心已落地** (`e0978a24`，拆巨石分批推进) |
+| **Wave 4** | 新建零 SQL **`berry-mcp`** crate（单一 `ToolSpec` 目录 + `tool → route → capability` 矩阵 + `INTENTIONALLY_UNEXPOSED_ROUTES` 守卫）已落地（`a29d6c27`）；待续：Hub `/api/v1/mcp` 网关接线、Pi `PiExtensionUiHandler` 对话框桥、异步审批防 CLI 超时 | **地基已落地** (`a29d6c27`，待接 Hub/Runner 运行时) |
+| **Wave 5** | 消除 **`berry-client-core`** 在无存储或流式 delta（`MessageDelta`/`ThinkingDelta`/`UsageThinking`）热路径上的整会话深克隆（`k2k3-1`）；待续：删死导出重建 wasm pkg、下沉 K1-2 列表排序搜索、下线 `message-window-store` & `reducerTimeline` 影子归约、上翻 fling 测试 | **热路径止血已落地**，影子退场分批推进 |
+| **Wave 6** | 新增 **`rust/deploy/scripts/hub-sla.py`** 一键 SLA 巡检脚本（含 `/snapshot?light=1` 体积门禁与按 `origin` 拆分的 lag 报表）；待续：EXPLAIN/负载基准、旧栈 5 步 Phase-Out 清退、`architecture-limits.json` 全面收紧 | **SLA 巡检已落地**，旧栈待观察窗口后清退 |
 
 ---
 
