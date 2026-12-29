@@ -51,6 +51,19 @@ use crate::util::lock_or_recover;
 
 /// Default timeout for the `initialize` / `thread/start` handshake requests.
 pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Default wait for a client's Codex approval decision.
+pub const DEFAULT_PERMISSION_TIMEOUT: Duration = Duration::from_secs(300);
+/// Env override for the Codex approval wait (ms, default 300000).
+pub const PERMISSION_TIMEOUT_ENV: &str = "BERRY_RUNNER_PERMISSION_TIMEOUT_MS";
+
+fn permission_timeout_from_env() -> Duration {
+    std::env::var(PERMISSION_TIMEOUT_ENV)
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+        .map(Duration::from_millis)
+        .unwrap_or(DEFAULT_PERMISSION_TIMEOUT)
+}
 
 fn question_timeout_from_env() -> Duration {
     std::env::var(QUESTION_TIMEOUT_ENV)
@@ -66,6 +79,7 @@ pub struct CodexAdapter {
     command: Vec<String>,
     request_timeout: Duration,
     question_timeout: Duration,
+    permission_timeout: Duration,
 }
 
 impl CodexAdapter {
@@ -74,6 +88,7 @@ impl CodexAdapter {
             command,
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
             question_timeout: question_timeout_from_env(),
+            permission_timeout: permission_timeout_from_env(),
         }
     }
 
@@ -130,6 +145,13 @@ impl CodexAdapter {
     /// `BERRY_RUNNER_QUESTION_TIMEOUT_MS`).
     pub fn with_question_timeout(mut self, timeout: Duration) -> Self {
         self.question_timeout = timeout;
+        self
+    }
+
+    /// Override the approval wait timeout (defaults to 300s or
+    /// `BERRY_RUNNER_PERMISSION_TIMEOUT_MS`).
+    pub fn with_permission_timeout(mut self, timeout: Duration) -> Self {
+        self.permission_timeout = timeout;
         self
     }
 }
@@ -2298,6 +2320,15 @@ fn handle_item_event(
                 );
                 if state.compacting {
                     state.terminal = true;
+                    state.outcome = Some(if failed { "failed" } else { "completed" }.into());
+                    state.stop_reason = Some(if failed { "failed" } else { "compact" }.into());
+                    if failed {
+                        state.error = Some(
+                            error
+                                .clone()
+                                .unwrap_or_else(|| "compaction failed".to_string()),
+                        );
+                    }
                 }
                 stamp_codex_events(state, out)
             }
@@ -2841,11 +2872,58 @@ pub fn parse_codex_notification(
     events
 }
 
+fn notification_thread_id(params: &Value) -> Option<String> {
+    extract_thread_id(params).or_else(|| {
+        object_at(params, &["tokenUsage", "token_usage"])
+            .and_then(|u| get_str(u, &["threadId", "thread_id"]))
+    })
+}
+
+fn notification_turn_id(params: &Value) -> Option<String> {
+    extract_turn_id(params).or_else(|| {
+        object_at(params, &["tokenUsage", "token_usage"])
+            .and_then(|u| get_str(u, &["turnId", "turn_id"]))
+    })
+}
+
+/// A child thread's notifications arrive on the parent connection: never let
+/// them touch the main turn's state, terminal/outcome or tool records.
+fn foreign_thread_notification(method: &str, params: &Value, state: &CodexTurnState) -> bool {
+    if let (Some(main), Some(incoming)) =
+        (state.thread_id.as_deref(), notification_thread_id(params))
+        && main != incoming
+    {
+        return true;
+    }
+    let turn_scoped = method.starts_with("turn/")
+        || matches!(
+            method,
+            "item/started" | "item/completed" | "item/agentMessage/delta" | "error"
+        );
+    if turn_scoped
+        && let (Some(current), Some(incoming)) = (
+            state.native_turn_id.as_deref(),
+            notification_turn_id(params),
+        )
+        && current != incoming
+    {
+        return true;
+    }
+    false
+}
+
 fn parse_codex_notification_inner(
     method: &str,
     params: &Value,
     state: &mut CodexTurnState,
 ) -> Vec<AdapterEvent> {
+    if foreign_thread_notification(method, params, state) {
+        tracing::debug!(
+            method,
+            "codex: ignoring a notification from a foreign thread/turn"
+        );
+        return vec![];
+    }
     if let Some(wrapped) = method.strip_prefix("codex/event/") {
         return parse_wrapped_codex_event(wrapped, params, state);
     }
@@ -2962,6 +3040,8 @@ fn parse_codex_notification_inner(
                     ));
                     if state.compacting {
                         state.terminal = true;
+                        state.outcome = Some("completed".into());
+                        state.stop_reason = Some("compact".into());
                     }
                     stamp_codex_events(state, out)
                 }
@@ -3020,11 +3100,36 @@ fn parse_codex_notification_inner(
             if let Some(cwd) = get_str(settings, &["cwd"]) {
                 config.cwd = Some(cwd);
             }
-            if let Some(mode) = get_str(settings, &["collaborationMode", "collaboration_mode"]) {
+            let collaboration = settings
+                .get("collaborationMode")
+                .or_else(|| settings.get("collaboration_mode"));
+            let interaction_mode = match collaboration {
+                Some(Value::String(mode)) if !mode.is_empty() => Some(mode.clone()),
+                Some(value) if value.is_object() => get_str(value, &["mode"]),
+                _ => None,
+            };
+            if let Some(mode) = interaction_mode {
                 config.interaction_mode = Some(mode);
             }
-            if let Some(policy) = get_str(settings, &["approvalPolicy", "approval_policy"]) {
-                config.approval_policy = Some(policy);
+            match settings
+                .get("approvalPolicy")
+                .or_else(|| settings.get("approval_policy"))
+            {
+                Some(Value::String(policy)) if !policy.is_empty() => {
+                    config.approval_policy = Some(policy.clone());
+                }
+                Some(value) if !value.is_null() => {
+                    config
+                        .extra
+                        .insert("approvalPolicy".to_string(), value.clone());
+                }
+                _ => {}
+            }
+            if let Some(reviewer) = get_str(settings, &["approvalsReviewer", "approvals_reviewer"])
+            {
+                config
+                    .extra
+                    .insert("approvalsReviewer".to_string(), json!(reviewer));
             }
             if let Some(sandbox) = settings
                 .get("sandboxPolicy")
@@ -3041,6 +3146,7 @@ fn parse_codex_notification_inner(
                 || config.interaction_mode.is_some()
                 || config.approval_policy.is_some()
                 || config.sandbox_mode.is_some()
+                || !config.extra.is_empty()
             {
                 vec![make_event(
                     state,
@@ -3840,6 +3946,29 @@ fn approval_option(option_id: &str, name: &str, kind: &str) -> PermissionOption 
     }
 }
 
+fn valid_execpolicy_amendment(value: &Value) -> bool {
+    value.as_array().is_some_and(|items| {
+        !items.is_empty() && items.iter().all(|entry| entry.as_str().is_some())
+    })
+}
+
+fn valid_single_network_amendment(value: &Value) -> bool {
+    let Some(items) = value.as_array() else {
+        return false;
+    };
+    items.len() == 1 && valid_network_amendment(&items[0])
+}
+
+fn valid_network_amendment(value: &Value) -> bool {
+    let Some(action) = value.get("action").and_then(Value::as_str) else {
+        return false;
+    };
+    let Some(host) = value.get("host").and_then(Value::as_str) else {
+        return false;
+    };
+    matches!(action, "allow" | "deny") && !host.trim().is_empty()
+}
+
 /// Build the unified `permission.requested` record for a Codex approval
 /// request. Option ids are stable, protocol-neutral names mapped back to the
 /// Codex decision union by [`codex_approval_response`].
@@ -3872,37 +4001,34 @@ pub fn build_codex_permission_record(
                     "Allow for this session",
                     "allow_always",
                 ),
-                approval_option("decline", "Deny", "reject_once"),
-                approval_option("cancel", "Cancel", "reject_always"),
             ];
+            // `accept_for_session` stays the first `allow_always` option, so a
+            // client that picks the first session-allow choice never grants an
+            // execpolicy/network amendment the person was not shown.
             if params
                 .get("proposedExecpolicyAmendment")
                 .or_else(|| params.get("proposed_execpolicy_amendment"))
-                .is_some_and(|v| !v.is_null())
+                .is_some_and(valid_execpolicy_amendment)
             {
-                options.insert(
-                    1,
-                    approval_option(
-                        "accept_with_execpolicy_amendment",
-                        "Allow similar commands",
-                        "allow_always",
-                    ),
-                );
+                options.push(approval_option(
+                    "accept_with_execpolicy_amendment",
+                    "Allow similar commands (apply execpolicy amendment)",
+                    "allow_always",
+                ));
             }
             if params
                 .get("proposedNetworkPolicyAmendments")
                 .or_else(|| params.get("proposed_network_policy_amendments"))
-                .is_some_and(|v| !v.is_null())
+                .is_some_and(valid_single_network_amendment)
             {
-                options.insert(
-                    1,
-                    approval_option(
-                        "apply_network_policy_amendment",
-                        "Allow network access",
-                        "allow_always",
-                    ),
-                );
+                options.push(approval_option(
+                    "apply_network_policy_amendment",
+                    "Allow this network host (apply network policy amendment)",
+                    "allow_always",
+                ));
             }
+            options.push(approval_option("decline", "Deny", "reject_once"));
+            options.push(approval_option("cancel", "Cancel", "reject_always"));
             let title = match get_str(params, &["kind"]).as_deref() {
                 Some("writeStdin") => "Send input to running command".to_string(),
                 Some("humanCommand") => "Run command".to_string(),
@@ -4024,20 +4150,28 @@ pub fn codex_approval_response(
                 "accept_with_execpolicy_amendment" => {
                     let amendment = params
                         .get("proposedExecpolicyAmendment")
-                        .or_else(|| params.get("proposed_execpolicy_amendment"))
-                        .cloned()
-                        .unwrap_or(Value::Null);
-                    json!({"acceptWithExecpolicyAmendment": {"execpolicy_amendment": amendment}})
+                        .or_else(|| params.get("proposed_execpolicy_amendment"));
+                    if amendment.is_some_and(valid_execpolicy_amendment) {
+                        json!({"acceptWithExecpolicyAmendment": {"execpolicy_amendment": amendment.cloned().unwrap_or(Value::Null)}})
+                    } else {
+                        // Missing/invalid amendment: fall back to a once-only accept.
+                        json!("accept")
+                    }
                 }
                 "apply_network_policy_amendment" => {
                     let amendments = params
                         .get("proposedNetworkPolicyAmendments")
-                        .or_else(|| params.get("proposed_network_policy_amendments"))
-                        .and_then(Value::as_array)
-                        .cloned()
-                        .unwrap_or_default();
-                    let first = amendments.first().cloned().unwrap_or(Value::Null);
-                    json!({"applyNetworkPolicyAmendment": {"network_policy_amendment": first}})
+                        .or_else(|| params.get("proposed_network_policy_amendments"));
+                    if amendments.is_some_and(valid_single_network_amendment) {
+                        let first = amendments
+                            .and_then(Value::as_array)
+                            .and_then(|items| items.first())
+                            .cloned()
+                            .unwrap_or(Value::Null);
+                        json!({"applyNetworkPolicyAmendment": {"network_policy_amendment": first}})
+                    } else {
+                        json!("accept")
+                    }
                 }
                 "decline" => json!("decline"),
                 _ => json!("cancel"),
@@ -4167,6 +4301,11 @@ async fn handle_codex_approval(
     // Amendment options (execpolicy/network policy) are one-shot grants of a
     // specific proposed change, never a session command rule.
     let requested = (record.title.clone(), record.input.clone());
+    let offered: Vec<String> = record
+        .options
+        .iter()
+        .map(|option| option.option_id.clone())
+        .collect();
     let always: Vec<String> = record
         .options
         .iter()
@@ -4187,7 +4326,7 @@ async fn handle_codex_approval(
     let conn = ctx.conn.clone();
     let events = ctx.events.clone();
     let cancel = ctx.question_cancel.clone();
-    let timeout = ctx.question_timeout;
+    let timeout = ctx.permission_timeout;
     let request_id_task = request_id.clone();
     let session_id_task = ctx.session_id.clone();
     let rpc_id = id;
@@ -4200,7 +4339,9 @@ async fn handle_codex_approval(
         };
         match outcome {
             ApprovalWait::Decision(Ok(decision)) => {
-                if let Some(option_id) = decision.option_id.clone() {
+                if let Some(option_id) = decision.option_id.clone()
+                    && offered.contains(&option_id)
+                {
                     // "Always" is the runner's to keep: Codex's session grant dies with its process.
                     if always.contains(&option_id) {
                         broker.record_rule_with(
@@ -4223,10 +4364,12 @@ async fn handle_codex_approval(
                         "result": codex_approval_response(method, Some(&option_id), &params)
                     }));
                 } else {
-                    let _ = events.send(codex_permission_cancelled_event(
-                        request_id_task,
-                        "cancelled",
-                    ));
+                    let reason = if decision.option_id.is_some() {
+                        "invalid_option"
+                    } else {
+                        "cancelled"
+                    };
+                    let _ = events.send(codex_permission_cancelled_event(request_id_task, reason));
                     conn.send_value(json!({
                         "id": rpc_id,
                         "result": codex_approval_response(method, None, &params)
@@ -4369,6 +4512,8 @@ struct ReaderCtx {
     cwd: Option<std::path::PathBuf>,
     /// Session permission mode recorded with/checked against rules.
     session_permission_mode: Option<String>,
+    /// How long a Codex approval request waits for the client.
+    permission_timeout: Duration,
 }
 
 /// How a deferred question wait ended.
@@ -4915,6 +5060,7 @@ impl AgentAdapter for CodexAdapter {
             question_tasks: question_tasks.clone(),
             cwd: ctx.cwd.clone(),
             session_permission_mode: ctx.session_config.permission_mode.clone(),
+            permission_timeout: self.permission_timeout,
         };
         let reader_handle = spawn_reader(stdout, reader_ctx);
 

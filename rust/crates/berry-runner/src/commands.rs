@@ -850,20 +850,36 @@ pub fn codex_sandbox_for_permission_mode(mode: &str) -> Option<CodexSandbox> {
     }
 }
 
-/// Build Codex `thread/start` params.
+/// Who reviews approval requests for a Codex thread for a session permission
+/// mode. The schema defaults eligible OpenAI sessions to `auto_review`, which
+/// would bypass the user, so always name the reviewer explicitly: only the
+/// `autoReview` mode routes to `auto_review`; every other mode asks the user.
+pub fn codex_approvals_reviewer(permission_mode: Option<&str>) -> &'static str {
+    match permission_mode {
+        Some("autoReview") => "auto_review",
+        _ => "user",
+    }
+}
+
+/// Build Codex `thread/start` (and reuse for `thread/resume`) params.
 ///
 /// With the runner's permission bridge in place, an explicit session
 /// permission mode selects the native policy: `on-request` for the
 /// interactive modes (approvals reach the hub through `permission.*`),
-/// `never` for `yolo`/`bypassPermissions`. Without a session mode the
-/// legacy MCP-elicitation-only granular policy is kept so unattended
-/// sessions never block on an approval nobody asked for.
+/// `never` for `yolo`/`bypassPermissions`/`read-only`. Without a session mode
+/// the legacy MCP-elicitation-only granular policy is kept so unattended
+/// sessions never block on an approval nobody asked for. `approvalsReviewer`
+/// is always set so eligible OpenAI sessions do not silently default to
+/// `auto_review`.
 pub fn codex_thread_start_params(cwd: &str, permission_mode: Option<&str>) -> Value {
     let approval_policy = match permission_mode {
-        Some("yolo") | Some("bypassPermissions") | Some("danger-full-access") => json!("never"),
-        Some(
-            "default" | "acceptEdits" | "ask" | "plan" | "autoReview" | "safe-yolo" | "read-only",
-        ) => json!("on-request"),
+        Some("yolo")
+        | Some("bypassPermissions")
+        | Some("danger-full-access")
+        | Some("read-only") => json!("never"),
+        Some("default" | "acceptEdits" | "ask" | "plan" | "autoReview" | "safe-yolo") => {
+            json!("on-request")
+        }
         _ => json!({
             "granular": {
                 "sandbox_approval": false,
@@ -877,6 +893,7 @@ pub fn codex_thread_start_params(cwd: &str, permission_mode: Option<&str>) -> Va
     let mut params = json!({
         "cwd": cwd,
         "approvalPolicy": approval_policy,
+        "approvalsReviewer": codex_approvals_reviewer(permission_mode),
     });
     if let Some(mode) = permission_mode
         && let Some(config) = codex_sandbox_for_permission_mode(mode)
@@ -1348,9 +1365,18 @@ mod tests {
         assert_eq!(params["approvalPolicy"], "never");
         let interactive = codex_thread_start_params("/tmp/w", Some("default"));
         assert_eq!(interactive["approvalPolicy"], "on-request");
+        assert_eq!(interactive["approvalsReviewer"], "user");
+        let read_only = codex_thread_start_params("/tmp/w", Some("read-only"));
+        assert_eq!(read_only["sandbox"], "read-only");
+        assert_eq!(read_only["approvalPolicy"], "never");
+        assert_eq!(read_only["approvalsReviewer"], "user");
         assert_eq!(
-            codex_thread_start_params("/tmp/w", Some("read-only"))["sandbox"],
-            "read-only"
+            codex_thread_start_params("/tmp/w", Some("autoReview"))["approvalsReviewer"],
+            "auto_review"
+        );
+        assert_eq!(
+            codex_thread_start_params("/tmp/w", Some("autoReview"))["approvalPolicy"],
+            "on-request"
         );
         assert_eq!(
             codex_thread_start_params("/tmp/w", Some("default"))["sandbox"],
@@ -1358,6 +1384,7 @@ mod tests {
         );
         let unspecified = codex_thread_start_params("/tmp/w", None);
         assert!(unspecified.get("sandbox").is_none());
+        assert_eq!(unspecified["approvalsReviewer"], "user");
         assert!(unspecified["approvalPolicy"]["granular"]["mcp_elicitations"] == true);
         assert_eq!(
             codex_turn_sandbox_policy("yolo"),

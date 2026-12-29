@@ -106,6 +106,34 @@ fn approval_methods_records_and_responses() {
     assert!(ids.contains(&"accept_with_execpolicy_amendment"));
     assert!(ids.contains(&"decline"));
     assert!(ids.contains(&"cancel"));
+    let pos = |id: &str| ids.iter().position(|x| *x == id).unwrap();
+    assert!(
+        pos("accept_for_session") < pos("accept_with_execpolicy_amendment"),
+        "accept_for_session stays the first allow_always option"
+    );
+    // Amendment params missing: the decision falls back to a once-only accept.
+    assert_eq!(
+        codex_approval_response(
+            CodexApprovalMethod::CommandExecution,
+            Some("accept_with_execpolicy_amendment"),
+            &json!({"threadId": "th-1", "turnId": "t1", "command": "ls"})
+        ),
+        json!({"decision": "accept"})
+    );
+    // Multiple network amendments only apply as one explicit host rule; a
+    // multi-amendment proposal is not offered and falls back to accept when
+    // answered directly.
+    assert_eq!(
+        codex_approval_response(
+            CodexApprovalMethod::CommandExecution,
+            Some("apply_network_policy_amendment"),
+            &json!({"proposedNetworkPolicyAmendments": [
+                {"action": "allow", "host": "a.example"},
+                {"action": "allow", "host": "b.example"}
+            ]})
+        ),
+        json!({"decision": "accept"})
+    );
     assert_eq!(
         codex_approval_response(
             CodexApprovalMethod::CommandExecution,
@@ -385,8 +413,10 @@ fn thread_notifications_map_title_settings_notices_and_status() {
                 "effort": "high",
                 "modelProvider": "openai",
                 "approvalPolicy": "on-request",
+                "approvalsReviewer": "auto_review",
                 "sandboxPolicy": {"type": "workspaceWrite"},
-                "collaborationMode": "plan"
+                "collaborationMode": {"mode": "plan", "settings": {"model": "gpt-5.5"}},
+                "cwd": "/tmp/w"
             }
         }),
         &mut state,
@@ -403,6 +433,10 @@ fn thread_notifications_map_title_settings_notices_and_status() {
     assert_eq!(config.approval_policy.as_deref(), Some("on-request"));
     assert_eq!(config.sandbox_mode.as_deref(), Some("workspaceWrite"));
     assert_eq!(config.interaction_mode.as_deref(), Some("plan"));
+    assert_eq!(
+        config.extra.get("approvalsReviewer"),
+        Some(&json!("auto_review"))
+    );
 
     for (method, params) in [
         (
@@ -627,4 +661,95 @@ fn plan_explanation_is_preserved() {
         })
         .expect("plan.updated");
     assert_eq!(plan.explanation.as_deref(), Some("two steps left"));
+}
+
+#[test]
+fn a_foreign_thread_cannot_end_or_mutate_the_main_turn() {
+    let mut state = CodexTurnState::new("turn_main");
+    state.thread_id = Some("th-main".into());
+    state.native_turn_id = Some("t-main".into());
+
+    let child_start = parse(
+        "item/started",
+        json!({
+            "threadId": "th-child",
+            "turnId": "t-child",
+            "item": {"id": "child-cmd", "type": "commandExecution", "command": "rm -rf /tmp/x"}
+        }),
+        &mut state,
+    );
+    assert!(
+        child_start.is_empty(),
+        "child item must not touch main tools"
+    );
+    assert!(state.tools.is_empty());
+
+    let child_done = parse(
+        "turn/completed",
+        json!({
+            "threadId": "th-child",
+            "turn": {"id": "t-child", "status": "failed", "error": {"message": "child failed"}}
+        }),
+        &mut state,
+    );
+    assert!(
+        child_done.is_empty(),
+        "child turn/completed must be ignored"
+    );
+    assert!(!state.terminal, "main turn stays running");
+    assert_eq!(state.outcome, None);
+
+    // A stale turn from the same thread does not complete the current turn.
+    let stale_turn = parse(
+        "turn/completed",
+        json!({
+            "threadId": "th-main",
+            "turn": {"id": "t-old", "status": "completed"}
+        }),
+        &mut state,
+    );
+    assert!(stale_turn.is_empty());
+    assert!(!state.terminal);
+
+    let _main_done = parse(
+        "turn/completed",
+        json!({
+            "threadId": "th-main",
+            "turn": {"id": "t-main", "status": "completed"}
+        }),
+        &mut state,
+    );
+    assert!(state.terminal);
+    assert_eq!(state.outcome.as_deref(), Some("completed"));
+}
+
+#[test]
+fn a_compacting_turn_sets_a_completed_compact_outcome() {
+    let mut state = CodexTurnState::new("turn_c2");
+    state.compacting = true;
+    let _ = parse(
+        "thread/compacted",
+        json!({"threadId": "th-1", "turnId": "t9"}),
+        &mut state,
+    );
+    assert!(state.terminal);
+    let outcome = berry_runner::codex::outcome_from_state(&state);
+    assert_eq!(outcome.outcome, "completed");
+    assert_eq!(outcome.stop_reason.as_deref(), Some("compact"));
+
+    let mut state = CodexTurnState::new("turn_c3");
+    state.compacting = true;
+    let _ = parse(
+        "item/completed",
+        json!({
+            "threadId": "th-1",
+            "turnId": "t9",
+            "item": {"id": "compact-1", "type": "contextCompaction", "status": "completed"}
+        }),
+        &mut state,
+    );
+    assert!(state.terminal);
+    let outcome = berry_runner::codex::outcome_from_state(&state);
+    assert_eq!(outcome.outcome, "completed");
+    assert_eq!(outcome.stop_reason.as_deref(), Some("compact"));
 }
