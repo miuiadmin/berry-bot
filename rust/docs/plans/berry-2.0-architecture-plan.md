@@ -6,6 +6,12 @@
 > **双轨收口原则（2026-12-29 审查定案）**：为避免把同一批代码在旧结构上改一遍又在 2.0 重写一遍，本清单中 **W0–W4 作为现役止血**快速收尾；**W5-1/4/5 与 W6-1..6 直接并入 `berry-2.0-rust-redesign.md` Wave 1–5 一次性落地**，不再在旧壳/旧投影上重复返工。
 
 > 命名约定：对外产品/架构名称 **Berry Agent Runtime**；代码内部符号、协议前缀（`runner.*`、`/ws/v1/runner`、`BERRY_RUNNER_*`、`deploy-runner.sh`）保持稳定不强推全栈改名，避免双别名噪音。
+>
+> **★2026-12-30 审计修订（完整报告：[`berry-2.0-plan-audit-2026-12-30.md`](berry-2.0-plan-audit-2026-12-30.md)）**：
+> - 本文是 12-29 23:00 前的历史快照（锚点 `c2666813`/`5aea96e7` 已过期，现状看 Master Backlog 与代码）。W5-1/4/5/W6-1..9 已按双轨原则并入 redesign（合并范围以 Master Backlog 的 W6-1..9 为准；本文 §3 仍写 W6-1..6，保留为历史）。
+> - 更正：W1 权限规则已由 `c4170cda` 落地；`ws.rs:192` 已传 `with_state_dir(config.rules_dir())`（旧注“传 None”作废）；但缺两台生产机部署收据与撤销/并发边界测试。计划 `:202` 的迁移 `0035` 槽已被 `0035_session_checkpoints.sql` 占用，`session_tool_records.call_id` 加宽改为 **0036**。验收环境变量为 `BERRY_TEST_REQUIRE_DB`（不是 `BERRY_TEST_REQUIRED_DB`）。本地知识库副本里的 `../architecture-constitution.md` 等相对链接失效，权威副本在 `rust/docs/`。
+> - 审计新增必须补入的缺口（详见 Master Backlog「审计修订」）：**P0** MCP 网关 fail-open（header 自报身份/审批/会话、bot-tools token 放行、未 scope session）；**P0** Agent 工具审批/外泄模型脱节（多适配器 auto-allow、`spawn_peer` 无 Hub 审批、`display_image` 任意路径、notify 未脱敏、无 prompt-injection 威胁模型）；D7 实际未按 per-turn 可见进展实现且 runner watcher 默认开；D3/D4 未实现且 D3 与对话不稳 §9.1「默认 idle-only」冲突；D1 Telegram 与 12-28 决定矛盾；D8 fallback / D9 outbox 矛盾 / D10 wasm 4.80MB 未重建 / D11 未落地；DR 单机未加密无异地、容量/时钟/可观测/供应链/Relay 成本/真实抓包夹具空白；W5-2/W5-3/W6-7..10/W7/W5-4 的 tools_timeline 细项与对话不稳 ID 集未分派（见 A-01..A-17）。
+> - 执行状态请以 **Master Backlog + 审计修订表** 为准；本文件不再作为“当前状态”来源。
 
 ---
 

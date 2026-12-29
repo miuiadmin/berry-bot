@@ -3,6 +3,13 @@
 > 定位：在 Rust 栈上**重做内核架构**，不是继续给现有实现打补丁；目标是更简洁、更强大、更复用、更优雅的实现——统一 Berry MCP、稳定对话、BerryEvent 事件、统一链路、数据库、性能、Agent 基座、插件化、模块化。
 > 配套宪法与基建：[`../architecture-constitution.md`](../architecture-constitution.md)（12 条黄金准则 + 三层强制核验）、[`../pitfalls.md`](../pitfalls.md)（452 提交避坑反推）、[`../development.md`](../development.md)（Worktree 并行与 SOP）、[`berry-2.0-architecture-plan.md`](berry-2.0-architecture-plan.md)（现役止血清单 W0–W7）。
 > 基线：`berry-bot` `rust-rewrite` `c2666813`（2026-12-29 23:00）；已吸收 2026-12-29 晚间架构审查的全部修正（增量 Effect、Checkpoint、连接握手状态机、`drain-then-upgrade`、Web 四层影子状态退场、务实 Crate 粒度、Runner 零 C 依赖出站 Spool）。
+>
+> **★2026-12-30 审计修订（完整报告：[`berry-2.0-plan-audit-2026-12-30.md`](berry-2.0-plan-audit-2026-12-30.md)；审计锚点 `0864e23a`，复核 `40264a2f`）**：
+> - **实现状态**：`berry-domain`/`fold_delta` 尚无生产调用方（仅 testkit/测试）；`SessionCheckpoint` 仅 turn+content_revision，`rebuild_session_state` 仍全 epoch 扫描且无生产调用；无 outbox 表（迁移止于 0035）；即时用户 prompt 不进事件日志；Handshake FSM 只写不读（无 `ReconcilingTurns`、`HelloAcked` 不可达、`Closed` 无法重连）；`/snapshot`+`/timeline` 无统一读事务；MCP 网关有 **P0 fail-open**（自报 header/审批、bot-tools、未 scope），仅 8/14 Hub 工具且与 runner 注册表 schema/route 分歧；light snapshot 仅 opt-in 无字节上限未被 Web 使用，`?core=` 实现为 `rust|on|old|off`；wasm pkg 4.80MB/0.95MB 陈旧且超 D10；适配器目录化已于 `2feb1188` 落地但 acp/codex/claude/pi 仍 6006/5350/3540/2001 行、kit 为 17 行 re-export、无共享帧解码器。
+> - **设计/决策冲突**：D3 的 `drain-then-upgrade` 默认与对话不稳复盘 §9.1 owner 决策「默认 idle-only」冲突，需裁决；`A1–A6` 与宪法 L1 门禁编号同名，决策改称 **DEC-A1..A6**；D1 Telegram 与 12-28 记录矛盾；D8 DB 错误仍 seq gap；D9 停写 outbox 与 `load_outbox` 矛盾；D10 预算待重定；D11/0033 回滚对账未做、`call_id` 加宽应占 **0036**；§12.5 退场清单漏 `sessionLastSeen.ts`/`sendOutbox` 等 live 路径。
+> - **规格偏差**：`event_id` 是 per-session 唯一（非全局）；`PromptQueued`/`PromptConsumed` 无 `turn_id`（attempt 仅在部分事件/ErrorRetry）；`serde(other)` 仅 3 个枚举、整批解码失败仍拒、`schema_version` 未持久化、`source_seq` 未去重；MCP 工具清单 17（14 Hub + 3 Local），`session_waiting` 已砍；`UsageRecord::merge_update` cost-only 清零 token，`StateChange::ToolUpdated` 无 record。
+> - **缺失章节**：安全/隐私/威胁模型（prompt-injection/外泄/通知脱敏/限流/撤销）、DR（单机未加密无异地/空主机/runbook 对齐）、容量 §6.3 任务、时钟偏斜/NTP、可观测 SLO/metrics、供应链（cargo-audit 阻断/Action pin/SBOM/Ed25519）、Relay 成本预算/熔断、CLI 版本探测与 ACP v2 watch、真实 CLI 抓包刷新 owner、queue lease/HA 声明（单活 hub 或补 fencing）。
+> - 执行前按 Master Backlog「2026-12-30 审计修订与证据缺口」A-01..A-17 与审计 §5.3 修订本文；本文件不再是“已完成证据”。
 
 ---
 
