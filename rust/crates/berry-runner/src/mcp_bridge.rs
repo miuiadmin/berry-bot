@@ -25,11 +25,29 @@ use crate::session_tools::{self, SessionHub};
 /// What the bridge was started with: its working directory, the bot's home
 /// chat it serves, and — for an ordinary session — the hub and that session's
 /// token.
-struct Launch {
+pub(crate) struct Launch {
     cwd: PathBuf,
     bot: Option<BotBridge>,
     tools: Option<SessionHub>,
     title_per_turn: bool,
+}
+
+impl Launch {
+    /// The bridge's launch for a transport that builds it in process (the
+    /// HTTP server Pi's extension registers), rather than from argv.
+    pub(crate) fn new(
+        cwd: PathBuf,
+        bot: Option<BotBridge>,
+        tools: Option<SessionHub>,
+        title_per_turn: bool,
+    ) -> Self {
+        Self {
+            cwd,
+            bot,
+            tools,
+            title_per_turn,
+        }
+    }
 }
 
 /// Parse `mcp-bridge [--cwd <path>] [--session <id>] [--bot <id>]` from argv.
@@ -272,7 +290,7 @@ fn error(id: Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
 
-async fn handle(message: &Value, launch: &Launch) -> Option<Value> {
+pub(crate) async fn handle(message: &Value, launch: &Launch) -> Option<Value> {
     let method = message.get("method")?.as_str()?;
     // Notifications have no id and get no answer.
     let id = message.get("id").cloned();

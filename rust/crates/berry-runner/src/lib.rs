@@ -28,6 +28,7 @@ pub mod history;
 pub mod local;
 pub mod machine_id;
 pub mod mcp_bridge;
+pub mod mcp_http;
 pub mod model_launch;
 pub mod permission;
 pub mod permission_rules;
