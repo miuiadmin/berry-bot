@@ -726,7 +726,7 @@ fn skills_under(
 /// The skills offered to a session working in `cwd` with `agent`: the first
 /// one of a name wins (project, then user, then a plugin's, then the
 /// administrator's), sorted by name.
-fn skills(cwd: &Path, agent: &str) -> Vec<LocalSkill> {
+pub(crate) fn skills(cwd: &Path, agent: &str) -> Vec<LocalSkill> {
     let mut seen = HashSet::new();
     let mut all: Vec<LocalSkill> = Vec::new();
     for (source, root) in skill_roots(cwd, agent) {

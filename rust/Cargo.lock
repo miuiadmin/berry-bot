@@ -540,6 +540,8 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "berry-client-core",
+ "berry-domain",
+ "berry-mcp",
  "berry-probe",
  "berry-protocol",
  "bytes",

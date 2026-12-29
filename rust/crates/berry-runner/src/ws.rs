@@ -115,6 +115,10 @@ struct Shared {
     next_ask_id: AtomicU64,
     /// Model calls made for the hub (`hub.relay_open`), by call id.
     relay_calls: Arc<RelayCallManager>,
+    /// Bounded local deduplication table of non-cancelled completed prompts
+    /// (`(session_id, client_message_id)`) persisted atomically beside the
+    /// spool (Wave 3 / Constitution G3).
+    prompt_dedup: Mutex<crate::prompt_dedup::PromptDedup>,
     /// Cancelled when this process is to end for an upgrade or restart. The
     /// connection loop drains what is queued and leaves; `run_forever`
     /// settles and flushes before returning so the supervisor starts the new
@@ -194,6 +198,16 @@ impl Shared {
             ))),
             asks: Mutex::new(HashMap::new()),
             next_ask_id: AtomicU64::new(0),
+            prompt_dedup: Mutex::new(
+                config
+                    .spool_dir
+                    .as_ref()
+                    .or(config.state_dir.as_ref())
+                    .map(|dir| {
+                        crate::prompt_dedup::PromptDedup::load(dir.join("executed-prompts.json"))
+                    })
+                    .unwrap_or_else(crate::prompt_dedup::PromptDedup::in_memory),
+            ),
             shutdown,
         }))
     }
@@ -1200,6 +1214,22 @@ async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
             match serde_json::from_value::<PromptCommandParams>(params) {
                 Ok(params) => {
                     tracing::info!(command_id = %params.command_id, session_id = %params.session_id, "hub.command.prompt received");
+                    if let Some(cmid) = params
+                        .client_message_id
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        && lock_or_recover(&shared.prompt_dedup).contains(&params.session_id, cmid)
+                    {
+                        tracing::warn!(
+                            command_id = %params.command_id,
+                            session_id = %params.session_id,
+                            client_message_id = %cmid,
+                            "skipping duplicate prompt already completed on this runner"
+                        );
+                        send_receipt(&shared.outbox, &params.command_id, "applied", None).await;
+                        return;
+                    }
                     // The hub's receipt of the hand-over: sent before the turn
                     // starts, so the hub can tell a prompt its runner took
                     // from one that died on the way.
@@ -2311,6 +2341,12 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
     // by this runner: not after a session lock, a global permit or an
     // attachment download — a reconnect or an upgrade in that window must
     // see the turn as running, not idle.
+    let prompt_client_message_id = params
+        .client_message_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     shared.note_running(
         &session_id,
         &turn_id,
@@ -2412,6 +2448,14 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
                 )
             }
         };
+        // Record non-cancelled completed prompts in the local dedup table so
+        // reconnect replays after a lost receipt cannot run the prompt twice;
+        // cancelled turns (e.g. cut by a `resume` upgrade) stay runnable.
+        if outcome.outcome != "cancelled"
+            && let Some(cmid) = prompt_client_message_id.as_deref()
+        {
+            lock_or_recover(&task_shared.prompt_dedup).record(&session_id, cmid);
+        }
         send_receipt(&outbox, &command_id, state, error).await;
         // Only now is the turn over for an upgrade: its events and receipt
         // are queued to the hub and the session is free again.

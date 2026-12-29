@@ -548,8 +548,11 @@ pub const TURN_TIMEOUT_MS_ENV: &str = "BERRY_RUNNER_TURN_TIMEOUT_MS";
 pub const DEFAULT_TURN_TIMEOUT_MS: u64 = 4 * 60 * 60 * 1000;
 /// Env override for the turn stall notice threshold (ms; 0 = disabled).
 pub const TURN_STALL_MS_ENV: &str = "BERRY_RUNNER_TURN_STALL_MS";
-/// The first stall notice of a turn, when nothing is configured.
-pub const DEFAULT_TURN_STALL_MS: u64 = 180_000;
+/// D7 (Hub-Only Stall Authority): Hub's `turn_stall` watch (6 min / repeat 5 min)
+/// is the single authoritative silence watchdog. Runner-side stall notices default
+/// to off (`0`) to prevent dual notices; operators may still opt in via
+/// `BERRY_RUNNER_TURN_STALL_MS`.
+pub const DEFAULT_TURN_STALL_MS: u64 = 0;
 
 /// Env override for how long a stream's pieces are held to leave as one
 /// event (ms; 0 = off).

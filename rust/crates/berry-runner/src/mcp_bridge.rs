@@ -114,6 +114,7 @@ fn tool_list(launch: &Launch) -> Value {
             "name": "skill_lookup",
             "title": "Look Up Skill",
             "description": "Load a Berry Bot skill by exact name. When a user message starts with $name, call this tool with that name before acting.",
+            "annotations": berry_mcp::lookup_tool("skill_lookup").map(|s| s.annotations),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -127,9 +128,21 @@ fn tool_list(launch: &Launch) -> Value {
             }
         }),
         json!({
+            "name": "skill_list",
+            "title": "List Skills",
+            "description": "List available Berry Bot skills for the active agent flavor and working directory.",
+            "annotations": berry_mcp::lookup_tool("skill_list").map(|s| s.annotations),
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }
+        }),
+        json!({
             "name": "display_image",
             "title": "Display Image",
             "description": "Display a local image file to the human user in Berry Bot. The file is shown to the user, not returned to the model for inspection. Use an absolute path (or a path relative to the session working directory).",
+            "annotations": berry_mcp::lookup_tool("display_image").map(|s| s.annotations),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -166,6 +179,24 @@ fn tool_list(launch: &Launch) -> Value {
 fn call_tool(name: &str, arguments: &Value, cwd: &Path, agent: &str) -> Value {
     if name == "display_image" {
         return display_image(arguments, cwd);
+    }
+    if name == "skill_list" {
+        let skills = local::skills(cwd, agent);
+        if skills.is_empty() {
+            return json!({
+                "content": [{"type": "text", "text": "No Berry skills found for this flavor/directory."}]
+            });
+        }
+        let mut lines = Vec::with_capacity(skills.len());
+        for s in skills {
+            match s.description.as_deref().filter(|d| !d.trim().is_empty()) {
+                Some(desc) => lines.push(format!("- {}: {}", s.name, desc)),
+                None => lines.push(format!("- {}", s.name)),
+            }
+        }
+        return json!({
+            "content": [{"type": "text", "text": lines.join("\n")}]
+        });
     }
     if name != "skill_lookup" {
         return json!({
@@ -463,7 +494,9 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(list["result"]["tools"][0]["name"], "skill_lookup");
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 2);
+        assert_eq!(list["result"]["tools"][1]["name"], "skill_list");
+        assert_eq!(list["result"]["tools"][2]["name"], "display_image");
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 3);
         assert!(
             handle(
                 &json!({"jsonrpc":"2.0","method":"notifications/initialized","params":{}}),
@@ -483,19 +516,19 @@ mod tests {
         .await
         .unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 9);
-        assert_eq!(tools[2]["name"], "change_title");
+        assert_eq!(tools.len(), 10);
+        assert_eq!(tools[3]["name"], "change_title");
         assert_eq!(
-            tools[2]["description"],
+            tools[3]["description"],
             session_tools::CHANGE_TITLE_DESCRIPTION_PER_TURN
         );
         // The peer tools (P2) ride the same session token.
-        assert_eq!(tools[3]["name"], "list_peers");
-        assert_eq!(tools[4]["name"], "inspect_peer");
-        assert_eq!(tools[5]["name"], "ping_peer");
-        assert_eq!(tools[6]["name"], "session_job");
-        assert_eq!(tools[7]["name"], "notify");
-        assert_eq!(tools[8]["name"], "spawn_peer");
+        assert_eq!(tools[4]["name"], "list_peers");
+        assert_eq!(tools[5]["name"], "inspect_peer");
+        assert_eq!(tools[6]["name"], "ping_peer");
+        assert_eq!(tools[7]["name"], "session_job");
+        assert_eq!(tools[8]["name"], "notify");
+        assert_eq!(tools[9]["name"], "spawn_peer");
         let stock = handle(
             &json!({"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}),
             &with_tools(false),
@@ -503,7 +536,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(
-            stock["result"]["tools"][2]["description"],
+            stock["result"]["tools"][3]["description"],
             session_tools::CHANGE_TITLE_DESCRIPTION
         );
     }
