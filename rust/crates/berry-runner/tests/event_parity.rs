@@ -1137,15 +1137,25 @@ async fn acp_mock_scenario_flags_project_all_axes() {
     assert_eq!(wf_agent.workflow_id.as_deref(), Some("wf-wf-1"));
     assert_eq!(wf_agent.title.as_deref(), Some("worker"));
 
-    let bg_lost = events.iter().find_map(|e| match &e.payload {
-        BerryEventPayload::BackgroundLost { task_id, reason } => {
-            Some((task_id.clone(), reason.clone()))
-        }
-        _ => None,
-    });
-    assert_eq!(
-        bg_lost,
-        Some(("bash_9".to_string(), Some("process_exit".into())))
+    // What was lost from the background: the bash that exited, and — since
+    // a background run is one record — the placeholder under the call id,
+    // retired as the real id took over.
+    let lost = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            BerryEventPayload::BackgroundLost { task_id, reason } => {
+                Some((task_id.clone(), reason.clone()))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        lost.contains(&("bash_9".to_string(), Some("process_exit".into()))),
+        "the exited bash is lost: {lost:?}"
+    );
+    assert!(
+        lost.contains(&("bg-1".to_string(), Some("promoted".into()))),
+        "the placeholder a real id took over from is lost: {lost:?}"
     );
 }
 

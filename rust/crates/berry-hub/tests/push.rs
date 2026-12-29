@@ -949,8 +949,11 @@ async fn a_turn_the_client_itself_stopped_is_told_of_nowhere() {
         pushes.iter().any(|push| push.path == "/SCKEY.send"),
         "ServerChan was asked too"
     );
-    let body = status_until(&client, &hub, "/serverChan/taken", 1).await;
-    assert_eq!(body["webPush"]["sent"], 1, "{body}");
+    // The two sinks are told at once, each on its own: wait for both before
+    // reading the one body that says both.
+    status_until(&client, &hub, "/serverChan/taken", 1).await;
+    let body = status_until(&client, &hub, "/webPush/sent", 1).await;
+    assert_eq!(body["serverChan"]["taken"], 1, "{body}");
 
     // A cancel with no turn running covers nothing that starts later.
     let (status, body) = call(

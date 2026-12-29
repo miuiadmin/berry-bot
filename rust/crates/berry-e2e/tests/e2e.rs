@@ -684,7 +684,7 @@ async fn hub_runner_permission_roundtrip() {
     let resolved_idx = types
         .iter()
         .position(|t| t == "permission.resolved")
-        .expect("permission.resolved in stream");
+        .unwrap_or_else(|| panic!("permission.resolved in stream: {types:?}"));
     assert!(
         resolved_idx > requested_idx
             && types[requested_idx + 1..resolved_idx]
