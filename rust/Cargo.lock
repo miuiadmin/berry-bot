@@ -433,6 +433,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "berry-domain"
+version = "0.2.87"
+dependencies = [
+ "berry-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "berry-e2e"
 version = "0.2.87"
 dependencies = [

@@ -68,13 +68,21 @@ impl TurnEndReading {
                     _ => Self::Thinking { characters: added },
                 };
             }
-            BerryEventPayload::ThinkingSnapshot { text, .. }
-            | BerryEventPayload::ThinkingSettled {
-                final_text: text, ..
-            } => {
+            BerryEventPayload::ThinkingSnapshot { text, .. } => {
                 *self = Self::Thinking {
                     characters: text.chars().count(),
                 };
+            }
+            BerryEventPayload::ThinkingSettled {
+                final_text: text, ..
+            } => {
+                // Closing an open thinking stream at turn end never erases a
+                // text reply already produced in this turn (Constitution G7).
+                if !matches!(self, Self::Text | Self::Spoke) {
+                    *self = Self::Thinking {
+                        characters: text.chars().count(),
+                    };
+                }
             }
             BerryEventPayload::ToolStarted { tool }
             | BerryEventPayload::ToolUpdated { tool }

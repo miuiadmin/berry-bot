@@ -1,0 +1,12 @@
+[package]
+name = "berry-domain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Zero-I/O pure state machines, algebraic lifecycle types, and incremental domain effects shared across Berry Hub, Store, Runner, and Client Core."
+
+[dependencies]
+berry-protocol = { path = "../berry-protocol" }
+serde.workspace = true
+serde_json.workspace = true

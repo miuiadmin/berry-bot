@@ -89,6 +89,7 @@ pub enum ToolKind {
     Question,
     Mcp,
     #[default]
+    #[serde(other)]
     Other,
 }
 
@@ -104,6 +105,21 @@ pub enum ToolStatus {
     Cancelled,
     Interrupted,
     Unverifiable,
+}
+
+impl ToolStatus {
+    /// Single authoritative terminal-state predicate across store, hub,
+    /// timeline, and clients (Constitution G2 / tools_timeline-6).
+    pub const fn is_terminal(self) -> bool {
+        matches!(
+            self,
+            Self::Completed
+                | Self::Failed
+                | Self::Cancelled
+                | Self::Interrupted
+                | Self::Unverifiable
+        )
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
@@ -286,9 +302,21 @@ impl ToolCallRecord {
         if incoming.kind != ToolKind::Other {
             self.kind = incoming.kind;
         }
-        if status_rank(&incoming.status) >= status_rank(&self.status)
-            && incoming.status != ToolStatus::Pending
+        // State-machine transition guard (W5-1): a lagging `InProgress` must
+        // never clobber `AwaitingApproval`, and once terminal a non-terminal
+        // update is ignored.
+        let allow_status = if self.status.is_terminal() {
+            incoming.status.is_terminal()
+                && status_rank(&incoming.status) >= status_rank(&self.status)
+        } else if self.status == ToolStatus::AwaitingApproval
+            && incoming.status == ToolStatus::InProgress
         {
+            false
+        } else {
+            status_rank(&incoming.status) >= status_rank(&self.status)
+                && incoming.status != ToolStatus::Pending
+        };
+        if allow_status {
             self.status = incoming.status;
         }
     }

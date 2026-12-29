@@ -1,0 +1,19 @@
+//! Zero-I/O pure domain kernel for Berry 2.0.
+//!
+//! Enforced by `rust/scripts/check-architecture.sh` (A1): this crate MUST NOT
+//! depend on `tokio`, `sqlx`, `axum`, `reqwest`, `rusqlite`, or any wall-clock
+//! I/O. All timestamps are passed explicitly as parameters so every state
+//! machine is 100% deterministic and replayable across Hub, Store, Runner,
+//! Native Client, and Wasm.
+
+pub mod effects;
+pub mod handshake;
+pub mod turn;
+
+pub use effects::{DomainEffect, OutboxIntent, SessionCheckpoint, fold_delta};
+pub use handshake::{
+    HandshakeAction, HandshakeEvent, HandshakeState, ResumePromptRef, transition_handshake,
+};
+pub use turn::{
+    CommutativeTurnEndReading, TurnActivityAxes, TurnLifecycle, TurnOutcome, TurnPhase,
+};
