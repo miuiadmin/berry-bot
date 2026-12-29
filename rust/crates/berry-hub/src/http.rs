@@ -4291,9 +4291,25 @@ async fn get_snapshot(
         .map_err(ApiError::from_store)?
         .unwrap_or_default();
     if light {
-        // Keep only non-terminal in-flight tools in the light state header;
-        // completed historical tools live in `/timeline`.
+        // Keep only non-terminal in-flight state & recent tail summaries in
+        // the light state header (< 50 KB budget); completed historical tools,
+        // background jobs, and per-round usage live in `/timeline` and `/usage`.
         projection.tools.retain(|tool| !tool.status.is_terminal());
+        projection.background.retain(|bg| {
+            !matches!(
+                bg.status.as_str(),
+                "completed" | "failed" | "cancelled" | "lost" | "finished"
+            )
+        });
+        const LIGHT_TAIL_KEEP: usize = 5;
+        if projection.usage_round_summaries.len() > LIGHT_TAIL_KEEP {
+            let drop_n = projection.usage_round_summaries.len() - LIGHT_TAIL_KEEP;
+            projection.usage_round_summaries.drain(..drop_n);
+        }
+        if projection.turns.len() > LIGHT_TAIL_KEEP {
+            let drop_n = projection.turns.len() - LIGHT_TAIL_KEEP;
+            projection.turns.drain(..drop_n);
+        }
     }
     {
         let mode = projection.mode.get_or_insert_default();
