@@ -28,7 +28,7 @@
 连接建立后第一帧为 hello（方向按端点）：
 
 - 客户端：`client.hello` params = `HubHello{protocolVersion, apiVersion, clientKind:"client", clientVersion?, capabilities?, token?}` → hub 回 `hub.welcome` params = `HubWelcome{hubVersion, protocolVersion, apiVersion, limits?, capabilities?}`。
-- runner：`runner.hello` params = `RunnerHello{machineId, runnerVersion?, capabilities?, namespace?, activeTurns?}` → 响应 `{hubVersion, protocolVersion, apiVersion}`。新 runner 恒发 `activeTurns`（空数组合法：当前没有回合在跑）并声明 `capabilities.spoolDrained: true`，在离线 spool 重放完成后发 `runner.spool_drained` 通知；hub 收到后立即结束 hello 未认领的回合并标记其后台任务丢失（无此能力的旧 runner 仍走 10 s 固定等待）。`capabilities.acceptedReceipt` 已类型化（旧 runner 的同名 JSON 字段仍可解出，旧 hub 从 extra 仍读到新 runner 的字段）。
+- runner：`runner.hello` params = `RunnerHello{machineId, runnerVersion?, capabilities?, namespace?, activeTurns?, backgroundSessions?}` → 响应 `{hubVersion, protocolVersion, apiVersion}`。新 runner 恒发 `activeTurns`（空数组合法：当前没有回合在跑）与 `backgroundSessions`（暖进程里仍有后台任务在跑的会话，§28），并声明 `capabilities.spoolDrained: true`，在离线 spool 重放完成后发 `runner.spool_drained` 通知；hub 收到后立即结束 hello 未认领的回合并把未在 `activeTurns` / `backgroundSessions` 里报活的会话的后台任务标记丢失（无此能力的旧 runner 仍走 10 s 固定等待）。`capabilities.acceptedReceipt` 已类型化（旧 runner 的同名 JSON 字段仍可解出，旧 hub 从 extra 仍读到新 runner 的字段）。
 - 版本不兼容：`error.code = "protocol_version_unsupported"` / 关闭连接。
 - 能力位 `capabilities` 由两端声明（agents、streaming、goal、workflow、background、terminal、attachments、voice 等）；服务端按能力下发/裁剪。未知能力忽略。
 
@@ -864,3 +864,15 @@
 **旧壳桥接**（`web/src/core-bridge/events.ts`）：运行中的子代理若带 `liveText` / `liveReasoning`，另发稳定 id 的合成消息 `subagent:<agentId>:live` / `:thinking`，内容是 `agent-run-trace`（旧壳在 `CodexAgent` 卡片里按子对话文本/推理块渲染）；每次更新原地替换（`emitSyntheticMessage` 指纹去重），终态时 `message-cancelled` 撤掉这两行（全文转到卡片的 `result`）。`agent-run-update` 的 `activity` 带 live 文本最后一行，卡片标题行能看到在写什么。快照重放（`syncHistoricalSynthetic`）对运行中的子代理同样补这两行。
 
 **测试**：`dsh_bridges` 单测（`subagent-snapshot` 解析、64K 上限）、`acp_polish` / `subagent` 相关 runner 测试（live 更新/终态清 live/终态后迟到快照不重开）、`berry-protocol` 与 store projection / client-core 的 `merge_from` 字段合并（`progress` 等不再被丢）、旧壳 `events.test.ts`（live 行替换与终态取消）。
+
+## 28. 重连时保活暖进程的后台任务（2026-12-29，runner + 中枢，无迁移）
+
+**背景**：DSH 暖进程把后台 job 跨回合保留在 `BackgroundState`（`carry_running`），回合结束后 job 仍在跑。但 `runner.hello` 只报 `activeTurns`，中枢在重连时用「有活跃回合的会话」当后台任务存活名单（`mark_runner_background_lost`），于是没有活跃回合、却有暖进程 job 在跑的会话被误判为 `background.lost`——job 明明还活着。
+
+**协议**：`RunnerHello` 新增可选字段 `backgroundSessions: string[]`（`#[serde(default, skip_serializing_if = "Option::is_none")]`；schema 已更新）——该 runner 上仍有活后台任务的会话 id（尤其暖进程跨回合的）。新 runner 恒发（空数组合法）；旧 runner 不发，旧 hub 忽略未知字段。`activeTurns` 的语义不变（只决定回合是否仍在跑/等 10 s 收尾）。
+
+**runner**：`AgentAdapter` 加默认空实现的 `background_sessions()`；`AcpAdapter` 遍历暖进程表，`AcpTurnState.background.has_live()`（`BackgroundState` 新增，含 running/monitoring/waiting/blocked/unknown）为真的会话 id 返回；`AgentRegistry::background_sessions()` 汇总去重排序；`ws.rs` 构造 hello 时带上（总是 `Some`）。
+
+**中枢**（`ws_runner.rs`、`state.rs`）：hello 时 `alive` 仍只来自 `activeTurns`（用于 `end_turns_the_runner_no_longer_runs`、10 s 收尾定时器）；`background_alive = alive ∪ backgroundSessions`，`mark_runner_background_lost` 用 `background_alive`：直接路径（无 spoolDrained/旧 runner）在 hello 时判定，spoolDrained 新路径存进 `PendingSpoolDrain.background_alive`，在 `runner.spool_drained` 时判定。断连路径不变（`keeps_turns` 为真先不判，等下一次 hello；否者全部 `runner_offline`）。
+
+**测试**：`berry-hub/tests/modes_goal_plan_projection.rs` 新增 `a_warm_runners_background_task_survives_a_reconnect_its_hello_names`（hello 带 `backgroundSessions:[sid]` 而 `activeTurns:[]` → 任务仍活；再次 hello 不带 → `background.lost{reason:"runner_reconnected"}`）；原有「保回合者 hello 前不判、无回合则丢」用例照旧通过（8/8）。runner `spool_reconnect` 6/6（断言 hello 带 `backgroundSessions` 数组）、`background` 单测 10/10；hub `prompt_taken` 11/11；`cargo fmt --check` 过。
