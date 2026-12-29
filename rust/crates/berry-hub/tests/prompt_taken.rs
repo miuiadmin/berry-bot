@@ -1587,3 +1587,338 @@ async fn a_prompt_that_went_out_on_a_connections_own_hello_is_not_taken_for_neve
     );
     db.cleanup().await;
 }
+
+/// Wait until `id` is back in the session's queue (its message says `queued`
+/// and the queue lists it).
+async fn wait_queued(client: &Client, hub: &Hub, session_id: &str, id: &str) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let queue: Value = client
+            .get(hub.url(&format!("/api/v1/sessions/{session_id}/queue")))
+            .bearer_auth(CLIENT_TOKEN)
+            .send()
+            .await
+            .expect("GET queue")
+            .json()
+            .await
+            .expect("queue json");
+        let row = row_of(client, hub, session_id, id).await;
+        let listed = queue["items"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["clientMessageId"] == id));
+        if listed && row["deliveryState"] == "queued" {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "prompt {id} is not back in the queue: row={row} queue={queue}"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+async fn queue_lists(client: &Client, hub: &Hub, session_id: &str, id: &str) -> bool {
+    let queue: Value = client
+        .get(hub.url(&format!("/api/v1/sessions/{session_id}/queue")))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .expect("GET queue")
+        .json()
+        .await
+        .expect("queue json");
+    queue["items"]
+        .as_array()
+        .is_some_and(|items| items.iter().any(|item| item["clientMessageId"] == id))
+}
+
+/// Say the spool is drained as a request and wait for its answer: frames are
+/// settled in the order they arrive, so the settling the signal starts is
+/// over once the answer is in.
+async fn drain_spool(runner: &mut Ws) {
+    send_json(
+        runner,
+        &json!({"id": "drain-1", "method": "runner.spool_drained", "params": {}}),
+    )
+    .await;
+    let resp = recv_response(runner, "drain-1", WAIT)
+        .await
+        .expect("runner.spool_drained answered");
+    assert!(resp.get("error").is_none(), "{resp}");
+}
+
+/// Nothing else reaches the runner: in particular no prompt is handed out.
+async fn assert_no_prompt_follows(runner: &mut Ws, said: &str) {
+    assert!(
+        recv_until_method(runner, "hub.command.prompt", Duration::from_millis(600))
+            .await
+            .is_none(),
+        "{said}"
+    );
+}
+
+/// Read all the client is told for a while: none of it is `event_type`.
+async fn assert_client_is_not_told(client_ws: &mut Ws, event_type: &str, said: &str) {
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(400);
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return;
+        }
+        let Some(frame) = recv_json(client_ws, remaining).await else {
+            return;
+        };
+        assert!(
+            !(frame["method"] == "hub.event"
+                && frame["params"]["event"]["payload"]["type"] == event_type),
+            "{said}: {frame}"
+        );
+    }
+}
+
+/// A prompt written while its machine was away waits in the queue and goes
+/// out on the runner's next hello. The settling that follows that hello —
+/// once the runner says its spool is drained — used to take it for a prompt
+/// the connection before had been handed and never ran, because it was made
+/// before the hello that handed it out: `prompt.requeued`, and with the first
+/// run's end the copy put back went out, and the prompt ran a second time
+/// (2026-12-29, seen end to end against the built hub and runner).
+#[tokio::test]
+async fn a_prompt_queued_while_the_machine_was_away_runs_once() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        "/api/v1/sessions",
+        json!({"machineId": "m-away"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "create session: {body}");
+    let session_id = body["session"]["id"].as_str().unwrap().to_string();
+    let mut client_ws = connect_subscribed_client(&hub, &session_id).await;
+
+    // Nothing is connected for the machine: the prompt waits.
+    let (status, body) = send_prompt(&client, &hub, &session_id, "cm-away").await;
+    assert_eq!(
+        (status, body["state"].clone()),
+        (202, json!("queued")),
+        "{body}"
+    );
+    let queued = recv_event(&mut client_ws, "prompt.queued").await;
+    assert_eq!(queued["payload"]["clientMessageId"], "cm-away");
+
+    // The runner comes back: its hello hands the prompt out…
+    let mut runner = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
+        .await
+        .expect("runner ws");
+    send_json(
+        &mut runner,
+        &json!({
+            "id": "h1",
+            "method": "runner.hello",
+            "params": {
+                "machineId": "m-away",
+                "runnerVersion": "test",
+                "capabilities": {"agents": ["claude"], "acceptedReceipt": true, "spoolDrained": true},
+                "namespace": "default",
+                "activeTurns": []
+            }
+        }),
+    )
+    .await;
+    let resp = recv_response(&mut runner, "h1", WAIT)
+        .await
+        .expect("hello response");
+    assert!(resp.get("error").is_none(), "hello failed: {resp}");
+    let prompt = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("the queued prompt goes out on hello");
+    assert_eq!(prompt["params"]["clientMessageId"], "cm-away");
+    let command_id = prompt["params"]["commandId"]
+        .as_str()
+        .expect("commandId")
+        .to_string();
+    let turn_id = prompt["params"]["turnId"]
+        .as_str()
+        .expect("the hub numbered the turn")
+        .to_string();
+
+    // …and the settling that follows the spool signal leaves it there.
+    drain_spool(&mut runner).await;
+    send_json(
+        &mut runner,
+        &json!({
+            "method": "runner.command.receipt",
+            "params": {"commandId": command_id, "state": "accepted"}
+        }),
+    )
+    .await;
+    runner_send_event(
+        &mut runner,
+        "e-start-away",
+        vec![turn_started("evt-start-away", &session_id, &turn_id, T1)],
+    )
+    .await;
+    assert_eq!(
+        wait_invoked(&client, &hub, &session_id, "cm-away").await,
+        T1
+    );
+    runner_send_event(
+        &mut runner,
+        "e-end-away",
+        vec![turn_ended("evt-end-away", &session_id, &turn_id)],
+    )
+    .await;
+    recv_event(&mut client_ws, "turn.ended").await;
+
+    // Once is once: nothing put the prompt back, and nothing handed it out
+    // again when its run ended.
+    assert_client_is_not_told(
+        &mut client_ws,
+        "prompt.requeued",
+        "the prompt was put back in the queue while the runner had it",
+    )
+    .await;
+    assert_no_prompt_follows(&mut runner, "the prompt was handed out a second time").await;
+    assert!(
+        !queue_lists(&client, &hub, &session_id, "cm-away").await,
+        "nothing of the prompt is left in the queue"
+    );
+    assert_eq!(
+        row_of(&client, &hub, &session_id, "cm-away").await["deliveryState"],
+        "dispatched"
+    );
+    db.cleanup().await;
+}
+
+/// The hub takes a prompt back when its connection goes before the runner
+/// said it accepted it — it cannot know that the runner had, and that the
+/// receipt went with the connection. The runner that comes back says it still
+/// runs the turn, and the hub hears that turn: the row put back then names a
+/// prompt an agent took already, and is not handed out again when the turn
+/// ends (it was, and the prompt ran a second time).
+#[tokio::test]
+async fn a_prompt_taken_though_its_receipt_was_lost_is_not_handed_out_again() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        "/api/v1/sessions",
+        json!({"machineId": "m-lost"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "create session: {body}");
+    let session_id = body["session"]["id"].as_str().unwrap().to_string();
+    let mut client_ws = connect_subscribed_client(&hub, &session_id).await;
+
+    let mut runner = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
+        .await
+        .expect("runner ws");
+    send_json(
+        &mut runner,
+        &json!({
+            "id": "h1",
+            "method": "runner.hello",
+            "params": {
+                "machineId": "m-lost",
+                "runnerVersion": "test",
+                "capabilities": {"agents": ["claude"], "acceptedReceipt": true},
+                "namespace": "default"
+            }
+        }),
+    )
+    .await;
+    let resp = recv_response(&mut runner, "h1", WAIT)
+        .await
+        .expect("hello response");
+    assert!(resp.get("error").is_none(), "hello failed: {resp}");
+    let (status, body) = send_prompt(&client, &hub, &session_id, "cm-lost").await;
+    assert_eq!(
+        (status, body["state"].clone()),
+        (202, json!("dispatched")),
+        "{body}"
+    );
+    let prompt = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("the prompt goes out");
+    let turn_id = prompt["params"]["turnId"]
+        .as_str()
+        .expect("the hub numbered the turn")
+        .to_string();
+
+    // The runner takes it, and the connection goes before the hub is told:
+    // the prompt is put back at once.
+    runner.close(None).await.ok();
+    drop(runner);
+    wait_queued(&client, &hub, &session_id, "cm-lost").await;
+    let requeued = recv_event(&mut client_ws, "prompt.requeued").await;
+    assert_eq!(requeued["payload"]["reason"], "runner_disconnected");
+
+    // Back, with the turn it kept…
+    let mut runner2 = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
+        .await
+        .expect("runner2 ws");
+    send_json(
+        &mut runner2,
+        &json!({
+            "id": "h2",
+            "method": "runner.hello",
+            "params": {
+                "machineId": "m-lost",
+                "runnerVersion": "test",
+                "capabilities": {"agents": ["claude"], "acceptedReceipt": true, "spoolDrained": true},
+                "namespace": "default",
+                "activeTurns": [{
+                    "sessionId": session_id,
+                    "turnId": turn_id,
+                    "startedAtMs": T1,
+                    "promptMessageId": "cm-lost"
+                }]
+            }
+        }),
+    )
+    .await;
+    let resp = recv_response(&mut runner2, "h2", WAIT)
+        .await
+        .expect("hello2 response");
+    assert!(resp.get("error").is_none(), "hello2 failed: {resp}");
+
+    // …which begins and ends, as far as the hub has heard.
+    runner_send_event(
+        &mut runner2,
+        "e-start-lost",
+        vec![turn_started("evt-start-lost", &session_id, &turn_id, T1)],
+    )
+    .await;
+    assert_eq!(
+        wait_invoked(&client, &hub, &session_id, "cm-lost").await,
+        T1
+    );
+    runner_send_event(
+        &mut runner2,
+        "e-end-lost",
+        vec![turn_ended("evt-end-lost", &session_id, &turn_id)],
+    )
+    .await;
+    recv_event(&mut client_ws, "turn.ended").await;
+
+    // The row put back names a prompt that ran: it is not handed out now.
+    assert_no_prompt_follows(&mut runner2, "a prompt that ran was handed out again").await;
+    assert!(
+        !queue_lists(&client, &hub, &session_id, "cm-lost").await,
+        "nothing of the prompt is left in the queue"
+    );
+    db.cleanup().await;
+}

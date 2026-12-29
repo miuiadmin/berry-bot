@@ -743,6 +743,10 @@ pub async fn dispatch_next_queued(state: &AppState, session_id: &str) {
 /// intact when no runner is online; the removal is confirmed by
 /// `delete_queued_prompt` returning `true` (if a concurrent cancel/steer took
 /// the row first, we simply re-read the new head).
+///
+/// This is the one place a queued prompt becomes a command, and the one rule
+/// it keeps is that a prompt an agent took already is not handed out again,
+/// whatever row is left of it (`Store::message_invoked`).
 async fn dispatch_next_queued_locked(state: &AppState, session_id: &str) {
     loop {
         // Never dispatch while a turn is active.
@@ -757,6 +761,41 @@ async fn dispatch_next_queued_locked(state: &AppState, session_id: &str) {
                 return;
             }
         };
+        // An agent took this prompt already, and a row is left all the same:
+        // one put back when its connection went, which the runner had in fact
+        // accepted — the receipt was lost with the connection — and whose
+        // turn the hub has heard of since. Nothing runs a prompt twice: the
+        // row goes, and the queue moves on.
+        match state
+            .store
+            .message_invoked(session_id, &item.client_message_id)
+            .await
+        {
+            Ok(false) => {}
+            Ok(true) => {
+                match state
+                    .store
+                    .delete_queued_prompt(session_id, &item.client_message_id)
+                    .await
+                {
+                    Ok(true) => tracing::info!(
+                        session_id,
+                        client_message_id = %item.client_message_id,
+                        "a queued prompt an agent took already is not handed out again"
+                    ),
+                    Ok(false) => {}
+                    Err(err) => {
+                        tracing::warn!(error = %err, session_id, client_message_id = %item.client_message_id, "a queued prompt an agent took already could not be taken off the queue");
+                        return;
+                    }
+                }
+                continue;
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, session_id, client_message_id = %item.client_message_id, "could not tell whether a queued prompt was taken already; nothing is handed out");
+                return;
+            }
+        }
         let session = match state.store.get_session(session_id).await {
             Ok(Some(session)) => session,
             Ok(None) => {
@@ -1193,24 +1232,30 @@ pub const RUNNER_TURNS_SETTLE_DELAY_SECS: u64 = 10;
 /// be taken until its deadline, then give the run up. The hub writes the end
 /// here, as the failure it was, and takes back every prompt of the session
 /// handed out before the runner connected (`connected_at`) that no agent ever
-/// took. One on its way to this very connection is newer than that, and is
-/// left alone. A person's prompt among them goes back to the head of the
-/// queue and is handed out again: nothing ran it, so nothing is lost and
-/// nothing runs twice. A task's is cancelled where it lies, for the task
-/// sends its prompt again by itself ([`take_back_untaken_prompts`]). The
-/// same is done for a session whose record holds no turn and yet has such a
-/// prompt out — handed to the runner, which went before the agent began, so
-/// no `turn.started` was ever written — only while the prompt is less than
+/// took — except the one the connection itself holds. A person's prompt among
+/// them goes back to the head of the queue and is handed out again: nothing
+/// ran it, so nothing is lost and nothing runs twice. A task's is cancelled
+/// where it lies, for the task sends its prompt again by itself
+/// ([`take_back_untaken_prompts`]). The same is done for a session whose
+/// record holds no turn and yet has such a prompt out — handed to the
+/// runner, which went before the agent began, so no `turn.started` was ever
+/// written — only while the prompt is less than
 /// [`UNTAKEN_PROMPT_MAX_AGE_MS`] old.
 ///
 /// `running` names the sessions whose turns the runner says it is still
-/// running; they are not touched. Neither is a turn that went to `conn_id`
-/// — the connection whose hello (or spool-drained signal) this answers: its
-/// prompt was handed to it after it registered, or it reported the turn, so
-/// the turn began after the hello that could have named it. This runs a
-/// moment after the hello (until the spool is drained), and a prompt can be
-/// dispatched the moment the machine is online: such a turn used to be
-/// ended here as if the runner that runs it had gone (2026-12-29).
+/// running; they are not touched. Neither is what went to `conn_id` — the
+/// connection whose hello (or spool-drained signal) this answers: a turn
+/// handed to it after it registered or reported by it, and the prompt that
+/// turn is on its way with. This runs a moment after the hello (until the
+/// spool is drained), and a prompt is handed out the moment the machine is
+/// online — on that very hello, when one waited in the queue while the
+/// machine was away. Such a turn used to be ended here as if the runner that
+/// runs it had gone, and such a prompt — made before the hello that hands it
+/// out — was taken for a leftover of the connection before, put back, and
+/// run a second time when its first run ended (both 2026-12-29). What a
+/// live connection holds is known by the connection that holds it
+/// ([`ActiveTurn::conn_id`], [`ActiveTurn::prompt_message_id`]), not by when
+/// the prompt was made.
 pub async fn end_turns_the_runner_no_longer_runs(
     state: &AppState,
     machine_id: &str,
@@ -1225,15 +1270,21 @@ pub async fn end_turns_the_runner_no_longer_runs(
         if running.iter().any(|id| id == &session_id) {
             continue;
         }
+        // What the connection holds of this session, if anything: the prompt
+        // on its way to an agent, or the turn that runs one.
         let own = match conn_id {
             Some(conn_id) => state
                 .active_turns
                 .read()
                 .await
                 .get(&session_id)
-                .is_some_and(|turn| turn.conn_id == Some(conn_id)),
-            None => false,
+                .filter(|turn| turn.conn_id == Some(conn_id))
+                .cloned(),
+            None => None,
         };
+        let held = own
+            .as_ref()
+            .and_then(|turn| turn.prompt_message_id.as_deref());
         let turn = match state.store.get_session_state(&session_id).await {
             Ok(Some(projection)) => projection.active_turn,
             Ok(None) => None,
@@ -1242,14 +1293,13 @@ pub async fn end_turns_the_runner_no_longer_runs(
                 continue;
             }
         };
-        let turn = turn.filter(|_| !own);
+        let turn = turn.filter(|_| own.is_none());
         let Some(turn) = turn else {
             // No turn stands in the session's record that another connection
             // left — none at all, or the connection's own. A prompt handed to
             // a runner that went before the agent began may still be out: it
-            // is taken back all the same (the connection's own is newer than
-            // its hello, and is left alone).
-            take_back_untaken_prompts(state, &session_id, connected_at, since).await;
+            // is taken back all the same; the connection's own stays.
+            take_back_untaken_prompts(state, &session_id, connected_at, since, held).await;
             continue;
         };
         let now = now_ms();
@@ -1283,7 +1333,7 @@ pub async fn end_turns_the_runner_no_longer_runs(
             machine_id = %machine_id,
             "a turn the runner that came back no longer runs is ended"
         );
-        take_back_untaken_prompts(state, &session_id, connected_at, since).await;
+        take_back_untaken_prompts(state, &session_id, connected_at, since, held).await;
     }
     if !ended.is_empty() {
         handle_turn_end_transitions(state, &ended).await;
@@ -1303,15 +1353,18 @@ pub const UNTAKEN_PROMPT_MAX_AGE_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// Take back every prompt of the session that was handed out before the
 /// runner connected (`connected_at`), not older than `since_created_at`, and
-/// that no agent ever took. A person's goes back to the head of the queue and
-/// is handed out again ([`take_back_untaken_prompt`]); a task's is cancelled
-/// where it lies, for the task sends its prompt again by itself. What was
-/// handed back is dispatched at once when a runner is there.
+/// that no agent ever took — not counting `held`, the prompt the connection
+/// this answers is holding: it is where it should be, however early it was
+/// made. A person's goes back to the head of the queue and is handed out
+/// again ([`take_back_untaken_prompt`]); a task's is cancelled where it
+/// lies, for the task sends its prompt again by itself. What was handed back
+/// is dispatched at once when a runner is there.
 async fn take_back_untaken_prompts(
     state: &AppState,
     session_id: &str,
     connected_at: i64,
     since_created_at: i64,
+    held: Option<&str>,
 ) {
     let reason = "runner_restarted";
     let untaken = match state
@@ -1327,6 +1380,9 @@ async fn take_back_untaken_prompts(
     };
     let mut handed_back = false;
     for (message_id, local_id) in untaken {
+        if held == Some(message_id.as_str()) {
+            continue;
+        }
         if message_id.starts_with(TASK_PROMPT_PREFIX) {
             if let Err(err) = record_prompt_cancelled_as(
                 state,
@@ -1465,6 +1521,12 @@ async fn take_back_untaken_prompt(
 ///
 /// Only while `conn_id` is still the machine's connection: a newer connection
 /// that took over owns the machine (its hello reports the turns it runs).
+///
+/// `sent` is what the hub knows, not what the runner did: one it had accepted
+/// whose receipt went with the connection still runs, and the row put back
+/// here would hand it out a second time. It does not: the row is dropped
+/// when the turn is heard of and the queue gets to it
+/// ([`dispatch_next_queued_locked`]).
 pub async fn reclaim_unaccepted_prompts(state: &AppState, machine_id: &str, conn_id: u64) {
     let _gate = state.queue_gate.lock().await;
     let still_current = state

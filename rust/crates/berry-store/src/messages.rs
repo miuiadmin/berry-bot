@@ -985,6 +985,19 @@ impl Store {
             .collect()
     }
 
+    /// Whether an agent took the message already: the hub heard the
+    /// `turn.started` of the turn that runs it (`invoked_at` is written then,
+    /// and never moved). `false` when there is no such message.
+    pub async fn message_invoked(&self, session_id: &str, message_id: &str) -> Result<bool> {
+        let invoked: Option<Option<i64>> =
+            sqlx::query_scalar("SELECT invoked_at FROM messages WHERE session_id = ? AND id = ?")
+                .bind(session_id)
+                .bind(message_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(invoked.flatten().is_some())
+    }
+
     /// Prompts handed to a capability runner that never accepted them
     /// (`delivery_state = 'sent'`, `invoked_at IS NULL`) created at or after
     /// `since`, as `(id, local_id)`. A runner that advertises

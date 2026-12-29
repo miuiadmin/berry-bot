@@ -73,10 +73,15 @@ async fn hub_runner_mock_agent_roundtrip() {
     }
     assert!(subscribed, "client did not receive hub.subscribed");
 
-    // Start runner with the mock ACP agent.
+    // Start runner with the mock ACP agent, and wait until the hub has it:
+    // this is the round trip of a prompt sent to a machine that is there. One
+    // sent before the runner is up waits in the queue instead, goes out on
+    // its hello, and opens with `prompt.queued` — its own path, covered by
+    // berry-hub's `a_prompt_queued_while_the_machine_was_away_runs_once`.
     let _runner = spawn_runner(&bins, port, "m-e2e");
+    wait_machine_state(&http, &base_http, "m-e2e", true).await;
 
-    // Dispatch a prompt (retry only while runner is not yet online: 409).
+    // Dispatch a prompt.
     let mut dispatched = false;
     for _ in 0..80 {
         let resp = http
@@ -1372,6 +1377,156 @@ async fn wait_machine_state(http: &reqwest::Client, base_http: &str, machine: &s
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+}
+
+/// A prompt written while its machine is away waits in the queue and goes out
+/// on the runner's next hello — and runs once. The settling that follows that
+/// hello used to take it for a prompt the connection before never ran, since
+/// it was made before the hello that handed it out: `prompt.requeued`, and
+/// with the first run's end the copy put back went out, and the same prompt
+/// ran a second time (2026-12-29).
+#[tokio::test]
+async fn hub_runner_offline_prompt_runs_once() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL is not set");
+        return;
+    };
+    let Some(bins) = locate_binaries() else {
+        eprintln!("skip: binaries not built; run `cargo build --workspace` first");
+        db.cleanup().await;
+        return;
+    };
+
+    let port = free_port();
+    let _hub = spawn_hub(&bins, port, &db.url);
+    let base_http = format!("http://127.0.0.1:{port}");
+    if let Err(err) = wait_health(&base_http, Duration::from_secs(30)).await {
+        panic!("hub did not become healthy: {err}");
+    }
+
+    let http = reqwest::Client::new();
+    let resp = http
+        .post(format!("{base_http}/api/v1/sessions"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"machineId": "m-offline", "agent": "mock", "tag": "e2e"}))
+        .send()
+        .await
+        .expect("POST /sessions");
+    assert!(
+        resp.status().is_success(),
+        "create session status {}",
+        resp.status()
+    );
+    let created: Value = resp.json().await.expect("create session json");
+    let sid = created["session"]["id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+
+    let ws_url = format!("ws://127.0.0.1:{port}/ws/v1/client?token={CLIENT_TOKEN}");
+    let mut client_ws = ws_connect(&ws_url).await;
+    send_json(
+        &mut client_ws,
+        &json!({"id": "sub-1", "method": "client.subscribe", "params": {"sessionId": sid}}),
+    )
+    .await;
+    let mut subscribed = false;
+    for _ in 0..25 {
+        if let Some(frame) = recv_json(&mut client_ws, Duration::from_millis(300)).await
+            && frame["method"] == "hub.subscribed"
+        {
+            subscribed = true;
+            break;
+        }
+    }
+    assert!(subscribed, "client did not receive hub.subscribed");
+
+    // Nothing is connected for the machine: what the person wrote waits.
+    let resp = http
+        .post(format!("{base_http}/api/v1/sessions/{sid}/prompt"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({
+            "prompt": "while you were away",
+            "clientMessageId": "cm-offline",
+            "commandId": "cmd-offline"
+        }))
+        .send()
+        .await
+        .expect("POST prompt");
+    assert_eq!(
+        resp.status(),
+        reqwest::StatusCode::ACCEPTED,
+        "a prompt for a machine that is away is accepted"
+    );
+    let answer: Value = resp.json().await.expect("prompt json");
+    assert_eq!(answer["state"], "queued", "{answer}");
+
+    // The runner comes up, and the prompt runs once: it is not put back while
+    // the runner has it, and no second turn starts for it. Read on for two
+    // seconds past the turn's end, which is when the copy used to go out.
+    let _runner = spawn_runner(&bins, port, "m-offline");
+    let mut types: Vec<String> = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let mut ended_at: Option<tokio::time::Instant> = None;
+    while tokio::time::Instant::now() < deadline {
+        let wait = match ended_at {
+            Some(at) => Duration::from_secs(2).saturating_sub(at.elapsed()),
+            None => Duration::from_secs(10),
+        };
+        if wait.is_zero() {
+            break;
+        }
+        let Some(frame) = recv_json(&mut client_ws, wait).await else {
+            break;
+        };
+        if frame["method"] != "hub.event" {
+            continue;
+        }
+        let ty = frame["params"]["event"]["payload"]["type"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        if ty == "turn.ended" && ended_at.is_none() {
+            ended_at = Some(tokio::time::Instant::now());
+        }
+        types.push(ty);
+    }
+    assert!(ended_at.is_some(), "the turn never ended: {types:?}");
+    assert_eq!(
+        types.iter().filter(|t| *t == "turn.started").count(),
+        1,
+        "the prompt ran once: {types:?}"
+    );
+    assert_eq!(
+        types.iter().filter(|t| *t == "turn.ended").count(),
+        1,
+        "{types:?}"
+    );
+    assert!(
+        !types.iter().any(|t| t == "prompt.requeued"),
+        "the prompt was put back while the runner had it: {types:?}"
+    );
+    assert_eq!(
+        types.first().map(String::as_str),
+        Some("prompt.queued"),
+        "{types:?}"
+    );
+
+    // Nothing of it is left in the queue.
+    let queue: Value = http
+        .get(format!("{base_http}/api/v1/sessions/{sid}/queue"))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .expect("GET queue")
+        .json()
+        .await
+        .expect("queue json");
+    assert!(
+        queue["items"].as_array().is_none_or(<Vec<Value>>::is_empty),
+        "{queue}"
+    );
+    db.cleanup().await;
 }
 
 /// A runner that restarts does not reuse the identity of the turn it already
