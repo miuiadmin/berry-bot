@@ -28,6 +28,13 @@ const NOT_SETTINGS_KEYS = new Set([
     'berry.sessionLastSeen.v1', // stack: device-local per-session read watermark
     'berry-last-opened-session', // device-local row highlight memory (which session the user last opened)
     'berry_core_window_cache_rev', // device-local cache revision marker for the Rust core window cache
+    'berry_client_v1:', // BerryClient wasm localStorage prefix (device-local cached state + outbox)
+    'berry_core_served_schedules:', // device-local record of the scheduled rows each session's pages were served
+    'berry:shell-idle-reload-at', // device-local throttle timestamp for the shell's idle reload
+    'berry_client_core::BerryClient', // doc reference (Rust type name), not a storage key
+    'berry-client-core', // crate/package name in docs, not a storage key
+    'berry-web-core-bridge', // CORE_BRIDGE_CLIENT_VERSION value, not a storage key
+    'berry-task:', // hub prompt row id prefix for scheduled sends, not a storage key
     'berry-pin-in-progress-restored-v1', // stack: device-local one-time restore marker (not a setting)
     'berry:telemetry:device:v1', // telemetry SDK device identity (device-local, non-credential)
     'berry:telemetry:outbox:v1', // telemetry SDK failed-delivery outbox (device-local buffer)
