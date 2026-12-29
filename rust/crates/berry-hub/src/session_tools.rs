@@ -35,7 +35,11 @@ pub const LOCKED_MESSAGE: &str =
     "Session title is locked by the user. Only the user can unlock it.";
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/api/v1/sessions/{id}/title", put(set_title))
+    Router::new()
+        .route("/api/v1/sessions/{id}/title", put(set_title))
+        // The session's peer tools (P2) ride the same router, so the hub's
+        // main router needs no new line.
+        .merge(crate::peer_tools::router())
 }
 
 /// The agents that rename through a tool. Codex, Pi and the ACP agents hand

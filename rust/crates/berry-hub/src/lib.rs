@@ -33,6 +33,7 @@ pub mod session_ops;
 pub mod session_restarts;
 pub mod session_tasks;
 pub mod session_tasks_http;
+pub mod peer_tools;
 pub mod session_tools;
 pub mod session_view;
 pub mod state;

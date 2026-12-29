@@ -424,12 +424,15 @@ mod tests {
         .await
         .unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 3);
+        assert_eq!(tools.len(), 5);
         assert_eq!(tools[2]["name"], "change_title");
         assert_eq!(
             tools[2]["description"],
             session_tools::CHANGE_TITLE_DESCRIPTION_PER_TURN
         );
+        // The peer tools (P2) ride the same session token.
+        assert_eq!(tools[3]["name"], "list_peers");
+        assert_eq!(tools[4]["name"], "inspect_peer");
         let stock = handle(
             &json!({"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}),
             &with_tools(false),

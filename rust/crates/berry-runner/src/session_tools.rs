@@ -22,6 +22,20 @@ pub const MCP_SERVER: &str = "berry";
 /// The one tool: rename the session the agent is running in.
 pub const CHANGE_TITLE: &str = "change_title";
 
+/// Peer-session tools (P2): read the other sessions of this session's owner,
+/// so agents can collaborate. Read-only here; messaging / spawning come with
+/// their own gating. The hub pins the caller to its owner's namespace.
+pub const LIST_PEERS: &str = "list_peers";
+pub const INSPECT_PEER: &str = "inspect_peer";
+
+const LIST_PEERS_DESCRIPTION: &str = "List the other Berry Bot chat sessions of this session's owner \
+     (newest first, the current session excluded): id, name, agent, status, updatedAt. \
+     Use it to find a peer session to collaborate with.";
+
+const INSPECT_PEER_DESCRIPTION: &str = "Read one peer Berry Bot session of this session's owner: its \
+     summary (id, name, agent, status, cwd) and recent message snippets. Pass the peer's session id \
+     (from list_peers). Only sessions of the same owner are visible.";
+
 /// What the bridge is told of the hub's title rule: `1` when the agent is to
 /// rename at the end of every turn.
 pub const TITLE_PER_TURN_ENV: &str = "BERRY_TITLE_PER_TURN";
@@ -83,26 +97,63 @@ pub fn title_steer(tool: &str, per_turn: bool) -> String {
 
 /// The tools, as MCP lists them.
 pub fn tool_list(per_turn: bool) -> Vec<Value> {
-    vec![json!({
-        "name": CHANGE_TITLE,
-        "title": "Change Chat Title",
-        "description": change_title_description(per_turn),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "title": {
-                    "type": "string",
-                    "description": "The new title for the chat session"
-                }
-            },
-            "required": ["title"],
-            "additionalProperties": false
-        }
-    })]
+    vec![
+        json!({
+            "name": CHANGE_TITLE,
+            "title": "Change Chat Title",
+            "description": change_title_description(per_turn),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": {
+                        "type": "string",
+                        "description": "The new title for the chat session"
+                    }
+                },
+                "required": ["title"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": LIST_PEERS,
+            "title": "List Peer Sessions",
+            "description": LIST_PEERS_DESCRIPTION,
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "limit": {
+                        "type": "integer",
+                        "description": "Max sessions to return (default 30, max 100)"
+                    }
+                },
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": INSPECT_PEER,
+            "title": "Inspect Peer Session",
+            "description": INSPECT_PEER_DESCRIPTION,
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "sessionId": {
+                        "type": "string",
+                        "description": "The peer session's id (from list_peers)"
+                    },
+                    "messageLimit": {
+                        "type": "integer",
+                        "description": "Recent message page size (default 30, max 100)"
+                    }
+                },
+                "required": ["sessionId"],
+                "additionalProperties": false
+            }
+        }),
+    ]
 }
 
 pub fn is_session_tool(name: &str) -> bool {
-    name == CHANGE_TITLE
+    name == CHANGE_TITLE || name == LIST_PEERS || name == INSPECT_PEER
 }
 
 /// The title rule the runner put in the bridge's environment.
@@ -167,6 +218,31 @@ impl SessionHub {
         )
         .await
     }
+
+    /// The owner's other sessions, as the hub's peer route lists them.
+    async fn list_peers(&self, limit: i64) -> Result<Value, Refused> {
+        hub_request(
+            &self.hub,
+            &self.token,
+            reqwest::Method::GET,
+            &format!("/api/v1/peer/sessions?limit={limit}"),
+            None,
+        )
+        .await
+    }
+
+    /// One peer's summary and recent snippets, as the hub's peer route gives
+    /// them (a session of another owner is refused there, not here).
+    async fn inspect_peer(&self, id: &str, message_limit: i64) -> Result<Value, Refused> {
+        hub_request(
+            &self.hub,
+            &self.token,
+            reqwest::Method::GET,
+            &format!("/api/v1/peer/sessions/{id}?messageLimit={message_limit}"),
+            None,
+        )
+        .await
+    }
 }
 
 fn ok(text: String) -> Value {
@@ -179,23 +255,57 @@ fn fail(text: String) -> Value {
 
 /// Call one of the session's tools.
 pub async fn call(hub: &SessionHub, name: &str, arguments: &Value) -> Value {
-    if !is_session_tool(name) {
-        return fail(format!("Unknown tool: {name}"));
+    match name {
+        CHANGE_TITLE => {
+            let Some(title) = arguments
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|title| !title.is_empty())
+            else {
+                return fail("Title must not be empty".to_string());
+            };
+            if title.chars().count() > MAX_TITLE_CHARS {
+                return fail(format!(
+                    "Failed to change chat title: title must be at most {MAX_TITLE_CHARS} characters"
+                ));
+            }
+            rename_answer(title, hub.rename(title).await)
+        }
+        LIST_PEERS => {
+            let limit = int_arg(arguments, "limit", 30).clamp(1, 100);
+            peer_answer(hub.list_peers(limit).await)
+        }
+        INSPECT_PEER => {
+            let Some(id) = arguments
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+            else {
+                return fail("sessionId must not be empty".to_string());
+            };
+            let message_limit = int_arg(arguments, "messageLimit", 30).clamp(1, 100);
+            peer_answer(hub.inspect_peer(id, message_limit).await)
+        }
+        _ => fail(format!("Unknown tool: {name}")),
     }
-    let Some(title) = arguments
-        .get("title")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|title| !title.is_empty())
-    else {
-        return fail("Title must not be empty".to_string());
-    };
-    if title.chars().count() > MAX_TITLE_CHARS {
-        return fail(format!(
-            "Failed to change chat title: title must be at most {MAX_TITLE_CHARS} characters"
-        ));
+}
+
+/// An integer tool argument, falling back to `default` when absent or not a
+/// number.
+fn int_arg(arguments: &Value, key: &str, default: i64) -> i64 {
+    arguments.get(key).and_then(Value::as_i64).unwrap_or(default)
+}
+
+/// A peer tool's answer: the hub's JSON carried back as text the agent reads,
+/// or the hub's refusal in words.
+fn peer_answer(answer: Result<Value, Refused>) -> Value {
+    match answer {
+        Ok(value) => ok(value.to_string()),
+        Err(refused) if !refused.message.is_empty() => fail(refused.message),
+        Err(refused) => fail(format!("Peer tool failed: {refused}")),
     }
-    rename_answer(title, hub.rename(title).await)
 }
 
 /// What the agent is told, from what the hub answered: the words of the old
@@ -328,13 +438,35 @@ mod tests {
     #[test]
     fn the_tool_is_listed_with_the_rule_the_hub_stated() {
         let tools = tool_list(true);
-        assert_eq!(tools.len(), 1);
+        assert_eq!(tools.len(), 3);
         assert_eq!(tools[0]["name"], "change_title");
         assert_eq!(tools[0]["inputSchema"]["required"], json!(["title"]));
         assert_eq!(tools[0]["description"], CHANGE_TITLE_DESCRIPTION_PER_TURN);
         assert_eq!(tool_list(false)[0]["description"], CHANGE_TITLE_DESCRIPTION);
+        // The peer tools (P2) ride the same session token.
+        assert_eq!(tools[1]["name"], "list_peers");
+        assert_eq!(tools[2]["name"], "inspect_peer");
+        assert_eq!(tools[2]["inputSchema"]["required"], json!(["sessionId"]));
         assert!(is_session_tool("change_title"));
+        assert!(is_session_tool("list_peers"));
+        assert!(is_session_tool("inspect_peer"));
         assert!(!is_session_tool("bot_item"));
+    }
+
+    #[test]
+    fn peer_answers_carry_the_hub_json_or_its_refusal() {
+        let listed = peer_answer(Ok(json!({"sessions": [{"id": "s2", "name": "Other"}]})));
+        assert_eq!(listed["isError"], false);
+        assert!(listed["content"][0]["text"].as_str().unwrap().contains("s2"));
+        let refused = peer_answer(Err(Refused {
+            status: 404,
+            message: "session s9 not found".to_string(),
+            code: "session_not_found".to_string(),
+        }));
+        assert_eq!(refused["isError"], true);
+        assert!(refused["content"][0]["text"].as_str().unwrap().contains("not found"));
+        assert_eq!(int_arg(&json!({"limit": 50}), "limit", 30), 50);
+        assert_eq!(int_arg(&json!({}), "limit", 30), 30);
     }
 
     #[test]
