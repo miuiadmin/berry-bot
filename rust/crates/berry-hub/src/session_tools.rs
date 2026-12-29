@@ -18,7 +18,7 @@
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
-use axum::routing::put;
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use berry_protocol::{BerryEventPayload, SessionTools};
 use berry_store::{SessionRow, StoreError};
@@ -37,9 +37,98 @@ pub const LOCKED_MESSAGE: &str =
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/sessions/{id}/title", put(set_title))
+        // The session's own tools (P2): its background jobs, and a notification
+        // to its owner. Self-only — the caller is the session its token names.
+        .route("/api/v1/session-tools/jobs", get(list_jobs))
+        .route("/api/v1/session-tools/notify", post(send_notify))
         // The session's peer tools (P2) ride the same router, so the hub's
         // main router needs no new line.
         .merge(crate::peer_tools::router())
+}
+
+/// The session a session-tools token names, or a refusal: these routes are
+/// the session's own, so a caller that is not a session has no place here.
+async fn session_caller(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<(crate::auth::Caller, String), ApiError> {
+    let caller = resolve_caller(state, bearer_from_headers(headers).as_deref()).await?;
+    let Some(id) = caller.session_id().map(str::to_string) else {
+        return Err(ApiError::forbidden(
+            "session_tools_only",
+            "this route is for a session's own token",
+        ));
+    };
+    Ok((caller, id))
+}
+
+/// `GET /api/v1/session-tools/jobs` -> `{tasks: [...]}` — the session's own
+/// background jobs (the same DTO the web's task list uses).
+async fn list_jobs(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let (caller, id) = session_caller(&state, &headers).await?;
+    let session = crate::http::fetch_session_for_caller(&state, &caller, &id).await?;
+    let rows = state
+        .store
+        .list_session_tasks(&id)
+        .await
+        .map_err(ApiError::from_store)?;
+    let tasks: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            serde_json::to_value(crate::session_tasks::task_dto(
+                row,
+                session.title.as_deref(),
+            ))
+            .unwrap_or_else(|_| json!({}))
+        })
+        .collect();
+    Ok(Json(json!({ "tasks": tasks })))
+}
+
+#[derive(Deserialize)]
+struct NotifyRequest {
+    message: String,
+    title: Option<String>,
+}
+
+/// `POST /api/v1/session-tools/notify` body `{message, title?}` -> `{ok}`.
+/// Sends the session's owner a notification through the hub's configured
+/// channels (webhook / Telegram / ServerChan), queued like an event's.
+async fn send_notify(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Result<Json<NotifyRequest>, JsonRejection>,
+) -> Result<Json<Value>, ApiError> {
+    let (_caller, id) = session_caller(&state, &headers).await?;
+    let req = crate::http::parse_json(body)?;
+    let message = req.message.trim();
+    if message.is_empty() {
+        return Err(ApiError::bad_request(
+            "invalid_message",
+            "message must not be empty",
+        ));
+    }
+    let Some(notifier) = state.notifier.as_ref() else {
+        return Ok(Json(json!({
+            "ok": false,
+            "reason": "no notification channel is configured on this hub",
+        })));
+    };
+    let title = req
+        .title
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| "Berry agent".to_string());
+    notifier.notify_text_detached(
+        crate::notify::Sinks::All,
+        "agent",
+        &title,
+        &format!("[{id}] {message}"),
+    );
+    Ok(Json(json!({ "ok": true })))
 }
 
 /// The agents that rename through a tool. Codex, Pi and the ACP agents hand

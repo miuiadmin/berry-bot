@@ -424,7 +424,7 @@ mod tests {
         .await
         .unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 6);
+        assert_eq!(tools.len(), 8);
         assert_eq!(tools[2]["name"], "change_title");
         assert_eq!(
             tools[2]["description"],
@@ -434,6 +434,8 @@ mod tests {
         assert_eq!(tools[3]["name"], "list_peers");
         assert_eq!(tools[4]["name"], "inspect_peer");
         assert_eq!(tools[5]["name"], "ping_peer");
+        assert_eq!(tools[6]["name"], "session_job");
+        assert_eq!(tools[7]["name"], "notify");
         let stock = handle(
             &json!({"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}),
             &with_tools(false),

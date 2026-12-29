@@ -28,6 +28,8 @@ pub const CHANGE_TITLE: &str = "change_title";
 pub const LIST_PEERS: &str = "list_peers";
 pub const INSPECT_PEER: &str = "inspect_peer";
 pub const PING_PEER: &str = "ping_peer";
+pub const SESSION_JOB: &str = "session_job";
+pub const NOTIFY: &str = "notify";
 
 const LIST_PEERS_DESCRIPTION: &str = "List the other Berry Bot chat sessions of this session's owner \
      (newest first, the current session excluded): id, name, agent, status, updatedAt. \
@@ -41,6 +43,13 @@ const PING_PEER_DESCRIPTION: &str = "Send a message to a peer Berry Bot session 
      (pass its sessionId from list_peers). The message is delivered as a prompt to that session — queued \
      if it is mid-turn, dispatched otherwise — and shows in its chat. Use it to collaborate, hand off work, \
      or ask a peer agent a question. You cannot message your own session this way.";
+
+const SESSION_JOB_DESCRIPTION: &str = "List this Berry Bot session's own background jobs / scheduled tasks \
+     (kind, text, status, schedule, runs). Use it to check what recurring or background work this session has.";
+
+const NOTIFY_DESCRIPTION: &str = "Send the user a notification through the hub's configured channels \
+     (webhook / Telegram / ServerChan). Use it sparingly for something the user should know now — a finished \
+     long task, a blocker needing their decision — not for routine progress. Pass a short title and the message.";
 
 /// What the bridge is told of the hub's title rule: `1` when the agent is to
 /// rename at the end of every turn.
@@ -175,11 +184,46 @@ pub fn tool_list(per_turn: bool) -> Vec<Value> {
                 "additionalProperties": false
             }
         }),
+        json!({
+            "name": SESSION_JOB,
+            "title": "List Session Jobs",
+            "description": SESSION_JOB_DESCRIPTION,
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": NOTIFY,
+            "title": "Notify User",
+            "description": NOTIFY_DESCRIPTION,
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "message": {
+                        "type": "string",
+                        "description": "The notification message"
+                    },
+                    "title": {
+                        "type": "string",
+                        "description": "Short notification title (optional)"
+                    }
+                },
+                "required": ["message"],
+                "additionalProperties": false
+            }
+        }),
     ]
 }
 
 pub fn is_session_tool(name: &str) -> bool {
-    name == CHANGE_TITLE || name == LIST_PEERS || name == INSPECT_PEER || name == PING_PEER
+    name == CHANGE_TITLE
+        || name == LIST_PEERS
+        || name == INSPECT_PEER
+        || name == PING_PEER
+        || name == SESSION_JOB
+        || name == NOTIFY
 }
 
 /// The title rule the runner put in the bridge's environment.
@@ -282,6 +326,35 @@ impl SessionHub {
         )
         .await
     }
+
+    /// This session's own background jobs, as the hub's session-tools route
+    /// lists them.
+    async fn session_jobs(&self) -> Result<Value, Refused> {
+        hub_request(
+            &self.hub,
+            &self.token,
+            reqwest::Method::GET,
+            "/api/v1/session-tools/jobs",
+            None,
+        )
+        .await
+    }
+
+    /// Send the user a notification through the hub's channels.
+    async fn notify(&self, message: &str, title: Option<&str>) -> Result<Value, Refused> {
+        let mut body = json!({ "message": message });
+        if let Some(title) = title {
+            body["title"] = json!(title);
+        }
+        hub_request(
+            &self.hub,
+            &self.token,
+            reqwest::Method::POST,
+            "/api/v1/session-tools/notify",
+            Some(&body),
+        )
+        .await
+    }
 }
 
 fn ok(text: String) -> Value {
@@ -345,6 +418,23 @@ pub async fn call(hub: &SessionHub, name: &str, arguments: &Value) -> Value {
                 return fail("message must not be empty".to_string());
             };
             peer_answer(hub.ping_peer(id, message).await)
+        }
+        SESSION_JOB => peer_answer(hub.session_jobs().await),
+        NOTIFY => {
+            let Some(message) = arguments
+                .get("message")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|m| !m.is_empty())
+            else {
+                return fail("message must not be empty".to_string());
+            };
+            let title = arguments
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|t| !t.is_empty());
+            peer_answer(hub.notify(message, title).await)
         }
         _ => fail(format!("Unknown tool: {name}")),
     }
@@ -496,7 +586,7 @@ mod tests {
     #[test]
     fn the_tool_is_listed_with_the_rule_the_hub_stated() {
         let tools = tool_list(true);
-        assert_eq!(tools.len(), 4);
+        assert_eq!(tools.len(), 6);
         assert_eq!(tools[0]["name"], "change_title");
         assert_eq!(tools[0]["inputSchema"]["required"], json!(["title"]));
         assert_eq!(tools[0]["description"], CHANGE_TITLE_DESCRIPTION_PER_TURN);
@@ -507,10 +597,15 @@ mod tests {
         assert_eq!(tools[2]["inputSchema"]["required"], json!(["sessionId"]));
         assert_eq!(tools[3]["name"], "ping_peer");
         assert_eq!(tools[3]["inputSchema"]["required"], json!(["sessionId", "message"]));
+        assert_eq!(tools[4]["name"], "session_job");
+        assert_eq!(tools[5]["name"], "notify");
+        assert_eq!(tools[5]["inputSchema"]["required"], json!(["message"]));
         assert!(is_session_tool("change_title"));
         assert!(is_session_tool("list_peers"));
         assert!(is_session_tool("inspect_peer"));
         assert!(is_session_tool("ping_peer"));
+        assert!(is_session_tool("session_job"));
+        assert!(is_session_tool("notify"));
         assert!(!is_session_tool("bot_item"));
     }
 
