@@ -1,4 +1,5 @@
 import { type CSSProperties, useRef, type ReactNode } from 'react'
+import { useRenderTiming } from '@/hooks/useRenderTiming'
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard'
 import { useCodeWrap } from '@/hooks/useCodeWrap'
 import { useShikiHighlightedLines, splitCodeLines } from '@/lib/shiki'
@@ -10,6 +11,27 @@ const DEFAULT_COLLAPSE_LINE_THRESHOLD = 18
 const DEFAULT_COLLAPSE_CHAR_THRESHOLD = 1800
 const DEFAULT_COLLAPSED_HEIGHT = 260
 const DEFAULT_SCROLL_HEIGHT = 420
+// A collapsed block shows a fixed-height window with no expansion control;
+// rendering thousands of hidden rows below it is pure mount cost.
+const COLLAPSED_RENDER_LINES = 32
+function codeLineCount(code: string): number {
+    const trimmed = code.endsWith('\n') ? code.slice(0, -1) : code
+    let lines = 1
+    for (let at = trimmed.indexOf('\n'); at >= 0; at = trimmed.indexOf('\n', at + 1)) lines += 1
+    return lines
+}
+function codeLinePrefix(code: string, maxLines: number): string {
+    const trimmed = code.endsWith('\n') ? code.slice(0, -1) : code
+    let lines = 0
+    let pos = 0
+    while (lines < maxLines) {
+        const next = trimmed.indexOf('\n', pos)
+        if (next < 0) return trimmed
+        lines += 1
+        pos = next + 1
+    }
+    return trimmed.slice(0, Math.max(0, pos - 1))
+}
 function shouldCollapseCode(code: string, lineThreshold: number, charThreshold: number): boolean {
     if (code.length > charThreshold) return true
     return code.split('\n').length > lineThreshold
@@ -52,12 +74,18 @@ export function CodeBlock(props: {
     const { codeWrap, setCodeWrap } = useCodeWrap()
     // The block's own element: highlighting waits until it is near the thread viewport.
     const hostRef = useRef<HTMLDivElement>(null)
-    const highlightedLines = useShikiHighlightedLines(props.code, props.language, hostRef)
     const isCollapsed = Boolean(props.collapseLongContent) && shouldCollapseCode(
         props.code,
         props.collapseLineThreshold ?? DEFAULT_COLLAPSE_LINE_THRESHOLD,
         props.collapseCharThreshold ?? DEFAULT_COLLAPSE_CHAR_THRESHOLD
     )
+    useRenderTiming(
+        'codeblock_render',
+        `${props.code.length}:${props.language ?? ''}:${isCollapsed}`,
+        () => ({ chars: props.code.length, collapsed: isCollapsed }),
+    )
+    const visibleCode = isCollapsed ? codeLinePrefix(props.code, COLLAPSED_RENDER_LINES) : props.code
+    const highlightedLines = useShikiHighlightedLines(visibleCode, props.language, hostRef)
     const collapsedHeight = props.collapsedHeight ?? DEFAULT_COLLAPSED_HEIGHT
     const scrollHeight = props.maxHeight ?? DEFAULT_SCROLL_HEIGHT
     const codeTextClass = props.size === 'comfortable'
@@ -74,10 +102,11 @@ export function CodeBlock(props: {
     // `highlightedLines` (one ReactNode per line) is null while shiki is
     // pending or for unsupported languages; fall back to the raw code split
     // on newlines using the same normalization, so line numbers match.
-    const fallbackLines = splitCodeLines(props.code)
+    const fallbackLines = splitCodeLines(visibleCode)
     const codeLines: ReactNode[] = highlightedLines ?? fallbackLines
     const firstLine = props.startLineNumber ?? 1
-    const lineNumberWidth = Math.max(String(firstLine + codeLines.length - 1).length, 3)
+    const totalLines = isCollapsed ? codeLineCount(props.code) : codeLines.length
+    const lineNumberWidth = Math.max(String(firstLine + totalLines - 1).length, 3)
     const label = formatCodeLabel(props.language, props.title)
     // First track sizes to the line-number column; the code column takes the
     // rest. When wrapped the code column is capped to the container width

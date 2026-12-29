@@ -21,6 +21,7 @@ import { preprocessMarkdownSource } from '@/lib/remark-repair-tables'
 import { SyntaxHighlighter } from '@/components/assistant-ui/shiki-highlighter'
 import type { CodeHeaderProps, SyntaxHighlighterProps } from '@assistant-ui/react-markdown'
 import { cn } from '@/lib/utils'
+import { useRenderTiming } from '@/hooks/useRenderTiming'
 
 interface MarkdownRendererProps {
     content: string
@@ -145,6 +146,11 @@ function MarkdownContent(props: MarkdownRendererProps) {
 }
 
 export function MarkdownRenderer(props: MarkdownRendererProps) {
+    useRenderTiming(
+        'markdown_render',
+        `${props.content.length}:${props.content.slice(0, 24)}:${props.content.slice(-24)}`,
+        () => ({ chars: props.content.length, standalone: props.standalone === true }),
+    )
     if (props.standalone) {
         return <StandaloneMarkdownContent {...props} />
     }
