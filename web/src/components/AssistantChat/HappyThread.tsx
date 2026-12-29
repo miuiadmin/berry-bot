@@ -665,8 +665,8 @@ type ThreadMessageComponents = ComponentProps<typeof ThreadPrimitive.Unstable_Me
  * data layer is untouched. Rows below are appended/streamed into the tail as
  * usual.
  */
-export const THREAD_RENDER_WINDOW_ROWS = 60
-export const THREAD_RENDER_WINDOW_STEP = 60
+export const THREAD_RENDER_WINDOW_ROWS = 40
+export const THREAD_RENDER_WINDOW_STEP = 40
 export const THREAD_RENDER_PRELOAD_PX = 900
 const THREAD_RENDER_REVEAL_LEAD = 8
 const THREAD_RENDER_EXPAND_GAP_MS = 60
