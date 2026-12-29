@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest'
 import {
     announceActivatedShell,
     decideClientAction,
+    decideIdleShellReload,
     decideShellReaction,
     personIsComposing,
     runningShellEntry,
     shellEntryOf,
+    SHELL_IDLE_RELOAD_COOLDOWN_MS,
     SHELL_ACTIVATED,
     type PageVisibility,
     type ShellClientLike,
@@ -69,6 +71,27 @@ describe('a page told that another shell is now served', () => {
             field.remove()
         }
         expect(personIsComposing(document)).toBe(false)
+    })
+})
+
+describe('idle auto reload of a page in view', () => {
+    const now = 10_000_000
+
+    it('schedules only for a visible page that is not being written in', () => {
+        expect(decideIdleShellReload({ visibility: 'visible', composing: false, lastAutoReloadAt: null, now })).toBe('schedule')
+        expect(decideIdleShellReload({ visibility: 'visible', composing: true, lastAutoReloadAt: null, now })).toBe('skip')
+        expect(decideIdleShellReload({ visibility: 'hidden', composing: false, lastAutoReloadAt: null, now })).toBe('skip')
+    })
+
+    it('keeps the banner instead of reloading again within the cooldown', () => {
+        expect(decideIdleShellReload({
+            visibility: 'visible', composing: false,
+            lastAutoReloadAt: now - SHELL_IDLE_RELOAD_COOLDOWN_MS + 1_000, now,
+        })).toBe('skip')
+        expect(decideIdleShellReload({
+            visibility: 'visible', composing: false,
+            lastAutoReloadAt: now - SHELL_IDLE_RELOAD_COOLDOWN_MS - 1_000, now,
+        })).toBe('schedule')
     })
 })
 

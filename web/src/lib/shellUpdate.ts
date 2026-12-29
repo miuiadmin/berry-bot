@@ -82,6 +82,29 @@ export function decideShellReaction(context: {
 }
 
 export type ClientAction = 'leave' | 'reload' | 'tell'
+/** Whether an in-view page should bring itself over to the new shell once
+ *  it has been idle: a visible page does not reload mid-sentence, and is not
+ *  left on an old shell forever after a deploy either. */
+export const SHELL_IDLE_RELOAD_DELAY_MS = 20_000
+/** At most one automatic shell reload in this window per tab; later deploys
+ *  while the tab stays open keep offering the banner instead of reloading
+ *  again and again. */
+export const SHELL_IDLE_RELOAD_COOLDOWN_MS = 10 * 60_000
+
+export function decideIdleShellReload(context: {
+    visibility: DocumentVisibilityState
+    composing: boolean
+    lastAutoReloadAt: number | null
+    now: number
+}): 'schedule' | 'skip' {
+    if (context.visibility !== 'visible') return 'skip'
+    if (context.composing) return 'skip'
+    if (context.lastAutoReloadAt !== null
+        && context.now - context.lastAutoReloadAt < SHELL_IDLE_RELOAD_COOLDOWN_MS) {
+        return 'skip'
+    }
+    return 'schedule'
+}
 /** Whether a page is in view (`DocumentVisibilityState` under either lib, the page's and the worker's). */
 export type PageVisibility = 'hidden' | 'visible'
 
