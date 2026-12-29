@@ -3664,11 +3664,34 @@ pub async fn dispatch_cancel(
     reason: Option<&str>,
 ) -> Result<CommandResponse, ApiError> {
     let session = fetch_session_for_caller(state, caller, session_id).await?;
-    let runner = runner_sender_for_session(state, &session).await?;
     let command_id = match command_id {
         Some(id) if !id.trim().is_empty() => id.to_string(),
         _ => state.gen_id("cmd"),
     };
+    // Machine present but no runner connected: nobody can take a cancel
+    // frame, so the hub ends the active turn itself (user stop) and settles
+    // the command row. A namespace/agent mismatch still refuses.
+    let machine_id = session
+        .machine_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty());
+    if let Some(machine_id) = machine_id {
+        let online = state.runners.read().await.contains_key(machine_id);
+        if !online {
+            crate::queue::note_client_stopped_active_turn(state, session_id).await;
+            crate::queue::cancel_active_turn_offline(state, session_id).await;
+            record_command(state, &command_id, session_id, "cancel").await;
+            crate::queue::finish_command_locally(state, &command_id, "applied", None).await;
+            crate::list_changes::note(state, &session.namespace, session_id, "turn").await;
+            return Ok(CommandResponse {
+                command_id,
+                state: "dispatched".to_string(),
+                error: None,
+            });
+        }
+    }
+    let runner = runner_sender_for_session(state, &session).await?;
     let active_turn_id = crate::queue::active_turn(state, session_id)
         .await
         .and_then(|turn| turn.turn_id);

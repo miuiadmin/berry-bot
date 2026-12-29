@@ -2510,7 +2510,9 @@ export function subscribeCoreEvents(options: CoreEventSubscriptionOptions): Core
 
     if (heartbeatMs > 0) {
         const timer = setInterval(() => {
-            emitNet({ type: 'heartbeat', data: { timestamp: now() } } as unknown as SyncEvent)
+            // The core has no hub heartbeat timestamp; do not feed the local
+            // clock into HubClock.observe (that poisons server-time claims).
+            emitNet({ type: 'heartbeat', data: {} } as unknown as SyncEvent)
         }, heartbeatMs)
         cleanups.push(() => clearInterval(timer))
     }

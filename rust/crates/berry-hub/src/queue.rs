@@ -990,6 +990,19 @@ pub const SUSPENDED_TURN_MAX_MS: i64 = 10 * 60 * 1000;
 /// they are, for the machine's next runner. Takes no queue lock: callers
 /// run the queue's own next steps.
 async fn end_turns(state: &AppState, turns: Vec<(String, ActiveTurn)>, reason: &str, said: &str) {
+    end_turns_as(state, turns, "error", reason, said).await;
+}
+
+/// End turns from the hub's side with an explicit outcome: `error` carries
+/// `said` as its error text; `cancelled` is a user stop that could not reach
+/// an offline runner.
+async fn end_turns_as(
+    state: &AppState,
+    turns: Vec<(String, ActiveTurn)>,
+    outcome: &str,
+    reason: &str,
+    said: &str,
+) {
     let mut ended: Vec<(String, BerryEvent)> = Vec::new();
     for (session_id, turn) in turns {
         let now = now_ms();
@@ -1001,11 +1014,11 @@ async fn end_turns(state: &AppState, turns: Vec<(String, ActiveTurn)>, reason: &
                 turn.turn_id.clone().unwrap_or_default()
             ),
             BerryEventPayload::TurnEnded {
-                outcome: "error".to_string(),
+                outcome: outcome.to_string(),
                 stop_reason: Some(reason.to_string()),
                 num_turns: None,
                 duration_ms: Some((now - turn.started_at_ms).max(0)),
-                error: Some(said.to_string()),
+                error: (outcome == "error").then(|| said.to_string()),
             },
         );
         event.turn_id = turn.turn_id.clone();
@@ -1050,7 +1063,49 @@ pub async fn abandon_active_turn(state: &AppState, session_id: &str, reason: &st
     }
 }
 
-/// A turn whose runner's connection went away is not ended by a timer: a
+/// Stop a session's active turn when its machine's runner is offline: the
+/// hub is the only one left to end it. The turn's end is a user stop
+/// (`cancelled`), not a failure, and no runner receipt is awaited; the cancel
+/// command is settled by the caller.
+pub async fn cancel_active_turn_offline(state: &AppState, session_id: &str) {
+    let turn = state.active_turns.write().await.remove(session_id);
+    state.stale_turns.write().await.remove(session_id);
+    if let Some(turn) = turn {
+        end_turns_as(
+            state,
+            vec![(session_id.to_string(), turn)],
+            "cancelled",
+            "cancelled",
+            "cancelled while the runner was offline",
+        )
+        .await;
+    }
+}
+
+/// Settle a hub-recorded command's ledger row without a runner receipt (the
+/// hub itself performed it, e.g. an offline cancel).
+pub(crate) async fn finish_command_locally(
+    state: &AppState,
+    command_id: &str,
+    result_state: &str,
+    error: Option<&berry_protocol::RpcError>,
+) {
+    let error_json = error.and_then(|e| serde_json::to_string(e).ok());
+    let res = sqlx::query(
+        "UPDATE commands SET state = ?, error = ?, updated_at = ? WHERE command_id = ?",
+    )
+    .bind(result_state)
+    .bind(&error_json)
+    .bind(now_ms())
+    .bind(command_id)
+    .execute(state.store.pool())
+    .await;
+    if let Err(err) = res {
+        tracing::warn!(error = %err, command_id = %command_id, "failed to settle a locally handled command");
+    }
+}
+
+/// A turn whose runner's connection went away is not ended by a timer:/// A turn whose runner's connection went away is not ended by a timer: a
 /// real long turn (a workflow running for hours) can outlive any fixed
 /// silence. It stays suspended until the runner comes back and reports
 /// whether it still runs it ([`end_turns_the_runner_no_longer_runs`]) — or
