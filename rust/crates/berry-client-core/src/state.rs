@@ -1361,7 +1361,8 @@ impl SessionState {
 
             // ---- usage ---------------------------------------------------
             UsageUpdated { usage } => {
-                self.usage = Some(usage.clone());
+                let slot = self.usage.get_or_insert_with(UsageRecord::default);
+                slot.merge_update(usage);
                 changes.push(StateChange::UsageChanged {
                     session_id: self.session_id.clone(),
                 });

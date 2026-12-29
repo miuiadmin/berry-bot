@@ -846,15 +846,17 @@ impl BackgroundState {
     /// hub already holds their outcome); a snapshot seen before is forgotten.
     pub fn carry_running(&mut self, previous: &mut BackgroundState) {
         for (id, task) in previous.tasks.drain() {
-            if matches!(
-                task.status.as_str(),
-                "running" | "monitoring" | "waiting" | "blocked" | "unknown"
-            ) {
+            if task_is_live(&task) {
                 self.tasks.insert(id, task);
             }
         }
         self.last_snapshot = None;
         self.handed_off.clear();
+    }
+
+    /// Whether any task is still live (running/monitoring/waiting/blocked/unknown).
+    pub fn has_live(&self) -> bool {
+        self.tasks.values().any(task_is_live)
     }
 
     /// End of turn / process: every unfinished task becomes `background.lost`.
@@ -883,6 +885,14 @@ impl BackgroundState {
         }
         out
     }
+}
+
+/// A task with no terminal outcome yet.
+fn task_is_live(task: &BackgroundTaskRecord) -> bool {
+    matches!(
+        task.status.as_str(),
+        "running" | "monitoring" | "waiting" | "blocked" | "unknown"
+    )
 }
 
 fn merge_task(existing: &mut BackgroundTaskRecord, incoming: &BackgroundTaskRecord) {

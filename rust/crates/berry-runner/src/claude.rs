@@ -1926,7 +1926,11 @@ pub fn parse_claude_line_at(
                                     context_tokens: context.or(state.last_call_context_tokens),
                                     context_window: None,
                                     model: state.model.clone(),
-                                    basis: Some("last_call".to_string()),
+                                    // A live reading of the message being
+                                    // streamed, not a settled amount: the
+                                    // turn's accounting row is the `result`'s
+                                    // `turn` record (MF-05).
+                                    basis: Some("live".to_string()),
                                     message_id: state.current_message_id.clone(),
                                     ..Default::default()
                                 };

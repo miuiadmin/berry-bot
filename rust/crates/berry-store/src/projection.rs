@@ -748,7 +748,8 @@ impl SessionStateProjection {
 
             // ---- usage ---------------------------------------------------
             UsageUpdated { usage } => {
-                self.usage = Some(usage.clone());
+                let slot = self.usage.get_or_insert_with(UsageRecord::default);
+                slot.merge_update(usage);
             }
             UsageThinking {
                 tokens,

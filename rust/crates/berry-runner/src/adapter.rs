@@ -464,6 +464,13 @@ pub trait AgentAdapter: Send + Sync {
     }
     /// Forget anything cached for a session the hub dropped.
     fn forget_session(&self, _session_id: &str) {}
+    /// Sessions this adapter still has a background task running for, even
+    /// with no turn on them (a warm process keeps its jobs across turns).
+    /// The hub keeps those sessions' background tasks alive across a
+    /// reconnect when the runner's hello names them.
+    fn background_sessions(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// Put a prompt into the running turn's next step (DSH's `agent.steer`).
     /// Err with a reason when this adapter has no live steer channel; the hub
     /// then falls back to cancelling and starting a new turn.

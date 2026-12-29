@@ -3534,6 +3534,20 @@ fn handle_usage_update(update: &Value, ctx: &ReaderCtx) {
         .and_then(|v| v.as_i64());
     let cost_usd = update.get("cost").and_then(Value::as_f64);
     let provider_usage = input_tokens > 0 || output_tokens > 0 || cache_read.is_some();
+    // A context reading and a provider usage notice travel different channels
+    // with no order between them (MF-06): a missing context figure never
+    // erases the one already known, and the emitted record carries the
+    // combined view so neither reading wipes the other's fields.
+    let (context_tokens, context_window) = {
+        let mut state = lock_or_recover(&ctx.state);
+        if let Some(used) = used {
+            state.context_tokens = Some(used);
+        }
+        if let Some(size) = size {
+            state.context_window = Some(size);
+        }
+        (state.context_tokens, state.context_window)
+    };
     let usage = UsageRecord {
         input_tokens,
         output_tokens,
@@ -3542,8 +3556,8 @@ fn handle_usage_update(update: &Value, ctx: &ReaderCtx) {
         thought_tokens: None,
         cache_read_tokens: cache_read,
         cache_creation_tokens: cache_creation,
-        context_tokens: used,
-        context_window: size,
+        context_tokens,
+        context_window,
         model: update
             .get("model")
             .and_then(Value::as_str)
@@ -3557,11 +3571,6 @@ fn handle_usage_update(update: &Value, ctx: &ReaderCtx) {
         estimated: Some(!provider_usage),
         ..Default::default()
     };
-    {
-        let mut state = lock_or_recover(&ctx.state);
-        state.context_tokens = used;
-        state.context_window = size;
-    }
     let _ = ctx
         .events
         .send(AdapterEvent::new(BerryEventPayload::UsageUpdated { usage }));
@@ -3943,6 +3952,16 @@ impl AgentAdapter for AcpAdapter {
         if let Some(warm) = warm {
             retire_warm(warm);
         }
+    }
+
+    fn background_sessions(&self) -> Vec<String> {
+        let mut sessions: Vec<String> = lock_or_recover(&self.warm)
+            .iter()
+            .filter(|(_, warm)| lock_or_recover(&warm.state).background.has_live())
+            .map(|(session_id, _)| session_id.clone())
+            .collect();
+        sessions.sort();
+        sessions
     }
 
     async fn steer(&self, session_id: &str, prompt: &str) -> Result<(), String> {

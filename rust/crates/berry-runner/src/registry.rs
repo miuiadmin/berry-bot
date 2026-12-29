@@ -173,6 +173,26 @@ impl AgentRegistry {
         }
     }
 
+    /// Sessions any adapter still keeps background work for, with no turn on
+    /// them: what the runner names in its hello so the hub does not tombstone
+    /// those tasks on a reconnect.
+    pub fn background_sessions(&self) -> Vec<String> {
+        let adapters: Vec<Arc<dyn AgentAdapter>> = self
+            .adapters
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .values()
+            .cloned()
+            .collect();
+        let mut sessions: Vec<String> = adapters
+            .iter()
+            .flat_map(|adapter| adapter.background_sessions())
+            .collect();
+        sessions.sort();
+        sessions.dedup();
+        sessions
+    }
+
     /// The adapter for an agent this runner serves, built on first use.
     pub fn adapter(&self, agent: &str) -> Result<Arc<dyn AgentAdapter>, String> {
         let mut adapters = self.adapters.lock().unwrap_or_else(|err| err.into_inner());

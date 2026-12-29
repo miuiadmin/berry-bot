@@ -163,6 +163,19 @@ fn push_filters(sql: &mut String, binds: &mut Vec<BindValue>, filter: &UsageFilt
     }
 }
 
+/// The accounting contract: `/api/v1/usage` sums what a step or turn
+/// consumed. Rows that only report a live reading of the message being
+/// streamed (`live`), a context-size reading (`context`), an estimate
+/// (`estimate`) or a thread-wide running total (`cumulative`) are readings,
+/// not consumption — summing them counts the same tokens again (Claude
+/// message deltas + result; Codex thread totals; DSH context updates).
+fn accounting_predicate() -> String {
+    let basis = jf("basis");
+    format!(
+        "COALESCE(JSON_UNQUOTE(CASE WHEN JSON_TYPE({basis}) = 'NULL' THEN NULL ELSE {basis} END), '')          NOT IN ('live','context','estimate','cumulative')"
+    )
+}
+
 fn from_and_where(filter: &UsageFilter) -> (String, Vec<BindValue>) {
     let mut sql = String::from(" FROM session_events e");
     if filter.namespace.is_some() {
@@ -170,6 +183,8 @@ fn from_and_where(filter: &UsageFilter) -> (String, Vec<BindValue>) {
     }
     sql.push_str(" WHERE e.event_type = 'usage.updated' AND ");
     sql.push_str(&usage_validity_predicate());
+    sql.push_str(" AND ");
+    sql.push_str(&accounting_predicate());
     let mut binds = Vec::new();
     push_filters(&mut sql, &mut binds, filter);
     (sql, binds)

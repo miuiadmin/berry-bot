@@ -529,6 +529,9 @@ async fn run_once_inner(
     // The turns still running from before this connection: the hub keeps
     // queuing prompts behind them instead of taking the session for idle.
     let running = shared.running_turns().await;
+    // Sessions with a warm agent's background jobs still running even with no
+    // turn on them: a reconnect must not tombstone them.
+    let background_sessions = shared.registry.background_sessions();
     // What this runner is: the hash of its own executable, for the hub to
     // know which build it runs and whether to send it to another.
     let build_sha = tokio::task::spawn_blocking(crate::upgrade::own_sha)
@@ -593,6 +596,9 @@ async fn run_once_inner(
                 // Always present: this runner keeps its turns across a
                 // reconnect (an empty list means none are running now).
                 active_turns: Some(running),
+                // Always present too: sessions whose warm process still runs
+                // background tasks outside any turn (possibly empty).
+                background_sessions: Some(background_sessions),
                 // This machine carries model calls to gateways the hub itself
                 // cannot reach (`hub.relay_open`).
                 relays_model_calls: Some(true),
