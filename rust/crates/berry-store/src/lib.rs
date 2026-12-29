@@ -10,6 +10,7 @@ mod auth;
 mod bind;
 mod bots;
 mod catalog;
+mod checkpoints;
 mod devices;
 mod drafts;
 mod error;

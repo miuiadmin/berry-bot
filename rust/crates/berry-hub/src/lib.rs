@@ -19,6 +19,7 @@ pub mod http_guard;
 pub mod list_changes;
 pub mod machine_local;
 pub mod maintenance;
+pub mod mcp_http;
 pub mod model_catalog;
 pub mod model_catalog_http;
 pub mod model_keys;

@@ -303,7 +303,8 @@ async fn accepted_prompt_alerts_replay_lag_is_excluded_and_cancel_clears_queued(
          channel, origin, source_seq, timestamp, ingested_at, source_json, parent_event_id, \
          correlation_id, payload) \
          VALUES (?, 0, 991, 'evt-replayed-old', 'message.delta', NULL, 'transcript', 'replay', \
-         991, ?, ?, NULL, NULL, NULL, '{}')",
+         991, ?, ?, NULL, NULL, NULL, \
+         '{\"type\":\"message.delta\",\"stream\":{\"streamId\":\"s1\",\"kind\":\"text\"},\"offset\":0,\"delta\":\"x\"}')",
     )
     .bind(&sid)
     .bind(base - 188_000)
@@ -323,6 +324,42 @@ async fn accepted_prompt_alerts_replay_lag_is_excluded_and_cancel_clears_queued(
         !keys.contains(&"ingest-lag"),
         "replay_lag must not trigger live ingest-lag alert: {keys:?}"
     );
+
+    // Wave 2/4 verification: incremental session_checkpoints rebuild +
+    // authoritative GET /api/v1/mcp/catalog contract endpoint.
+    let cp = db
+        .store
+        .rebuild_session_checkpoint(&sid)
+        .await
+        .expect("rebuild checkpoint");
+    assert_eq!(cp.session_id, sid);
+    assert!(cp.through_seq >= 0);
+    let loaded = db
+        .store
+        .get_session_checkpoint(&sid)
+        .await
+        .expect("load checkpoint")
+        .expect("checkpoint persisted");
+    assert_eq!(loaded, cp);
+
+    let mcp_cat: serde_json::Value = client
+        .get(hub.url("/api/v1/mcp/catalog"))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .expect("GET /api/v1/mcp/catalog")
+        .json()
+        .await
+        .expect("mcp catalog json");
+    let tool_names: Vec<&str> = mcp_cat["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert!(tool_names.contains(&"skill_list"), "{tool_names:?}");
+    assert!(tool_names.contains(&"spawn_peer"), "{tool_names:?}");
+    assert!(!tool_names.contains(&"session_waiting"), "{tool_names:?}");
 
     db.cleanup().await;
 }

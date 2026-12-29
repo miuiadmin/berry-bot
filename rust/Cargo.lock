@@ -460,6 +460,8 @@ dependencies = [
  "argon2",
  "axum",
  "base64 0.22.1",
+ "berry-domain",
+ "berry-mcp",
  "berry-probe",
  "berry-protocol",
  "berry-store",
@@ -568,6 +570,7 @@ dependencies = [
 name = "berry-store"
 version = "0.2.87"
 dependencies = [
+ "berry-domain",
  "berry-protocol",
  "hex",
  "serde",

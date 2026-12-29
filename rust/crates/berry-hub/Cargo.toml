@@ -6,6 +6,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+berry-domain = { path = "../berry-domain" }
+berry-mcp = { path = "../berry-mcp" }
 berry-probe = { path = "../berry-probe" }
 berry-protocol = { path = "../berry-protocol" }
 berry-store = { path = "../berry-store" }

@@ -309,6 +309,30 @@ pub(crate) fn validate_relay_tail(raw: &str) -> Result<String, &'static str> {
     Ok(tail.to_string())
 }
 
+/// Redact internal cloud infrastructure details (e.g. GCP project IDs /
+/// Vertex endpoint URLs like `projects/oppo-gcp-prod-159055/...`) from
+/// upstream gateway errors before recording or surfacing them (T1-3).
+pub(crate) fn sanitize_upstream_error_text(raw: &str) -> String {
+    let mut out = raw.to_string();
+    // Redact GCP / Vertex project paths: `projects/<id>/...`
+    while let Some(pos) = out.find("projects/") {
+        let rest = &out[pos + "projects/".len()..];
+        let seg_len = rest
+            .find(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+            .unwrap_or(rest.len());
+        if seg_len == 0 || &rest[..seg_len] == "[redacted]" {
+            break;
+        }
+        let mut next = String::with_capacity(out.len());
+        next.push_str(&out[..pos]);
+        next.push_str("projects/[redacted]");
+        next.push_str(&rest[seg_len..]);
+        out = next;
+    }
+    // Redact raw internal aiplatform/googleapis hostnames when embedded verbatim.
+    out.replace("aiplatform.googleapis.com", "[upstream-gateway]")
+}
+
 /// The Anthropic error shape every refusal speaks (or OpenAI envelope for Codex).
 fn error_response(status: StatusCode, kind: &str, message: &str, reason_code: &str) -> Response {
     error_response_for_agent("claude", status, kind, message, reason_code)
@@ -421,7 +445,9 @@ impl CallRecord {
         }
         let mut row = self.row.clone();
         row.outcome = outcome.to_string();
-        row.reason = reason.or_else(|| row.reason.take());
+        row.reason = reason
+            .or_else(|| row.reason.take())
+            .map(|r| sanitize_upstream_error_text(&r));
         if let Some(code) = reason_code {
             row.reason_code = code;
         }
@@ -2204,5 +2230,15 @@ mod tests {
         );
         assert_eq!(body["error"]["code"], "relay-path-denied");
         assert_eq!(body["error"]["message"], "bad path");
+    }
+
+    #[test]
+    fn upstream_error_text_redacts_gcp_project_ids_and_vertex_hosts() {
+        let raw = "POST https://aiplatform.googleapis.com/v1/projects/oppo-gcp-prod-159055/locations/global/chat: 400";
+        let clean = sanitize_upstream_error_text(raw);
+        assert!(!clean.contains("oppo-gcp-prod-159055"), "{clean}");
+        assert!(!clean.contains("aiplatform.googleapis.com"), "{clean}");
+        assert!(clean.contains("projects/[redacted]"), "{clean}");
+        assert!(clean.contains("[upstream-gateway]"), "{clean}");
     }
 }

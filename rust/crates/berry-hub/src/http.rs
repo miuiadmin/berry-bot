@@ -189,6 +189,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/models", get(list_models))
         .route("/api/v1/devices", post(register_device).get(list_devices))
         .route("/api/v1/devices/{id}", delete(delete_device))
+        .merge(crate::mcp_http::router())
         // Browsers that asked to be woken by a push (`push`).
         .merge(crate::push::router())
         // What the hub tells a person through, and what became of each channel (`notify`).
