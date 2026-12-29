@@ -822,6 +822,18 @@ pub struct SessionTools {
     /// (`BERRY_HUB_AUTO_TITLE_PER_TURN`, on by default), or only when the
     /// goal changes substantially.
     pub title_per_turn: bool,
+    /// Whether this agent renames through the `change_title` tool (Claude) —
+    /// the others hand their own title up as `session.title.changed`, so the
+    /// bridge does not advertise `change_title` to them. The peer / self tools
+    /// (list_peers, ping_peer, session_job, notify, ...) are served regardless.
+    /// Defaults to `true` for a hub that predates the field (it minted the
+    /// token for Claude alone).
+    #[serde(default = "default_title_tool")]
+    pub title_tool: bool,
+}
+
+fn default_title_tool() -> bool {
+    true
 }
 
 /// The token is never printed.
@@ -830,6 +842,7 @@ impl std::fmt::Debug for SessionTools {
         f.debug_struct("SessionTools")
             .field("tool_token", &"<redacted>")
             .field("title_per_turn", &self.title_per_turn)
+            .field("title_tool", &self.title_tool)
             .finish()
     }
 }

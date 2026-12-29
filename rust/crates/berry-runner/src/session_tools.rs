@@ -55,6 +55,10 @@ const NOTIFY_DESCRIPTION: &str = "Send the user a notification through the hub's
 /// rename at the end of every turn.
 pub const TITLE_PER_TURN_ENV: &str = "BERRY_TITLE_PER_TURN";
 
+/// What the bridge is told of whether this agent renames through `change_title`
+/// (Claude) or hands its own title up (the others): `0` suppresses the tool.
+pub const TITLE_TOOL_ENV: &str = "BERRY_TITLE_TOOL";
+
 /// The longest title the hub keeps, as it says on every rename.
 const MAX_TITLE_CHARS: usize = 200;
 
@@ -241,6 +245,17 @@ fn per_turn_of(value: Option<&str>) -> bool {
         value.to_ascii_lowercase().as_str(),
         "0" | "false" | "off" | "no"
     )
+}
+
+/// Whether this agent renames through `change_title`, as the runner wrote it.
+/// Absent means yes (a hub that predates the field minted the token for Claude
+/// alone); `0` / `false` / `off` / `no` suppress the tool.
+pub fn title_tool_from_env() -> bool {
+    let value = std::env::var(TITLE_TOOL_ENV).ok();
+    let Some(value) = value.as_deref().map(str::trim).filter(|v| !v.is_empty()) else {
+        return true;
+    };
+    !matches!(value.to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no")
 }
 
 /// What a tool call has: the hub and this session, with the token the hub
@@ -538,6 +553,10 @@ impl McpConfig {
             TITLE_PER_TURN_ENV.to_string(),
             json!(if tools.title_per_turn { "1" } else { "0" }),
         );
+        env.insert(
+            TITLE_TOOL_ENV.to_string(),
+            json!(if tools.title_tool { "1" } else { "0" }),
+        );
         let args = [
             "mcp-bridge".to_string(),
             "--cwd".to_string(),
@@ -697,6 +716,7 @@ mod tests {
         let tools = berry_protocol::SessionTools {
             tool_token: "t0k3n".to_string(),
             title_per_turn: true,
+            title_tool: true,
         };
         let config = McpConfig::for_session(
             &dir,

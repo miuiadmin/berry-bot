@@ -45,6 +45,7 @@ fn tools(per_turn: bool) -> SessionTools {
     SessionTools {
         tool_token: "t0k3n".to_string(),
         title_per_turn: per_turn,
+        title_tool: true,
     }
 }
 

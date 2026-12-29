@@ -23,13 +23,13 @@ use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use axum::Router;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
-use axum::Router;
 use futures_util::stream;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
@@ -149,7 +149,9 @@ async fn get_mcp(State(state): State<Arc<HttpState>>, headers: HeaderMap) -> Res
     // No unsolicited notifications: an open keep-alive stream satisfies the
     // client's server→client channel.
     let stream = stream::pending::<Result<Event, Infallible>>();
-    Sse::new(stream).keep_alive(KeepAlive::default()).into_response()
+    Sse::new(stream)
+        .keep_alive(KeepAlive::default())
+        .into_response()
 }
 
 async fn delete_mcp(State(state): State<Arc<HttpState>>, headers: HeaderMap) -> Response {
@@ -165,7 +167,7 @@ mod tests {
     use std::path::PathBuf;
 
     async fn spawn() -> (String, tokio::task::JoinHandle<()>) {
-        let launch = Launch::new(PathBuf::from("."), None, None, false);
+        let launch = Launch::new(PathBuf::from("."), None, None, false, true);
         let addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
         let (bound, handle) = serve(launch, addr).await.expect("bind");
         (format!("http://{bound}/mcp"), handle)

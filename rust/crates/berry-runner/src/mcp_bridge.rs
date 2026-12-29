@@ -30,6 +30,7 @@ pub(crate) struct Launch {
     bot: Option<BotBridge>,
     tools: Option<SessionHub>,
     title_per_turn: bool,
+    title_tool: bool,
 }
 
 impl Launch {
@@ -40,12 +41,14 @@ impl Launch {
         bot: Option<BotBridge>,
         tools: Option<SessionHub>,
         title_per_turn: bool,
+        title_tool: bool,
     ) -> Self {
         Self {
             cwd,
             bot,
             tools,
             title_per_turn,
+            title_tool,
         }
     }
 }
@@ -92,6 +95,7 @@ fn launch(args: &[String]) -> Launch {
         bot,
         tools,
         title_per_turn: session_tools::per_turn_from_env(),
+        title_tool: session_tools::title_tool_from_env(),
         cwd,
     }
 }
@@ -139,7 +143,12 @@ fn tool_list(launch: &Launch) -> Value {
         tools.extend(bot_tools::tool_list());
     }
     if launch.tools.is_some() {
-        tools.extend(session_tools::tool_list(launch.title_per_turn));
+        // change_title is Claude's (the agent that renames through a tool);
+        // the others hand their own title up. The peer / self tools are served
+        // to every session the hub gave its token.
+        tools.extend(session_tools::tool_list(launch.title_per_turn).into_iter().filter(
+            |tool| launch.title_tool || tool["name"] != session_tools::CHANGE_TITLE,
+        ));
     }
     json!({ "tools": tools })
 }
@@ -376,6 +385,7 @@ mod tests {
             bot: None,
             tools: None,
             title_per_turn: false,
+            title_tool: true,
         }
     }
 

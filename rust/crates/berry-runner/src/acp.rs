@@ -1387,6 +1387,16 @@ fn mcp_servers_for(_flavor: Option<&'static str>, cwd: &str, ctx: &TurnContext) 
             }
             env.push(json!({"name": "BERRY_SESSION_TOKEN", "value": bot.tool_token}));
         }
+    } else if let Some(tools) = ctx.tools.as_ref() {
+        // An ordinary ACP session the hub gave its token: the peer / self
+        // tools reach the hub. change_title is Claude's (BERRY_TITLE_TOOL=0).
+        if let Some(origin) = crate::bot_launch::hub_url().filter(|hub| !hub.is_empty()) {
+            env.push(json!({"name": "BERRY_API_URL", "value": origin}));
+            env.push(json!({"name": "BERRY_SESSION_ID", "value": ctx.session_id}));
+            env.push(json!({"name": "BERRY_SESSION_TOKEN", "value": tools.tool_token}));
+            env.push(json!({"name": "BERRY_TITLE_PER_TURN", "value": if tools.title_per_turn { "1" } else { "0" }}));
+            env.push(json!({"name": "BERRY_TITLE_TOOL", "value": if tools.title_tool { "1" } else { "0" }}));
+        }
     }
     json!([{
         "name": crate::session_tools::MCP_SERVER,

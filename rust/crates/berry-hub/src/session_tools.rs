@@ -138,20 +138,20 @@ fn renames_by_tool(agent: &str) -> bool {
     agent == "claude"
 }
 
-/// What a prompt states of a session's tools: none for an agent that renames
-/// itself; a bot's home chat is given its token as a bot instead
-/// (`bots::bot_launch`).
+/// What a prompt states of a session's tools: every ordinary session gets a
+/// token for its peer / self tools (P2); `title_tool` says whether this agent
+/// also renames through `change_title` (Claude) or hands its own title up (the
+/// others). A bot's home chat is given its token as a bot instead
+/// (`bots::bot_launch`), so this is not called for one.
 pub(crate) async fn session_tools(
     state: &AppState,
     session: &SessionRow,
 ) -> Result<Option<SessionTools>, ApiError> {
-    if !renames_by_tool(session.agent.as_deref().unwrap_or_default()) {
-        return Ok(None);
-    }
     let tool_token = crate::bots::tool_token(state, session, auth::SESSION_TOOLS_SCOPES).await?;
     Ok(Some(SessionTools {
         tool_token,
         title_per_turn: state.config.auto_title_per_turn,
+        title_tool: renames_by_tool(session.agent.as_deref().unwrap_or_default()),
     }))
 }
 

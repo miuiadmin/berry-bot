@@ -4624,11 +4624,15 @@ async fn shutdown_questions(
 /// The berry MCP bridge as Codex `-c mcp_servers.berry.*` config overrides.
 /// The app-server reads the same `-c` overrides the CLI does, so the bridge
 /// rides along without taking over the user's `CODEX_HOME` (auth and model
-/// stay theirs). No session token is passed: the bridge serves its local
-/// tools (`skill_lookup`, `display_image`); `change_title` is Claude's — the
-/// other agents hand their own title up. The two local tools are benign, so
-/// they are auto-approved rather than prompted.
-fn mcp_bridge_config_args(cwd: &str, session_id: &str) -> Vec<String> {
+/// stay theirs). The local tools (`skill_lookup`, `display_image`) are always
+/// served and auto-approved (benign); when the hub gave the session its token,
+/// the bridge env carries it so the peer / self tools reach the hub too.
+/// `change_title` is Claude's — `BERRY_TITLE_TOOL=0` suppresses it here.
+fn mcp_bridge_config_args(
+    cwd: &str,
+    session_id: &str,
+    tools: Option<&berry_protocol::SessionTools>,
+) -> Vec<String> {
     let Ok(exe) = std::env::current_exe() else {
         return Vec::new();
     };
@@ -4643,7 +4647,7 @@ fn mcp_bridge_config_args(cwd: &str, session_id: &str) -> Vec<String> {
         .map(|arg| toml_string(arg))
         .collect::<Vec<_>>()
         .join(",");
-    vec![
+    let mut out = vec![
         "-c".to_string(),
         format!("mcp_servers.{server}.command={command}"),
         "-c".to_string(),
@@ -4652,7 +4656,30 @@ fn mcp_bridge_config_args(cwd: &str, session_id: &str) -> Vec<String> {
         format!("mcp_servers.{server}.tools.skill_lookup.approval_mode=\"auto\""),
         "-c".to_string(),
         format!("mcp_servers.{server}.tools.display_image.approval_mode=\"auto\""),
-    ]
+    ];
+    if let Some(tools) = tools
+        && let Some(hub) = crate::bot_launch::hub_url().filter(|hub| !hub.is_empty())
+    {
+        let hub: &str = &hub;
+        let env: [(&str, &str); 5] = [
+            ("BERRY_API_URL", hub),
+            ("BERRY_SESSION_ID", session_id),
+            ("BERRY_SESSION_TOKEN", &tools.tool_token),
+            (
+                "BERRY_TITLE_PER_TURN",
+                if tools.title_per_turn { "1" } else { "0" },
+            ),
+            ("BERRY_TITLE_TOOL", if tools.title_tool { "1" } else { "0" }),
+        ];
+        for (key, value) in env {
+            out.push("-c".to_string());
+            out.push(format!(
+                "mcp_servers.{server}.env.{key}={}",
+                toml_basic_string(value)
+            ));
+        }
+    }
+    out
 }
 
 /// A TOML basic string: quoted, with backslashes, quotes and control
@@ -4726,7 +4753,7 @@ impl AgentAdapter for CodexAdapter {
             .as_deref()
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|| ".".to_string());
-        argv.extend(mcp_bridge_config_args(&cwd, &ctx.session_id));
+        argv.extend(mcp_bridge_config_args(&cwd, &ctx.session_id, ctx.tools.as_ref()));
         let mut cmd = Command::new(&argv[0]);
         cmd.args(&argv[1..])
             .stdin(Stdio::piped())
@@ -5262,7 +5289,7 @@ mod mcp_config_tests {
 
     #[test]
     fn the_berry_bridge_rides_as_codex_config_overrides() {
-        let args = mcp_bridge_config_args("/work/proj", "sess-9");
+        let args = mcp_bridge_config_args("/work/proj", "sess-9", None);
         // Pairs of `-c` and a `mcp_servers.berry.*` override.
         assert_eq!(args.len() % 2, 0, "{args:?}");
         for pair in args.chunks(2) {

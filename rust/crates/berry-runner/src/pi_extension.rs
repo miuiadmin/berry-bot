@@ -99,13 +99,35 @@ pub(crate) struct PiBridge {
 }
 
 impl PiBridge {
-    pub(crate) async fn start(cwd: &std::path::Path) -> Self {
+    pub(crate) async fn start(
+        cwd: &std::path::Path,
+        session_id: &str,
+        tools: Option<&berry_protocol::SessionTools>,
+    ) -> Self {
         let mut bridge = Self {
             server: None,
             extension_path: None,
             url: None,
         };
-        let launch = crate::mcp_bridge::Launch::new(cwd.to_path_buf(), None, None, false);
+        // The hub gave this session its token: the peer / self tools reach the
+        // hub through the in-process bridge. change_title is Claude's.
+        let session_hub = match (tools, crate::bot_launch::hub_url().filter(|h| !h.is_empty())) {
+            (Some(tools), Some(hub)) => Some(crate::session_tools::SessionHub::new(
+                &hub,
+                &tools.tool_token,
+                session_id,
+            )),
+            _ => None,
+        };
+        let title_per_turn = tools.is_some_and(|t| t.title_per_turn);
+        let title_tool = tools.is_some_and(|t| t.title_tool);
+        let launch = crate::mcp_bridge::Launch::new(
+            cwd.to_path_buf(),
+            None,
+            session_hub,
+            title_per_turn,
+            title_tool,
+        );
         let addr: std::net::SocketAddr = "127.0.0.1:0".parse().expect("loopback addr");
         match crate::mcp_http::serve(launch, addr).await {
             Ok((bound, handle)) => {
