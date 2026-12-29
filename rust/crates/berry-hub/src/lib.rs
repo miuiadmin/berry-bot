@@ -30,6 +30,7 @@ pub mod model_keys;
 pub mod modes;
 pub mod notify;
 pub mod peer_tools;
+pub mod prompt_delivery;
 pub mod push;
 pub mod queue;
 pub mod receipts;

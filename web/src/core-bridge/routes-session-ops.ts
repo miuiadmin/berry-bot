@@ -58,6 +58,12 @@ function remember(ctx: RouteContext, raw: unknown): void {
     if (isRecord(raw) && isRecord(raw.session)) ctx.facade.ensureBridge(ctx.token).rememberSessionDto(raw.session)
 }
 
+/** The hub's answer to "send this prompt again" (`status`, `localId`, `invokedAt`), for the message of the route. */
+async function sendAgain(ctx: RouteContext): Promise<Row | null> {
+    const raw = await coreRequest(ctx, 'POST', sessionPath(ctx, `/messages/${enc(ctx.params[1]!)}/retry`), { body: {} })
+    return isRecord(raw) ? raw : null
+}
+
 /** The page's view of the session is stale after the hub changed it behind the log's back. */
 async function resync(ctx: RouteContext, sessionId: string, reason: string): Promise<void> {
     try {
@@ -498,6 +504,46 @@ export const sessionOpsRoutes: RouteDef[] = [
                 return { localId, state: 'unknown' as const }
             })
             return { body: { verdicts, unsupported: false } }
+        }
+    },
+    {
+        method: 'POST',
+        pattern: new RegExp(`^/api/sessions/${ID}/messages/${ID}/retry$`),
+        name: 'retryIndeterminateMessage',
+        handler: async (ctx) => {
+            // The hub reads its own record and says what became of the prompt; the old page's
+            // words for each answer. A prompt an agent took already is never sent twice.
+            const raw = await sendAgain(ctx)
+            const localId = text(raw?.localId)
+            switch (text(raw?.status)) {
+                case 'retried': return { body: { status: 'retried', localId } }
+                case 'queued': return { body: { status: 'already-queued', localId } }
+                case 'not_now': return { body: { status: 'retry-unavailable', localId } }
+                case 'invoked': return {
+                    body: { status: 'invoked', message: { localId, invokedAt: number(raw?.invokedAt) } }
+                }
+                default: return { body: { status: 'not-found' } }
+            }
+        }
+    },
+    {
+        method: 'POST',
+        pattern: new RegExp(`^/api/sessions/${ID}/messages/${ID}/deliver-now$`),
+        name: 'deliverQueuedMessageNow',
+        handler: async (ctx) => {
+            // "Send now" of a waiting row is the same on this hub: the row is handed out at once
+            // when its session is idle, and keeps its place otherwise.
+            const raw = await sendAgain(ctx)
+            const localId = text(raw?.localId)
+            switch (text(raw?.status)) {
+                case 'retried':
+                case 'queued': return { body: { status: 'delivered', localId } }
+                case 'not_now': return { body: { status: 'busy', localId } }
+                case 'invoked': return {
+                    body: { status: 'invoked', message: { localId, invokedAt: number(raw?.invokedAt) } }
+                }
+                default: return { body: { status: 'not-found' } }
+            }
         }
     },
     {

@@ -824,6 +824,58 @@ describe('W1.6 degraded empty states (voice, passkeys)', () => {
         })
         expect(h.requests.find((r) => r.path === '/api/v1/sessions/s1/messages/states')!.body).toEqual({ localIds: ['a', 'b', 'c', 'd', 'e'] })
     })
+
+    it('retry and deliver-now are the hub\'s answer about the prompt, in the old page\'s words', async () => {
+        // The old page's "retry" (a row the hub could not settle) and "send now" (a waiting row) are one rule on
+        // this hub; each gets its own words back. Neither is a 501 any more (2026-12-30, seen on a phone).
+        const answers: Record<string, Record<string, unknown>> = {}
+        const h = createHarness(basicHub((req) => {
+            if (req.method === 'POST' && req.path.startsWith('/api/v1/sessions/s1/messages/') && req.path.endsWith('/retry')) {
+                const id = req.path.slice('/api/v1/sessions/s1/messages/'.length, -'/retry'.length)
+                return { body: answers[id] ?? { status: 'not_found' } }
+            }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        }))
+        answers['a'] = { status: 'retried', localId: 'a' }
+        answers['b'] = { status: 'queued', localId: 'b' }
+        answers['c'] = { status: 'not_now', localId: 'c' }
+        answers['d'] = { status: 'invoked', localId: 'd', invokedAt: 1234 }
+
+        const retry = async (id: string) => (await call(h, 'POST', `/api/sessions/s1/messages/${id}/retry`, { body: { messageId: id } })).json
+        expect(await retry('a')).toEqual({ status: 'retried', localId: 'a' })
+        expect(await retry('b')).toEqual({ status: 'already-queued', localId: 'b' })
+        expect(await retry('c')).toEqual({ status: 'retry-unavailable', localId: 'c' })
+        expect(await retry('d')).toEqual({ status: 'invoked', message: { localId: 'd', invokedAt: 1234 } })
+        expect(await retry('zz')).toEqual({ status: 'not-found' })
+
+        const now = async (id: string) => (await call(h, 'POST', `/api/sessions/s1/messages/${id}/deliver-now`, { body: { messageId: id } })).json
+        expect(await now('a')).toEqual({ status: 'delivered', localId: 'a' })
+        expect(await now('b')).toEqual({ status: 'delivered', localId: 'b' })
+        expect(await now('c')).toEqual({ status: 'busy', localId: 'c' })
+        expect(await now('d')).toEqual({ status: 'invoked', message: { localId: 'd', invokedAt: 1234 } })
+        expect(await now('zz')).toEqual({ status: 'not-found' })
+
+        const sent = h.requests.filter((r) => r.method === 'POST' && r.path.endsWith('/retry')).map((r) => r.path)
+        expect(sent).toEqual(['a', 'b', 'c', 'd', 'zz', 'a', 'b', 'c', 'd', 'zz'].map((id) => `/api/v1/sessions/s1/messages/${id}/retry`))
+    })
+
+    it('an upgrade\'s mode reaches the hub as itself, and an omitted one as omitted', async () => {
+        const h = createHarness(basicHub((req) => {
+            if (req.path === '/api/v1/machines') return { body: { machines: [{ id: 'm1', runnerVersion: '0.2.87' }] } }
+            if (req.path === '/api/v1/machines/m1/upgrade-runner' && req.method === 'POST') {
+                return { body: { ok: true, state: 'staged', build: { version: '0.2.90' }, message: 'in place' } }
+            }
+            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+        }))
+        const sent: unknown[] = []
+        for (const body of [{ mode: 'stalled' }, { mode: 'drain' }, { mode: ' idle ' }, { force: true }, { resume: true }, {}]) {
+            const answer = await call(h, 'POST', '/api/machines/m1/upgrade-runner', { body })
+            expect(answer.json.status).toBe('upgraded')
+            sent.push(h.requests.filter((r) => r.path === '/api/v1/machines/m1/upgrade-runner').at(-1)!.body)
+        }
+        // The hub's default (stalled since 2026-12-30) is the hub's to change: the page does not name it for it.
+        expect(sent).toEqual([{ mode: 'stalled' }, { mode: 'drain' }, { mode: 'idle' }, { mode: 'forced' }, { mode: 'resume' }, {}])
+    })
 })
 
 describe('Web Push and the page\'s visibility on the hub', () => {

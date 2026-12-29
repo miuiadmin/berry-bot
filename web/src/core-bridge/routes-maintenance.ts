@@ -187,17 +187,21 @@ export const maintenanceRoutes: RouteDef[] = [
             // hub states, and changes to it at once or when nothing is running.
             const machineId = ctx.params[0]!
             const currentVersion = await runnerBuildLabel(ctx, machineId)
-            // Three modes: `idle` waits for a quiet moment; `forced` stops what
-            // runs on the machine first; `resume` does the same and sends the
-            // cut turns' prompts again once the runner is on the new build.
-            // Omitted mode is the hub's default (resume). An explicit `idle`
-            // must reach the hub as `idle`, not as an omitted field.
-            // `force`/`resume` booleans stay accepted from older pages.
+            // The modes are the hub's: `idle` waits for a quiet moment;
+            // `stalled` stops the turns nobody is driving and sends their
+            // prompts again once the runner is on the new build; `forced`
+            // stops everything first; `resume` does that and sends the cut
+            // turns' prompts again; `drain` holds new prompts for a moment so
+            // the machine runs dry. Omitted mode is the hub's default
+            // (stalled). An explicit mode must reach the hub as itself, not
+            // as an omitted field. `force`/`resume` booleans stay accepted
+            // from older pages.
             const request = parseBodyObject(ctx.req)
             const requested = typeof request.mode === 'string' ? request.mode.trim() : null
+            const named = requested === 'idle' || requested === 'stalled' || requested === 'drain' ? requested : null
             const forced = requested === 'forced' || request.force === true
             const resume = requested === 'resume' || request.resume === true
-            const mode = resume ? 'resume' : forced ? 'forced' : requested === 'idle' ? 'idle' : null
+            const mode = resume ? 'resume' : forced ? 'forced' : named
             let raw: unknown
             try {
                 raw = await coreRequest(ctx, 'POST', `/api/v1/machines/${enc(machineId)}/upgrade-runner`, { body: mode ? { mode } : {}, timeoutMs: null })

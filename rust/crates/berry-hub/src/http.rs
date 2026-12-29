@@ -166,6 +166,8 @@ pub fn router(state: AppState) -> Router {
         // What a session's own tools may do: rename it (`session_tools`).
         .merge(crate::session_tools::router())
         .merge(crate::receipts::router())
+        // A prompt sent again by hand (`prompt_delivery`).
+        .merge(crate::prompt_delivery::router())
         .merge(crate::drafts::router())
         .merge(crate::session_restarts::router())
         // The builds of the runner the hub keeps, and a machine's runner

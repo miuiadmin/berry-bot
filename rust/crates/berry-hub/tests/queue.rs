@@ -8,6 +8,7 @@ mod common;
 use std::time::Duration;
 
 use berry_protocol::{BerryEvent, BerryEventPayload, Channel, RunnerEventBatch, StreamRef};
+use berry_store::NewMessage;
 use common::*;
 use futures_util::SinkExt;
 use reqwest::Client;
@@ -594,6 +595,197 @@ async fn cancel_queued_prompt_and_errors() {
 }
 
 // ---------------------------------------------------------------------------
+// 2b. Retry: a prompt that never reached an agent is sent again
+// ---------------------------------------------------------------------------
+
+/// `POST …/messages/{id}/retry` answers from the record, in the old hub's
+/// words: a prompt nobody took goes back on the queue and out at once, one
+/// on its way now is left alone, one an agent took is said so — and one the
+/// person took back never comes back. Nothing is handed out twice by asking.
+#[tokio::test]
+async fn retry_sends_a_prompt_no_agent_took_again_and_nothing_twice() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skipping retry test: BERRY_TEST_MYSQL_URL is not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let session = create_session(&client, &hub, json!({"machineId": "m1"})).await;
+    let session_id = session["id"].as_str().unwrap().to_string();
+    let mut runner = connect_runner(&hub, "m1").await;
+    let mut client_ws = connect_subscribed_client(&hub, &session_id).await;
+
+    let retry = |id: &'static str| {
+        let client = client.clone();
+        let url = hub.url(&format!(
+            "/api/v1/sessions/{session_id}/messages/{id}/retry"
+        ));
+        async move {
+            let resp = client
+                .post(url)
+                .bearer_auth(CLIENT_TOKEN)
+                .json(&json!({}))
+                .send()
+                .await
+                .expect("POST retry");
+            let status = resp.status().as_u16();
+            let body: Value = resp.json().await.expect("retry json");
+            (status, body)
+        }
+    };
+
+    // A day-old prompt that never reached an agent: its row says `lost`, as
+    // the sweep says of a `queued` row with no queue row behind it.
+    db.store
+        .insert_message_next_seq(NewMessage {
+            id: "local-old".into(),
+            session_id: session_id.clone(),
+            seq: 0,
+            local_id: Some("local-old".into()),
+            role: Some("user".into()),
+            content: json!({"type": "text", "text": "yesterday's prompt"}),
+            created_at: 1_700_000_000_000,
+        })
+        .await
+        .expect("the lost prompt's row");
+    db.store
+        .set_message_delivery_state(&session_id, "local-old", "lost")
+        .await
+        .expect("lost");
+
+    // Nothing of that id: said so, and nothing happens.
+    let (status, body) = retry("local-nope").await;
+    assert_eq!(status, 200, "retry unknown: {body}");
+    assert_eq!(body, json!({"status": "not_found"}));
+    assert!(
+        recv_json(&mut runner, Duration::from_millis(300))
+            .await
+            .is_none(),
+        "nothing is handed out for an unknown id"
+    );
+
+    // Sent again: back on the queue, said with `prompt.requeued`, and handed
+    // out at once — the session is idle and its runner is there.
+    let (status, body) = retry("local-old").await;
+    assert_eq!(status, 200, "retry lost: {body}");
+    assert_eq!(body, json!({"status": "retried", "localId": "local-old"}));
+    let requeued = recv_event(&mut client_ws, "prompt.requeued").await;
+    assert_eq!(requeued["payload"]["clientMessageId"], "local-old");
+    assert_eq!(requeued["payload"]["localId"], "local-old");
+    assert_eq!(requeued["payload"]["reason"], "retry");
+    let cmd = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("the retried prompt is handed out at once");
+    assert_eq!(cmd["params"]["clientMessageId"], "local-old");
+    assert_eq!(cmd["params"]["prompt"], "yesterday's prompt");
+    let _ = recv_event(&mut client_ws, "prompt.consumed").await;
+    let msgs = get_messages(&client, &hub, &session_id).await;
+    let old = msgs.iter().find(|m| m["id"] == "local-old").unwrap();
+    assert_eq!(old["deliveryState"], "dispatched");
+    assert!(
+        get_queue(&client, &hub, &session_id, Some(CLIENT_TOKEN)).await["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // On its way to the agent right now: not now, and not a second time.
+    let (status, body) = retry("local-old").await;
+    assert_eq!(status, 200, "retry in flight: {body}");
+    assert_eq!(body, json!({"status": "not_now", "localId": "local-old"}));
+    assert!(
+        recv_json(&mut runner, Duration::from_millis(300))
+            .await
+            .is_none(),
+        "a prompt on its way is not handed out twice"
+    );
+
+    // The agent took it: said so, with when.
+    let turn = cmd["params"]["turnId"].as_str().unwrap().to_string();
+    runner_send_event(
+        &mut runner,
+        "e-start-retry",
+        vec![turn_started("evt-start-retry", &session_id, &turn)],
+    )
+    .await;
+    let _ = recv_event(&mut client_ws, "turn.started").await;
+    let (status, body) = retry("local-old").await;
+    assert_eq!(status, 200, "retry taken: {body}");
+    assert_eq!(body["status"], "invoked");
+    assert_eq!(body["localId"], "local-old");
+    assert!(body["invokedAt"].as_i64().is_some(), "{body}");
+
+    // A prompt waiting behind the running turn: it was queued already, and
+    // asking for it now leaves it there until the turn ends.
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{session_id}/prompt"),
+        json!({"prompt": "behind", "commandId": "cmd-behind", "clientMessageId": "cm-behind"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 202, "prompt behind: {body}");
+    assert_eq!(body["state"], "queued");
+    let _ = recv_event(&mut client_ws, "prompt.queued").await;
+    let (status, body) = retry("cm-behind").await;
+    assert_eq!(status, 200, "retry queued: {body}");
+    assert_eq!(body, json!({"status": "queued", "localId": "cm-behind"}));
+    assert!(
+        recv_json(&mut runner, Duration::from_millis(300))
+            .await
+            .is_none(),
+        "a prompt behind a running turn waits"
+    );
+    runner_send_event(
+        &mut runner,
+        "e-end-retry",
+        vec![turn_ended("evt-end-retry", &session_id, &turn, "completed")],
+    )
+    .await;
+    let cmd = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("the waiting prompt goes out when the turn ends");
+    assert_eq!(cmd["params"]["clientMessageId"], "cm-behind");
+    let _ = recv_event(&mut client_ws, "prompt.consumed").await;
+
+    // One the person took back is gone for good: not found, not sent.
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{session_id}/prompt"),
+        json!({"prompt": "taken back", "commandId": "cmd-back", "clientMessageId": "cm-back"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 202, "prompt back: {body}");
+    assert_eq!(body["state"], "queued");
+    let _ = recv_event(&mut client_ws, "prompt.queued").await;
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        &format!("/api/v1/sessions/{session_id}/queue/cm-back/cancel"),
+        json!({}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "cancel back: {body}");
+    assert_eq!(body["state"], "cancelled");
+    let _ = recv_event(&mut client_ws, "prompt.cancelled").await;
+    let (status, body) = retry("cm-back").await;
+    assert_eq!(status, 200, "retry cancelled: {body}");
+    assert_eq!(body, json!({"status": "not_found"}));
+    let q = get_queue(&client, &hub, &session_id, Some(CLIENT_TOKEN)).await;
+    assert!(
+        q["items"].as_array().unwrap().is_empty(),
+        "a cancelled prompt stays cancelled: {q}"
+    );
+
+    hub.abort();
+    db.cleanup().await;
+}
+
+// ---------------------------------------------------------------------------
 // 3. Steer queued prompt
 // ---------------------------------------------------------------------------
 
@@ -899,11 +1091,15 @@ async fn queue_auth_and_namespace_isolation() {
     assert_eq!(body["session"]["namespace"], "ns-a");
     let sid = "sess-q-a".to_string();
 
-    // No credentials -> 401 on all three queue endpoints.
+    // No credentials -> 401 on every queue endpoint.
     for (method, path) in [
         ("GET", format!("/api/v1/sessions/{sid}/queue")),
         ("POST", format!("/api/v1/sessions/{sid}/queue/cm-x/cancel")),
         ("POST", format!("/api/v1/sessions/{sid}/queue/cm-x/steer")),
+        (
+            "POST",
+            format!("/api/v1/sessions/{sid}/messages/cm-x/retry"),
+        ),
     ] {
         let (status, body) = if method == "GET" {
             get_json(&client, &hub, &path, None).await
@@ -924,11 +1120,15 @@ async fn queue_auth_and_namespace_isolation() {
     .await;
     assert_eq!(status, 404, "bob GET queue: {body}");
     assert_eq!(body["error"]["code"], "session_not_found");
-    for action in ["cancel", "steer"] {
+    for action in [
+        "queue/cm-x/cancel".to_string(),
+        "queue/cm-x/steer".to_string(),
+        "messages/cm-x/retry".to_string(),
+    ] {
         let (status, body) = post_json(
             &client,
             &hub,
-            &format!("/api/v1/sessions/{sid}/queue/cm-x/{action}"),
+            &format!("/api/v1/sessions/{sid}/{action}"),
             json!({}),
             Some(&token_b),
         )

@@ -807,7 +807,7 @@ pub async fn dispatch_machine_queues_locked(state: &AppState, machine_id: &str) 
 /// This is the one place a queued prompt becomes a command, and the one rule
 /// it keeps is that a prompt an agent took already is not handed out again,
 /// whatever row is left of it (`Store::message_invoked`).
-async fn dispatch_next_queued_locked(state: &AppState, session_id: &str) {
+pub(crate) async fn dispatch_next_queued_locked(state: &AppState, session_id: &str) {
     loop {
         // Never dispatch while a turn is active.
         if active_turn(state, session_id).await.is_some() {
@@ -1503,7 +1503,7 @@ async fn take_back_untaken_prompts(
 
 /// The message id every prompt a session task sends begins with
 /// (`SessionTaskRow::local_id_for_run`).
-const TASK_PROMPT_PREFIX: &str = "berry-task:";
+pub(crate) const TASK_PROMPT_PREFIX: &str = "berry-task:";
 
 /// Put a person's prompt the hub handed out and no agent ever took back at
 /// the head of the session's queue, said with `prompt.requeued`: its row says
@@ -1512,7 +1512,7 @@ const TASK_PROMPT_PREFIX: &str = "berry-task:";
 /// `false` when nothing says what the prompt was any more (its message row is
 /// gone or holds no text): it is cancelled where it lies instead, so the
 /// session is not left with a row that would never settle.
-async fn take_back_untaken_prompt(
+pub(crate) async fn take_back_untaken_prompt(
     state: &AppState,
     session_id: &str,
     message_id: &str,
@@ -2268,7 +2268,7 @@ async fn restore_queue_row(state: &AppState, item: &QueuedPromptRow, session_id:
 /// Re-align the queued block's projection order with the queue: the head
 /// goes back to the boundary after settled timeline rows and the remaining
 /// queued prompts follow it in FIFO order.
-async fn realign_queued_projection(state: &AppState, session_id: &str) {
+pub(crate) async fn realign_queued_projection(state: &AppState, session_id: &str) {
     if let Ok(Some(head)) = state.store.peek_next_queued_prompt(session_id).await
         && let Err(err) = state
             .store
