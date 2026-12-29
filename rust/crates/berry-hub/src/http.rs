@@ -17,32 +17,27 @@ use berry_protocol::{
     CancelCommandParams, Channel, CommandResponse, CreateSessionRequest, CreateSessionResponse,
     EventBatchKind, EventCursor, EventIdInput, EventSource, ForkSessionRequest,
     ForkSessionResponse, GoalCommandParams, GoalCommandRequest, GoalCommandResponse, GoalRecord,
-    GoalStatus, HealthResponse, HubSnapshotRequired, LoginRequest, LoginResponse,
-    MarkSessionReadRequest, MeResponse, MessageDeleteResponse, MessageStateDto,
-    MessageStatesRequest, MessageStatesResponse, ModelCatalogResponse, ModelInfo, Origin,
-    PROTOCOL_VERSION, PatchSessionRequest, PlanResponseCommandParams, PlanResponseRequest,
+    GoalStatus, HealthResponse, HubSnapshotRequired, MarkSessionReadRequest, MessageDeleteResponse,
+    MessageStateDto, MessageStatesRequest, MessageStatesResponse, ModelCatalogResponse, ModelInfo,
+    Origin, PROTOCOL_VERSION, PatchSessionRequest, PlanResponseCommandParams, PlanResponseRequest,
     PlanResponseResponse, PromptCommandParams, PromptSession, QueuedPromptActionResponse,
-    RegisterRequest, RegisterResponse, RespondPermissionParams, RespondQuestionParams,
-    RewindSessionRequest, RewindSessionResponse, SearchResponse, SessionConfigCommandParams,
-    SessionDto, SessionListResponse, SessionModeDto, SessionQueueResponse,
-    SessionReadStateResponse, SetSessionModeRequest, SetSessionModeResponse,
+    RespondPermissionParams, RespondQuestionParams, RewindSessionRequest, RewindSessionResponse,
+    SearchResponse, SessionConfigCommandParams, SessionDto, SessionListResponse, SessionModeDto,
+    SessionQueueResponse, SessionReadStateResponse, SetSessionModeRequest, SetSessionModeResponse,
     SetSessionReadStateRequest, SourceKind, StreamKind, TruncateMessagesRequest,
     UsageSummaryResponse, derive_event_id, methods,
 };
 use berry_store::{
-    FirstUserOutcome, MachineRow, MessageRow, MessageSearchHit, NewMessage, NewSession,
-    RunnerBuildRow, SessionArchiveFilter, SessionListFilter, SessionReadStateRow, SessionRow,
-    SessionStateProjection, StoreError, UsageFilter,
+    MachineRow, MessageRow, MessageSearchHit, NewMessage, NewSession, RunnerBuildRow,
+    SessionArchiveFilter, SessionListFilter, SessionReadStateRow, SessionRow,
+    SessionStateProjection, UsageFilter,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use crate::auth::{
-    Caller, bearer_from_headers, generate_token, hash_password, refuse_session_tools,
-    resolve_caller, sha256_hex, token_matches, verify_password_with_dummy,
-};
+use crate::auth::{Caller, bearer_from_headers, refuse_session_tools, resolve_caller};
 use crate::catalog::filter_models_for_agent;
 use crate::error::ApiError;
 use crate::state::{
@@ -63,10 +58,7 @@ const SSE_CONTROL_BUFFER: usize = 8;
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
-        .route("/api/v1/auth/register", post(register))
-        .route("/api/v1/auth/login", post(login))
-        .route("/api/v1/auth/me", get(me))
-        .route("/api/v1/auth/logout", post(logout))
+        .merge(crate::auth_http::router())
         .route("/api/v1/sessions", post(create_session).get(list_sessions))
         .route(
             "/api/v1/sessions/{id}",
@@ -458,269 +450,6 @@ async fn health(State(state): State<AppState>) -> Json<HealthWithBuild> {
         },
         build: build_label(),
     })
-}
-
-// ---------------------------------------------------------------------------
-// Auth (multi-user: register / login / me / logout)
-// ---------------------------------------------------------------------------
-
-/// `POST /api/v1/auth/register` -> 201 `{user: UserDto}`.
-///
-/// Two paths:
-/// - **Admin token** (`BERRY_CLIENT_TOKEN` / `BERRY_HUB_TOKEN`): may register
-///   a user in any namespace matching `[A-Za-z0-9_.-]{1,64}` (default
-///   `"default"`); invalid namespace -> 400 `invalid_namespace`.
-/// - **Anonymous** (no/invalid token): allowed only while no users exist; the
-///   very first user is pinned to namespace `"default"` (a different
-///   requested namespace -> 400 `invalid_namespace`). The check-then-insert is
-///   serialized by a MySQL named lock (`create_first_user_if_none`), so
-///   concurrent anonymous requests yield exactly one 201 and the rest 403
-///   `forbidden`. Once any user exists anonymous registration is always 403.
-///
-/// Duplicate username -> 409 `username_taken`.
-async fn register(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    body: Result<Json<RegisterRequest>, JsonRejection>,
-) -> Result<(StatusCode, Json<RegisterResponse>), ApiError> {
-    let token = bearer_from_headers(&headers);
-    let is_admin = token_matches(state.config.client_token.as_deref(), token.as_deref());
-    let req = parse_json(body)?;
-    let username = req.username.trim().to_string();
-    state.auth_rate_limit.check("register", &username)?;
-    if username.is_empty() || username.chars().count() > 191 {
-        return Err(ApiError::bad_request(
-            "invalid_username",
-            "username must be 1-191 characters",
-        ));
-    }
-    let password = req.password;
-    let password_len = password.chars().count();
-    if !(8..=256).contains(&password_len) {
-        return Err(ApiError::bad_request(
-            "invalid_password",
-            "password must be 8-256 characters",
-        ));
-    }
-    let requested_namespace = req
-        .namespace
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-
-    if is_admin {
-        let namespace = requested_namespace.unwrap_or("default").to_string();
-        if !is_valid_namespace(&namespace) {
-            return Err(ApiError::bad_request(
-                "invalid_namespace",
-                "namespace must match [A-Za-z0-9_.-]{1,64}",
-            ));
-        }
-        let password_hash = hash_password(&password).map_err(|err| {
-            tracing::error!(error = %err, "password hashing failed");
-            ApiError::internal("failed to hash password")
-        })?;
-        let user = match state
-            .store
-            .create_user(&namespace, &username, &password_hash)
-            .await
-        {
-            Ok(user) => user,
-            Err(StoreError::Conflict(_)) => {
-                return Err(ApiError::conflict(
-                    "username_taken",
-                    format!("username {username} is already taken"),
-                ));
-            }
-            Err(err) => return Err(ApiError::from_store(err)),
-        };
-        return Ok((
-            StatusCode::CREATED,
-            Json(RegisterResponse {
-                user: user.to_dto(),
-            }),
-        ));
-    }
-
-    // Anonymous path: fast-path 403 once users exist (avoids Argon2 work for
-    // the flood of anonymous registers).
-    let user_count = state
-        .store
-        .count_users()
-        .await
-        .map_err(ApiError::from_store)?;
-    if user_count > 0 {
-        if !crate::bootstrap::registration_enabled(&state).await {
-            return Err(ApiError::forbidden(
-                "forbidden",
-                "registration is disabled on this hub",
-            ));
-        }
-        return Err(ApiError::forbidden(
-            "forbidden",
-            "registration requires an admin token once users exist",
-        ));
-    }
-    if let Some(namespace) = requested_namespace
-        && namespace != "default"
-    {
-        return Err(ApiError::bad_request(
-            "invalid_namespace",
-            "the first user must be created in the default namespace",
-        ));
-    }
-    let password_hash = hash_password(&password).map_err(|err| {
-        tracing::error!(error = %err, "password hashing failed");
-        ApiError::internal("failed to hash password")
-    })?;
-    match state
-        .store
-        .create_first_user_if_none("default", &username, &password_hash)
-        .await
-    {
-        Ok(FirstUserOutcome::Created(user)) => Ok((
-            StatusCode::CREATED,
-            Json(RegisterResponse {
-                user: user.to_dto(),
-            }),
-        )),
-        Ok(FirstUserOutcome::AlreadyExists) => Err(ApiError::forbidden(
-            "forbidden",
-            "registration requires an admin token once users exist",
-        )),
-        Err(StoreError::Conflict(_)) => Err(ApiError::conflict(
-            "username_taken",
-            format!("username {username} is already taken"),
-        )),
-        Err(err) => Err(ApiError::from_store(err)),
-    }
-}
-
-/// `POST /api/v1/auth/login` -> 200 `{accessToken, expiresAt?, user}`.
-/// Unknown user and wrong password are indistinguishable: 401
-/// `invalid_credentials` (unknown users still run a dummy Argon2 verify so
-/// timing does not reveal existence). Attempts are rate limited per
-/// action+username (20/5min by default, configurable via
-/// `BERRY_AUTH_RATE_LIMIT_MAX` / `BERRY_AUTH_RATE_LIMIT_WINDOW_MS`); over the
-/// limit returns 429 `too_many_requests` + `Retry-After`. Issues a user token
-/// stored as sha256 hex in `auth_tokens` with `subject_kind = "user"`,
-/// `scopes = "client"`.
-async fn login(
-    State(state): State<AppState>,
-    body: Result<Json<LoginRequest>, JsonRejection>,
-) -> Result<Json<LoginResponse>, ApiError> {
-    let req = parse_json(body)?;
-    let username = req.username.trim();
-    state.auth_rate_limit.check("login", username)?;
-    let invalid = || {
-        ApiError::new(
-            StatusCode::UNAUTHORIZED,
-            "invalid_credentials",
-            "invalid username or password",
-        )
-    };
-    if username.is_empty() {
-        return Err(invalid());
-    }
-    let found = state
-        .store
-        .get_user_by_username(username)
-        .await
-        .map_err(ApiError::from_store)?;
-    let Some(found) = found else {
-        let _ = verify_password_with_dummy(&req.password, None);
-        return Err(invalid());
-    };
-    if !verify_password_with_dummy(&req.password, found.password_hash.as_deref()) {
-        return Err(invalid());
-    }
-
-    let access_token = generate_token();
-    let token_hash = sha256_hex(&access_token);
-    let ttl_ms = state.config.auth_token_ttl_days.saturating_mul(86_400_000) as i64;
-    let now = now_ms();
-    let expires_at = Some(now.saturating_add(ttl_ms));
-    state
-        .store
-        .create_auth_token(
-            "user",
-            &found.id,
-            Some(&found.namespace),
-            &token_hash,
-            "client",
-            expires_at,
-        )
-        .await
-        .map_err(ApiError::from_store)?;
-
-    // L-01 token hygiene (best effort): drop expired token rows and cap the
-    // number of tokens kept per user (newest kept, oldest deleted).
-    if let Err(err) = state.store.delete_expired_tokens(now).await {
-        tracing::warn!(error = %err, "failed to delete expired auth tokens");
-    }
-    let max_tokens = state.config.auth_max_tokens_per_user;
-    if max_tokens > 0
-        && let Err(err) = state
-            .store
-            .prune_excess_tokens("user", &found.id, max_tokens)
-            .await
-    {
-        tracing::warn!(error = %err, user_id = %found.id, "failed to prune excess auth tokens");
-    }
-
-    Ok(Json(LoginResponse {
-        access_token,
-        expires_at,
-        user: found.without_hash().to_dto(),
-    }))
-}
-
-/// `GET /api/v1/auth/me`: static admin -> `{user: null, scopes: "admin"}`;
-/// user token -> `{user, scopes: "client", namespace}`.
-async fn me(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Result<Json<MeResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
-    match caller {
-        Caller::Admin => Ok(Json(MeResponse {
-            user: None,
-            scopes: "admin".to_string(),
-            namespace: None,
-        })),
-        Caller::User {
-            user_id,
-            namespace,
-            scopes,
-            ..
-        } => {
-            let user = state
-                .store
-                .get_user(&user_id)
-                .await
-                .map_err(ApiError::from_store)?
-                .ok_or_else(|| ApiError::unauthorized("invalid or missing bearer token"))?;
-            Ok(Json(MeResponse {
-                user: Some(user.to_dto()),
-                scopes,
-                namespace: Some(namespace),
-            }))
-        }
-    }
-}
-
-/// `POST /api/v1/auth/logout` -> 204. Revokes the presented user token;
-/// static admin tokens are stateless config values, so logout is a no-op 204.
-async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<StatusCode, ApiError> {
-    let caller = require_client(&state, &headers).await?;
-    if let Caller::User { token_id, .. } = caller {
-        state
-            .store
-            .revoke_token(&token_id)
-            .await
-            .map_err(ApiError::from_store)?;
-    }
-    Ok(StatusCode::NO_CONTENT)
 }
 
 // ---------------------------------------------------------------------------

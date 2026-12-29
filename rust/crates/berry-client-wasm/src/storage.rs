@@ -22,13 +22,8 @@ use wasm_bindgen::prelude::*;
 
 /// Coalescing window for localStorage writes.
 const FLUSH_DELAY_MS: i32 = 750;
-/// A single session larger than this is not persisted (keeps the browser's
-/// ~5 MB localStorage quota from being exhausted by one long conversation).
-const MAX_SESSION_BYTES: usize = 2_000_000;
-
 enum PendingWrite {
     State(ClientState),
-    Session(SessionState),
     Outbox(Vec<OutboxEntry>),
     Delete,
 }
@@ -52,15 +47,6 @@ fn flush_pending(pending: &RefCell<HashMap<String, PendingWrite>>, storage: &web
             PendingWrite::State(state) => {
                 if let Ok(raw) = serde_json::to_string(&state) {
                     let _ = storage.set_item(&key, &raw);
-                }
-            }
-            PendingWrite::Session(session) => {
-                if let Ok(raw) = serde_json::to_string(&session) {
-                    if raw.len() > MAX_SESSION_BYTES {
-                        let _ = storage.remove_item(&key);
-                    } else {
-                        let _ = storage.set_item(&key, &raw);
-                    }
                 }
             }
             PendingWrite::Outbox(entries) => {

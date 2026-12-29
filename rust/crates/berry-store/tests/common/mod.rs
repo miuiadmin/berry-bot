@@ -97,6 +97,7 @@ impl TempDb {
         })
     }
 
+    #[allow(dead_code)]
     pub async fn cleanup(mut self) {
         self.store.close().await;
         if let Ok(pool) = MySqlPoolOptions::new()

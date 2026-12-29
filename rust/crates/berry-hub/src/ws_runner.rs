@@ -321,6 +321,8 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
     // removing the registry entry so "runner_unavailable" implies the machine
     // row is already offline.
     if let Some(mid) = machine_id {
+        let _ = state
+            .advance_runner_handshake(&mid, berry_domain::HandshakeEvent::Disconnected { conn_id });
         // Whether this connection is still its machine's registration, and
         // (from its own hello, never a newer connection's) whether it keeps
         // its turns across a reconnect.
@@ -578,6 +580,10 @@ async fn handle_spool_drained(
             None => true,
         };
     };
+    let _ = state.advance_runner_handshake(
+        &pending.machine_id,
+        berry_domain::HandshakeEvent::SpoolDrained { conn_id },
+    );
     let current = state
         .runners
         .read()

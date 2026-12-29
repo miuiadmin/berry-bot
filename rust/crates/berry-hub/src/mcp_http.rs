@@ -4,7 +4,7 @@
 
 use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::HeaderMap;
 use axum::{Json, Router};
 use berry_mcp::{ApprovalPolicy, CapabilitySet, ExecutionSite, SessionKind};
 use serde::Deserialize;
@@ -18,25 +18,6 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/mcp/catalog", axum::routing::get(get_mcp_catalog))
         .route("/api/v1/mcp", axum::routing::post(handle_mcp_rpc))
-        .route("/api/v1/auth/logout-all", axum::routing::post(logout_all))
-}
-
-/// `POST /api/v1/auth/logout-all` (L-01) — revokes every active user token for
-/// the calling user; static admin tokens are stateless and return 200 `{revoked: 0}`.
-async fn logout_all(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let caller = require_client(&state, &headers).await?;
-    let revoked = match caller.user_id() {
-        Some(uid) => state
-            .store
-            .revoke_all_user_tokens(uid)
-            .await
-            .map_err(ApiError::from_store)?,
-        None => 0,
-    };
-    Ok((StatusCode::OK, Json(json!({ "revoked": revoked }))))
 }
 
 /// `GET /api/v1/mcp/catalog` — returns the single authoritative `berry-mcp`

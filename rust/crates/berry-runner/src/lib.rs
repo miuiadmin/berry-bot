@@ -5,6 +5,7 @@
 
 pub mod acp;
 pub mod acp_options;
+pub mod acp_parse;
 pub mod adapter;
 pub mod agent_sessions;
 pub mod attachments;
@@ -17,6 +18,7 @@ pub mod claude_interactions;
 pub mod cli;
 pub mod codex;
 pub mod codex_launch;
+pub mod codex_parse;
 pub mod collect;
 pub mod commands;
 pub mod compaction;

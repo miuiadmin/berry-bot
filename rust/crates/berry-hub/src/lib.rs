@@ -3,6 +3,7 @@
 pub mod activity;
 pub mod alerts;
 pub mod auth;
+pub mod auth_http;
 pub mod availability;
 pub mod bind;
 pub mod blobs;
