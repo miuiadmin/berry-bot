@@ -1,20 +1,32 @@
 //! `session_state` persistence: load/save helpers used by event append, fork,
 //! rewind and the snapshot endpoint.
+//!
+//! The projection's tool records are kept apart from its row: each tool call
+//! is a row of `session_tool_records`, read when a snapshot is. In the row
+//! they were 200 records with their input and output — a megabyte for a long
+//! session — and every tool, usage and turn event read that and wrote it back
+//! (2026-12-29).
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use sqlx::MySqlConnection;
 use sqlx::Row;
 use sqlx::Transaction;
 use sqlx::mysql::{MySql, MySqlRow};
 
+use berry_protocol::{ToolCallRecord, ToolStatus};
+
 use crate::models::{SessionRow, SessionStateRow};
-use crate::projection::SessionStateProjection;
+use crate::projection::{MAX_PROJECTED_THREADS, SessionStateProjection, close_tool_record};
 use crate::store::now_ms;
 use crate::{Result, Store, StoreError};
 
+/// The projection's facets kept in the `session_state` row. Its tool records
+/// are not among them: each is a row of `session_tool_records`
+/// ([`tool_records`]).
 const STATE_COLUMNS: &str = "`goal`, `plan`, `background`, `subagents`, `usage`, `pending_permissions`, \
     `workflows`, `questions`, `goal_commands`, `errors`, `notices`, `compactions`, `prompts`, `waiting`, \
-    `mode`, `turns`, `active_turn`, `usage_round_summaries`, `rate_limit`, `state`, `tools`, `images`, `diffs`,     `config`, `catalog`, `commands`";
+    `mode`, `turns`, `active_turn`, `usage_round_summaries`, `rate_limit`, `state`, `images`, `diffs`,     `config`, `catalog`, `commands`";
 
 fn parse_opt<T: DeserializeOwned>(row: &MySqlRow, name: &str) -> Result<Option<T>> {
     let raw: Option<String> = row.try_get(name)?;
@@ -53,7 +65,8 @@ fn row_to_projection(row: &MySqlRow) -> Result<SessionStateProjection> {
         compactions: parse_vec(row, "compactions")?,
         prompts: parse_vec(row, "prompts")?,
         waiting: parse_opt(row, "waiting")?,
-        tools: parse_vec(row, "tools")?,
+        // Kept as rows of their own; read by `read_session_state`.
+        tools: Vec::new(),
         images: parse_vec(row, "images")?,
         diffs: parse_vec(row, "diffs")?,
     })
@@ -117,7 +130,6 @@ pub(crate) async fn save_projection_in_tx(
     let usage_round_summaries = vec_json(&projection.usage_round_summaries)?;
     let rate_limit = opt_json(&projection.rate_limit)?;
     let state = opt_json(&projection.state)?;
-    let tools = vec_json(&projection.tools)?;
     let images = vec_json(&projection.images)?;
     let diffs = vec_json(&projection.diffs)?;
     let config = opt_json(&projection.config)?;
@@ -128,9 +140,9 @@ pub(crate) async fn save_projection_in_tx(
         "INSERT INTO session_state \
          (`session_id`, `goal`, `plan`, `background`, `subagents`, `usage`, `pending_permissions`, \
           `workflows`, `questions`, `goal_commands`, `errors`, `notices`, `compactions`, `prompts`, `waiting`, \
-          `mode`, `turns`, `active_turn`, `usage_round_summaries`, `rate_limit`, `state`, `tools`, `images`, `diffs`, \
+          `mode`, `turns`, `active_turn`, `usage_round_summaries`, `rate_limit`, `state`, `images`, `diffs`, \
           `config`, `catalog`, `commands`, `updated_at`) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
          ON DUPLICATE KEY UPDATE \
           `goal` = VALUES(`goal`), `plan` = VALUES(`plan`), `background` = VALUES(`background`), \
           `subagents` = VALUES(`subagents`), `usage` = VALUES(`usage`), \
@@ -140,7 +152,7 @@ pub(crate) async fn save_projection_in_tx(
           `notices` = VALUES(`notices`), `compactions` = VALUES(`compactions`), `prompts` = VALUES(`prompts`), \
           `waiting` = VALUES(`waiting`), `mode` = VALUES(`mode`), `turns` = VALUES(`turns`), \
           `active_turn` = VALUES(`active_turn`), `usage_round_summaries` = VALUES(`usage_round_summaries`), \
-          `rate_limit` = VALUES(`rate_limit`), `state` = VALUES(`state`), `tools` = VALUES(`tools`), \
+          `rate_limit` = VALUES(`rate_limit`), `state` = VALUES(`state`), \
           `images` = VALUES(`images`), `diffs` = VALUES(`diffs`), \
           `config` = VALUES(`config`), `catalog` = VALUES(`catalog`), `commands` = VALUES(`commands`), \
           `updated_at` = VALUES(`updated_at`)",
@@ -166,7 +178,6 @@ pub(crate) async fn save_projection_in_tx(
     .bind(usage_round_summaries)
     .bind(rate_limit)
     .bind(state)
-    .bind(tools)
     .bind(images)
     .bind(diffs)
     .bind(config)
@@ -176,6 +187,171 @@ pub(crate) async fn save_projection_in_tx(
     .execute(&mut **tx)
     .await?;
     Ok(())
+}
+
+/// The tool records kept for a session, oldest first: what its projection's
+/// `tools` holds.
+async fn tool_records(conn: &mut MySqlConnection, session_id: &str) -> Result<Vec<ToolCallRecord>> {
+    let rows = sqlx::query(
+        "SELECT `record` FROM session_tool_records WHERE session_id = ? \
+         ORDER BY `position` ASC LIMIT ?",
+    )
+    .bind(session_id)
+    .bind(MAX_PROJECTED_THREADS as i64)
+    .fetch_all(conn)
+    .await?;
+    rows.iter()
+        .map(|row| {
+            let raw: String = row.try_get("record")?;
+            Ok(serde_json::from_str(&raw)?)
+        })
+        .collect()
+}
+
+/// Write `record` as the row of its call. `position` is where a new call goes
+/// in the order — the order the calls were first seen in; a row that is
+/// already there keeps its place.
+async fn put_tool_record(
+    conn: &mut MySqlConnection,
+    session_id: &str,
+    position: i64,
+    record: &ToolCallRecord,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO session_tool_records (session_id, call_id, `position`, `status`, `record`) \
+         VALUES (?, ?, ?, ?, ?) \
+         ON DUPLICATE KEY UPDATE `status` = VALUES(`status`), `record` = VALUES(`record`)",
+    )
+    .bind(session_id)
+    .bind(&record.call_id)
+    .bind(position)
+    .bind(tool_status_name(record.status))
+    .bind(serde_json::to_string(record)?)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Add what a tool event knows of its call to what is kept of it, in the
+/// transaction that stores the event. What is read and written is that one
+/// record.
+pub(crate) async fn upsert_tool_record_in_tx(
+    tx: &mut Transaction<'_, MySql>,
+    session_id: &str,
+    position: i64,
+    reading: &ToolCallRecord,
+    implied: Option<ToolStatus>,
+) -> Result<()> {
+    let row = sqlx::query(
+        "SELECT `record` FROM session_tool_records WHERE session_id = ? AND call_id = ?",
+    )
+    .bind(session_id)
+    .bind(&reading.call_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let existing = match row {
+        Some(row) => Some(serde_json::from_str::<ToolCallRecord>(
+            &row.try_get::<String, _>("record")?,
+        )?),
+        None => None,
+    };
+    let first_seen = existing.is_none();
+    let merged = crate::projection::merge_tool_record(existing.as_ref(), reading, implied);
+    put_tool_record(tx, session_id, position, &merged).await?;
+    if first_seen {
+        // The newest `MAX_PROJECTED_THREADS` calls are kept, as the
+        // projection always kept them.
+        sqlx::query(
+            "DELETE FROM session_tool_records WHERE session_id = ? AND call_id IN \
+             (SELECT call_id FROM (SELECT call_id FROM session_tool_records \
+                                   WHERE session_id = ? ORDER BY `position` DESC \
+                                   LIMIT 18446744073709551615 OFFSET ?) older_than_kept)",
+        )
+        .bind(session_id)
+        .bind(session_id)
+        .bind(MAX_PROJECTED_THREADS as i64)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Close every tool record of the session that is still open, the way the end
+/// of a turn closes a tool left open
+/// ([`crate::projection::close_tool_record`]).
+pub(crate) async fn close_open_tool_records_in_tx(
+    tx: &mut Transaction<'_, MySql>,
+    session_id: &str,
+    ended_at: Option<i64>,
+) -> Result<()> {
+    let rows = sqlx::query(
+        "SELECT `call_id`, `record` FROM session_tool_records \
+         WHERE session_id = ? AND `status` NOT IN (?, ?, ?)",
+    )
+    .bind(session_id)
+    .bind(tool_status_name(ToolStatus::Completed))
+    .bind(tool_status_name(ToolStatus::Failed))
+    .bind(tool_status_name(ToolStatus::Cancelled))
+    .fetch_all(&mut **tx)
+    .await?;
+    for row in &rows {
+        let raw: String = row.try_get("record")?;
+        let mut record: ToolCallRecord = serde_json::from_str(&raw)?;
+        if close_tool_record(&mut record, ended_at) {
+            put_tool_record(tx, session_id, 0, &record).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Make `tools` the session's tool records, oldest first, and nothing else:
+/// what a projection folded in memory (a fork, a rewind, a rebuild) holds.
+pub(crate) async fn replace_tool_records_in_tx(
+    tx: &mut Transaction<'_, MySql>,
+    session_id: &str,
+    tools: &[ToolCallRecord],
+) -> Result<()> {
+    delete_tool_records_in_tx(tx, session_id).await?;
+    for (position, record) in tools.iter().enumerate() {
+        put_tool_record(tx, session_id, position as i64, record).await?;
+    }
+    Ok(())
+}
+
+/// Forget the session's tool records. Returns how many there were.
+pub(crate) async fn delete_tool_records_in_tx(
+    tx: &mut Transaction<'_, MySql>,
+    session_id: &str,
+) -> Result<u64> {
+    let result = sqlx::query("DELETE FROM session_tool_records WHERE session_id = ?")
+        .bind(session_id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(result.rows_affected())
+}
+
+/// Make sure the session has a state row, so that its state — and with it the
+/// tool records kept beside it — is read once a tool event of it is stored. A
+/// row that is there is left as it is.
+pub(crate) async fn ensure_projection_row_in_tx(
+    tx: &mut Transaction<'_, MySql>,
+    session_id: &str,
+    updated_at: i64,
+) -> Result<()> {
+    sqlx::query("INSERT IGNORE INTO session_state (session_id, `updated_at`) VALUES (?, ?)")
+        .bind(session_id)
+        .bind(updated_at)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+/// A status as its record spells it (`ToolStatus` is written in snake case).
+fn tool_status_name(status: ToolStatus) -> String {
+    serde_json::to_value(status)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_string))
+        .unwrap_or_default()
 }
 
 /// Delete a session's projection row (used by rewind: the new epoch starts
@@ -193,38 +369,45 @@ pub(crate) async fn delete_projection_in_tx(
 
 impl Store {
     /// Read a session's persisted projection (`None` before its first event).
+    /// Its tool records, kept as rows of their own, are part of it.
     pub async fn get_session_state(
         &self,
         session_id: &str,
     ) -> Result<Option<SessionStateProjection>> {
-        let sql = format!("SELECT {STATE_COLUMNS} FROM session_state WHERE session_id = ?");
-        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
-            .bind(session_id)
-            .fetch_optional(&self.pool)
-            .await?;
-        match row {
-            Some(row) => Ok(Some(row_to_projection(&row)?)),
-            None => Ok(None),
-        }
+        Ok(self
+            .read_session_state(session_id)
+            .await?
+            .map(|row| row.projection))
     }
 
     /// Full persisted row (session id + projection + updatedAt).
     pub async fn get_session_state_row(&self, session_id: &str) -> Result<Option<SessionStateRow>> {
+        self.read_session_state(session_id).await
+    }
+
+    /// The state row and the tool records as of one moment: both are read in
+    /// one transaction, so a tool event stored between the two reads cannot
+    /// show a call still open in a state whose turn already ended.
+    async fn read_session_state(&self, session_id: &str) -> Result<Option<SessionStateRow>> {
         let sql = format!(
             "SELECT `session_id`, {STATE_COLUMNS}, `updated_at` FROM session_state WHERE session_id = ?"
         );
+        let mut tx = self.pool.begin().await?;
         let row = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(session_id)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&mut *tx)
             .await?;
-        match row {
-            Some(row) => Ok(Some(SessionStateRow {
-                session_id: row.try_get("session_id")?,
-                projection: row_to_projection(&row)?,
-                updated_at: row.try_get("updated_at")?,
-            })),
-            None => Ok(None),
-        }
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let mut projection = row_to_projection(&row)?;
+        projection.tools = tool_records(&mut tx, session_id).await?;
+        tx.commit().await?;
+        Ok(Some(SessionStateRow {
+            session_id: row.try_get("session_id")?,
+            projection,
+            updated_at: row.try_get("updated_at")?,
+        }))
     }
 
     /// Recompute a session's projection from its current-epoch event log and
@@ -264,6 +447,7 @@ impl Store {
         }
         let now = now_ms();
         save_projection_in_tx(&mut tx, session_id, &projection, now).await?;
+        replace_tool_records_in_tx(&mut tx, session_id, &projection.tools).await?;
         tx.commit().await?;
         Ok(projection)
     }

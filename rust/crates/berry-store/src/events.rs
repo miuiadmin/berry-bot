@@ -157,6 +157,9 @@ async fn append_events_in_tx(
     // The projection is loaded once and saved once when a new event changes it.
     let mut projection: Option<crate::projection::SessionStateProjection> = None;
     let mut projection_dirty = false;
+    // Whether this transaction made sure the session has a state row (a tool
+    // event is kept beside that row, and a snapshot is read from it).
+    let mut state_row_ensured = false;
     let mut last_new_seq: Option<i64> = None;
     let mut last_content_seq: Option<i64> = None;
     let mut mode_permission: Option<String> = None;
@@ -365,25 +368,45 @@ async fn append_events_in_tx(
                 title = Some(trimmed.to_string());
             }
         }
-        if crate::projection::projection_affected(&event.payload) {
-            if projection.is_none() {
-                let mut loaded = crate::session_state::load_projection_in_tx(tx, session_id)
-                    .await?
-                    .unwrap_or_default();
-                let mode = loaded.mode.get_or_insert_default();
-                if mode.permission_mode.is_none() {
-                    mode.permission_mode = session_permission_mode.clone();
-                }
-                if mode.interaction_mode.is_none() {
-                    mode.interaction_mode = session_interaction_mode.clone();
-                }
-                projection = Some(loaded);
+        if let Some((reading, implied)) = crate::projection::tool_reading(&event.payload) {
+            // A tool call is a row of its own: one record is read and one
+            // written, not the session's whole state.
+            if !state_row_ensured {
+                crate::session_state::ensure_projection_row_in_tx(tx, session_id, now).await?;
+                state_row_ensured = true;
             }
-            if let Some(projection) = projection.as_mut() {
-                projection.apply(&event);
-                projection_dirty = true;
+            crate::session_state::upsert_tool_record_in_tx(tx, session_id, seq, reading, implied)
+                .await?;
+        } else {
+            if let BerryEventPayload::TurnEnded { .. } = &event.payload {
+                crate::session_state::close_open_tool_records_in_tx(
+                    tx,
+                    session_id,
+                    crate::projection::ts_opt(event.timestamp),
+                )
+                .await?;
+            }
+            if crate::projection::projection_affected(&event.payload) {
+                if projection.is_none() {
+                    let mut loaded = crate::session_state::load_projection_in_tx(tx, session_id)
+                        .await?
+                        .unwrap_or_default();
+                    let mode = loaded.mode.get_or_insert_default();
+                    if mode.permission_mode.is_none() {
+                        mode.permission_mode = session_permission_mode.clone();
+                    }
+                    if mode.interaction_mode.is_none() {
+                        mode.interaction_mode = session_interaction_mode.clone();
+                    }
+                    projection = Some(loaded);
+                }
+                if let Some(projection) = projection.as_mut() {
+                    projection.apply(&event);
+                    projection_dirty = true;
+                }
             }
         }
+
         outcomes.push(AppendOutcome {
             event,
             deduplicated: false,

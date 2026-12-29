@@ -529,6 +529,12 @@ impl Store {
 
         crate::session_state::save_projection_in_tx(&mut tx, &new_session_id, &projection, now)
             .await?;
+        crate::session_state::replace_tool_records_in_tx(
+            &mut tx,
+            &new_session_id,
+            &projection.tools,
+        )
+        .await?;
 
         tx.commit().await?;
 
@@ -662,6 +668,8 @@ impl Store {
         .await?;
         crate::session_state::delete_projection_in_tx(&mut tx, session_id).await?;
         crate::session_state::save_projection_in_tx(&mut tx, session_id, &projection, now).await?;
+        crate::session_state::replace_tool_records_in_tx(&mut tx, session_id, &projection.tools)
+            .await?;
         tx.commit().await?;
 
         session.epoch = new_epoch;

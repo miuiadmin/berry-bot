@@ -208,6 +208,7 @@ impl ArchivedSessionPurge {
         self.messages += other.messages;
         self.message_search += other.message_search;
         self.session_state += other.session_state;
+        self.tool_records += other.tool_records;
         self.scratchlists += other.scratchlists;
         self.drafts += other.drafts;
         self.queue_items += other.queue_items;
@@ -263,6 +264,7 @@ async fn delete_session_in_tx(
         session_id,
     )
     .await?;
+    let tool_records = crate::session_state::delete_tool_records_in_tx(tx, session_id).await?;
     let scratchlists = delete_where_in_tx(
         tx,
         "DELETE FROM session_scratchlist WHERE session_id = ?",
@@ -347,6 +349,7 @@ async fn delete_session_in_tx(
         messages,
         message_search,
         session_state,
+        tool_records,
         scratchlists,
         drafts,
         queue_items,

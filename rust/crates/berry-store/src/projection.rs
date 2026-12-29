@@ -37,7 +37,7 @@ pub const MAX_PROJECTED_THREADS: usize = 200;
 pub const MAX_PROJECTED_ARTIFACTS: usize = 100;
 pub const MAX_PROJECTED_COMMANDS: usize = 100;
 
-fn ts_opt(timestamp: i64) -> Option<i64> {
+pub(crate) fn ts_opt(timestamp: i64) -> Option<i64> {
     if timestamp == 0 {
         None
     } else {
@@ -418,8 +418,17 @@ impl SessionStateProjection {
     }
 
     /// Apply one event. Never panics; unknown/irrelevant payloads are ignored.
+    ///
+    /// A tool event is applied to `tools` here as it is in memory (a fork, a
+    /// rewind and a rebuild fold a whole epoch through this); the append path
+    /// keeps each tool call as a row of its own instead and does not go
+    /// through here for it (`session_state::upsert_tool_record_in_tx`).
     pub fn apply(&mut self, event: &BerryEvent) {
         use BerryEventPayload::*;
+        if let Some((record, implied)) = tool_reading(&event.payload) {
+            self.apply_tool(event, record, implied);
+            return;
+        }
         match &event.payload {
             // ---- lifecycle -----------------------------------------------
             SessionStateChanged { state } => {
@@ -605,15 +614,7 @@ impl SessionStateProjection {
                 // good (2026-12-29).
                 let ended_at = ts_opt(event.timestamp);
                 for tool in &mut self.tools {
-                    if !is_terminal_tool_status(tool.status) {
-                        tool.status = ToolStatus::Cancelled;
-                        if tool.completed_at.is_none() {
-                            tool.completed_at = ended_at;
-                        }
-                        if tool.status_detail.is_none() {
-                            tool.status_detail = Some("turn ended".to_string());
-                        }
-                    }
+                    close_tool_record(tool, ended_at);
                 }
             }
 
@@ -965,21 +966,7 @@ impl SessionStateProjection {
             }
 
             // ---- tools ----------------------------------------------------
-            ToolStarted { tool } => {
-                self.apply_tool(event, tool, Some(ToolStatus::InProgress));
-            }
-            ToolUpdated { tool } => self.apply_tool(event, tool, None),
-            ToolOutput { tool } => self.apply_tool(event, tool, None),
-            ToolDiff { tool } => self.apply_tool(event, tool, None),
-            ToolCompleted { tool } => {
-                self.apply_tool(event, tool, Some(ToolStatus::Completed));
-            }
-            ToolFailed { tool } => {
-                self.apply_tool(event, tool, Some(ToolStatus::Failed));
-            }
-            ToolCancelled { tool } => {
-                self.apply_tool(event, tool, Some(ToolStatus::Cancelled));
-            }
+            // Answered before this match (`tool_reading`).
 
             // ---- prompt delivery / queue ---------------------------------
             PromptQueued {
@@ -1088,6 +1075,16 @@ impl SessionStateProjection {
                     seq: event.seq,
                 });
             }
+
+            // Answered before this match (`tool_reading`); named here so the
+            // match stays complete.
+            ToolStarted { .. }
+            | ToolUpdated { .. }
+            | ToolOutput { .. }
+            | ToolDiff { .. }
+            | ToolCompleted { .. }
+            | ToolFailed { .. }
+            | ToolCancelled { .. } => {}
 
             // ---- ignored in session_state (timeline streams/messages) -----
             SessionTitleChanged { .. }
@@ -1433,22 +1430,11 @@ impl SessionStateProjection {
     ) {
         let call_id = record.call_id.clone();
         let existing_index = self.tools.iter().position(|t| t.call_id == call_id);
-        let existed = existing_index.is_some();
-        let mut merged = existing_index
-            .map(|idx| self.tools[idx].clone())
-            .unwrap_or_default();
-        let mut reading = record.clone();
-        if reading.status == ToolStatus::Pending {
-            reading.status = match implied {
-                Some(s) if is_terminal_tool_status(s) => s,
-                Some(s) if !existed || merged.status == ToolStatus::Pending => s,
-                Some(_) => merged.status,
-                None if !existed || merged.status == ToolStatus::Pending => ToolStatus::InProgress,
-                None => merged.status,
-            };
-        }
-        merged.merge_from(&reading);
-        merged.call_id = call_id;
+        let merged = merge_tool_record(
+            self.tools.iter().find(|t| t.call_id == call_id),
+            record,
+            implied,
+        );
         match existing_index {
             Some(idx) => self.tools[idx] = merged,
             None => self.tools.push(merged),
@@ -1546,4 +1532,70 @@ fn is_terminal_tool_status(status: ToolStatus) -> bool {
         status,
         ToolStatus::Completed | ToolStatus::Failed | ToolStatus::Cancelled
     )
+}
+
+/// The tool record an event carries, and the status its kind implies when the
+/// record leaves that open (`None` for an event that only adds to what is
+/// known). `None` for every other kind of event.
+///
+/// The one place that says which events speak of a tool call: the in-memory
+/// projection ([`SessionStateProjection::apply`]) asks it, and so does the
+/// append path, which keeps every tool call as a row of its own
+/// (`crate::session_state::upsert_tool_record_in_tx`).
+pub fn tool_reading(payload: &BerryEventPayload) -> Option<(&ToolCallRecord, Option<ToolStatus>)> {
+    use BerryEventPayload::*;
+    match payload {
+        ToolStarted { tool } => Some((tool, Some(ToolStatus::InProgress))),
+        ToolUpdated { tool } | ToolOutput { tool } | ToolDiff { tool } => Some((tool, None)),
+        ToolCompleted { tool } => Some((tool, Some(ToolStatus::Completed))),
+        ToolFailed { tool } => Some((tool, Some(ToolStatus::Failed))),
+        ToolCancelled { tool } => Some((tool, Some(ToolStatus::Cancelled))),
+        _ => None,
+    }
+}
+
+/// What is known of a tool call once `reading` is added to `existing` (to
+/// nothing yet when `None`). A reading that leaves the status open takes the
+/// status its kind implies — or, when the kind implies none, what was known,
+/// or "in progress" for a call not seen before; a terminal status implied is
+/// always taken. Whatever the reading carries of the call then replaces what
+/// was known of it.
+pub fn merge_tool_record(
+    existing: Option<&ToolCallRecord>,
+    reading: &ToolCallRecord,
+    implied: Option<ToolStatus>,
+) -> ToolCallRecord {
+    let existed = existing.is_some();
+    let mut merged = existing.cloned().unwrap_or_default();
+    let mut reading = reading.clone();
+    if reading.status == ToolStatus::Pending {
+        reading.status = match implied {
+            Some(status) if is_terminal_tool_status(status) => status,
+            Some(status) if !existed || merged.status == ToolStatus::Pending => status,
+            Some(_) => merged.status,
+            None if !existed || merged.status == ToolStatus::Pending => ToolStatus::InProgress,
+            None => merged.status,
+        };
+    }
+    merged.merge_from(&reading);
+    merged.call_id = reading.call_id;
+    merged
+}
+
+/// Close a tool record the way the end of its turn closes a tool left open: a
+/// tool cannot still be doing foreground work once its turn is over (the
+/// adapter hands whatever is left open to the background axis). Says whether
+/// the record changed. A record already over is left alone.
+pub fn close_tool_record(record: &mut ToolCallRecord, ended_at: Option<i64>) -> bool {
+    if is_terminal_tool_status(record.status) {
+        return false;
+    }
+    record.status = ToolStatus::Cancelled;
+    if record.completed_at.is_none() {
+        record.completed_at = ended_at;
+    }
+    if record.status_detail.is_none() {
+        record.status_detail = Some("turn ended".to_string());
+    }
+    true
 }
