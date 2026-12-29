@@ -98,9 +98,19 @@ async fn handle_client_socket(state: AppState, caller: Caller, socket: WebSocket
     // What the page of this connection says of itself (`client.visibility`):
     // the hub pushes only to pages that are not on screen.
     let connection = crate::push::new_connection();
+    let mut app_shutdown = state.shutdown.subscribe();
+    let mut graceful_shutdown = *app_shutdown.borrow();
 
-    loop {
-        let Some(incoming) = stream.next().await else {
+    while !graceful_shutdown {
+        let incoming = tokio::select! {
+            biased;
+            _ = app_shutdown.changed() => {
+                graceful_shutdown = true;
+                break;
+            }
+            incoming = stream.next() => incoming,
+        };
+        let Some(incoming) = incoming else {
             break;
         };
         let msg = match incoming {
@@ -140,7 +150,14 @@ async fn handle_client_socket(state: AppState, caller: Caller, socket: WebSocket
     }
     drop(out_tx);
     drop(ctrl_tx);
-    writer.abort();
+    if graceful_shutdown {
+        // Let the writer put the WebSocket Close frame on the wire before the
+        // process exits, so the page reconnects as a clean close rather than
+        // a dropped connection.
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(1), writer).await;
+    } else {
+        writer.abort();
+    }
 }
 
 async fn handle_frame(

@@ -1,6 +1,7 @@
 //! `berry-hub` server entrypoint.
 
 use std::process::ExitCode;
+use std::time::Duration;
 
 use berry_hub::{AppState, Config, router};
 use berry_store::Store;
@@ -82,19 +83,54 @@ async fn main() -> ExitCode {
         "berry-hub listening"
     );
 
+    let shutdown_signal = state.shutdown.clone();
     let app = router(state);
 
-    let shutdown = async {
-        let _ = tokio::signal::ctrl_c().await;
-        tracing::info!("shutdown signal received");
+    // systemd stops a service with SIGTERM (SIGINT is only the terminal's).
+    // Handling both lets WebSockets send a Close frame and SSE streams end
+    // instead of being reset when `deploy-hub.sh` swaps the binary; the
+    // clients reconnect on their own anyway, this just keeps them from seeing
+    // a dropped connection.
+    let shutdown = async move {
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{SignalKind, signal};
+            match signal(SignalKind::terminate()) {
+                Ok(mut term) => {
+                    tokio::select! {
+                        _ = tokio::signal::ctrl_c() => tracing::info!("shutdown signal received (SIGINT)"),
+                        _ = term.recv() => tracing::info!("shutdown signal received (SIGTERM)"),
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "cannot watch SIGTERM; waiting for SIGINT");
+                    let _ = tokio::signal::ctrl_c().await;
+                    tracing::info!("shutdown signal received (SIGINT)");
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = tokio::signal::ctrl_c().await;
+            tracing::info!("shutdown signal received");
+        }
+        shutdown_signal.send_replace(true);
     };
 
-    if let Err(err) = axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown)
-        .await
+    // Long-lived connections close on the signal (WS Close frame, SSE stream
+    // end); a cap keeps one stuck client from holding a deploy open.
+    match tokio::time::timeout(
+        Duration::from_secs(5),
+        axum::serve(listener, app).with_graceful_shutdown(shutdown),
+    )
+    .await
     {
-        tracing::error!(error = %err, "server error");
-        return ExitCode::from(1);
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => {
+            tracing::error!(error = %err, "server error");
+            return ExitCode::from(1);
+        }
+        Err(_) => tracing::warn!("graceful shutdown timed out after 5s; exiting"),
     }
     ExitCode::SUCCESS
 }

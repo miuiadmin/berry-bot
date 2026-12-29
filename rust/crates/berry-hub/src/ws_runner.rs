@@ -209,12 +209,19 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
     let silence_limit = Duration::from_secs(45);
     let mut ping = interval_at(Instant::now() + ping_period, ping_period);
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut app_shutdown = state.shutdown.subscribe();
+    let mut graceful_shutdown = *app_shutdown.borrow();
 
-    loop {
+    while !graceful_shutdown {
         tokio::select! {
             biased;
             _ = shutdown.notified() => {
                 tracing::info!(conn_id, "runner connection replaced by a newer connection");
+                break;
+            }
+            _ = app_shutdown.changed() => {
+                graceful_shutdown = true;
+                tracing::info!(conn_id, "hub shutting down; closing runner connection");
                 break;
             }
             _ = ping.tick() => {
@@ -260,6 +267,15 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
                 }
             }
         }
+    }
+
+    if graceful_shutdown {
+        // A swap, not a lost runner: do not mark the machine offline or end
+        // its turns — the next process receives the runner's hello and its
+        // running turns within a second. Just put the Close frame on the wire.
+        drop(out_tx);
+        let _ = tokio::time::timeout(Duration::from_secs(1), writer).await;
+        return;
     }
 
     // Disconnect cleanup: only unregister / mark offline when this connection

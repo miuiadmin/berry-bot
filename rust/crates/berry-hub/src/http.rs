@@ -3720,14 +3720,27 @@ async fn stream_events(
     let session = fetch_session_for_caller(&state, &caller, &id).await?;
     let after = parse_sse_after(&headers, &query)?;
 
+    let shutdown = state.shutdown.subscribe();
+    let already_shutting_down = *shutdown.borrow();
     let (tx, rx) = mpsc::channel::<Event>(CONNECTION_BUFFER);
     tokio::spawn(run_sse_connection(state, session.id, after, tx));
 
-    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
-        rx.recv()
-            .await
-            .map(|event| (Ok::<Event, Infallible>(event), rx))
-    });
+    // A graceful hub shutdown ends the stream cleanly instead of leaving the
+    // browser's SSE connection cut; its reconnect then finds the new process.
+    let stream = futures_util::stream::unfold(
+        (rx, shutdown, already_shutting_down),
+        |(mut rx, mut shutdown, already_shutting_down)| async move {
+            if already_shutting_down {
+                return None;
+            }
+            tokio::select! {
+                biased;
+                _ = shutdown.changed() => None,
+                item = rx.recv() => item
+                    .map(|event| (Ok::<Event, Infallible>(event), (rx, shutdown, false))),
+            }
+        },
+    );
     Ok(Sse::new(stream).keep_alive(
         KeepAlive::new()
             .interval(SSE_KEEPALIVE_INTERVAL)

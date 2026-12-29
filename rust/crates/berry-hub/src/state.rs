@@ -207,6 +207,10 @@ pub struct AppState {
     /// Grants with which runners fetch the builds of themselves they were sent
     /// to, by the hash of the token (in memory; they live minutes).
     pub build_grants: Arc<std::sync::Mutex<HashMap<String, crate::runner_builds::BuildGrant>>>,
+    /// Flipped to `true` when the process starts a graceful shutdown: long-lived
+    /// connections (WebSockets, SSE) close cleanly instead of being cut off
+    /// when systemd replaces the binary.
+    pub shutdown: Arc<tokio::sync::watch::Sender<bool>>,
     /// Per-session FIFO prompt queues live in the `session_prompt_queue` table
     /// (durable across hub restarts); there is deliberately no in-memory copy.
     /// Serializes queue/active-turn transitions (enqueue, cancel, steer,
@@ -354,6 +358,7 @@ impl AppState {
             file_grants: Arc::new(std::sync::Mutex::new(HashMap::new())),
             build_grants: Arc::new(std::sync::Mutex::new(HashMap::new())),
             queue_gate: Arc::new(Mutex::new(())),
+            shutdown: Arc::new(tokio::sync::watch::channel(false).0),
             terminals: Arc::new(std::sync::Mutex::new(HashMap::new())),
             bot_changes: Arc::new(std::sync::Mutex::new(HashMap::new())),
             bot_gates: Arc::new(crate::bots::BotGates::default()),
