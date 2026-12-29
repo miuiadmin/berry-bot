@@ -9,8 +9,10 @@
 //! once the frame before it is answered) as `runner.event` **requests**. The hub's response (`{accepted, duplicates}` or an error)
 //! acknowledges the batch: only then are those events removed from the spool —
 //! not when the bytes reached the socket, so a half-open connection or a
-//! refused batch keeps them for the next connection. A refused batch of more
-//! than one event is split in half and retried. On reconnect, after
+//! refused batch keeps them for the next connection. A live batch the hub
+//! did not account for is split in half; each half goes again as its own
+//! request on the next flush, ahead of everything buffered after it. On
+//! reconnect, after
 //! `runner.hello` is accepted, pending spool entries are replayed in batches of
 //! at most 256 (`RUNNER_EVENT_MAX_BATCH`) as `runner.event` requests. The hub
 //! dedupes on `(session_id, event_id)`, so an event that was written just
@@ -26,10 +28,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use berry_protocol::protocol::methods;
-use berry_protocol::{
-    AnyFrame, BerryEvent, BerryEventPayload, RpcError, RpcNotification, RpcRequest,
-    RunnerEventBatch,
-};
+use berry_protocol::{BerryEvent, BerryEventPayload, RpcError, RpcRequest, RunnerEventBatch};
 use serde_json::json;
 use tokio::sync::mpsc;
 
@@ -495,18 +494,6 @@ fn rewrite_locked(inner: &mut SpoolInner) -> Result<(), String> {
     write_result
 }
 
-/// Encode a single event as a `runner.event` notification frame (no `id`,
-/// fire-and-forget on the live connection).
-pub fn encode_event_notification(event: &BerryEvent) -> Option<String> {
-    let notif = RpcNotification {
-        method: methods::RUNNER_EVENT.to_string(),
-        params: Some(json!(RunnerEventBatch {
-            events: vec![event.clone()],
-        })),
-    };
-    serde_json::to_string(&notif).ok()
-}
-
 /// Encode one live `runner.event` **request** carrying `events` under `id`.
 pub fn encode_event_request(id: &str, events: &[BerryEvent]) -> Option<String> {
     let request = RpcRequest {
@@ -519,28 +506,6 @@ pub fn encode_event_request(id: &str, events: &[BerryEvent]) -> Option<String> {
     serde_json::to_string(&request).ok()
 }
 
-/// Extract event ids from a serialized `runner.event` frame (either the
-/// notification or a request with an `id`).
-fn event_ids_from_frame(text: &str) -> Vec<String> {
-    if !text.contains(methods::RUNNER_EVENT) {
-        return Vec::new();
-    }
-    let frame: AnyFrame = match serde_json::from_str(text) {
-        Ok(frame) => frame,
-        Err(_) => return Vec::new(),
-    };
-    if frame.method.as_deref() != Some(methods::RUNNER_EVENT) {
-        return Vec::new();
-    }
-    let Some(params) = frame.params else {
-        return Vec::new();
-    };
-    match serde_json::from_value::<RunnerEventBatch>(params) {
-        Ok(batch) => batch.events.into_iter().map(|e| e.event_id).collect(),
-        Err(_) => Vec::new(),
-    }
-}
-
 struct OutboxState {
     tx: Option<mpsc::Sender<String>>,
     replaying: bool,
@@ -548,14 +513,19 @@ struct OutboxState {
     live_batch: Vec<BerryEvent>,
     /// When the oldest of `live_batch` was buffered (`None` while it is empty).
     live_batch_since: Option<Instant>,
+    /// Frames to go again, each as it was, before anything buffered after it:
+    /// a live batch the hub did not account for (its halves, once split), or
+    /// one for which the outbound queue had no room.
+    again: VecDeque<Vec<BerryEvent>>,
 }
 
 impl OutboxState {
-    /// Drop the events buffered for the live connection (they stay in the
+    /// Forget the events buffered for the live connection (they stay in the
     /// spool).
     fn drop_live_batch(&mut self) {
         self.live_batch.clear();
         self.live_batch_since = None;
+        self.again.clear();
     }
 
     /// Buffer one more event for the next live frame.
@@ -566,11 +536,31 @@ impl OutboxState {
         self.live_batch.push(event.clone());
     }
 
-    /// Take the buffered events as the next live frame.
-    fn take_live_batch(&mut self) -> Vec<BerryEvent> {
+    /// The next frame to go out: what goes again first, else the events
+    /// buffered — `None` when nothing waits.
+    fn next_frame(&mut self) -> Option<Vec<BerryEvent>> {
+        if let Some(again) = self.again.pop_front() {
+            return Some(again);
+        }
+        if self.live_batch.is_empty() {
+            return None;
+        }
         self.live_batch_since = None;
-        std::mem::take(&mut self.live_batch)
+        Some(std::mem::take(&mut self.live_batch))
     }
+
+    /// Put a frame back at the head of the line.
+    fn put_back(&mut self, events: Vec<BerryEvent>) {
+        self.again.push_front(events);
+    }
+}
+
+/// Why a frame did not go out.
+enum NotSent {
+    /// The connection is gone or replaying: the events stay in the spool.
+    Gone,
+    /// The outbound queue is full and the caller may not wait.
+    NoRoom(Vec<BerryEvent>),
 }
 
 /// Spool-aware outbound frame sink shared by event emitters, command receipts
@@ -578,6 +568,15 @@ impl OutboxState {
 pub struct Outbox {
     spool: Option<std::sync::Arc<Spool>>,
     state: Mutex<OutboxState>,
+    /// Held by whoever is putting events on the wire, from taking what is
+    /// buffered to having queued it — so that frames leave in the order
+    /// their events were made, whoever flushes them. Two flushers used to
+    /// race, the connection's interval and a turn ending (its receipt
+    /// flushes first): each took a batch under the state lock and sent it
+    /// outside it, and the later batch could reach the hub before the
+    /// earlier one — a turn's `turn.ended` before its last events
+    /// (2026-12-29).
+    sending: tokio::sync::Mutex<()>,
     /// Command receipts the hub never got because no connection was attached
     /// (a turn that ended while the hub was away): the latest receipt per
     /// command, sent on the next connection after hello.
@@ -602,7 +601,9 @@ impl Outbox {
                 replaying: false,
                 live_batch: Vec::new(),
                 live_batch_since: None,
+                again: VecDeque::new(),
             }),
+            sending: tokio::sync::Mutex::new(()),
             pending_receipts: Mutex::new(HashMap::new()),
             live_again: tokio::sync::Notify::new(),
             gone: tokio::sync::Notify::new(),
@@ -616,8 +617,9 @@ impl Outbox {
     /// once the next connection is up. A turn belongs to the runner across a
     /// drop, so the hub must still learn how its command ended.
     pub async fn send_receipt_frame(&self, command_id: &str, text: String) -> bool {
+        let _sending = self.sending.lock().await;
         // The events before the receipt go out first, in their own request.
-        self.flush_live_events().await;
+        self.flush_held(true).await;
         let tx = lock_or_recover(&self.state).tx.clone();
         if let Some(tx) = tx
             && tx.send(text.clone()).await.is_ok()
@@ -631,6 +633,7 @@ impl Outbox {
 
     /// Send receipts kept while disconnected on the attached connection.
     pub async fn flush_receipt_frames(&self) {
+        let _sending = self.sending.lock().await;
         loop {
             let next = {
                 let pending = lock_or_recover(&self.pending_receipts);
@@ -744,9 +747,10 @@ impl Outbox {
     /// Send a non-event frame (receipt, terminal output, notification). Not
     /// spooled: when disconnected the frame is dropped with a warning.
     pub async fn send_raw(&self, text: String) -> bool {
-        // Keep ordering: events produced before a frame (a receipt, a reply)
-        // leave as a batch request first.
-        self.flush_live_events().await;
+        // On the wire after the events made before it, whichever flusher is
+        // under way.
+        let _sending = self.sending.lock().await;
+        self.flush_held(true).await;
         let tx = lock_or_recover(&self.state).tx.clone();
         match tx {
             Some(tx) => match tx.send(text).await {
@@ -766,65 +770,52 @@ impl Outbox {
     /// Send (or spool) one runner event. Returns `true` when the event was
     /// queued live or durably spooled.
     pub async fn send_event(&self, event: &BerryEvent) -> bool {
-        let mut full_batch: Option<Vec<BerryEvent>> = None;
-        if let Some(spool) = &self.spool {
+        let full_batch;
+        {
             let mut state = lock_or_recover(&self.state);
-            // Appending under the state lock keeps ordering with replay.
-            spool.append(event);
-            if !state.replaying && state.tx.is_some() {
-                state.buffer_live(event);
-                if state.live_batch.len() >= LIVE_BATCH_MAX {
-                    full_batch = Some(state.take_live_batch());
+            if let Some(spool) = &self.spool {
+                // Appending under the state lock keeps ordering with replay.
+                spool.append(event);
+                if !state.replaying && state.tx.is_some() {
+                    state.buffer_live(event);
                 }
-            }
-            drop(state);
-        } else {
-            let mut state = lock_or_recover(&self.state);
-            if state.replaying || state.tx.is_none() {
+            } else if state.replaying || state.tx.is_none() {
                 tracing::warn!("runner disconnected; dropping event (no spool configured)");
                 return false;
+            } else {
+                state.buffer_live(event);
             }
-            state.buffer_live(event);
-            if state.live_batch.len() >= LIVE_BATCH_MAX {
-                full_batch = Some(state.take_live_batch());
-            }
-            drop(state);
+            full_batch = state.live_batch.len() >= LIVE_BATCH_MAX;
         }
-        if let Some(batch) = full_batch {
-            self.send_batch(batch).await;
+        if full_batch {
+            self.flush_live_events().await;
         }
         true
     }
 
-    /// Send the events buffered for the live connection as one `runner.event`
-    /// request (split into chunks of at most [`LIVE_BATCH_MAX`]). Called on
-    /// the writer's interval and before every non-event frame so ordering is
-    /// kept. Detached or replaying, the events stay in the spool only.
+    /// Send the events buffered for the live connection as `runner.event`
+    /// requests, in order. Called before every non-event frame and when a
+    /// full frame is buffered; the connection's own interval goes through
+    /// [`Self::flush_live_events_paced`]. Detached or replaying, the events
+    /// stay in the spool only.
     pub async fn flush_live_events(&self) {
-        for _ in 0..64 {
-            let batch = {
-                let mut state = lock_or_recover(&self.state);
-                if state.replaying || state.tx.is_none() {
-                    state.drop_live_batch();
-                    return;
-                }
-                if state.live_batch.is_empty() {
-                    return;
-                }
-                state.take_live_batch()
-            };
-            self.send_batch(batch).await;
-        }
+        let _sending = self.sending.lock().await;
+        self.flush_held(true).await;
     }
 
-    /// The writer's interval for live events. While an earlier live frame of
-    /// this connection is still unanswered, what is buffered keeps
+    /// The connection's interval for live events. While an earlier live frame
+    /// of this connection is still unanswered, what is buffered keeps
     /// accumulating — unless the oldest of it has waited
     /// [`LIVE_PACING_MAX_WAIT`], or a full frame is buffered, which leaves at
     /// once in [`Outbox::send_event`]. The next frame is then sized by how
     /// long the hub took to answer the last one: a hub that is busy is sent
     /// fewer, fuller frames instead of a steady fifty a second it cannot keep
     /// up with, each with its own transaction per session (2026-12-29).
+    ///
+    /// The interval runs on the connection's own loop, so it neither waits
+    /// for another sender nor for room in the outbound queue — it is what
+    /// makes room; another sender mid-flight is left to finish first, and
+    /// what does not fit waits here for the next interval.
     pub async fn flush_live_events_paced(&self) {
         let due = {
             let state = lock_or_recover(&self.state);
@@ -834,30 +825,71 @@ impl Outbox {
                     .is_none_or(|since| since.elapsed() >= LIVE_PACING_MAX_WAIT)
                 || lock_or_recover(&self.pending_live).is_empty()
         };
-        if due {
-            self.flush_live_events().await;
+        if !due {
+            return;
+        }
+        let Ok(_sending) = self.sending.try_lock() else {
+            return;
+        };
+        self.flush_held(false).await;
+    }
+
+    /// Take what is waiting and queue it as `runner.event` requests, in
+    /// order; with [`Outbox::sending`] held by the caller.
+    ///
+    /// `waiting` says whether the caller may wait for room in the outbound
+    /// queue. One that may not leaves what does not fit at the head of the
+    /// line and returns.
+    async fn flush_held(&self, waiting: bool) {
+        for _ in 0..64 {
+            let events = {
+                let mut state = lock_or_recover(&self.state);
+                if state.replaying || state.tx.is_none() {
+                    state.drop_live_batch();
+                    return;
+                }
+                state.next_frame()
+            };
+            let Some(events) = events else {
+                return;
+            };
+            match self.send_batch(events, waiting).await {
+                Ok(()) => {}
+                Err(NotSent::Gone) => return,
+                Err(NotSent::NoRoom(events)) => {
+                    let mut state = lock_or_recover(&self.state);
+                    if !state.replaying && state.tx.is_some() {
+                        state.put_back(events);
+                    }
+                    return;
+                }
+            }
         }
     }
 
-    /// Send one batch as a `runner.event` request; the event ids stay in the
-    /// spool until [`Outbox::handle_event_response`] hears the hub accepted
-    /// them.
-    async fn send_batch(&self, events: Vec<BerryEvent>) {
-        for chunk in events.chunks(LIVE_BATCH_MAX) {
-            let chunk = chunk.to_vec();
+    /// Queue one batch as `runner.event` requests of at most
+    /// [`LIVE_BATCH_MAX`] events; the event ids stay in the spool until
+    /// [`Outbox::handle_event_response`] hears the hub accepted them. What
+    /// is not queued — the connection gone, or no room for it — is `Err`.
+    async fn send_batch(&self, events: Vec<BerryEvent>, waiting: bool) -> Result<(), NotSent> {
+        let chunks: Vec<Vec<BerryEvent>> = events
+            .chunks(LIVE_BATCH_MAX)
+            .map(<[BerryEvent]>::to_vec)
+            .collect();
+        for (index, chunk) in chunks.iter().enumerate() {
             let tx = {
                 let state = lock_or_recover(&self.state);
                 if state.replaying || state.tx.is_none() {
-                    return;
+                    return Err(NotSent::Gone);
                 }
                 state.tx.clone()
             };
             let Some(tx) = tx else {
-                return;
+                return Err(NotSent::Gone);
             };
             let n = self.next_batch_id.fetch_add(1, Ordering::Relaxed) + 1;
             let id = format!("{LIVE_BATCH_ID_PREFIX}{n}");
-            let Some(text) = encode_event_request(&id, &chunk) else {
+            let Some(text) = encode_event_request(&id, chunk) else {
                 tracing::warn!("failed to serialize a live event batch");
                 continue;
             };
@@ -865,17 +897,30 @@ impl Outbox {
             if tracked {
                 lock_or_recover(&self.pending_live).insert(id.clone(), chunk.clone());
             }
-            if tx.send(text).await.is_err() {
-                if tracked {
-                    lock_or_recover(&self.pending_live).remove(&id);
-                }
+            let sent = if waiting {
+                tx.send(text).await.is_ok()
+            } else {
+                matches!(tx.try_send(text), Ok(()))
+            };
+            if sent {
+                continue;
+            }
+            if tracked {
+                lock_or_recover(&self.pending_live).remove(&id);
+            }
+            // This chunk and the rest of the batch are not out.
+            let unsent: Vec<BerryEvent> = chunks[index..].concat();
+            return if tx.is_closed() {
                 tracing::warn!(
-                    events = chunk.len(),
+                    events = unsent.len(),
                     "outbound queue closed; live event batch kept in the spool"
                 );
-                return;
-            }
+                Err(NotSent::Gone)
+            } else {
+                Err(NotSent::NoRoom(unsent))
+            };
         }
+        Ok(())
     }
 
     /// Handle the hub's answer to a live batch request (id `live-batch-*`).
@@ -884,8 +929,12 @@ impl Outbox {
     /// On `{accepted, duplicates}` accounting for every event in the batch,
     /// those ids leave the spool. On an error (or a response that does not
     /// account for them) a batch of more than one event is split in half and
-    /// sent again; a single event stays in the spool for the next replay
-    /// rather than being lost.
+    /// goes again, each half as its own request; a single event stays in the
+    /// spool for the next replay rather than being lost. What goes again is
+    /// ahead of everything buffered after it, and leaves on the next flush:
+    /// sent from here it overtook what was queued meanwhile, and the hub's
+    /// answers are read by the connection's own loop, which must not wait on
+    /// its outbound queue.
     pub async fn handle_event_response(
         &self,
         id: &str,
@@ -922,8 +971,11 @@ impl Outbox {
         if events.len() > 1 {
             let mid = events.len() / 2;
             let (left, right) = events.split_at(mid);
-            self.send_batch(left.to_vec()).await;
-            self.send_batch(right.to_vec()).await;
+            let mut state = lock_or_recover(&self.state);
+            if !state.replaying && state.tx.is_some() {
+                state.again.push_back(right.to_vec());
+                state.again.push_front(left.to_vec());
+            }
         } else if let Some(event) = events.first() {
             tracing::warn!(
                 event_id = %event.event_id,
@@ -932,18 +984,6 @@ impl Outbox {
             );
         }
         true
-    }
-
-    /// Confirm that a frame was written to the WebSocket; if it was a
-    /// `runner.event` frame, acknowledge its events out of the spool.
-    pub fn confirm_frame(&self, text: &str) {
-        let Some(spool) = &self.spool else {
-            return;
-        };
-        let ids = event_ids_from_frame(text);
-        if !ids.is_empty() {
-            spool.ack_ids(&ids);
-        }
     }
 
     /// Explicitly acknowledge event ids (used by the spool replay loop).
@@ -958,7 +998,7 @@ impl Outbox {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use berry_protocol::{BerryEventPayload, Channel};
+    use berry_protocol::{AnyFrame, Channel};
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
@@ -1114,23 +1154,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn confirm_frame_acknowledges_event_ids() {
-        let dir = temp_dir("confirm");
-        let spool = std::sync::Arc::new(Spool::open(&dir, 100, 1_000_000).unwrap());
-        let outbox = Outbox::new(Some(spool.clone()));
-        let ev = event("s1", 1);
-        let frame = encode_event_notification(&ev).unwrap();
-        spool.append(&ev);
-        assert_eq!(spool.pending_len(), 1);
-        outbox.confirm_frame(&frame);
-        assert_eq!(spool.pending_len(), 0, "confirm removes the event");
-        // Non-event frames are ignored.
-        outbox.confirm_frame("{\"method\":\"runner.heartbeat\",\"params\":{}}");
-        assert_eq!(spool.pending_len(), 0);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     #[tokio::test]
     async fn outbox_spools_while_detached_and_sends_live_when_attached() {
         let dir = temp_dir("outbox");
@@ -1174,9 +1197,9 @@ mod tests {
         assert!(outbox.send_event(&e3).await);
         assert!(rx.try_recv().is_err());
         assert_eq!(spool.pending_len(), 2);
-        assert_eq!(
-            event_ids_from_frame(&encode_event_notification(&e3).unwrap()),
-            vec!["evt-s1-3".to_string()]
+        assert!(
+            rx.try_recv().is_err(),
+            "nothing goes out while the spool is replayed"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1347,29 +1370,36 @@ mod tests {
         let (id, ids) = batches_from(&frame);
         assert_eq!(ids, vec!["evt-s1-1", "evt-s1-2"]);
 
-        // The hub refuses the two-event batch: both stay spooled and are
-        // sent again as two single-event requests.
+        // The hub refuses the two-event batch: both stay spooled. An event
+        // made after them is buffered meanwhile.
         let err = RpcError::new("invalid_params", "bad batch");
         assert!(outbox.handle_event_response(&id, Some(&err), None).await);
         assert_eq!(spool.pending_len(), 2);
+        assert!(
+            rx.try_recv().is_err(),
+            "nothing is sent from the hub's answer itself"
+        );
+        assert!(outbox.send_event(&event("s1", 3)).await);
+        // They go again as two single-event requests — ahead of the later
+        // event, which follows them.
+        outbox.flush_live_events().await;
         let left = rx.recv().await.expect("left half");
         let right = rx.recv().await.expect("right half");
         let (left_id, left_ids) = batches_from(&left);
         let (right_id, right_ids) = batches_from(&right);
         assert_eq!(left_ids, vec!["evt-s1-1"]);
         assert_eq!(right_ids, vec!["evt-s1-2"]);
+        let (_, later) = batches_from(&rx.recv().await.expect("the later event follows"));
+        assert_eq!(later, vec!["evt-s1-3"]);
         let ok = json!({"accepted": 1, "duplicates": 0});
-        assert!(
-            outbox
-                .handle_event_response(&left_id, None, Some(&ok))
-                .await
+        for id in [left_id, right_id] {
+            assert!(outbox.handle_event_response(&id, None, Some(&ok)).await);
+        }
+        assert_eq!(
+            spool.pending_len(),
+            1,
+            "the later event is not answered yet"
         );
-        assert!(
-            outbox
-                .handle_event_response(&right_id, None, Some(&ok))
-                .await
-        );
-        assert_eq!(spool.pending_len(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1410,7 +1440,9 @@ mod tests {
         let short = json!({"accepted": 1, "duplicates": 0});
         assert!(outbox2.handle_event_response(&id, None, Some(&short)).await);
         assert_eq!(spool2.pending_len(), 2, "not confirmed when unaccounted");
+        outbox2.flush_live_events().await;
         assert!(rx2.recv().await.is_some(), "split halves go out again");
+        assert!(rx2.recv().await.is_some(), "both of them");
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&dir2);
     }
@@ -1433,6 +1465,130 @@ mod tests {
         assert_eq!(ids.len(), LIVE_BATCH_MAX);
         assert_eq!(spool.pending_len(), LIVE_BATCH_MAX);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A turn ends while the connection's interval is mid-flight with the
+    /// turn's earlier events: the receipt's flush waits for that frame, and
+    /// nothing overtakes it.
+    #[tokio::test]
+    async fn the_interval_leaves_a_sender_mid_flight_to_finish_first() {
+        let outbox = Outbox::new(None);
+        let (tx, mut rx) = mpsc::channel::<String>(1);
+        tx.try_send("a frame still on the wire".to_string())
+            .expect("fill the queue");
+        outbox.attach(tx);
+        for seq in 1..=2 {
+            assert!(outbox.send_event(&event("s1", seq)).await);
+        }
+        // Another flusher has taken these two and is waiting for room.
+        let mid_flight = {
+            let outbox = outbox.clone();
+            tokio::spawn(async move { outbox.flush_live_events().await })
+        };
+        while !lock_or_recover(&outbox.state).live_batch.is_empty() {
+            tokio::task::yield_now().await;
+        }
+        assert!(outbox.send_event(&event("s1", 3)).await);
+        // The connection's own interval: back at once, and with nothing —
+        // the later event does not overtake the frame that is waiting.
+        tokio::time::timeout(Duration::from_secs(5), outbox.flush_live_events_paced())
+            .await
+            .expect("the interval never waits for another sender");
+        assert_eq!(
+            rx.len(),
+            1,
+            "nothing new on the wire: only the frame that was there"
+        );
+
+        // Room is made — the queue holds one frame, so each is read as it
+        // goes: the first frame, then what the mid-flight flusher took, then
+        // the later event behind it.
+        assert_eq!(
+            rx.recv().await.as_deref(),
+            Some("a frame still on the wire")
+        );
+        let (_, ids) = batches_from(&rx.recv().await.expect("the events taken first"));
+        assert_eq!(ids, vec!["evt-s1-1", "evt-s1-2"]);
+        let (_, ids) = batches_from(&rx.recv().await.expect("the later event, behind them"));
+        assert_eq!(ids, vec!["evt-s1-3"]);
+        mid_flight.await.expect("the mid-flight flush ends");
+
+        // The turn's receipt, on another task, as it is in the runner: its
+        // flush sends the last event before it.
+        assert!(outbox.send_event(&event("s1", 4)).await);
+        let receipt = {
+            let outbox = outbox.clone();
+            tokio::spawn(async move { outbox.send_receipt_frame("cmd-1", "receipt".into()).await })
+        };
+        let (_, ids) = batches_from(&rx.recv().await.expect("the last event"));
+        assert_eq!(ids, vec!["evt-s1-4"]);
+        assert_eq!(
+            rx.recv().await.as_deref(),
+            Some("receipt"),
+            "the receipt follows the last event"
+        );
+        assert!(receipt.await.expect("the receipt task"));
+    }
+
+    /// Read what is queued, as event ids.
+    fn queued(rx: &mut mpsc::Receiver<String>) -> Vec<String> {
+        let mut seen = Vec::new();
+        while let Ok(frame) = rx.try_recv() {
+            seen.extend(batches_from(&frame).1);
+        }
+        seen
+    }
+
+    /// What the connection's interval cannot queue, the outbound queue being
+    /// full, waits at the head of the line for its next tick — the interval
+    /// is what makes room, so it does not wait for it.
+    #[tokio::test]
+    async fn what_the_interval_cannot_queue_now_waits_for_its_next_tick_in_order() {
+        // One tick of the connection's interval, which must always come back.
+        async fn tick(outbox: &Outbox) {
+            tokio::time::timeout(Duration::from_secs(5), outbox.flush_live_events_paced())
+                .await
+                .expect("the interval does not wait for room");
+        }
+
+        let outbox = Outbox::new(None);
+        let (tx, mut rx) = mpsc::channel::<String>(1);
+        outbox.attach(tx);
+        // A full frame leaves at once as its events are made, and fills the
+        // queue.
+        for seq in 1..=LIVE_BATCH_MAX as i64 {
+            assert!(outbox.send_event(&event("s1", seq)).await);
+        }
+        assert_eq!(rx.len(), 1, "the full frame, and nothing else fits");
+
+        // An event made while the queue is full: the interval does not wait
+        // for room, and does not lose it.
+        assert!(
+            outbox
+                .send_event(&event("s1", LIVE_BATCH_MAX as i64 + 1))
+                .await
+        );
+        tick(&outbox).await;
+        assert_eq!(rx.len(), 1, "nothing new on the wire");
+        // Another is made behind it.
+        let last = LIVE_BATCH_MAX as i64 + 2;
+        assert!(outbox.send_event(&event("s1", last)).await);
+
+        // Room: one frame fits per tick, the earlier first; the other waits
+        // for the next tick.
+        let mut seen = queued(&mut rx);
+        assert_eq!(seen.len(), LIVE_BATCH_MAX);
+        tick(&outbox).await;
+        seen.extend(queued(&mut rx));
+        assert_eq!(
+            seen.len(),
+            LIVE_BATCH_MAX + 1,
+            "the earlier of the two, first"
+        );
+        tick(&outbox).await;
+        seen.extend(queued(&mut rx));
+        let all: Vec<String> = (1..=last).map(|seq| format!("evt-s1-{seq}")).collect();
+        assert_eq!(seen, all, "every event once, in the order made");
     }
 
     #[test]
