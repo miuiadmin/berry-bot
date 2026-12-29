@@ -2369,11 +2369,17 @@ mod tests {
                 text: Some("working".into()),
             })
         );
-        assert_eq!(parsed.as_ref().map(StreamEvent::session_id), Some("parent-1"));
+        assert_eq!(
+            parsed.as_ref().map(StreamEvent::session_id),
+            Some("parent-1")
+        );
         // A child id is required; something must be said.
-        assert!(parse_stream_event(&json!({
-            "type": "subagent-snapshot", "sessionId": "parent-1", "attemptId": "a1", "text": "x"
-        })).is_none());
+        assert!(
+            parse_stream_event(&json!({
+                "type": "subagent-snapshot", "sessionId": "parent-1", "attemptId": "a1", "text": "x"
+            }))
+            .is_none()
+        );
         assert!(parse_stream_event(&json!({
             "type": "subagent-snapshot", "sessionId": "parent-1", "childId": "child-1", "attemptId": "a1"
         })).is_none());

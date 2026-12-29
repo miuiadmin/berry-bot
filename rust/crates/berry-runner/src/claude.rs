@@ -1079,6 +1079,7 @@ fn spawn_claude_permission(
     let internal_id = format!("perm-{native_request_id}");
     let record = build_claude_permission_record(&internal_id, &session_id, &turn_id, &request);
     let broker = ctx.permissions.clone();
+    let turn_cancel = ctx.cancel.clone();
     tokio::spawn(async move {
         let input = if request.input.is_object() {
             request.input.clone()
@@ -1182,10 +1183,22 @@ fn spawn_claude_permission(
         };
         match outcome {
             ClaudePermissionWait::Decision(Ok(decision)) => {
-                let option = decision
-                    .option_id
-                    .clone()
-                    .unwrap_or_else(|| "reject_once".to_string());
+                // The old web's abort sends `optionId: null` with
+                // `payload: {decision: "abort"}`: the turn stops, it is not a
+                // plain deny the agent would walk past.
+                let abort = decision
+                    .payload
+                    .as_ref()
+                    .and_then(|payload| payload.get("decision"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| matches!(value, "abort" | "cancel"));
+                let option = decision.option_id.clone().unwrap_or_else(|| {
+                    if abort {
+                        "cancel".to_string()
+                    } else {
+                        "reject_once".to_string()
+                    }
+                });
                 if matches!(
                     option.as_str(),
                     "allow_once" | "allow_always" | "allow" | "accept"
@@ -1232,6 +1245,9 @@ fn spawn_claude_permission(
                         .with_channel(Channel::Control),
                     );
                     write_claude_control_response(&stdin, &native_request_id, deny_result).await;
+                }
+                if abort {
+                    turn_cancel.cancel();
                 }
             }
             ClaudePermissionWait::Decision(Err(_)) => {
@@ -2952,6 +2968,13 @@ impl ClaudeAdapter {
         let attempt_cancel = tokio_util::sync::CancellationToken::new();
         let control_tasks: Arc<std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>> =
             Arc::new(std::sync::Mutex::new(Vec::new()));
+        // Native request id → the token that withdraws that one waiter. The
+        // CLI sends `control_cancel_request{request_id}` when it no longer
+        // waits on a `can_use_tool` ask; the waiter must end then, or a late
+        // answer would be written to a request the CLI forgot.
+        let request_cancels: Arc<
+            std::sync::Mutex<HashMap<String, tokio_util::sync::CancellationToken>>,
+        > = Arc::new(std::sync::Mutex::new(HashMap::new()));
 
         let mut reader = BufReader::new(stdout);
         let mut cancelled = false;
@@ -2992,7 +3015,17 @@ impl ClaudeAdapter {
                             if trimmed.starts_with('{')
                                 && let Ok(frame) = serde_json::from_str::<Value>(trimmed)
                             {
-                                if str_at(&frame, "type") == Some("control_request") {
+                                if str_at(&frame, "type") == Some("control_cancel_request") {
+                                    control = true;
+                                    let rid = str_at(&frame, "request_id")
+                                        .unwrap_or_default()
+                                        .to_string();
+                                    if let Some(token) = crate::util::lock_or_recover(&request_cancels)
+                                        .remove(&rid)
+                                    {
+                                        token.cancel();
+                                    }
+                                } else if str_at(&frame, "type") == Some("control_request") {
                                     control = true;
                                     let request_id = str_at(&frame, "request_id")
                                         .unwrap_or_default()
@@ -3001,12 +3034,17 @@ impl ClaudeAdapter {
                                         parse_claude_tool_permission(&frame)
                                     {
                                         if let Some(stdin) = stdin_handle.clone() {
+                                            let request_cancel = attempt_cancel.child_token();
+                                            crate::util::lock_or_recover(&request_cancels).insert(
+                                                permission.request_id.clone(),
+                                                request_cancel.clone(),
+                                            );
                                             let handle = spawn_claude_permission(
                                                 permission,
                                                 &ctx,
                                                 events.clone(),
                                                 stdin,
-                                                attempt_cancel.clone(),
+                                                request_cancel,
                                                 self.permissions,
                                             );
                                             crate::util::lock_or_recover(&control_tasks)

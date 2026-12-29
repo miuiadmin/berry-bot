@@ -5700,15 +5700,14 @@ mod tests {
                 name: None,
             },
         };
-        let snapshot = |text: Option<&str>, reasoning: Option<&str>| {
-            StreamEvent::SubagentSnapshot {
+        let snapshot =
+            |text: Option<&str>, reasoning: Option<&str>| StreamEvent::SubagentSnapshot {
                 session_id: "native-1".into(),
                 child_id: "ch-1".into(),
                 attempt_id: "a1".into(),
                 reasoning: reasoning.map(str::to_string),
                 text: text.map(str::to_string),
-            }
-        };
+            };
         probe.state.apply_stream(start(), &probe.sink);
         let started = probe.events();
         assert!(matches!(
@@ -5774,7 +5773,9 @@ mod tests {
         assert_eq!(completed.live_reasoning, None);
 
         // A snapshot that trails the end does not reopen the child.
-        probe.state.apply_stream(snapshot(Some("Hello!"), None), &probe.sink);
+        probe
+            .state
+            .apply_stream(snapshot(Some("Hello!"), None), &probe.sink);
         assert!(probe.events().is_empty());
     }
 
