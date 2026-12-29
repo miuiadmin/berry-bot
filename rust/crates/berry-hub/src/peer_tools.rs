@@ -23,7 +23,7 @@ use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/v1/peer/sessions", get(list_peers))
+        .route("/api/v1/peer/sessions", get(list_peers).post(spawn_peer))
         .route("/api/v1/peer/sessions/{id}", get(inspect_peer))
         .route("/api/v1/peer/sessions/{id}/message", post(message_peer))
 }
@@ -44,6 +44,16 @@ struct MessageBody {
     message: String,
     #[serde(rename = "commandId")]
     command_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SpawnBody {
+    message: String,
+    name: Option<String>,
+    agent: Option<String>,
+    model: Option<String>,
+    cwd: Option<String>,
+    machine: Option<String>,
 }
 
 /// A slim peer row: enough to choose a session to talk to, not its transcript.
@@ -183,6 +193,75 @@ async fn message_peer(
     Ok(Json(json!({
         "ok": resp.error.is_none(),
         "session": id,
+        "commandId": resp.command_id,
+        "state": resp.state,
+    })))
+}
+
+/// `POST /api/v1/peer/sessions` body `{message, name?, agent?, model?, cwd?,
+/// machine?}` -> `{session, name, commandId, state}`. Creates a peer session
+/// in the caller's owner namespace and delivers `message` as its first prompt
+/// (the remit). Machine and cwd default to the calling session's. Creating a
+/// session is gated: the agent obtains the user's approval through its own MCP
+/// approval before calling this (the tool is not on the auto allow-list).
+async fn spawn_peer(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Result<Json<SpawnBody>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<Value>, ApiError> {
+    let caller = resolve_caller(&state, bearer_from_headers(&headers).as_deref()).await?;
+    let Some(own_id) = caller.session_id().map(str::to_string) else {
+        return Err(ApiError::forbidden(
+            "session_tools_only",
+            "spawning a peer is a session's tool",
+        ));
+    };
+    let req = crate::http::parse_json(body)?;
+    let message = req.message.trim();
+    if message.is_empty() {
+        return Err(ApiError::bad_request(
+            "invalid_message",
+            "a spawn needs a first message (the remit); an empty spawn is a failed spawn",
+        ));
+    }
+    let own = crate::http::fetch_session_for_caller(&state, &caller, &own_id).await?;
+    let namespace = own.namespace.clone();
+    let machine_id = req.machine.or(own.machine_id);
+    // A machine of another owner is refused, as the client create route does.
+    if let Some(machine_id) = machine_id.as_deref()
+        && let Some(machine) = state
+            .store
+            .get_machine(machine_id)
+            .await
+            .map_err(ApiError::from_store)?
+        && machine.namespace != namespace
+    {
+        return Err(ApiError::forbidden(
+            "machine_namespace_mismatch",
+            format!("machine {machine_id} belongs to another namespace"),
+        ));
+    }
+    let new = berry_store::NewSession {
+        id: None,
+        namespace: Some(namespace),
+        machine_id,
+        tag: None,
+        agent: req.agent,
+        model: req.model,
+        cwd: req.cwd.or(own.cwd),
+        metadata: req.name.map(|name| json!({ "name": name })),
+    };
+    let row = state
+        .store
+        .create_session(new)
+        .await
+        .map_err(ApiError::from_store)?;
+    crate::list_changes::note(&state, &row.namespace, &row.id, "session").await;
+    let resp =
+        crate::http::dispatch_prompt(&state, &caller, &row.id, message, None, None, &[]).await?;
+    Ok(Json(json!({
+        "session": row.id,
+        "name": row.title,
         "commandId": resp.command_id,
         "state": resp.state,
     })))

@@ -3153,9 +3153,13 @@ impl ClaudeAdapter {
                         ) {
                             Ok(config) => {
                                 cmd.arg("--mcp-config").arg(config.path());
-                                // A rename never needs a prompt.
+                                // A rename and the peer / self tools never need a
+                                // prompt; spawn_peer is gated (not on the list).
                                 let change_title = crate::session_tools::change_title_tool();
-                                cmd.args(["--allowedTools", change_title.as_str()]);
+                                let allowed =
+                                    crate::session_tools::auto_allowed_tools(tools.title_tool)
+                                        .join(",");
+                                cmd.args(["--allowedTools", &allowed]);
                                 if !operator_sets_system_prompt {
                                     cmd.arg("--append-system-prompt").arg(
                                         crate::session_tools::title_steer(

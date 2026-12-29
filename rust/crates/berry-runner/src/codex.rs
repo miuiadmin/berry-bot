@@ -4657,6 +4657,14 @@ fn mcp_bridge_config_args(
         "-c".to_string(),
         format!("mcp_servers.{server}.tools.display_image.approval_mode=\"auto\""),
     ];
+    // Graded-auto: the peer / self tools run without a prompt; spawning a
+    // session is gated (Codex asks the user before calling it).
+    for tool in ["list_peers", "inspect_peer", "ping_peer", "session_job", "notify"] {
+        out.push("-c".to_string());
+        out.push(format!("mcp_servers.{server}.tools.{tool}.approval_mode=\"auto\""));
+    }
+    out.push("-c".to_string());
+    out.push(format!("mcp_servers.{server}.tools.spawn_peer.approval_mode=\"approve\""));
     if let Some(tools) = tools
         && let Some(hub) = crate::bot_launch::hub_url().filter(|hub| !hub.is_empty())
     {

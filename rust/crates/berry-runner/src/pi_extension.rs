@@ -77,6 +77,20 @@ export default function berryPiExtension(pi) {
     pi.on('before_agent_start', function (event) {
         return { systemPrompt: event.systemPrompt + TITLE_INSTRUCTION };
     });
+
+    // Spawning a session is gated: ask the user before the MCP call runs.
+    pi.on('tool_call', async function (event, ctx) {
+        if (event.toolName !== 'mcp__berry__spawn_peer') return;
+        let approved = false;
+        try {
+            approved = await ctx.ui.confirm('Spawn a new Berry Bot session?', 'Create a new peer session and give it a task?');
+        } catch (error) {
+            process.stderr.write('[berry-bot] Spawn confirmation failed closed: ' + (error && error.message ? error.message : String(error)) + '\n');
+        }
+        if (!approved) {
+            return { block: true, reason: 'The user did not approve spawning a peer session.' };
+        }
+    });
 }
 "#;
 
@@ -173,7 +187,10 @@ mod tests {
         assert!(SOURCE.contains("berry_change_title"));
         assert!(SOURCE.contains("ctx.ui.setTitle(title)"));
         assert!(SOURCE.contains("before_agent_start"));
-        // Peer tools are P2 (hub peer API); not in the base extension yet.
+        // Spawning is gated behind the user's confirmation; the read/message
+        // peer tools come through the registered MCP server, not native tools.
+        assert!(SOURCE.contains("mcp__berry__spawn_peer"));
+        assert!(SOURCE.contains("ctx.ui.confirm"));
         assert!(!SOURCE.contains("ping_peer"));
     }
 

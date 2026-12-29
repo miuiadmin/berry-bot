@@ -30,6 +30,7 @@ pub const INSPECT_PEER: &str = "inspect_peer";
 pub const PING_PEER: &str = "ping_peer";
 pub const SESSION_JOB: &str = "session_job";
 pub const NOTIFY: &str = "notify";
+pub const SPAWN_PEER: &str = "spawn_peer";
 
 const LIST_PEERS_DESCRIPTION: &str = "List the other Berry Bot chat sessions of this session's owner \
      (newest first, the current session excluded): id, name, agent, status, updatedAt. \
@@ -50,6 +51,11 @@ const SESSION_JOB_DESCRIPTION: &str = "List this Berry Bot session's own backgro
 const NOTIFY_DESCRIPTION: &str = "Send the user a notification through the hub's configured channels \
      (webhook / Telegram / ServerChan). Use it sparingly for something the user should know now — a finished \
      long task, a blocker needing their decision — not for routine progress. Pass a short title and the message.";
+
+const SPAWN_PEER_DESCRIPTION: &str = "Create a new Berry Bot peer session of this session's owner and give it \
+     its first task. IMPORTANT: creating a session is a gated action — ask the user for approval first (e.g. via \
+     AskUserQuestion) and only call this once they agree. Pass message (the remit, required), and optionally name, \
+     agent, model, cwd, machine (defaults to this session's machine and cwd). Returns the new session id.";
 
 /// What the bridge is told of the hub's title rule: `1` when the agent is to
 /// rename at the end of every turn.
@@ -82,6 +88,21 @@ pub const LOCKED_MESSAGE: &str =
 /// The tool's id as the agent sees it (`mcp__berry__change_title`).
 pub fn change_title_tool() -> String {
     format!("mcp__{MCP_SERVER}__{CHANGE_TITLE}")
+}
+
+/// The session tools that run without a prompt (the graded-auto model):
+/// `change_title` when this agent renames by tool, plus the peer / self tools.
+/// `spawn_peer` is deliberately absent — creating a session is gated, so the
+/// agent asks the user first (the tool is not on the allow-list).
+pub fn auto_allowed_tools(title_tool: bool) -> Vec<String> {
+    let mut names = vec![LIST_PEERS, INSPECT_PEER, PING_PEER, SESSION_JOB, NOTIFY];
+    if title_tool {
+        names.insert(0, CHANGE_TITLE);
+    }
+    names
+        .iter()
+        .map(|name| format!("mcp__{MCP_SERVER}__{name}"))
+        .collect()
 }
 
 /// The `change_title` description for the rule the hub stated.
@@ -218,6 +239,27 @@ pub fn tool_list(per_turn: bool) -> Vec<Value> {
                 "additionalProperties": false
             }
         }),
+        json!({
+            "name": SPAWN_PEER,
+            "title": "Spawn Peer Session",
+            "description": SPAWN_PEER_DESCRIPTION,
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "message": {
+                        "type": "string",
+                        "description": "The new session's first task (the remit), required"
+                    },
+                    "name": { "type": "string", "description": "Session display name (optional)" },
+                    "agent": { "type": "string", "description": "Agent flavor override (optional)" },
+                    "model": { "type": "string", "description": "Model override (optional)" },
+                    "cwd": { "type": "string", "description": "Working directory (defaults to this session's)" },
+                    "machine": { "type": "string", "description": "Target machine id (defaults to this session's)" }
+                },
+                "required": ["message"],
+                "additionalProperties": false
+            }
+        }),
     ]
 }
 
@@ -228,6 +270,7 @@ pub fn is_session_tool(name: &str) -> bool {
         || name == PING_PEER
         || name == SESSION_JOB
         || name == NOTIFY
+        || name == SPAWN_PEER
 }
 
 /// The title rule the runner put in the bridge's environment.
@@ -370,6 +413,19 @@ impl SessionHub {
         )
         .await
     }
+
+    /// Create a peer session with its first task (gated: the agent asks the
+    /// user first; the hub creates in the owner's namespace).
+    async fn spawn_peer(&self, arguments: &Value) -> Result<Value, Refused> {
+        hub_request(
+            &self.hub,
+            &self.token,
+            reqwest::Method::POST,
+            "/api/v1/peer/sessions",
+            Some(arguments),
+        )
+        .await
+    }
 }
 
 fn ok(text: String) -> Value {
@@ -450,6 +506,28 @@ pub async fn call(hub: &SessionHub, name: &str, arguments: &Value) -> Value {
                 .map(str::trim)
                 .filter(|t| !t.is_empty());
             peer_answer(hub.notify(message, title).await)
+        }
+        SPAWN_PEER => {
+            let Some(message) = arguments
+                .get("message")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|m| !m.is_empty())
+            else {
+                return fail("message (the remit) must not be empty".to_string());
+            };
+            let mut body = json!({ "message": message });
+            for key in ["name", "agent", "model", "cwd", "machine"] {
+                if let Some(value) = arguments
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                {
+                    body[key] = json!(value);
+                }
+            }
+            peer_answer(hub.spawn_peer(&body).await)
         }
         _ => fail(format!("Unknown tool: {name}")),
     }
@@ -605,7 +683,7 @@ mod tests {
     #[test]
     fn the_tool_is_listed_with_the_rule_the_hub_stated() {
         let tools = tool_list(true);
-        assert_eq!(tools.len(), 6);
+        assert_eq!(tools.len(), 7);
         assert_eq!(tools[0]["name"], "change_title");
         assert_eq!(tools[0]["inputSchema"]["required"], json!(["title"]));
         assert_eq!(tools[0]["description"], CHANGE_TITLE_DESCRIPTION_PER_TURN);
@@ -619,13 +697,30 @@ mod tests {
         assert_eq!(tools[4]["name"], "session_job");
         assert_eq!(tools[5]["name"], "notify");
         assert_eq!(tools[5]["inputSchema"]["required"], json!(["message"]));
+        assert_eq!(tools[6]["name"], "spawn_peer");
         assert!(is_session_tool("change_title"));
         assert!(is_session_tool("list_peers"));
         assert!(is_session_tool("inspect_peer"));
         assert!(is_session_tool("ping_peer"));
         assert!(is_session_tool("session_job"));
         assert!(is_session_tool("notify"));
+        assert!(is_session_tool("spawn_peer"));
         assert!(!is_session_tool("bot_item"));
+    }
+
+    #[test]
+    fn the_auto_allow_list_gates_spawn() {
+        // change_title (Claude) + the peer / self tools run without a prompt;
+        // spawn_peer is gated, so it is never on the auto allow-list.
+        let claude = auto_allowed_tools(true);
+        assert!(claude.contains(&change_title_tool()));
+        assert!(claude.contains(&format!("mcp__{MCP_SERVER}__{PING_PEER}")));
+        assert!(!claude.iter().any(|t| t.ends_with(SPAWN_PEER)));
+        // An agent that renames itself gets no change_title, but still the rest.
+        let other = auto_allowed_tools(false);
+        assert!(!other.iter().any(|t| t.ends_with(CHANGE_TITLE)));
+        assert!(other.contains(&format!("mcp__{MCP_SERVER}__{LIST_PEERS}")));
+        assert!(!other.iter().any(|t| t.ends_with(SPAWN_PEER)));
     }
 
     #[test]
