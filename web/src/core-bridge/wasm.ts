@@ -55,18 +55,12 @@ export interface ClientHandle {
     free?(): void
 
     connectWsPersistent(): Promise<void>
-    connectWsWithReconnect(): Promise<void>
-    connectWs(): Promise<void>
     disconnectWs(): Promise<void>
     shutdown(): Promise<void>
-    loadPersistedState(): Promise<boolean>
-    savePersistedState(): Promise<void>
 
     openSession(sessionId: string, afterJson?: string | null): Promise<string>
-    wsSubscribe(sessionId: string, afterJson?: string | null): Promise<string>
     wsUnsubscribe(sessionId: string): Promise<string>
     wsPing(): Promise<string>
-    wsSendNotification(method: string, paramsJson: string): Promise<void>
     subscribeNamespace(namespace?: string | null): Promise<void>
     unsubscribeNamespace(): Promise<void>
     setVisibility(visible: boolean): Promise<void>
@@ -94,13 +88,9 @@ export interface ClientHandle {
         answersJson?: string | null,
         commandId?: string | null
     ): Promise<string>
-    retryPrompt(clientMessageId: string): Promise<string>
-    retryOutbox(): Promise<string>
 
     sessionViewJsonSync(sessionId: string): string | null | undefined
     snapshotJsonSync(): string | null | undefined
-    outboxJson(): string
-    applyEventJson(eventJson: string): Promise<string>
 }
 
 /** Module constructor surface of `BerryClientWasm` (see pkg/*.d.ts). */

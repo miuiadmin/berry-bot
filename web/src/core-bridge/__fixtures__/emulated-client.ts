@@ -391,16 +391,6 @@ export function createEmulatedClient(options: EmulatedClientOptions): EmulatedCl
             wantConnected = true
             openSocket()
         },
-        async connectWsWithReconnect() {
-            recordCall('connectWsWithReconnect', [])
-            wantConnected = true
-            openSocket()
-        },
-        async connectWs() {
-            recordCall('connectWs', [])
-            wantConnected = true
-            openSocket()
-        },
         async disconnectWs() {
             recordCall('disconnectWs', [])
             wantConnected = false
@@ -416,13 +406,6 @@ export function createEmulatedClient(options: EmulatedClientOptions): EmulatedCl
             if (current && current.readyState === 1) current.serverClose(1000, 'shutdown')
             current = null
         },
-        async loadPersistedState() {
-            recordCall('loadPersistedState', [])
-            return false
-        },
-        async savePersistedState() {
-            recordCall('savePersistedState', [])
-        },
         async openSession(sessionId, afterJson) {
             recordCall('openSession', [sessionId, afterJson])
             const socket = requireSocket()
@@ -435,10 +418,6 @@ export function createEmulatedClient(options: EmulatedClientOptions): EmulatedCl
                 params: after ? { sessionId, after } : { sessionId }
             })
             return id
-        },
-        async wsSubscribe(sessionId, afterJson) {
-            recordCall('wsSubscribe', [sessionId, afterJson])
-            return await client.openSession(sessionId, afterJson)
         },
         async wsUnsubscribe(sessionId) {
             recordCall('wsUnsubscribe', [sessionId])
@@ -454,11 +433,6 @@ export function createEmulatedClient(options: EmulatedClientOptions): EmulatedCl
             const id = nextId('ping')
             socket.record({ id, method: 'client.ping', params: {} })
             return id
-        },
-        async wsSendNotification(method, paramsJson) {
-            recordCall('wsSendNotification', [method, paramsJson])
-            const socket = requireSocket()
-            socket.record({ method, params: JSON.parse(paramsJson) })
         },
         async subscribeNamespace(namespace) {
             recordCall('subscribeNamespace', [namespace])
@@ -614,14 +588,6 @@ export function createEmulatedClient(options: EmulatedClientOptions): EmulatedCl
             )
             return JSON.stringify(cmd)
         },
-        async retryPrompt(clientMessageId) {
-            recordCall('retryPrompt', [clientMessageId])
-            return JSON.stringify({ commandId: '', state: 'unknown', error: null, clientMessageId })
-        },
-        async retryOutbox() {
-            recordCall('retryOutbox', [])
-            return JSON.stringify({ attempted: 0, delivered: [], failed: [] })
-        },
         sessionViewJsonSync(sessionId) {
             recordCall('sessionViewJsonSync', [sessionId])
             if (!Object.prototype.hasOwnProperty.call(views, sessionId)) return null
@@ -630,13 +596,6 @@ export function createEmulatedClient(options: EmulatedClientOptions): EmulatedCl
         snapshotJsonSync() {
             recordCall('snapshotJsonSync', [])
             return JSON.stringify({ connection: { status: 'disconnected' }, sessions: Object.values(views) })
-        },
-        outboxJson() {
-            return '[]'
-        },
-        async applyEventJson(eventJson) {
-            recordCall('applyEventJson', [eventJson])
-            return '[]'
         }
     }
 

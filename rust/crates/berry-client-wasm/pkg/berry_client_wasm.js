@@ -22,37 +22,6 @@ export class BerryClientWasm {
         wasm.__wbg_berryclientwasm_free(ptr, 0);
     }
     /**
-     * Apply one `BerryEvent` JSON object; resolves with the `StateChange[]`.
-     * @param {string} event_json
-     * @returns {Promise<any>}
-     */
-    applyEventJson(event_json) {
-        const ptr0 = passStringToWasm0(event_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.berryclientwasm_applyEventJson(this.__wbg_ptr, ptr0, len0);
-        return ret;
-    }
-    /**
-     * @param {string} session_id
-     * @param {string} client_message_id
-     * @returns {Promise<any>}
-     */
-    cancelQueued(session_id, client_message_id) {
-        let ptr0, len0, ptr1, len1;
-        try {
-            ptr0 = passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len0 = WASM_VECTOR_LEN;
-            ptr1 = passStringToWasm0(client_message_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len1 = WASM_VECTOR_LEN;
-        } catch (e) {
-            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
-            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
-            throw e;
-        }
-        const ret = wasm.berryclientwasm_cancelQueued(this.__wbg_ptr, ptr0, len0, ptr1, len1);
-        return ret;
-    }
-    /**
      * @param {string} session_id
      * @param {string | null} [reason]
      * @returns {Promise<any>}
@@ -76,40 +45,12 @@ export class BerryClientWasm {
         wasm.berryclientwasm_clearListener(this.__wbg_ptr);
     }
     /**
-     * Like [`connectWsWithReconnect`](#method.connect_ws_with_reconnect) but a
-     * failed first attempt does not reject: the supervisor keeps retrying with
-     * backoff and progress arrives as `disconnected` / `connected` notifications.
-     * @returns {Promise<any>}
-     */
-    connectWsPersistent() {
-        const ret = wasm.berryclientwasm_connectWsPersistent(this.__wbg_ptr);
-        return ret;
-    }
-    /**
      * Connect the WebSocket and keep it alive (reconnect + heartbeat +
      * automatic re-subscribe of every subscribed session).
      * @returns {Promise<any>}
      */
-    connectWsWithReconnect() {
-        const ret = wasm.berryclientwasm_connectWsWithReconnect(this.__wbg_ptr);
-        return ret;
-    }
-    /**
-     * Connect the WebSocket once (no automatic reconnect).
-     * @returns {Promise<any>}
-     */
-    connectWs() {
-        const ret = wasm.berryclientwasm_connectWs(this.__wbg_ptr);
-        return ret;
-    }
-    /**
-     * @param {string} request_json
-     * @returns {Promise<any>}
-     */
-    createSession(request_json) {
-        const ptr0 = passStringToWasm0(request_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.berryclientwasm_createSession(this.__wbg_ptr, ptr0, len0);
+    connectWsPersistent() {
+        const ret = wasm.berryclientwasm_connectWsPersistent(this.__wbg_ptr);
         return ret;
     }
     /**
@@ -120,136 +61,7 @@ export class BerryClientWasm {
         return ret;
     }
     /**
-     * Fetch the hub snapshot for a session (`RemoteSnapshot` JSON).
-     * @param {string} session_id
-     * @param {number | null} [limit]
-     * @returns {Promise<any>}
-     */
-    fetchSnapshot(session_id, limit) {
-        const val2 = +(isLikeNone(limit) ? 0 : limit);
-        const ptr0 = passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.berryclientwasm_fetchSnapshot(this.__wbg_ptr, ptr0, len0, !isLikeNone(limit), val2);
-        return ret;
-    }
-    /**
-     * @param {string} session_id
-     * @param {number | null} [upto_seq]
-     * @param {string | null} [tag]
-     * @param {string | null} [new_id]
-     * @returns {Promise<any>}
-     */
-    forkSession(session_id, upto_seq, tag, new_id) {
-        const val4 = +(isLikeNone(upto_seq) ? 0 : upto_seq);
-        let ptr0, len0, ptr1, len1, ptr2, len2;
-        try {
-            ptr0 = passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len0 = WASM_VECTOR_LEN;
-            ptr1 = isLikeNone(tag) ? 0 : passStringToWasm0(tag, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len1 = WASM_VECTOR_LEN;
-            ptr2 = isLikeNone(new_id) ? 0 : passStringToWasm0(new_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len2 = WASM_VECTOR_LEN;
-        } catch (e) {
-            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
-            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
-            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
-            throw e;
-        }
-        const ret = wasm.berryclientwasm_forkSession(this.__wbg_ptr, ptr0, len0, !isLikeNone(upto_seq), val4, ptr1, len1, ptr2, len2);
-        return ret;
-    }
-    /**
-     * @param {string} session_id
-     * @returns {Promise<any>}
-     */
-    getQueue(session_id) {
-        const ptr0 = passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.berryclientwasm_getQueue(this.__wbg_ptr, ptr0, len0);
-        return ret;
-    }
-    /**
-     * @param {string} id
-     * @returns {Promise<any>}
-     */
-    getSession(id) {
-        const ptr0 = passStringToWasm0(id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.berryclientwasm_getSession(this.__wbg_ptr, ptr0, len0);
-        return ret;
-    }
-    /**
-     * @param {string} session_id
-     * @param {string} request_json
-     * @returns {Promise<any>}
-     */
-    goalCommand(session_id, request_json) {
-        let ptr0, len0, ptr1, len1;
-        try {
-            ptr0 = passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len0 = WASM_VECTOR_LEN;
-            ptr1 = passStringToWasm0(request_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len1 = WASM_VECTOR_LEN;
-        } catch (e) {
-            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
-            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
-            throw e;
-        }
-        const ret = wasm.berryclientwasm_goalCommand(this.__wbg_ptr, ptr0, len0, ptr1, len1);
-        return ret;
-    }
-    /**
-     * @returns {Promise<any>}
-     */
-    health() {
-        const ret = wasm.berryclientwasm_health(this.__wbg_ptr);
-        return ret;
-    }
-    /**
-     * @param {string} id
-     * @param {string | null} [after_json]
-     * @param {number | null} [limit]
-     * @returns {Promise<any>}
-     */
-    listEvents(id, after_json, limit) {
-        const val3 = +(isLikeNone(limit) ? 0 : limit);
-        let ptr0, len0, ptr1, len1;
-        try {
-            ptr0 = passStringToWasm0(id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len0 = WASM_VECTOR_LEN;
-            ptr1 = isLikeNone(after_json) ? 0 : passStringToWasm0(after_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len1 = WASM_VECTOR_LEN;
-        } catch (e) {
-            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
-            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
-            throw e;
-        }
-        const ret = wasm.berryclientwasm_listEvents(this.__wbg_ptr, ptr0, len0, ptr1, len1, !isLikeNone(limit), val3);
-        return ret;
-    }
-    /**
-     * @param {string | null} [namespace]
-     * @returns {Promise<any>}
-     */
-    listMachines(namespace) {
-        var ptr0 = isLikeNone(namespace) ? 0 : passStringToWasm0(namespace, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        var len0 = WASM_VECTOR_LEN;
-        const ret = wasm.berryclientwasm_listMachines(this.__wbg_ptr, ptr0, len0);
-        return ret;
-    }
-    /**
-     * @param {string | null} [agent]
-     * @returns {Promise<any>}
-     */
-    listModels(agent) {
-        var ptr0 = isLikeNone(agent) ? 0 : passStringToWasm0(agent, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        var len0 = WASM_VECTOR_LEN;
-        const ret = wasm.berryclientwasm_listModels(this.__wbg_ptr, ptr0, len0);
-        return ret;
-    }
-    /**
-     * `GET /api/v1/sessions` with filters and conditional ETag read
-     * (`SessionListQuery` JSON → `SessionListPage` JSON).
+     * The failed-prompt outbox as JSON (`OutboxEntry[]`).
      * @param {string} query_json
      * @returns {Promise<any>}
      */
@@ -260,28 +72,6 @@ export class BerryClientWasm {
         return ret;
     }
     /**
-     * @param {string | null} [namespace]
-     * @param {number | null} [limit]
-     * @returns {Promise<any>}
-     */
-    listSessions(namespace, limit) {
-        const val2 = +(isLikeNone(limit) ? 0 : limit);
-        var ptr0 = isLikeNone(namespace) ? 0 : passStringToWasm0(namespace, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        var len0 = WASM_VECTOR_LEN;
-        const ret = wasm.berryclientwasm_listSessions(this.__wbg_ptr, ptr0, len0, !isLikeNone(limit), val2);
-        return ret;
-    }
-    /**
-     * @returns {Promise<any>}
-     */
-    loadPersistedState() {
-        const ret = wasm.berryclientwasm_loadPersistedState(this.__wbg_ptr);
-        return ret;
-    }
-    /**
-     * Create a client from a `BerryClientConfig` JSON object
-     * (`{httpUrl, wsUrl, clientToken?, clientVersion?, reconnectBaseDelayMs?,
-     * wsPingIntervalMs?}`). No persistent storage.
      * @param {string} config_json
      */
     constructor(config_json) {
@@ -313,71 +103,6 @@ export class BerryClientWasm {
             throw e;
         }
         const ret = wasm.berryclientwasm_openSession(this.__wbg_ptr, ptr0, len0, ptr1, len1);
-        return ret;
-    }
-    /**
-     * The failed-prompt outbox as JSON (`OutboxEntry[]`).
-     * @returns {string}
-     */
-    outboxJson() {
-        let deferred2_0;
-        let deferred2_1;
-        try {
-            const ret = wasm.berryclientwasm_outboxJson(this.__wbg_ptr);
-            var ptr1 = ret[0];
-            var len1 = ret[1];
-            if (ret[3]) {
-                ptr1 = 0; len1 = 0;
-                throw takeFromExternrefTable0(ret[2]);
-            }
-            deferred2_0 = ptr1;
-            deferred2_1 = len1;
-            return getStringFromWasm0(ptr1, len1);
-        } finally {
-            wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
-        }
-    }
-    /**
-     * @param {string} id
-     * @param {string} patch_json
-     * @returns {Promise<any>}
-     */
-    patchSession(id, patch_json) {
-        let ptr0, len0, ptr1, len1;
-        try {
-            ptr0 = passStringToWasm0(id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len0 = WASM_VECTOR_LEN;
-            ptr1 = passStringToWasm0(patch_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len1 = WASM_VECTOR_LEN;
-        } catch (e) {
-            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
-            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
-            throw e;
-        }
-        const ret = wasm.berryclientwasm_patchSession(this.__wbg_ptr, ptr0, len0, ptr1, len1);
-        return ret;
-    }
-    /**
-     * Replay missed events from REST (returns a `ReplayReport` JSON).
-     * @param {string} session_id
-     * @param {string | null} [after_json]
-     * @param {number | null} [max_pages]
-     * @returns {Promise<any>}
-     */
-    replaySession(session_id, after_json, max_pages) {
-        const val3 = +(isLikeNone(max_pages) ? 0 : max_pages);
-        let ptr0, len0, ptr1, len1;
-        try {
-            ptr0 = passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len0 = WASM_VECTOR_LEN;
-            ptr1 = isLikeNone(after_json) ? 0 : passStringToWasm0(after_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len1 = WASM_VECTOR_LEN;
-        } catch (e) {
-            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
-            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
-            throw e;
-        }
-        const ret = wasm.berryclientwasm_replaySession(this.__wbg_ptr, ptr0, len0, ptr1, len1, !isLikeNone(max_pages), val3);
         return ret;
     }
     /**
@@ -414,26 +139,6 @@ export class BerryClientWasm {
     }
     /**
      * @param {string} session_id
-     * @param {string} request_json
-     * @returns {Promise<any>}
-     */
-    respondPlan(session_id, request_json) {
-        let ptr0, len0, ptr1, len1;
-        try {
-            ptr0 = passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len0 = WASM_VECTOR_LEN;
-            ptr1 = passStringToWasm0(request_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len1 = WASM_VECTOR_LEN;
-        } catch (e) {
-            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
-            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
-            throw e;
-        }
-        const ret = wasm.berryclientwasm_respondPlan(this.__wbg_ptr, ptr0, len0, ptr1, len1);
-        return ret;
-    }
-    /**
-     * @param {string} session_id
      * @param {string} request_id
      * @param {string | null} [answers_json]
      * @param {string | null} [command_id]
@@ -461,88 +166,6 @@ export class BerryClientWasm {
         return ret;
     }
     /**
-     * @returns {Promise<any>}
-     */
-    retryOutbox() {
-        const ret = wasm.berryclientwasm_retryOutbox(this.__wbg_ptr);
-        return ret;
-    }
-    /**
-     * @param {string} client_message_id
-     * @returns {Promise<any>}
-     */
-    retryPrompt(client_message_id) {
-        const ptr0 = passStringToWasm0(client_message_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.berryclientwasm_retryPrompt(this.__wbg_ptr, ptr0, len0);
-        return ret;
-    }
-    /**
-     * @param {string} session_id
-     * @param {number} to_seq
-     * @returns {Promise<any>}
-     */
-    rewindSession(session_id, to_seq) {
-        const val2 = +to_seq;
-        const ptr0 = passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.berryclientwasm_rewindSession(this.__wbg_ptr, ptr0, len0, val2);
-        return ret;
-    }
-    /**
-     * @returns {Promise<any>}
-     */
-    savePersistedState() {
-        const ret = wasm.berryclientwasm_savePersistedState(this.__wbg_ptr);
-        return ret;
-    }
-    /**
-     * @param {string} session_id
-     * @param {string} q
-     * @param {number | null} [limit]
-     * @returns {Promise<any>}
-     */
-    searchSessionMessages(session_id, q, limit) {
-        const val3 = +(isLikeNone(limit) ? 0 : limit);
-        let ptr0, len0, ptr1, len1;
-        try {
-            ptr0 = passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len0 = WASM_VECTOR_LEN;
-            ptr1 = passStringToWasm0(q, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len1 = WASM_VECTOR_LEN;
-        } catch (e) {
-            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
-            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
-            throw e;
-        }
-        const ret = wasm.berryclientwasm_searchSessionMessages(this.__wbg_ptr, ptr0, len0, ptr1, len1, !isLikeNone(limit), val3);
-        return ret;
-    }
-    /**
-     * @param {string} q
-     * @param {number | null} [limit]
-     * @param {string | null} [session_id]
-     * @returns {Promise<any>}
-     */
-    search(q, limit, session_id) {
-        const val3 = +(isLikeNone(limit) ? 0 : limit);
-        let ptr0, len0, ptr1, len1;
-        try {
-            ptr0 = passStringToWasm0(q, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len0 = WASM_VECTOR_LEN;
-            ptr1 = isLikeNone(session_id) ? 0 : passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len1 = WASM_VECTOR_LEN;
-        } catch (e) {
-            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
-            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
-            throw e;
-        }
-        const ret = wasm.berryclientwasm_search(this.__wbg_ptr, ptr0, len0, !isLikeNone(limit), val3, ptr1, len1);
-        return ret;
-    }
-    /**
-     * [`sendPrompt`](#method.send_prompt) with a caller-chosen `commandId`
-     * and optional attachments (`AttachmentRef[]` JSON).
      * @param {string} session_id
      * @param {string} prompt
      * @param {string | null} [client_message_id]
@@ -575,32 +198,8 @@ export class BerryClientWasm {
         return ret;
     }
     /**
-     * @param {string} session_id
-     * @param {string} prompt
-     * @param {string | null} [client_message_id]
-     * @returns {Promise<any>}
-     */
-    sendPrompt(session_id, prompt, client_message_id) {
-        let ptr0, len0, ptr1, len1, ptr2, len2;
-        try {
-            ptr0 = passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len0 = WASM_VECTOR_LEN;
-            ptr1 = passStringToWasm0(prompt, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len1 = WASM_VECTOR_LEN;
-            ptr2 = isLikeNone(client_message_id) ? 0 : passStringToWasm0(client_message_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len2 = WASM_VECTOR_LEN;
-        } catch (e) {
-            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
-            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
-            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
-            throw e;
-        }
-        const ret = wasm.berryclientwasm_sendPrompt(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2);
-        return ret;
-    }
-    /**
-     * Synchronous best-effort view (`SessionView` JSON), for the shell's
-     * render-time reads; `null` when the session is unknown.
+     * Full UI snapshot JSON (`ClientSnapshot`: connection + every known
+     * session's view).
      * @param {string} session_id
      * @returns {string | undefined}
      */
@@ -619,17 +218,6 @@ export class BerryClientWasm {
         return v2;
     }
     /**
-     * One session's view JSON (`SessionView`), or `null` when unknown.
-     * @param {string} session_id
-     * @returns {Promise<any>}
-     */
-    sessionViewJson(session_id) {
-        const ptr0 = passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.berryclientwasm_sessionViewJson(this.__wbg_ptr, ptr0, len0);
-        return ret;
-    }
-    /**
      * Register the notification listener: `callback(kind, payloadJson)`.
      * Kinds: `state_changes` (payload = `StateChange[]`), `hub_frame`,
      * `connected`, `disconnected`, `error` (payload = the notification JSON).
@@ -637,26 +225,6 @@ export class BerryClientWasm {
      */
     setListener(callback) {
         wasm.berryclientwasm_setListener(this.__wbg_ptr, callback);
-    }
-    /**
-     * @param {string} session_id
-     * @param {string} request_json
-     * @returns {Promise<any>}
-     */
-    setSessionMode(session_id, request_json) {
-        let ptr0, len0, ptr1, len1;
-        try {
-            ptr0 = passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len0 = WASM_VECTOR_LEN;
-            ptr1 = passStringToWasm0(request_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len1 = WASM_VECTOR_LEN;
-        } catch (e) {
-            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
-            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
-            throw e;
-        }
-        const ret = wasm.berryclientwasm_setSessionMode(this.__wbg_ptr, ptr0, len0, ptr1, len1);
-        return ret;
     }
     /**
      * Tell the hub whether the page is on screen (`client.visibility`).
@@ -691,35 +259,6 @@ export class BerryClientWasm {
         return v1;
     }
     /**
-     * Full UI snapshot JSON (`ClientSnapshot`: connection + every known
-     * session's view).
-     * @returns {Promise<any>}
-     */
-    snapshotJson() {
-        const ret = wasm.berryclientwasm_snapshotJson(this.__wbg_ptr);
-        return ret;
-    }
-    /**
-     * @param {string} session_id
-     * @param {string} client_message_id
-     * @returns {Promise<any>}
-     */
-    steerQueued(session_id, client_message_id) {
-        let ptr0, len0, ptr1, len1;
-        try {
-            ptr0 = passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len0 = WASM_VECTOR_LEN;
-            ptr1 = passStringToWasm0(client_message_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len1 = WASM_VECTOR_LEN;
-        } catch (e) {
-            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
-            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
-            throw e;
-        }
-        const ret = wasm.berryclientwasm_steerQueued(this.__wbg_ptr, ptr0, len0, ptr1, len1);
-        return ret;
-    }
-    /**
      * Subscribe to `hub.sessions.changed` / `hub.bots.changed` for the
      * list scope (`scope: "namespace"`; `None` = caller's own / all for admins).
      * @param {string | null} [namespace]
@@ -732,9 +271,6 @@ export class BerryClientWasm {
         return ret;
     }
     /**
-     * REST snapshot → local state with an explicit `limit`; resolves with
-     * the `SnapshotSyncOutcome` JSON (`{session, cursor, recentEvents, state,
-     * changes, applied}`).
      * @param {string} session_id
      * @param {number | null} [limit]
      * @returns {Promise<any>}
@@ -747,47 +283,11 @@ export class BerryClientWasm {
         return ret;
     }
     /**
-     * REST snapshot → local state (returns the number of recent events
-     * applied).
-     * @param {string} session_id
-     * @returns {Promise<any>}
-     */
-    syncFromSnapshot(session_id) {
-        const ptr0 = passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.berryclientwasm_syncFromSnapshot(this.__wbg_ptr, ptr0, len0);
-        return ret;
-    }
-    /**
      * Leave the list scope subscription.
      * @returns {Promise<any>}
      */
     unsubscribeNamespace() {
         const ret = wasm.berryclientwasm_unsubscribeNamespace(this.__wbg_ptr);
-        return ret;
-    }
-    /**
-     * @param {string | null} [session_id]
-     * @param {number | null} [from_ms]
-     * @param {number | null} [to_ms]
-     * @param {string | null} [namespace]
-     * @returns {Promise<any>}
-     */
-    usageSummary(session_id, from_ms, to_ms, namespace) {
-        const val3 = +(isLikeNone(from_ms) ? 0 : from_ms);
-        const val4 = +(isLikeNone(to_ms) ? 0 : to_ms);
-        let ptr0, len0, ptr1, len1;
-        try {
-            ptr0 = isLikeNone(session_id) ? 0 : passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len0 = WASM_VECTOR_LEN;
-            ptr1 = isLikeNone(namespace) ? 0 : passStringToWasm0(namespace, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len1 = WASM_VECTOR_LEN;
-        } catch (e) {
-            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
-            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
-            throw e;
-        }
-        const ret = wasm.berryclientwasm_usageSummary(this.__wbg_ptr, ptr0, len0, !isLikeNone(from_ms), val3, !isLikeNone(to_ms), val4, ptr1, len1);
         return ret;
     }
     /**
@@ -820,46 +320,6 @@ export class BerryClientWasm {
      */
     wsPing() {
         const ret = wasm.berryclientwasm_wsPing(this.__wbg_ptr);
-        return ret;
-    }
-    /**
-     * @param {string} method
-     * @param {string} params_json
-     * @returns {Promise<any>}
-     */
-    wsSendNotification(method, params_json) {
-        let ptr0, len0, ptr1, len1;
-        try {
-            ptr0 = passStringToWasm0(method, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len0 = WASM_VECTOR_LEN;
-            ptr1 = passStringToWasm0(params_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len1 = WASM_VECTOR_LEN;
-        } catch (e) {
-            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
-            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
-            throw e;
-        }
-        const ret = wasm.berryclientwasm_wsSendNotification(this.__wbg_ptr, ptr0, len0, ptr1, len1);
-        return ret;
-    }
-    /**
-     * @param {string} session_id
-     * @param {string | null} [after_json]
-     * @returns {Promise<any>}
-     */
-    wsSubscribe(session_id, after_json) {
-        let ptr0, len0, ptr1, len1;
-        try {
-            ptr0 = passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len0 = WASM_VECTOR_LEN;
-            ptr1 = isLikeNone(after_json) ? 0 : passStringToWasm0(after_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            len1 = WASM_VECTOR_LEN;
-        } catch (e) {
-            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
-            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
-            throw e;
-        }
-        const ret = wasm.berryclientwasm_wsSubscribe(this.__wbg_ptr, ptr0, len0, ptr1, len1);
         return ret;
     }
     /**
@@ -2281,23 +1741,23 @@ function __wbg_get_imports() {
             return ret;
         },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 716, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 527, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___wasm_bindgen_4323fe50e902b602___JsValue__core_7d5f0a2ba6a62c33___result__Result_____wasm_bindgen_4323fe50e902b602___JsError___true_);
             return ret;
         },
         __wbindgen_generic_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("CloseEvent")], shim_idx: 414, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("CloseEvent")], shim_idx: 225, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___web_sys_8872e7db6f8a7d12___features__gen_CloseEvent__CloseEvent______true_);
             return ret;
         },
         __wbindgen_generic_0000000000000003: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 415, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 226, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___web_sys_8872e7db6f8a7d12___features__gen_Event__Event______true_);
             return ret;
         },
         __wbindgen_generic_0000000000000004: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("MessageEvent")], shim_idx: 414, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___web_sys_8872e7db6f8a7d12___features__gen_CloseEvent__CloseEvent______true__99);
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("MessageEvent")], shim_idx: 225, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___web_sys_8872e7db6f8a7d12___features__gen_CloseEvent__CloseEvent______true__64);
             return ret;
         },
         __wbindgen_generic_0000000000000005: function(arg0) {
@@ -2333,8 +1793,8 @@ function wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___web_sys_
     wasm.wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___web_sys_8872e7db6f8a7d12___features__gen_Event__Event______true_(arg0, arg1, arg2);
 }
 
-function wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___web_sys_8872e7db6f8a7d12___features__gen_CloseEvent__CloseEvent______true__99(arg0, arg1, arg2) {
-    wasm.wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___web_sys_8872e7db6f8a7d12___features__gen_CloseEvent__CloseEvent______true__99(arg0, arg1, arg2);
+function wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___web_sys_8872e7db6f8a7d12___features__gen_CloseEvent__CloseEvent______true__64(arg0, arg1, arg2) {
+    wasm.wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___web_sys_8872e7db6f8a7d12___features__gen_CloseEvent__CloseEvent______true__64(arg0, arg1, arg2);
 }
 
 function wasm_bindgen_4323fe50e902b602___convert__closures_____invoke___wasm_bindgen_4323fe50e902b602___JsValue__core_7d5f0a2ba6a62c33___result__Result_____wasm_bindgen_4323fe50e902b602___JsError___true_(arg0, arg1, arg2) {
