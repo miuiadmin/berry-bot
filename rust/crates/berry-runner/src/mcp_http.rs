@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -39,6 +39,10 @@ use crate::mcp_bridge::{self, Launch};
 struct HttpState {
     launch: Launch,
     sessions: Mutex<HashMap<String, ()>>,
+    /// A per-turn bearer the caller must present (Authorization header or
+    /// `?token=`). `None` only for a stand-in/test server; the Pi bridge always
+    /// mints one so a stray local process cannot drive the turn's tools.
+    token: Option<String>,
 }
 
 /// Bind on `addr` (`127.0.0.1:0` for an ephemeral port) and serve in the
@@ -47,10 +51,12 @@ struct HttpState {
 pub(crate) async fn serve(
     launch: Launch,
     addr: SocketAddr,
+    token: Option<String>,
 ) -> std::io::Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
     let state = Arc::new(HttpState {
         launch,
         sessions: Mutex::new(HashMap::new()),
+        token,
     });
     let app = Router::new()
         .route("/mcp", post(post_mcp).get(get_mcp).delete(delete_mcp))
@@ -62,6 +68,29 @@ pub(crate) async fn serve(
         let _ = axum::serve(listener, app).await;
     });
     Ok((bound, handle))
+}
+
+/// Whether the caller presents the per-turn bearer (header or `?token=`).
+/// A server with no token configured admits everyone (stand-in/test only).
+fn authed(state: &HttpState, headers: &HeaderMap, query: Option<&str>) -> bool {
+    let Some(token) = state.token.as_deref() else {
+        return true;
+    };
+    if let Some(value) = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        && value.strip_prefix("Bearer ").map(str::trim) == Some(token)
+    {
+        return true;
+    }
+    if let Some(query) = query {
+        for pair in query.split('&') {
+            if pair.strip_prefix("token=") == Some(token) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn session_id(headers: &HeaderMap) -> Option<String> {
@@ -87,8 +116,12 @@ fn rpc_error(id: &Value, code: i64, message: &str) -> Value {
 async fn post_mcp(
     State(state): State<Arc<HttpState>>,
     headers: HeaderMap,
+    RawQuery(query): RawQuery,
     body: Bytes,
 ) -> Response {
+    if !authed(&state, &headers, query.as_deref()) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
     let Ok(message) = serde_json::from_slice::<Value>(&body) else {
         return json_response(
             StatusCode::BAD_REQUEST,
@@ -139,7 +172,14 @@ async fn post_mcp(
     }
 }
 
-async fn get_mcp(State(state): State<Arc<HttpState>>, headers: HeaderMap) -> Response {
+async fn get_mcp(
+    State(state): State<Arc<HttpState>>,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    if !authed(&state, &headers, query.as_deref()) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
     let Some(sid) = session_id(&headers) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
@@ -154,7 +194,14 @@ async fn get_mcp(State(state): State<Arc<HttpState>>, headers: HeaderMap) -> Res
         .into_response()
 }
 
-async fn delete_mcp(State(state): State<Arc<HttpState>>, headers: HeaderMap) -> Response {
+async fn delete_mcp(
+    State(state): State<Arc<HttpState>>,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    if !authed(&state, &headers, query.as_deref()) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
     if let Some(sid) = session_id(&headers) {
         state.sessions.lock().await.remove(&sid);
     }
@@ -176,7 +223,7 @@ mod tests {
             "claude".to_string(),
         );
         let addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
-        let (bound, handle) = serve(launch, addr).await.expect("bind");
+        let (bound, handle) = serve(launch, addr, None).await.expect("bind");
         (format!("http://{bound}/mcp"), handle)
     }
 
@@ -198,6 +245,54 @@ mod tests {
         let body: Value = res.json().await.unwrap();
         assert_eq!(body["result"]["serverInfo"]["name"], "berry-bot");
         sid
+    }
+
+    #[tokio::test]
+    async fn a_token_protected_server_refuses_a_caller_without_the_bearer() {
+        let launch = Launch::new(
+            PathBuf::from("."),
+            None,
+            None,
+            false,
+            true,
+            "pi".to_string(),
+        );
+        let addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
+        let (bound, handle) = serve(launch, addr, Some("s3cret".to_string()))
+            .await
+            .expect("bind");
+        let base = format!("http://{bound}/mcp");
+        let client = reqwest::Client::new();
+        let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"t","version":"0"}}});
+        // No bearer: refused.
+        let bare = client.post(&base).json(&init).send().await.unwrap();
+        assert_eq!(bare.status(), 401);
+        // Wrong bearer: refused.
+        let wrong = client
+            .post(format!("{base}?token=nope"))
+            .json(&init)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(wrong.status(), 401);
+        // The token in the query (as the Pi URL carries it): admitted.
+        let ok = client
+            .post(format!("{base}?token=s3cret"))
+            .json(&init)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ok.status(), 200);
+        // The Authorization header works too.
+        let hdr = client
+            .post(&base)
+            .header("Authorization", "Bearer s3cret")
+            .json(&init)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(hdr.status(), 200);
+        handle.abort();
     }
 
     #[tokio::test]

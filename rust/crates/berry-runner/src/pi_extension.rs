@@ -155,10 +155,13 @@ impl PiBridge {
             "pi".to_string(),
         );
         let addr: std::net::SocketAddr = "127.0.0.1:0".parse().expect("loopback addr");
-        match crate::mcp_http::serve(launch, addr).await {
+        // A per-turn bearer so a stray local process cannot drive this turn's
+        // tools; it rides in the URL the extension registers.
+        let token = crate::util::fresh_uuid();
+        match crate::mcp_http::serve(launch, addr, Some(token.clone())).await {
             Ok((bound, handle)) => {
                 bridge.server = Some(handle);
-                bridge.url = Some(format!("http://{bound}/mcp"));
+                bridge.url = Some(format!("http://{bound}/mcp?token={token}"));
                 match materialize() {
                     Ok(path) => bridge.extension_path = Some(path),
                     Err(err) => tracing::warn!(
