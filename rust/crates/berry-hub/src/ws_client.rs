@@ -15,7 +15,7 @@ use berry_protocol::{
     AnyFrame, ClientSubscribeParams, ClientSubscribeScopeParams, ClientVisibilityParams,
     EventBatchKind, EventCursor, HubEventNotification, HubSnapshotRequired, methods,
 };
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -76,16 +76,12 @@ async fn handle_client_socket(state: AppState, caller: Caller, socket: WebSocket
     // subscription was dropped.
     let (ctrl_tx, mut ctrl_rx) = mpsc::channel::<String>(CONTROL_BUFFER);
     let mut writer_shutdown = state.shutdown.subscribe();
-    let writer = tokio::spawn(async move {
-        loop {
-            if *writer_shutdown.borrow() {
-                let _ = tokio::time::timeout(
-                    std::time::Duration::from_millis(300),
-                    sink.send(Message::Close(None)),
-                )
-                .await;
-                break;
-            }
+    let write_wait = std::time::Duration::from_millis(state.config.socket_write_wait_ms.max(1));
+    // Every frame goes out with a bound (`socket_write_wait_ms`):
+    // a page that stopped reading does not hold this task, and so does not
+    // hold what waits on the queue it drains — the loop below included.
+    let mut writer = tokio::spawn(async move {
+        while !*writer_shutdown.borrow() {
             let step = tokio::select! {
                 biased;
                 _ = writer_shutdown.changed() => None,
@@ -96,13 +92,15 @@ async fn handle_client_socket(state: AppState, caller: Caller, socket: WebSocket
                 frame = out_rx.recv() => frame,
             };
             let Some(text) = step else { break };
-            if sink.send(Message::Text(text.into())).await.is_err() {
+            if crate::ws_util::send_on_socket(&mut sink, Message::Text(text.into()), write_wait)
+                .await
+                .is_err()
+            {
                 break;
             }
         }
-        if !*writer_shutdown.borrow() {
-            let _ = sink.close().await;
-        }
+        let stopping = *writer_shutdown.borrow();
+        crate::ws_util::finish_socket(&mut sink, stopping).await;
     });
 
     // Subscription ids owned by this connection: (session_id, sub_id).
@@ -120,6 +118,9 @@ async fn handle_client_socket(state: AppState, caller: Caller, socket: WebSocket
                 graceful_shutdown = true;
                 break;
             }
+            // The writer ended: the socket failed, or the page stopped
+            // taking frames off it. The connection is over.
+            _ = &mut writer => break,
             incoming = stream.next() => incoming,
         };
         let Some(incoming) = incoming else {

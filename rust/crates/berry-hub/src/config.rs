@@ -66,6 +66,19 @@ pub const DEFAULT_AUTO_TITLE_PER_TURN: bool = true;
 /// to one runner of that platform first and to the rest only after that
 /// runner has been on it this long; `0` sends it to every runner at once.
 pub const DEFAULT_RUNNER_UPGRADE_SOAK_MS: u64 = 30 * 60 * 1000;
+/// How long one frame may take to go out on a connection's socket
+/// (`BERRY_HUB_SOCKET_WRITE_WAIT_MS`) before the connection is taken for
+/// dead. A peer that is reading takes a frame at once; one that has taken
+/// none for this long is not there any more: the connection went half-open —
+/// a NAT or a VPN dropped it without telling either end — and the stack
+/// keeps retransmitting to it for about fifteen minutes before it says so.
+///
+/// On 2026-12-29 a machine was listed online for fifteen minutes, answered
+/// nothing, and its events reached the hub that late, all at once. The hub's
+/// writer to it waited in one such write; the queue behind that write filled;
+/// and with it everything the hub did on that connection waited too — the
+/// loop reading it included, whose "silent for 45 s" check lives there.
+pub const DEFAULT_SOCKET_WRITE_WAIT_MS: u64 = 20_000;
 /// Default maximum uploaded file size in bytes (25 MiB, F-01).
 pub const DEFAULT_MAX_UPLOAD_BYTES: u64 = 25 * 1024 * 1024;
 /// Default chunked upload chunk size in bytes (4 MiB, F-01).
@@ -204,6 +217,10 @@ pub struct Config {
     /// did not close the terminal — is kept this long for a page that comes
     /// back, then closed; `0` keeps it until the idle timeout takes it.
     pub terminal_detached_timeout_ms: u64,
+    /// `BERRY_HUB_SOCKET_WRITE_WAIT_MS` (default
+    /// [`DEFAULT_SOCKET_WRITE_WAIT_MS`]): how long one frame may take to go
+    /// out on a connection's socket before the connection is taken for dead.
+    pub socket_write_wait_ms: u64,
     /// `BERRY_HTTP_RATE_LIMIT_PER_MIN` (default 600): global HTTP requests per
     /// caller per 60s window; `0` disables the global limiter (M-08).
     pub http_rate_limit_per_min: u64,
@@ -357,6 +374,7 @@ impl fmt::Debug for Config {
                 "terminal_detached_timeout_ms",
                 &self.terminal_detached_timeout_ms,
             )
+            .field("socket_write_wait_ms", &self.socket_write_wait_ms)
             .field("http_rate_limit_per_min", &self.http_rate_limit_per_min)
             .field("http_rate_limit_burst", &self.http_rate_limit_burst)
             .field("queue_max_per_session", &self.queue_max_per_session)
@@ -466,6 +484,10 @@ impl Config {
         let terminal_detached_timeout_ms = parse_non_negative_u64(
             env_non_empty("BERRY_TERMINAL_DETACHED_TIMEOUT_MS"),
             DEFAULT_TERMINAL_DETACHED_TIMEOUT_MS,
+        );
+        let socket_write_wait_ms = parse_positive_u64(
+            env_non_empty("BERRY_HUB_SOCKET_WRITE_WAIT_MS"),
+            DEFAULT_SOCKET_WRITE_WAIT_MS,
         );
         let http_rate_limit_per_min = parse_non_negative_u64(
             env_non_empty("BERRY_HTTP_RATE_LIMIT_PER_MIN"),
@@ -593,6 +615,7 @@ impl Config {
             terminal_max_per_machine,
             terminal_idle_timeout_ms,
             terminal_detached_timeout_ms,
+            socket_write_wait_ms,
             http_rate_limit_per_min,
             http_rate_limit_burst,
             queue_max_per_session,
@@ -822,6 +845,7 @@ mod tests {
             terminal_max_per_machine: DEFAULT_TERMINAL_MAX_PER_MACHINE,
             terminal_idle_timeout_ms: DEFAULT_TERMINAL_IDLE_TIMEOUT_MS,
             terminal_detached_timeout_ms: DEFAULT_TERMINAL_DETACHED_TIMEOUT_MS,
+            socket_write_wait_ms: DEFAULT_SOCKET_WRITE_WAIT_MS,
             http_rate_limit_per_min: DEFAULT_HTTP_RATE_LIMIT_PER_MIN,
             http_rate_limit_burst: DEFAULT_HTTP_RATE_LIMIT_BURST,
             queue_max_per_session: DEFAULT_QUEUE_MAX_PER_SESSION,
@@ -1134,6 +1158,7 @@ mod tests {
             config.terminal_detached_timeout_ms,
             DEFAULT_TERMINAL_DETACHED_TIMEOUT_MS
         );
+        assert_eq!(config.socket_write_wait_ms, DEFAULT_SOCKET_WRITE_WAIT_MS);
         // 0 is a valid explicit value (disables the global limiter).
         assert_eq!(config.http_rate_limit_per_min, 0);
         assert_eq!(config.http_rate_limit_burst, DEFAULT_HTTP_RATE_LIMIT_BURST);

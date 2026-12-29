@@ -16,7 +16,7 @@ use berry_protocol::{
     RunnerSessionStateParams, methods, native_session_metadata_key,
 };
 use berry_store::{AppendOutcome, NewMachine, NewMessage as StoreNewMessage};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
 use tokio::time::{Duration, Instant, MissedTickBehavior, interval_at};
@@ -183,25 +183,30 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
     let (out_tx, mut out_rx) = mpsc::channel::<String>(CONNECTION_BUFFER);
     let mut writer_shutdown = state.shutdown.subscribe();
-    let writer = tokio::spawn(async move {
-        loop {
-            if *writer_shutdown.borrow() {
-                // A stop signal: put the Close frame on the wire and leave the
-                // socket; waiting for the peer's Close would only hold the
-                // connection (and the hub's graceful drain) open.
-                let _ = tokio::time::timeout(
-                    Duration::from_millis(300),
-                    sink.send(Message::Close(None)),
-                )
-                .await;
-                break;
-            }
+    let conn_id = state.next_conn_id();
+    let write_wait = Duration::from_millis(state.config.socket_write_wait_ms.max(1));
+    // Every frame goes out with a bound (`socket_write_wait_ms`):
+    // a runner that stopped reading does not hold this task, and so does not
+    // hold what waits on the queue it drains — the loop below included.
+    let mut writer = tokio::spawn(async move {
+        while !*writer_shutdown.borrow() {
             tokio::select! {
                 biased;
                 _ = writer_shutdown.changed() => {}
                 text = out_rx.recv() => match text {
                     Some(text) => {
-                        if sink.send(Message::Text(text.into())).await.is_err() {
+                        if let Err(reason) = crate::ws_util::send_on_socket(
+                            &mut sink,
+                            Message::Text(text.into()),
+                            write_wait,
+                        )
+                        .await
+                        {
+                            tracing::warn!(
+                                conn_id,
+                                reason,
+                                "the runner stopped taking frames off its socket; closing the connection"
+                            );
                             break;
                         }
                     }
@@ -209,12 +214,9 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
                 },
             }
         }
-        if !*writer_shutdown.borrow() {
-            let _ = sink.close().await;
-        }
+        let stopping = *writer_shutdown.borrow();
+        crate::ws_util::finish_socket(&mut sink, stopping).await;
     });
-
-    let conn_id = state.next_conn_id();
     let shutdown = Arc::new(Notify::new());
     let mut machine_id: Option<String> = None;
     // Namespace asserted by `runner.hello` on this connection (M-03).
@@ -247,6 +249,9 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
                 tracing::info!(conn_id, "hub shutting down; closing runner connection");
                 break;
             }
+            // The writer ended: the socket failed, or the runner stopped
+            // taking frames off it. The connection is over.
+            _ = &mut writer => break,
             _ = ping.tick() => {
                 if last_rx.elapsed() > silence_limit {
                     tracing::warn!(conn_id, "runner connection silent for more than {}s; dropping", silence_limit.as_secs());

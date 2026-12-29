@@ -63,7 +63,7 @@ use berry_protocol::{
     RunnerTerminalOutput, TerminalCloseParams, TerminalError, TerminalExit, TerminalInputParams,
     TerminalOpenParams, TerminalOpened, TerminalOutput, TerminalResizeParams, methods,
 };
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -258,25 +258,25 @@ async fn handle_terminal_socket(state: AppState, caller: Caller, conn_id: u64, s
     let (mut sink, mut stream) = socket.split();
     let (out_tx, mut out_rx) = mpsc::channel::<String>(CONNECTION_BUFFER);
     let mut writer_shutdown = state.shutdown.subscribe();
-    let writer = tokio::spawn(async move {
-        loop {
-            if *writer_shutdown.borrow() {
-                // A stop signal: put the Close frame on the wire and leave the
-                // socket; waiting for the peer's Close would only hold the
-                // connection (and the hub's graceful drain) open.
-                let _ = tokio::time::timeout(
-                    Duration::from_millis(300),
-                    sink.send(Message::Close(None)),
-                )
-                .await;
-                break;
-            }
+    let write_wait = Duration::from_millis(state.config.socket_write_wait_ms.max(1));
+    // Every frame goes out with a bound (`socket_write_wait_ms`):
+    // a terminal that stopped reading does not hold this task, and so does
+    // not hold what waits on the queue it drains — the loop below included.
+    let mut writer = tokio::spawn(async move {
+        while !*writer_shutdown.borrow() {
             tokio::select! {
                 biased;
                 _ = writer_shutdown.changed() => {}
                 text = out_rx.recv() => match text {
                     Some(text) => {
-                        if sink.send(Message::Text(text.into())).await.is_err() {
+                        if crate::ws_util::send_on_socket(
+                            &mut sink,
+                            Message::Text(text.into()),
+                            write_wait,
+                        )
+                        .await
+                        .is_err()
+                        {
                             break;
                         }
                     }
@@ -284,9 +284,8 @@ async fn handle_terminal_socket(state: AppState, caller: Caller, conn_id: u64, s
                 },
             }
         }
-        if !*writer_shutdown.borrow() {
-            let _ = sink.close().await;
-        }
+        let stopping = *writer_shutdown.borrow();
+        crate::ws_util::finish_socket(&mut sink, stopping).await;
     });
 
     let mut app_shutdown = state.shutdown.subscribe();
@@ -299,6 +298,9 @@ async fn handle_terminal_socket(state: AppState, caller: Caller, conn_id: u64, s
                 graceful_shutdown = true;
                 break;
             }
+            // The writer ended: the socket failed, or the terminal stopped
+            // taking frames off it. The connection is over.
+            _ = &mut writer => break,
             incoming = stream.next() => incoming,
         };
         let Some(incoming) = incoming else {

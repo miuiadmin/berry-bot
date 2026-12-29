@@ -1,6 +1,9 @@
 //! Small helpers for WS JSON frames.
 
-use axum::extract::ws::WebSocketUpgrade;
+use std::time::Duration;
+
+use axum::extract::ws::{Message, WebSocketUpgrade};
+use futures_util::{Sink, SinkExt};
 use serde_json::{Value, json};
 
 use berry_protocol::{RpcError, RpcNotification, RpcResponse, methods};
@@ -60,6 +63,43 @@ pub fn rpc_error(id: &str, code: &str, message: &str) -> Value {
         .unwrap_or_else(|_| json!({"id": id, "error": {"code": code, "message": message}}))
 }
 
+/// Put one frame on a connection's socket, or say why not: the socket
+/// failed, or the peer took no frame off it for `wait`.
+pub(crate) async fn send_on_socket<S>(
+    sink: &mut S,
+    message: Message,
+    wait: Duration,
+) -> Result<(), String>
+where
+    S: Sink<Message> + Unpin,
+    S::Error: std::fmt::Display,
+{
+    match tokio::time::timeout(wait, sink.send(message)).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(e)) => Err(format!("the socket failed: {e}")),
+        Err(_) => Err(format!(
+            "the peer took no frame off the socket for {} ms",
+            wait.as_millis()
+        )),
+    }
+}
+
+/// Close a connection's socket once its writer has left its loop: on the
+/// hub's stop signal with a Close frame on the wire (the peer then sees a
+/// clean close, not a dropped connection); otherwise with a close, which
+/// is not waited for — the peer may be exactly what is gone.
+pub(crate) async fn finish_socket<S>(sink: &mut S, stopping: bool)
+where
+    S: Sink<Message> + Unpin,
+    S::Error: std::fmt::Display,
+{
+    if stopping {
+        let _ =
+            tokio::time::timeout(Duration::from_millis(300), sink.send(Message::Close(None))).await;
+    }
+    let _ = tokio::time::timeout(Duration::from_secs(1), sink.close()).await;
+}
+
 /// Serialize and enqueue one frame on a connection's outgoing channel.
 /// Returns `false` when the connection writer is gone (caller should stop).
 pub async fn send_value(tx: &mpsc::Sender<String>, value: &Value) -> bool {
@@ -82,4 +122,43 @@ pub fn hub_event_position(text: &str) -> Option<(i64, i64)> {
     }
     let event = frame.get("params")?.get("event")?;
     Some((event.get("epoch")?.as_i64()?, event.get("seq")?.as_i64()?))
+}
+
+#[cfg(test)]
+mod socket_tests {
+    use super::*;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    /// The peer's end of a socket nobody reads from: never ready, never failing.
+    struct NobodyReading;
+
+    impl Sink<Message> for NobodyReading {
+        type Error = std::convert::Infallible;
+
+        fn poll_ready(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Pending
+        }
+
+        fn start_send(self: Pin<&mut Self>, _: Message) -> Result<(), Self::Error> {
+            Ok(())
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Pending
+        }
+
+        fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Pending
+        }
+    }
+
+    #[tokio::test]
+    async fn a_frame_the_peer_does_not_take_ends_the_write_after_the_wait() {
+        let wait = Duration::from_millis(60);
+        let err = send_on_socket(&mut NobodyReading, Message::Text("a frame".into()), wait)
+            .await
+            .expect_err("a frame that cannot go out");
+        assert_eq!(err, "the peer took no frame off the socket for 60 ms");
+    }
 }
