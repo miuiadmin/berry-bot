@@ -118,13 +118,17 @@ bash rust/scripts/check.sh --help   # 用法
 
 ## 文档
 
-- [`docs/architecture.md`](docs/architecture.md) — 术语（Berry Core = hub / Berry Agent = runner）、crate 地图与依赖方向、数据流、MySQL 表概览、环境变量总表、测试与门禁
-- `docs/protocol-v1.md` — 新协议 v1 规范（REST + WS + SSE、帧、事件、游标与幂等）
-- `docs/adr/0001-drop-legacy.md` — 历史遗留清理决定（删 42 级迁移 / 三家族 / SQLite 特化 / 旧 env / hapi 常量等）
-- `docs/adr/0002-client-core-ffi.md` — 客户端 Berry Core 的 FFI 形态（UniFFI + wasm-bindgen）
-- `schema/berry-protocol.schema.json` — 协议类型 JSON Schema（`berry-schema` 生成，改 `berry-protocol` 类型后须重生成）
-- `~/code/test/文档/技术调研/Berry-Rust全面复盘与旧Web改造计划-2026-12-26.md` — **v0.4 纠偏现行计划**：旧 `web/` 壳 + Rust Core（wasm）；web-next/android-next/ios-next 仅原型非产品
-- `~/code/test/文档/技术调研/Berry-旧Web改造-W1桥接设计.md` — 旧 Web 壳接 Rust Core wasm 的 W1 桥接设计（`web/src/core-bridge/`）
+- [`docs/README.md`](docs/README.md) — **Rust 文档导航与写作规范**（单一真源、文档地图、状态词表）
+- [`docs/architecture.md`](docs/architecture.md) — 术语（Berry Core = hub / Berry Agent = runner）、crate 地图与依赖方向、数据流、状态/事件/读态/工具时间线、环境变量、测试与门禁
+- [`docs/protocol-v1.md`](docs/protocol-v1.md) — 新协议 v1 规范（REST + WS + SSE、帧、事件、游标与幂等）
+- [`docs/quickstart.md`](docs/quickstart.md) — 本地开发与运行
+- [`docs/adr/0001-drop-legacy.md`](docs/adr/0001-drop-legacy.md) — 历史遗留清理决定（删 42 级迁移 / 三家族 / SQLite 特化 / 旧 env / hapi 常量等）
+- [`docs/adr/0002-client-core-ffi.md`](docs/adr/0002-client-core-ffi.md) — 客户端 Berry Core 的 FFI 形态（UniFFI + wasm-bindgen）
+- [`schema/berry-protocol.schema.json`](schema/berry-protocol.schema.json) — 协议类型 JSON Schema（`berry-schema` 生成，改 `berry-protocol` 类型后须重生成）
+- `~/code/test/文档/技术调研/Berry-统一修复与架构演进总体计划-2026-12-29.md` — **当前总体修复/架构演进计划**（W0–W7，含 owner 决策）
+- `~/code/test/文档/技术调研/Berry-近两日提交复盘与避坑-2026-12-29.md` — 12-28/29 提交复盘与避坑清单
+- `~/code/test/文档/技术调研/Berry-对话不稳全面复盘-2026-12-29.md` — 线上「对话不稳」根因与证据
+- `~/code/test/文档/技术调研/Berry-旧Web改造-W1桥接设计.md` — 旧 Web 壳接 Rust Core wasm 的 W1 桥接设计（历史设计，现状见 `docs/architecture.md` §3.11）
 ## 磁盘与编译优化（小磁盘环境）
 
 本机全局 `~/.cargo/config.toml` 已配置：所有 Rust 项目共享 target 目录 `~/.cargo-target`、`rustc-wrapper = sccache`、`incremental = false`，并新增 `[env] SCCACHE_CACHE_SIZE = "1G"`（sccache 缓存 LRU 上限 1G，原 3G+）。本 workspace 在 `Cargo.toml` 进一步收敛：

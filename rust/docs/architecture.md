@@ -1,7 +1,8 @@
 # Berry Rust 架构与命名
 
 > 2026-12-26 · 依据 `Berry-Rust全面改造总方案-2026-12-26.md`（v0.3，决策 #12 归档 + 统一命名）。
-> **v0.4 纠偏（2026-12-26 晚）**：**不新建前端**——旧 `web/`（及旧 `android/`、`ios/`）保留为壳，数据/同步层改接 Rust Berry Core（Web 走 wasm，原生后续 UniFFI）；`web-next/`、`android-next/`、`ios-next/` 仅**本地协议原型，非产品、不部署、不用于生产/迁移**。现行计划见 `~/code/test/文档/技术调研/Berry-Rust全面复盘与旧Web改造计划-2026-12-26.md`（取代 v0.3 中把 web-next 当交付前端的说法）。
+> **2026-12-29 核对（HEAD `10db730d`）**：补充 K2 客户端内核（BerryClient 进 wasm）、工具记录独立成行（迁移 0033）、时间线单游标与并行读、内容未读/读态、会话与 peer MCP 工具、告警/升级/部署窗口现状、DSH seedHistory 定案；见 §3.10–§3.19。最近两天的变更与坑见 `~/code/test/文档/技术调研/Berry-近两日提交复盘与避坑-2026-12-29.md` 与总体计划 `~/code/test/文档/技术调研/Berry-统一修复与架构演进总体计划-2026-12-29.md`。完整环境变量清单以 `config.rs`/`*.example` 为准（§4 为关键项）。
+> **v0.4 纠偏（2026-12-26 晚）**：**不新建前端**——旧 `web/`（及旧 `android/`、`ios/`）保留为壳，数据/同步层改接 Rust Berry Core（Web 走 wasm，原生后续 UniFFI）；`web-next/`、`android-next/`、`ios-next/` 仅**本地协议原型，非产品、不部署、不用于生产/迁移**。现行计划见 `~/code/test/文档/技术调研/Berry-Rust全面复盘与旧Web改造计划-2026-12-26.md`（取代 v0.3 中把 web-next 当交付前端的说法；2026-12-29 起的执行主线以 `Berry-统一修复与架构演进总体计划-2026-12-29.md` 为准）。
 > 契约真相源在代码：`rust/crates/berry-protocol` 与生成的 `rust/schema/berry-protocol.schema.json`；本文是导航与总览，不重复协议细节（见 [`protocol-v1.md`](protocol-v1.md)）。
 
 ## 1. 术语表
@@ -24,12 +25,12 @@
 | crate | 角色 | 一句话职责 |
 |---|---|---|
 | `berry-protocol` | 协议库 + `berry-schema` bin | 协议 v1 唯一真相源：`BerryEvent` 信封 + 全量 payload taxonomy、record、WS 帧、REST DTO、版本/能力常量；生成 `schema/berry-protocol.schema.json` 并自带 schema 新鲜度测试。 |
-| `berry-store` | MySQL 仓储库 | sqlx（MySQL 8）：`migrations/0001…0014`、仓储（sessions / events / messages / queue / auth / devices / machines / models / search / 模型目录 `catalog` / 中继令牌与调用审计 `relay` / 会话任务 `session_tasks`）；事件日志事务内 `(epoch, seq)` 分配、幂等、游标分页与 `snapshot_required`。 |
+| `berry-store` | MySQL 仓储库 | sqlx（MySQL 8）：`migrations/0001…0034`、仓储（sessions / events / messages / queue / auth / devices / machines / models / search / 模型目录 `catalog` / 中继令牌与调用审计 `relay` / 会话任务 `session_tasks` / 工具记录 `session_tool_records` 0033 / 轮次计数 0034）；事件日志事务内 `(epoch, seq)` 分配、幂等、游标分页与 `snapshot_required`；迁移编号唯一/只增不改由 `check-migrations.sh` 守门。 |
 | `berry-hub` | 服务端 bin | axum：REST `/api/v1/*`、WS `/ws/v1/client` `/ws/v1/runner` `/ws/v1/terminal`、SSE、Bearer 鉴权 + 多用户 namespace 隔离、模型目录与模型网关（`model_catalog` / `model_catalog_http` / `relay` / `model_keys`，见 §3.1）、队列、会话任务调度（`session_tasks` / `session_tasks_http`，见 §3.3）、权限/提问路由、出站通知（webhook / Telegram / ServerChan）。 |
 | `berry-runner` | Berry Agent daemon bin + 测试 mock bins | WS 客户端 + 心跳/重连；`AgentAdapter`（通用 ACP、Claude stream-json、Codex app-server、Pi、9 个声明式 ACP flavor）；按会话的模型启动（`model_launch`：Claude Code 环境注入、dsh 叠加提供方）、本机设置采集与网关探测（`collect` / `probe`）；权限审批 / 提问 broker；终端 PTY（portable-pty）。测试用 `berry-test-mock-agent` / `-codex` / `-pi`。 |
-| `berry-client-core` | 客户端核心库 | 平台无关：`apply_event` 状态机、`ClientSnapshot`、REST 客户端、WS 与自动重连、SSE 解码/客户端、内存 outbox、`ClientStorage`（native `SqliteStorage`）。wasm32 仅编译纯状态机部分。 |
-| `berry-client-wasm` | wasm-bindgen 封装 | `BerryCoreWasm`（applyEventJson / ingestHubFrameJson / snapshotJson / listener 等）→ `pkg/` 供**旧 `web/` 壳改造**（`web/src/core-bridge/`）接入；网络由 JS host 喂帧。`web-next/` 仅原型用法参考，非产品 |
-| `berry-client-uniffi` | UniFFI 封装 | `BerryClientFfi`（async REST/WS/SSE 方法 + listener 回调）→ `generated/{kotlin,swift}` 供**旧 `android/`（Kotlin）与旧 `ios/`（Swift，只写码不测试）壳后续改造**；`android-next/`、`ios-next/` 仅原型，非产品 |
+| `berry-client-core` | 客户端核心库 | 平台无关：完整 `BerryClient`（REST / WS 重连心跳 / 订阅游标 / 快照同步与自动 resync / outbox / `ClientStorage`）与事件状态机 `apply_event`、`ClientSnapshot` / `SessionView`；native 用 SQLite 存储，wasm32 用浏览器 fetch/WebSocket + localStorage（K2 已全量运行在 wasm32，见 §3.11）。 |
+| `berry-client-wasm` | wasm-bindgen 封装 | `BerryClientWasm`（约 21 个 web 桥用到的方法：连接/订阅/发送/视图/快照/存储等）→ `pkg/` 供旧 `web/` 壳经 `web/src/core-bridge/` 接入；同时保留旧 `BerryCoreWasm` 兼容导出（后续可删）。pkg ~3.74MB raw / ~644KB gzip。 |
+| `berry-client-uniffi` | UniFFI 封装 | `BerryClientFfi`（async REST/WS/SSE 方法 + listener 回调）→ `generated/{kotlin,swift}` 供旧 `android/`/`ios/` 后续改造（当前暂停）；`ClientNotification` 含 `event/sessions_changed/bots_changed/scope_subscribed` 等变体映射。 |
 | `berry-importer` | 迁移 / 导入 bin | 旧 Berry SQLite（三家族消息解码成 `BerryEvent` `origin:replay`，未知 raw 兜底）与 Claude / Codex / OpenCode / Pi / Cursor 本地会话导入；`--dry-run` 只读统计；幂等重跑。 |
 | `berry-probe` | 网关探测库 | 问一个网关「这把 key 通不通、有哪些模型」：模型列表（各协议、兼容后缀回退）与单 token 请求；hub（持 key）与 runner（持本机 key）共用。只返回结论，不返回 key 与响应体。 |
 | `berry-e2e` | 进程级 e2e 测试 | 拉起真实 `berry-hub` + 真实 `berry-runner`（驱动 mock ACP agent）+ 真实 WS/REST 客户端；临时 MySQL 库（`BERRY_TEST_MYSQL_URL` 未设则 skip）。 |
@@ -43,8 +44,6 @@ berry-protocol
   ├─► berry-runner ────────────────┤
   └─► berry-client-core            │
           │                 berry-probe（依赖 berry-protocol）
-          ├─► berry-client-wasm
-          └─► berry-client-uniffi
           ├─► berry-client-wasm
           └─► berry-client-uniffi
 
@@ -191,10 +190,66 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 - **能力面是窄的**（`session_tools.rs`）：Claude 会话的 prompt 带 `PromptSession.tools{toolToken, titlePerTurn}`；令牌是会话自己的（subject kind `session`，scope `session-tools`），只开一条路由 `PUT /api/v1/sessions/{id}/title`，别的入口（REST、client WS、terminal WS）默认拒绝（`auth::refuse_session_tools`）。规则在库里一个事务内成立：用户锁定的标题永远不被覆盖，锁定时连事件都不留（`Store::append_agent_rename`）。
 - **runner** 只是搬运：MCP 桥接服务 `change_title`，把中枢的回答翻成旧工具的原话；Claude 每轮带 `--mcp-config`、免确认的 `mcp__berry__change_title`、系统提示里的指引（操作者自己的系统提示优先）。协议见 `protocol-v1.md` §26。
 
-### 3.10 一个回合什么时候结束（12-29 补）
+### 3.10 一个回合什么时候结束（12-29 更新）
 
-- **规则**：回合的结束是 agent 自己说的，不是进程退出说的。Claude 适配器在 stdout 上读到 `result` 就关掉 CLI 的 stdin——CLI 在 `--input-format stream-json` 下打印 `result` 之后等下一条消息（SDK 长驻进程的用法），输入不关就不退出；runner 一轮只给一个进程一条 prompt，所以输入到此为止。CLI 做完后台工作（`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0` 的既定口径）后自己退出，适配器读到 EOF，回合 `completed`。Codex 以 `turn/completed` 终态通知结束，Pi 以自己的结束消息结束。
-- **为什么写下来**：12-28 22:53 到 12-29 06:52 之间，Rust runner 上每个 Claude 回合都答完不结束，用户整晚逐个手动取消；这些开着的回合又让 runner 一直「忙」，中枢驱动的升级换不上修它的构建。测试：`tests/claude_adapter.rs::a_cli_that_waits_for_more_input_after_its_result_ends_the_turn`。
+- **规则**：回合结束由 agent 的明确信号 + runner 状态机判定，**不是固定超时**。Claude 适配器读到 `result` 后：若仍有 live 的后台任务/工作流/子代理，stdin 保持打开直到它们排空，才进入退出 grace 并关 stdin（`10db730d`）；空 `result`（`num_turns=0`，如 resume 后响应排队通知）不设置 outcome；取消/超时杀整个进程组。Codex 以 `turn/completed` 终态通知结束，Pi 以自己的结束消息结束；DSH 由 ACP prompt 响应 + `turn/end`/bridge 通知协调（顺序与 outcome 竞态见 §3.17/计划 W4-3）。
+- **为什么写下来**：12-28 22:53–12-29 06:52 曾因 CLI 在 `--input-format stream-json` 下打印 `result` 后等 stdin 不退出而整晚挂回合；随后用 1s quiet-close / 120s 静默杀修补又引入截断与误杀后台，直到 `10db730d` 改成后台感知 + 空 result 保护。禁止再用固定定时器掩盖生命周期状态机缺失。
+- **测试**：`tests/claude_adapter.rs`、`tests/claude_result_silence.rs`；真实 2.1.358 冒烟与本地 mock 夹具。
+
+### 3.11 客户端内核 K2：BerryClient 进 wasm（12-29）
+
+- **结构**：`berry-client-core` 的完整 `BerryClient`（REST/Ws/SSE、重连+心跳、订阅游标、快照同步与自动 resync、outbox、storage trait）已能跑在 wasm32（`runtime.rs`、`ws_browser.rs`、`rest.rs` 浏览器 fetch、`BrowserLocalStorage`）；`berry-client-wasm` 导出 `BerryClientWasm`（web 实际使用的约 21 个方法，`pkg` ~3.74MB raw / ~644KB gzip）；`web/src/core-bridge/` 退为薄适配（I/O 垫片 + 旧组件视图适配）；`berry-client-uniffi` 映射同一 `ClientNotification`（`event`/`sessions_changed`/`bots_changed`/`scope_subscribed`）。
+- **持久化现状**：wasm localStorage 只写不读（session 存了但 `load` 未接线；outbox 真实路径仍是壳 `web/src/lib/sendOutbox.ts`），750ms 合并写 + `pagehide` 同步 flush + 单会话 >2MB 不落盘。K2-3 去留见总体计划 D9。
+- **已知待修（P1/P2）**：每事件整会话深克隆 + 持久化再克隆；wasm fetch 无超时/AbortSignal/`cache:'no-store'`；自动 resync 在单条 WS 读循环内 await 快照；每帧 `HubFrame` 序列化；心跳 select 泄漏 JS timer + 非单调 `Date.now`；订阅跟踪泄漏；`inSnapshotCall` 全局抑制与 `needs_resync` 过滤；缺 wasm32 门禁。详见总体计划 W5-5 / `k2k3-1..15`。
+- `?core=old` 旧桥保留；`web-next/` 等仍非产品。
+
+### 3.12 事件分类、读态与未读（12-29）
+
+- **单一事件表**：`berry-protocol/src/event_class.rs` 定义 `CONTENT_EVENT_TYPES`（21 类，含 `command.completed`），store 的未读/内容 SQL 与 fork/rewind 从它派生（`ea8ad81e`）；旧 Web contentRevision 也已对齐（`08f19d76`，必须持续 parity 测试防手抄漂移）。
+- **读态**：读确认是单调内容游标（`a033ff30`、`15e976c8`），旧「409 版本步进」语义取消；`sessions` 产品列（0026）承载列表热字段，列表 SQL 不再解析 metadata。
+- **未读**：按内容事件计数（`ea8ad81e`），粒度与 not-in-transcript notice / resolution / user prompt 的计入仍待 owner 决策（D8）；历史 `transcript_seq` 差值公式与 `basis:"last_call"` 的历史 usage 行需要文档/数据清理。
+- **事件语义**：`BerryEvent` 信封 + payload taxonomy 以 `berry-protocol`/`protocol-v1.md` 为准；`notice.inTranscript`（`12a396f1`）允许行内提示入时间线；记录合并集中到 `merge_from`（Subagent 已有，Tool/Goal/Background/Workflow 已落地但仍有状态/默认值缺陷见总体计划 W5-1）。
+
+### 3.13 工具记录与时间线（12-29）
+
+- **工具记录成行**：迁移 `0033_session_tool_records.sql`（`61f6a659`）把每会话工具记录从 `session_state.tools` 大列拆为行表（`session_tool_records`，`call_id` 目前 VARCHAR(191)，复合子代理 id 可到 266 字符需后续迁移）；投影与行镜像在正常 append/fork/rewind/rebuild/delete 一致。
+- **时间线单游标**：`(epoch, seq)` 单游标贯穿消息/工具/思考（`8e8c9d1c`，M7.4），旧 Web `getMessages` 一次 `/timeline` 请求，`BEFORE_ANY_SEQ` 已移除；页内按 span 读工具（`f259e107`）、整页 lookback 一次读（`a50a3afb`）、5 路并行与冷 reasoning 并发（`7a25b04d`）。
+- **已知待修**：`/timeline` 页路径绕过 `agentId` 导致子代理工具卡重复（`tools_timeline-2`）；重复 terminal 重戳 `ended_seq` 翻页重复（`-3`）；span 边界丢弃活跃长调用（`-4`）；`Interrupted/Unverifiable` 终态定义在 merge/fold/close 不一致（`-6`）；`TurnEnded` 关闭工具只在 store 且会话级（`-7`）；0033 回滚重升丢数据/旧列未回收（`-9`）；未读列表 N+1（生产 limit=500）/缺索引（`-11`）；lookback 无 LIMIT 取最旧 256（`-12`）等。
+- **分类与路由**：子代理 tool trace 通过 `agentId` 路由到子代理卡片（`59ba20de`/`0fcb7c61`）；客户端/旧 Web/服务端必须同一规则。
+
+### 3.14 会话工具、peer 工具与 MCP bridge（12-29）
+
+- **session tools**：会话级窄 token（subject `session`，scope `session-tools`）只开白名单路由（如 `PUT /api/v1/sessions/{id}/title` / `change_title`，`062d07ff`/`eab7a239`）；其他入口默认拒绝（`auth::refuse_session_tools`）；所有 agent 获取会话工具（`5565e5bb`）。
+- **peer/self tools**：`spawn_peer` 受门禁（`3d697fd7`）、peer-session 读工具（`eb4d2064`）、`ping_peer`（`67de0f3a`）、`session_job`/`notify`（`ba7bf293`）；peer 工具不遮蔽 bot 的工具（`d31b1572`）。
+- **MCP bridge**：runner 起 MCP streamable HTTP 桥（`c6919f28`），Codex/所有 ACP flavor/Pi 都可注入 berry MCP（`41d3fbe2`/`cc2170a6`/`e2e14323`）；`skill_lookup` 查调用方 flavor 的技能根（`99918bab`）；Claude 通过 `--mcp-config` 注入 `change_title`。
+- **现状风险**：`display_image` 未走敏感路径策略；HTTP loopback MCP 缺鉴权（C-06）；inline 处理阻塞 `tools/list`；`--system-prompt-file` 等参数检测不全；见总体计划 W6-6/R-23。
+
+### 3.15 权限、提问与敏感路径（现状）
+
+- **Claude 控制通道**：`can_use_tool`→权限卡→`control_response`；`AskUserQuestion` 走 question broker（`23fabbc2`）；`control_cancel_request`/客户端 abort 会取消挂起请求（`738cca96`）；`control_cancel_request` 已有 per-request 取消。
+- **权限规则（风险）**：`permission_rules.rs`/`sensitive_paths.rs`（`2ecbe28b`/`d6c954b7`）实现跨轮 always-allow 与敏感路径阀，但当前形状存在首词扩权、`Subject::Tool` 通用规则、shell `&`/`$(...)`/转义绕过、路径未规范化/symlink/相对路径、规则不分权限模式、`forget` 无调用、忽略 state-dir 等问题——**P0，尚未重写，不得依赖**；详见总体计划 W1/R-01。
+- **Codex/DSH**：审批/问题/elicit 桥接已有；amendment 选项顺序与规则记录仍是 P1（W3-4）；`ExitPlanMode` 2.1.358 计划文件流程未接线（W2-3）。
+
+### 3.16 通知、告警、升级与部署（S-09/S-11 现状）
+
+- **通知**：webhook / Telegram / ServerChan / Web Push；`GET /api/v1/notify/status` 报告各通道结果；ServerChan 免费档每日 5 条由中枢/主机共享（中枢 `BERRY_SERVERCHAN_DAILY_CAP`，默认 0=不限，生产手工设 2；建议安全默认 2 + agent notify 不花）；hub 告警目前只走 Web Push，0 订阅/失败仅 debug 日志（owner-4）。
+- **告警**：hub 已有 runner 离线、prompt 未被取、未配对 turn、ingest lag、5xx、备份/磁盘/站点（host）；已知盲区：accepted 后 `turn.started` 不来、hub 重启后 `online_state` 仍 online、active turn 永久沉默只写 notice、half-open 45s watchdog 无测试（W0-ops）。
+- **升级**：runner 构建只从 tip 发布，canary 机器 + 30 分钟 soak，一次一台；模式 `idle/forced/resume`（默认 resume，会恢复被截断回合的 prompt；`742557c8`/`68fc2a7c`/`f04f9267`）；自动升级不查忙闲是当前风险（P-05）。
+- **部署**：`deploy-hub.sh`/`deploy-web.sh` 从 tip 干净树构建 → 迁移预检 → 健康门禁 → 自动回滚 → 台账；回滚只换二进制不碰库；部署窗口 10:00–12:00/15:00–18:00 北京目前仅文档，未强制/未记录（W7-4）；`prod-smoke.py` 未接 hub-swap（建议 opt-in）；主机优雅关闭/交换路径已有（`c98a26e8`/`26057e52`/`801b0da8`）。
+
+### 3.17 DSH fork/rewind 与 seedHistory（定案）
+
+- **定案**：DSH 0.3.0-rc.5 无原生 fork/rewind（ACP `sessionCapabilities` 只有 `close/list/resume`；rewind bundle 已在 0.3 alpha 移除；内部 `session/fork` 仅在 web-app 的 session-controller；旧 TS helper 锁 0.2.2-rc.5）。**Berry 统一用 `seedHistory` 把历史消息作为新会话的 prelude 灌入**（`session_ops.rs`/`history.rs`/`acp.rs`/`ws_runner.rs`），这对 Claude/Codex/Pi/DSH 是正确通用架构；不再把原生 fork/rewind 当缺失功能。
+- **待修生命周期 bug（P1）**：clear/delete/truncate 不清 `metadata.seedHistory`（下次 prompt 重灌已删内容）；runner 在 rewind/clear 后不清 cached/persisted native id，下次仍 resume 旧 DSH 会话并叠 seed；`TurnStarted` 在 cwd 检查/ACP session-new 之前清 seed 过急；`seedHistory` 未在 DTO 内部键中过滤、fork/rewind/clear 返回旧行；缺 e2e/转义/预算测试。详见总体计划 W4-5（`dsh-2..6`）。
+
+### 3.18 流合并与 turn notices（12-29）
+
+- **流合并**：`stream_hold.rs`（`04c08a47`，默认 100ms，可 `BERRY_RUNNER_STREAM_HOLD_MS` 配置/0 关闭）把同 stream 连续 delta 合并为一个事件，按事件生成顺序发出（`c098a284`）；当前缺 cancel/Drop flush 与 order/cancel 测试（总体计划 W5-5）。
+- **turn notices**：协议 `turn_notices` 定义沉默/无文本回复规则；runner 与 hub 可各自发（`BERRY_RUNNER_TURN_STALL_MS` 默认 3min，`BERRY_HUB_TURN_STALL_MS` 默认 6min）；`notice.inTranscript` 允许被时间线渲染为行。已知：`ThinkingSettled` 覆盖 `Text`、notice/retry 计为 `Spoke`、双看门狗可能双发、stall 内容计入未读（W5-3/R-22）。
+
+### 3.19 文档与门禁（指向）
+
+- 文档地图与写作规范见 [`README.md`](README.md)；现行 `check.sh` 顺序：密钥形状 → 迁移编号唯一 → fmt → schema freshness → clippy → `cargo test --workspace --no-fail-fast`（必须带库，剥离调用方 `BERRY_*`；`--quick` 跳过测试）。wasm32 编译/pkg freshness、env 文档核对、node 测试必跑为待落地门禁（总体计划 W6-10）。
 
 ## 4. 环境变量总表
 
@@ -253,6 +308,23 @@ CLI 参数（`--hub` / `--token` / `--machine-id` / `--agent` / `--cwd` / `--hea
 
 > 旧 TS 的 `BERRY_HERMES_ACP_COMMAND` / `BERRY_ZCODE_ACP_COMMAND` / `COPILOT_CLI_PATH` 当前 runner **尚未接线**，不属于现行配置。
 
+### 12-28/29 新增关键配置（节选；完整清单以 `berry-hub/src/config.rs`、`berry-runner/src/config.rs` 与 `hub.env.example` 为准）
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `BERRY_RUNNER_STATE_DIR` | 未设不持久化 | runner 状态目录（session 绑定/native session id 等以文件保存；设置后跨进程恢复，rewind/clear 必须清对应缓存，见 §3.17）。 |
+| `BERRY_RUNNER_TURN_TIMEOUT_MS` | `14400000`（4h） | 单回合硬超时（非 0 时生效）；不要用短超时掩盖生命周期状态机缺失。 |
+| `BERRY_RUNNER_TURN_STALL_MS` | `180000`（3min） | runner 本地沉默提示阈值（`0` 关闭；每 5min 重复至上限）。 |
+| `BERRY_RUNNER_STREAM_HOLD_MS` | `100` | 流式 delta 合并窗口（`0` 关闭，见 §3.18）。 |
+| `BERRY_RUNNER_MAX_CONCURRENT_TURNS` | `8` | 单 runner 并发回合上限。 |
+| `BERRY_RUNNER_UPGRADE_TICK_MS` | `120000` | hub 驱动 runner 升级检查周期。 |
+| `BERRY_RUNNER_UPGRADE_SOAK_MS` | `1800000`（30min） | canary 机器升级后的浸泡观察时长。 |
+| `BERRY_SERVERCHAN_DAILY_CAP` | `0`（不限） | 中枢 ServerChan 日上限；免费档与主机共享每日 5 条，生产应设置（安全默认 2 待 D1）。 |
+| `BERRY_RETENTION_DAYS` | `0`（关闭） | 事件/消息保留天数（maintenance prune 用）；`BERRY_TELEMETRY_WEB_RETENTION_DAYS` 默认 14。 |
+| `BERRY_HUB_AUTO_TITLE_PER_TURN` | 开 | Claude 会话每轮经 `change_title` 改写标题的开关（见 §3.9）。 |
+
+> 注：本节为 12-29 补录的关键项；`architecture.md §4` 尚未覆盖全部 `BERRY_*`（总体计划 W6-9 要求加 `check-env-docs` 自动核对，当前以 `config.rs`/`hub.env.example` 为准）。
+
 ### Importer（`berry-importer`）
 
 | 变量 | 说明 |
@@ -300,12 +372,19 @@ bash rust/scripts/check.sh --help
 
 | 文档 | 内容 |
 |---|---|
+| [`README.md`](README.md) | **Rust 文档导航与写作规范**：文档地图、单一真源、规范 vs 快照、状态词表、提交前检查。 |
 | [`../README.md`](../README.md) | Rust workspace 首页：命名、crate 状态、构建与测试、环境变量摘要。 |
+| [`quickstart.md`](quickstart.md) | 本地开发、构建、运行与测试快速上手。 |
 | [`protocol-v1.md`](protocol-v1.md) | Berry Protocol v1：传输、握手、`BerryEvent`、游标与恢复、WS 方法、REST 端点、鉴权与 namespace、终端。 |
 | [`adr/0001-drop-legacy.md`](adr/0001-drop-legacy.md) | ADR 0001 — 趁 Rust 重写彻底丢掉历史遗留（SQLite / 三家族消息 / 旧 env / 旧文档归档等）。 |
 | [`adr/0002-client-core-ffi.md`](adr/0002-client-core-ffi.md) | ADR 0002 — 客户端 Berry Core 的 FFI 形态（UniFFI + wasm-bindgen）。 |
 | `../schema/berry-protocol.schema.json` | 协议类型机器可读 JSON Schema（生成物，不手改）。 |
 | [`../../docs/ARCHITECTURE_CONSTITUTION.md`](../../docs/ARCHITECTURE_CONSTITUTION.md) | 架构宪法（长期不变量 / 十条铁律，保留原地）。 |
-| `~/code/test/文档/技术调研/Berry-Rust全面复盘与旧Web改造计划-2026-12-26.md` | **v0.4 纠偏现行计划**：旧 `web/` 壳 + Rust Core（wasm）；旧 android/ios 壳后续 UniFFI；`web-next/android-next/ios-next` 仅原型非产品。 |
-| `~/code/test/文档/技术调研/Berry-旧Web改造-W1桥接设计.md` | 旧 Web 壳 → Rust Core wasm → 新协议 hub 的 W1 桥接设计（`web/src/core-bridge/`，`/api/v1`、`/ws/v1` 同源反代）。 |
+| [`../../docs/VERSIONING.md`](../../docs/VERSIONING.md) | 统一应用版本号与独立 API 版本契约（旧栈文档，版本/API 部分仍参考）。 |
+| `~/code/test/文档/技术调研/Berry-统一修复与架构演进总体计划-2026-12-29.md` | **当前总体计划**（修复/兼容/安全/运维/验证 W0–W7，含 owner 决策 D1–D13）。 |
+| `~/code/test/文档/技术调研/Berry-近两日提交复盘与避坑-2026-12-29.md` | **近两日提交复盘 + 避坑清单**（迁移撞号、共享工作树、Claude 生命周期、K2 wasm、工具时间线、告警盲区等）。 |
+| `~/code/test/文档/技术调研/Berry-对话不稳全面复盘-2026-12-29.md` | 线上「对话不稳」五类症状的结构性根因与证据（R1–R7、S1–S5）。 |
+| `~/code/test/文档/运维状态/Berry-Rust切流记录-2026-12-27.md` | 切流/部署/线上事件流水账（含 §60–§76）。 |
+| `~/code/test/文档/运维状态/未完成事项聚合输入-2026-12-28.md` | 未完成/待拍板事项聚合（注意需与最新代码对账）。 |
+| `~/code/test/文档/技术调研/Berry-Rust全面复盘与旧Web改造计划-2026-12-26.md` | 历史 v0.4 纠偏计划（旧 `web/` 壳 + Rust Core wasm；已被 12-29 总体计划取代为执行主线）。 |
 | [`../../docs/archive/README.md`](../../docs/archive/README.md) | 旧 TS 时代文档归档说明。 |
