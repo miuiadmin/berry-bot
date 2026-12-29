@@ -33,6 +33,7 @@ pub mod model_launch;
 pub mod permission;
 pub mod permission_rules;
 pub mod pi;
+pub mod pi_extension;
 pub mod probe;
 pub mod process;
 pub mod question;

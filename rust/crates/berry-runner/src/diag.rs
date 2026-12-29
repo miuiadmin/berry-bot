@@ -504,23 +504,36 @@ impl DiagState {
 
     /// Pi `extension_ui_request` with `method: "notify"` → `notice`.
     pub fn pi_extension_notify(&mut self, event: &Value) -> Vec<AdapterEvent> {
-        if event.get("method").and_then(Value::as_str) != Some("notify") {
-            return vec![];
+        match event.get("method").and_then(Value::as_str) {
+            // berry_change_title → ctx.ui.setTitle is an explicit agent rename,
+            // the same as Claude's MCP change_title or a web rename; the hub
+            // keeps a title the user locked (append_agent_rename).
+            Some("setTitle") => match get_str(event, &["title"]) {
+                Some(title) if !title.trim().is_empty() => vec![AdapterEvent::new(
+                    BerryEventPayload::SessionTitleChanged {
+                        title: title.trim().to_string(),
+                    },
+                )],
+                _ => vec![],
+            },
+            Some("notify") => {
+                let message = match get_str(event, &["message"]) {
+                    Some(message) => message,
+                    None => return vec![],
+                };
+                let notify_type = get_str(event, &["notifyType", "notify_type"])
+                    .map(|t| t.to_ascii_lowercase())
+                    .unwrap_or_else(|| "info".to_string());
+                let severity = match notify_type.as_str() {
+                    "warning" | "warn" => "warning",
+                    "error" => "error",
+                    "success" => "success",
+                    _ => "info",
+                };
+                self.notice(severity, None, None, Some(message))
+            }
+            _ => vec![],
         }
-        let message = match get_str(event, &["message"]) {
-            Some(message) => message,
-            None => return vec![],
-        };
-        let notify_type = get_str(event, &["notifyType", "notify_type"])
-            .map(|t| t.to_ascii_lowercase())
-            .unwrap_or_else(|| "info".to_string());
-        let severity = match notify_type.as_str() {
-            "warning" | "warn" => "warning",
-            "error" => "error",
-            "success" => "success",
-            _ => "info",
-        };
-        self.notice(severity, None, None, Some(message))
     }
 }
 
@@ -791,6 +804,24 @@ mod tests {
                 "type": "extension_ui_request", "id": "n3", "method": "setStatus"
             }))
             .is_empty()
+        );
+    }
+
+    #[test]
+    fn pi_extension_set_title_is_an_explicit_agent_rename() {
+        let mut diag = DiagState::new();
+        let events = diag.pi_extension_notify(&json!({
+            "type": "extension_ui_request", "method": "setTitle", "title": "Fix login bug"
+        }));
+        assert_eq!(events.len(), 1);
+        assert!(matches!(
+            &events[0].payload,
+            BerryEventPayload::SessionTitleChanged { title } if title == "Fix login bug"
+        ));
+        // A blank title is not a rename.
+        assert!(
+            diag.pi_extension_notify(&json!({"method": "setTitle", "title": "   "}))
+                .is_empty()
         );
     }
 }

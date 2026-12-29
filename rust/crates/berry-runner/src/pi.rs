@@ -1586,12 +1586,27 @@ impl PiAdapter {
                 spawn_args.push(model.to_string());
             }
         }
+        // The berry bridge over HTTP MCP + the extension that registers it:
+        // Pi's RPC mode takes no stdio bridge. `bridge` aborts the server and
+        // removes the extension file when the turn ends, on every exit path.
+        let bridge_cwd = ctx
+            .cwd
+            .clone()
+            .unwrap_or_else(|| std::path::PathBuf::from("."));
+        let bridge = crate::pi_extension::PiBridge::start(&bridge_cwd).await;
+        if let Some(path) = &bridge.extension_path {
+            spawn_args.push("--extension".to_string());
+            spawn_args.push(path.to_string_lossy().into_owned());
+        }
         let mut cmd = Command::new(&self.command[0]);
         cmd.args(&spawn_args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        if let Some(url) = &bridge.url {
+            cmd.env("BERRY_PI_MCP_URL", url);
+        }
         if let Some(cwd) = &ctx.cwd {
             cmd.current_dir(cwd);
         }
