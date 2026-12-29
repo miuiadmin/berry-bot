@@ -186,6 +186,7 @@ pub fn test_config(model_catalog_file: Option<PathBuf>) -> Config {
         fork_max_events: DEFAULT_FORK_MAX_EVENTS,
         retention_days: DEFAULT_RETENTION_DAYS,
         retention_sweep_ms: DEFAULT_RETENTION_SWEEP_MS,
+        telemetry_web_retention_days: 0,
         // The session-task scheduler is driven by hand in the tests that need
         // it (`berry_hub::session_tasks::tick_at`), never by the clock.
         session_tasks_tick_ms: 0,

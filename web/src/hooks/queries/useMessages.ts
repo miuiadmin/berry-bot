@@ -144,9 +144,24 @@ export function useMessages(
             ready: false
         }
     }, [sessionId])
+    // Time while the tab is hidden (phone locked, app backgrounded) is not the
+    // page waiting on the hub: restart the stopwatch when the page comes back
+    // so a backgrounded open cannot report minutes of "latency".
+    useEffect(() => {
+        if (typeof document === 'undefined') return
+        const onVisibility = (): void => {
+            if (document.visibilityState !== 'visible') return
+            const open = openDiagRef.current
+            if (open.sessionId !== sessionId || open.ready) return
+            open.startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
+        }
+        document.addEventListener('visibilitychange', onVisibility)
+        return () => document.removeEventListener('visibilitychange', onVisibility)
+    }, [sessionId])
     useEffect(() => {
         const open = openDiagRef.current
         if (!api || !sessionId || options.skipInitialTailSync || open.sessionId !== sessionId) return
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
         const elapsed = (): number => Math.round(
             (typeof performance !== 'undefined' ? performance.now() : Date.now()) - open.startedAt
         )
@@ -156,7 +171,7 @@ export function useMessages(
                 rows: state.messages.length,
                 cached: state.epoch !== null && !state.isSyncingTail,
                 syncing: state.isSyncingTail,
-                hidden: typeof document !== 'undefined' && document.visibilityState === 'hidden'
+                hidden: false
             })
         }
         if (open.first && !open.ready && !state.isSyncingTail && state.epoch !== null
@@ -164,7 +179,8 @@ export function useMessages(
             open.ready = true
             recordSessionOpenDiagnostic('session_open_ready', elapsed(), {
                 rows: state.messages.length,
-                cached: state.epoch !== null && !state.isSyncingTail
+                cached: state.epoch !== null && !state.isSyncingTail,
+                hidden: false
             })
         }
     }, [api, sessionId, options.skipInitialTailSync, state.messages.length, state.isSyncingTail, state.epoch, state.warning, state.pendingGapRecovery])

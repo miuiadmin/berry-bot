@@ -45,6 +45,11 @@ let installed = false
 let longTaskObserver: PerformanceObserver | null = null
 let lastLongTaskAt = 0
 
+/** Anything past a minute is a suspended tab, not a blocked main thread. */
+const MAX_LONG_TASK_MS = 60_000
+/** A slow operation shorter than this is not worth an event. */
+const SLOW_OPERATION_MIN_MS = 25
+
 function finite(value: unknown): value is number {
     return typeof value === 'number' && Number.isFinite(value)
 }
@@ -204,6 +209,10 @@ function installLongTaskObserver(): void {
             for (const entry of list.getEntries()) {
                 const durationMs = Math.round(entry.duration)
                 if (durationMs < 50) continue
+                // A suspended tab reports the whole suspension as one entry
+                // (minutes, not a blocked main thread). Those are not jank and
+                // would hide the real tail of the distribution.
+                if (durationMs > MAX_LONG_TASK_MS) continue
                 const now = Date.now()
                 // One sample per two seconds is enough to see jank without
                 // flooding telemetry on a slow device.
@@ -311,6 +320,9 @@ export function recordHttpDiagnostic(input: {
     requestBytes?: number
     timeout?: boolean
     hidden?: boolean
+    aborted?: boolean
+    online?: boolean
+    serverMs?: number
 }): void {
     if (isTest) return
     recordWebDiagnostic('http', input.durationMs, {
@@ -321,8 +333,72 @@ export function recordHttpDiagnostic(input: {
         response_bytes: input.responseBytes,
         request_bytes: input.requestBytes,
         timeout: input.timeout === true,
-        hidden: input.hidden === true
+        hidden: input.hidden === true,
+        aborted: input.aborted === true,
+        online: input.online,
+        server_ms: input.serverMs
     })
+}
+
+/**
+ * The hub's own processing time from a `Server-Timing` header
+ * (`app;dur=12.3`), so a client duration can be split into hub work and the
+ * network/proxy/queue in front of it. Unparseable or absent → undefined.
+ */
+export function parseServerTimingMs(header: string | null | undefined): number | undefined {
+    if (!header) return undefined
+    for (const entry of header.split(',')) {
+        const parts = entry.split(';').map((part) => part.trim())
+        const name = parts[0]?.toLowerCase()
+        if (name !== 'app') continue
+        for (const part of parts.slice(1)) {
+            const match = /^dur\s*=\s*([0-9]+(?:\.[0-9]+)?)$/i.exec(part)
+            if (match) {
+                const ms = Number(match[1])
+                if (Number.isFinite(ms) && ms >= 0) return ms
+            }
+        }
+    }
+    return undefined
+}
+
+/** Record the reason a page is about to reload, then flush while the old page still lives. */
+export function recordReloadDiagnostic(reason: string): void {
+    if (isTest) return
+    try {
+        recordWebDiagnostic('reload', 1, {
+            reason,
+            route: typeof window !== 'undefined' ? webDiagnosticRoute(window.location.pathname) : undefined,
+            navigation: typeof performance !== 'undefined'
+                ? (performance.getEntriesByType?.('navigation') as PerformanceNavigationTiming[] | undefined)?.[0]?.type
+                : undefined,
+            sw_controlled: typeof navigator !== 'undefined' && Boolean(navigator.serviceWorker?.controller)
+        })
+        void flushWebDiagnostics(true)
+    } catch {
+        // fail-silent
+    }
+}
+
+/**
+ * Report a synchronous operation that took long enough to block a frame.
+ * `startedAt` is a `performance.now()` reading taken before the work.
+ */
+export function recordSlowOperation(
+    name: string,
+    startedAt: number,
+    attributes: Record<string, unknown> = {},
+    minMs: number = SLOW_OPERATION_MIN_MS,
+): void {
+    if (isTest) return
+    try {
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+        const elapsed = Math.round(now - startedAt)
+        if (elapsed < minMs) return
+        recordWebDiagnostic(name, elapsed, attributes)
+    } catch {
+        // fail-silent
+    }
 }
 
 // ---- shell update / session open ------------------------------------------

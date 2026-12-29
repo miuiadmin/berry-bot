@@ -1,4 +1,5 @@
 import { createElement, lazy, type ComponentProps, type ComponentType, type LazyExoticComponent } from 'react'
+import { recordReloadDiagnostic } from '@/lib/webDiagnostics'
 
 export const DEFAULT_CHUNK_RETRY_COUNT = 2
 export const DEFAULT_CHUNK_RETRY_DELAY_MS = 500
@@ -119,9 +120,11 @@ export async function activateWaitingServiceWorkerAndReload(
         fallbackDelayMs?: number
         setTimeoutFn?: typeof setTimeout
         clearTimeoutFn?: typeof clearTimeout
+        reason?: string
     } = {},
 ): Promise<void> {
     const reloadPage = options.reloadPage ?? (() => window.location.reload())
+    recordReloadDiagnostic(options.reason ?? 'chunk-load-error')
     const fallbackDelayMs = options.fallbackDelayMs ?? 1500
     const setTimeoutFn = options.setTimeoutFn ?? setTimeout
     const clearTimeoutFn = options.clearTimeoutFn ?? clearTimeout
@@ -188,7 +191,7 @@ export function installVitePreloadErrorHandler(
             }
         })()
     const now = options.now ?? (() => Date.now())
-    const reload = options.reload ?? (() => activateWaitingServiceWorkerAndReload())
+    const reload = options.reload ?? (() => activateWaitingServiceWorkerAndReload({ reason: 'vite-preload-error' }))
     const cooldownMs = options.cooldownMs ?? PRELOAD_ERROR_RELOAD_COOLDOWN_MS
 
     const handlePreloadError = (event: Event) => {

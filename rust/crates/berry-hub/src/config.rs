@@ -39,6 +39,10 @@ pub const DEFAULT_QUEUE_MAX_PER_SESSION: u64 = 100;
 pub const DEFAULT_FORK_MAX_EVENTS: u64 = 100_000;
 /// Default retention window in days (0 = disabled, M-10).
 pub const DEFAULT_RETENTION_DAYS: u64 = 0;
+/// Default retention for browser `type=web` telemetry in days (14). These are
+/// high-volume, low-value-after-the-fact diagnostics that must not grow the
+/// table forever when the general retention sweep is off (default 0).
+pub const DEFAULT_TELEMETRY_WEB_RETENTION_DAYS: u64 = 14;
 /// Default retention sweep interval (1 hour, M-10).
 pub const DEFAULT_RETENTION_SWEEP_MS: u64 = 3_600_000;
 /// Default age after which a settled stream's delta rows are pruned (24 h);
@@ -218,6 +222,10 @@ pub struct Config {
     /// `BERRY_RETENTION_SWEEP_MS` (default 3600000 = 1h): how often the
     /// retention sweeper runs when `retention_days > 0`.
     pub retention_sweep_ms: u64,
+    /// `BERRY_TELEMETRY_WEB_RETENTION_DAYS` (default 14; `0` disables):
+    /// retention for client-reported `type=web` diagnostics, swept hourly
+    /// independently of `BERRY_RETENTION_DAYS`.
+    pub telemetry_web_retention_days: u64,
     /// `BERRY_HUB_DELTA_TTL_HOURS` (default 24; `0` disables): streaming
     /// delta rows (`message.delta`/`thinking.delta`) of settled streams older
     /// than this are pruned from the current epoch too.
@@ -355,6 +363,10 @@ impl fmt::Debug for Config {
             .field("fork_max_events", &self.fork_max_events)
             .field("retention_days", &self.retention_days)
             .field("retention_sweep_ms", &self.retention_sweep_ms)
+            .field(
+                "telemetry_web_retention_days",
+                &self.telemetry_web_retention_days,
+            )
             .field("delta_ttl_hours", &self.delta_ttl_hours)
             .field("session_tasks_tick_ms", &self.session_tasks_tick_ms)
             .field("runner_upgrade_tick_ms", &self.runner_upgrade_tick_ms)
@@ -479,6 +491,10 @@ impl Config {
             env_non_empty("BERRY_RETENTION_SWEEP_MS"),
             DEFAULT_RETENTION_SWEEP_MS,
         );
+        let telemetry_web_retention_days = parse_non_negative_u64(
+            env_non_empty("BERRY_TELEMETRY_WEB_RETENTION_DAYS"),
+            DEFAULT_TELEMETRY_WEB_RETENTION_DAYS,
+        );
         let delta_ttl_hours = parse_non_negative_u64(
             env_non_empty("BERRY_HUB_DELTA_TTL_HOURS"),
             DEFAULT_DELTA_TTL_HOURS,
@@ -583,6 +599,7 @@ impl Config {
             fork_max_events,
             retention_days,
             retention_sweep_ms,
+            telemetry_web_retention_days,
             delta_ttl_hours,
             session_tasks_tick_ms,
             runner_upgrade_tick_ms,
@@ -811,6 +828,7 @@ mod tests {
             fork_max_events: DEFAULT_FORK_MAX_EVENTS,
             retention_days: DEFAULT_RETENTION_DAYS,
             retention_sweep_ms: DEFAULT_RETENTION_SWEEP_MS,
+            telemetry_web_retention_days: DEFAULT_TELEMETRY_WEB_RETENTION_DAYS,
             delta_ttl_hours: DEFAULT_DELTA_TTL_HOURS,
             session_tasks_tick_ms: DEFAULT_SESSION_TASKS_TICK_MS,
             runner_upgrade_tick_ms: DEFAULT_RUNNER_UPGRADE_TICK_MS,

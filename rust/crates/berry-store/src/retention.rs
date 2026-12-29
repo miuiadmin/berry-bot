@@ -82,6 +82,21 @@ impl Store {
         })
     }
 
+    /// Delete browser diagnostics (`telemetry_events.event_type = 'web'`) older
+    /// than `older_than_ms`. They are the highest-volume client telemetry and
+    /// are swept on their own schedule so they stay bounded even when the
+    /// general retention window is off.
+    pub async fn prune_web_telemetry(&self, older_than_ms: i64) -> Result<u64> {
+        let deleted = sqlx::query(
+            "DELETE FROM telemetry_events WHERE event_type = 'web' AND received_at < ?",
+        )
+        .bind(older_than_ms)
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        Ok(deleted)
+    }
+
     /// Delete streaming delta rows (`message.delta`, `thinking.delta`) of
     /// streams that have since settled, whose event timestamp is older than
     /// `older_than_ms`. The live stream is all a delta is for: a settled

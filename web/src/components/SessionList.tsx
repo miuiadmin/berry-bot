@@ -168,6 +168,7 @@ import {
 } from '@/lib/protocolLite'
 import { formatGithubPrChipDetailParts, SessionPrChip } from '@/components/SessionPrChip'
 import { useScratchlistSessionIds } from '@/hooks/queries/useScratchlistSessionIds'
+import { useRenderTiming } from '@/hooks/useRenderTiming'
 import { CalendarIcon, formatDateValue, parseLocalDate } from '@/components/SessionDateFilter'
 
 const SessionExportDialog = lazyWithRetry(() => import('@/components/SessionExportDialog').then((m) => ({ default: m.SessionExportDialog })), { preloadInTests: true })
@@ -2407,6 +2408,9 @@ export function SessionList(props: {
     // highlight; while one is open the open row's own selected mark stands.
     const lastOpenedHighlightId = selectedSessionId ? null : (lastOpenedSessionId ?? null)
     const lastSeenVersion = useSessionLastSeenVersion()
+    useRenderTiming('session_list_render', props.sessions, () => ({
+        rows: props.sessions.length,
+    }))
 
     // Date, scratchlist, active, and working are transient; unread uses the
     // upstream view store. showActiveOnly is deliberately independent of

@@ -73,6 +73,7 @@ import {
     ThreadSidePanelScrim,
 } from '@/components/AssistantChat/ThreadSidePanel'
 import { deadlinePassed } from '@berry/protocol/wait'
+import { useRenderTiming } from '@/hooks/useRenderTiming'
 
 const SEARCH_TARGET_SCROLL_CLEANUP_MS = 1_600
 const PENDING_REQUEST_TARGET_CLEANUP_MS = 1_800
@@ -655,6 +656,49 @@ const THREAD_MESSAGE_COMPONENTS = {
 
 type ThreadMessageComponents = ComponentProps<typeof ThreadPrimitive.Unstable_MessageById>['components']
 
+/**
+ * The thread's loaded window can hold up to 800 rows (the reader's history
+ * window); rendering every row in one commit is a main-thread long task on a
+ * phone (measured: p95 1.5 s on a session page). The thread mounts only a
+ * bounded tail window and grows it upward as the reader approaches the top;
+ * the rows themselves stay in the store and the assistant-ui runtime, so the
+ * data layer is untouched. Rows below are appended/streamed into the tail as
+ * usual.
+ */
+export const THREAD_RENDER_WINDOW_ROWS = 60
+export const THREAD_RENDER_WINDOW_STEP = 60
+export const THREAD_RENDER_PRELOAD_PX = 900
+const THREAD_RENDER_REVEAL_LEAD = 8
+const THREAD_RENDER_EXPAND_GAP_MS = 60
+
+/** Whether a runtime thread-message id (`kind:blockId`) carries a source message id. */
+export function threadIdMatchesSourceMessage(threadMessageId: string, sourceMessageId: string): boolean {
+    if (!threadMessageId || !sourceMessageId) return false
+    return threadMessageId === sourceMessageId
+        || threadMessageId.endsWith(`:${sourceMessageId}`)
+        || threadMessageId.includes(`:${sourceMessageId}:`)
+}
+
+/** First row index a fresh thread mounts: the tail window, or 0 for a short thread. */
+export function initialThreadRenderStart(total: number, windowRows: number = THREAD_RENDER_WINDOW_ROWS): number {
+    return Math.max(0, total - Math.max(1, windowRows))
+}
+
+export type ThreadRenderWindowHandle = {
+    /** True while rows above the mounted window remain in the loaded messages. */
+    isPartial(): boolean
+    /** Mount one more step above the window (false when everything is mounted). */
+    expandEarlier(rows?: number): boolean
+    /** Mount every loaded row (explicit jumps / outline lookups). */
+    expandAll(): boolean
+    /** Mount the window that contains one exact thread-message id. */
+    revealMessage(threadMessageId: string): boolean
+    /** Mount the window that contains the first row matching a predicate. */
+    revealMatching(predicate: (threadMessageId: string) => boolean): boolean
+}
+
+type PendingWindowPrepend = { viewport: HTMLElement; scrollTop: number; scrollHeight: number }
+
 // Not memoized on purpose (measured, prototype A): a thread re-render still walks
 // this id list, but each ThreadPrimitive.Unstable_MessageById is memoized by
 // assistant-ui and the rows bail out on the stable chat context. Wrapping the
@@ -669,12 +713,216 @@ type ThreadMessageComponents = ComponentProps<typeof ThreadPrimitive.Unstable_Me
  * for message 0 while its lookup table is already empty. Stable id providers
  * unmount removed rows without consulting a stale index.
  */
-export function ThreadMessagesById({ components }: { components: ThreadMessageComponents }) {
+export function ThreadMessagesById({
+    components,
+    anchorMessageIds,
+    onWindowShift,
+    handleRef,
+}: {
+    components: ThreadMessageComponents
+    /** Search/pending target ids whose rows must be mounted whenever they are loaded. */
+    anchorMessageIds?: ReadonlyArray<string | null | undefined>
+    /** The window's local prepend restored scrollTop; re-adopt the reading anchor. */
+    onWindowShift?: () => void
+    handleRef?: { current: ThreadRenderWindowHandle | null }
+}) {
     const messageIds = unstable_useThreadMessageIds()
+    const total = messageIds.length
+    const [windowStart, setWindowStart] = useState<{ id: string | null; index: number }>({ id: null, index: 0 })
+    const stateRef = useRef({ start: 0, total: 0, ids: messageIds as readonly string[] })
+    const prevStateRef = useRef<{ first: string | null; count: number; start: number }>({
+        first: null,
+        count: 0,
+        start: 0,
+    })
+    const topGuardRef = useRef<HTMLDivElement | null>(null)
+    const pendingPrependRef = useRef<PendingWindowPrepend | null>(null)
+    const lastAutoExpandAtRef = useRef(0)
+    const expandRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+    let resolvedStart: number
+    if (total === 0) {
+        resolvedStart = 0
+    } else if (windowStart.id !== null) {
+        const found = messageIds.indexOf(windowStart.id)
+        resolvedStart = found >= 0
+            ? found
+            : Math.min(Math.max(0, windowStart.index), Math.max(0, total - THREAD_RENDER_WINDOW_ROWS))
+    } else {
+        resolvedStart = initialThreadRenderStart(total)
+    }
+
+    // An older page prepended while everything loaded was mounted (the reader
+    // had scrolled to the top of the history window): keep every row — the new
+    // older page too — instead of sliding the window over the reader's place.
+    if (total > 0) {
+        const previous = prevStateRef.current
+        const previousFirstIndex = previous.first !== null ? messageIds.indexOf(previous.first) : -1
+        const prepended = previous.count > 0 && previousFirstIndex > 0
+        if (prepended && previous.start === 0 && resolvedStart > 0) {
+            resolvedStart = 0
+            setWindowStart({ id: messageIds[0] ?? null, index: 0 })
+        }
+    }
+
+    // A target row (a search hit, the current match, a pending request) sits
+    // above the tail window: derive the wider start during render so the row is
+    // mounted in the commit that needs it, then persist it so clearing the
+    // target does not unmount rows under the reader.
+    let start = resolvedStart
+    if (anchorMessageIds && total > 0) {
+        let neededStart: number | null = null
+        for (const raw of anchorMessageIds) {
+            const id = raw?.trim()
+            if (!id) continue
+            const index = messageIds.findIndex((threadId) =>
+                threadId === id || threadIdMatchesSourceMessage(threadId, id))
+            if (index < 0 || index >= resolvedStart) continue
+            const needed = Math.max(0, index - THREAD_RENDER_REVEAL_LEAD)
+            if (neededStart === null || needed < neededStart) neededStart = needed
+        }
+        if (neededStart !== null) {
+            start = neededStart
+            if (!pendingPrependRef.current) {
+                const viewport = topGuardRef.current?.closest<HTMLElement>('[data-berry-thread-viewport]')
+                if (viewport) {
+                    pendingPrependRef.current = {
+                        viewport,
+                        scrollTop: viewport.scrollTop,
+                        scrollHeight: viewport.scrollHeight,
+                    }
+                }
+            }
+            setWindowStart({ id: messageIds[neededStart] ?? null, index: neededStart })
+        }
+    }
+
+    stateRef.current.start = start
+    stateRef.current.total = total
+    stateRef.current.ids = messageIds
+
+    useEffect(() => {
+        prevStateRef.current = {
+            first: messageIds[0] ?? null,
+            count: total,
+            start,
+        }
+    })
+
+    const expandTo = useCallback((nextStartValue: number): boolean => {
+        const state = stateRef.current
+        if (nextStartValue >= state.start || state.total === 0) return false
+        const next = Math.max(0, Math.min(nextStartValue, state.total))
+        if (next >= state.start) return false
+        const viewport = topGuardRef.current?.closest<HTMLElement>('[data-berry-thread-viewport]')
+        if (viewport && !pendingPrependRef.current) {
+            pendingPrependRef.current = {
+                viewport,
+                scrollTop: viewport.scrollTop,
+                scrollHeight: viewport.scrollHeight,
+            }
+        }
+        // Optimistic so repeated scroll events before the next commit expand once.
+        state.start = next
+        setWindowStart({ id: state.ids[next] ?? null, index: next })
+        return true
+    }, [])
+
+    const handle = useMemo<ThreadRenderWindowHandle>(() => ({
+        isPartial: () => stateRef.current.start > 0,
+        expandEarlier: (rows = THREAD_RENDER_WINDOW_STEP) =>
+            expandTo(stateRef.current.start - Math.max(1, rows)),
+        expandAll: () => expandTo(0),
+        revealMessage: (threadMessageId) => {
+            const index = stateRef.current.ids.indexOf(threadMessageId)
+            return index >= 0
+                ? expandTo(Math.max(0, index - THREAD_RENDER_REVEAL_LEAD))
+                : false
+        },
+        revealMatching: (predicate) => {
+            const index = stateRef.current.ids.findIndex(predicate)
+            return index >= 0
+                ? expandTo(Math.max(0, index - THREAD_RENDER_REVEAL_LEAD))
+                : false
+        },
+    }), [expandTo])
+
+    useEffect(() => {
+        if (!handleRef) return
+        handleRef.current = handle
+        return () => {
+            if (handleRef.current === handle) handleRef.current = null
+        }
+    }, [handleRef, handle])
+
+    // A local prepend shifts every mounted row down by the new rows' height.
+    // Browser scroll anchoring is disabled on message rows, so restore the
+    // reader's place before paint.
+    useLayoutEffect(() => {
+        const pending = pendingPrependRef.current
+        if (!pending) return
+        pendingPrependRef.current = null
+        if (!pending.viewport.isConnected) return
+        const delta = pending.viewport.scrollHeight - pending.scrollHeight
+        if (delta !== 0) {
+            pending.viewport.scrollTop = pending.scrollTop + delta
+        }
+        onWindowShift?.()
+    }, [start, onWindowShift])
+
+    const partial = start > 0
+    useEffect(() => {
+        if (!partial) return
+        const guard = topGuardRef.current
+        const viewport = guard?.closest<HTMLElement>('[data-berry-thread-viewport]')
+        if (!guard || !viewport || viewport.clientHeight <= 0) return
+
+        const clearRetryTimer = () => {
+            if (expandRetryTimerRef.current !== null) {
+                clearTimeout(expandRetryTimerRef.current)
+                expandRetryTimerRef.current = null
+            }
+        }
+        const maybeExpand = () => {
+            if (stateRef.current.start <= 0) return
+            const viewportRect = viewport.getBoundingClientRect()
+            const guardRect = guard.getBoundingClientRect()
+            if (guardRect.top > viewportRect.top + THREAD_RENDER_PRELOAD_PX) return
+            const now = Date.now()
+            const elapsed = now - lastAutoExpandAtRef.current
+            if (elapsed < THREAD_RENDER_EXPAND_GAP_MS) {
+                expandRetryTimerRef.current = setTimeout(
+                    maybeExpand,
+                    THREAD_RENDER_EXPAND_GAP_MS - elapsed + 1,
+                )
+                return
+            }
+            if (expandTo(stateRef.current.start - THREAD_RENDER_WINDOW_STEP)) {
+                lastAutoExpandAtRef.current = now
+            }
+        }
+        const onViewportSized = () => maybeExpand()
+        viewport.addEventListener('scroll', onViewportSized, { passive: true })
+        window.addEventListener('resize', onViewportSized, { passive: true })
+        maybeExpand()
+        return () => {
+            viewport.removeEventListener('scroll', onViewportSized)
+            window.removeEventListener('resize', onViewportSized)
+            clearRetryTimer()
+        }
+    }, [partial, start, expandTo])
 
     return (
         <>
-            {messageIds.map((messageId) => (
+            {partial ? (
+                <div
+                    ref={topGuardRef}
+                    data-thread-render-guard="true"
+                    className="h-px w-full"
+                    aria-hidden="true"
+                />
+            ) : null}
+            {messageIds.slice(start).map((messageId) => (
                 <ThreadPrimitive.Unstable_MessageById
                     key={messageId}
                     messageId={messageId}
@@ -887,6 +1135,15 @@ export const HappyThread = memo(function HappyThread(props: {
     onSearchTargetDismissed?: () => void
 }) {
     const { t, locale } = useTranslation()
+    useRenderTiming(
+        'thread_render',
+        `${props.sessionId}\u0000${props.messagesVersion}\u0000${props.historyVersion}\u0000${props.rawMessagesCount}`,
+        () => ({
+            rows: props.rawMessagesCount,
+            blocks: props.normalizedMessagesCount,
+            live: props.session.thinking,
+        }),
+    )
     const { preferences: headerMetadata } = useSessionHeaderMetadata()
     const { machines } = useMachines(props.api, true)
     const machineLabelsById = useMachineLabels(machines)
@@ -1095,6 +1352,10 @@ export const HappyThread = memo(function HappyThread(props: {
      * viewport itself — a page restore, a kept place — so that the keeper does not read its doing as drift.
      */
     const adoptReadingAnchorRef = useRef<() => void>(() => {})
+    const threadRenderWindowRef = useRef<ThreadRenderWindowHandle | null>(null)
+    const handleThreadWindowShift = useCallback(() => {
+        adoptReadingAnchorRef.current()
+    }, [])
     const checkVisibleReceipt = useSelectedSessionSeen(props.sessionId,
         !props.isSyncingTail && !props.messagesWarning ? props.readThroughRevision : undefined,
         viewportRef, messagesRef)
@@ -2590,6 +2851,9 @@ export const HappyThread = memo(function HappyThread(props: {
     }, [props.forceScrollToken, scrollToBottom])
 
     const needsViewportCoverage = useCallback((options?: { includePreloadMargin?: boolean }): boolean => {
+        // Mounted rows are the tail of a larger loaded window: older rows are
+        // local, not a hub page.
+        if (threadRenderWindowRef.current?.isPartial()) return false
         const viewport = viewportRef.current
         const sentinel = topSentinelRef.current
         if (!viewport || !sentinel || viewport.clientHeight <= 0) {
@@ -2846,6 +3110,15 @@ export const HappyThread = memo(function HappyThread(props: {
     startHistoryLoadAttemptRef.current = startHistoryLoadAttempt
 
     const requestOlder = useCallback((source: HistoryLoadSource): Promise<OlderHistoryLoadResult> => {
+        // The loaded window already holds rows above the mounted tail: show
+        // those before asking the hub for another page. The reader's scroll gets
+        // the next local rows first, and only a fully mounted window reaches
+        // the network.
+        const renderWindow = threadRenderWindowRef.current
+        if (renderWindow?.isPartial()) {
+            renderWindow.expandEarlier()
+            return Promise.resolve('transient-stop')
+        }
         const viewport = viewportRef.current
         const movedAwayFromBottom = viewport != null
             && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight > AUTO_SCROLL_RESUME_THRESHOLD_PX
@@ -2961,6 +3234,24 @@ export const HappyThread = memo(function HappyThread(props: {
     }, [loadOlderFromConsumer])
 
     const handleOutlineSelect = useCallback(async (item: ConversationOutlineItem) => {
+        const renderWindow = threadRenderWindowRef.current
+        let windowChanged = false
+        if (renderWindow && !document.getElementById(getConversationMessageAnchorId(item.targetMessageId))) {
+            const matches = (threadId: string) =>
+                threadId === item.targetMessageId
+                || threadIdMatchesSourceMessage(threadId, item.targetMessageId)
+            windowChanged = renderWindow.revealMessage(item.targetMessageId)
+                || renderWindow.revealMatching(matches)
+            if (!windowChanged && renderWindow.isPartial()) {
+                windowChanged = renderWindow.expandAll()
+            }
+        }
+        if (windowChanged) {
+            await new Promise<void>((resolve) => {
+                if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve())
+                else setTimeout(resolve, 0)
+            })
+        }
         const target = await locateOutlineTargetMessage({
             targetMessageId: item.targetMessageId,
             findTarget: (anchorId) => document.getElementById(anchorId),
@@ -3797,7 +4088,12 @@ export const HappyThread = memo(function HappyThread(props: {
                                     liveTail={!props.hasMoreNewerMessages && !props.disabled}
                                     onRowShown={pendingRowShown}
                                 >
-                                    <ThreadMessagesById components={THREAD_MESSAGE_COMPONENTS} />
+                                    <ThreadMessagesById
+                                        components={THREAD_MESSAGE_COMPONENTS}
+                                        anchorMessageIds={[props.initialTargetMessageId, activeSearchTargetId]}
+                                        onWindowShift={handleThreadWindowShift}
+                                        handleRef={threadRenderWindowRef}
+                                    />
                                 </PendingUserMessages>
                             </div>
                         </div>

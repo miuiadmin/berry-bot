@@ -15,9 +15,10 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use axum::extract::{Request, State};
-use axum::http::{HeaderMap, StatusCode, Uri, header::ORIGIN};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header::ORIGIN};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use std::time::Instant;
 
 use crate::auth::{bearer_from_headers, sha256_hex};
 use crate::error::ApiError;
@@ -162,10 +163,22 @@ pub async fn guard_middleware(
     request: Request,
     next: Next,
 ) -> Response {
-    if request.uri().path() == "/health" {
-        return next.run(request).await;
+    let started = Instant::now();
+    let mut response = if request.uri().path() == "/health" {
+        next.run(request).await
+    } else {
+        guard_request(&state, request, next).await
+    };
+    // The hub's own processing time, so a browser request's duration can be
+    // split into hub work and the network/proxy/queue in front of it.
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    if let Ok(value) = HeaderValue::from_str(&format!("app;dur={elapsed_ms:.1}")) {
+        response.headers_mut().insert("server-timing", value);
     }
+    response
+}
 
+async fn guard_request(state: &AppState, request: Request, next: Next) -> Response {
     if !state.config.allowed_origins.is_empty()
         && let Some(origin) = request.headers().get(ORIGIN)
     {

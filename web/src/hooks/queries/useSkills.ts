@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useCallback, useMemo } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import type { ApiClient } from '@/api/client'
 import type { SkillSummary } from '@/types/api'
 import type { Suggestion } from '@/hooks/useActiveSuggestions'
@@ -32,6 +32,11 @@ export function useSkills(
     getSuggestions: (query: string) => Promise<Suggestion[]>
 } {
     const resolvedSessionId = sessionId ?? 'unknown'
+    // As with slash commands: the skill list is a machine round-trip and no
+    // part of the page needs it until the reader types "$". Fetching it for
+    // every session opened competes with the timeline requests that matter on
+    // a phone. First menu open loads it; opening it again refreshes it.
+    const [requested, setRequested] = useState(false)
 
     const query = useQuery({
         queryKey: queryKeys.skills(resolvedSessionId),
@@ -45,13 +50,13 @@ export function useSkills(
             }
             return response
         },
-        enabled: Boolean(api && sessionId),
+        enabled: Boolean(api && sessionId) && requested,
         // Skills change only when the user edits files on the machine, so
         // polling them on a timer just burns relay bandwidth on an answer
         // that is almost always identical. getSuggestions() refetches when
         // the user actually types "$", which is the moment freshness matters.
         staleTime: 5 * 60_000,
-        refetchOnWindowFocus: true,
+        refetchOnWindowFocus: false,
         gcTime: 30 * 60 * 1000,
         retry: false,
     })
@@ -67,7 +72,8 @@ export function useSkills(
         // Fire-and-forget for the same reason as useSlashCommands: the RPC can
         // stall behind a wedged CLI, and the menu must not block on it.
         if (queryText === '$') {
-            void query.refetch()
+            if (!requested) setRequested(true)
+            else void query.refetch()
         }
         const currentSkills = skills
         const recent = getRecentSkills()
@@ -111,7 +117,7 @@ export function useSkills(
                 description: skill.description,
                 source: 'builtin'
             }))
-    }, [query.refetch, skills])
+    }, [query.refetch, requested, skills])
 
     return {
         skills,

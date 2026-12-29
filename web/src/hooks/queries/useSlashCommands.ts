@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useCallback, useMemo } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import type { ApiClient } from '@/api/client'
 import type { SlashCommand } from '@/types/api'
 import type { Suggestion } from '@/hooks/useActiveSuggestions'
@@ -33,6 +33,12 @@ export function useSlashCommands(
     getSuggestions: (query: string) => Promise<Suggestion[]>
 } {
     const resolvedSessionId = sessionId ?? 'unknown'
+    // Loaded the first time the reader opens the slash menu, not for every
+    // session they glance at: the command list comes from the machine's runner
+    // (a hub round-trip that can take seconds behind a busy CLI) and nothing on
+    // the page needs it until "/" is typed. Focus refetches are off for the
+    // same reason; opening the menu is the refresh point.
+    const [requested, setRequested] = useState(false)
 
     // Fetch user-defined commands from the CLI (requires active session)
     const query = useQuery({
@@ -43,12 +49,12 @@ export function useSlashCommands(
             }
             return await api.getSlashCommands(sessionId, { signal })
         },
-        enabled: Boolean(api && sessionId),
+        enabled: Boolean(api && sessionId) && requested,
         // Same reasoning as useSkills: the command list is near-static, so it
         // is refetched when the user opens the menu with "/" rather than on a
         // 30s timer that runs for as long as the session is open.
         staleTime: 5 * 60_000,
-        refetchOnWindowFocus: true,
+        refetchOnWindowFocus: false,
         gcTime: 30 * 60 * 1000,
         retry: false, // Don't retry RPC failures
     })
@@ -74,7 +80,8 @@ export function useSlashCommands(
         // CLI is wedged, and the menu must show cached + built-in commands
         // immediately - the refreshed list flows in via query state.
         if (queryText === '/') {
-            void query.refetch()
+            if (!requested) setRequested(true)
+            else void query.refetch()
         }
 
         const searchTerm = queryText.startsWith('/')
@@ -116,7 +123,7 @@ export function useSlashCommands(
                 content: cmd.content,
                 source: cmd.source
             }))
-    }, [commands, query.refetch])
+    }, [commands, query.refetch, requested])
 
     return {
         commands,

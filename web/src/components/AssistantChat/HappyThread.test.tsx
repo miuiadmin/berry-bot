@@ -20,6 +20,10 @@ import {
     shouldRenderScrollToBottomButton,
     shouldShowScrollToBottomButton,
     ThreadMessagesById,
+    THREAD_RENDER_WINDOW_ROWS,
+    initialThreadRenderStart,
+    threadIdMatchesSourceMessage,
+    type ThreadRenderWindowHandle,
 } from '@/components/AssistantChat/HappyThread'
 import { AssistantRuntimeProvider, useAuiState, useExternalStoreRuntime } from '@assistant-ui/react'
 import type { ThreadMessageLike } from '@assistant-ui/react'
@@ -124,6 +128,142 @@ describe('ThreadMessagesById', () => {
         })
     })
 
+    it('mounts only the tail window and expands the loaded rows on demand', async () => {
+        type TestMessage = { id: string; role: 'user' | 'assistant'; text: string }
+        const buildMessages = (count: number): TestMessage[] =>
+            Array.from({ length: count }, (_, index) => ({
+                id: `m-${index}`,
+                role: index % 2 === 0 ? 'user' : 'assistant',
+                text: `row ${index}`,
+            }))
+        const handleRef: { current: ThreadRenderWindowHandle | null } = { current: null }
+
+        function Harness({ messages }: { messages: TestMessage[] }) {
+            const runtime = useExternalStoreRuntime({
+                messages,
+                convertMessage: (message): ThreadMessageLike => ({
+                    id: message.id,
+                    role: message.role,
+                    content: [{ type: 'text', text: message.text }],
+                }),
+                onNew: async () => {},
+            })
+            return (
+                <AssistantRuntimeProvider runtime={runtime}>
+                    <ThreadMessagesById
+                        handleRef={handleRef}
+                        components={{
+                            UserMessage: () => <div data-testid="user-message" />,
+                            AssistantMessage: () => <div data-testid="assistant-message" />,
+                            SystemMessage: () => <div data-testid="system-message" />,
+                        }}
+                    />
+                </AssistantRuntimeProvider>
+            )
+        }
+
+        const view = render(<Harness messages={buildMessages(100)} />)
+        const renderedCount = () =>
+            view.container.querySelectorAll('[data-testid="user-message"], [data-testid="assistant-message"]').length
+        expect(renderedCount()).toBe(THREAD_RENDER_WINDOW_ROWS)
+        expect(handleRef.current?.isPartial()).toBe(true)
+
+        await act(async () => {
+            handleRef.current?.expandAll()
+        })
+        await waitFor(() => expect(renderedCount()).toBe(100))
+        expect(handleRef.current?.isPartial()).toBe(false)
+
+        // A newer message keeps streaming into the tail of a full window.
+        view.rerender(<Harness messages={buildMessages(101)} />)
+        await waitFor(() => expect(renderedCount()).toBe(101))
+    })
+
+    it('mounts the row a search target names even above the tail window', async () => {
+        type TestMessage = { id: string; role: 'user' | 'assistant'; text: string }
+        const messages: TestMessage[] = Array.from({ length: 100 }, (_, index) => ({
+            id: `agent-text:source-${index}:0`,
+            role: index % 2 === 0 ? 'user' : 'assistant',
+            text: `row ${index}`,
+        }))
+
+        function Harness() {
+            const runtime = useExternalStoreRuntime({
+                messages,
+                convertMessage: (message): ThreadMessageLike => ({
+                    id: message.id,
+                    role: message.role,
+                    content: [{ type: 'text', text: message.text }],
+                }),
+                onNew: async () => {},
+            })
+            return (
+                <AssistantRuntimeProvider runtime={runtime}>
+                    <ThreadMessagesById
+                        anchorMessageIds={['source-10']}
+                        components={{
+                            UserMessage: () => <div data-testid="user-message" />,
+                            AssistantMessage: () => <div data-testid="assistant-message" />,
+                            SystemMessage: () => <div data-testid="system-message" />,
+                        }}
+                    />
+                </AssistantRuntimeProvider>
+            )
+        }
+
+        const view = render(<Harness />)
+        await waitFor(() => {
+            // The tail window alone mounts 60 rows (index 40..99); the anchor
+            // at index 10 widens the window to start at index 2 → 98 rows.
+            const rendered = view.container.querySelectorAll(
+                '[data-testid="user-message"], [data-testid="assistant-message"]',
+            ).length
+            expect(rendered).toBe(100 - (10 - 8))
+        })
+    })
+
+    it('keeps every row and mounts a prepended older page', async () => {
+        type TestMessage = { id: string; role: 'user' | 'assistant'; text: string }
+        const buildMessages = (count: number, offset = 0): TestMessage[] =>
+            Array.from({ length: count }, (_, index) => ({
+                id: `m-${index + offset}`,
+                role: (index + offset) % 2 === 0 ? 'user' : 'assistant',
+                text: `row ${index + offset}`,
+            }))
+
+        function Harness({ messages }: { messages: TestMessage[] }) {
+            const runtime = useExternalStoreRuntime({
+                messages,
+                convertMessage: (message): ThreadMessageLike => ({
+                    id: message.id,
+                    role: message.role,
+                    content: [{ type: 'text', text: message.text }],
+                }),
+                onNew: async () => {},
+            })
+            return (
+                <AssistantRuntimeProvider runtime={runtime}>
+                    <ThreadMessagesById
+                        components={{
+                            UserMessage: () => <div data-testid="user-message" />,
+                            AssistantMessage: () => <div data-testid="assistant-message" />,
+                            SystemMessage: () => <div data-testid="system-message" />,
+                        }}
+                    />
+                </AssistantRuntimeProvider>
+            )
+        }
+
+        const view = render(<Harness messages={buildMessages(30, 100)} />)
+        const renderedCount = () =>
+            view.container.querySelectorAll('[data-testid="user-message"], [data-testid="assistant-message"]').length
+        expect(renderedCount()).toBe(30)
+
+        // An older page lands above the rows the reader has.
+        view.rerender(<Harness messages={buildMessages(70, 60)} />)
+        await waitFor(() => expect(renderedCount()).toBe(70))
+    })
+
     it('does not add a timestamp-only assistant row below a taken prompt while the agent starts its reply', async () => {
         const context: HappyChatContextValue = {
             api: {} as HappyChatContextValue['api'], sessionId: 'optimistic-tail', metadata: null,
@@ -195,6 +335,21 @@ describe('ThreadMessagesById', () => {
         expect(bar.children[1]).toHaveClass('mr-auto')
         view.rerender(<Harness messages={[previous, taken, reply]} running={false} />)
         await waitFor(() => expect(screen.queryByTestId('thinking-indicator')).toBeNull())
+    })
+})
+
+describe('thread render window helpers', () => {
+    it('starts at the tail window unless the thread is short', () => {
+        expect(initialThreadRenderStart(0)).toBe(0)
+        expect(initialThreadRenderStart(10)).toBe(0)
+        expect(initialThreadRenderStart(100, 60)).toBe(40)
+    })
+
+    it('maps thread message ids back to their source message ids', () => {
+        expect(threadIdMatchesSourceMessage('user-text:session:1', 'session:1')).toBe(true)
+        expect(threadIdMatchesSourceMessage('agent-text:session:1:0', 'session:1')).toBe(true)
+        expect(threadIdMatchesSourceMessage('tool-call:call-1', 'call-1')).toBe(true)
+        expect(threadIdMatchesSourceMessage('agent-text:session:2:0', 'session:1')).toBe(false)
     })
 })
 

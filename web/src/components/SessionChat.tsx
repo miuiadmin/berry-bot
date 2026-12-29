@@ -37,6 +37,7 @@ import { getAssistantResponseGroups, hasUnambiguousResponseOwner, responseBlockK
 import { useUnseenBlockCount } from '@/hooks/useUnseenBlockCount'
 import { useCodexExplorationCollapse } from '@/hooks/useCodexExplorationCollapse'
 import { isQueuedForInvocation } from '@/lib/messages'
+import { recordSlowOperation } from '@/lib/webDiagnostics'
 import { sendVoiceMessage } from '@/lib/dictationSend'
 import { inactiveSessionBannerKey, inactiveSessionCanResume, isResumeInFlight } from '@/lib/sessionResume'
 import { noteStopped, useParked } from '@/lib/parked-messages'
@@ -1995,6 +1996,7 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
     )
 
     const normalizedMessages: NormalizedMessage[] = useMemo(() => {
+        const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
         // Clear caches immediately when session changes (before useEffect runs)
         if (prevSessionIdRef.current !== null && prevSessionIdRef.current !== props.session.id) {
             normalizedCacheRef.current.clear()
@@ -2026,6 +2028,10 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
                 cache.delete(id)
             }
         }
+        recordSlowOperation('chat_normalize', startedAt, {
+            rows: visibleMessages.length,
+            out: normalized.length,
+        })
         return normalized
     }, [visibleMessages])
 
@@ -2052,6 +2058,7 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
     // target change leaves the fast path too (it can synthesize a block that
     // predates the loaded window).
     const reduced = useMemo(() => {
+        const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
         const outcome = reduceChatBlocksWithTailAppend(tailAppendReduceRef.current, {
             sessionId: props.session.id,
             normalized: normalizedMessages,
@@ -2060,6 +2067,10 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
             pendingRequestTargetId: livePendingRequestId ?? undefined
         })
         tailAppendReduceRef.current = outcome.state
+        recordSlowOperation('chat_reduce', startedAt, {
+            blocks: outcome.result.blocks.length,
+            normalized: normalizedMessages.length,
+        })
         return outcome.result
     }, [normalizedMessages, normalizedGoalStateMessages, props.session.agentState, props.session.id, livePendingRequestId])
     const reconciled = useMemo(

@@ -6,6 +6,8 @@
  * localStorage and IndexedDB are left alone: sign-in, settings and drafts stay.
  */
 
+import { recordReloadDiagnostic } from '@/lib/webDiagnostics'
+
 /** Unregister every service worker and delete all CacheStorage entries for this origin. */
 export async function clearPwaCachesAndUnregister(): Promise<void> {
     const serviceWorker = typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined
@@ -30,6 +32,7 @@ export async function clearPwaCachesAndUnregister(): Promise<void> {
 /** Clear the PWA's cached shell and reload from the network. */
 export async function hardResetPwa(options: { reloadPage?: () => void } = {}): Promise<void> {
     await clearPwaCachesAndUnregister()
+    recordReloadDiagnostic('pwa-hard-reset')
     const reloadPage = options.reloadPage ?? (() => window.location.reload())
     reloadPage()
 }

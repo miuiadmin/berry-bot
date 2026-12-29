@@ -48,6 +48,21 @@ fi
 if [ "$LIVE_ENTRY" = "$NEW_ENTRY" ]; then echo "✔ 线上已经是这个入口，不换。"; exit 0; fi
 [ -f "$DIR/404.html" ] || cp "$DIR/index.html" "$DIR/404.html"
 
+# ---------- carry forward recent hashed chunks ----------
+# A page opened before this swap may still lazy-load chunks of the shell it
+# loaded. Those files are content-hashed and immutable; keeping the last
+# releases' assets reachable means the pending shell update stays an offer
+# instead of a 404 that forces an immediate reload (and an old page's next
+# click keeps working). The new release's own assets are never overwritten.
+KEEP_ASSETS_LIST="$(mktemp)"
+if [ -d "$DIR/assets" ]; then
+  ls -1 "$DIR/assets" > "$KEEP_ASSETS_LIST" 2>/dev/null || true
+  for old in "$LIVE" "$ROOT"/web.prev-*; do
+    [ -d "$old/assets" ] || continue
+    cp -a -n "$old/assets/." "$DIR/assets/" 2>/dev/null || true
+  done
+fi
+
 # ---------- swap ----------
 NEW="$ROOT/web.new-$LABEL"
 rm -rf "$NEW"; mv -f "$DIR" "$NEW"
@@ -64,6 +79,16 @@ cmp -s "$LIVE/index.html" "$LIVE/404.html" || REASONS+=("404.html 与 index.html
 
 if [ ${#REASONS[@]} -eq 0 ]; then
   ledger ok
+  # Drop carried chunks older than the keep window so the live assets dir
+  # stays bounded; this release's own files are always kept.
+  asset_days="${BERRY_WEB_ASSET_KEEP_DAYS:-14}"
+  if [ -d "$LIVE/assets" ] && [ -s "$KEEP_ASSETS_LIST" ]; then
+    while IFS= read -r asset_file; do
+      asset_name="$(basename "$asset_file")"
+      grep -qxF "$asset_name" "$KEEP_ASSETS_LIST" || rm -f "$asset_file" || true
+    done < <(find "$LIVE/assets" -type f -mtime +"$asset_days" 2>/dev/null || true)
+  fi
+  rm -f "$KEEP_ASSETS_LIST"
   # 只收拾旧的回滚件，成不成都不改变这次换装的结果；BERRY_DEPLOY_KEEP_ROLLBACK=0 关掉
   keep="${BERRY_DEPLOY_KEEP_ROLLBACK:-10}"
   if [ "$keep" != 0 ] && [ -f "$PRUNE_SH" ]; then
@@ -74,6 +99,7 @@ if [ ${#REASONS[@]} -eq 0 ]; then
 fi
 
 # ---------- rollback ----------
+rm -f "$KEEP_ASSETS_LIST"
 echo "✗ 新的 Web 没有通过核对：${REASONS[*]}"
 mv "$LIVE" "$ROOT/web.bad-$LABEL" && mv "$ROOT/web.prev-$LABEL" "$LIVE"
 ledger rolled-back "reason=${REASONS[0]// /_}"

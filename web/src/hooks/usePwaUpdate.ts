@@ -10,7 +10,7 @@ import {
     type ShellMessage,
 } from '@/lib/shellUpdate'
 import { hardResetPwa } from '@/lib/pwaReset'
-import { flushWebDiagnostics, recordShellUpdateDiagnostic } from '@/lib/webDiagnostics'
+import { flushWebDiagnostics, recordReloadDiagnostic, recordShellUpdateDiagnostic } from '@/lib/webDiagnostics'
 
 export const PWA_UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000
 export const PWA_UPDATE_VISIBILITY_COOLDOWN_MS = 5 * 60 * 1000
@@ -199,6 +199,7 @@ export function usePwaUpdate() {
                 answered: true
             })
             if (reaction === 'reload') {
+                recordReloadDiagnostic('shell-activated')
                 void flushWebDiagnostics(true)
                 window.location.reload()
             } else if (reaction === 'ask') {
@@ -210,6 +211,7 @@ export function usePwaUpdate() {
     }, [])
 
     const reload = useCallback(() => {
+        recordReloadDiagnostic('pwa-update-button')
         void requestPwaUpdateReload(updateSWRef.current)
     }, [])
 

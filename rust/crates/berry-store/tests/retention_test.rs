@@ -211,3 +211,63 @@ async fn prune_removes_old_epoch_events_commands_and_expired_tokens() {
 
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn prune_web_telemetry_sweeps_only_web_rows() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("{SKIP}");
+        return;
+    };
+    let store = &db.store;
+    let now = now_ms();
+    let events = vec![
+        berry_store::NewTelemetryEvent {
+            event_type: "web".into(),
+            name: "boot".into(),
+            value: Some(12.0),
+            ts: now,
+            attributes: None,
+        },
+        berry_store::NewTelemetryEvent {
+            event_type: "web".into(),
+            name: "longtask".into(),
+            value: Some(80.0),
+            ts: now,
+            attributes: None,
+        },
+        berry_store::NewTelemetryEvent {
+            event_type: "perf".into(),
+            name: "session_open_ms".into(),
+            value: Some(40.0),
+            ts: now,
+            attributes: None,
+        },
+    ];
+    store
+        .insert_telemetry_events("ns-web", None, &events)
+        .await
+        .expect("insert telemetry");
+
+    // Nothing is old yet.
+    let removed = store
+        .prune_web_telemetry(now - 60_000)
+        .await
+        .expect("prune recent");
+    assert_eq!(removed, 0);
+
+    // A cutoff past every row removes the two web rows, never the perf row.
+    let removed = store
+        .prune_web_telemetry(now + 60_000)
+        .await
+        .expect("prune all web");
+    assert_eq!(removed, 2);
+    let summary = store
+        .telemetry_summary(Some("ns-web"), None, None)
+        .await
+        .expect("summary");
+    assert_eq!(summary.total, 1);
+    assert_eq!(summary.by_type.len(), 1);
+    assert_eq!(summary.by_type[0].key, "perf");
+
+    db.cleanup().await;
+}

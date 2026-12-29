@@ -11,7 +11,7 @@
 
 import type { CommandResponseLike, EventCursor, HealthResponseLike, SessionListResponseLike, SnapshotResponseLike } from './projections'
 import { isRecord } from './projections'
-import { attachWebDiagnosticSink, recordHttpDiagnostic } from '@/lib/webDiagnostics'
+import { attachWebDiagnosticSink, parseServerTimingMs, recordHttpDiagnostic } from '@/lib/webDiagnostics'
 
 export const DEFAULT_READ_TIMEOUT_MS = 25_000
 export const DEFAULT_WRITE_TIMEOUT_MS = 30_000
@@ -432,6 +432,7 @@ export class CoreRest {
         const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
         let responseStatus = 0
         let responseBytes = 0
+        let serverMs: number | undefined
         let outcome = 'ok'
         try {
             const response = await fetchImpl(url, {
@@ -442,7 +443,10 @@ export class CoreRest {
                 cache: 'no-store'
             })
             responseStatus = response.status
-            const etag = typeof response.headers?.get === 'function' ? response.headers.get('etag') : null
+            const headerOf = (name: string): string | null =>
+                typeof response.headers?.get === 'function' ? response.headers.get(name) : null
+            serverMs = parseServerTimingMs(headerOf('server-timing'))
+            const etag = headerOf('etag')
             if (response.status === 304) {
                 outcome = 'not_modified'
                 return { status: 304, etag, data: undefined }
@@ -506,7 +510,10 @@ export class CoreRest {
                 responseBytes,
                 requestBytes: body?.length ?? 0,
                 timeout: timedOut,
-                hidden: typeof document !== 'undefined' && document.visibilityState === 'hidden'
+                aborted: outerSignal?.aborted === true,
+                hidden: typeof document !== 'undefined' && document.visibilityState === 'hidden',
+                online: typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean' ? navigator.onLine : undefined,
+                serverMs
             })
         }
     }

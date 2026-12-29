@@ -523,6 +523,9 @@ pub fn spawn_background_tasks(state: &AppState) {
     if state.config.retention_days > 0 {
         spawn_retention_sweeper(state.clone());
     }
+    if state.config.telemetry_web_retention_days > 0 {
+        spawn_web_telemetry_pruner(state.clone());
+    }
     if state.config.delta_ttl_hours > 0 {
         spawn_delta_pruner(state.clone());
     }
@@ -614,6 +617,27 @@ fn spawn_delta_pruner(state: AppState) {
                 Ok(0) => {}
                 Ok(deleted) => tracing::info!(deleted, "settled stream deltas pruned"),
                 Err(err) => tracing::warn!(error = %err, "settled delta prune failed"),
+            }
+            tokio::time::sleep(Duration::from_secs(3600)).await;
+        }
+    });
+}
+
+/// Browser diagnostics (`type=web`) have their own bounded lifetime even when
+/// general data retention is off: pruned hourly, from one pass at start.
+fn spawn_web_telemetry_pruner(state: AppState) {
+    tokio::spawn(async move {
+        let ttl_ms = state
+            .config
+            .telemetry_web_retention_days
+            .saturating_mul(86_400_000)
+            .min(i64::MAX as u64) as i64;
+        loop {
+            let cutoff = now_ms().saturating_sub(ttl_ms);
+            match state.store.prune_web_telemetry(cutoff).await {
+                Ok(0) => {}
+                Ok(deleted) => tracing::info!(deleted, "web telemetry pruned"),
+                Err(err) => tracing::warn!(error = %err, "web telemetry prune failed"),
             }
             tokio::time::sleep(Duration::from_secs(3600)).await;
         }

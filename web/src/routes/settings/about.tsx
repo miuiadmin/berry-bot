@@ -6,6 +6,7 @@ import { useAppContext } from '@/lib/app-context'
 import { usePwaUpdateContext } from '@/lib/pwa-update-context'
 import { downloadBlob } from '@/lib/file-download'
 import { exportSettings, importSettings } from '@/lib/settingsTransfer'
+import { recordReloadDiagnostic } from '@/lib/webDiagnostics'
 import { SettingsPageContent, SettingsRow, SettingsSection } from '@/components/settings/SettingsPrimitives'
 
 const buttonClassName = 'cursor-pointer rounded-lg bg-[var(--app-button)] px-3 py-2 text-sm font-medium text-[var(--app-button-text)]'
@@ -72,6 +73,7 @@ export default function SettingsAboutPage() {
             return
         }
         // Hooks cache their values on mount; reload so every setting is re-read.
+        recordReloadDiagnostic('settings-import')
         window.location.reload()
     }
 

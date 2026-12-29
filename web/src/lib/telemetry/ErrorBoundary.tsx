@@ -86,7 +86,7 @@ export class TelemetryErrorBoundary extends React.Component<Props, State> {
                     type="button"
                     onClick={() => {
                         try {
-                            void activateWaitingServiceWorkerAndReload()
+                            void activateWaitingServiceWorkerAndReload({ reason: 'error-boundary' })
                         } catch {
                             try {
                                 window.location.reload()
