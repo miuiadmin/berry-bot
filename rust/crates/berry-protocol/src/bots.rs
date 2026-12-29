@@ -296,6 +296,17 @@ fn redact_spans(text: &str, spans: &[(usize, usize)], keep_quotes: bool) -> Stri
     out
 }
 
+/// The byte after `at` that begins a character. Everything here walks bytes,
+/// and a position inside a multi-byte character would panic a `&text[at..]`
+/// slice (a question written in Chinese did, 2026-12-29).
+fn next_char_boundary(text: &str, at: usize) -> usize {
+    let mut next = at + 1;
+    while next < text.len() && !text.is_char_boundary(next) {
+        next += 1;
+    }
+    next
+}
+
 /// Replace, at every place `find` names one, the value that follows it with
 /// `[redacted]`. `find` is given the text and a position where a word starts
 /// and answers the end of the separator that follows the word (where the
@@ -311,7 +322,7 @@ fn redact_after(
     let mut at = 0;
     while at < bytes.len() {
         if !is_word(bytes[at]) || (at > 0 && is_word(bytes[at - 1])) {
-            at += 1;
+            at = next_char_boundary(text, at);
             continue;
         }
         let mut word_end = at;
@@ -346,7 +357,7 @@ fn redact_matches(
                 spans.push((start, end));
                 at = next;
             }
-            _ => at += 1,
+            _ => at = next_char_boundary(text, at),
         }
     }
     redact_spans(text, &spans, keep_quotes)
@@ -873,6 +884,43 @@ mod tests {
         assert!(!summary.contains("accessToken\":\"t\""), "{summary}");
         assert!(summary.contains("\"api_key\":\"[redacted]\""), "{summary}");
         assert!(summary.contains("\"port\":8080"), "{summary}");
+    }
+
+    #[test]
+    fn redaction_handles_a_line_written_in_chinese() {
+        // 2026-12-29: an AskUserQuestion written in Chinese panicked the hub's
+        // redactor (`text[at..]` on a byte inside '姚'), which took the bot
+        // ledger's event handler down with it.
+        let question =
+            "1/9 姚曦（W9093051）私聊说 EE 中台登录提示「账户待审批，请联系管理员」，怎么处理？";
+        assert_eq!(redact_secrets(question), question);
+        // And what does name a credential still goes, in the same line.
+        assert_eq!(
+            redact_secrets("账户待审批 password=hunter2 请联系管理员"),
+            "账户待审批 password=[redacted] 请联系管理员"
+        );
+        assert_eq!(
+            redact_secrets("备注 Bearer abc.def-123 令牌"),
+            "备注 Bearer [redacted] 令牌"
+        );
+        let summary =
+            summarize_request_arguments(Some(&serde_json::json!({ "question": question })), 200)
+                .unwrap();
+        assert!(summary.starts_with("1/9 姚曦"), "{summary}");
+    }
+
+    #[test]
+    fn redaction_never_slices_inside_a_character() {
+        // Every cut through a line mixing Chinese with credential shapes: the
+        // byte walk must land on character boundaries only (2026-12-29).
+        let line = "姚曦说：password=hunter2 并且 Bearer abc.def 还有 \"token\": \"x9\" 与 https://u:p@h 以及 -p secret";
+        for cut in 0..=line.len() {
+            if !line.is_char_boundary(cut) {
+                continue;
+            }
+            let _ = redact_secrets(&line[..cut]);
+        }
+        let _ = summarize_request_arguments(Some(&serde_json::json!({ "question": line })), 40);
     }
 
     #[test]

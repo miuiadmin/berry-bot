@@ -1149,16 +1149,21 @@ pub fn event_arrived(state: &AppState, session_id: &str, event: &BerryEvent) {
     if !changed {
         return;
     }
-    let raised = raised.map(|(request_id, tool, about)| {
-        (
-            request_id,
-            tool,
-            summarize_request_arguments(about.as_ref(), REQUEST_SUMMARY_MAX_CHARS),
-        )
-    });
     let state = state.clone();
     let session_id = session_id.to_string();
     tokio::spawn(async move {
+        // What a request is about is summarised here, off the event's path:
+        // this function is called from the runner connection's frame loop,
+        // and a panic in the redactor (a question written in Chinese did on
+        // 2026-12-29) took that loop — and the runner's connection — down
+        // with it.
+        let raised = raised.map(|(request_id, tool, about)| {
+            (
+                request_id,
+                tool,
+                summarize_request_arguments(about.as_ref(), REQUEST_SUMMARY_MAX_CHARS),
+            )
+        });
         // The projection is written before this runs; what is still open
         // decides whether the session is held up.
         let blocked = pending_requests(&state, &session_id).await.len() > 0;
