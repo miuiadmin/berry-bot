@@ -476,7 +476,6 @@ async fn runner_prompt_roundtrip_with_fake_hub() {
             "tool.updated",
             "tool.completed",
             "plan.updated",
-            "notice",
             "turn.ended",
         ]
     );
@@ -1136,7 +1135,6 @@ async fn runner_codex_roundtrip_with_fake_hub() {
             "tool.output",
             "tool.completed",
             "usage.updated",
-            "notice",
             "turn.ended",
         ]
     );
@@ -1320,7 +1318,6 @@ async fn runner_pi_roundtrip_with_fake_hub() {
             "tool.updated",
             "tool.completed",
             "usage.updated",
-            "notice",
             "turn.ended",
         ]
     );
@@ -1395,7 +1392,6 @@ async fn runner_flavor_override_roundtrip_with_fake_hub() {
             "tool.updated",
             "tool.completed",
             "plan.updated",
-            "notice",
             "turn.ended",
         ]
     );

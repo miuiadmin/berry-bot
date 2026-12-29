@@ -103,12 +103,13 @@
 | **Wave 3 · 适配器目录化** | `berry-runner/src/claude.rs`/`codex.rs`/`acp.rs`/`pi.rs` 及其子模块（`claude_interactions`→`claude/interactions.rs`、`codex_launch`/`codex_parse`→`codex/{launch,parse}.rs`、`acp_options`/`acp_parse`→`acp/{options,parse}.rs`、`pi_extension`→`pi/extension.rs`）迁入 `src/adapters/<flavor>/`；`lib.rs` 根级 `pub use` 保持历史路径可用；`architecture-limits.json` 键同步；`check-architecture.sh` 新增 **A6 适配器布局** 守门 | `cargo test -p berry-runner --lib` 303 绿 + 8 个适配器集成测试绿；`check-architecture.sh` A6 |
 | **Wave 3 · kit 基座边界补全** | `AgentAdapter` trait 及 `TurnContext`/`AdapterEvent` 等从 `src/adapter.rs` 迁入 `src/kit/adapter.rs`（`lib.rs` 根 `pub use kit::adapter` 兼容全部既有 `crate::adapter::*` 路径）；A6 守门同步要求 `kit/adapter.rs` 存在且根 `adapter.rs` 不得回流 | `cargo check -p berry-runner --all-targets` + runner 测试绿；A6 |
 | **Wave 6 · env 文档门禁** | 新增 **`rust/scripts/check-env-docs.sh`**：生产源码（`#[cfg(test)]` 之前、排除 mock 二进制）出现的每个 `BERRY_*` 字面量必须在 `rust/docs/**`、`README/AGENTS` 或 `deploy/env/*.example` 登记；补录 22 个此前漏写的环境变量到 `architecture.md §4`；接入 `check.sh` 第 4b 步（`--quick` 也跑） | 脚本实测 `ok: [env-docs] 128 个 BERRY_* 环境变量均已在文档登记`；`bash rust/scripts/check.sh --quick` 通过 |
+| **Wave 5 · TurnEndReading 顺序无关 + domain 对账** | runner `kit::turn_notices::TurnEndReading::observe` 改为**顺序无关**（G7）：已产生的文本/图片回复与 runner 自己的 Spoke 不再被后续 thinking/tool 事件抹掉；`ArtifactImage` 计入可见回复；与 `berry-domain::CommutativeTurnEndReading` 增加 6 排列 parity 测试；修正因此暴露的 6 处假阳性 `notice` 测试期望（acp/claude/codex/pi/flavors/hub_integration/pi_parse），mock ACP agent 新增 `--no-text` 让「无文本回复」测试走真实无文本路径 | `cargo test -p berry-runner` 全绿（306 lib + 全部集成） |
 | **Wave 2 · Checkpoint 对账** | 新增 `berry-store::tests/checkpoint_test.rs`：半程 checkpoint → 批量追加 → 重复重放幂等 → 增量重建到 26；与 `summarize_via_domain` 逐字段对账（新会话 epoch 0） | `BERRY_TEST_MYSQL_URL=… cargo test -p berry-store --test checkpoint_test` 绿 |
 
 ### 仍未做（诚实记账，勿标完成）
 
 - **Wave 5 Web 四层影子状态退场**：`web/src/lib/message-window-store.ts`、`web/src/chat/reducerTimeline.ts` 仍被旧壳 `SessionChat`/`ToolCard`/hooks 栈深度引用（`?core=old` 与默认壳共用），未下线。
-- **Wave 5 `CommutativeTurnEndReading` 全量接线**：runner `turn_notices::TurnEndReading` 仍保留自身枚举（含 `ToolKind` 语义），未改为直接委托 `berry-domain` 类型。
+- **Wave 5 `CommutativeTurnEndReading` 类型合并**：runner `turn_notices::TurnEndReading` 已与 domain 语义对齐并加六排列 parity 测试，但仍保留自身枚举（携带 `ToolKind` 供「等待人的工具」判定），未改成直接包装 `berry-domain` 类型。
 - **Wave 6 §12.5 旧栈清退**：`hub/`、`cli/`、`shared/`、`relay/`、`web-next/`、`android-next/`、`ios-next/` 与 `.github/workflows/architecture.yml` 仍在（CI 仍引用 `cli/package.json` 等，需与 workflow/发布管线一并清理）；`session_state.tools` 旧列 Contract 迁移、nginx 遗留路由下线未做。
 - **Track 3-B** 外置 OSS 跨协议转换网关未启动（待基础设施）。
 

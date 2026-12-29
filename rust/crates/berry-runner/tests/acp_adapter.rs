@@ -105,7 +105,6 @@ async fn acp_adapter_emits_expected_event_sequence() {
             "tool.updated",
             "tool.completed",
             "plan.updated",
-            "notice",
             "turn.ended",
         ]
     );
@@ -269,8 +268,10 @@ async fn acp_adapter_emits_expected_event_sequence() {
     }
 
     // Turn end.
-    // The turn ended on its tool call: the line that says so sits before its end.
-    match &events[11].payload {
+    // The turn produced a text reply ("Hello world"), so no
+    // "ended without a reply" notice is emitted (the earlier thinking/tool
+    // events must not erase that reply — Constitution G7).
+    match &events[10].payload {
         BerryEventPayload::TurnEnded {
             outcome,
             stop_reason,

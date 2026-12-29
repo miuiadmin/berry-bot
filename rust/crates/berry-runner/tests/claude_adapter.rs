@@ -78,7 +78,6 @@ EOF
             "tool.completed",
             "usage.updated",
             "usage.round_summary",
-            "notice",
             "turn.ended",
         ]
     );
@@ -150,8 +149,9 @@ EOF
         }
         other => panic!("expected message.settled, got {other:?}"),
     }
-    // The turn ended on its tool call: the line that says so sits before its end.
-    match &events[9].payload {
+    // The turn produced a text reply ("Hello world"), so no
+    // "ended without a reply" notice is emitted (Constitution G7).
+    match &events[8].payload {
         BerryEventPayload::TurnEnded {
             outcome,
             stop_reason,

@@ -89,7 +89,6 @@ async fn codex_adapter_runs_mock_end_to_end() {
             "tool.output",
             "tool.completed",
             "usage.updated",
-            "notice",
             "turn.ended",
         ]
     );
@@ -209,8 +208,9 @@ async fn codex_adapter_runs_mock_end_to_end() {
         other => panic!("expected usage.updated, got {other:?}"),
     }
 
-    // The turn ended on its tool call: the line that says so sits before its end.
-    match &events[9].payload {
+    // The turn produced a text reply, so no "ended without a reply" notice is
+    // emitted (Constitution G7).
+    match &events[8].payload {
         BerryEventPayload::TurnEnded {
             outcome,
             stop_reason,

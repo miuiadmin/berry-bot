@@ -44,6 +44,11 @@ impl TurnEndReading {
     /// Fold one event of the turn into the reading, oldest first. Only what
     /// the agent produced and what the runner itself said move it; streaming
     /// bookkeeping (usage, plans, subagents) does not.
+    ///
+    /// Order-independent (Constitution G7, parity with
+    /// `berry_domain::CommutativeTurnEndReading`): once a non-empty text/image
+    /// reply was produced, no later thinking or tool event can erase it; once
+    /// the runner spoke, no later agent event makes the turn look silent.
     pub fn observe(&mut self, payload: &BerryEventPayload) {
         match payload {
             BerryEventPayload::MessageDelta { delta, .. } => {
@@ -59,19 +64,28 @@ impl TurnEndReading {
                     *self = Self::Text;
                 }
             }
+            // An image is a visible reply (matches the domain classifier).
+            BerryEventPayload::ArtifactImage { .. } => {
+                *self = Self::Text;
+            }
             BerryEventPayload::ThinkingDelta { delta, .. } => {
                 let added = delta.chars().count();
                 *self = match self {
                     Self::Thinking { characters } => Self::Thinking {
                         characters: *characters + added,
                     },
+                    // A text reply or a word from the runner is never erased
+                    // by reasoning that arrives afterwards.
+                    Self::Text | Self::Spoke => (*self).clone(),
                     _ => Self::Thinking { characters: added },
                 };
             }
             BerryEventPayload::ThinkingSnapshot { text, .. } => {
-                *self = Self::Thinking {
-                    characters: text.chars().count(),
-                };
+                if !matches!(self, Self::Text | Self::Spoke) {
+                    *self = Self::Thinking {
+                        characters: text.chars().count(),
+                    };
+                }
             }
             BerryEventPayload::ThinkingSettled {
                 final_text: text, ..
@@ -90,11 +104,13 @@ impl TurnEndReading {
             | BerryEventPayload::ToolDiff { tool }
             | BerryEventPayload::ToolCompleted { tool }
             | BerryEventPayload::ToolFailed { tool } => {
-                *self = Self::Tool {
-                    name: tool.name.clone().unwrap_or_default(),
-                    failed: matches!(payload, BerryEventPayload::ToolFailed { .. }),
-                    kind: tool.kind,
-                };
+                if !matches!(self, Self::Text | Self::Spoke) {
+                    *self = Self::Tool {
+                        name: tool.name.clone().unwrap_or_default(),
+                        failed: matches!(payload, BerryEventPayload::ToolFailed { .. }),
+                        kind: tool.kind,
+                    };
+                }
             }
             BerryEventPayload::ErrorOccurred { .. }
             | BerryEventPayload::ErrorRetry { .. }
@@ -205,10 +221,12 @@ mod tests {
         assert_eq!(reading, read_tool());
         reading.observe(&text("done"));
         assert_eq!(reading, TurnEndReading::Text);
-        // Whitespace is no reply.
+        // A text reply already produced is never erased by later reasoning,
+        // and whitespace is no reply either (Constitution G7).
         reading.observe(&thought("x"));
+        assert_eq!(reading, TurnEndReading::Text);
         reading.observe(&text("  \n"));
-        assert_eq!(reading, TurnEndReading::Thinking { characters: 1 });
+        assert_eq!(reading, TurnEndReading::Text);
         // A notice of the runner's own after the last output: nothing to say.
         reading.observe(&BerryEventPayload::Notice {
             severity: None,
@@ -283,5 +301,104 @@ mod tests {
         assert_eq!(turn_end_notice("DSH", &TurnEndReading::Text), None);
         assert_eq!(turn_end_notice("DSH", &TurnEndReading::Nothing), None);
         assert_eq!(turn_end_notice("DSH", &TurnEndReading::Spoke), None);
+    }
+
+    fn apply_sequence(seq: &[BerryEventPayload]) -> TurnEndReading {
+        let mut reading = TurnEndReading::Nothing;
+        for payload in seq {
+            reading.observe(payload);
+        }
+        reading
+    }
+
+    #[test]
+    fn text_reply_is_not_erased_by_later_thinking_or_tool_events() {
+        // Order-independence (Constitution G7): a reply followed by reasoning
+        // or another tool must not turn into "ended without a reply".
+        let text = text("Hello.");
+        let thought = thought("reasoning after the reply");
+        let tool = tool(ToolKind::Execute);
+        let reading = apply_sequence(&[text.clone(), thought.clone()]);
+        assert_eq!(reading, TurnEndReading::Text);
+        assert_eq!(turn_end_notice("Claude", &reading), None);
+        let reading = apply_sequence(&[text.clone(), tool.clone()]);
+        assert_eq!(reading, TurnEndReading::Text);
+        assert_eq!(turn_end_notice("Claude", &reading), None);
+
+        // A notice from the runner is sticky against later reasoning / tools.
+        let notice = BerryEventPayload::Notice {
+            severity: None,
+            title: None,
+            description: None,
+            message: Some("something".into()),
+            code: None,
+            source: None,
+            data: None,
+            in_transcript: None,
+        };
+        for payload in [&thought, &tool] {
+            let reading = apply_sequence(&[notice.clone(), payload.clone()]);
+            assert_eq!(reading, TurnEndReading::Spoke);
+            assert_eq!(turn_end_notice("Claude", &reading), None);
+        }
+    }
+
+    #[test]
+    fn image_artifact_counts_as_a_visible_reply() {
+        let image = BerryEventPayload::ArtifactImage {
+            image_id: "img-1".into(),
+            file_name: None,
+            mime_type: None,
+            source: None,
+            path: None,
+            status: None,
+        };
+        let reading = apply_sequence(&[image, thought("later thinking")]);
+        assert_eq!(reading, TurnEndReading::Text);
+        assert_eq!(turn_end_notice("Claude", &reading), None);
+    }
+
+    #[test]
+    fn runner_reading_agrees_with_the_domain_commutative_classifier() {
+        use berry_domain::CommutativeTurnEndReading;
+
+        let payloads: Vec<BerryEventPayload> = vec![
+            thought("thinking a bit"),
+            text("Final answer."),
+            tool(ToolKind::Execute),
+        ];
+        // Every ordering of these three events must classify the same way.
+        let permutations: [&[usize]; 6] = [
+            &[0, 1, 2],
+            &[0, 2, 1],
+            &[1, 0, 2],
+            &[1, 2, 0],
+            &[2, 0, 1],
+            &[2, 1, 0],
+        ];
+        for order in permutations {
+            let seq: Vec<BerryEventPayload> = order.iter().map(|&i| payloads[i].clone()).collect();
+            let reading = apply_sequence(&seq);
+            let mut domain = CommutativeTurnEndReading::default();
+            for payload in &seq {
+                domain.observe(payload);
+            }
+            let runner_wants_notice = turn_end_notice("Claude", &reading).is_some();
+            assert_eq!(
+                runner_wants_notice,
+                domain.needs_silent_end_notice(),
+                "order {order:?} disagrees: runner={reading:?} domain={domain:?}"
+            );
+        }
+
+        // A thinking-only turn still ends with a notice in both.
+        let silent = vec![thought("only thinking")];
+        let reading = apply_sequence(&silent);
+        let mut domain = CommutativeTurnEndReading::default();
+        for payload in &silent {
+            domain.observe(payload);
+        }
+        assert!(turn_end_notice("Claude", &reading).is_some());
+        assert!(domain.needs_silent_end_notice());
     }
 }

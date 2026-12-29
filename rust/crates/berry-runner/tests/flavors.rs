@@ -263,7 +263,6 @@ async fn every_flavor_override_runs_generic_acp_turn() {
         "tool.updated",
         "tool.completed",
         "plan.updated",
-        "notice",
         "turn.ended",
     ];
     let turn_counter = AtomicU8::new(0);

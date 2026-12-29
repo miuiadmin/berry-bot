@@ -344,8 +344,10 @@ async fn a_turn_waiting_on_the_person_is_not_called_silent() {
 /// the turn's end.
 #[tokio::test]
 async fn a_turn_that_ends_without_a_text_reply_says_what_it_ended_on() {
+    // No text reply: the turn ends on its thinking + tool call, so the
+    // "ended without a reply" notice must be said.
     let adapter = berry_runner::adapters_from_spec_with_permissions(
-        &format!("acp:{}", support::mock_agent_path()),
+        &format!("acp:{} --no-text", support::mock_agent_path()),
         berry_runner::PermissionMode::Defer,
     )
     .unwrap();

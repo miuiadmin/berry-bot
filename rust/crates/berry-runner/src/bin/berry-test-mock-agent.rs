@@ -188,6 +188,9 @@ fn scenario_updates(flag: &str) -> Vec<Value> {
 
 struct MockAgentOptions {
     delay_ms: u64,
+    /// `--no-text`: omit the default `agent_message_chunk` text reply so the
+    /// turn ends on thinking/tool output only (turn-end notice scenarios).
+    no_text: bool,
     permission: bool,
     /// `--permission-path`: the file the permission request edits (`x.txt` by default).
     permission_path: Option<String>,
@@ -324,6 +327,7 @@ fn parse_args() -> MockAgentOptions {
     let mut args = std::env::args().skip(1);
     let mut options = MockAgentOptions {
         delay_ms: 0,
+        no_text: false,
         permission: false,
         permission_path: None,
         permission_allow_always: false,
@@ -354,6 +358,7 @@ fn parse_args() -> MockAgentOptions {
                     options.delay_ms = v.parse().unwrap_or(0);
                 }
             }
+            "--no-text" => options.no_text = true,
             "--permission" => options.permission = true,
             "--permission-path" => {
                 if let Some(v) = args.next() {
@@ -526,6 +531,7 @@ async fn main() {
         record_launch(path);
     }
     let delay_ms = options.delay_ms;
+    let no_text = options.no_text;
     let permission = options.permission;
     let permission_path = options
         .permission_path
@@ -942,7 +948,14 @@ async fn main() {
                     let delay = Duration::from_millis(delay_ms);
                     let mut cancelled = false;
                     let mut question_asked = false;
-                    for update in mock_updates(&scenario_updates) {
+                    let mut updates = mock_updates(&scenario_updates);
+                    if no_text {
+                        updates.retain(|update| {
+                            update.get("sessionUpdate").and_then(Value::as_str)
+                                != Some("agent_message_chunk")
+                        });
+                    }
+                    for update in updates {
                         // Ask after the message chunks and before the first
                         // tool_call (and therefore before the plan update), so
                         // the follow-up answer chunk still lands in the same
