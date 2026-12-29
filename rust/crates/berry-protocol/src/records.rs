@@ -432,9 +432,10 @@ impl GoalRecord {
         if !incoming.objective.is_empty() {
             self.objective = incoming.objective.clone();
         }
-        if incoming.status != GoalStatus::default() {
-            self.status = incoming.status;
-        }
+        // Every reading names the goal's status (there is no absent value in
+        // the wire shape): an explicit `active` is the resume of a paused
+        // goal, not a default to drop.
+        self.status = incoming.status;
         macro_rules! take {
             ($($field:ident),+ $(,)?) => {
                 $(if incoming.$field.is_some() { self.$field = incoming.$field.clone(); })+
@@ -1665,6 +1666,29 @@ pub struct CommandRunRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_goal_reading_resumes_a_paused_goal_and_keeps_unstated_fields() {
+        let mut held = GoalRecord {
+            goal_id: "g-1".into(),
+            objective: "ship".into(),
+            status: GoalStatus::Paused,
+            token_budget: Some(5000),
+            checks: Some(3),
+            ..Default::default()
+        };
+        held.merge_from(&GoalRecord {
+            goal_id: "g-1".into(),
+            objective: "ship".into(),
+            status: GoalStatus::Active,
+            iterations: Some(2),
+            ..Default::default()
+        });
+        assert_eq!(held.status, GoalStatus::Active, "resume is an explicit active");
+        assert_eq!(held.token_budget, Some(5000));
+        assert_eq!(held.checks, Some(3));
+        assert_eq!(held.iterations, Some(2));
+    }
 
     #[test]
     fn a_subagent_record_merges_every_field_and_clears_live_at_terminal() {

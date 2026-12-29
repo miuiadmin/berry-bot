@@ -292,16 +292,22 @@ async fn a_prompt_carries_the_session_as_it_is_stored() {
         .await
         .expect("hub.command.prompt reached the runner");
     assert_eq!(frame["params"]["sessionId"], session_id);
-    assert_eq!(
-        frame["params"]["session"],
-        json!({
-            "agent": "dsh",
-            "model": "deepseek-chat",
-            "permissionMode": "read-only",
-            "reasoningEffort": "max"
-        }),
-        "agent, model, mode and effort as stored; nothing stated is absent"
-    );
+    let mut stated = frame["params"]["session"]
+        .as_object()
+        .expect("session object")
+        .clone();
+    // Every ordinary session carries its own tools now; dsh is not the
+    // agent that renames through `change_title`.
+    let tools = stated.remove("tools").expect("the session's own tools");
+    assert_eq!(stated, json!({
+        "agent": "dsh",
+        "model": "deepseek-chat",
+        "permissionMode": "read-only",
+        "reasoningEffort": "max"
+    }).as_object().unwrap().clone(), "agent, model, mode and effort as stored; nothing stated is absent");
+    assert!(tools["toolToken"].as_str().is_some_and(|token| !token.is_empty()), "{tools}");
+    assert_eq!(tools["titlePerTurn"], true, "{tools}");
+    assert_eq!(tools["titleTool"], false, "{tools}");
     assert_eq!(frame["params"]["cwd"], "/tmp");
 
     // Stored state is the hub's to keep: the runner needs none of its own.

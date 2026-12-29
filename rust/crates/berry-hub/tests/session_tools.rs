@@ -202,6 +202,7 @@ async fn a_claude_session_is_given_tools_on_its_prompt_and_no_other_agent_is() {
         .filter(|token| !token.is_empty())
         .expect("a Claude session is given its tools' token");
     assert_eq!(stated["tools"]["titlePerTurn"], true, "{stated}");
+    assert_eq!(stated["tools"]["titleTool"], true, "{stated}");
     assert!(stated.get("bot").is_none(), "{stated}");
 
     // The same token while it has time left, not a new one per turn.
@@ -210,10 +211,20 @@ async fn a_claude_session_is_given_tools_on_its_prompt_and_no_other_agent_is() {
     assert_eq!(again["tools"]["toolToken"], token, "{again}");
     finish_turn(&mut runner, &claude, "c2").await;
 
-    // An agent that renames itself is given none.
+    // Another agent still gets the session's own token for its peer / self
+    // tools; only the rename tool is Claude's.
     let dsh = make_session(&http, &hub, "dsh").await;
     let stated = prompt_taken(&http, &hub, &mut runner, &dsh, "d1").await;
-    assert!(stated.get("tools").is_none(), "{stated}");
+    let tools = stated
+        .get("tools")
+        .expect("a dsh session is given its tools' token too");
+    assert_eq!(tools["titleTool"], false, "{stated}");
+    assert!(
+        tools["toolToken"]
+            .as_str()
+            .is_some_and(|token| !token.is_empty()),
+        "{stated}"
+    );
 
     // The token is on record as the session's own, for its tools only.
     let row = db
