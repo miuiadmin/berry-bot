@@ -9,14 +9,12 @@ import { resolveCoreConfig } from './config'
 import { __resetDefaultCoreFacadeForTests, __setDefaultCoreFacadeForTests, createCoreFacade } from './facade'
 import type { NormalizedSessionView } from './projections'
 import {
-    createFakeCore,
-    createFakeWebSocketFactory,
     createFetchRecorder,
     createMemoryStorage,
     waitUntil,
-    wrapLoadedCore,
     type FakeHttpHandler
 } from './__fixtures__/test-doubles'
+import { createEmulatedClient, type EmulatedSocket } from './__fixtures__/emulated-client'
 
 const HUB = 'https://hub.test'
 
@@ -88,53 +86,55 @@ function createCoreHarness(overrideHandler?: FakeHttpHandler) {
         return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
     }
     const recorder = createFetchRecorder(handler)
-    const fakeCore = createFakeCore({
-        views,
-        changesByFrame: (frameJson) => {
-            const frame = JSON.parse(frameJson) as { params?: { event?: { payload?: Record<string, unknown> } } }
-            const payload = frame.params?.event?.payload
-            if (payload?.type === 'message.delta') {
-                const view = views.s1 as { streams?: unknown[] }
-                view.streams = [{ streamId: 'st1', kind: 'text', text: 'hi 😀 你好' }]
-                // The real core answers a delta frame with the delta it took.
-                return [{
-                    type: 'stream_delta',
-                    sessionId: 's1',
-                    streamId: 'st1',
-                    kind: 'text',
-                    offset: 0,
-                    delta: typeof payload.delta === 'string' ? payload.delta : '',
-                    revision: 1
-                }]
-            }
-            if (typeof payload?.type === 'string' && payload.type.startsWith('tool.') && payload.type !== 'tool.diff') {
-                const view = views.s1 as { tools?: Array<Record<string, unknown>> }
-                const tool = payload.tool as Record<string, unknown> | undefined
-                if (tool && typeof tool.callId === 'string') {
-                    const tools = view.tools ?? []
-                    const index = tools.findIndex((entry) => entry.callId === tool.callId)
-                    if (index >= 0) tools[index] = { ...tools[index], ...tool }
-                    else tools.push(tool)
-                    view.tools = tools
-                }
-            }
-            return []
-        }
-    })
-    const bundle = wrapLoadedCore(fakeCore)
-    const ws = createFakeWebSocketFactory()
+    const sockets: EmulatedSocket[] = []
     const facade = createCoreFacade({
         config,
         fetchImpl: recorder.fetchImpl,
-        webSocketFactory: ws.factory,
-        loadCore: async () => bundle.loaded,
+        loadClient: async (factory) =>
+            createEmulatedClient({
+                hubBaseUrl: factory.hubBaseUrl,
+                token: factory.token,
+                fetchImpl: recorder.fetchImpl,
+                views,
+                sockets,
+                changesByFrame: (frameJson) => {
+                    const frame = JSON.parse(frameJson) as { params?: { event?: { payload?: Record<string, unknown> } } }
+                    const payload = frame.params?.event?.payload
+                    if (payload?.type === 'message.delta') {
+                        const view = views.s1 as { streams?: unknown[] }
+                        view.streams = [{ streamId: 'st1', kind: 'text', text: 'hi 😀 你好' }]
+                        // The real core answers a delta frame with the delta it took.
+                        return [{
+                            type: 'stream_delta',
+                            sessionId: 's1',
+                            streamId: 'st1',
+                            kind: 'text',
+                            offset: 0,
+                            delta: typeof payload.delta === 'string' ? payload.delta : '',
+                            revision: 1
+                        }]
+                    }
+                    if (typeof payload?.type === 'string' && payload.type.startsWith('tool.') && payload.type !== 'tool.diff') {
+                        const view = views.s1 as { tools?: Array<Record<string, unknown>> }
+                        const tool = payload.tool as Record<string, unknown> | undefined
+                        if (tool && typeof tool.callId === 'string') {
+                            const tools = view.tools ?? []
+                            const index = tools.findIndex((entry) => entry.callId === tool.callId)
+                            if (index >= 0) tools[index] = { ...tools[index], ...tool }
+                            else tools.push(tool)
+                            view.tools = tools
+                        }
+                    }
+                    return []
+                }
+            }).client,
         storage,
         now: () => 1_000
     })
-    return { facade, ws, views }
+    return { facade, ws: { sockets }, views }
 }
 
-function welcome(socket: ReturnType<typeof createFakeWebSocketFactory>['sockets'][number]): void {
+function welcome(socket: EmulatedSocket): void {
     socket.open()
     const hello = socket.framesByMethod('client.hello')[0]!
     socket.receive({ id: hello.id, result: { hubVersion: 'hub-1', protocolVersion: 1, apiVersion: 1 } })

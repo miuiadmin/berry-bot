@@ -20,14 +20,12 @@ import { CoreBridgeError } from './transport'
 import { isSessionRecord } from '@/lib/protocolLite'
 import { subscribeCoreEvents } from './events'
 import {
-    createFakeCore,
-    createFakeWebSocketFactory,
     createFetchRecorder,
     createMemoryStorage,
     waitUntil,
-    wrapLoadedCore,
     type FakeHttpHandler
 } from './__fixtures__/test-doubles'
+import { createEmulatedClient, type EmulatedSocket } from './__fixtures__/emulated-client'
 
 const HUB = 'https://hub.test'
 
@@ -116,7 +114,7 @@ interface Harness {
     requests: ReturnType<typeof createFetchRecorder>['requests']
     views: Record<string, unknown>
     storage: ReturnType<typeof createMemoryStorage>
-    ws: ReturnType<typeof createFakeWebSocketFactory>
+    ws: { sockets: EmulatedSocket[] }
 }
 
 function createHarness(
@@ -135,18 +133,22 @@ function createHarness(
         return handler(req)
     })
     const views: Record<string, unknown> = {}
-    const fakeCore = createFakeCore({ views })
-    const bundle = wrapLoadedCore(fakeCore)
-    const ws = createFakeWebSocketFactory()
+    const sockets: EmulatedSocket[] = []
     const facade = createCoreFacade({
         config,
         fetchImpl: recorder.fetchImpl,
-        webSocketFactory: ws.factory,
-        loadCore: async () => bundle.loaded,
+        loadClient: async (factory) =>
+            createEmulatedClient({
+                hubBaseUrl: factory.hubBaseUrl,
+                token: factory.token,
+                fetchImpl: recorder.fetchImpl,
+                views,
+                sockets
+            }).client,
         storage,
         now: () => 1_111
     })
-    return { facade, requests: recorder.requests, views, storage, ws }
+    return { facade, requests: recorder.requests, views, storage, ws: { sockets } }
 }
 
 async function call(

@@ -262,6 +262,8 @@ export interface FakeHttpResult {
     status?: number
     statusText?: string
     body?: unknown
+    /** Response headers (e.g. `etag`). */
+    headers?: Record<string, string>
     /** Raw text body (takes precedence over `body`). */
     text?: string
     /** If present, the fetch call rejects with this error. */
@@ -270,11 +272,23 @@ export interface FakeHttpResult {
 
 export type FakeHttpHandler = (request: RecordedRequest) => FakeHttpResult | Promise<FakeHttpResult>
 
-export function fakeResponse(status: number, statusText: string, bodyText: string): Response {
+export function fakeResponse(
+    status: number,
+    statusText: string,
+    bodyText: string,
+    headers: Record<string, string> = {}
+): Response {
+    const lower: Record<string, string> = {}
+    for (const [key, value] of Object.entries(headers)) lower[key.toLowerCase()] = value
     return {
         ok: status >= 200 && status < 300,
         status,
         statusText,
+        headers: {
+            get(name: string) {
+                return lower[name.toLowerCase()] ?? null
+            }
+        },
         async text() {
             return bodyText
         },
@@ -338,9 +352,9 @@ export function createFetchRecorder(handler: FakeHttpHandler): FetchRecorder {
         if (result.throw !== undefined) throw result.throw
         const status = result.status ?? 200
         const statusText = result.statusText ?? (status === 200 ? 'OK' : '')
-        if (result.text !== undefined) return fakeResponse(status, statusText, result.text)
-        if (result.body === undefined) return fakeResponse(status, statusText, '')
-        return fakeResponse(status, statusText, JSON.stringify(result.body))
+        if (result.text !== undefined) return fakeResponse(status, statusText, result.text, result.headers)
+        if (result.body === undefined) return fakeResponse(status, statusText, '', result.headers)
+        return fakeResponse(status, statusText, JSON.stringify(result.body), result.headers)
     }
     return { requests, fetchImpl }
 }

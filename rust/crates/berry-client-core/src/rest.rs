@@ -609,7 +609,7 @@ impl RestClient {
         struct RespondQuestionBody<'a> {
             #[serde(skip_serializing_if = "Option::is_none")]
             command_id: Option<&'a str>,
-            #[serde(skip_serializing_if = "Option::is_none")]
+            /// Always present: `null` declines (never send `{}`).
             answers: Option<&'a Value>,
         }
         let body = RespondQuestionBody {

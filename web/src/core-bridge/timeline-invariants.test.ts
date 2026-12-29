@@ -12,15 +12,13 @@ import { subscribeCoreEvents } from './events'
 import { createCoreFacade } from './facade'
 import { BerryCoreBridge, type BerryCoreBridgeOptions, type StateChange } from './index'
 import {
-    createFakeCore,
-    createFakeWebSocketFactory,
     createFetchRecorder,
     createMemoryStorage,
     flushMicrotasks,
     waitUntil,
-    wrapLoadedCore,
     type FakeHttpHandler
 } from './__fixtures__/test-doubles'
+import { createEmulatedClient, type EmulatedSocket } from './__fixtures__/emulated-client'
 import type { NormalizedSessionView } from './projections'
 
 vi.mock('@/lib/telemetryClient', () => ({
@@ -100,27 +98,28 @@ function realBridge(changesByFrame: (frameJson: string) => StateChange[] = () =>
         if (req.path === '/api/v1/sessions/s1/messages') return { body: { messages: [] } }
         return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
     })
-    const fakeCore = createFakeCore({
-        views,
-        snapshotChanges: [{ type: 'snapshot_applied', sessionId: SID, epoch: 1 }],
-        changesByFrame
-    })
-    const bundle = wrapLoadedCore(fakeCore)
-    const ws = createFakeWebSocketFactory()
+    const sockets: EmulatedSocket[] = []
     const options: BerryCoreBridgeOptions = {
         config: { hubBaseUrl: HUB, token: TOKEN },
-        fetchImpl: recorder.fetchImpl,
-        webSocketFactory: ws.factory,
-        loadCore: async () => bundle.loaded,
+        loadClient: async (factory) =>
+            createEmulatedClient({
+                hubBaseUrl: factory.hubBaseUrl,
+                token: factory.token,
+                fetchImpl: recorder.fetchImpl,
+                views,
+                sockets,
+                snapshotChanges: [{ type: 'snapshot_applied', sessionId: SID, epoch: 1 }],
+                changesByFrame
+            }).client,
         reconnect: { baseDelayMs: 5, factor: 1, maxDelayMs: 20, jitter: 0 },
         now: () => 1_000
     }
-    return { bridge: new BerryCoreBridge(options), ws, requests: recorder.requests }
+    return { bridge: new BerryCoreBridge(options), ws: { sockets }, requests: recorder.requests }
 }
 
 async function openFullSession(
     bridge: BerryCoreBridge,
-    ws: ReturnType<typeof createFakeWebSocketFactory>,
+    ws: { sockets: EmulatedSocket[] },
     onEvent: (event: Record<string, unknown>) => void,
     onStreamGap: (sessionId: string) => void
 ) {
@@ -289,9 +288,7 @@ describe('M7.4 invariants — a page of a long session feeds the real window sto
     it('opens the window from the bridge page and reconciles it without losing a row', async () => {
         const recorder = createFetchRecorder(timelineHandler())
         const views: Record<string, unknown> = { [SID]: rawView() }
-        const fakeCore = createFakeCore({ views })
-        const bundle = wrapLoadedCore(fakeCore)
-        const ws = createFakeWebSocketFactory()
+        const sockets: EmulatedSocket[] = []
         const storage = createMemoryStorage()
         const config = resolveCoreConfig({
             env: {},
@@ -302,8 +299,14 @@ describe('M7.4 invariants — a page of a long session feeds the real window sto
         const facade = createCoreFacade({
             config,
             fetchImpl: recorder.fetchImpl,
-            webSocketFactory: ws.factory,
-            loadCore: async () => bundle.loaded,
+            loadClient: async (factory) =>
+                createEmulatedClient({
+                    hubBaseUrl: factory.hubBaseUrl,
+                    token: factory.token,
+                    fetchImpl: recorder.fetchImpl,
+                    views,
+                    sockets
+                }).client,
             storage,
             now: () => 4_000
         })

@@ -4,49 +4,63 @@ import {
     CORE_BRIDGE_CLIENT_VERSION,
     computeReconnectDelay,
     type BerryCoreBridgeOptions,
-    type WebSocketLike
+    type BerryClientFactoryConfig,
+    type StateChange
 } from './index'
-import { CoreBridgeError, type CoreRestListSessionsOptions } from './transport'
+import { CoreBridgeError } from './transport'
 import {
-    FakeWebSocket,
-    createFakeCore,
-    createFakeWebSocketFactory,
     createFetchRecorder,
     flushMicrotasks,
     waitUntil,
-    wrapLoadedCore,
-    type FakeCoreOptions,
-    type FakeHttpHandler,
-    type FakeHttpResult
+    type FakeHttpHandler
 } from './__fixtures__/test-doubles'
+import { createEmulatedClient, type EmulatedSocket } from './__fixtures__/emulated-client'
 
 const TOKEN = 'tok-test-secret'
 const HUB = 'https://hub.test'
 
 interface HarnessOptions {
     handler: FakeHttpHandler
-    core?: FakeCoreOptions
+    views?: Record<string, unknown>
+    changesByFrame?: (frameJson: string) => StateChange[]
+    snapshotChanges?: StateChange[]
     token?: string
     hub?: string
-    bridge?: Partial<Omit<BerryCoreBridgeOptions, 'config' | 'fetchImpl' | 'loadCore'>>
+    bridge?: Partial<Omit<BerryCoreBridgeOptions, 'config' | 'loadClient'>>
 }
 
 function setup(options: HarnessOptions) {
     const recorder = createFetchRecorder(options.handler)
-    const fakeCore = createFakeCore(options.core)
-    const bundle = wrapLoadedCore(fakeCore)
-    const ws = createFakeWebSocketFactory()
-    const loadCore = vi.fn(async () => bundle.loaded)
+    const sockets: EmulatedSocket[] = []
+    const views = options.views ?? {}
+    let emulated: ReturnType<typeof createEmulatedClient> | null = null
+    const loadClient = vi.fn(async (factory: BerryClientFactoryConfig) => {
+        emulated = createEmulatedClient({
+            hubBaseUrl: factory.hubBaseUrl,
+            token: factory.token,
+            fetchImpl: recorder.fetchImpl,
+            views,
+            sockets,
+            changesByFrame: options.changesByFrame,
+            snapshotChanges: options.snapshotChanges
+        })
+        return emulated.client
+    })
     const bridge = new BerryCoreBridge({
         config: { hubBaseUrl: options.hub ?? HUB, token: options.token ?? TOKEN },
-        fetchImpl: recorder.fetchImpl,
-        webSocketFactory: ws.factory,
-        loadCore,
+        loadClient,
         reconnect: { baseDelayMs: 500, factor: 2, maxDelayMs: 30_000, jitter: 0 },
         now: () => 1111,
         ...options.bridge
     })
-    return { bridge, fakeCore, bundle, ws, requests: recorder.requests, loadCore }
+    return {
+        bridge,
+        sockets,
+        views,
+        requests: recorder.requests,
+        loadClient,
+        emulated: () => emulated
+    }
 }
 
 function makeSnapshot(overrides: Record<string, unknown> = {}) {
@@ -72,26 +86,35 @@ function makeSnapshot(overrides: Record<string, unknown> = {}) {
     }
 }
 
-function helloAndWelcome(socket: FakeWebSocket, result: Record<string, unknown> = { hubVersion: 'hub-1', protocolVersion: 1, apiVersion: 1 }): Record<string, unknown> {
+function coreView(overrides: Record<string, unknown> = {}) {
+    return {
+        sessionId: 's1',
+        epoch: 2,
+        lastSeq: 10,
+        title: 'core title',
+        state: 'idle',
+        tools: [],
+        pendingPermissions: [],
+        questions: [],
+        messages: [],
+        streams: [],
+        background: [],
+        turns: [],
+        ...overrides
+    }
+}
+
+async function connectBridge(h: ReturnType<typeof setup>, result: Record<string, unknown> = { hubVersion: 'hub-1', protocolVersion: 1, apiVersion: 1 }) {
+    await h.bridge.connect()
+    if (h.sockets.length === 0) await waitUntil(() => h.sockets.length > 0)
+    const socket = h.sockets[0]!
     socket.open()
-    const hello = socket.frames().find((frame) => frame.method === 'client.hello')
+    const hello = socket.framesByMethod('client.hello')[0]!
     expect(hello).toBeTruthy()
-    expect(typeof hello!.id).toBe('string')
-    socket.receive({ id: hello!.id, result })
-    return hello!
-}
-
-function lastSubscribe(socket: FakeWebSocket): Record<string, unknown> | undefined {
-    const subs = socket.framesByMethod('client.subscribe')
-    return subs[subs.length - 1]
-}
-
-function visibilityTold(socket: FakeWebSocket): unknown[] {
-    return socket.framesByMethod('client.visibility').map((frame) => frame.params)
-}
-
-function snapshotRequests(requests: Array<{ path: string; method: string }>) {
-    return requests.filter((request) => request.path.endsWith('/snapshot'))
+    socket.receive({ id: hello.id, result })
+    await waitUntil(() => h.bridge.connectionState === 'connected')
+    await flushMicrotasks()
+    return socket
 }
 
 afterEach(() => {
@@ -123,7 +146,6 @@ describe('BerryCoreBridge config & diagnostics', () => {
         expect(computeReconnectDelay(0, { baseDelayMs: 100, factor: 3, jitter: 0 })).toBe(100)
         expect(computeReconnectDelay(2, { baseDelayMs: 100, factor: 3, jitter: 0 })).toBe(900)
         expect(computeReconnectDelay(2, { baseDelayMs: 100, factor: 3, maxDelayMs: 500, jitter: 0 })).toBe(500)
-        // default jitter is ±20%: 500 → [400, 600]
         for (let i = 0; i < 20; i += 1) {
             const delay = computeReconnectDelay(0)
             expect(delay).toBeGreaterThanOrEqual(400)
@@ -133,843 +155,548 @@ describe('BerryCoreBridge config & diagnostics', () => {
         expect(maxJittered).toBeLessThanOrEqual(30_000)
         expect(maxJittered).toBeGreaterThanOrEqual(24_000)
     })
-})
 
-describe('snapshot loading order + openSession', () => {
-    it('loads snapshot in strict order (reset only if known) → events → state → cursor → subscribe', async () => {
-        const snap = makeSnapshot()
+    it('hands the client factory the resolved config (hub, token, ws url, limits)', async () => {
         const h = setup({
-            handler: (req) => {
-                if (req.path === '/api/v1/sessions/s1/snapshot') return { body: snap }
-                return { status: 404, body: { error: { code: 'not_found', message: 'nope' } } }
-            },
-            core: { views: {} }
+            handler: () => ({ body: {} }),
+            bridge: { snapshotEventLimit: 999, wsPingIntervalMs: 0 }
         })
-        const opened = await h.bridge.openSession('s1')
-        expect(opened).toBeNull() // fake core has no view to project
-
-        // Fetch: GET snapshot?limit=200 with Bearer auth.
-        expect(h.requests).toHaveLength(1)
-        expect(h.requests[0]).toMatchObject({ method: 'GET', path: '/api/v1/sessions/s1/snapshot', query: { limit: '200' } })
-        expect(h.requests[0]!.headers.authorization).toBe(`Bearer ${TOKEN}`)
-
-        // Core call order for an unknown session: no reset; events ascending; then state overlay once.
-        const mutatingCalls = h.fakeCore.calls
-            .filter((call) => call.fn !== 'sessionViewJson' && call.fn !== 'setListener')
-            .map((call) => call.fn)
-        expect(mutatingCalls).toEqual(['applyEventJson', 'applyEventJson', 'applySnapshotStateJson'])
-        expect(h.fakeCore.callsOf('resetSessionForResync')).toEqual([])
-        expect(h.fakeCore.callsOf('applySnapshotJson')).toEqual([])
-        expect(h.fakeCore.callsOf('applyEventJson')).toEqual([
-            [JSON.stringify(snap.recentEvents[0])],
-            [JSON.stringify(snap.recentEvents[1])]
-        ])
-        expect(h.fakeCore.callsOf('applySnapshotStateJson')).toEqual([['s1', JSON.stringify(snap.state)]])
-
-        // WS created with token in query; hello carries versions, no token.
-        expect(h.ws.sockets).toHaveLength(1)
-        const socket = h.ws.sockets[0]!
-        expect(socket.url).toBe(`wss://hub.test/ws/v1/client?token=${encodeURIComponent(TOKEN)}`)
-        expect(h.bridge.getConnectionInfo().state).toBe('connecting')
-
-        const hello = helloAndWelcome(socket)
-        expect(hello.params).toMatchObject({
-            protocolVersion: 7,
-            apiVersion: 1,
-            clientKind: 'client',
+        await h.bridge.init()
+        const factory = h.loadClient.mock.calls[0]![0]
+        expect(factory).toMatchObject({
+            hubBaseUrl: HUB,
+            token: TOKEN,
+            wsUrl: 'wss://hub.test/ws/v1/client',
             clientVersion: CORE_BRIDGE_CLIENT_VERSION,
-            capabilities: { agents: true, streaming: true, goal: true, workflow: true, background: true }
+            reconnectBaseDelayMs: 500,
+            snapshotEventLimit: 500,
+            wsPingIntervalMs: 0
         })
-        expect(JSON.stringify(hello)).not.toContain(TOKEN)
-        expect(h.bridge.getConnectionInfo()).toMatchObject({ state: 'connected', hubVersion: 'hub-1', protocolVersion: 1, apiVersion: 1 })
-
-        // Welcome → automatic client.subscribe with the snapshot cursor.
-        expect(socket.framesByMethod('client.subscribe')).toHaveLength(1)
-        expect(lastSubscribe(socket)?.params).toEqual({ sessionId: 's1', after: { epoch: 1, seq: 2 } })
-
-        // Hello RPC frame is also fed to wasm ingestHubFrameJson.
-        expect(h.fakeCore.callsOf('ingestHubFrameJson').some((args) => String(args[0]).includes('"hubVersion":"hub-1"'))).toBe(true)
-    })
-
-    it('resets a session already known to the core before replaying the snapshot', async () => {
-        const snap = makeSnapshot()
-        const h = setup({
-            handler: () => ({ body: snap }),
-            core: { views: { s1: { sessionId: 's1', lastSeq: 2 } } }
-        })
-        await h.bridge.loadSnapshot('s1')
-        const order = h.fakeCore.calls
-            .filter((call) => call.fn !== 'sessionViewJson' && call.fn !== 'setListener')
-            .map((call) => call.fn)
-        expect(order).toEqual(['resetSessionForResync', 'applyEventJson', 'applyEventJson', 'applySnapshotStateJson'])
-        expect(h.fakeCore.callsOf('resetSessionForResync')).toEqual([['s1', 'load_snapshot']])
-        expect(h.fakeCore.callsOf('applySnapshotJson')).toEqual([])
-    })
-
-    it('skips applySnapshotStateJson when the snapshot has no state; still sets cursor', async () => {
-        const snap = makeSnapshot({ state: undefined })
-        const h = setup({
-            handler: () => ({ body: snap }),
-            core: { views: { s1: { sessionId: 's1' } } }
-        })
-        const result = await h.bridge.loadSnapshot('s1')
-        expect(result.state).toBeNull()
-        expect(result.cursor).toEqual({ epoch: 1, seq: 2 })
-        expect(result.changes).toEqual([])
-        expect(h.fakeCore.callsOf('applySnapshotStateJson')).toEqual([])
-        expect(h.fakeCore.callsOf('applyEventJson')).toHaveLength(2)
-    })
-
-    it('openSession after welcome subscribes immediately with the cursor (and supports afterEpoch/afterSeq)', async () => {
-        const h = setup({
-            handler: () => ({ body: makeSnapshot() }),
-            core: { views: { s1: { sessionId: 's1' } } }
-        })
-        await h.bridge.connect()
-        const socket = h.ws.sockets[0]!
-        helloAndWelcome(socket)
-        expect(socket.framesByMethod('client.subscribe')).toHaveLength(0)
-
-        await h.bridge.openSession('s1')
-        expect(socket.framesByMethod('client.subscribe')).toHaveLength(1)
-        expect(lastSubscribe(socket)?.params).toEqual({ sessionId: 's1', after: { epoch: 1, seq: 2 } })
-
-        // Explicit subscribe cursor (FFI-style afterEpoch/afterSeq) overrides snapshot cursor.
-        await h.bridge.openSession('s1', { afterEpoch: 9, afterSeq: 10 })
-        expect(socket.framesByMethod('client.subscribe')).toHaveLength(2)
-        expect(lastSubscribe(socket)?.params).toEqual({ sessionId: 's1', after: { epoch: 9, seq: 10 } })
-
-        // Partial pair is rejected before any fetch.
-        const before = h.requests.length
-        await expect(h.bridge.openSession('s1', { afterEpoch: 3 })).rejects.toMatchObject({ code: 'invalid_argument' })
-        expect(h.requests).toHaveLength(before)
-    })
-
-    it('closeSession sends client.unsubscribe for one or all open sessions', async () => {
-        const h = setup({
-            handler: (req) => {
-                const id = /\/api\/v1\/sessions\/([^/]+)\/snapshot$/.exec(req.path)?.[1] ?? 's1'
-                return { body: makeSnapshot({ session: { id, namespace: 'default', title: id, epoch: 1, lastSeq: 2, createdAt: 10, updatedAt: 20, status: 'active' } }) }
-            },
-            core: { views: { s1: { sessionId: 's1' }, s2: { sessionId: 's2' } } }
-        })
-        await h.bridge.connect()
-        const socket = h.ws.sockets[0]!
-        helloAndWelcome(socket)
-        await h.bridge.openSession('s1')
-        await h.bridge.openSession('s2')
-        expect(socket.framesByMethod('client.subscribe')).toHaveLength(2)
-        h.bridge.closeSession('s1')
-        expect(socket.framesByMethod('client.unsubscribe').map((f) => f.params)).toEqual([{ sessionId: 's1' }])
-        h.bridge.closeSession()
-        expect(socket.framesByMethod('client.unsubscribe').map((f) => f.params)).toEqual([{ sessionId: 's1' }, { sessionId: 's2' }])
-        // Closed sessions are not re-subscribed after reconnect/welcome.
-        socket.serverClose(1006)
-        await new Promise((resolve) => setTimeout(resolve, 0))
-        // Avoid waiting for reconnect delay here: just verify no new subscribe happened on the old socket.
-        expect(socket.framesByMethod('client.subscribe')).toHaveLength(2)
-        h.bridge.dispose()
-    })
-})
-
-describe('snapshot load errors', () => {
-    it('maps HTTP errors into structured CoreBridgeError and leaves core untouched', async () => {
-        const h = setup({
-            handler: () => ({ status: 404, statusText: 'Not Found', body: { error: { code: 'session_not_found', message: 'session s1 not found' } } }),
-            core: { views: {} }
-        })
-        let caught: unknown
-        try {
-            await h.bridge.loadSnapshot('s1')
-        } catch (error) {
-            caught = error
-        }
-        expect(caught).toBeInstanceOf(CoreBridgeError)
-        const err = caught as CoreBridgeError
-        expect(err.status).toBe(404)
-        expect(err.code).toBe('session_not_found')
-        expect(err.hubMessage).toBe('session s1 not found')
-        expect(err.message).toContain('HTTP 404 Not Found')
-        expect(err.message).not.toContain(TOKEN)
-        expect(h.fakeCore.callsOf('resetSessionForResync')).toEqual([])
-        expect(h.fakeCore.callsOf('applyEventJson')).toEqual([])
-        expect(h.fakeCore.callsOf('applySnapshotStateJson')).toEqual([])
-    })
-
-    it('rejects malformed snapshot shapes with 502 invalid_snapshot_response', async () => {
-        const cases: unknown[] = [
-            { cursor: { epoch: 1, seq: 0 }, recentEvents: [] }, // missing session
-            { session: { id: 's1' }, recentEvents: [] }, // missing cursor
-            { session: { id: 's1' }, cursor: { epoch: 1, seq: 0 }, recentEvents: 'nope' }, // bad recentEvents
-            { session: { id: 's1' }, cursor: { epoch: 1, seq: 0 }, recentEvents: [42] } // non-object event
-        ]
-        for (const snapshot of cases) {
-            const h = setup({ handler: () => ({ body: snapshot }), core: { views: {} } })
-            await expect(h.bridge.loadSnapshot('s1')).rejects.toMatchObject({
-                name: 'CoreBridgeError',
-                status: 502,
-                code: 'invalid_snapshot_response'
-            })
-            expect(h.fakeCore.callsOf('applyEventJson')).toEqual([])
-        }
-    })
-
-    it('rejects a snapshot whose session.id is missing or does not match the requested session', async () => {
-        for (const session of [{ id: 'other' }, { id: '' }, { namespace: 'default' }]) {
-            const h = setup({ handler: () => ({ body: makeSnapshot({ session }) }), core: { views: {} } })
-            await expect(h.bridge.loadSnapshot('s1')).rejects.toMatchObject({
-                name: 'CoreBridgeError',
-                status: 502,
-                code: 'invalid_snapshot_response'
-            })
-            expect(h.fakeCore.callsOf('applyEventJson')).toEqual([])
-            expect(h.fakeCore.callsOf('applySnapshotStateJson')).toEqual([])
-            expect(h.bridge.getSessionDto('s1')).toBeNull()
-        }
-    })
-
-    it('wraps wasm apply failures into status 502 code core_error', async () => {
-        const h = setup({
-            handler: () => ({ body: makeSnapshot() }),
-            core: { views: {}, throwOn: { applyEventJson: 'bad event payload' } }
-        })
-        await expect(h.bridge.loadSnapshot('s1')).rejects.toMatchObject({
-            name: 'CoreBridgeError',
-            status: 502,
-            code: 'core_error'
-        })
-        await expect(h.bridge.loadSnapshot('s1')).rejects.toThrow(/applyEventJson failed: bad event payload/)
-    })
-
-    it('validates sessionId before fetching', async () => {
-        const h = setup({ handler: () => ({ body: makeSnapshot() }) })
-        await expect(h.bridge.loadSnapshot('  ')).rejects.toMatchObject({ code: 'invalid_argument' })
-        await expect(h.bridge.loadSnapshot('')).rejects.toMatchObject({ code: 'invalid_argument' })
-        expect(h.requests).toHaveLength(0)
-    })
-})
-
-describe('WS frames, listeners and state_changes bridging', () => {
-    it('feeds every hub.event frame to wasm, advances the cursor and notifies all subscribers once', async () => {
-        const h = setup({
-            handler: () => ({ body: makeSnapshot() }),
-            core: {
-                views: { s1: { sessionId: 's1' } },
-                changesByFrame: (frameJson) => {
-                    if (frameJson.includes('"seq":3')) return [{ type: 'stream_delta', sessionId: 's1', streamId: 'st2', delta: 'x' }]
-                    if (frameJson.includes('"seq":4')) return [{ type: 'stream_delta', sessionId: 's1', streamId: 'st2', delta: 'y' }]
-                    return []
-                }
-            }
-        })
-        const seenA: unknown[] = []
-        const seenB: unknown[] = []
-        const unsubscribeA = h.bridge.onStateChange((events) => seenA.push(events))
-        const unsubscribeB = h.bridge.onStateChange((events) => seenB.push(events))
-
-        await h.bridge.openSession('s1')
-        const socket = h.ws.sockets[0]!
-        helloAndWelcome(socket)
-
-        const eventFrame = {
-            method: 'hub.event',
-            params: {
-                sessionId: 's1',
-                event: {
-                    eventId: 'e3',
-                    sessionId: 's1',
-                    epoch: 1,
-                    seq: 3,
-                    timestamp: 120,
-                    payload: { type: 'message.delta', stream: { streamId: 'st2', kind: 'text' }, offset: 0, delta: 'x' }
-                }
-            }
-        }
-        socket.receive(eventFrame)
-        const frameJson = JSON.stringify(eventFrame)
-        const ingestCalls = h.fakeCore.callsOf('ingestHubFrameJson').map((args) => args[0])
-        expect(ingestCalls).toContain(frameJson)
-        expect(seenA).toEqual([[{ type: 'stream_delta', sessionId: 's1', streamId: 'st2', delta: 'x' }]])
-        expect(seenB).toEqual(seenA)
-
-        unsubscribeA()
-        socket.receive({ method: 'hub.event', params: { sessionId: 's1', event: { eventId: 'e4', sessionId: 's1', epoch: 1, seq: 4, timestamp: 130, payload: { type: 'noop' } } } })
-        expect(seenA).toHaveLength(1)
-        expect(seenB).toHaveLength(2)
-        unsubscribeB()
-
-        // Out-of-band wasm listener notification is bridged to subscribers (microtask).
-        const seenOutOfBand: unknown[] = []
-        h.bridge.onStateChange((events) => seenOutOfBand.push(events))
-        h.fakeCore.emitListener('state_changes', JSON.stringify([{ type: 'session_title_changed', sessionId: 's1', title: 'T2' }]))
-        h.fakeCore.emitListener('ignored_kind', JSON.stringify([{ type: 'x' }]))
-        expect(seenOutOfBand).toEqual([]) // deferred, never re-entrant
-        await flushMicrotasks()
-        expect(seenOutOfBand).toEqual([[{ type: 'session_title_changed', sessionId: 's1', title: 'T2' }]])
-    })
-
-    it('does not double-emit when real wasm fires state_changes synchronously during a call', async () => {
-        const h = setup({
-            handler: () => ({ body: makeSnapshot() }),
-            core: {
-                views: { s1: { sessionId: 's1' } },
-                listenerOnCall: true,
-                changesByEvent: () => [{ type: 'message_settled', sessionId: 's1' }],
-                changesByFrame: (frameJson) => (frameJson.includes('hub.event') ? [{ type: 'stream_delta', sessionId: 's1', streamId: 'st', delta: 'd' }] : []),
-                snapshotChanges: [{ type: 'snapshot_applied', sessionId: 's1' }]
-            }
-        })
-        const seen: unknown[] = []
-        h.bridge.onStateChange((events) => seen.push(events))
-        await h.bridge.openSession('s1')
-        const socket = h.ws.sockets[0]!
-        helloAndWelcome(socket)
-        // snapshot load emits the combined changes array once: 2 applyEventJson changes + 1 state change
-        expect(seen).toHaveLength(1)
-        expect(seen[0]).toHaveLength(3)
-        seen.length = 0
-        socket.receive({
-            method: 'hub.event',
-            params: { sessionId: 's1', event: { eventId: 'e9', sessionId: 's1', epoch: 1, seq: 9, timestamp: 200, payload: { type: 'message.delta' } } }
-        })
-        expect(seen).toHaveLength(1)
-        await flushMicrotasks()
-        expect(seen).toHaveLength(1)
-    })
-
-    it('handles hub.welcome notification, hub.subscribed, hub.pong, hub.error and unknown frames without throwing', async () => {
-        const h = setup({
-            handler: () => ({ body: makeSnapshot() }),
-            core: { views: { s1: { sessionId: 's1' } } }
-        })
-        await h.bridge.connect()
-        const socket = h.ws.sockets[0]!
-        socket.open()
-        socket.receive({ method: 'hub.welcome', params: { hubVersion: 'hub-notify', protocolVersion: 2, apiVersion: 3 } })
-        expect(h.bridge.getConnectionInfo()).toMatchObject({ state: 'connected', hubVersion: 'hub-notify', protocolVersion: 2, apiVersion: 3 })
-
-        socket.receive({ method: 'hub.subscribed', params: { sessionId: 's1', cursor: { epoch: 2, seq: 5 } } })
-        socket.receive({ method: 'hub.pong', params: {} })
-        socket.receive({ method: 'hub.error', params: { code: 'session_not_found', message: 'missing' } })
-        expect(h.bridge.getConnectionInfo().lastError).toBe('hub.error: session_not_found — missing')
-        expect(h.bridge.getConnectionInfo().state).toBe('connected')
-        socket.receive({ method: 'hub.unknown', params: {} })
-        socket.receive('not json at all')
-        expect(h.bridge.getConnectionInfo().lastError).toBe('Received non-JSON WebSocket frame')
-        // Browser binary frames (ArrayBuffer) are ignored.
-        socket.onmessage?.({ data: new ArrayBuffer(4) })
-    })
-
-    it('bridges wasm listener events and clears everything on dispose', async () => {
-        const h = setup({
-            handler: () => ({ body: makeSnapshot() }),
-            core: { views: { s1: { sessionId: 's1' } } }
-        })
-        const seen: unknown[] = []
-        h.bridge.onStateChange((events) => seen.push(events))
-        const connectionEvents: string[] = []
-        const unsubscribeInfo = h.bridge.onConnectionChange((info) => connectionEvents.push(info.state))
-        await h.bridge.connect()
-        const socket = h.ws.sockets[0]!
-        helloAndWelcome(socket)
-        expect(connectionEvents).toContain('connected')
-        unsubscribeInfo()
-
-        h.bridge.dispose()
-        expect(h.bundle.disposeCount()).toBe(1)
-        expect(h.fakeCore.callsOf('clearListener')).toHaveLength(1)
-        expect(h.bundle.loaded.dispose).toBeDefined()
-        expect(h.bridge.connectionState).toBe('disconnected')
-        expect(socket.closeCalls).toBe(1)
-        // dispose is idempotent
-        h.bridge.dispose()
-        expect(h.bundle.disposeCount()).toBe(1)
-
-        h.fakeCore.emitListener('state_changes', JSON.stringify([{ type: 'late', sessionId: 's1' }]))
-        await flushMicrotasks()
-        expect(seen).toEqual([])
-        await expect(h.bridge.listSessions()).rejects.toMatchObject({ code: 'disposed' })
-        await expect(h.bridge.connect()).resolves.toBeUndefined()
-        expect(h.ws.sockets).toHaveLength(1)
-    })
-
-    it('survives listener exceptions', async () => {
-        const h = setup({
-            handler: () => ({ body: makeSnapshot() }),
-            core: { views: { s1: { sessionId: 's1' } }, changesByFrame: (frameJson) => (frameJson.includes('hub.event') ? [{ type: 'x', sessionId: 's1' }] : []) }
-        })
-        const seen: unknown[] = []
-        h.bridge.onStateChange(() => {
-            throw new Error('listener boom')
-        })
-        h.bridge.onStateChange((events) => seen.push(events))
-        await h.bridge.openSession('s1')
-        const socket = h.ws.sockets[0]!
-        helloAndWelcome(socket)
-        socket.receive({ method: 'hub.event', params: { sessionId: 's1', event: { eventId: 'e1', sessionId: 's1', epoch: 1, seq: 3, payload: { type: 'x' } } } })
-        expect(seen).toHaveLength(1)
-    })
-})
-
-describe('snapshot-required / event-gap resync', () => {
-    it('re-fetches snapshot, resets, replays, overlays state and re-subscribes with the new cursor', async () => {
-        let snapCalls = 0
-        const snap1 = makeSnapshot()
-        const snap2 = makeSnapshot({
-            session: { id: 's1', namespace: 'default', title: 'Session one', epoch: 1, lastSeq: 5, createdAt: 10, updatedAt: 30, status: 'active' },
-            cursor: { epoch: 1, seq: 5 },
-            recentEvents: [{ eventId: 'e5', sessionId: 's1', epoch: 1, seq: 5, timestamp: 130, payload: { type: 'turn.started', turnId: 't2' } }],
-            state: { pendingPermissions: [{ requestId: 'p9', input: {} }], questions: [] }
-        })
-        const h = setup({
-            handler: (req) => {
-                if (req.path === '/api/v1/sessions/s1/snapshot') {
-                    snapCalls += 1
-                    return { body: snapCalls === 1 ? snap1 : snap2 }
-                }
-                return { status: 404, body: {} }
-            },
-            core: {
-                views: { s1: { sessionId: 's1', lastSeq: 2 } },
-                changesByFrame: (frameJson) => (frameJson.includes('snapshot-required') ? [{ type: 'needs_resync', sessionId: 's1', reason: 'replay_limit_exceeded' }] : [])
-            }
-        })
-        const seen: unknown[] = []
-        h.bridge.onStateChange((events) => seen.push(events))
-
-        await h.bridge.openSession('s1')
-        const socket = h.ws.sockets[0]!
-        helloAndWelcome(socket)
-        expect(h.fakeCore.callsOf('resetSessionForResync')).toEqual([['s1', 'load_snapshot']])
-        expect(lastSubscribe(socket)?.params).toEqual({ sessionId: 's1', after: { epoch: 1, seq: 2 } })
-        expect(snapCalls).toBe(1)
-
-        const frame = { method: 'hub.snapshot-required', params: { sessionId: 's1', reason: 'replay_limit_exceeded' } }
-        socket.receive(frame)
-        expect(h.fakeCore.callsOf('ingestHubFrameJson').map((args) => args[0])).toContain(JSON.stringify(frame))
-
-        await waitUntil(() => snapCalls === 2 && socket.framesByMethod('client.subscribe').length === 2)
-        const resets = h.fakeCore.callsOf('resetSessionForResync')
-        expect(resets[resets.length - 1]).toEqual(['s1', 'replay_limit_exceeded'])
-        const applyEventArgs = h.fakeCore.callsOf('applyEventJson').map((args) => args[0])
-        expect(applyEventArgs[applyEventArgs.length - 1]).toBe(JSON.stringify(snap2.recentEvents[0]))
-        const stateArgs = h.fakeCore.callsOf('applySnapshotStateJson').map((args) => args[1])
-        expect(stateArgs[stateArgs.length - 1]).toBe(JSON.stringify(snap2.state))
-        expect(lastSubscribe(socket)?.params).toEqual({ sessionId: 's1', after: { epoch: 1, seq: 5 } })
-        // needs_resync change reached subscribers.
-        expect(seen.flat()).toContainEqual({ type: 'needs_resync', sessionId: 's1', reason: 'replay_limit_exceeded' })
-
-        // hub.event-gap follows the same path.
-        socket.receive({ method: 'hub.event-gap', params: { sessionId: 's1' } })
-        await waitUntil(() => snapCalls === 3 && socket.framesByMethod('client.subscribe').length === 3)
-        const resetsAfterGap = h.fakeCore.callsOf('resetSessionForResync')
-        expect(resetsAfterGap[resetsAfterGap.length - 1]).toEqual(['s1', 'event_gap'])
-        h.bridge.dispose()
-    })
-
-    it('ignores snapshot-required for sessions that are not open', async () => {
-        const h = setup({ handler: () => ({ body: makeSnapshot() }), core: { views: { s1: { sessionId: 's1' } } } })
-        await h.bridge.connect()
-        const socket = h.ws.sockets[0]!
-        helloAndWelcome(socket)
-        socket.receive({ method: 'hub.snapshot-required', params: { sessionId: 'other', reason: 'replay_limit_exceeded' } })
-        await flushMicrotasks()
-        expect(h.requests).toHaveLength(0)
-        expect(h.fakeCore.callsOf('ingestHubFrameJson').map((args) => args[0])).toContain(
-            JSON.stringify({ method: 'hub.snapshot-required', params: { sessionId: 'other', reason: 'replay_limit_exceeded' } })
-        )
-    })
-
-    it('recovers from a failed resync and clears resyncInFlight so a later trigger retries', async () => {
-        let snapCalls = 0
-        const h = setup({
-            handler: (req) => {
-                if (req.path === '/api/v1/sessions/s1/snapshot') {
-                    snapCalls += 1
-                    if (snapCalls === 2) return { throw: new TypeError('upstream down') }
-                    return { body: makeSnapshot({ cursor: { epoch: 1, seq: snapCalls + 1 } }) }
-                }
-                return { status: 404, body: {} }
-            },
-            core: { views: { s1: { sessionId: 's1' } } }
-        })
-        await h.bridge.openSession('s1')
-        const socket = h.ws.sockets[0]!
-        helloAndWelcome(socket)
-
-        socket.receive({ method: 'hub.snapshot-required', params: { sessionId: 's1', reason: 'replay_limit_exceeded' } })
-        await waitUntil(() => snapCalls === 2 && (h.bridge.getConnectionInfo().lastError ?? '').includes('Resync failed'))
-        expect(h.bridge.getConnectionInfo().lastError).toContain('Resync failed (replay_limit_exceeded)')
-        expect(h.bridge.getConnectionInfo().lastError).not.toContain(TOKEN)
-
-        socket.receive({ method: 'hub.snapshot-required', params: { sessionId: 's1', reason: 'replay_limit_exceeded' } })
-        await waitUntil(() => snapCalls === 3 && h.bridge.getConnectionInfo().lastError === null)
-        expect(socket.framesByMethod('client.subscribe')).toHaveLength(2)
-        expect(lastSubscribe(socket)?.params).toEqual({ sessionId: 's1', after: { epoch: 1, seq: 4 } })
-        h.bridge.dispose()
-    })
-
-    it('buffers live hub.event frames while a snapshot is loading and flushes them after state overlay', async () => {
-        let resolveSnap: ((value: FakeHttpResult) => void) | null = null
-        let snapCalls = 0
-        const h = setup({
-            handler: () => {
-                snapCalls += 1
-                if (snapCalls === 1) return { body: makeSnapshot() }
-                return new Promise<FakeHttpResult>((resolve) => {
-                    resolveSnap = resolve
-                })
-            },
-            core: {
-                views: { s1: { sessionId: 's1' } },
-                changesByFrame: () => [{ type: 'message_settled', sessionId: 's1' }]
-            }
-        })
-        await h.bridge.openSession('s1')
-        const socket = h.ws.sockets[0]!
-        helloAndWelcome(socket)
-        const ingestBefore = h.fakeCore.callsOf('ingestHubFrameJson').length
-
-        const reloadPromise = h.bridge.loadSnapshot('s1')
-        await waitUntil(() => resolveSnap !== null)
-        const bufferedFrame = {
-            method: 'hub.event',
-            params: { sessionId: 's1', event: { eventId: 'e7', sessionId: 's1', epoch: 1, seq: 7, timestamp: 150, payload: { type: 'message.settled', text: 'live' } } }
-        }
-        socket.receive(bufferedFrame)
-        expect(h.fakeCore.callsOf('ingestHubFrameJson').length).toBe(ingestBefore) // still buffered
-
-        resolveSnap!({ body: makeSnapshot({ cursor: { epoch: 1, seq: 6 } }) })
-        await reloadPromise
-        const ingestAfter = h.fakeCore.callsOf('ingestHubFrameJson').map((args) => args[0])
-        expect(ingestAfter).toContain(JSON.stringify(bufferedFrame))
-        // Buffered frame flushed after the snapshot's state overlay call.
-        const calls = h.fakeCore.calls.filter((call) => ['applySnapshotStateJson', 'ingestHubFrameJson'].includes(call.fn))
-        const lastStateIndex = calls.map((call) => call.fn).lastIndexOf('applySnapshotStateJson')
-        const bufferedIngestIndex = calls.findIndex((call) => call.fn === 'ingestHubFrameJson' && call.args[0] === JSON.stringify(bufferedFrame))
-        expect(bufferedIngestIndex).toBeGreaterThan(lastStateIndex)
-        h.bridge.dispose()
-    })
-})
-
-describe('commands (REST + WS ping)', () => {
-    function commandHandler(req: Parameters<FakeHttpHandler>[0]): FakeHttpResult {
-        if (req.path.endsWith('/prompt')) return { status: 202, statusText: 'Accepted', body: { commandId: 'cmd-prompt', state: 'dispatched', error: null } }
-        if (req.path.endsWith('/cancel')) return { status: 202, body: { commandId: 'cmd-cancel', state: 'dispatched' } }
-        if (req.path.includes('/permissions/')) return { status: 202, body: { commandId: 'cmd-perm', state: 'dispatched' } }
-        if (req.path.includes('/questions/')) return { status: 202, body: { commandId: 'cmd-q', state: 'dispatched' } }
-        return { status: 404, body: { error: { code: 'unsupported', message: `unexpected ${req.method} ${req.path}` } } }
-    }
-
-    it('sendPrompt posts the exact path/body with Bearer auth and normalizes the command response', async () => {
-        const h = setup({ handler: commandHandler })
-        await expect(h.bridge.sendPrompt('s1', 'hello world', 'cid-1')).resolves.toEqual({ commandId: 'cmd-prompt', state: 'dispatched', error: null })
-        expect(h.requests[0]).toMatchObject({ method: 'POST', path: '/api/v1/sessions/s1/prompt', body: { prompt: 'hello world', clientMessageId: 'cid-1' } })
-        expect(h.requests[0]!.headers.authorization).toBe(`Bearer ${TOKEN}`)
-        expect(h.requests[0]!.headers['content-type']).toBe('application/json')
-
-        await h.bridge.sendPrompt('s/1 x', 'only prompt')
-        expect(h.requests[1]!.path).toBe('/api/v1/sessions/s%2F1%20x/prompt')
-        expect(h.requests[1]!.body).toEqual({ prompt: 'only prompt' })
-    })
-
-    it('maps command HTTP errors into CoreBridgeError without leaking the token', async () => {
-        const h = setup({
-            handler: () => ({ status: 409, statusText: 'Conflict', body: { error: { code: 'runner_unavailable', message: 'no runner for session' } } })
-        })
-        let caught: unknown
-        try {
-            await h.bridge.sendPrompt('s1', 'hello')
-        } catch (error) {
-            caught = error
-        }
-        expect(caught).toBeInstanceOf(CoreBridgeError)
-        const err = caught as CoreBridgeError
-        expect(err.status).toBe(409)
-        expect(err.code).toBe('runner_unavailable')
-        expect(err.hubMessage).toBe('no runner for session')
-        expect(err.message).toContain('HTTP 409 Conflict')
-        expect(err.message).not.toContain(TOKEN)
-    })
-
-    it('normalizes Hub CommandResponse.error objects (RpcError) as well as plain strings', async () => {
-        const fromObject = setup({ handler: () => ({ status: 202, body: { commandId: 'c1', state: 'rejected', error: { code: 'runner_unavailable', message: 'no runner' } } }) })
-        await expect(fromObject.bridge.cancel('s1')).resolves.toEqual({ commandId: 'c1', state: 'rejected', error: 'no runner' })
-        fromObject.bridge.dispose()
-
-        const codeOnly = setup({ handler: () => ({ status: 202, body: { commandId: 'c2', state: 'rejected', error: { code: 'only_code' } } }) })
-        await expect(codeOnly.bridge.cancel('s1')).resolves.toEqual({ commandId: 'c2', state: 'rejected', error: 'only_code' })
-
-        const fromString = setup({ handler: () => ({ status: 202, body: { commandId: 'c3', state: 'rejected', error: 'plain failure' } }) })
-        await expect(fromString.bridge.cancel('s1')).resolves.toEqual({ commandId: 'c3', state: 'rejected', error: 'plain failure' })
-    })
-
-    it('cancel posts /cancel with optional reason', async () => {
-        const h = setup({ handler: commandHandler })
-        await expect(h.bridge.cancel('s1')).resolves.toEqual({ commandId: 'cmd-cancel', state: 'dispatched', error: null })
-        expect(h.requests[0]).toMatchObject({ method: 'POST', path: '/api/v1/sessions/s1/cancel', body: {} })
-        await h.bridge.cancel('s1', 'user')
-        expect(h.requests[1]!.body).toEqual({ reason: 'user' })
-    })
-
-    it('respondPermission posts /permissions/{requestId} with optionId/payload and correct encoding', async () => {
-        const h = setup({ handler: commandHandler })
-        await h.bridge.respondPermission('s1', 'req/1', 'allow_once')
-        expect(h.requests[0]).toMatchObject({
-            method: 'POST',
-            path: '/api/v1/sessions/s1/permissions/req%2F1',
-            body: { optionId: 'allow_once' }
-        })
-        await h.bridge.respondPermission('s1', 'r2', null)
-        expect(h.requests[1]!.body).toEqual({ optionId: null })
-        await h.bridge.respondPermission('s1', 'r3', 'reject_once', { payload: { decision: 'denied' }, commandId: 'cmd-x' })
-        expect(h.requests[2]!.body).toEqual({ optionId: 'reject_once', payload: { decision: 'denied' }, commandId: 'cmd-x' })
-        await h.bridge.respondPermission('s1', 'r4', undefined, { payload: { decision: 'denied' } })
-        expect(h.requests[3]!.body).toEqual({ payload: { decision: 'denied' } })
-    })
-
-    it('respondQuestion sends answers:null to decline (never {}), or the passed answers', async () => {
-        const h = setup({ handler: commandHandler })
-        await h.bridge.respondQuestion('s1', 'q1')
-        expect(h.requests[0]).toMatchObject({ method: 'POST', path: '/api/v1/sessions/s1/questions/q1', body: { answers: null } })
-        await h.bridge.respondQuestion('s1', 'q2', { color: ['Red'] })
-        expect(h.requests[1]!.body).toEqual({ answers: { color: ['Red'] } })
-        await h.bridge.respondQuestion('s1', 'q3', undefined, { commandId: 'cmd-q3' })
-        expect(h.requests[2]!.body).toEqual({ answers: null, commandId: 'cmd-q3' })
-    })
-
-    it('ping sends client.ping only when the WS is open', async () => {
-        const h = setup({ handler: commandHandler })
-        expect(h.bridge.ping()).toBe(false)
-        await h.bridge.connect()
-        const socket = h.ws.sockets[0]!
-        expect(h.bridge.ping()).toBe(false) // still CONNECTING
-        socket.open()
-        expect(h.bridge.ping()).toBe(true)
-        const pings = socket.framesByMethod('client.ping')
-        expect(pings).toHaveLength(1)
-        expect(pings[0]).toMatchObject({ method: 'client.ping', params: {} })
-        expect(typeof pings[0]!.id).toBe('string')
     })
 })
 
 describe('listSessions', () => {
-    const dtoA = { id: 'a', namespace: 'work', title: 'Alpha', status: 'active', epoch: 1, lastSeq: 3, pinned: true, unreadCount: 2, permissionMode: 'plan', interactionMode: 'default', tag: 't', machineId: 'm', agent: 'codex', model: 'gpt', cwd: '/a', titleLocked: false, createdAt: 1, updatedAt: 2, lastEventAt: 3 }
-    const dtoB = { id: 'b' }
-
-    it('fetches /api/v1/sessions with Bearer, maps minimal items and exposes nextCursor', async () => {
-        const h = setup({ handler: () => ({ body: { sessions: [dtoA, dtoB, null, 'x'], nextCursor: 'cur-2' } }) })
-        const result = await h.bridge.listSessions()
-        expect(h.requests[0]).toMatchObject({ method: 'GET', path: '/api/v1/sessions', query: { limit: '500' } })
-        expect(h.requests[0]!.headers.authorization).toBe(`Bearer ${TOKEN}`)
-        expect(result.nextCursor).toBe('cur-2')
-        expect(result.sessions).toHaveLength(2)
-        expect(result.sessions[0]).toEqual({
-            id: 'a',
-            namespace: 'work',
-            title: 'Alpha',
-            status: 'active',
-            epoch: 1,
-            lastSeq: 3,
-            pinned: true,
-            pinnedAt: null,
-            unreadCount: 2,
-            lastReadSeq: null,
-            permissionMode: 'plan',
-            interactionMode: 'default',
-            tag: 't',
-            machineId: 'm',
-            agent: 'codex',
-            model: 'gpt',
-            cwd: '/a',
-            titleLocked: false,
-            createdAt: 1,
-            updatedAt: 2,
-            lastEventAt: 3
-        })
-        expect(result.sessions[1]).toMatchObject({ id: 'b', namespace: 'default', title: null, unreadCount: 0, pinned: false })
-        // listSessions needs no wasm initialisation.
-        expect(h.loadCore).not.toHaveBeenCalled()
-    })
-
-    it('passes limit/namespace/archived/pinned options (clamped)', async () => {
-        const h = setup({ handler: () => ({ body: { sessions: [], nextCursor: null } }) })
-        const options: CoreRestListSessionsOptions = { limit: 12, namespace: 'work', archived: 'exclude', pinned: true }
-        await h.bridge.listSessions(options)
-        expect(h.requests[0]!.query).toEqual({ limit: '12', namespace: 'work', archived: 'exclude', pinned: 'true' })
-        await h.bridge.listSessions({ limit: 99999 })
-        expect(h.requests[1]!.query).toEqual({ limit: '500' })
-        expect(h.bridge.getConnectionInfo().hasToken).toBe(true)
-    })
-
-    it('maps HTTP errors and malformed 200 payloads', async () => {
-        const errHarness = setup({ handler: () => ({ status: 401, statusText: 'Unauthorized', body: { error: { code: 'invalid_credentials', message: 'bad token' } } }) })
-        await expect(errHarness.bridge.listSessions()).rejects.toMatchObject({ name: 'CoreBridgeError', status: 401, code: 'invalid_credentials', hubMessage: 'bad token' })
-
-        const badShape = setup({ handler: () => ({ body: { sessions: 'nope' } }) })
-        await expect(badShape.bridge.listSessions()).rejects.toMatchObject({ name: 'CoreBridgeError', status: 502, code: 'invalid_sessions_response' })
-
-        const missingSessions = setup({ handler: () => ({ body: { nextCursor: 'x' } }) })
-        await expect(missingSessions.bridge.listSessions()).rejects.toMatchObject({ status: 502, code: 'invalid_sessions_response' })
-    })
-})
-
-describe('reconnect backoff and dispose', () => {
-    it('reconnects with simple configurable backoff, resubscribes open sessions and stops on dispose', async () => {
-        vi.useFakeTimers()
+    it('forwards the query and maps rows, nextCursor and the DTO cache', async () => {
         const h = setup({
-            handler: () => ({ body: makeSnapshot() }),
-            core: { views: { s1: { sessionId: 's1' } } }
-        })
-        await h.bridge.openSession('s1')
-        expect(h.ws.sockets).toHaveLength(1)
-        const socket1 = h.ws.sockets[0]!
-        helloAndWelcome(socket1)
-        expect(lastSubscribe(socket1)?.params).toEqual({ sessionId: 's1', after: { epoch: 1, seq: 2 } })
-
-        // Advance the client-side cursor with a live event.
-        socket1.receive({ method: 'hub.event', params: { sessionId: 's1', event: { eventId: 'e3', sessionId: 's1', epoch: 1, seq: 3, timestamp: 120, payload: { type: 'noop' } } } })
-
-        socket1.serverClose(1006)
-        expect(h.bridge.getConnectionInfo().state).toBe('reconnecting')
-        expect(h.bridge.getConnectionInfo().reconnectAttempt).toBe(1)
-        expect(h.ws.sockets).toHaveLength(1)
-        await vi.advanceTimersByTimeAsync(499)
-        expect(h.ws.sockets).toHaveLength(1)
-        await vi.advanceTimersByTimeAsync(1)
-        expect(h.ws.sockets).toHaveLength(2)
-        const socket2 = h.ws.sockets[1]!
-        expect(socket2.url).toBe(`wss://hub.test/ws/v1/client?token=${encodeURIComponent(TOKEN)}`)
-
-        // Welcome resets the attempt counter and re-subscribes with the advanced cursor.
-        helloAndWelcome(socket2)
-        expect(h.bridge.getConnectionInfo().state).toBe('connected')
-        expect(lastSubscribe(socket2)?.params).toEqual({ sessionId: 's1', after: { epoch: 1, seq: 3 } })
-
-        // After a welcome the delay is back to 500ms (attempt reset).
-        socket2.serverClose(1006)
-        await vi.advanceTimersByTimeAsync(500)
-        expect(h.ws.sockets).toHaveLength(3)
-        const socket3 = h.ws.sockets[2]!
-
-        // Closing before welcome increases the delay: 500 → 1000.
-        socket3.serverClose(1006)
-        await vi.advanceTimersByTimeAsync(999)
-        expect(h.ws.sockets).toHaveLength(3)
-        await vi.advanceTimersByTimeAsync(1)
-        expect(h.ws.sockets).toHaveLength(4)
-        const socket4 = h.ws.sockets[3]!
-
-        // dispose stops everything and closes the live socket.
-        h.bridge.dispose()
-        expect(socket4.closeCalls).toBe(1)
-        expect(h.bridge.getConnectionInfo().state).toBe('disconnected')
-        await vi.advanceTimersByTimeAsync(60_000)
-        expect(h.ws.sockets).toHaveLength(4)
-        expect(h.bundle.disposeCount()).toBe(1)
-    })
-
-    it('disconnect() stops reconnecting and closes the socket', async () => {
-        vi.useFakeTimers()
-        const h = setup({ handler: () => ({ body: makeSnapshot() }) })
-        await h.bridge.connect()
-        const socket = h.ws.sockets[0]!
-        helloAndWelcome(socket)
-        h.bridge.disconnect()
-        expect(h.bridge.getConnectionInfo().state).toBe('disconnected')
-        expect(socket.closeCalls).toBe(1)
-        await vi.advanceTimersByTimeAsync(60_000)
-        expect(h.ws.sockets).toHaveLength(1)
-    })
-
-    it('starts reconnecting when the socket errors during connect and backs off on repeated failures', async () => {
-        vi.useFakeTimers()
-        const h = setup({ handler: () => ({ body: makeSnapshot() }) })
-        await h.bridge.connect()
-        const socket1 = h.ws.sockets[0]!
-        socket1.serverClose(1006)
-        await vi.advanceTimersByTimeAsync(500)
-        expect(h.ws.sockets).toHaveLength(2)
-        h.ws.sockets[1]!.serverClose(1006)
-        await vi.advanceTimersByTimeAsync(1000)
-        expect(h.ws.sockets).toHaveLength(3)
-        h.ws.sockets[2]!.serverClose(1006)
-        await vi.advanceTimersByTimeAsync(1999)
-        expect(h.ws.sockets).toHaveLength(3)
-        await vi.advanceTimersByTimeAsync(1)
-        expect(h.ws.sockets).toHaveLength(4)
-        expect(h.bridge.getConnectionInfo().reconnectAttempt).toBe(3)
-        h.bridge.dispose()
-    })
-})
-
-describe('token hygiene', () => {
-    it('redacts a token that leaks through a WebSocket factory error', async () => {
-        const h = setup({
-            handler: () => ({ body: {} }),
-            token: 'super-secret-token',
-            bridge: {
-                reconnect: { baseDelayMs: 60_000, jitter: 0 },
-                webSocketFactory: (url: string): WebSocketLike => {
-                    throw new Error(`cannot open ${url}`)
+            handler: (req) => {
+                if (req.path === '/api/v1/sessions') {
+                    return {
+                        body: {
+                            sessions: [
+                                { id: 's1', namespace: 'default', title: 'One', status: 'active', epoch: 1, lastSeq: 4, createdAt: 10, updatedAt: 20, pinned: true, unreadCount: 2, lastReadSeq: 1 },
+                                { id: 's2', namespace: 'default', title: 'Two', status: 'active', epoch: 1, lastSeq: 1, createdAt: 30, updatedAt: 40 }
+                            ],
+                            nextCursor: 'cursor-2'
+                        }
+                    }
                 }
+                return { status: 404, body: {} }
             }
         })
-        await h.bridge.connect()
-        const info = h.bridge.getConnectionInfo()
-        expect(info.state).toBe('error')
-        expect(info.lastError).toContain('<redacted>')
-        expect(info.lastError).not.toContain('super-secret-token')
-        expect(JSON.stringify(info)).not.toContain('super-secret-token')
-        h.bridge.dispose()
+        const result = await h.bridge.listSessions({ limit: 2, namespace: 'team', archived: 'exclude', pinned: true })
+        expect(result.nextCursor).toBe('cursor-2')
+        expect(result.sessions.map((row) => row.id)).toEqual(['s1', 's2'])
+        const request = h.requests[0]!
+        expect(request.path).toBe('/api/v1/sessions')
+        expect(request.query).toEqual({ limit: '2', namespace: 'team', archived: 'exclude', pinned: 'true' })
+        expect(request.headers.authorization).toBe(`Bearer ${TOKEN}`)
+        expect(h.bridge.getSessionDto('s1')).toMatchObject({ id: 's1', title: 'One', pinned: true, unreadCount: 2 })
+        // A copy is returned, not the cached object.
+        const dto = h.bridge.getSessionDto('s1')!
+        dto.title = 'changed'
+        expect(h.bridge.getSessionDto('s1')!.title).toBe('One')
+        expect(h.bridge.cachedSessionDtos().map((entry) => entry.id).sort()).toEqual(['s1', 's2'])
     })
 
-    it('keeps the token out of view/connection diagnostics and error strings', async () => {
+    it('clamps limit and sends archived=all when asked', async () => {
+        const h = setup({ handler: () => ({ body: { sessions: [], nextCursor: null } }) })
+        await h.bridge.listSessions({ limit: 9999, archived: 'all', pinned: false })
+        expect(h.requests[0]!.query).toEqual({ limit: '500', archived: 'all', pinned: 'false' })
+        await h.bridge.listSessions()
+        expect(h.requests[1]!.query).toEqual({ limit: '500' })
+    })
+
+    it('supports conditional reads (If-None-Match, 304 + etag)', async () => {
+        let calls = 0
         const h = setup({
-            handler: () => ({ status: 500, body: { error: { code: 'internal', message: 'boom' } } }),
-            token: 'another-hidden-token',
-            core: { views: { s1: { sessionId: 's1', title: 'T' } } }
+            handler: (req) => {
+                calls += 1
+                if (req.headers['if-none-match'] === 'W/"v1"') {
+                    return { status: 304, headers: { etag: 'W/"v1"' } }
+                }
+                return { body: { sessions: [{ id: 's1', title: 'One', epoch: 1, lastSeq: 1 }], nextCursor: null }, headers: { etag: 'W/"v1"' } }
+            }
         })
-        let caught: unknown
-        try {
-            await h.bridge.loadSnapshot('s1')
-        } catch (error) {
-            caught = error
-        }
-        expect(String((caught as Error).message)).not.toContain('another-hidden-token')
-        expect(JSON.stringify(h.bridge.getConnectionInfo())).not.toContain('another-hidden-token')
-        h.bridge.dispose()
+        const first = await h.bridge.listSessionsConditional({ ifNoneMatch: 'W/"old"' })
+        expect(first.notModified).toBe(false)
+        expect(first.etag).toBe('W/"v1"')
+        expect(first.result!.sessions.map((row) => row.id)).toEqual(['s1'])
+        const second = await h.bridge.listSessionsConditional({ ifNoneMatch: 'W/"v1"' })
+        expect(second).toEqual({ notModified: true, etag: 'W/"v1"', result: null })
+        expect(calls).toBe(2)
+    })
+
+    it('maps HTTP errors and malformed payloads', async () => {
+        const h = setup({
+            handler: (req) => {
+                if (req.query.limit === '1') return { status: 403, body: { error: { code: 'namespace_forbidden', message: 'no' } } }
+                return { body: { notSessions: true } }
+            }
+        })
+        await expect(h.bridge.listSessions({ limit: 1 })).rejects.toMatchObject({
+            status: 403,
+            code: 'namespace_forbidden'
+        })
+        await expect(h.bridge.listSessions()).rejects.toMatchObject({ status: 502, code: 'invalid_sessions_response' })
     })
 })
 
-describe('view() projection through the bridge', () => {
-    it('projects wasm SessionView + cached SessionDto into legacy models', async () => {
-        const coreView = {
-            sessionId: 's1',
+describe('snapshot loading', () => {
+    it('returns the snapshot outcome, remembers the DTO and emits only settled changes', async () => {
+        const snapshot = makeSnapshot({
+            recentEvents: [
+                { eventId: 'e1', sessionId: 's1', epoch: 1, seq: 1, timestamp: 100, payload: { type: 'tool.started', tool: { callId: 'c1', name: 'Bash' } } },
+                { eventId: 'e2', sessionId: 's1', epoch: 1, seq: 2, timestamp: 120, payload: { type: 'tool.completed', tool: { callId: 'c1', name: 'Bash' } } }
+            ]
+        })
+        const h = setup({
+            handler: (req) => (req.path === '/api/v1/sessions/s1/snapshot' ? { body: snapshot } : { status: 404, body: {} }),
+            snapshotChanges: [
+                { type: 'needs_resync', sessionId: 's1', reason: 'snapshot_sync' },
+                { type: 'stream_desync', sessionId: 's1', streamId: 'st' },
+                { type: 'snapshot_applied', sessionId: 's1', epoch: 1 }
+            ]
+        })
+        const seen: StateChange[][] = []
+        h.bridge.onStateChange((changes) => seen.push(changes))
+        const result = await h.bridge.loadSnapshot('s1', { limit: 50 })
+        expect(h.requests[0]!.query).toEqual({ limit: '50' })
+        expect(result.cursor).toEqual({ epoch: 1, seq: 2 })
+        expect(result.recentEvents).toHaveLength(2)
+        expect(result.state).toMatchObject({ pendingPermissions: [] })
+        expect(result.changes).toEqual([{ type: 'snapshot_applied', sessionId: 's1', epoch: 1 }])
+        expect(result.session.id).toBe('s1')
+        await flushMicrotasks()
+        expect(seen).toEqual([[{ type: 'snapshot_applied', sessionId: 's1', epoch: 1 }]])
+        expect(h.bridge.getSessionDto('s1')).toMatchObject({ id: 's1', title: 'Session one', epoch: 1, lastSeq: 2 })
+        // Tool timings come from the snapshot's recent events.
+        const timings = h.bridge.toolTimings('s1')
+        expect(timings.get('c1')).toEqual({ firstSeen: 100, lastSeen: 120, startedSeen: true })
+    })
+
+    it('keeps caller read fields from a cached list row when the snapshot omits them', async () => {
+        const listDto = {
+            id: 's1', namespace: 'default', title: 'T', status: 'active', epoch: 1, lastSeq: 7,
+            unreadCount: 3, lastReadSeq: 4, createdAt: 10, updatedAt: 20,
+            metadata: { host: 'box', flavor: 'claude' }
+        }
+        const h = setup({
+            handler: (req) => {
+                if (req.path === '/api/v1/sessions') return { body: { sessions: [listDto], nextCursor: null } }
+                if (req.path === '/api/v1/sessions/s1/snapshot') {
+                    return {
+                        body: makeSnapshot({
+                            session: { ...listDto, unreadCount: null, lastReadSeq: null },
+                            cursor: { epoch: 1, seq: 7 },
+                            recentEvents: [],
+                            state: { pendingPermissions: [], questions: [], tools: [] }
+                        })
+                    }
+                }
+                return { status: 404, body: {} }
+            }
+        })
+        await h.bridge.listSessions()
+        await h.bridge.loadSnapshot('s1')
+        expect(h.bridge.getSessionDto('s1')).toMatchObject({ unreadCount: 3, lastReadSeq: 4 })
+    })
+
+    it('dedupes concurrent loads and lets whenSnapshotApplied join the one in flight', async () => {
+        let release: (() => void) | null = null
+        const gate = new Promise<void>((resolve) => { release = resolve })
+        const h = setup({
+            handler: async (req) => {
+                if (req.path.endsWith('/snapshot')) {
+                    await gate
+                    return { body: makeSnapshot() }
+                }
+                return { status: 404, body: {} }
+            }
+        })
+        await h.bridge.init()
+        const first = h.bridge.loadSnapshot('s1')
+        const second = h.bridge.loadSnapshot('s1')
+        const joined = h.bridge.whenSnapshotApplied('s1', 500)
+        await waitUntil(() => h.requests.length === 1)
+        release!()
+        const [a, b] = await Promise.all([first, second])
+        expect(a).toBe(b)
+        expect(h.requests.filter((r) => r.path.endsWith('/snapshot'))).toHaveLength(1)
+        expect(await joined).toBe(true)
+        expect(await h.bridge.whenSnapshotApplied('s1', 10)).toBe(true)
+        expect(await h.bridge.whenSnapshotApplied('s2', 10)).toBe(false)
+    })
+
+    it('maps snapshot failures (HTTP, session mismatch, missing fields)', async () => {
+        const cases: Array<{ handler: FakeHttpHandler; expected: Record<string, unknown> }> = [
+            { handler: () => ({ status: 500, body: { error: { code: 'db_down', message: 'boom' } } }), expected: { status: 500, code: 'db_down' } },
+            { handler: () => ({ body: makeSnapshot({ session: { id: 'other' } }) }), expected: { status: 502, code: 'invalid_snapshot_response' } },
+            { handler: () => ({ body: { session: { id: 's1' }, cursor: null, recentEvents: [], state: null } }), expected: { status: 502, code: 'invalid_snapshot_response' } },
+            { handler: () => ({ body: { session: null, cursor: { epoch: 1, seq: 1 }, recentEvents: [], state: null } }), expected: { status: 502, code: 'invalid_snapshot_response' } },
+            { handler: () => ({ status: 502, text: 'bad gateway' }), expected: { status: 502 } }
+        ]
+        for (const entry of cases) {
+            const h = setup({ handler: entry.handler })
+            await expect(h.bridge.loadSnapshot('s1')).rejects.toMatchObject(entry.expected)
+            // A failed load is not remembered as snapshot-applied.
+            expect(await h.bridge.whenSnapshotApplied('s1', 10)).toBe(false)
+        }
+    })
+})
+
+describe('openSession / closeSession / resyncSession', () => {
+    it('loads the snapshot then subscribes (connected) with an optional explicit cursor', async () => {
+        const h = setup({
+            views: { s1: coreView() },
+            handler: (req) => (req.path.endsWith('/snapshot') ? { body: makeSnapshot() } : { status: 404, body: {} })
+        })
+        const socket = await connectBridge(h)
+        const vm = await h.bridge.openSession('s1', { afterEpoch: 1, afterSeq: 9 })
+        expect(vm?.sessionId).toBe('s1')
+        const sub = socket.framesByMethod('client.subscribe').at(-1)!
+        expect(sub.params).toEqual({ sessionId: 's1', after: { epoch: 1, seq: 9 } })
+        expect(h.emulated()!.subscribed.has('s1')).toBe(true)
+    })
+
+    it('defers the subscribe until the connection is welcomed when opened while disconnected', async () => {
+        const h = setup({
+            views: { s1: coreView() },
+            handler: (req) => (req.path.endsWith('/snapshot') ? { body: makeSnapshot() } : { status: 404, body: {} })
+        })
+        const pending = h.bridge.openSession('s1')
+        const vm = await pending
+        expect(vm?.sessionId).toBe('s1')
+        // connect() was started by openSession (socket created); the subscribe
+        // waits for the hub's welcome.
+        await waitUntil(() => h.sockets.length > 0)
+        const socket = h.sockets[0]!
+        socket.open()
+        expect(socket.framesByMethod('client.subscribe')).toHaveLength(0)
+        const hello = socket.framesByMethod('client.hello')[0]!
+        socket.receive({ id: hello.id, result: { hubVersion: 'hub-1', protocolVersion: 1, apiVersion: 1 } })
+        await waitUntil(() => socket.framesByMethod('client.subscribe').length === 1)
+        expect(socket.framesByMethod('client.subscribe')[0]!.params).toEqual({ sessionId: 's1' })
+    })
+
+    it('closeSession unsubscribes one or all open sessions', async () => {
+        const h = setup({
+            views: { s1: coreView(), s2: coreView({ sessionId: 's2' }) },
+            handler: (req) => (req.path.endsWith('/snapshot') ? { body: makeSnapshot({ session: { id: req.path.includes('s2') ? 's2' : 's1' } }) } : { status: 404, body: {} })
+        })
+        const socket = await connectBridge(h)
+        await h.bridge.openSession('s2')
+        await h.bridge.openSession('s1')
+        h.bridge.closeSession('s2')
+        await flushMicrotasks()
+        expect(socket.framesByMethod('client.unsubscribe').map((frame) => frame.params)).toEqual([{ sessionId: 's2' }])
+        h.bridge.closeSession()
+        await flushMicrotasks()
+        expect(socket.framesByMethod('client.unsubscribe').map((frame) => frame.params)).toEqual([
+            { sessionId: 's2' },
+            { sessionId: 's1' }
+        ])
+    })
+
+    it('resyncSession reloads the snapshot and re-subscribes from its cursor', async () => {
+        let seq = 2
+        const h = setup({
+            views: { s1: coreView() },
+            handler: (req) => (req.path.endsWith('/snapshot') ? { body: makeSnapshot({ cursor: { epoch: 1, seq } }) } : { status: 404, body: {} })
+        })
+        const socket = await connectBridge(h)
+        await h.bridge.openSession('s1')
+        seq = 5
+        await h.bridge.resyncSession('s1', 'manual')
+        const sub = socket.framesByMethod('client.subscribe').at(-1)!
+        expect(sub.params).toEqual({ sessionId: 's1', after: { epoch: 1, seq: 5 } })
+        expect(h.bridge.getConnectionInfo().resyncCount).toBe(1)
+    })
+
+    it('resyncSession records a failed resync in lastError', async () => {
+        const h = setup({
+            views: { s1: coreView() },
+            handler: (req) => (req.path.endsWith('/snapshot') ? { body: makeSnapshot() } : { status: 404, body: {} })
+        })
+        await connectBridge(h)
+        await h.bridge.openSession('s1')
+        const failing = setup({ handler: () => ({ status: 500, body: { error: { code: 'db_down', message: 'boom' } } }) })
+        await expect(failing.bridge.resyncSession('s1', 'manual')).rejects.toBeTruthy()
+        expect(failing.bridge.getConnectionInfo().lastError).toContain('Resync failed')
+        expect(h.bridge.getConnectionInfo().lastError).toBeNull()
+    })
+})
+
+describe('notification mapping', () => {
+    it('maps a live event to berry + state listeners exactly once and updates tool timings', async () => {
+        const h = setup({
+            views: { s1: coreView() },
+            handler: () => ({ body: {} })
+        })
+        await connectBridge(h)
+        const berries: Array<{ sessionId: string; event: Record<string, unknown>; applied?: StateChange[] }> = []
+        const states: StateChange[][] = []
+        h.bridge.onBerryEvent((sessionId, event, applied) => berries.push({ sessionId, event, applied }))
+        h.bridge.onStateChange((changes) => states.push(changes))
+        const event = {
+            eventId: 'ev-1', sessionId: 's1', epoch: 1, seq: 3, timestamp: 500,
+            payload: { type: 'tool.started', tool: { callId: 'c9', name: 'Read' } }
+        }
+        const changes: StateChange[] = [{ type: 'tool_updated', sessionId: 's1', callId: 'c9', status: 'running' }]
+        h.sockets[0]!.receive({ method: 'hub.event', params: { sessionId: 's1', event } })
+        await flushMicrotasks()
+        // The emulated frame path uses changesByFrame; emit a notification with explicit changes instead.
+        berries.length = 0
+        states.length = 0
+        h.emulated()!.emit('event', { type: 'event', sessionId: 's1', event, changes })
+        await flushMicrotasks()
+        expect(berries).toEqual([{ sessionId: 's1', event, applied: changes }])
+        expect(states).toEqual([changes])
+        expect(h.bridge.toolTimings('s1').get('c9')).toEqual({ firstSeen: 500, lastSeen: 500, startedSeen: true })
+    })
+
+    it('forwards non-event state_changes (filtered) and ignores hub_frame', async () => {
+        const h = setup({ handler: () => ({ body: {} }) })
+        await connectBridge(h)
+        const states: StateChange[][] = []
+        h.bridge.onStateChange((changes) => states.push(changes))
+        h.emulated()!.emit('state_changes', [
+            { type: 'needs_resync', sessionId: 's1', reason: 'snapshot_sync' },
+            { type: 'user_message', sessionId: 's1', itemId: 'm1', text: 'hi' }
+        ])
+        h.emulated()!.emit('hub_frame', { type: 'hub_frame', frame: { Pong: 'Pong' } })
+        await flushMicrotasks()
+        expect(states).toEqual([[{ type: 'user_message', sessionId: 's1', itemId: 'm1', text: 'hi' }]])
+    })
+
+    it('maps sessions_changed and bots_changed notices to their listeners', async () => {
+        const h = setup({ handler: () => ({ body: {} }) })
+        await connectBridge(h)
+        const sessionNotices: unknown[] = []
+        const botNotices: unknown[] = []
+        h.bridge.onSessionsChanged((sessions) => sessionNotices.push(sessions))
+        h.bridge.onBotsChanged((changes) => botNotices.push(changes))
+        h.sockets[0]!.receive({ method: 'hub.sessions.changed', params: { sessions: [{ sessionId: 's1', reasons: ['title'] }] } })
+        h.sockets[0]!.receive({ method: 'hub.bots.changed', params: { changes: [{ botId: 'b1', sessionId: 's1', itemIds: ['i1'] }] } })
+        await flushMicrotasks()
+        expect(sessionNotices).toEqual([[{ sessionId: 's1', reasons: ['title'] }]])
+        expect(botNotices).toEqual([[{ botId: 'b1', sessionId: 's1', itemIds: ['i1'] }]])
+    })
+
+    it('tracks connection state through connected / disconnected / error notifications', async () => {
+        const h = setup({ handler: () => ({ body: {} }) })
+        const states: string[] = []
+        const errors: Array<string | null> = []
+        h.bridge.onConnectionChange((info) => {
+            states.push(info.state)
+            errors.push(info.lastError)
+        })
+        const socket = await connectBridge(h)
+        expect(h.bridge.getConnectionInfo()).toMatchObject({
+            state: 'connected',
+            hubVersion: 'hub-1',
+            protocolVersion: 1,
+            apiVersion: 1,
+            lastError: null
+        })
+        h.emulated()!.emit('error', { type: 'error', message: `oops ${TOKEN}` })
+        await flushMicrotasks()
+        expect(h.bridge.getConnectionInfo().lastError).toBe('oops <redacted>')
+        expect(socket.frames().length).toBeGreaterThan(0)
+        socket.serverClose(1006, 'network down')
+        await waitUntil(() => h.bridge.connectionState === 'reconnecting')
+        expect(h.bridge.getConnectionInfo().lastError).toContain('ws')
+        expect(errors.every((entry) => entry === null || !entry.includes(TOKEN))).toBe(true)
+        // Reconnect: the emulated supervisor creates a fresh socket.
+        await waitUntil(() => h.sockets.length > 1)
+        const second = h.sockets[1]!
+        second.open()
+        const hello = second.framesByMethod('client.hello')[0]!
+        second.receive({ id: hello.id, result: { hubVersion: 'hub-2', protocolVersion: 1, apiVersion: 1 } })
+        await waitUntil(() => h.bridge.connectionState === 'connected')
+        expect(h.bridge.getConnectionInfo().hubVersion).toBe('hub-2')
+        expect(states).toContain('connecting')
+        expect(states).toContain('connected')
+        expect(states).toContain('reconnecting')
+    })
+
+    it('survives listener exceptions', async () => {
+        const h = setup({ handler: () => ({ body: {} }) })
+        await connectBridge(h)
+        const good: StateChange[][] = []
+        h.bridge.onStateChange(() => { throw new Error('listener boom') })
+        h.bridge.onStateChange((changes) => good.push(changes))
+        h.emulated()!.emit('state_changes', [{ type: 'user_message', sessionId: 's1', itemId: 'm1', text: 'x' }])
+        await flushMicrotasks()
+        expect(good).toHaveLength(1)
+    })
+})
+
+describe('commands', () => {
+    it('sendPrompt posts the prompt body and normalizes the acknowledgement', async () => {
+        const h = setup({
+            handler: (req) => {
+                if (req.path === '/api/v1/sessions/s1/prompt') {
+                    expect(req.body).toEqual({
+                        prompt: 'hello',
+                        clientMessageId: 'cm-1',
+                        commandId: 'cmd-1',
+                        attachments: [{ fileId: 'f1', filename: 'a.txt' }]
+                    })
+                    return { status: 202, body: { commandId: 'cmd-1', state: 'dispatched', error: null } }
+                }
+                return { status: 404, body: {} }
+            }
+        })
+        const ack = await h.bridge.sendPrompt('s1', 'hello', 'cm-1', {
+            commandId: 'cmd-1',
+            attachments: [{ fileId: 'f1', filename: 'a.txt' }]
+        })
+        expect(ack).toEqual({ commandId: 'cmd-1', state: 'dispatched', error: null })
+        expect(h.requests[0]!.headers.authorization).toBe(`Bearer ${TOKEN}`)
+    })
+
+    it('normalizes RpcError objects and plain-string errors, and maps HTTP errors', async () => {
+        const h = setup({
+            handler: (req) => {
+                if (req.body && (req.body as { prompt?: string }).prompt === 'rpc') {
+                    return { body: { commandId: 'c', state: 'failed', error: { code: 'runner_unavailable', message: 'no runner' } } }
+                }
+                if (req.body && (req.body as { prompt?: string }).prompt === 'str') {
+                    return { body: { commandId: 'c', state: 'failed', error: 'plain' } }
+                }
+                if (req.body && (req.body as { prompt?: string }).prompt === 'http') {
+                    return { status: 409, body: { error: { code: 'runner_unavailable', message: 'offline' } } }
+                }
+                return { status: 404, body: {} }
+            }
+        })
+        expect((await h.bridge.sendPrompt('s1', 'rpc')).error).toBe('no runner')
+        expect((await h.bridge.sendPrompt('s1', 'str')).error).toBe('plain')
+        await expect(h.bridge.sendPrompt('s1', 'http')).rejects.toMatchObject({ status: 409, code: 'runner_unavailable' })
+    })
+
+    it('cancel, respondPermission and respondQuestion build the hub bodies', async () => {
+        const h = setup({
+            handler: (req) => {
+                if (req.path.endsWith('/cancel')) return { body: { commandId: 'c-cancel', state: 'cancelled', error: null } }
+                if (req.path.includes('/permissions/')) return { body: { commandId: 'c-perm', state: 'accepted', error: null } }
+                if (req.path.includes('/questions/')) return { body: { commandId: 'c-ques', state: 'accepted', error: null } }
+                return { status: 404, body: {} }
+            }
+        })
+        expect(await h.bridge.cancel('s1', 'user')).toEqual({ commandId: 'c-cancel', state: 'cancelled', error: null })
+        expect(h.requests[0]!.path).toBe('/api/v1/sessions/s1/cancel')
+        expect(h.requests[0]!.body).toEqual({ reason: 'user' })
+
+        await h.bridge.respondPermission('s1', 'req/1', 'allow_once', { payload: { ok: true }, commandId: 'cmd-2' })
+        expect(h.requests[1]!.path).toBe('/api/v1/sessions/s1/permissions/req%2F1')
+        expect(h.requests[1]!.body).toEqual({ commandId: 'cmd-2', optionId: 'allow_once', payload: { ok: true } })
+
+        await h.bridge.respondPermission('s1', 'req-2', undefined)
+        expect(h.requests[2]!.body).toEqual({})
+
+        await h.bridge.respondQuestion('s1', 'q-1', { a: 'b' }, { commandId: 'cmd-3' })
+        expect(h.requests[3]!.path).toBe('/api/v1/sessions/s1/questions/q-1')
+        expect(h.requests[3]!.body).toEqual({ answers: { a: 'b' }, commandId: 'cmd-3' })
+
+        await h.bridge.respondQuestion('s1', 'q-2', undefined)
+        expect(h.requests[4]!.body).toEqual({ answers: null })
+    })
+
+    it('ping sends client.ping only when connected', async () => {
+        const h = setup({ handler: () => ({ body: {} }) })
+        expect(h.bridge.ping()).toBe(false)
+        const socket = await connectBridge(h)
+        expect(h.bridge.ping()).toBe(true)
+        await flushMicrotasks()
+        expect(socket.framesByMethod('client.ping')).toHaveLength(1)
+    })
+})
+
+describe('list scope subscription and visibility', () => {
+    it('subscribes to the namespace scope once and unsubscribes when the last listener leaves', async () => {
+        const h = setup({ handler: () => ({ body: {} }) })
+        await connectBridge(h)
+        const socket = h.sockets[0]!
+        const stopA = h.bridge.onSessionsChanged(() => {}, 'team')
+        const stopB = h.bridge.onSessionsChanged(() => {})
+        await flushMicrotasks()
+        expect(h.emulated()!.calls.filter((call) => call.fn === 'subscribeNamespace')).toHaveLength(1)
+        expect(h.emulated()!.calls.find((call) => call.fn === 'subscribeNamespace')!.args).toEqual(['team'])
+        expect(socket.framesByMethod('client.subscribe').filter((f) => (f.params as { scope?: string }).scope === 'namespace')).toHaveLength(1)
+        expect(h.bridge.sessionsNotices).toBe(false)
+        socket.receive({ method: 'hub.subscribed', params: { scope: 'namespace', namespace: 'team' } })
+        await flushMicrotasks()
+        expect(h.bridge.sessionsNotices).toBe(true)
+        stopA()
+        expect(h.emulated()!.calls.filter((call) => call.fn === 'unsubscribeNamespace')).toHaveLength(0)
+        stopB()
+        await flushMicrotasks()
+        expect(h.emulated()!.calls.filter((call) => call.fn === 'unsubscribeNamespace')).toHaveLength(1)
+        expect(socket.framesByMethod('client.unsubscribe').map((f) => f.params)).toEqual([{ scope: 'namespace' }])
+        expect(h.bridge.sessionsNotices).toBe(false)
+    })
+
+    it('tells the page visibility once per change and seeds it on init', async () => {
+        const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+        try {
+            const h = setup({ handler: () => ({ body: {} }) })
+            h.bridge.setVisibility(true)
+            await h.bridge.init()
+            const socket = await (async () => {
+                await h.bridge.connect()
+                const s = h.sockets[0]!
+                s.open()
+                const hello = s.framesByMethod('client.hello')[0]!
+                s.receive({ id: hello.id, result: { hubVersion: 'hub-1', protocolVersion: 1, apiVersion: 1 } })
+                await flushMicrotasks()
+                return s
+            })()
+            expect(socket.framesByMethod('client.visibility').map((f) => f.params)).toEqual([{ visible: true }])
+            h.bridge.setVisibility(true)
+            h.bridge.setVisibility(false)
+            h.bridge.setVisibility(false)
+            await flushMicrotasks()
+            expect(socket.framesByMethod('client.visibility').map((f) => f.params)).toEqual([{ visible: true }, { visible: false }])
+        } finally {
+            visibility.mockRestore()
+        }
+    })
+})
+
+describe('view() projection and dispose', () => {
+    it('projects the core view + cached DTO into legacy models', async () => {
+        const view = coreView({
             epoch: 2,
             lastSeq: 10,
-            title: 'core title',
-            state: 'idle',
             tools: [{ callId: 'tc1', name: 'Bash', status: 'completed' }],
             pendingPermissions: [{ requestId: 'p1', toolCallId: 'tc1', title: 'Bash', input: {}, options: [{ optionId: 'allow_once', kind: 'allow_once' }] }],
-            questions: [],
-            messages: [{ id: 'm1', role: 'assistant', kind: 'message', text: 'from core', seq: 9, timestamp: 50 }],
-            streams: [],
-            background: [],
-            turns: []
-        }
+            messages: [{ id: 'm1', role: 'assistant', kind: 'message', text: 'from core', seq: 9, timestamp: 50 }]
+        })
         const snapshot = makeSnapshot({
-            session: { id: 's1', title: 'DTO title', cwd: '/work', host: undefined, machineId: 'm1', agent: 'codex', epoch: 2, lastSeq: 10, updatedAt: 999 },
+            session: { id: 's1', title: 'DTO title', cwd: '/work', machineId: 'm1', agent: 'codex', epoch: 2, lastSeq: 10, updatedAt: 999 },
             cursor: { epoch: 2, seq: 10 },
             recentEvents: [],
-            state: { pendingPermissions: coreView.pendingPermissions, questions: [], tools: coreView.tools }
+            state: { pendingPermissions: view.pendingPermissions, questions: [], tools: view.tools }
         })
-        const h = setup({ handler: () => ({ body: snapshot }), core: { views: { s1: coreView } } })
+        const h = setup({
+            views: { s1: view },
+            handler: (req) => (req.path.endsWith('/snapshot') ? { body: snapshot } : { status: 404, body: {} })
+        })
         await h.bridge.openSession('s1')
         const project = h.bridge.view('s1')
         expect(project).not.toBeNull()
         expect(project!.sessionId).toBe('s1')
-        expect(project!.summary.id).toBe('s1')
         expect(project!.summary.metadata.name).toBe('DTO title')
         expect(project!.summary.metadata.path).toBe('/work')
         expect(project!.summary.metadata.flavor).toBe('codex')
@@ -977,249 +704,74 @@ describe('view() projection through the bridge', () => {
         expect(project!.messages[0]).toMatchObject({ id: 'm1', role: 'assistant', text: 'from core' })
         expect(project!.tools[0]).toMatchObject({ callId: 'tc1', name: 'Bash', status: 'completed' })
         expect(project!.permissions[0]).toMatchObject({ id: 'p1', tool: 'Bash', toolCallId: 'tc1' })
-        expect(project!.status.sessionId).toBe('s1')
-        expect(project!.status.epoch).toBe(2)
-        expect(project!.status.lastSeq).toBe(10)
         expect(h.bridge.view('missing')).toBeNull()
         h.bridge.dispose()
     })
 
-    it('preserves caller read fields from listSessions when /snapshot returns them null and exposes getSessionDto', async () => {
-        const listDto = {
-            id: 's1', namespace: 'default', title: 'T', status: 'active', epoch: 1, lastSeq: 7,
-            unreadCount: 3, lastReadSeq: 4, createdAt: 10, updatedAt: 20,
-            metadata: { host: 'box', flavor: 'claude' }
-        }
-        const snapshot = makeSnapshot({
-            session: { ...listDto, unreadCount: null, lastReadSeq: null },
-            cursor: { epoch: 1, seq: 7 },
-            recentEvents: [],
-            state: { pendingPermissions: [], questions: [], tools: [] }
-        })
+    it('returns null before the client exists and tolerates malformed view JSON', async () => {
+        const h = setup({ handler: () => ({ body: {} }), views: { s1: coreView() } })
+        expect(h.bridge.view('s1')).toBeNull()
+        expect(h.loadClient).not.toHaveBeenCalled()
+        await h.bridge.init()
+        expect(h.bridge.view('missing')).toBeNull()
+        h.emulated()!.client.sessionViewJsonSync = () => '{bad'
+        expect(h.bridge.view('s1')).toBeNull()
+        expect(h.bridge.getConnectionInfo().lastError).toContain('Invalid session view JSON')
+    })
+
+    it('remembers DTO patches and page-only metadata across list reads', async () => {
         const h = setup({
             handler: (req) => {
-                if (req.path === '/api/v1/sessions') return { body: { sessions: [listDto], nextCursor: null } }
-                if (req.path === '/api/v1/sessions/s1/snapshot') return { body: snapshot }
-                return { status: 404, body: {} }
-            },
-            core: { views: { s1: { sessionId: 's1', epoch: 1, lastSeq: 7, messages: [], streams: [], tools: [], pendingPermissions: [], questions: [], background: [], turns: [] } } }
-        })
-        await h.bridge.listSessions()
-        const afterList = h.bridge.getSessionDto('s1')
-        expect(afterList).toMatchObject({ id: 's1', unreadCount: 3, lastReadSeq: 4 })
-        expect(afterList!.metadata).toMatchObject({ host: 'box' })
-        // getSessionDto returns a copy, not the cache entry itself.
-        afterList!.unreadCount = 99
-        expect(h.bridge.getSessionDto('s1')!.unreadCount).toBe(3)
-
-        await h.bridge.openSession('s1')
-        // GET /snapshot returns session.to_dto() without read fields; the bridge
-        // must keep the values cached from listSessions instead of zeroing readState.
-        expect(h.bridge.getSessionDto('s1')).toMatchObject({ unreadCount: 3, lastReadSeq: 4 })
-        const projected = h.bridge.view('s1')!
-        expect(projected.summary.readState).toEqual({ readRevision: 4, manualUnread: false, version: 1000000004 })
-        expect(projected.session.readState).toEqual({ readRevision: 4, manualUnread: false, version: 1000000004 })
-        expect(h.bridge.getSessionDto('missing')).toBeNull()
-        h.bridge.dispose()
-    })
-
-    it('returns null before the core is initialised and for malformed view JSON', async () => {
-        const h = setup({ handler: () => ({ body: {} }) })
-        expect(h.bridge.view('s1')).toBeNull()
-        expect(h.loadCore).not.toHaveBeenCalled()
-
-        await h.bridge.init()
-        h.fakeCore.callsOf('sessionViewJson')
-        expect(h.bridge.view('s1')).toBeNull()
-
-        // Corrupt JSON from the core is tolerated (null + lastError).
-        const broken = setup({
-            handler: () => ({ body: {} }),
-            core: { throwOn: { sessionViewJson: 'bad core view' } }
-        })
-        await broken.bridge.init()
-        expect(() => broken.bridge.view('s1')).toThrow(CoreBridgeError)
-        broken.bridge.dispose()
-    })
-})
-
-describe('wasm loader error path via bridge', () => {
-    it('wraps a failing loadCore into CoreBridgeError(core_load_failed)', async () => {
-        const bridge = new BerryCoreBridge({
-            config: { hubBaseUrl: HUB, token: TOKEN },
-            fetchImpl: createFetchRecorder(() => ({ body: {} })).fetchImpl,
-            loadCore: async () => {
-                throw new Error('cannot fetch wasm')
-            }
-        })
-        await expect(bridge.init()).rejects.toMatchObject({ name: 'CoreBridgeError', code: 'core_load_failed' })
-        await expect(bridge.loadSnapshot('s1')).rejects.toMatchObject({ name: 'CoreBridgeError', code: 'core_load_failed' })
-        bridge.dispose()
-    })
-})
-describe('W1.6 snapshot atomic export + tool timing log', () => {
-    it('uses applyRemoteSnapshotJson once when the core exposes it (no manual reset/replay/state)', async () => {
-        const snap = makeSnapshot()
-        const changes = [{ type: 'snapshot_applied', sessionId: 's1', epoch: 1 }]
-        const h = setup({
-            handler: () => ({ body: snap }),
-            core: {
-                views: { s1: { sessionId: 's1', lastSeq: 2 } },
-                enableRemoteSnapshot: true,
-                remoteSnapshotChanges: changes
-            }
-        })
-        const seen: unknown[] = []
-        h.bridge.onStateChange((events) => seen.push(events))
-        const result = await h.bridge.loadSnapshot('s1')
-        expect(result.changes).toEqual(changes)
-        expect(result.cursor).toEqual({ epoch: 1, seq: 2 })
-        const mutating = h.fakeCore.calls
-            .filter((call) => call.fn !== 'sessionViewJson' && call.fn !== 'setListener')
-            .map((call) => call.fn)
-        expect(mutating).toEqual(['applyRemoteSnapshotJson'])
-        expect(h.fakeCore.callsOf('applyRemoteSnapshotJson')).toEqual([['s1', JSON.stringify(snap)]])
-        expect(h.fakeCore.callsOf('resetSessionForResync')).toEqual([])
-        expect(h.fakeCore.callsOf('applyEventJson')).toEqual([])
-        expect(h.fakeCore.callsOf('applySnapshotStateJson')).toEqual([])
-        expect(seen).toEqual([changes])
-    })
-
-    it('still passes state-less snapshots to applyRemoteSnapshotJson (older hubs)', async () => {
-        const snap = makeSnapshot({ state: undefined })
-        const h = setup({
-            handler: () => ({ body: snap }),
-            core: { views: { s1: { sessionId: 's1' } }, enableRemoteSnapshot: true }
-        })
-        const result = await h.bridge.loadSnapshot('s1')
-        expect(result.state).toBeNull()
-        expect(h.fakeCore.callsOf('applyRemoteSnapshotJson')).toEqual([['s1', JSON.stringify(snap)]])
-    })
-
-    it('wraps applyRemoteSnapshotJson failures as core_error 502', async () => {
-        const h = setup({
-            handler: () => ({ body: makeSnapshot() }),
-            core: { views: {}, enableRemoteSnapshot: true, throwOn: { applyRemoteSnapshotJson: 'bad snapshot' } }
-        })
-        await expect(h.bridge.loadSnapshot('s1')).rejects.toMatchObject({ code: 'core_error', status: 502 })
-        await expect(h.bridge.loadSnapshot('s1')).rejects.toThrow(/applyRemoteSnapshotJson failed: bad snapshot/)
-    })
-
-    it('records first/last tool event timestamps from snapshot replay and live frames', async () => {
-        const snap = makeSnapshot({
-            recentEvents: [
-                { eventId: 't1', sessionId: 's1', epoch: 1, seq: 1, timestamp: 500, payload: { type: 'tool.started', tool: { callId: 'c1', name: 'Bash', status: 'in_progress' } } },
-                { eventId: 't2', sessionId: 's1', epoch: 1, seq: 2, timestamp: 900, payload: { type: 'tool.completed', tool: { callId: 'c1', name: 'Bash', status: 'completed', output: 'ok' } } }
-            ]
-        })
-        const h = setup({ handler: () => ({ body: snap }), core: { views: {} } })
-        await h.bridge.loadSnapshot('s1')
-        expect(h.bridge.toolTimings('s1').get('c1')).toEqual({ firstSeen: 500, lastSeen: 900, startedSeen: true })
-
-        await h.bridge.openSession('s1')
-        const socket = h.ws.sockets[0]!
-        helloAndWelcome(socket)
-        socket.receive({
-            method: 'hub.event',
-            params: {
-                sessionId: 's1',
-                event: {
-                    eventId: 't3', sessionId: 's1', epoch: 1, seq: 5, timestamp: 1_500,
-                    payload: { type: 'tool.updated', tool: { callId: 'c2', name: 'Read', status: 'in_progress' } }
+                if (req.path === '/api/v1/sessions') {
+                    if (req.query.namespace === 'page') {
+                        return {
+                            body: {
+                                sessions: [{ id: 's1', title: 'One', epoch: 1, lastSeq: 2, metadata: { tools: [{ name: 'Bash' }], slashCommands: ['/x'] } }],
+                                nextCursor: null
+                            }
+                        }
+                    }
+                    return { body: { sessions: [{ id: 's1', title: 'One', epoch: 1, lastSeq: 2, metadata: { host: 'box' } }], nextCursor: null } }
                 }
+                return { status: 404, body: {} }
             }
         })
+        await h.bridge.listSessions({ namespace: 'page' })
+        await h.bridge.listSessions()
+        expect(h.bridge.getSessionDto('s1')!.metadata).toMatchObject({ host: 'box', tools: [{ name: 'Bash' }], slashCommands: ['/x'] })
+        expect(h.bridge.patchSessionDto('s1', { title: 'Renamed' })).toMatchObject({ id: 's1', title: 'Renamed' })
+        expect(h.bridge.patchSessionDto('missing', { title: 'x' })).toBeNull()
+    })
+
+    it('dispose clears listeners, shuts the client down and makes the bridge unusable', async () => {
+        const h = setup({ handler: () => ({ body: {} }) })
+        await connectBridge(h)
+        const calls: string[] = []
+        h.bridge.onStateChange(() => calls.push('state'))
+        h.bridge.onConnectionChange(() => calls.push('conn'))
+        h.bridge.dispose()
+        h.bridge.dispose()
         await flushMicrotasks()
-        // A call first heard of after it began: when it began is not known here.
-        expect(h.bridge.toolTimings('s1').get('c2')).toEqual({ firstSeen: 1_500, lastSeen: 1_500, startedSeen: false })
-        // Returned map is a copy: mutating it cannot affect the bridge log.
-        const copy = h.bridge.toolTimings('s1')
-        copy.get('c1')!.lastSeen = 1
-        expect(h.bridge.toolTimings('s1').get('c1')!.lastSeen).toBe(900)
-        h.bridge.dispose()
+        expect(h.emulated()!.calls.filter((call) => call.fn === 'shutdown')).toHaveLength(1)
+        expect(h.emulated()!.calls.filter((call) => call.fn === 'clearListener').length).toBeGreaterThanOrEqual(1)
+        expect(h.emulated()!.calls.filter((call) => call.fn === 'free')).toHaveLength(1)
+        await expect(h.bridge.listSessions()).rejects.toMatchObject({ code: 'disposed' })
+        expect(calls).toEqual([])
     })
-})
 
-describe('a row of the list and the metadata only the page reads', () => {
-    it('keeps what the session\'s own read said of the page-only keys when a list row without them is cached', async () => {
-        const rows: Record<string, unknown>[] = [
-            { id: 's1', namespace: 'default', title: 'One', epoch: 1, lastSeq: 1, createdAt: 100, updatedAt: 200, status: 'active', metadata: { name: 'One' } },
-            { id: 's2', namespace: 'default', title: 'Two', epoch: 1, lastSeq: 0, createdAt: 150, updatedAt: 250, status: 'active', metadata: { name: 'Two' } }
-        ]
-        const handler: FakeHttpHandler = (req) => {
-            if (req.path === '/api/v1/sessions') return { body: { sessions: rows, nextCursor: null } }
-            return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
+    it('redacts the token from load failures', async () => {
+        const h = new BerryCoreBridge({
+            config: { hubBaseUrl: HUB, token: TOKEN },
+            loadClient: async () => {
+                throw new Error(`could not connect with ${TOKEN}`)
+            }
+        })
+        await expect(h.init()).rejects.toMatchObject({ code: 'core_load_failed' })
+        try {
+            await h.init()
+        } catch (error) {
+            expect(String((error as Error).message)).not.toContain(TOKEN)
+            expect(String((error as Error).message)).toContain('<redacted>')
         }
-        const { bridge } = setup({ handler })
-        // The page's own read of s1 carried what only the page reads.
-        bridge.rememberSessionDto({
-            id: 's1', namespace: 'default', title: 'One old', epoch: 1, lastSeq: 0, createdAt: 100, updatedAt: 100, status: 'active',
-            metadata: { name: 'One old', conversationHistoryPoints: { m1: true }, tools: [{ name: 'Read' }], slashCommands: ['/clear'] }
-        })
-        await bridge.listSessions({ limit: 500, archived: 'all' })
-        const s1 = bridge.getSessionDto('s1')!
-        // The row's own words for what it says; its own read's for what it leaves out.
-        expect(s1.title).toBe('One')
-        expect(s1.metadata).toEqual({
-            name: 'One',
-            conversationHistoryPoints: { m1: true },
-            tools: [{ name: 'Read' }],
-            slashCommands: ['/clear']
-        })
-        // A session never read on its own has only what the row said.
-        expect(bridge.getSessionDto('s2')!.metadata).toEqual({ name: 'Two' })
-        bridge.dispose()
-    })
-})
-
-describe('whether the page is on screen (client.visibility)', () => {
-    it('is followed from the document, told on every connection and again when it changes', async () => {
-        vi.useFakeTimers()
-        const visibility = vi.spyOn(document, 'visibilityState', 'get')
-        visibility.mockReturnValue('visible')
-        const h = setup({ handler: () => ({ body: makeSnapshot() }) })
-        await h.bridge.connect()
-        const socket1 = h.ws.sockets[0]!
-        socket1.open()
-        const hello = socket1.frames().find((frame) => frame.method === 'client.hello')!
-        // Nothing before the hub welcomed: an older hub would answer an error.
-        expect(visibilityTold(socket1)).toHaveLength(0)
-        socket1.receive({ id: hello.id, result: { hubVersion: 'hub-1', protocolVersion: 1, apiVersion: 1 } })
-        expect(visibilityTold(socket1)).toEqual([{ visible: true }])
-
-        visibility.mockReturnValue('hidden')
-        document.dispatchEvent(new Event('visibilitychange'))
-        expect(visibilityTold(socket1)).toEqual([{ visible: true }, { visible: false }])
-
-        // Changed while no connection is up: the next connection is told it.
-        visibility.mockReturnValue('visible')
-        document.dispatchEvent(new Event('visibilitychange'))
-        socket1.serverClose(1006)
-        await vi.advanceTimersByTimeAsync(500)
-        const socket2 = h.ws.sockets[1]!
-        helloAndWelcome(socket2)
-        expect(visibilityTold(socket2)).toEqual([{ visible: true }])
-
-        // The same thing is not told twice, and dispose stops following the document.
-        h.bridge.setVisibility(true)
-        expect(visibilityTold(socket2)).toHaveLength(1)
-        h.bridge.dispose()
-        visibility.mockReturnValue('hidden')
-        document.dispatchEvent(new Event('visibilitychange'))
-        visibility.mockRestore()
-    })
-
-    it('is told before anything else the page asked of a connection that was already open', async () => {
-        const h = setup({ handler: () => ({ body: makeSnapshot() }) })
-        await h.bridge.connect()
-        const socket = h.ws.sockets[0]!
-        helloAndWelcome(socket)
-        h.bridge.setVisibility(false)
-        expect(visibilityTold(socket).at(-1)).toEqual({ visible: false })
-        // Without a connection it is kept for the next one.
-        socket.serverClose(1006)
-        h.bridge.setVisibility(true)
-        expect(visibilityTold(socket).at(-1)).toEqual({ visible: false })
-        h.bridge.dispose()
     })
 })

@@ -10,13 +10,11 @@ import { resolveCoreConfig } from './config'
 import { createCoreFacade } from './facade'
 import { CoreBridgeError } from './transport'
 import {
-    createFakeCore,
-    createFakeWebSocketFactory,
     createFetchRecorder,
     createMemoryStorage,
-    wrapLoadedCore,
     type FakeHttpHandler
 } from './__fixtures__/test-doubles'
+import { createEmulatedClient } from './__fixtures__/emulated-client'
 
 const HUB = 'https://hub.test'
 const OLD = 'https://old.test'
@@ -265,14 +263,18 @@ describe('ApiClient + real CoreFacade (integration through the hook)', () => {
         }
         const recorder = createFetchRecorder(handler)
         const views: Record<string, unknown> = {}
-        const fakeCore = createFakeCore({ views })
-        const bundle = wrapLoadedCore(fakeCore)
-        const ws = createFakeWebSocketFactory()
+        const sockets: ReturnType<typeof createEmulatedClient>['sockets'] = []
         const facade = createCoreFacade({
             config,
             fetchImpl: recorder.fetchImpl,
-            webSocketFactory: ws.factory,
-            loadCore: async () => bundle.loaded,
+            loadClient: async (factory) =>
+                createEmulatedClient({
+                    hubBaseUrl: factory.hubBaseUrl,
+                    token: factory.token,
+                    fetchImpl: recorder.fetchImpl,
+                    views,
+                    sockets
+                }).client,
             storage,
             now: () => 1_111
         })
@@ -386,14 +388,18 @@ describe('ApiClient + real CoreFacade — W1.6 legacy methods', () => {
             return { status: 404, body: { error: { code: 'not_found', message: 'no' } } }
         }
         const recorder = createFetchRecorder(handler)
-        const fakeCore = createFakeCore({ views: {} })
-        const bundle = wrapLoadedCore(fakeCore)
-        const ws = createFakeWebSocketFactory()
+        const sockets: ReturnType<typeof createEmulatedClient>['sockets'] = []
         const facade = createCoreFacade({
             config,
             fetchImpl: recorder.fetchImpl,
-            webSocketFactory: ws.factory,
-            loadCore: async () => bundle.loaded,
+            loadClient: async (factory) =>
+                createEmulatedClient({
+                    hubBaseUrl: factory.hubBaseUrl,
+                    token: factory.token,
+                    fetchImpl: recorder.fetchImpl,
+                    views: {},
+                    sockets
+                }).client,
             storage,
             now: () => 2_222
         })

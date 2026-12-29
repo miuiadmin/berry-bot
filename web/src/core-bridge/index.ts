@@ -95,10 +95,22 @@ export interface BridgeConnectionInfo {
     lastError: string | null
 }
 
+/** Config the bridge hands the client factory (tests) or the wasm client. */
+export interface BerryClientFactoryConfig {
+    hubBaseUrl: string
+    token: string
+    /** WS endpoint without the token (the client appends `?token=`). */
+    wsUrl: string
+    clientVersion: string
+    reconnectBaseDelayMs: number
+    snapshotEventLimit: number
+    wsPingIntervalMs?: number
+}
+
 export interface BerryCoreBridgeOptions {
     config: BerryCoreBridgeConfig
     /** Client handle factory (tests). Defaults to loading the wasm module and creating `BerryClientWasm`. */
-    loadClient?: () => Promise<ClientHandle>
+    loadClient?: (config: BerryClientFactoryConfig) => Promise<ClientHandle>
     /** Loader options for the default wasm module load (tests: importModule/init/wasmUrl). */
     wasm?: LoadBerryClientModuleOptions
     reconnect?: BridgeReconnectOptions
@@ -336,8 +348,9 @@ export class BerryCoreBridge {
 
     private readonly hubOrigin: string
     private readonly token: string
-    private readonly loadClient: () => Promise<ClientHandle>
+    private readonly loadClient: (config: BerryClientFactoryConfig) => Promise<ClientHandle>
     private readonly snapshotEventLimit: number
+    private readonly wsPingIntervalMs: number | undefined
     private readonly now: () => number
 
     private client: ClientHandle | null = null
@@ -388,6 +401,8 @@ export class BerryCoreBridge {
     private listWantedNamespace: string | null = null
     private listScopeAcked = false
     private pageVisible: boolean | null = null
+    /** The value last handed to the client (same value twice is not told twice). */
+    private visibilityTold: boolean | null = null
     private onDocumentVisibility: (() => void) | null = null
 
     // Notifications from the wasm listener are queued and dispatched in a
@@ -408,29 +423,43 @@ export class BerryCoreBridge {
         this.token = token
         this.config = Object.freeze({ hubBaseUrl: hubOrigin, token })
         this.snapshotEventLimit = options.snapshotEventLimit ?? DEFAULT_SNAPSHOT_EVENT_LIMIT
+        this.wsPingIntervalMs = options.wsPingIntervalMs
         this.now = options.now ?? (() => Date.now())
-        this.loadClient = options.loadClient ?? (() => this.createDefaultClient(options))
+        this.loadClient = options.loadClient ?? ((config) => this.createDefaultClient(config, options.wasm ?? {}))
         this.watchDocumentVisibility()
     }
 
     /** Load the wasm module and create the browser client (with localStorage). */
-    private async createDefaultClient(options: BerryCoreBridgeOptions): Promise<ClientHandle> {
-        const loaded = await loadBerryClientModule({
-            ...(options.wasm ?? {})
-        })
+    private async createDefaultClient(
+        factory: BerryClientFactoryConfig,
+        wasm: LoadBerryClientModuleOptions
+    ): Promise<ClientHandle> {
+        const loaded = await loadBerryClientModule(wasm)
         this.protocolVersion = loaded.protocolVersion
         this.apiVersion = loaded.apiVersion
         const config = {
-            httpUrl: this.hubOrigin,
-            wsUrl: deriveClientWsUrl(this.hubOrigin),
-            clientToken: this.token,
-            clientVersion: CORE_BRIDGE_CLIENT_VERSION,
-            reconnectBaseDelayMs: options.reconnect?.baseDelayMs ?? DEFAULT_RECONNECT_BASE_MS,
-            snapshotEventLimit: Math.min(MAX_SNAPSHOT_EVENT_LIMIT, Math.max(1, Math.trunc(this.snapshotEventLimit))),
-            ...(options.wsPingIntervalMs !== undefined ? { wsPingIntervalMs: options.wsPingIntervalMs } : {})
+            httpUrl: factory.hubBaseUrl,
+            wsUrl: factory.wsUrl,
+            clientToken: factory.token,
+            clientVersion: factory.clientVersion,
+            reconnectBaseDelayMs: factory.reconnectBaseDelayMs,
+            snapshotEventLimit: factory.snapshotEventLimit,
+            ...(factory.wsPingIntervalMs !== undefined ? { wsPingIntervalMs: factory.wsPingIntervalMs } : {})
         }
-        const prefix = `berry_client_v1:${shortHash(`${this.hubOrigin}|${this.token}`)}`
+        const prefix = `berry_client_v1:${shortHash(`${factory.hubBaseUrl}|${factory.token}`)}`
         return loaded.module.BerryClientWasm.withLocalStorage(JSON.stringify(config), prefix)
+    }
+
+    private factoryConfig(): BerryClientFactoryConfig {
+        return {
+            hubBaseUrl: this.hubOrigin,
+            token: this.token,
+            wsUrl: deriveClientWsUrl(this.hubOrigin),
+            clientVersion: CORE_BRIDGE_CLIENT_VERSION,
+            reconnectBaseDelayMs: DEFAULT_RECONNECT_BASE_MS,
+            snapshotEventLimit: Math.min(MAX_SNAPSHOT_EVENT_LIMIT, Math.max(1, Math.trunc(this.snapshotEventLimit))),
+            ...(this.wsPingIntervalMs !== undefined ? { wsPingIntervalMs: this.wsPingIntervalMs } : {})
+        }
     }
 
     // -- lifecycle ----------------------------------------------------------
@@ -467,7 +496,7 @@ export class BerryCoreBridge {
         }
         this.initPromise = (async () => {
             try {
-                const client = await this.loadClient()
+                const client = await this.loadClient(this.factoryConfig())
                 if (!client) {
                     throw new CoreBridgeError('Client loader returned no handle', { code: 'core_load_failed' })
                 }
@@ -479,6 +508,7 @@ export class BerryCoreBridge {
                 this.client = client
                 this.registerClientListener(client)
                 if (this.pageVisible !== null) {
+                    this.visibilityTold = this.pageVisible
                     void client.setVisibility(this.pageVisible).catch(() => { /* sent on connect anyway */ })
                 }
             } catch (error) {
@@ -662,6 +692,8 @@ export class BerryCoreBridge {
      */
     setVisibility(visible: boolean): void {
         this.pageVisible = visible
+        if (this.visibilityTold === visible) return
+        this.visibilityTold = visible
         if (this.client) {
             void this.client.setVisibility(visible).catch(() => { /* hub ignores visibility */ })
         }
@@ -741,6 +773,9 @@ export class BerryCoreBridge {
                     ? record.message
                     : 'WebSocket closed'
                 this.lastError = this.redact(message)
+                // Subscriptions are connection-scoped: nothing is acknowledged
+                // until the hub says so on the next connection.
+                this.listScopeAcked = false
                 if (!this.wantConnected) {
                     this.setConnectionState('disconnected')
                     return
@@ -816,7 +851,6 @@ export class BerryCoreBridge {
     }
 
     private onWelcome(record: Record<string, unknown>): void {
-        const wasConnected = this.hadConnected
         const attempts = this.reconnectAttempt
         this.hadConnected = true
         this.reconnectAttempt = 0
@@ -828,7 +862,6 @@ export class BerryCoreBridge {
         this.setConnectionState('connected')
         if (attempts > 0) recordWebDiagnostic('ws_reconnected', attempts, { attempts })
         void this.flushPendingSubscribes()
-        if (!wasConnected && this.listWants > 0) this.sendScopeSubscribe()
     }
 
     private async flushPendingSubscribes(): Promise<void> {
@@ -960,7 +993,7 @@ export class BerryCoreBridge {
             limit: Math.min(500, Math.max(1, limitRaw))
         }
         if (typeof options.namespace === 'string' && options.namespace.length > 0) query.namespace = options.namespace
-        if (options.archived && options.archived !== 'all') query.archived = options.archived
+        if (options.archived) query.archived = options.archived
         if (typeof options.pinned === 'boolean') query.pinned = options.pinned ? 'true' : 'false'
         return query
     }
@@ -1148,6 +1181,7 @@ export class BerryCoreBridge {
             outcomeBytes = raw.length
             outcome = parseJsonRecord(raw, 'snapshot outcome')
         } catch (error) {
+            if (isCoreBridgeError(error)) throw error
             // The core rejected the snapshot because the REST snapshot
             // described another session: report it the way the old bridge did.
             const message = errorMessage(error)
@@ -1158,7 +1192,11 @@ export class BerryCoreBridge {
                     cause: error
                 })
             }
-            if (isCoreBridgeError(error)) throw error
+            // An HTTP failure keeps its status and protocol error code.
+            const status = typeof (error as { status?: unknown } | null)?.status === 'number'
+                ? (error as { status: number }).status
+                : 0
+            if (status > 0) throw mapClientError(error)
             throw new CoreBridgeError(`Snapshot load failed for ${sessionId}: ${this.redact(message)}`, {
                 status: 0,
                 code: 'snapshot_load_failed',
@@ -1388,7 +1426,7 @@ export class BerryCoreBridge {
         const raw = await client.respondPermission(
             sessionId,
             requestId,
-            optionId === undefined ? null : optionId,
+            optionId === undefined ? undefined : optionId,
             options.payload === undefined ? null : JSON.stringify(options.payload),
             typeof options.commandId === 'string' && options.commandId.length > 0 ? options.commandId : null
         ).catch((error) => {

@@ -2,7 +2,7 @@
 //! exact REST paths/bodies/headers, error mapping (409 runner_unavailable),
 //! WS frame flow and the `BerryClient` read loop. No MySQL / real hub needed.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -10,15 +10,17 @@ use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::sse::{Event as SseEvent, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
+use berry_client_core::rest::{SessionListPage, SessionListQuery};
 use berry_client_core::*;
 use berry_protocol::{
-    BerryEvent, CreateSessionRequest, EventBatchKind, EventCursor, GoalCommandRequest, HubHello,
-    PatchSessionRequest, PlanResponseRequest, SessionDto, SetSessionModeRequest,
+    AttachmentRef, BerryEvent, CreateSessionRequest, EventBatchKind, EventCursor,
+    GoalCommandRequest, HubHello, PatchSessionRequest, PlanResponseRequest, SessionDto,
+    SetSessionModeRequest,
 };
 use serde_json::{Value, json};
 
@@ -41,6 +43,12 @@ struct FakeHubState {
     drop_now: tokio::sync::Notify,
     /// Sessions whose next N prompt requests fail with 409 runner_unavailable.
     prompt_fail_remaining: Mutex<HashMap<String, usize>>,
+    /// Scenario sessions whose initial WS notice was already sent.
+    ws_scenarios_seen: Mutex<HashSet<String>>,
+    /// `client.subscribe {scope:"namespace"}` namespaces received on WS.
+    ws_scope_subscribes: Mutex<Vec<Option<String>>>,
+    /// `client.visibility` values received on WS.
+    ws_visibility: Mutex<Vec<bool>>,
 }
 
 impl FakeHubState {
@@ -287,17 +295,35 @@ async fn list_sessions(
     uri: Uri,
     headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
-) -> Json<Value> {
+) -> Response {
     state.record("GET", &uri, &headers, "");
-    let title = format!(
+    let etag = "\"sessions-v1\"";
+    if headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        == Some(etag)
+    {
+        return (StatusCode::NOT_MODIFIED, [(header::ETAG, etag)]).into_response();
+    }
+    let mut title = format!(
         "ns={};limit={}",
         query.get("namespace").cloned().unwrap_or_default(),
         query.get("limit").cloned().unwrap_or_default()
     );
-    Json(json!({
-        "sessions": [session_dto("sess_1", Some(title))],
-        "nextCursor": null
-    }))
+    if let Some(archived) = query.get("archived") {
+        title.push_str(&format!(";archived={archived}"));
+    }
+    if let Some(pinned) = query.get("pinned") {
+        title.push_str(&format!(";pinned={pinned}"));
+    }
+    (
+        [(header::ETAG, etag)],
+        Json(json!({
+            "sessions": [session_dto("sess_1", Some(title))],
+            "nextCursor": null
+        })),
+    )
+        .into_response()
 }
 
 async fn get_session(
@@ -1426,6 +1452,28 @@ async fn handle_ws(state: Arc<FakeHubState>, mut socket: WebSocket) {
                 }
             }
             "client.subscribe" => {
+                if params.get("scope").and_then(Value::as_str) == Some("namespace") {
+                    let namespace = params
+                        .get("namespace")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    state
+                        .ws_scope_subscribes
+                        .lock()
+                        .unwrap()
+                        .push(namespace.clone());
+                    let ack = json!({"scope": "namespace", "namespace": namespace});
+                    if let Some(id) = id {
+                        let _ = ws_send(&mut socket, json!({"id": id, "result": ack})).await;
+                    } else {
+                        let _ = ws_send(
+                            &mut socket,
+                            json!({"method": "hub.subscribed", "params": ack}),
+                        )
+                        .await;
+                    }
+                    continue;
+                }
                 let session_id = params
                     .get("sessionId")
                     .and_then(Value::as_str)
@@ -1452,7 +1500,12 @@ async fn handle_ws(state: Arc<FakeHubState>, mut socket: WebSocket) {
                     )
                     .await;
                 }
-                if session_id == "sess_snap" {
+                let first_scenario = state
+                    .ws_scenarios_seen
+                    .lock()
+                    .unwrap()
+                    .insert(session_id.clone());
+                if session_id == "sess_snap" && first_scenario {
                     let _ = ws_send(
                         &mut socket,
                         json!({
@@ -1461,7 +1514,21 @@ async fn handle_ws(state: Arc<FakeHubState>, mut socket: WebSocket) {
                         }),
                     )
                     .await;
-                } else {
+                } else if session_id == "sess_gap" && first_scenario {
+                    // seq 1 then seq 3: the core sees a log hole (seq_gap) and resyncs.
+                    let first = sample_event_value(&session_id, "evt_gap_1", 1, 1);
+                    let third = sample_event_delta(&session_id, "evt_gap_3", 1, 3, 0, "x");
+                    let _ = ws_send(
+                        &mut socket,
+                        json!({"method": "hub.event", "params": {"sessionId": session_id, "event": first}}),
+                    )
+                    .await;
+                    let _ = ws_send(
+                        &mut socket,
+                        json!({"method": "hub.event", "params": {"sessionId": session_id, "event": third}}),
+                    )
+                    .await;
+                } else if session_id != "sess_snap" && session_id != "sess_gap" {
                     let event = sample_event_value(&session_id, "evt_ws_1", 1, 1);
                     let _ = ws_send(
                         &mut socket,
@@ -1474,6 +1541,11 @@ async fn handle_ws(state: Arc<FakeHubState>, mut socket: WebSocket) {
                 let _ = ws_send(&mut socket, json!({"method": "hub.pong", "params": {}})).await;
                 if let Some(id) = id {
                     let _ = ws_send(&mut socket, json!({"id": id, "result": {"ok": true}})).await;
+                }
+            }
+            "client.visibility" => {
+                if let Some(visible) = params.get("visible").and_then(Value::as_bool) {
+                    state.ws_visibility.lock().unwrap().push(visible);
                 }
             }
             "client.unsubscribe" => {
@@ -1977,24 +2049,45 @@ async fn berry_client_connect_ws_applies_events_and_snapshot_required() {
     assert_eq!(view.streams[0].stream_id, "s1");
     assert_eq!(view.streams[0].text, "hello");
 
-    // hub.snapshot-required -> needs_resync + NeedsResync notification.
+    // hub.snapshot-required for a subscribed session: the core flags
+    // `needs_resync`, fetches the snapshot itself and re-subscribes from the
+    // snapshot's cursor. (The fake hub sends the notice once per session.)
     client
         .open_session("sess_snap", None)
         .await
         .expect("open_session snap");
-    wait_until("sess_snap needs_resync", || async {
-        client
-            .session_view("sess_snap")
-            .await
-            .map(|view| view.needs_resync)
-            .unwrap_or(false)
+    wait_until("sess_snap auto resynced", || async {
+        let view = client.session_view("sess_snap").await;
+        let resubscribed = _state.subscribes().len() >= 2;
+        view.map(|view| {
+            !view.needs_resync && view.cursor == Some(EventCursor::new(2, 3)) && resubscribed
+        })
+        .unwrap_or(false)
     })
     .await;
-    let snap_view = client.session_view("sess_snap").await.unwrap();
-    assert_eq!(
-        snap_view.resync_reason.as_deref(),
-        Some("cursor_out_of_range")
-    );
+    {
+        let snap_view = client.session_view("sess_snap").await.unwrap();
+        assert!(!snap_view.needs_resync);
+        assert_eq!(snap_view.cursor, Some(EventCursor::new(2, 3)));
+        let snapshot_fetches: Vec<RecordedRequest> = _state
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|rec| rec.method == "GET" && rec.uri.contains("/snapshot"))
+            .cloned()
+            .collect();
+        assert!(
+            snapshot_fetches
+                .iter()
+                .any(|rec| rec.uri.contains("/api/v1/sessions/sess_snap/snapshot")),
+            "auto resync fetched the snapshot: {snapshot_fetches:?}"
+        );
+        let subscribes = _state.subscribes();
+        let (resub_sid, resub_after) = subscribes.last().unwrap();
+        assert_eq!(resub_sid, "sess_snap");
+        assert_eq!(resub_after, &json!({"epoch": 2, "seq": 3}));
+    }
 
     // Connection state reflects the hub.welcome handshake.
     let snapshot = client.snapshot().await;
@@ -2003,7 +2096,9 @@ async fn berry_client_connect_ws_applies_events_and_snapshot_required() {
     assert_eq!(snapshot.connection.protocol_version, Some(1));
     assert_eq!(snapshot.connection.api_version, Some(1));
 
-    // Notifications recorded: HubFrame + Connected + StateChanges.
+    // Notifications recorded: HubFrame + Connected; a live hub.event arrives
+    // as `Event` with its changes (not as a separate StateChanges), while
+    // snapshot/auto-resync paths still report StateChanges.
     {
         let got = seen.lock().unwrap();
         assert!(got.iter().any(|n| matches!(
@@ -2017,15 +2112,25 @@ async fn berry_client_connect_ws_applies_events_and_snapshot_required() {
         );
         assert!(got.iter().any(|n| matches!(
             n,
+            ClientNotification::Event { session_id, changes, .. }
+                if session_id == "sess_ws"
+                    && changes.iter().any(|c| matches!(c, StateChange::StreamDelta { .. }))
+        )));
+        assert!(!got.iter().any(|n| matches!(
+            n,
             ClientNotification::StateChanges { changes }
-                if changes.iter().any(|c| matches!(c, StateChange::StreamDelta { .. }))
+                if changes.iter().any(|c| matches!(
+                    c,
+                    StateChange::StreamDelta { session_id, .. } if session_id == "sess_ws"
+                ))
         )));
         assert!(got.iter().any(|n| matches!(
             n,
             ClientNotification::StateChanges { changes }
                 if changes.iter().any(|c| matches!(
                     c,
-                    StateChange::NeedsResync { reason, .. } if reason == "cursor_out_of_range"
+                    StateChange::NeedsResync { reason, session_id }
+                        if session_id == "sess_snap" && reason == "cursor_out_of_range"
                 ))
         )));
     }
@@ -2045,6 +2150,223 @@ async fn berry_client_connect_ws_applies_events_and_snapshot_required() {
         ClientError::NotConnected
     ));
 
+    server.abort();
+}
+
+// ---------------------------------------------------------------------------
+// Web-parity features: auto resync, scope + visibility, filtered list, prompt
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn berry_client_ws_log_gap_auto_resyncs_and_reports_the_gap() {
+    let (base, state, server) = spawn_fake_hub().await;
+    let ws_url = format!("{}/ws/v1/client", base.replacen("http://", "ws://", 1));
+    let client = BerryClient::new(BerryClientConfig::new(
+        base,
+        ws_url,
+        Some("test-token".to_string()),
+    ));
+    let seen: Arc<Mutex<Vec<ClientNotification>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    client.set_listener(move |notification| {
+        sink.lock().unwrap().push(notification);
+    });
+    client.connect_ws().await.expect("connect_ws");
+    client
+        .open_session("sess_gap", None)
+        .await
+        .expect("open_session sess_gap");
+    wait_until("sess_gap resynced after seq gap", || async {
+        client
+            .session_view("sess_gap")
+            .await
+            .map(|view| {
+                !view.needs_resync
+                    && view.cursor == Some(EventCursor::new(2, 3))
+                    && state.subscribes().len() >= 2
+            })
+            .unwrap_or(false)
+    })
+    .await;
+    {
+        let subscribes = state.subscribes();
+        let (sid, after) = subscribes.last().unwrap();
+        assert_eq!(sid, "sess_gap");
+        assert_eq!(after, &json!({"epoch": 2, "seq": 3}));
+    }
+    {
+        let got = seen.lock().unwrap();
+        assert!(got.iter().any(|n| matches!(
+            n,
+            ClientNotification::Event { session_id, changes, .. }
+                if session_id == "sess_gap"
+                    && changes.iter().any(|c| matches!(
+                        c,
+                        StateChange::NeedsResync { reason, .. }
+                            if reason.starts_with("seq_gap")
+                    ))
+        )));
+        // The stream-desync style reasons never trigger a resync on their own;
+        // this one is a real log hole, so the snapshot was fetched.
+        let snapshot_fetches: Vec<RecordedRequest> = state
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|rec| rec.method == "GET" && rec.uri.contains("/snapshot"))
+            .cloned()
+            .collect();
+        assert!(
+            snapshot_fetches
+                .iter()
+                .any(|rec| rec.uri.contains("/api/v1/sessions/sess_gap/snapshot"))
+        );
+    }
+    client.disconnect_ws().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn berry_client_scope_subscription_and_visibility_replay_after_reconnect() {
+    let (base, state, server) = spawn_fake_hub().await;
+    let ws_url = format!("{}/ws/v1/client", base.replacen("http://", "ws://", 1));
+    let config = BerryClientConfig::new(base, ws_url, Some("test-token".to_string()))
+        .with_reconnect_base_delay_ms(10);
+    let client = BerryClient::new(config);
+    let seen: Arc<Mutex<Vec<ClientNotification>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    client.set_listener(move |notification| {
+        sink.lock().unwrap().push(notification);
+    });
+    client
+        .connect_ws_with_reconnect()
+        .await
+        .expect("connect_ws_with_reconnect");
+    client
+        .subscribe_namespace(Some("team"))
+        .await
+        .expect("subscribe_namespace");
+    client.set_visibility(false).await.expect("set_visibility");
+
+    wait_until("scope ack + visibility recorded", || async {
+        state.ws_scope_subscribes.lock().unwrap().len() == 1
+            && state.ws_visibility.lock().unwrap().len() == 1
+    })
+    .await;
+    assert_eq!(
+        state.ws_scope_subscribes.lock().unwrap().as_slice(),
+        &[Some("team".to_string())]
+    );
+    assert_eq!(state.ws_visibility.lock().unwrap().as_slice(), &[false]);
+    wait_until("ScopeSubscribed notification", || async {
+        seen.lock().unwrap().iter().any(|n| matches!(
+            n,
+            ClientNotification::ScopeSubscribed { namespace } if namespace.as_deref() == Some("team")
+        ))
+    })
+    .await;
+
+    // Reconnect: both connection-scoped notifications are re-sent.
+    state.drop_open_ws();
+    wait_until("scope + visibility replayed after reconnect", || async {
+        state.ws_connections.load(Ordering::SeqCst) >= 2
+            && state.ws_scope_subscribes.lock().unwrap().len() >= 2
+            && state.ws_visibility.lock().unwrap().len() >= 2
+    })
+    .await;
+    assert_eq!(
+        state.ws_scope_subscribes.lock().unwrap().as_slice(),
+        &[Some("team".to_string()), Some("team".to_string())]
+    );
+    assert_eq!(
+        state.ws_visibility.lock().unwrap().as_slice(),
+        &[false, false]
+    );
+
+    client.unsubscribe_namespace().await.expect("unsubscribe");
+    client.disconnect_ws().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn berry_client_list_sessions_filtered_query_etag_and_304() {
+    let (base, state, server) = spawn_fake_hub().await;
+    let client = BerryClient::new(BerryClientConfig::new(
+        base,
+        "ws://127.0.0.1:1/ws/v1/client",
+        Some("test-token".to_string()),
+    ));
+    let page: SessionListPage = client
+        .list_sessions_filtered(SessionListQuery {
+            namespace: Some("team".to_string()),
+            limit: Some(5),
+            archived: Some("exclude".to_string()),
+            pinned: Some("true".to_string()),
+            if_none_match: None,
+        })
+        .await
+        .expect("list_sessions_filtered");
+    assert!(!page.not_modified);
+    assert_eq!(page.etag.as_deref(), Some("\"sessions-v1\""));
+    let data = page.data.expect("data");
+    assert_eq!(
+        data.sessions[0].title.as_deref(),
+        Some("ns=team;limit=5;archived=exclude;pinned=true")
+    );
+    let uri = state.last().uri;
+    assert!(uri.contains("limit=5"), "{uri}");
+    assert!(uri.contains("namespace=team"), "{uri}");
+    assert!(uri.contains("archived=exclude"), "{uri}");
+    assert!(uri.contains("pinned=true"), "{uri}");
+
+    let page = client
+        .list_sessions_filtered(SessionListQuery {
+            if_none_match: page.etag.clone(),
+            ..SessionListQuery::default()
+        })
+        .await
+        .expect("conditional list");
+    assert!(page.not_modified);
+    assert_eq!(page.etag.as_deref(), Some("\"sessions-v1\""));
+    assert!(page.data.is_none());
+    server.abort();
+}
+
+#[tokio::test]
+async fn berry_client_send_prompt_with_command_id_and_attachments() {
+    let (base, state, server) = spawn_fake_hub().await;
+    let client = BerryClient::new(BerryClientConfig::new(
+        base,
+        "ws://127.0.0.1:1/ws/v1/client",
+        Some("test-token".to_string()),
+    ));
+    let ack = client
+        .send_prompt_with(
+            "sess_1",
+            "look at this",
+            Some("cm_attach"),
+            Some("cmd_attach"),
+            Some(vec![AttachmentRef {
+                file_id: "file_1".to_string(),
+                filename: Some("a.txt".to_string()),
+                mime: Some("text/plain".to_string()),
+                size: Some(3),
+                download_token: None,
+            }]),
+        )
+        .await
+        .expect("send_prompt_with");
+    assert_eq!(ack.client_message_id.as_deref(), Some("cm_attach"));
+    let rec = state.last();
+    assert_eq!(rec.method, "POST");
+    assert_eq!(rec.uri, "/api/v1/sessions/sess_1/prompt");
+    let body: Value = serde_json::from_str(&rec.body).unwrap();
+    assert_eq!(body["prompt"], "look at this");
+    assert_eq!(body["clientMessageId"], "cm_attach");
+    assert_eq!(body["commandId"], "cmd_attach");
+    assert_eq!(body["attachments"][0]["fileId"], "file_1");
+    assert_eq!(body["attachments"][0]["filename"], "a.txt");
+    assert_eq!(body["attachments"][0]["size"], 3);
     server.abort();
 }
 
@@ -3716,7 +4038,11 @@ async fn rest_client_respond_question_round_trip_and_error_mapping() {
             "/api/v1/sessions/sess_1/questions/q%2Fwith%20space"
         );
         let body: Value = serde_json::from_str(&rec.body).unwrap();
-        assert_eq!(body, json!({}), "all optional fields omitted");
+        assert_eq!(
+            body,
+            json!({"answers": null}),
+            "decline sends answers: null"
+        );
     }
 
     // 409 runner_unavailable -> RunnerUnavailable.

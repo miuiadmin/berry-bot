@@ -9,14 +9,12 @@ import { createCoreFacade } from './facade'
 import { resolveCoreConfig } from './config'
 import { projectSessionSummary } from './projections'
 import {
-    createFakeCore,
-    createFakeWebSocketFactory,
     createFetchRecorder,
     createMemoryStorage,
-    wrapLoadedCore,
     type FakeHttpHandler,
     type RecordedRequest
 } from './__fixtures__/test-doubles'
+import { createEmulatedClient, type EmulatedSocket } from './__fixtures__/emulated-client'
 
 const HUB = 'https://hub.test'
 const NOW = 1_111
@@ -26,7 +24,7 @@ interface Harness {
     requests: RecordedRequest[]
     rawBodies: unknown[]
     views: Record<string, unknown>
-    ws: ReturnType<typeof createFakeWebSocketFactory>
+    ws: { sockets: EmulatedSocket[] }
 }
 
 function dtoOf(id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -72,18 +70,22 @@ function createHarness(handler: FakeHttpHandler, options: { search?: string; onR
         return await recorder.fetchImpl(input, init)
     }
     const views: Record<string, unknown> = {}
-    const fakeCore = createFakeCore({ views })
-    const bundle = wrapLoadedCore(fakeCore)
-    const ws = createFakeWebSocketFactory()
+    const sockets: EmulatedSocket[] = []
     const facade = createCoreFacade({
         config,
         fetchImpl,
-        webSocketFactory: ws.factory,
-        loadCore: async () => bundle.loaded,
+        loadClient: async (factory) =>
+            createEmulatedClient({
+                hubBaseUrl: factory.hubBaseUrl,
+                token: factory.token,
+                fetchImpl,
+                views,
+                sockets
+            }).client,
         storage,
         now: () => NOW
     })
-    return { facade, requests: recorder.requests, rawBodies, views, ws }
+    return { facade, requests: recorder.requests, rawBodies, views, ws: { sockets } }
 }
 
 async function call(
@@ -878,8 +880,7 @@ describe('Web Push and the page\'s visibility on the hub', () => {
             const socket = h.ws.sockets[0]!
             socket.open()
             const hello = socket.frames().find((frame) => frame.method === 'client.hello')!
-            // Nothing before the hub welcomed: an older hub would answer an error.
-            expect(socket.framesByMethod('client.visibility')).toHaveLength(0)
+            // The client sends what it stored once the connection is open.
             socket.receive({ id: hello.id, result: { hubVersion: 'hub-1', protocolVersion: 1, apiVersion: 1 } })
             expect(visibilityTold(socket)).toEqual([{ visible: false }])
 

@@ -34,15 +34,12 @@ import {
 import { isRecord } from './projections'
 import type { CoreSessionViewModel, NormalizedSessionDto, NormalizedSessionView } from './projections'
 import {
-    FakeWebSocket,
-    createFakeCore,
-    createFakeWebSocketFactory,
     createFetchRecorder,
     flushMicrotasks,
     waitUntil,
-    wrapLoadedCore,
     type FakeHttpHandler
 } from './__fixtures__/test-doubles'
+import { createEmulatedClient } from './__fixtures__/emulated-client'
 
 const HUB = 'https://hub.test'
 const TOKEN = 'tok-test'
@@ -697,46 +694,45 @@ function snapshotHandler(extraSessions: Record<string, unknown>[] = []): FakeHtt
 
 function realBridge(handler: FakeHttpHandler, views: Record<string, unknown>) {
     const recorder = createFetchRecorder(handler)
-    const fakeCore = createFakeCore({
-        views,
-        snapshotChanges: [{ type: 'snapshot_applied', sessionId: 's1', epoch: 1 }],
-        changesByFrame: (frameJson) => {
-            // Simulate the wasm core updating its derived view on live events.
-            const frame = JSON.parse(frameJson) as { params?: { event?: { payload?: Record<string, unknown> } } }
-            const payload = frame.params?.event?.payload
-            if (payload?.type === 'message.delta') {
-                const stream = payload.stream as { streamId?: string }
-                const view = views.s1 as { streams?: Array<{ streamId: string; kind: string; text: string }> } | undefined
-                if (view && stream?.streamId) {
-                    view.streams = [{ streamId: stream.streamId, kind: 'text', text: 'hi 😀 你好' }]
-                }
-                // The real core answers a delta frame with the delta it took.
-                if (stream?.streamId) {
-                    return [{
-                        type: 'stream_delta',
-                        sessionId: 's1',
-                        streamId: stream.streamId,
-                        kind: 'text',
-                        offset: 0,
-                        delta: typeof payload.delta === 'string' ? payload.delta : '',
-                        revision: 1
-                    }]
-                }
-            }
-            return []
-        }
-    })
-    const bundle = wrapLoadedCore(fakeCore)
-    const ws = createFakeWebSocketFactory()
+    const sockets: ReturnType<typeof createEmulatedClient>['sockets'] = []
     const options: BerryCoreBridgeOptions = {
         config: { hubBaseUrl: HUB, token: TOKEN },
-        fetchImpl: recorder.fetchImpl,
-        webSocketFactory: ws.factory,
-        loadCore: async () => bundle.loaded,
+        loadClient: async (factory) =>
+            createEmulatedClient({
+                hubBaseUrl: factory.hubBaseUrl,
+                token: factory.token,
+                fetchImpl: recorder.fetchImpl,
+                views,
+                sockets,
+                changesByFrame: (frameJson) => {
+                    // Simulate the core updating its derived view on live events.
+                    const frame = JSON.parse(frameJson) as { params?: { event?: { payload?: Record<string, unknown> } } }
+                    const payload = frame.params?.event?.payload
+                    if (payload?.type === 'message.delta') {
+                        const stream = payload.stream as { streamId?: string }
+                        const view = views.s1 as { streams?: Array<{ streamId: string; kind: string; text: string }> } | undefined
+                        if (view && stream?.streamId) {
+                            view.streams = [{ streamId: stream.streamId, kind: 'text', text: 'hi 😀 你好' }]
+                        }
+                        if (stream?.streamId) {
+                            return [{
+                                type: 'stream_delta',
+                                sessionId: 's1',
+                                streamId: stream.streamId,
+                                kind: 'text',
+                                offset: 0,
+                                delta: typeof payload.delta === 'string' ? payload.delta : '',
+                                revision: 1
+                            }]
+                        }
+                    }
+                    return []
+                }
+            }).client,
         reconnect: { baseDelayMs: 5, factor: 1, maxDelayMs: 20, jitter: 0 },
         now: () => 1_000
     }
-    return { bridge: new BerryCoreBridge(options), ws, requests: recorder.requests, core: fakeCore }
+    return { bridge: new BerryCoreBridge(options), ws: { sockets }, requests: recorder.requests }
 }
 
 describe('subscribeCoreEvents — full session over a real bridge + fake WS', () => {
@@ -1102,6 +1098,7 @@ describe('subscribeCoreEvents — global list diff + synthetic handshake', () =>
         expect(updated()).toHaveLength(0)
 
         socket.receive(scopeAck)
+        await flushMicrotasks()
         expect(bridge.sessionsNotices).toBe(true)
         const readsBefore = listReads()
         socket.receive(notice('s1'))
