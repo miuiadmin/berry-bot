@@ -973,6 +973,43 @@ impl BerryClient {
     }
 
     /// `GET /api/v1/sessions/:id/snapshot?limit=`
+    /// Wave 2/5 light snapshot sync (`GET /api/v1/sessions/{id}/snapshot?light=1`,
+    /// < 50 KB state header; transcript history is loaded via `/timeline`).
+    pub async fn sync_from_snapshot_light(
+        &self,
+        session_id: &str,
+    ) -> Result<SnapshotSyncOutcome, ClientError> {
+        let snapshot = self.inner.rest.fetch_snapshot_light(session_id).await?;
+        let (changes, applied) = {
+            let mut state = self.inner.state.write().await;
+            apply_remote_snapshot(&mut state, session_id, &snapshot)
+                .map_err(|err| ClientError::Protocol(err.to_string()))?
+        };
+        if self.inner.has_storage() {
+            let session = {
+                self.inner
+                    .state
+                    .read()
+                    .await
+                    .sessions
+                    .get(session_id)
+                    .cloned()
+            };
+            if let Some(session) = session {
+                self.inner.persist_session(&session);
+            }
+        }
+        self.inner.notify_changes(changes.clone());
+        Ok(SnapshotSyncOutcome {
+            session: snapshot.session,
+            cursor: snapshot.cursor,
+            recent_events: snapshot.recent_events,
+            state: snapshot.state,
+            changes,
+            applied,
+        })
+    }
+
     pub async fn fetch_snapshot(
         &self,
         session_id: &str,

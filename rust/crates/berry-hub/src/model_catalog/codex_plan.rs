@@ -7,7 +7,41 @@
 use berry_protocol::{CodexLaunch, ModelLaunchPlan};
 
 use super::Snapshot;
-use super::plan::{CatalogPlan, PlanInput};
+use super::plan::{CatalogPlan, PickerRow, PlanInput};
+
+/// Track 3-A: build picker rows for `GET /api/v1/models?agent=codex` so every
+/// catalogued Codex gateway model is selectable as `<sourceId>:<model>`.
+pub(crate) fn codex_picker_rows(snap: &Snapshot, current_model: Option<&str>) -> Vec<PickerRow> {
+    let mut rows = Vec::new();
+    for entry in &snap.sources {
+        if entry.source.codex.is_none() {
+            continue;
+        }
+        let sid = &entry.source.id;
+        for model in snap.models.iter().filter(|m| &m.source_id == sid) {
+            let value = format!("{sid}:{}", model.model);
+            let is_current = current_model.is_some_and(|c| c == value || c == model.model);
+            let name = model
+                .name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&model.model)
+                .to_string();
+            rows.push(PickerRow {
+                value,
+                name,
+                source_id: Some(sid.clone()),
+                source_name: Some(entry.source.name.clone()),
+                available: true,
+                unavailable_reason: None,
+                is_current,
+                efforts: Vec::new(),
+            });
+        }
+    }
+    rows
+}
 
 /// Build a Codex CLI launch plan when the catalog holds a Codex gateway source
 /// (`source.codex.is_some()`). Supports explicit `<sourceId>:<model>` picks or

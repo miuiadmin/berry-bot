@@ -384,4 +384,18 @@ impl BerryClientWasm {
             encode(&outcome)
         })
     }
+
+    /// Wave 2/5 light snapshot (`?light=1`, < 50 KB state header).
+    #[wasm_bindgen(js_name = syncFromSnapshotLight)]
+    pub fn sync_from_snapshot_light(&self, session_id: &str) -> js_sys::Promise {
+        let client = self.client.clone();
+        let session_id = session_id.to_string();
+        promise(async move {
+            let outcome = client
+                .sync_from_snapshot_light(&session_id)
+                .await
+                .map_err(to_js)?;
+            encode(&outcome)
+        })
+    }
 }

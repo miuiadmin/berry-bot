@@ -354,6 +354,42 @@ async fn handle_mcp_rpc(
                         }),
                     ))
                 }
+                "notify" => {
+                    let message = args
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .unwrap_or_default();
+                    if message.is_empty() {
+                        return Ok(rpc_err(
+                            req.id,
+                            -32602,
+                            "invalid_message",
+                            "message must not be empty",
+                        ));
+                    }
+                    let title = args
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|t| !t.is_empty())
+                        .unwrap_or("Berry Notification");
+                    if let Some(notifier) = &state.notifier {
+                        notifier.notify_text_detached(
+                            crate::notify::Sinks::All,
+                            "mcp.notify",
+                            title,
+                            message,
+                        );
+                    }
+                    Ok(rpc_ok(
+                        req.id,
+                        json!({
+                            "content": [{ "type": "text", "text": "Notification queued." }],
+                            "structuredContent": { "queued": true, "title": title },
+                        }),
+                    ))
+                }
                 "list_machines" => {
                     let machines = state
                         .store
