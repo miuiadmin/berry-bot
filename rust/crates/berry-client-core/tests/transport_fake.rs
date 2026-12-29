@@ -2058,7 +2058,9 @@ async fn berry_client_connect_ws_applies_events_and_snapshot_required() {
         .expect("open_session snap");
     wait_until("sess_snap auto resynced", || async {
         let view = client.session_view("sess_snap").await;
-        let resubscribed = _state.subscribes().len() >= 2;
+        let resubscribed = _state.subscribes().last().is_some_and(|(sid, after)| {
+            sid == "sess_snap" && after == &json!({"epoch": 2, "seq": 3})
+        });
         view.map(|view| {
             !view.needs_resync && view.cursor == Some(EventCursor::new(2, 3)) && resubscribed
         })
@@ -2177,13 +2179,14 @@ async fn berry_client_ws_log_gap_auto_resyncs_and_reports_the_gap() {
         .await
         .expect("open_session sess_gap");
     wait_until("sess_gap resynced after seq gap", || async {
+        let resubscribed = state.subscribes().last().is_some_and(|(sid, after)| {
+            sid == "sess_gap" && after == &json!({"epoch": 2, "seq": 3})
+        });
         client
             .session_view("sess_gap")
             .await
             .map(|view| {
-                !view.needs_resync
-                    && view.cursor == Some(EventCursor::new(2, 3))
-                    && state.subscribes().len() >= 2
+                !view.needs_resync && view.cursor == Some(EventCursor::new(2, 3)) && resubscribed
             })
             .unwrap_or(false)
     })
