@@ -17,7 +17,7 @@
 //!   accept effort levels `low`..`max` with default `max`
 //!   (`shared/src/effort.ts`);
 //! - Gemini presets from `shared/src/models.ts` (`GEMINI_MODEL_LABELS`);
-//! - Codex default `gpt-5.5` (example in `shared/src/slashCommands.ts`) and a
+//! - Codex default `gpt-5.4` (D6: polluted `gpt-5.5` channel removed) and a
 //!   generic `gpt-5.2` (Pi `/model` example, same file; no `agents`, so usable
 //!   by any agent). Codex context window 258,400 and Pi 200,000 match
 //!   `web/src/chat/modelConfig.ts`; Codex effort levels come from
@@ -263,8 +263,8 @@ pub fn builtin_models() -> Vec<ModelInfo> {
             claude,
         ),
         entry(
-            "gpt-5.5",
-            "GPT-5.5",
+            "gpt-5.4",
+            "GPT-5.4",
             "openai",
             "codex",
             "Codex default model (Codex App Server context window)",
@@ -386,7 +386,8 @@ mod tests {
             "builtin entries need ids and names"
         );
         assert!(catalog.models.iter().any(|m| m.id == "opus"));
-        assert!(catalog.models.iter().any(|m| m.id == "gpt-5.5"));
+        assert!(catalog.models.iter().any(|m| m.id == "gpt-5.4"));
+        assert!(!catalog.models.iter().any(|m| m.id == "gpt-5.5"));
         assert!(catalog.models.iter().any(|m| m.agents.is_none()));
         assert!(catalog.models.iter().any(|m| {
             m.agents
@@ -414,12 +415,12 @@ mod tests {
             "claude-specific models included"
         );
         assert!(
-            !claude.iter().any(|m| m.id == "gpt-5.5"),
+            !claude.iter().any(|m| m.id == "gpt-5.4"),
             "other agent's models must be excluded"
         );
 
         let codex = filter_models_for_agent(&catalog.models, Some("codex"));
-        assert!(codex.iter().any(|m| m.id == "gpt-5.5"));
+        assert!(codex.iter().any(|m| m.id == "gpt-5.4"));
         assert!(codex.iter().any(|m| m.id == "gpt-5.2"));
         assert!(!codex.iter().any(|m| m.id == "opus"));
 

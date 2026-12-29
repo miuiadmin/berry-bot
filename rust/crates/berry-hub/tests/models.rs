@@ -134,7 +134,8 @@ async fn builtin_catalog_is_served_and_agent_filtered() {
         Some("opus"),
         "catalog order preserved"
     );
-    assert!(ids.contains(&"gpt-5.5"), "codex model present");
+    assert!(ids.contains(&"gpt-5.4"), "codex model present");
+    assert!(!ids.contains(&"gpt-5.5"), "D6: polluted gpt-5.5 removed");
     assert!(ids.contains(&"gpt-5.2"), "generic model present");
     assert!(ids.contains(&"gemini-2.5-pro"), "gemini model present");
 
@@ -164,7 +165,7 @@ async fn builtin_catalog_is_served_and_agent_filtered() {
     assert!(ids.contains(&"opus"));
     assert!(ids.contains(&"gpt-5.2"), "generic model included: {ids:?}");
     assert!(
-        !ids.contains(&"gpt-5.5"),
+        !ids.contains(&"gpt-5.4"),
         "codex-only model excluded: {ids:?}"
     );
     assert!(
@@ -182,7 +183,7 @@ async fn builtin_catalog_is_served_and_agent_filtered() {
     .await;
     assert_eq!(status, 200, "{value}");
     let ids = model_ids(&value);
-    assert!(ids.contains(&"gpt-5.5"));
+    assert!(ids.contains(&"gpt-5.4"));
     assert!(ids.contains(&"gpt-5.2"));
     assert!(!ids.contains(&"opus"));
 
