@@ -1277,6 +1277,24 @@ async fn patch_session(
             .map_err(ApiError::from_db)?;
     }
     if let Some(agent) = &req.agent {
+        // T1-4: keep bot home chats aligned with BOT_AGENT_FLAVORS so PATCH
+        // cannot bypass the bot creation flavor guard.
+        if state
+            .store
+            .get_bot_by_home_chat(&id)
+            .await
+            .map_err(ApiError::from_store)?
+            .is_some()
+            && !crate::bots::BOT_AGENT_FLAVORS.contains(&agent.as_str())
+        {
+            return Err(ApiError::bad_request(
+                "invalid_bot_agent",
+                format!(
+                    "bot home chat agent must be one of {}",
+                    crate::bots::BOT_AGENT_FLAVORS.join(", ")
+                ),
+            ));
+        }
         sqlx::query("UPDATE sessions SET agent = ?, updated_at = ? WHERE id = ?")
             .bind(agent)
             .bind(now)

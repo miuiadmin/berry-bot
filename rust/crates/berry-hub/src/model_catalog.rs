@@ -759,6 +759,15 @@ impl ModelCatalog {
                     entry.source.name = name;
                 }
                 if let Some(base_url) = readdressed {
+                    // T1-3 security: redirecting an existing gateway to a new
+                    // URL clears any stored provider key so a previously sealed
+                    // key can never be exfiltrated to another host.
+                    if normalize_gateway_url(&entry.source.base_url)
+                        != normalize_gateway_url(&base_url)
+                    {
+                        entry.sealed_key = None;
+                        entry.source.has_key = false;
+                    }
                     entry.source.base_url = base_url;
                 }
                 if let Some(claude) = entry.source.claude.as_mut() {

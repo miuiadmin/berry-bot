@@ -124,7 +124,7 @@ const NOT_FORWARDED_BACK: &[&str] = &[
     "content-length",
     "content-encoding",
 ];
-const PRIVATE_PREFIX: &str = "x-berry-relay-";
+const PRIVATE_PREFIX: &str = "x-berry-";
 /// At most this many keys are limited before the table is cleared whole.
 const MAX_LIMITED_KEYS: usize = 10_000;
 
@@ -252,19 +252,95 @@ fn token_allows(token: &RelayTokenRow, entry: &SourceEntry, agent: &str) -> bool
 // Errors and the call record
 // ---------------------------------------------------------------------------
 
-/// The Anthropic error shape every refusal speaks.
+/// Validate and normalize a relay tail path (T1-3 security pre-req).
+/// Rejects path traversal (`..`, `.`, `%2e`, `%2f`, `%5c`), backslashes,
+/// control characters, query/fragment injection, and any path outside the
+/// allowed LLM API families.
+pub(crate) fn validate_relay_tail(raw: &str) -> Result<String, &'static str> {
+    let tail = raw.trim();
+    if tail.is_empty() || tail.starts_with('/') || tail.ends_with("//") {
+        return Err("empty or leading-slash relay path");
+    }
+    if tail.len() > 256 {
+        return Err("relay path too long");
+    }
+    if tail
+        .bytes()
+        .any(|b| b < 0x21 || b == 0x7f || matches!(b, b'\\' | b'?' | b'#'))
+    {
+        return Err("disallowed character in relay path");
+    }
+    let lower = tail.to_ascii_lowercase();
+    for bad in ["%2e", "%2f", "%5c", "%00"] {
+        if lower.contains(bad) {
+            return Err("percent-encoded traversal in relay path");
+        }
+    }
+    let segments: Vec<&str> = tail.split('/').collect();
+    if segments
+        .iter()
+        .any(|seg| seg.is_empty() || *seg == "." || *seg == "..")
+    {
+        return Err("path traversal segment in relay path");
+    }
+    // Strip optional leading `v1/` or `v1beta/` version prefix for allowlist check.
+    let api_segments: &[&str] = match segments.as_slice() {
+        ["v1" | "v1beta", rest @ ..] => rest,
+        other => other,
+    };
+    let allowed = match api_segments {
+        ["messages"]
+        | ["messages", "count_tokens"]
+        | ["messages", "batches"]
+        | ["messages", "batches", _]
+        | ["responses"]
+        | ["responses", _]
+        | ["responses", _, "cancel" | "input_items"]
+        | ["chat", "completions"]
+        | ["completions"]
+        | ["embeddings"]
+        | ["models"]
+        | ["models", _] => true,
+        _ => false,
+    };
+    if !allowed {
+        return Err("relay path is not an allowed model API endpoint");
+    }
+    Ok(tail.to_string())
+}
+
+/// The Anthropic error shape every refusal speaks (or OpenAI envelope for Codex).
 fn error_response(status: StatusCode, kind: &str, message: &str, reason_code: &str) -> Response {
+    error_response_for_agent("claude", status, kind, message, reason_code)
+}
+
+pub(crate) fn error_response_for_agent(
+    agent: &str,
+    status: StatusCode,
+    kind: &str,
+    message: &str,
+    reason_code: &str,
+) -> Response {
+    let payload = if agent == "codex" {
+        json!({
+            "error": {
+                "message": message,
+                "type": kind,
+                "code": reason_code
+            }
+        })
+    } else {
+        json!({
+            "type": "error",
+            "error": {"type": kind, "message": message, "reasonCode": reason_code}
+        })
+    };
     Response::builder()
         .status(status)
         .header(HeaderName::from_static("x-berry-relay-reason"), reason_code)
         .header(HeaderName::from_static("cache-control"), "no-cache")
-        .body(Body::from(
-            json!({
-                "type": "error",
-                "error": {"type": kind, "message": message, "reasonCode": reason_code}
-            })
-            .to_string(),
-        ))
+        .header(HeaderName::from_static("content-type"), "application/json")
+        .body(Body::from(payload.to_string()))
         .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
 }
 
@@ -688,7 +764,7 @@ async fn relay_inner(
             "origin-refused",
         );
     }
-    if agent != "claude" && agent != "dsh" {
+    if agent != "claude" && agent != "dsh" && agent != "codex" {
         return error_response(
             StatusCode::NOT_FOUND,
             "not_found_error",
@@ -696,6 +772,18 @@ async fn relay_inner(
             "unknown-agent",
         );
     }
+    let tail = match validate_relay_tail(&tail) {
+        Ok(clean) => clean,
+        Err(why) => {
+            return error_response_for_agent(
+                &agent,
+                StatusCode::BAD_REQUEST,
+                "invalid_request_error",
+                why,
+                "relay-path-denied",
+            );
+        }
+    };
     let query = uri
         .query()
         .map(|query| format!("?{query}"))
@@ -2060,5 +2148,61 @@ mod tests {
         assert_eq!(caller_address(&headers), "anonymous");
         headers.insert("x-forwarded-for", "203.0.113.5, 10.0.0.1".parse().unwrap());
         assert_eq!(caller_address(&headers), "ip:203.0.113.5");
+    }
+
+    #[test]
+    fn relay_tail_allowlist_blocks_traversal_and_non_model_paths() {
+        for ok in [
+            "messages",
+            "v1/messages",
+            "v1/messages/count_tokens",
+            "responses",
+            "v1/responses",
+            "v1/responses/resp_123/cancel",
+            "chat/completions",
+            "v1/chat/completions",
+            "models",
+            "models/gemini-4:streamGenerateContent",
+            "v1beta/models/gemini-4:generateContent",
+        ] {
+            assert!(validate_relay_tail(ok).is_ok(), "should allow {ok}");
+        }
+        for bad in [
+            "",
+            "/v1/messages",
+            "../admin",
+            "v1/../admin/keys",
+            "v1/%2e%2e/admin",
+            "v1/messages%2f..%2fadmin",
+            "v1\\messages",
+            "admin/users",
+            "v1/billing/keys",
+            "messages?foo=bar",
+            "messages#frag",
+        ] {
+            assert!(validate_relay_tail(bad).is_err(), "should block {bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn codex_relay_errors_use_openai_envelope() {
+        let resp = error_response_for_agent(
+            "codex",
+            StatusCode::BAD_REQUEST,
+            "invalid_request_error",
+            "bad path",
+            "relay-path-denied",
+        );
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let bytes = axum::body::to_bytes(resp.into_body(), 16 * 1024)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(
+            body.get("type").is_none(),
+            "OpenAI envelope has no top-level type: {body}"
+        );
+        assert_eq!(body["error"]["code"], "relay-path-denied");
+        assert_eq!(body["error"]["message"], "bad path");
     }
 }
