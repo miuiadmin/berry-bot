@@ -2049,6 +2049,7 @@ fn merge_claude(
                     extra: BTreeMap::new(),
                 }),
                 dsh: None,
+                codex: None,
                 discovered_at: Some(now_ms()),
                 has_key: false,
                 extra: BTreeMap::new(),

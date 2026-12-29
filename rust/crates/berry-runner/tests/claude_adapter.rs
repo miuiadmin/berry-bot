@@ -449,6 +449,7 @@ JSON
             key_here: false,
         }),
         dsh: None,
+        codex: None,
     };
     let relay = || berry_protocol::RelayGrant {
         url_base: "https://hub.test/api/v1/relay".into(),

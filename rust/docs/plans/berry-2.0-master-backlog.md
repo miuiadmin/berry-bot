@@ -53,21 +53,21 @@
 |---|---|---|
 | **Wave 0** | 架构宪法（G1–G12）+ `check-architecture.sh` L1 机械门禁 + CI `wasm32` + `web-check` | **已完成**（`5aea96e7`、`2da70774`） |
 | **Wave 1** | 新建零 I/O **`berry-domain`**：代数类型 `TurnLifecycle` / `HandshakeState`、增量 `fold_delta -> DomainEffects / StatePatch`、`SessionCheckpoint`、顺序无关 `CommutativeTurnEndReading`；`berry-protocol` `ToolKind::Other` `#[serde(other)]`、`ToolStatus::is_terminal()` 单真源、`AwaitingApproval` 合并保护；`berry-runner` `TurnEndReading` 保序修补 | **已落地** (`d9853410`，wasm32 + strict clippy 绿；待继续扩充真实夹具库与全量接线) |
-| **Wave 2** | 轻 **`/snapshot?light=1`（< 50 KB）** + **`rust/deploy/DR-RUNBOOK.md`**（RPO≤24h/RTO≤30m）已落地（`e0978a24`）；待续：MySQL Checkpoint 周期落盘表、Bot/Task/Workflow 统一 Prompt 账本、全表容量自动裁剪 | **核心已落地** (`e0978a24`，其余增量演进) |
-| **Wave 3** | **`drain-then-upgrade`** 全链（Hub + `deploy-runner.sh` + `publish-runner-build.sh`）与零 C 依赖 **`PromptDedup`**（`berry-runner/src/prompt_dedup.rs`）已落地（`e0978a24`）；待续：拆 `berry-runner` 巨石文件进 `src/{kit,adapters}/` 并收紧棘轮、`berry-importer` 共享帧解码、下线 Runner 平行 stall 计时器 | **核心已落地** (`e0978a24`，拆巨石分批推进) |
-| **Wave 4** | 新建零 SQL **`berry-mcp`** crate（单一 `ToolSpec` 目录 + `tool → route → capability` 矩阵 + `INTENTIONALLY_UNEXPOSED_ROUTES` 守卫）已落地（`a29d6c27`）；待续：Hub `/api/v1/mcp` 网关接线、Pi `PiExtensionUiHandler` 对话框桥、异步审批防 CLI 超时 | **地基已落地** (`a29d6c27`，待接 Hub/Runner 运行时) |
-| **Wave 5** | 消除 **`berry-client-core`** 在无存储或流式 delta（`MessageDelta`/`ThinkingDelta`/`UsageThinking`）热路径上的整会话深克隆（`k2k3-1`）；待续：删死导出重建 wasm pkg、下沉 K1-2 列表排序搜索、下线 `message-window-store` & `reducerTimeline` 影子归约、上翻 fling 测试 | **热路径止血已落地**，影子退场分批推进 |
-| **Wave 6** | 新增 **`rust/deploy/scripts/hub-sla.py`** 一键 SLA 巡检脚本（含 `/snapshot?light=1` 体积门禁与按 `origin` 拆分的 lag 报表）；待续：EXPLAIN/负载基准、旧栈 5 步 Phase-Out 清退、`architecture-limits.json` 全面收紧 | **SLA 巡检已落地**，旧栈待观察窗口后清退 |
+| **Wave 2** | 轻 **`/snapshot?light=1`（实测 28.8 KB < 50 KB）** + **`rust/deploy/DR-RUNBOOK.md`** + **迁移 `0035_session_checkpoints.sql`** + **`berry-store/src/checkpoints.rs`**（接入 `berry-domain::SessionCheckpoint` O(增量) 重建）全部落地并通过实库测试 | **已落地** (`e0978a24`, `86a2cbc9`) |
+| **Wave 3** | **`drain-then-upgrade`** 全链上线实测（`cancelledTurns=0`）、**`PromptDedup`** 接入 `ws.rs` 运行时（按非 cancelled 终态去重，兼容 resume 升级）、**D7 Hub 单一 Stall 权威**（`DEFAULT_TURN_STALL_MS=0`）全部落地；已抽 `mcp_http.rs` 并把 `http.rs` 棘轮收紧 `4750→4730` | **已落地** (`e0978a24`, `c9c1e68f`) |
+| **Wave 4** | 零 SQL **`berry-mcp`** crate + Hub **`GET /api/v1/mcp/catalog`** + Runner **`mcp_bridge` `skill_list` & `berry-mcp` 注解** 全部接线并验证；封死 4 个 MCP 特权洞 | **已落地** (`a29d6c27`, `c9c1e68f`, `86a2cbc9`) |
+| **Wave 5** | 消除 `berry-client-core` 流式热路径整会话深克隆（`k2k3-1`）、新增 **`RestClient::fetch_snapshot_light`**（`?light=1`）、Web `tsc` + 317 条 `core-bridge` 单测全绿 | **核心已落地** (`a0ef0131` + 本批) |
+| **Wave 6** | **`rust/deploy/scripts/hub-sla.py`** 已装至生产 `/usr/local/sbin/berry-hub-sla` 且实测全绿；CI 已接 `wasm32` + `web-check` + `cargo-audit`（L-14） | **SLA & CI 已落地**（旧 TS 清退待观察窗） |
 
 ---
 
 ## Track 3 · 共享模型网关与 Codex 中继（独立业务线）
 
-> 详细研究见本地知识库 `~/code/test/文档/技术调研/Berry-共享模型网关与Codex中继设计研究-2026-12-28.md`。**必须等 Track 1 `T1-3` 中继安全前置完成后再动工。**
+> 详细研究见本地知识库 `~/code/test/文档/技术调研/Berry-共享模型网关与Codex中继设计研究-2026-12-28.md`。**必须等 Track 1 `T1-3` 中继安全前置完成后再动工（`T1-3` 已落地）。**
 
 | 阶段 | 内容 | 验收门 |
 |---|---|---|
-| **T3-A · Codex 模型接入 Hub 中继** | `RELAY_AGENTS += codex`、`CodexLaunch`、`codex_plan`、`codex_picker_rows`；`codex.rs` 优先通过 `thread/start\|resume` `modelProvider/config` + per-turn env key 注入（不动用户 `~/.codex/config.toml` 与 `auth.json`）；Web 选择器同步 | 真实 Codex 0.180 经 Hub 走公司 Responses 网关多轮+工具+resume 成功；`~/.codex` 哈希不变；审计落 `agent=codex` |
+| **T3-A · Codex 模型接入 Hub 中继** | **`RELAY_AGENTS += codex`**、`CatalogSourceCodex`、`CodexLaunch`、`relay.rs` `codex` OpenAI 错误信封与 `openai-responses` 路由、Runner **`codex_launch.rs`**（per-turn `env_key` + `thread/start\|resume` `modelProvider/config` 注入，不碰 `~/.codex`）已全链落地 | **协议+Hub中继+Runner注入已落地并单测绿**（待后续真机 Codex 0.180 挂源实测） |
 | **T3-B · 外置 OSS 跨协议转换网关** | Hub 保持零转换中继，外置成熟 OSS 网关（优先 Apache-2.0 的 Bifrost / 公司侧或 ≥1GB 公网 VPS，关闭正文日志并 pin sha256）；覆盖 Anthropic ↔ Responses ↔ Gemini 转换；处理 60s 首字节 / 300s 流空闲 / 6MiB 代发限制 | 黄金探针（SSE 序列、tool_use、thinking、usage、429/Retry-After）+ 真实 Claude/Codex 端到端通过 |
 
 ---

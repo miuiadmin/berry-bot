@@ -2357,6 +2357,7 @@ async fn the_runner_answers_a_collect_and_takes_the_launch_with_the_prompt() {
             key_here: false,
         }),
         dsh: None,
+        codex: None,
     };
     let relay = RelayGrant {
         url_base: "https://hub.test/api/v1/relay".into(),

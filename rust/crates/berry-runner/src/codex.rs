@@ -4969,12 +4969,19 @@ impl AgentAdapter for CodexAdapter {
             ctx.tools.as_ref(),
             ctx.bot.as_ref(),
         ));
+        let codex_relay = crate::codex_launch::build_codex_injection(
+            ctx.model_launch.as_ref(),
+            ctx.relay.as_ref(),
+        );
         let mut cmd = Command::new(&argv[0]);
         cmd.args(&argv[1..])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        if let Some(inj) = &codex_relay {
+            cmd.envs(&inj.env);
+        }
         if let Some(cwd) = &ctx.cwd {
             cmd.current_dir(cwd);
         }
@@ -5124,6 +5131,9 @@ impl AgentAdapter for CodexAdapter {
             .filter(|m| !m.is_empty())
         {
             thread_params["model"] = json!(model);
+        }
+        if let Some(inj) = &codex_relay {
+            crate::codex_launch::apply_to_thread_params(&mut thread_params, inj);
         }
         fn apply_thread_result(
             result: &Value,

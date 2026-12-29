@@ -919,6 +919,19 @@ impl RestClient {
         let resp = self.send(self.request(Method::GET, &url)).await?;
         decode_json(resp).await
     }
+
+    /// Wave 2/5 light snapshot (`?light=1`, < 50 KB state header; transcript
+    /// history is loaded independently via `/timeline`).
+    pub async fn fetch_snapshot_light(
+        &self,
+        session_id: &str,
+    ) -> Result<RemoteSnapshot, ClientError> {
+        let query = vec![("light", "1".to_string())];
+        let path = format!("{}/snapshot", session_path(session_id));
+        let url = self.url(&path, &query);
+        let resp = self.send(self.request(Method::GET, &url)).await?;
+        decode_json(resp).await
+    }
 }
 
 // ---------------------------------------------------------------------------

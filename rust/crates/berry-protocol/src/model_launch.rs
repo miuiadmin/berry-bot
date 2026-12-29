@@ -22,7 +22,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 /// The agents whose model calls can go through the hub's relay.
-pub const RELAY_AGENTS: &[&str] = &["claude", "dsh"];
+pub const RELAY_AGENTS: &[&str] = &["claude", "dsh", "codex"];
+pub const CODEX_DEFAULT_PROTOCOL: &str = "openai-responses";
 /// The protocols dsh talks to a gateway with.
 pub const DSH_PROTOCOLS: &[&str] = &[
     "anthropic-messages",
@@ -326,6 +327,9 @@ pub struct ModelCatalogSource {
     /// Set once a machine was read that holds a dsh key for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dsh: Option<CatalogSourceDsh>,
+    /// Track 3-A: Codex CLI side of a gateway (default protocol: `openai-responses`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex: Option<CatalogSourceCodex>,
     #[serde(default)]
     pub discovered_at: Option<i64>,
     /// Whether the hub holds this gateway's key (never the key itself).
@@ -341,6 +345,7 @@ impl ModelCatalogSource {
         match agent {
             "claude" => self.claude.is_some(),
             "dsh" => self.dsh.is_some(),
+            "codex" => self.codex.is_some(),
             _ => false,
         }
     }
@@ -351,6 +356,14 @@ impl ModelCatalogSource {
             .as_ref()
             .and_then(|dsh| dsh.protocol.as_deref())
             .unwrap_or(DSH_DEFAULT_PROTOCOL)
+    }
+
+    /// The protocol Codex talks to this gateway with (`openai-responses` by default).
+    pub fn codex_protocol(&self) -> &str {
+        self.codex
+            .as_ref()
+            .and_then(|c| c.protocol.as_deref())
+            .unwrap_or(CODEX_DEFAULT_PROTOCOL)
     }
 
     /// Whether `id` is this gateway's or one merged into it.
@@ -393,6 +406,17 @@ pub struct CatalogSourceDsh {
     /// and models (for example `reasoning`), kept as it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<Value>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+/// The Codex CLI side of a gateway (Track 3-A).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogSourceCodex {
+    /// Wire protocol (`openai-responses` by default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<String>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -625,6 +649,24 @@ pub struct ModelLaunchPlan {
     pub claude: Option<ClaudeLaunch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dsh: Option<DshLaunch>,
+    /// Track 3-A: Codex CLI relay/gateway launch plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex: Option<CodexLaunch>,
+}
+
+/// Codex CLI: per-turn provider override & relay env key (never writes `~/.codex`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexLaunch {
+    pub source_id: String,
+    pub base_url: String,
+    pub model: String,
+    /// Ephemeral provider id injected into `thread/start|resume` `modelProvider`.
+    pub provider_id: String,
+    /// Per-turn environment variable name carrying the session relay token.
+    pub env_key: String,
+    /// True when the machine reaches the gateway directly with its own key.
+    pub key_here: bool,
 }
 
 /// Claude Code: the gateway to point the CLI at, and the model seats.
@@ -1440,6 +1482,7 @@ mod tests {
                 key_here: false,
             }),
             dsh: None,
+            codex: None,
         };
         let value = serde_json::to_value(&plan).unwrap();
         assert_eq!(value["catalogRevision"], 42);

@@ -1098,6 +1098,7 @@ fn claude_plan(snap: &Snapshot, input: &PlanInput) -> CatalogPlan {
             key_here: how != Some(Reach::Relay),
         }),
         dsh: None,
+        codex: None,
     });
     if how == Some(Reach::Relay) {
         plan.relay_sources = vec![format!("claude:{}", target.source_id())];
@@ -1333,6 +1334,7 @@ fn dsh_plan(snap: &Snapshot, input: &PlanInput) -> CatalogPlan {
             model: None,
             claude: None,
             dsh: Some(dsh),
+            codex: None,
         }),
         relay_sources: elsewhere
             .iter()

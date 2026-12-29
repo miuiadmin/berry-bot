@@ -15,6 +15,7 @@ pub mod bot_tools;
 pub mod claude;
 pub mod cli;
 pub mod codex;
+pub mod codex_launch;
 pub mod collect;
 pub mod commands;
 pub mod compaction;

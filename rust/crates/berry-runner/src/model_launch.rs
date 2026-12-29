@@ -845,6 +845,7 @@ mod tests {
                 key_here,
             }),
             dsh: None,
+            codex: None,
         }
     }
 
@@ -1139,6 +1140,7 @@ mod tests {
             model: None,
             claude: None,
             dsh: Some(dsh),
+            codex: None,
         };
         let mut env = Map::new();
         let rows = dsh_overlay_rows(
@@ -1229,6 +1231,7 @@ mod tests {
             catalog_revision: 1,
             model: None,
             claude: None,
+            codex: None,
             dsh: Some(DshLaunch {
                 fixed: Some(DshFixedRoute {
                     original: json!({"api": "anthropic-messages"}),
@@ -1322,6 +1325,7 @@ mod tests {
             catalog_revision: 1,
             model: None,
             claude: None,
+            codex: None,
             dsh: Some(DshLaunch {
                 routes: vec![DshRoute {
                     route: "berry-dddddddd".into(),

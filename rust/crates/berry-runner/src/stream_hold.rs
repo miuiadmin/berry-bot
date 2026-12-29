@@ -218,6 +218,7 @@ impl Held {
 }
 
 impl StreamHold {
+    #[cfg(test)]
     pub(crate) fn new(window: Duration) -> Self {
         Self {
             window,

@@ -25137,6 +25137,41 @@
           ],
           "type": "object"
         },
+        "CodexLaunch": {
+          "description": "Codex CLI: per-turn provider override & relay env key (never writes `~/.codex`).",
+          "properties": {
+            "baseUrl": {
+              "type": "string"
+            },
+            "envKey": {
+              "description": "Per-turn environment variable name carrying the session relay token.",
+              "type": "string"
+            },
+            "keyHere": {
+              "description": "True when the machine reaches the gateway directly with its own key.",
+              "type": "boolean"
+            },
+            "model": {
+              "type": "string"
+            },
+            "providerId": {
+              "description": "Ephemeral provider id injected into `thread/start|resume` `modelProvider`.",
+              "type": "string"
+            },
+            "sourceId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sourceId",
+            "baseUrl",
+            "model",
+            "providerId",
+            "envKey",
+            "keyHere"
+          ],
+          "type": "object"
+        },
         "DshFixedModel": {
           "description": "One model under the pointed fixed route.",
           "properties": {
@@ -25420,6 +25455,17 @@
                   "type": "null"
                 }
               ]
+            },
+            "codex": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CodexLaunch"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Track 3-A: Codex CLI relay/gateway launch plan."
             },
             "dsh": {
               "anyOf": [

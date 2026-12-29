@@ -2005,10 +2005,10 @@ fn answer_body(mut pieces: Pin<Box<dyn Stream<Item = Piece> + Send>>, record: Ca
 }
 
 fn protocol_of<'a>(agent: &str, entry: &'a SourceEntry) -> &'a str {
-    if agent == "dsh" {
-        entry.source.dsh_protocol()
-    } else {
-        berry_protocol::DSH_DEFAULT_PROTOCOL
+    match agent {
+        "dsh" => entry.source.dsh_protocol(),
+        "codex" => entry.source.codex_protocol(),
+        _ => berry_protocol::DSH_DEFAULT_PROTOCOL,
     }
 }
 

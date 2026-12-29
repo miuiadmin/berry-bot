@@ -787,6 +787,7 @@ fn dsh_route_plan(provider: Option<Value>) -> berry_protocol::ModelLaunchPlan {
         catalog_revision: 1,
         model: None,
         claude: None,
+        codex: None,
         dsh: Some(DshLaunch {
             routes: vec![DshRoute {
                 route: "berry-dddddddd".into(),
