@@ -710,6 +710,8 @@ export type ThreadRenderWindowHandle = {
     revealMessage(threadMessageId: string): boolean
     /** Mount the window that contains the first row matching a predicate. */
     revealMatching(predicate: (threadMessageId: string) => boolean): boolean
+    /** Diagnostics: total thread messages after assistant-ui joining and current window start. */
+    stats?: () => { total: number; start: number }
 }
 
 type PendingWindowPrepend = { viewport: HTMLElement; scrollTop: number; scrollHeight: number }
@@ -883,6 +885,7 @@ export function ThreadMessagesById({
                 ? expandTo(Math.max(0, index - THREAD_RENDER_REVEAL_LEAD))
                 : false
         },
+        stats: () => ({ total: stateRef.current.total, start: stateRef.current.start }),
     }), [expandTo])
 
     useEffect(() => {
@@ -1182,6 +1185,11 @@ export const HappyThread = memo(function HappyThread(props: {
             live: props.session.thinking,
             mounted: typeof document !== 'undefined'
                 ? document.querySelectorAll('.happy-thread-messages > [id]').length
+                : undefined,
+            threadIds: threadRenderWindowRef.current?.stats?.().total,
+            windowStart: threadRenderWindowRef.current?.stats?.().start,
+            nodes: typeof document !== 'undefined'
+                ? document.querySelectorAll('.happy-thread-messages *').length
                 : undefined,
         }),
     )
