@@ -22,6 +22,7 @@ export const berryclientwasm_setVisibility: (a: number, b: number) => any;
 export const berryclientwasm_shutdown: (a: number) => any;
 export const berryclientwasm_snapshotJsonSync: (a: number) => [number, number, number, number];
 export const berryclientwasm_subscribeNamespace: (a: number, b: number, c: number) => any;
+export const berryclientwasm_syncFromSnapshotLight: (a: number, b: number, c: number) => any;
 export const berryclientwasm_syncFromSnapshotOutcome: (a: number, b: number, c: number, d: number, e: number) => any;
 export const berryclientwasm_unsubscribeNamespace: (a: number) => any;
 export const berryclientwasm_withLocalStorage: (a: number, b: number, c: number, d: number) => [number, number, number];
@@ -66,8 +67,8 @@ export const sortSessionsJson: (a: number, b: number, c: number, d: number, e: n
 export const wasm_bindgen_f679428ca4df4f5c___convert__closures_____invoke___js_sys_577396618542409a___Function_fn_wasm_bindgen_f679428ca4df4f5c___JsValue_____wasm_bindgen_f679428ca4df4f5c___sys__Undefined___js_sys_577396618542409a___Function_fn_wasm_bindgen_f679428ca4df4f5c___JsValue_____wasm_bindgen_f679428ca4df4f5c___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
 export const wasm_bindgen_f679428ca4df4f5c___convert__closures_____invoke___wasm_bindgen_f679428ca4df4f5c___JsValue__core_7d5f0a2ba6a62c33___result__Result_____wasm_bindgen_f679428ca4df4f5c___JsError___true_: (a: number, b: number, c: any) => [number, number];
 export const wasm_bindgen_f679428ca4df4f5c___convert__closures_____invoke___web_sys_d20777d00e4e4f8e___features__gen_CloseEvent__CloseEvent______true_: (a: number, b: number, c: any) => void;
-export const wasm_bindgen_f679428ca4df4f5c___convert__closures_____invoke___web_sys_d20777d00e4e4f8e___features__gen_CloseEvent__CloseEvent______true__63: (a: number, b: number, c: any) => void;
 export const wasm_bindgen_f679428ca4df4f5c___convert__closures_____invoke___web_sys_d20777d00e4e4f8e___features__gen_CloseEvent__CloseEvent______true__64: (a: number, b: number, c: any) => void;
+export const wasm_bindgen_f679428ca4df4f5c___convert__closures_____invoke___web_sys_d20777d00e4e4f8e___features__gen_CloseEvent__CloseEvent______true__65: (a: number, b: number, c: any) => void;
 export const wasm_bindgen_f679428ca4df4f5c___convert__closures_____invoke_______true_: (a: number, b: number) => void;
 export const __wbindgen_malloc: (a: number, b: number) => number;
 export const __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;

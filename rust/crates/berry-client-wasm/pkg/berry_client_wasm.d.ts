@@ -50,6 +50,10 @@ export class BerryClientWasm {
      * list scope (`scope: "namespace"`; `None` = caller's own / all for admins).
      */
     subscribeNamespace(namespace?: string | null): Promise<any>;
+    /**
+     * Wave 2/5 light snapshot (`?light=1`, < 50 KB state header).
+     */
+    syncFromSnapshotLight(session_id: string): Promise<any>;
     syncFromSnapshotOutcome(session_id: string, limit?: number | null): Promise<any>;
     /**
      * Leave the list scope subscription.
@@ -319,6 +323,7 @@ export interface InitOutput {
     readonly berryclientwasm_shutdown: (a: number) => any;
     readonly berryclientwasm_snapshotJsonSync: (a: number) => [number, number, number, number];
     readonly berryclientwasm_subscribeNamespace: (a: number, b: number, c: number) => any;
+    readonly berryclientwasm_syncFromSnapshotLight: (a: number, b: number, c: number) => any;
     readonly berryclientwasm_syncFromSnapshotOutcome: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly berryclientwasm_unsubscribeNamespace: (a: number) => any;
     readonly berryclientwasm_withLocalStorage: (a: number, b: number, c: number, d: number) => [number, number, number];
@@ -363,8 +368,8 @@ export interface InitOutput {
     readonly wasm_bindgen_f679428ca4df4f5c___convert__closures_____invoke___js_sys_577396618542409a___Function_fn_wasm_bindgen_f679428ca4df4f5c___JsValue_____wasm_bindgen_f679428ca4df4f5c___sys__Undefined___js_sys_577396618542409a___Function_fn_wasm_bindgen_f679428ca4df4f5c___JsValue_____wasm_bindgen_f679428ca4df4f5c___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_f679428ca4df4f5c___convert__closures_____invoke___wasm_bindgen_f679428ca4df4f5c___JsValue__core_7d5f0a2ba6a62c33___result__Result_____wasm_bindgen_f679428ca4df4f5c___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_f679428ca4df4f5c___convert__closures_____invoke___web_sys_d20777d00e4e4f8e___features__gen_CloseEvent__CloseEvent______true_: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen_f679428ca4df4f5c___convert__closures_____invoke___web_sys_d20777d00e4e4f8e___features__gen_CloseEvent__CloseEvent______true__63: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen_f679428ca4df4f5c___convert__closures_____invoke___web_sys_d20777d00e4e4f8e___features__gen_CloseEvent__CloseEvent______true__64: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen_f679428ca4df4f5c___convert__closures_____invoke___web_sys_d20777d00e4e4f8e___features__gen_CloseEvent__CloseEvent______true__65: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen_f679428ca4df4f5c___convert__closures_____invoke_______true_: (a: number, b: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
