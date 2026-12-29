@@ -277,11 +277,6 @@ pub async fn read(
     let before_seq = before.map(|(_, seq)| seq);
     let forward = after_seq.is_some() && before_seq.is_none();
 
-    let head = store
-        .newest_message_position(&session.id)
-        .await?
-        .map(|(at, seq)| TimelineHead { seq, at });
-
     // Fetch each stream with a small margin: a row boundary that lands in a
     // run of rows sharing one seq is widened to the whole run, and the
     // margin lets `hasMore` see the row beyond the page.
@@ -320,12 +315,12 @@ pub async fn read(
         }
     }
 
-    let message_rows = store
-        .list_messages_by_event_seq(&session.id, after_seq, before_seq, !forward, row_fetch)
-        .await?;
-    let message_truncated = message_rows.len() as i64 >= row_fetch;
-    let reasoning_events = store
-        .list_transcript_events_by_seq(
+    // The five reads are independent: run them together (each was a
+    // round-trip on its own, ~6 sequential DB waits on every timeline page).
+    let (head, message_rows, reasoning_events, notice_events, (tool_events, tools_truncated)) = tokio::try_join!(
+        store.newest_message_position(&session.id),
+        store.list_messages_by_event_seq(&session.id, after_seq, before_seq, !forward, row_fetch),
+        store.list_transcript_events_by_seq(
             &session.id,
             epoch,
             TranscriptKinds::ReasoningSettled,
@@ -333,11 +328,8 @@ pub async fn read(
             before_seq,
             !forward,
             row_fetch,
-        )
-        .await?;
-    let reasoning_truncated = reasoning_events.len() as i64 >= row_fetch;
-    let notice_events = store
-        .list_transcript_events_by_seq(
+        ),
+        store.list_transcript_events_by_seq(
             &session.id,
             epoch,
             TranscriptKinds::Notices,
@@ -345,19 +337,21 @@ pub async fn read(
             before_seq,
             !forward,
             row_fetch,
+        ),
+        load_tool_events(
+            store,
+            &session.id,
+            epoch,
+            after_seq,
+            before_seq,
+            forward,
+            row_fetch,
         )
-        .await?;
+    )?;
+    let head = head.map(|(at, seq)| TimelineHead { seq, at });
+    let message_truncated = message_rows.len() as i64 >= row_fetch;
+    let reasoning_truncated = reasoning_events.len() as i64 >= row_fetch;
     let notices_truncated = notice_events.len() as i64 >= row_fetch;
-    let (tool_events, tools_truncated) = load_tool_events(
-        store,
-        &session.id,
-        epoch,
-        after_seq,
-        before_seq,
-        forward,
-        row_fetch,
-    )
-    .await?;
 
     let mut candidates: Vec<TimelineRow> = Vec::new();
     for row in message_rows {
@@ -552,25 +546,49 @@ async fn reasoning_rows(
         .latest_reasoning_settled_seqs(session_id, epoch, &asked)
         .await
         .unwrap_or_default();
-    let mut out = Vec::with_capacity(settled.len());
-    for row in settled {
+    // Resolve every cache miss together instead of one DB round-trip per
+    // reasoning block: a cold 200-row page has ~60 blocks and used to wait for
+    // ~120 sequential queries before serving the page (2026-12-29).
+    let mut started_at: Vec<Option<i64>> = Vec::with_capacity(settled.len());
+    let mut missing: Vec<(usize, String, i64)> = Vec::new();
+    for (index, row) in settled.iter().enumerate() {
         let Some(stream_id) = transcript::stream_id_of(&row.payload) else {
+            started_at.push(None);
             continue;
         };
         let key = (session_id.to_string(), epoch, stream_id.clone(), row.seq);
-        let started_at = match state.stream_starts.get(&key) {
-            Some(started_at) => started_at,
+        match state.stream_starts.get(&key) {
+            Some(known) => started_at.push(Some(known)),
             None => {
-                let started_at = store
-                    .thinking_stream_started_at(session_id, epoch, &stream_id, row.seq)
-                    .await
-                    .ok()
-                    .flatten()
-                    .unwrap_or(row.timestamp);
-                state.stream_starts.put(key, started_at);
-                started_at
+                started_at.push(None);
+                missing.push((index, stream_id, row.seq));
             }
+        }
+    }
+    if !missing.is_empty() {
+        let lookups = missing.iter().map(|(_, stream_id, settled_seq)| async move {
+            store
+                .thinking_stream_started_at(session_id, epoch, stream_id, *settled_seq)
+                .await
+                .ok()
+                .flatten()
+        });
+        let found = futures_util::future::join_all(lookups).await;
+        for ((index, stream_id, settled_seq), found_at) in missing.into_iter().zip(found) {
+            let fallback = settled.get(index).map(|row| row.timestamp).unwrap_or(0);
+            let resolved = found_at.unwrap_or(fallback);
+            state
+                .stream_starts
+                .put((session_id.to_string(), epoch, stream_id, settled_seq), resolved);
+            started_at[index] = Some(resolved);
+        }
+    }
+    let mut out = Vec::with_capacity(settled.len());
+    for (index, row) in settled.iter().enumerate() {
+        let Some(stream_id) = transcript::stream_id_of(&row.payload) else {
+            continue;
         };
+        let started_at = started_at[index].unwrap_or(row.timestamp);
         let is_latest = latest_seqs
             .get(&stream_id)
             .is_none_or(|latest| *latest == row.seq);
