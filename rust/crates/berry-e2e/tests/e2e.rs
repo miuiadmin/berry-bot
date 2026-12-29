@@ -402,17 +402,25 @@ async fn hub_runner_cancel_roundtrip() {
         "prompt dispatch"
     );
 
-    // Wait for at least turn.started to arrive.
+    // Wait for turn.started to arrive: the turn is under way, and the
+    // cancel reaches it mid-way. (In the moment after a runner comes up a
+    // prompt waits in the queue for a moment and opens with `prompt.queued`;
+    // a stop while it waits there is not what this is about.)
     let mut events: Vec<Value> = Vec::new();
+    let started = |events: &[Value]| {
+        events
+            .iter()
+            .any(|event| event["payload"]["type"] == "turn.started")
+    };
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-    while tokio::time::Instant::now() < deadline && events.is_empty() {
+    while tokio::time::Instant::now() < deadline && !started(&events) {
         if let Some(frame) = recv_json(&mut client_ws, Duration::from_secs(2)).await
             && frame["method"] == "hub.event"
         {
             events.push(frame["params"]["event"].clone());
         }
     }
-    assert!(!events.is_empty(), "no initial event before cancel");
+    assert!(started(&events), "no turn.started before cancel");
 
     let resp = http
         .post(format!("{base_http}/api/v1/sessions/{sid}/cancel"))

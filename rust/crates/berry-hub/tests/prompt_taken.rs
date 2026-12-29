@@ -1169,14 +1169,26 @@ async fn a_prompt_waits_for_the_runners_accepted_receipt() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let resp = client
-        .get(hub.url(&format!("/api/v1/commands/{command_id}")))
-        .bearer_auth(CLIENT_TOKEN)
-        .send()
-        .await
-        .expect("GET command");
-    let command: Value = resp.json().await.expect("command json");
-    assert_eq!(command["command"]["state"], "accepted", "{command}");
+    // The message is moved first and the ledger row after it (two writes):
+    // wait for the fact rather than read the row the moment the first lands.
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let resp = client
+            .get(hub.url(&format!("/api/v1/commands/{command_id}")))
+            .bearer_auth(CLIENT_TOKEN)
+            .send()
+            .await
+            .expect("GET command");
+        let command: Value = resp.json().await.expect("command json");
+        if command["command"]["state"] == "accepted" {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the accepted receipt did not settle the command: {command}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 
     // An older runner that did not advertise the capability keeps the old
     // treatment: `dispatched` at once (no receipt will ever come).
@@ -2187,6 +2199,219 @@ async fn a_prompt_whose_run_the_hub_never_heard_of_is_not_handed_out_again() {
     assert_no_prompt_follows(&mut runner2, "a prompt that ran was handed out again").await;
     assert!(
         !queue_lists(&client, &hub, &session_id, "cm-missed").await,
+        "nothing of the prompt is left in the queue"
+    );
+    db.cleanup().await;
+}
+
+/// A `resume` upgrade cuts a machine's running turns and, once the runner
+/// is back on the new build, sends each cut turn's prompt again — the same
+/// prompt, which an agent took before the cut. Sent as any other prompt, it
+/// waited for the runner to say its spool is drained, and then met the rule
+/// that a prompt an agent took already is not handed out again: on
+/// 2026-12-29 at 21:38 seven cut turns were not resumed. The hub's own
+/// request for the prompt goes out on the hello.
+#[tokio::test]
+async fn a_turn_cut_by_a_resume_upgrade_is_sent_again_on_the_new_builds_hello() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let (status, body) = post_json(
+        &client,
+        &hub,
+        "/api/v1/sessions",
+        json!({"machineId": "m-again"}),
+        Some(CLIENT_TOKEN),
+    )
+    .await;
+    assert_eq!(status, 200, "create session: {body}");
+    let session_id = body["session"]["id"].as_str().unwrap().to_string();
+    let mut client_ws = connect_subscribed_client(&hub, &session_id).await;
+
+    // The runner on the build the upgrade replaces, running a turn.
+    let mut runner = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
+        .await
+        .expect("runner ws");
+    send_json(
+        &mut runner,
+        &json!({
+            "id": "h1",
+            "method": "runner.hello",
+            "params": {
+                "machineId": "m-again",
+                "runnerVersion": "test",
+                "capabilities": {
+                    "agents": ["claude"],
+                    "acceptedReceipt": true,
+                    "spoolDrained": true,
+                    "buildSha256": "sha-old"
+                },
+                "namespace": "default",
+                "activeTurns": []
+            }
+        }),
+    )
+    .await;
+    let resp = recv_response(&mut runner, "h1", WAIT)
+        .await
+        .expect("hello response");
+    assert!(resp.get("error").is_none(), "hello failed: {resp}");
+    drain_spool(&mut runner).await;
+    let (status, body) = send_prompt(&client, &hub, &session_id, "cm-again").await;
+    assert_eq!(
+        (status, body["state"].clone()),
+        (202, json!("dispatched")),
+        "{body}"
+    );
+    let first = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("the prompt goes out");
+    let turn_id = first["params"]["turnId"]
+        .as_str()
+        .expect("the hub numbered the turn")
+        .to_string();
+    send_json(
+        &mut runner,
+        &json!({
+            "method": "runner.command.receipt",
+            "params": {"commandId": first["params"]["commandId"], "state": "accepted"}
+        }),
+    )
+    .await;
+    runner_send_event(
+        &mut runner,
+        "e-start-again",
+        vec![turn_started("evt-start-again", &session_id, &turn_id, T1)],
+    )
+    .await;
+    assert_eq!(
+        wait_invoked(&client, &hub, &session_id, "cm-again").await,
+        T1
+    );
+
+    // The upgrade cuts the turn — cancelled, and kept for the new build —
+    // and the runner goes to change builds.
+    let mut cut = turn_ended("evt-cut-again", &session_id, &turn_id);
+    if let BerryEventPayload::TurnEnded {
+        outcome,
+        stop_reason,
+        ..
+    } = &mut cut.payload
+    {
+        *outcome = "cancelled".to_string();
+        *stop_reason = Some("cancelled".to_string());
+    }
+    runner_send_event(&mut runner, "e-cut-again", vec![cut]).await;
+    assert_eq!(
+        recv_event(&mut client_ws, "turn.ended").await["payload"]["outcome"],
+        "cancelled"
+    );
+    db.store
+        .insert_runner_resume(
+            "m-again",
+            &session_id,
+            Some("cm-again"),
+            "prompt cm-again",
+            &[],
+            "sha-new",
+            berry_hub::state::now_ms(),
+        )
+        .await
+        .expect("the cut turn is kept for the new build");
+    runner.close(None).await.ok();
+    drop(runner);
+
+    // Back on the new build: the cut turn's prompt goes out on the hello
+    // itself, as a new turn…
+    let mut runner2 = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
+        .await
+        .expect("runner2 ws");
+    send_json(
+        &mut runner2,
+        &json!({
+            "id": "h2",
+            "method": "runner.hello",
+            "params": {
+                "machineId": "m-again",
+                "runnerVersion": "test",
+                "capabilities": {
+                    "agents": ["claude"],
+                    "acceptedReceipt": true,
+                    "spoolDrained": true,
+                    "buildSha256": "sha-new"
+                },
+                "namespace": "default",
+                "activeTurns": []
+            }
+        }),
+    )
+    .await;
+    let resp = recv_response(&mut runner2, "h2", WAIT)
+        .await
+        .expect("hello2 response");
+    assert!(resp.get("error").is_none(), "hello2 failed: {resp}");
+    let again = recv_until_method(&mut runner2, "hub.command.prompt", WAIT)
+        .await
+        .expect("the cut turn's prompt is sent again on the new build's hello");
+    assert_eq!(again["params"]["clientMessageId"], "cm-again");
+    assert_eq!(again["params"]["prompt"], "prompt cm-again");
+    let turn_id_again = again["params"]["turnId"]
+        .as_str()
+        .expect("the hub numbered the turn")
+        .to_string();
+    assert_ne!(turn_id_again, turn_id, "it is a new turn");
+
+    // …is left where it is when the runner says its spool is drained…
+    drain_spool(&mut runner2).await;
+    assert_client_is_not_told(
+        &mut client_ws,
+        "prompt.requeued",
+        "a prompt the hub asked for again was put back in the queue",
+    )
+    .await;
+    assert!(
+        hub.state
+            .active_turns
+            .read()
+            .await
+            .contains_key(&session_id),
+        "the new turn is the connection's"
+    );
+
+    // …and runs, once.
+    send_json(
+        &mut runner2,
+        &json!({
+            "method": "runner.command.receipt",
+            "params": {"commandId": again["params"]["commandId"], "state": "accepted"}
+        }),
+    )
+    .await;
+    runner_send_event(
+        &mut runner2,
+        "e-start-again-2",
+        vec![turn_started(
+            "evt-start-again-2",
+            &session_id,
+            &turn_id_again,
+            T2,
+        )],
+    )
+    .await;
+    recv_event(&mut client_ws, "turn.started").await;
+    runner_send_event(
+        &mut runner2,
+        "e-end-again-2",
+        vec![turn_ended("evt-end-again-2", &session_id, &turn_id_again)],
+    )
+    .await;
+    recv_event(&mut client_ws, "turn.ended").await;
+    assert_no_prompt_follows(&mut runner2, "the prompt was sent a third time").await;
+    assert!(
+        !queue_lists(&client, &hub, &session_id, "cm-again").await,
         "nothing of the prompt is left in the queue"
     );
     db.cleanup().await;

@@ -820,12 +820,13 @@ pub async fn resume_after_upgrade(state: &AppState, machine_id: &str, build_sha2
         {
             continue;
         }
-        match crate::http::dispatch_prompt(
+        // The prompt was taken before the cut — that is what is being resumed
+        // — so it goes out as the hub's own request for it, not as one the
+        // hub is still waiting to hear about.
+        match crate::http::dispatch_prompt_again(
             state,
-            &crate::auth::Caller::Admin,
             &row.session_id,
             &row.prompt,
-            None,
             row.message_id.as_deref(),
             &row.attachments,
         )

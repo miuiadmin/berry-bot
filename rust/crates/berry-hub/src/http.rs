@@ -3478,7 +3478,10 @@ pub(crate) async fn send_command_frame(
 /// new hub event). When the session has an active turn the prompt is queued
 /// instead: project the user message as `queued`, append+broadcast
 /// `prompt.queued`, and answer `state: "queued"`; the queue head dispatches
-/// after the active turn ends. An online runner is required in both cases.
+/// after the active turn ends. It is queued the same way when there is no
+/// runner to take it — the machine is away, or its runner came back and has
+/// not said yet that its offline spool is drained, so the hub has not heard
+/// what became of what it handed out before.
 pub async fn dispatch_prompt(
     state: &AppState,
     caller: &Caller,
@@ -3487,6 +3490,57 @@ pub async fn dispatch_prompt(
     command_id: Option<&str>,
     client_message_id: Option<&str>,
     attachments: &[AttachmentRef],
+) -> Result<CommandResponse, ApiError> {
+    dispatch_prompt_in(
+        state,
+        caller,
+        session_id,
+        prompt,
+        command_id,
+        client_message_id,
+        attachments,
+        false,
+    )
+    .await
+}
+
+/// A prompt the hub itself sends again, knowing an agent took it already:
+/// the turn a `resume` upgrade cut ([`crate::runner_builds::resume_after_upgrade`]).
+/// It does not wait for the runner to say its spool is drained — the hub is
+/// not waiting to hear what became of this one, it has decided it runs
+/// again — and nothing else differs from [`dispatch_prompt`]. (Made to
+/// wait, it went into the queue, where a prompt an agent took already is
+/// not handed out again: seven cut turns were not resumed on 2026-12-29.)
+pub async fn dispatch_prompt_again(
+    state: &AppState,
+    session_id: &str,
+    prompt: &str,
+    client_message_id: Option<&str>,
+    attachments: &[AttachmentRef],
+) -> Result<CommandResponse, ApiError> {
+    dispatch_prompt_in(
+        state,
+        &Caller::Admin,
+        session_id,
+        prompt,
+        None,
+        client_message_id,
+        attachments,
+        true,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn dispatch_prompt_in(
+    state: &AppState,
+    caller: &Caller,
+    session_id: &str,
+    prompt: &str,
+    command_id: Option<&str>,
+    client_message_id: Option<&str>,
+    attachments: &[AttachmentRef],
+    again: bool,
 ) -> Result<CommandResponse, ApiError> {
     // L-08: field-level limits (256 KiB prompt bytes / 64-char clientMessageId).
     validate_prompt_fields(prompt, client_message_id)?;
@@ -3537,7 +3591,7 @@ pub async fn dispatch_prompt(
     // (`queue::dispatch_machine_queues_locked`).
     let ready = online_runner
         .as_ref()
-        .is_some_and(|runner| !state.is_replaying_spool(runner.conn_id));
+        .is_some_and(|runner| again || !state.is_replaying_spool(runner.conn_id));
 
     let response = if !ready || crate::queue::active_turn(state, session_id).await.is_some() {
         crate::queue::enqueue_prompt_locked(
