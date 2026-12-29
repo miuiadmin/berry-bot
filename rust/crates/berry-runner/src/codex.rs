@@ -4621,6 +4621,71 @@ async fn shutdown_questions(
 // Adapter
 // ---------------------------------------------------------------------------
 
+/// The berry MCP bridge as Codex `-c mcp_servers.berry.*` config overrides.
+/// The app-server reads the same `-c` overrides the CLI does, so the bridge
+/// rides along without taking over the user's `CODEX_HOME` (auth and model
+/// stay theirs). No session token is passed: the bridge serves its local
+/// tools (`skill_lookup`, `display_image`); `change_title` is Claude's — the
+/// other agents hand their own title up. The two local tools are benign, so
+/// they are auto-approved rather than prompted.
+fn mcp_bridge_config_args(cwd: &str, session_id: &str) -> Vec<String> {
+    let Ok(exe) = std::env::current_exe() else {
+        return Vec::new();
+    };
+    if !exe.is_absolute() {
+        return Vec::new();
+    }
+    let server = crate::session_tools::MCP_SERVER;
+    let command = toml_basic_string(&exe.to_string_lossy());
+    let bridge_args = ["mcp-bridge", "--cwd", cwd, "--session", session_id];
+    let args = bridge_args
+        .iter()
+        .map(|arg| toml_string(arg))
+        .collect::<Vec<_>>()
+        .join(",");
+    vec![
+        "-c".to_string(),
+        format!("mcp_servers.{server}.command={command}"),
+        "-c".to_string(),
+        format!("mcp_servers.{server}.args=[{args}]"),
+        "-c".to_string(),
+        format!("mcp_servers.{server}.tools.skill_lookup.approval_mode=\"auto\""),
+        "-c".to_string(),
+        format!("mcp_servers.{server}.tools.display_image.approval_mode=\"auto\""),
+    ]
+}
+
+/// A TOML basic string: quoted, with backslashes, quotes and control
+/// characters escaped.
+fn toml_basic_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04X}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// A TOML string: a literal string (single quotes) when the value has no
+/// single quote or control character — no escaping, no shell mangling —
+/// else a basic string.
+fn toml_string(value: &str) -> String {
+    if !value.contains('\'') && !value.chars().any(|c| (c as u32) < 0x20) {
+        format!("'{value}'")
+    } else {
+        toml_basic_string(value)
+    }
+}
+
 #[async_trait]
 impl AgentAdapter for CodexAdapter {
     fn name(&self) -> &'static str {
@@ -4652,8 +4717,18 @@ impl AgentAdapter for CodexAdapter {
             emit_error(&events, &ctx.turn_id, &message);
             return AdapterOutcome::failed(message);
         }
-        let mut cmd = Command::new(&self.command[0]);
-        cmd.args(&self.command[1..])
+        // The berry bridge rides along as `-c mcp_servers.berry.*` overrides
+        // after `app-server`, so every Codex session can look up skills and
+        // show images without the user's CODEX_HOME being touched.
+        let mut argv = self.command.clone();
+        let cwd = ctx
+            .cwd
+            .as_deref()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| ".".to_string());
+        argv.extend(mcp_bridge_config_args(&cwd, &ctx.session_id));
+        let mut cmd = Command::new(&argv[0]);
+        cmd.args(&argv[1..])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -5178,5 +5253,42 @@ impl AgentAdapter for CodexAdapter {
         ctx.unregister_child(child_pid);
         finish_child(&mut child, reader_handle).await;
         outcome
+    }
+}
+
+#[cfg(test)]
+mod mcp_config_tests {
+    use super::{mcp_bridge_config_args, toml_basic_string, toml_string};
+
+    #[test]
+    fn the_berry_bridge_rides_as_codex_config_overrides() {
+        let args = mcp_bridge_config_args("/work/proj", "sess-9");
+        // Pairs of `-c` and a `mcp_servers.berry.*` override.
+        assert_eq!(args.len() % 2, 0, "{args:?}");
+        for pair in args.chunks(2) {
+            assert_eq!(pair[0], "-c");
+            assert!(pair[1].starts_with("mcp_servers.berry."), "{}", pair[1]);
+        }
+        let joined = args.join(" ");
+        assert!(joined.contains("mcp_servers.berry.command=\""), "{joined}");
+        assert!(joined.contains("'mcp-bridge'"), "{joined}");
+        assert!(joined.contains("'--cwd'"), "{joined}");
+        assert!(joined.contains("'/work/proj'"), "{joined}");
+        assert!(joined.contains("'--session'"), "{joined}");
+        assert!(joined.contains("'sess-9'"), "{joined}");
+        assert!(joined.contains("tools.skill_lookup.approval_mode=\"auto\""), "{joined}");
+        assert!(joined.contains("tools.display_image.approval_mode=\"auto\""), "{joined}");
+        // No session token: change_title is Claude's, not advertised here.
+        assert!(!joined.contains("change_title"), "{joined}");
+    }
+
+    #[test]
+    fn toml_strings_escape_only_when_they_must() {
+        assert_eq!(toml_string("plain"), "'plain'");
+        assert_eq!(toml_string("/a/b"), "'/a/b'");
+        // A single quote cannot live in a literal string: basic string.
+        assert_eq!(toml_string("it's"), "\"it's\"");
+        assert_eq!(toml_basic_string("a\\b\"c"), "\"a\\\\b\\\"c\"");
+        assert_eq!(toml_basic_string("line\n"), "\"line\\n\"");
     }
 }
