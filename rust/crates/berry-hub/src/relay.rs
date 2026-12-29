@@ -637,6 +637,45 @@ pub async fn relay(
     Path((agent, gateway, tail)): Path<(String, String, String)>,
     body: Body,
 ) -> Response {
+    // A model call waiting for its gateway's first byte is an in-flight
+    // request like any other; a hub swap must not have to wait for it (the
+    // answer's stream already ends on the stop signal in `until_hub_stops`).
+    let mut stop = state.shutdown.subscribe();
+    if *stop.borrow() {
+        return hub_restarting_response();
+    }
+    let call = relay_inner(
+        State(state.clone()),
+        method,
+        uri,
+        headers,
+        Path((agent, gateway, tail)),
+        body,
+    );
+    tokio::select! {
+        biased;
+        _ = stop.changed() => hub_restarting_response(),
+        response = call => response,
+    }
+}
+
+fn hub_restarting_response() -> Response {
+    error_response(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "api_error",
+        "the hub is restarting",
+        "hub-shutdown",
+    )
+}
+
+async fn relay_inner(
+    State(state): State<AppState>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    Path((agent, gateway, tail)): Path<(String, String, String)>,
+    body: Body,
+) -> Response {
     let now = crate::state::now_ms();
     let address = caller_address(&headers);
     // A browser never calls a gateway: an `Origin` says this is one (or a

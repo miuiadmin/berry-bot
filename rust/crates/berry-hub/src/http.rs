@@ -1754,12 +1754,35 @@ pub(crate) async fn next_turn_number(state: &AppState, session_id: &str) -> u64 
     let seeded = match numbers.get(session_id) {
         Some(number) => *number,
         None => {
-            let number = state.store.max_turn_number(session_id).await.unwrap_or(0);
+            // Stored by the previous hub process when it handed out a turn;
+            // only a session that has never had one stored reads its log.
+            let stored = state
+                .store
+                .get_turn_counter(session_id)
+                .await
+                .unwrap_or(None);
+            let number = match stored {
+                Some(number) => number.max(0) as u64,
+                None => {
+                    let number = state.store.max_turn_number(session_id).await.unwrap_or(0);
+                    if let Err(err) = state
+                        .store
+                        .set_turn_counter(session_id, number as i64)
+                        .await
+                    {
+                        tracing::warn!(error = %err, session_id, "could not store the turn counter");
+                    }
+                    number
+                }
+            };
             numbers.insert(session_id.to_string(), number);
             number
         }
     };
     let next = seeded + 1;
+    if let Err(err) = state.store.set_turn_counter(session_id, next as i64).await {
+        tracing::warn!(error = %err, session_id, "could not store the turn counter");
+    }
     numbers.insert(session_id.to_string(), next);
     next
 }

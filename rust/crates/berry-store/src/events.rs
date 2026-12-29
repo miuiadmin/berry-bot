@@ -1132,6 +1132,38 @@ impl Store {
         Ok(max)
     }
 
+    /// The last turn number a hub handed out for this session, if one was
+    /// stored (see `session_turn_counters`).
+    pub async fn get_turn_counter(&self, session_id: &str) -> Result<Option<i64>> {
+        let row = sqlx::query("SELECT last_number FROM session_turn_counters WHERE session_id = ?")
+            .bind(session_id)
+            .fetch_optional(&self.pool)
+            .await?;
+        match row {
+            Some(row) => Ok(Some(row.try_get("last_number")?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Remember the highest turn number handed out for a session, so a
+    /// restarted hub seeds from here instead of reading every `turn_<n>` row
+    /// of the session's event log (hundreds of thousands in a large session).
+    pub async fn set_turn_counter(&self, session_id: &str, last_number: i64) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO session_turn_counters (session_id, last_number, updated_at) \
+             VALUES (?, ?, ?) \
+             ON DUPLICATE KEY UPDATE \
+               last_number = GREATEST(last_number, VALUES(last_number)), \
+               updated_at = VALUES(updated_at)",
+        )
+        .bind(session_id)
+        .bind(last_number)
+        .bind(crate::store::now_ms())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// The `seq` of the newest `thinking.settled` of each named stream, so a
     /// reader can tell a stream's last block from earlier ones a restarted
     /// runner gave the same id.
