@@ -37,6 +37,10 @@ const QUIET_HOLD: Duration = Duration::from_millis(1500);
 const MAX_BUILD_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Whether a wait for a quiet moment is already running.
+/// Set while an upgrade request is swapping the staged build itself; the
+/// idle watcher then leaves the swap (and the answer) to that request.
+static APPLYING_FOR_REQUEST: AtomicBool = AtomicBool::new(false);
+
 static WATCHING: AtomicBool = AtomicBool::new(false);
 
 /// This runner's executable as it runs now.
@@ -473,9 +477,20 @@ pub async fn upgrade(
         );
     }
     if idle() {
+        // The idle watcher steps aside while this request swaps the build
+        // itself: its own swap-and-exit once cut this reply short and the
+        // hub, reading that as a failed upgrade, dropped the prompts a
+        // `resume` upgrade had just kept for the next hello.
+        APPLYING_FOR_REQUEST.store(true, Ordering::SeqCst);
         tokio::time::sleep(QUIET_HOLD).await;
-        if idle() {
-            return match apply_staged().await {
+        let outcome = if idle() {
+            Some(apply_staged().await)
+        } else {
+            None
+        };
+        APPLYING_FOR_REQUEST.store(false, Ordering::SeqCst);
+        if let Some(outcome) = outcome {
+            return match outcome {
                 Ok(true) => Ok(RunnerUpgradeResult {
                     state: "restarting".to_string(),
                     previous_sha256: previous,
@@ -506,7 +521,8 @@ pub fn watch_for_idle(idle: Idle) {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(IDLE_POLL).await;
-            if !idle() {
+            // An upgrade request is answering the hub with this very build.
+            if APPLYING_FOR_REQUEST.load(Ordering::SeqCst) || !idle() {
                 continue;
             }
             tokio::time::sleep(QUIET_HOLD).await;

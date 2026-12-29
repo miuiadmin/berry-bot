@@ -657,8 +657,19 @@ async fn upgrade_runner(
     let sent = match send_upgrade(&state, &handle, &build).await {
         Ok(sent) => sent,
         Err(err) => {
+            // The kept prompts stay. The call failing does not mean the
+            // runner stayed on the old build: it swaps the staged build and
+            // exits (its idle watcher may beat the reply), so this error can
+            // arrive while the new build is already coming up. The prompts go
+            // out on that build's hello; if it never comes, the resume
+            // window prunes them.
             if !resume_ids.is_empty() {
-                let _ = state.store.delete_runner_resumes(&resume_ids).await;
+                tracing::info!(
+                    machine_id = %id,
+                    resume_prompts = resume_ids.len(),
+                    error = %err.code,
+                    "the upgrade call failed; the cut turns' prompts stay for the next hello on the new build"
+                );
             }
             return Err(err);
         }
