@@ -133,7 +133,10 @@ impl Drop for TempDb {
         let _ = std::thread::Builder::new()
             .name("tempdb-drop".into())
             .spawn(move || {
-                if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
                     rt.block_on(async move {
                         if let Ok(pool) = MySqlPoolOptions::new()
                             .max_connections(1)

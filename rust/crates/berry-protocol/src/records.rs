@@ -1684,7 +1684,11 @@ mod tests {
             iterations: Some(2),
             ..Default::default()
         });
-        assert_eq!(held.status, GoalStatus::Active, "resume is an explicit active");
+        assert_eq!(
+            held.status,
+            GoalStatus::Active,
+            "resume is an explicit active"
+        );
         assert_eq!(held.token_budget, Some(5000));
         assert_eq!(held.checks, Some(3));
         assert_eq!(held.iterations, Some(2));

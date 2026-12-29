@@ -566,20 +566,23 @@ async fn reasoning_rows(
         }
     }
     if !missing.is_empty() {
-        let lookups = missing.iter().map(|(_, stream_id, settled_seq)| async move {
-            store
-                .thinking_stream_started_at(session_id, epoch, stream_id, *settled_seq)
-                .await
-                .ok()
-                .flatten()
-        });
+        let lookups = missing
+            .iter()
+            .map(|(_, stream_id, settled_seq)| async move {
+                store
+                    .thinking_stream_started_at(session_id, epoch, stream_id, *settled_seq)
+                    .await
+                    .ok()
+                    .flatten()
+            });
         let found = futures_util::future::join_all(lookups).await;
         for ((index, stream_id, settled_seq), found_at) in missing.into_iter().zip(found) {
             let fallback = settled.get(index).map(|row| row.timestamp).unwrap_or(0);
             let resolved = found_at.unwrap_or(fallback);
-            state
-                .stream_starts
-                .put((session_id.to_string(), epoch, stream_id, settled_seq), resolved);
+            state.stream_starts.put(
+                (session_id.to_string(), epoch, stream_id, settled_seq),
+                resolved,
+            );
             started_at[index] = Some(resolved);
         }
     }
