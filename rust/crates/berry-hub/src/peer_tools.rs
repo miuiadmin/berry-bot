@@ -122,6 +122,51 @@ async fn list_peers(
     Ok(Json(json!({ "sessions": sessions })))
 }
 
+/// Resolve a peer by full id or unique id prefix, within the caller's owner
+/// namespace. A full id is tried first; else a unique non-archived prefix
+/// match. Ambiguous or unknown is an error — never another owner's session.
+/// This is the one resolution both the session and bot peer tools share, so
+/// `sessionId` and `sessionIdPrefix` mean the same thing on the wire.
+async fn resolve_peer(
+    state: &AppState,
+    caller: &crate::auth::Caller,
+    id_or_prefix: &str,
+) -> Result<berry_store::SessionRow, ApiError> {
+    if let Some(row) = state
+        .store
+        .get_session(id_or_prefix)
+        .await
+        .map_err(ApiError::from_store)?
+    {
+        if caller.can_access_session(&row) {
+            return Ok(row);
+        }
+        return Err(ApiError::not_found(
+            "session_not_found",
+            format!("session {id_or_prefix} not found"),
+        ));
+    }
+    let rows = state
+        .store
+        .list_sessions(caller.namespace(), 500)
+        .await
+        .map_err(ApiError::from_store)?;
+    let mut matches = rows
+        .iter()
+        .filter(|r| r.id.starts_with(id_or_prefix) && r.status != "archived");
+    match (matches.next(), matches.next()) {
+        (Some(row), None) => Ok(row.clone()),
+        (Some(_), Some(_)) => Err(ApiError::bad_request(
+            "ambiguous_prefix",
+            format!("prefix {id_or_prefix} matches more than one session; use the full id"),
+        )),
+        _ => Err(ApiError::not_found(
+            "session_not_found",
+            format!("session {id_or_prefix} not found"),
+        )),
+    }
+}
+
 /// `GET /api/v1/peer/sessions/{id}?messageLimit=` -> `{session, messages}` —
 /// one peer's summary and its recent message snippets. A session of another
 /// owner is `404` (as if it did not exist), never a leak.
@@ -132,11 +177,11 @@ async fn inspect_peer(
     Query(params): Query<InspectParams>,
 ) -> Result<Json<Value>, ApiError> {
     let caller = resolve_caller(&state, bearer_from_headers(&headers).as_deref()).await?;
-    let row = crate::http::fetch_session_for_caller(&state, &caller, &id).await?;
+    let row = resolve_peer(&state, &caller, &id).await?;
     let limit = params.message_limit.unwrap_or(30).clamp(1, 100);
     let messages = state
         .store
-        .list_messages(&id, limit, None)
+        .list_messages(&row.id, limit, None)
         .await
         .map_err(ApiError::from_store)?;
     let snippets: Vec<Value> = messages
@@ -169,7 +214,8 @@ async fn message_peer(
     body: Result<Json<MessageBody>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
     let caller = resolve_caller(&state, bearer_from_headers(&headers).as_deref()).await?;
-    if caller.session_id() == Some(id.as_str()) {
+    let target = resolve_peer(&state, &caller, &id).await?;
+    if caller.session_id() == Some(target.id.as_str()) {
         return Err(ApiError::bad_request(
             "cannot_message_self",
             "a session messages a peer, not itself",
@@ -186,7 +232,7 @@ async fn message_peer(
     let resp = crate::http::dispatch_prompt(
         &state,
         &caller,
-        &id,
+        &target.id,
         message,
         req.command_id.as_deref(),
         None,
@@ -195,7 +241,7 @@ async fn message_peer(
     .await?;
     Ok(Json(json!({
         "ok": resp.error.is_none(),
-        "session": id,
+        "session": target.id,
         "commandId": resp.command_id,
         "state": resp.state,
     })))
