@@ -1,6 +1,6 @@
 # Berry 工程避坑手册
 
-> 最后核对：2026-12-29 · 覆盖 `rust-rewrite` 12-27 ~ 12-29 共 452 次提交（截至 `c2666813`）
+> 最后核对：2026-12-30 · 覆盖 `rust-rewrite` 12-27 ~ 12-30（含 Berry 2.0 实施与 `40264a2f` 生产实测复盘）
 > 配套宪法：[`architecture-constitution.md`](architecture-constitution.md)（G1–G12）· 开发 SOP：[`development.md`](development.md)
 > 本手册只留**跨会话、高复发、有真实提交/线上证据**的结构性深坑，并写明每类坑对应的**防呆位置**。
 
@@ -38,6 +38,14 @@
 ### 坑 2.3：客户端本地停止定时器误杀下一轮
 - **现象**：点击停止后 5s 强制停止计时器没在发送新消息时释放，用户在停止后 2 秒发新消息，5s 到点直接把新一轮杀掉（`8b1ee9be`）。
 - **防呆**：一切异步取消/定时器必须绑定 `turn_id` 围栏，并在新回合被接受时显式 `release()`。
+
+### 坑 2.4：多会话宿主机 `drain-then-upgrade` 用无超时标志位，卡死同机所有空闲会话
+- **现象**：2026-12-30 05:02 对家里 Mac（`9713add0`，当时并行跑着 6 个会话）下发 `--upgrade-mode drain` 后，因同机其他 5 个长会话持续运行导致 Runner 停在 `state=staged`、未重启重连；本会话已空闲，但 `05:08` 定时任务消息与 `06:08` 人工消息均被无期限拦在 `session_prompt_queue` 中长达 1 小时，手机端显示「服务端已收到，Agent 尚未确认接收」（直至 `06:20` Runner 重连才放行）。
+- **根因**：初版 `AppState.draining_machines` 用了无超时的 `HashSet<String>`，且只在 `runner.hello` 时清除，既无有界租约（lease），也无到期看门狗自动释放并刷队列（`dispatch_machine_queues_locked`）。
+- **防呆**（已在 `40264a2f` 修复）：
+  1. 任何机器级暂停派发（drain / hold / freeze）**一律禁止用无界布尔位 / `HashSet`**，必须带硬性到期时间租约（`HashMap<machine_id, expires_at_ms>`，`DEFAULT_DRAIN_LEASE_MS = 180_000`，`restarting` 态 30s，`current` 态立刻清）；
+  2. 设置租约的同时必须挂到期看门狗：租约一到自动清标志并立刻拿 `queue_gate` 调用 `queue::dispatch_machine_queues_locked`，绝不让同机慢会话饿死空闲会话；
+  3. 后续任何非 `drain` 升级模式（`idle`/`forced`/`resume`）或 RPC 失败路径都必须立即清除旧 drain 并刷队列。
 
 ---
 
