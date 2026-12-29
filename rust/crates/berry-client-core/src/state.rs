@@ -1871,19 +1871,20 @@ impl SessionState {
                 // tool cannot still be doing foreground work once its turn is
                 // over — `close_tool_record` is the one shared rule.
                 let ended_at = ts_opt(event.timestamp);
-                let mut closed: Vec<(String, ToolStatus)> = Vec::new();
+                let mut closed: Vec<(String, ToolStatus, ToolCallRecord)> = Vec::new();
                 for call_id in self.tools_order.clone() {
                     if let Some(tool) = self.tools.get_mut(&call_id)
                         && berry_protocol::close_tool_record(tool, ended_at)
                     {
-                        closed.push((call_id, tool.status));
+                        closed.push((call_id, tool.status, tool.clone()));
                     }
                 }
-                for (call_id, status) in closed {
+                for (call_id, status, record) in closed {
                     changes.push(StateChange::ToolUpdated {
                         session_id: self.session_id.clone(),
                         call_id,
                         status,
+                        record,
                     });
                 }
             }
@@ -2205,6 +2206,7 @@ impl SessionState {
         merged.merge_from(&reading);
         merged.call_id = call_id.clone();
         let status = merged.status;
+        let record = merged.clone();
         self.tools.insert(call_id.clone(), merged);
         if !existed {
             self.tools_order.push(call_id.clone());
@@ -2213,6 +2215,7 @@ impl SessionState {
             session_id: self.session_id.clone(),
             call_id,
             status,
+            record,
         });
     }
 
@@ -2643,6 +2646,10 @@ pub enum StateChange {
         session_id: String,
         call_id: String,
         status: ToolStatus,
+        /// The merged tool record after this change (k2k3-13 / S-16): a
+        /// consumer patches its card from here instead of re-reading the
+        /// whole `SessionView`.
+        record: ToolCallRecord,
     },
     TurnStarted {
         session_id: String,

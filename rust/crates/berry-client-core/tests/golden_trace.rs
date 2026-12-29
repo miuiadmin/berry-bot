@@ -129,10 +129,14 @@ fn turn_ended_closes_an_open_tool_and_emits_tool_updated() {
             StateChange::ToolUpdated {
                 call_id,
                 status: ToolStatus::Cancelled,
+                record,
                 ..
             } if call_id == "t3"
+                && record.call_id == "t3"
+                && record.status == ToolStatus::Cancelled
+                && record.status_detail.as_deref() == Some("turn ended")
         )),
-        "turn.ended must announce the closed tool: {last_changes:?}"
+        "turn.ended must announce the closed tool with its merged record: {last_changes:?}"
     );
 
     // Already-settled tools keep their terminal status.

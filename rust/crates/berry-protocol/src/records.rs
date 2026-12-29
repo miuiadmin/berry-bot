@@ -122,7 +122,7 @@ impl ToolStatus {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FileChange {
     pub path: String,
@@ -159,7 +159,7 @@ pub struct ToolLocation {
 
 /// The single canonical tool-call record. All `tool.*` events carry one of
 /// these; consumers merge by `callId` (latest record wins for a given event).
-#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolCallRecord {
     pub call_id: String,
@@ -1024,43 +1024,25 @@ impl UsageRecord {
     /// A record states only what its producer measured: a streamed Claude
     /// message delta carries an output count and nothing else; a DSH
     /// `usage_update` is a context reading with no provider numbers; a
-    /// `result` has the turn's numbers but no thought estimate. So the fields
-    /// a new record leaves out keep the previous reading instead of erasing
-    /// it, and a context-only reading moves only the context figures (MF-06).
+    /// `result` has the turn's numbers but no thought estimate; a cost-only or
+    /// cumulative-only reading carries no token counts. So the merge is
+    /// **presence-aware** (S-16): the wire shape has no option around the
+    /// token counts, so `0` means "not said" and never erases a known count;
+    /// a cost-only / model-only / context-only reading moves only what it
+    /// carries (MF-06).
     pub fn merge_update(&mut self, incoming: &UsageRecord) {
-        let provider_numbers = incoming.input_tokens > 0
-            || incoming.output_tokens > 0
-            || incoming.cache_read_tokens.is_some()
-            || incoming.cache_creation_tokens.is_some()
-            || incoming.cost_usd.is_some()
-            || incoming.model_usage.is_some()
-            || incoming.cumulative.is_some();
-        if !provider_numbers {
-            if incoming.context_tokens.is_some() {
-                self.context_tokens = incoming.context_tokens;
-            }
-            if incoming.context_window.is_some() {
-                self.context_window = incoming.context_window;
-            }
-            if incoming.model.is_some() {
-                self.model = incoming.model.clone();
-            }
-            if incoming.provider.is_some() {
-                self.provider = incoming.provider.clone();
-            }
-            if incoming.estimated.is_some() {
-                self.estimated = incoming.estimated;
-            }
-            if incoming.basis.is_some() {
-                self.basis = incoming.basis.clone();
-            }
-            return;
+        let carried_counts = incoming.input_tokens > 0 || incoming.output_tokens > 0;
+        if incoming.input_tokens > 0 {
+            self.input_tokens = incoming.input_tokens;
         }
-        self.input_tokens = incoming.input_tokens;
-        self.output_tokens = incoming.output_tokens;
-        self.total_tokens = incoming
-            .total_tokens
-            .or(Some(incoming.input_tokens + incoming.output_tokens));
+        if incoming.output_tokens > 0 {
+            self.output_tokens = incoming.output_tokens;
+        }
+        if let Some(total) = incoming.total_tokens {
+            self.total_tokens = Some(total);
+        } else if carried_counts {
+            self.total_tokens = Some(self.input_tokens + self.output_tokens);
+        }
         self.thought_tokens = incoming.thought_tokens.or(self.thought_tokens);
         self.cache_read_tokens = incoming.cache_read_tokens.or(self.cache_read_tokens);
         self.cache_creation_tokens = incoming
@@ -1068,15 +1050,24 @@ impl UsageRecord {
             .or(self.cache_creation_tokens);
         self.context_tokens = incoming.context_tokens.or(self.context_tokens);
         self.context_window = incoming.context_window.or(self.context_window);
-        self.model = incoming.model.clone().or(self.model.take());
+        self.model = incoming.model.clone().or_else(|| self.model.clone());
         self.cost_usd = incoming.cost_usd.or(self.cost_usd);
         self.duration_api_ms = incoming.duration_api_ms.or(self.duration_api_ms);
-        self.basis = incoming.basis.clone().or(self.basis.take());
-        self.model_usage = incoming.model_usage.clone().or(self.model_usage.take());
-        self.cumulative = incoming.cumulative.clone().or(self.cumulative.take());
+        self.basis = incoming.basis.clone().or_else(|| self.basis.clone());
+        self.model_usage = incoming
+            .model_usage
+            .clone()
+            .or_else(|| self.model_usage.clone());
+        self.cumulative = incoming
+            .cumulative
+            .clone()
+            .or_else(|| self.cumulative.clone());
         self.estimated = incoming.estimated.or(self.estimated);
-        self.provider = incoming.provider.clone().or(self.provider.take());
-        self.message_id = incoming.message_id.clone().or(self.message_id.take());
+        self.provider = incoming.provider.clone().or_else(|| self.provider.clone());
+        self.message_id = incoming
+            .message_id
+            .clone()
+            .or_else(|| self.message_id.clone());
         self.step = incoming.step.or(self.step);
     }
 }
