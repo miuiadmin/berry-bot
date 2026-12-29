@@ -27,7 +27,7 @@
 3. [`rust/docs/architecture.md`](rust/docs/architecture.md)（架构总览）
 4. 任务相关：`rust/docs/protocol-v1.md`、`rust/docs/adr/`、`rust/docs/quickstart.md`、`rust/deploy/README.md`
 5. 近期上下文（本地知识库）：
-   - `~/code/test/文档/技术调研/Berry-统一修复与架构演进总体计划-2026-12-29.md`
+   - `~/code/test/文档/技术调研/Berry-2.0架构计划-2026-12-29.md`
    - `~/code/test/文档/技术调研/Berry-近两日提交复盘与避坑-2026-12-29.md`
    - `~/code/test/文档/技术调研/Berry-对话不稳全面复盘-2026-12-29.md`
    - `~/code/test/文档/运维状态/Berry-Rust切流记录-2026-12-27.md`、`未完成事项聚合输入-2026-12-28.md`
@@ -109,7 +109,7 @@
 - **P0**：权限 always-allow 规则超授予 + 敏感路径阀可绕过（`permission_rules.rs`/`sensitive_paths.rs`）——优先重写，见总体计划 W1。
 - **P1**：Claude result 后生命周期残余与错误分类清理；Codex 线程/compact/approvals/amendment；DSH warm config_options/subagent 生命周期/idle 顺序/seedHistory 生命周期；merge 状态与 TurnEnded 一致性；图片剥离与 payload 上限；K2 wasm 每事件克隆/fetch 无超时/resync 阻塞；工具记录/时间线正确性与性能；S-09 告警盲区。
 - **已定案**：DSH 0.3 无原生 fork/rewind，当前 `seedHistory` 是正确架构（只修其 bug，不再开原生能力任务）。
-- 详细任务、状态、依赖、owner 拍板项见 `~/code/test/文档/技术调研/Berry-统一修复与架构演进总体计划-2026-12-29.md`。
+- 详细任务、状态、依赖、owner 拍板项见 `~/code/test/文档/技术调研/Berry-2.0架构计划-2026-12-29.md`。
 
 ---
 
@@ -156,7 +156,7 @@
 | 架构宪法（长期不变量） | [`docs/ARCHITECTURE_CONSTITUTION.md`](docs/ARCHITECTURE_CONSTITUTION.md) |
 | 版本与 API 版本 | [`docs/VERSIONING.md`](docs/VERSIONING.md) |
 | Web 开发说明 | [`web/README.md`](web/README.md) |
-| 本地总体计划 | `~/code/test/文档/技术调研/Berry-统一修复与架构演进总体计划-2026-12-29.md` |
+| 本地总体计划 | `~/code/test/文档/技术调研/Berry-2.0架构计划-2026-12-29.md` |
 | 本地避坑/复盘 | `~/code/test/文档/技术调研/Berry-近两日提交复盘与避坑-2026-12-29.md`、`Berry-对话不稳全面复盘-2026-12-29.md` |
 | 切流/遗留 | `~/code/test/文档/运维状态/Berry-Rust切流记录-2026-12-27.md`、`未完成事项聚合输入-2026-12-28.md` |
 | 旧 TS 时代文档归档 | [`docs/archive/README.md`](docs/archive/README.md) |

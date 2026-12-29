@@ -1,8 +1,8 @@
 # Berry Rust 架构与命名
 
 > 2026-12-26 · 依据 `Berry-Rust全面改造总方案-2026-12-26.md`（v0.3，决策 #12 归档 + 统一命名）。
-> **2026-12-29 核对（HEAD `10db730d`）**：补充 K2 客户端内核（BerryClient 进 wasm）、工具记录独立成行（迁移 0033）、时间线单游标与并行读、内容未读/读态、会话与 peer MCP 工具、告警/升级/部署窗口现状、DSH seedHistory 定案；见 §3.10–§3.19。最近两天的变更与坑见 `~/code/test/文档/技术调研/Berry-近两日提交复盘与避坑-2026-12-29.md` 与总体计划 `~/code/test/文档/技术调研/Berry-统一修复与架构演进总体计划-2026-12-29.md`。完整环境变量清单以 `config.rs`/`*.example` 为准（§4 为关键项）。
-> **v0.4 纠偏（2026-12-26 晚）**：**不新建前端**——旧 `web/`（及旧 `android/`、`ios/`）保留为壳，数据/同步层改接 Rust Berry Core（Web 走 wasm，原生后续 UniFFI）；`web-next/`、`android-next/`、`ios-next/` 仅**本地协议原型，非产品、不部署、不用于生产/迁移**。现行计划见 `~/code/test/文档/技术调研/Berry-Rust全面复盘与旧Web改造计划-2026-12-26.md`（取代 v0.3 中把 web-next 当交付前端的说法；2026-12-29 起的执行主线以 `Berry-统一修复与架构演进总体计划-2026-12-29.md` 为准）。
+> **2026-12-29 核对（HEAD `10db730d`）**：补充 K2 客户端内核（BerryClient 进 wasm）、工具记录独立成行（迁移 0033）、时间线单游标与并行读、内容未读/读态、会话与 peer MCP 工具、告警/升级/部署窗口现状、DSH seedHistory 定案；见 §3.10–§3.19。最近两天的变更与坑见 `~/code/test/文档/技术调研/Berry-近两日提交复盘与避坑-2026-12-29.md` 与总体计划 `~/code/test/文档/技术调研/Berry-2.0架构计划-2026-12-29.md`。完整环境变量清单以 `config.rs`/`*.example` 为准（§4 为关键项）。
+> **v0.4 纠偏（2026-12-26 晚）**：**不新建前端**——旧 `web/`（及旧 `android/`、`ios/`）保留为壳，数据/同步层改接 Rust Berry Core（Web 走 wasm，原生后续 UniFFI）；`web-next/`、`android-next/`、`ios-next/` 仅**本地协议原型，非产品、不部署、不用于生产/迁移**。现行计划见 `~/code/test/文档/技术调研/Berry-Rust全面复盘与旧Web改造计划-2026-12-26.md`（取代 v0.3 中把 web-next 当交付前端的说法；2026-12-29 起的执行主线以 `Berry-2.0架构计划-2026-12-29.md` 为准）。
 > 契约真相源在代码：`rust/crates/berry-protocol` 与生成的 `rust/schema/berry-protocol.schema.json`；本文是导航与总览，不重复协议细节（见 [`protocol-v1.md`](protocol-v1.md)）。
 
 ## 1. 术语表
@@ -381,7 +381,7 @@ bash rust/scripts/check.sh --help
 | `../schema/berry-protocol.schema.json` | 协议类型机器可读 JSON Schema（生成物，不手改）。 |
 | [`../../docs/ARCHITECTURE_CONSTITUTION.md`](../../docs/ARCHITECTURE_CONSTITUTION.md) | 架构宪法（长期不变量 / 十条铁律，保留原地）。 |
 | [`../../docs/VERSIONING.md`](../../docs/VERSIONING.md) | 统一应用版本号与独立 API 版本契约（旧栈文档，版本/API 部分仍参考）。 |
-| `~/code/test/文档/技术调研/Berry-统一修复与架构演进总体计划-2026-12-29.md` | **当前总体计划**（修复/兼容/安全/运维/验证 W0–W7，含 owner 决策 D1–D13）。 |
+| `~/code/test/文档/技术调研/Berry-2.0架构计划-2026-12-29.md` | **当前总体计划**（修复/兼容/安全/运维/验证 W0–W7，含 owner 决策 D1–D13）。 |
 | `~/code/test/文档/技术调研/Berry-近两日提交复盘与避坑-2026-12-29.md` | **近两日提交复盘 + 避坑清单**（迁移撞号、共享工作树、Claude 生命周期、K2 wasm、工具时间线、告警盲区等）。 |
 | `~/code/test/文档/技术调研/Berry-对话不稳全面复盘-2026-12-29.md` | 线上「对话不稳」五类症状的结构性根因与证据（R1–R7、S1–S5）。 |
 | `~/code/test/文档/运维状态/Berry-Rust切流记录-2026-12-27.md` | 切流/部署/线上事件流水账（含 §60–§76）。 |
