@@ -29,6 +29,7 @@ import { isCoreModeEnabled, resolveCoreConfig } from './config'
 import type { CoreConfig, CoreConfigInput } from './config'
 import { publishBridgeEvent } from './events'
 import { clearOfflineWindows, getActiveOfflineCacheScope } from '@/lib/offlineCache'
+import { recordSlowOperation } from '@/lib/webDiagnostics'
 import { UNRESOLVED_DELIVERY, projectNoticeLine, projectToolCallMessage, projectToolImages, projectToolResultMessage } from './projections'
 import { degradeRoutes } from './routes-degrade'
 import { asFiniteNumber, asString, bridgeHttpError, hubFileIdOfPath } from './routes-helpers'
@@ -1776,7 +1777,13 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
     const scheduledTasks = direction === 'latest'
         ? coreRequest(ctx, 'GET', `/api/v1/sessions/${encodeURIComponent(sessionId)}/tasks`).catch(() => null)
         : Promise.resolve(null)
+    const timelineFetchStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
     const raw = await coreRequest(ctx, 'GET', `/api/v1/sessions/${encodeURIComponent(sessionId)}/timeline`, { query: hubQuery })
+    recordSlowOperation('timeline_fetch', timelineFetchStartedAt, {
+        limit,
+        direction,
+        rows: isRecord(raw) && Array.isArray(raw.rows) ? raw.rows.length : 0,
+    })
     await viewSettled
     if (!isRecord(raw)) {
         throw bridgeHttpError(502, 'core_bad_timeline', 'the hub answered the timeline with no page')
@@ -1792,6 +1799,7 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
         throw bridgeHttpError(502, 'core_bad_timeline', 'the hub answered the timeline with an unknown kind')
     }
     const hubRows = Array.isArray(raw.rows) ? raw.rows.filter(isRecord) : []
+    const projectStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
     const { messageRows, extraRows, rowHashes } = legacyRowsFromTimeline(hubRows)
     const projected = projectMessages(messageRows, { now }) as unknown as PageRow[]
     const messages = [...projected, ...extraRows].sort(byTimelinePosition)
@@ -1799,6 +1807,11 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
         const hash = rowHashes.get(message.id)
         if (hash) message.rowHash = hash
     }
+    recordSlowOperation('timeline_project', projectStartedAt, {
+        rows: hubRows.length,
+        messages: messages.length,
+        direction,
+    })
 
     const responseEpoch = asFiniteNumber(raw.epoch)
     if (responseEpoch !== null) epoch = responseEpoch
