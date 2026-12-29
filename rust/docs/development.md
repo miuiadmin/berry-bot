@@ -23,7 +23,15 @@ CARGO_TARGET_DIR=$HOME/.cargo-target-<task> cargo test -p <crate>
 # 3. 合并前回到主分支对齐最新 tip，确认只包含本任务文件
 git status --short
 git diff --stat rust-rewrite..HEAD
+
+# 4. 任务合入后立即回收 worktree（禁止留孤儿目录堆积在 /tmp）
+cd /Users/murongcheng/code/berry-bot
+git worktree remove ../berry-wt-<task>
+git branch -d wt/<task>
+git worktree prune
 ```
+
+> **Worktree 清理纪律**：每周或发现 `git worktree list` 超过 4 个时，核对并清理已合入的孤儿 worktree，防止 `/tmp` 与私有 `target` 吃满本机磁盘。
 
 - **绝对禁止**：在共享主工作树执行 `git add -A`、`git checkout -- .`、`cargo clean`（会清掉别人共享的 `~/.cargo-target`）。
 - **开启提交前钩子**（每个 clone 执行一次）：

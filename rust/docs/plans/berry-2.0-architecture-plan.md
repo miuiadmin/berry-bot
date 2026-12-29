@@ -45,26 +45,23 @@
 
 ---
 
-## 2. 当前状态锚点（HEAD `10db730d`）
+## 2. 当前状态锚点（HEAD `5aea96e7`，2026-12-29 23:30）
 
-**已在代码中修掉/改善（仍待冻结 SHA 全量验证）**
-- MF-01/02/04/05/06 已有实现（`113976d3`/`ad1435fe`/`9c109b6b`、`bea6fd64`、`331c8770`、`cde9f99e`）；MF-07 `merge_from` 全记录（`6acc51d5`/`be7fe97a`）；MF-08 真实错误帧（`e3a7d5f7`，`f0456a9c` 再加结构化优先）。
-- 最新补丁：`e6bc6839` 修 goal active 恢复 paused（critic C-01）；`08f19d76` 修旧 Web contentRevision 只认内容事件（tools_timeline-1）；`10db730d`/`a6677c5b`/`386eb3c1`/`0788dbe7` 重塑 Claude result 后/后台/空 result/进程组取消（W2 需复核）；`99918bab` skill_lookup 按调用方 flavor；`c098a284` 帧顺序；`2a10f91c` hello 不再收回 prompt；`6fca059b` 测试 runner 清理环境；`6ac073ca` pre-commit rustfmt。
-- K2 客户端落地：BerryClient 运行在 wasm32（`14d94405`/`ca855b48`/`81a1c2b9`/`d0da6c75`/`45e37b49`/`4eae0f16`/`cf79bbd5`）；tools 记录成行（`61f6a659`，0033）；timeline span/lookback/并行（`f259e107`/`a50a3afb`/`7a25b04d`）；unread 内容计数（`ea8ad81e`）。
-- DSH fork/rewind **已定案**：0.3 无原生能力，seedHistory 是正确架构（不列入缺口）。
+**已在代码中落地（需统一发布最新 Runner 构建并跑冻结 SHA 全量门禁）**
+- **架构宪法与 L1 机械门禁（Wave 0）**：`5aea96e7` 落地 `architecture-constitution.md`、`pitfalls.md`、`development.md`、`check-architecture.sh` + `architecture-limits.json`（已接 `check.sh` 与 `pre-commit`）。
+- **W1 权限规则安全重写（P0）**：`c4170cda` 已落地精确权限规则与 fail-closed 敏感路径阀（**待随最新 Runner 构建推到生产两台机**，并复核剩余边界测试）。
+- **W2–W4 已起跑**：`c7862ebe`（W2 part 1：结构化错误分类词边界与 id 重置）、`ba36a041`（W3：Codex 子线程过滤、compact outcome、approvals/amendment 保真）、`355b2cee`（W4-5 part 1：seedHistory 生命周期）。
+- **12-29 晚间线上关键修复**：`ef38f064`（UTF-8 脱敏与热路径隔离）、`65e93f12`/`cb8a4c5b`（有界 WS 单写任务）、`e55e568d`/`580898e6`/`01e3b754`（重连/spool 派发防重与 resume 续发）、`2b0cd4d7`（`TurnEnded` 同步 turn.status 终态）、`43f34d73`（Web `• Thinking` 假常亮止血 + 跳过终态 subagent 孤儿 trace）、`f7547f83`（ACP 先结算 thinking 再结算 message 消除误报）、`89a61578`（`hub-swap.sh` 前置校验不先停活服务）、`c2666813`（超长 `correlation_id` 容错）、`28a186c7`/`d0981772`/`dd10abe2`/`5a8f683e`（Pi MCP bearer 与 bot/peer 工具对齐）。
+- **既有基础**：MF-01/02/04/05/06/07/08、`e6bc6839`（goal 恢复）、`08f19d76`（旧 Web contentRevision）、`10db730d`（Claude 后台排空）、K2 `BerryClient` 进 wasm、0033 `session_tool_records`、timeline 单游标并行、DSH `seedHistory` 定案。
 
-**仍开放（按本计划处理；详细 ID 见各工作包）**
-| 优先 | 项 | 现状 |
+**仍开放（按双轨收口原则分配：W0–W4 现役收尾，W5/W6 并入 Wave 1–5）**
+| 优先 | 项 | 现状与归属 |
 |---|---|---|
-| **P0** | R-01 权限规则过授予 + 敏感路径阀可绕过 | **未修**，最高风险；tracker 里的 allow_always “已完成”是错的 |
-| P1 | R-02 Claude result 后残余、R-03 错误分类残留、R-13 ExitPlanMode、R-14 subagent 镜像、R-24 900000 窗口、R-26 事件遗留 | 部分被 `10db730d` 改善，需逐条复核 |
-| P1 | R-06..R-09 Codex（thread filter、compact outcome、approvalsReviewer/read-only/settings、amendment） | 未修 |
-| P1 | R-10..R-12 DSH（warm config_options、subagent 通道、idle/顺序） | 未修 |
-| P1 | R-04 记录 merge 剩余缺陷（rank/Goal/TurnEnded/client 不一致）、R-05 图片/上限 | 未修/部分 |
-| P1 | **dsh-2/dsh-4 seedHistory 生命周期**、owner-1/2/6/7（S-09 告警盲区/host 告警 bug） | 未修 |
-| P1(新) | k2k3-1/2（每事件整会话克隆、wasm 无超时+resync 阻塞读循环） | 未修 |
-| P2 | tools_timeline-2..19、dsh-3/5/6/11/13/14、k2k3-3..15、R-15..R-23、R-25/R-27、missed-1/2 | 未修/部分 |
-| 运维 | S-09 演练/告警通道配额、S-11 部署窗口未强制未记录、prod-smoke 未接、`hub.env.example` 过时 | 待 owner 拍板/实施 |
+| **P0** | 发布最新 Runner 构建（把 `c4170cda` W1 权限安全 + W2/W3/W4-5 + `f7547f83` 送到两台生产机）+ 补齐 W1 剩余撤销/并发边界 | **代码已落地、待上线生效** |
+| P1 | W0-ops（S-09 告警盲区 + `live_ingest_lag`/`replay_lag` 拆分 + `model_catalog_http` 探测容错 + Telegram 主告警通道接入） | 现役收尾（W0-ops） |
+| P1 | W2 余项（ExitPlanMode、subagent 镜像、auto-compact 窗口、多 result）、W4 余项（DSH warm config_options、Cordis `subagent/end`、idle 顺序、字段路径） | 现役收尾（W2/W4） |
+| P1 | W5-1/4/5（增量 `berry-domain`、Checkpoint、轻 `/snapshot` < 50KB、Web 四层影子状态退场、消除 Wasm 深克隆） | **并入 Redesign Wave 1/2/5** |
+| P2 | W6-1..9（枚举 `serde(other)`、统一 `berry-mcp`、真实抓包夹具、DR 灾备、容量治理、旧栈清退） | **并入 Redesign Wave 1/3/4/6** |
 
 > ⚠️ 与 reanalysis 快照相比，最新提交可能已改变个别发现（尤其是 Claude 生命周期与 contentRevision）；**每个工作包开工前用冻结 SHA 重读当前代码并跑对应测试**。
 
@@ -279,25 +276,23 @@
 
 ---
 
-## 7. 需要 owner 拍板（D1–D13）
+## 7. 架构与运维决策定案（D1–D13，2026-12-29 全部拍板）
 
-| # | 决策 | 关联 | 建议/选项 |
+| # | 决策 | 关联 | **最终定案（不再挂空挡）** |
 |---|---|---|---|
-| D1 | 告警通道 & ServerChan 策略：是否接 Telegram/webhook、cap 默认 2、host 自 cap/共享计数、agent notify 是否可用 ServerChan | owner-4/5/15、W0-ops | 代码先做安全默认：设 SendKey 且无 cap→2、agent notify `NoServerChan`、0 订阅 WARN + notify/status；外部通道由 owner 配 |
-| D2 | 生产 runner 停机告警演练 | owner-9 | 选非生产第三 runner / env 阈值 CI 演练；生产停机需 owner 批准；最坏检测≈3.75min（含 45s 半开） |
-| D3 | S-11 部署窗口策略：是否强制、override 规则、Web/runner 是否算入（含 `742557c8` 默认 resume 自动升级） | owner-3、742557c8 | 建议 `hub-swap.sh` guard + `--window-override` + 台账 `window/override`，先 warn-only 再强制；rollback 豁免 |
-| D4 | `prod-smoke.py` 是否默认 on/只 opt-in/也用于 runner 发布 | owner-8 | 建议先 `deploy-hub.sh --prod-smoke` opt-in；离线/409 exit 2 skip；模型慢不触发回滚 |
-| D5 | 输入翻译模型 | owner-12 | 选 catalog 模型；先加 gated hub 设置（model id + enabled，默认 off） |
-| D6 | gpt-5.5 在 `oppoer.me` 返回诈骗文本 | owner-14 | 换 Codex 默认模型 / 禁用渠道 / 上报上游 |
-| D7 | stuck-turn 告警 + stall-watch 权威（runner vs hub） | owner-6 + R-22 | 建议 hub 告警复用 `turn_notices::due`；单一权威（建议 hub-only 或 runner + capability 互斥）；默认 6min、cooldown 300s |
-| D8 | unread 粒度：resolution/cancel、non-inTranscript notice、user prompt、goal summary | tools_timeline-10、owner-15 | 建议排除 resolution/cancel 与非 transcript notice；error fallback 改 0/上次值；user prompt 是否算由产品定 |
-| D9 | K2-3 持久化：补完 hydrate+outbox 导出还是停写依赖壳 sendOutbox | k2k3-3 | 若壳仍负责 pending send，建议停写 session/outbox + 清旧前缀；否则独立 WP 补完 |
-| D10 | wasm 体积预算：按 3.74MB 重新基线并删死导出，还是守原 2.35MB+20% | k2k3-10 | 建议显式记录新基线 + 删除无消费者的 `BerryCoreWasm`/`snapshotJsonSync`；确认外部消费者 |
-| D11 | migration 0033 回滚策略 | tools_timeline-9 | 建议启动/后续迁移对账回填（无损）+ 文档说明；后续迁移回收 legacy `tools` 列 |
-| D12 | 机器启动离线对账是否立即标 offline（配 hello grace） | owner-2 | 建议启动标 offline + hello 立即回 online；grace 时长 60s |
-| D13 | 确认 DSH 原生 fork/rewind 定案 | dsh-1、owner-11 | 确认并在 tracker 移出 open；只关注未来 ACP v2 变化 |
-
-> 无需 owner 的立即做：R-01、W2/W3/W4/W5 大多数代码修复与测试、owner-1/2/7/10/13 等（详见研究 §5.2）。
+| D1 | 告警通道 & ServerChan 策略 | owner-4/5/15、W0-ops | **Telegram Bot（复用主机/机器中继能力，不限 5 条/日）为主告警与完成通知通道 + Web Push**；ServerChan 退为紧急兜底（`BERRY_SERVERCHAN_DAILY_CAP=2`，agent `notify` 默认 `NoServerChan`）；0 订阅/发送失败必打 WARN 并上报 `/api/v1/notify/status` |
+| D2 | Runner 停机告警演练 | owner-9 | **用隔离测试 Runner + CI 短阈值注入演练**，不人为停生产活跃机器 |
+| D3 | S-11 部署窗口 & Runner 升级策略 | owner-3、742557c8 | **`hub-swap.sh` 强制校验 10:00–12:00 / 15:00–18:00 北京窗口**，紧急用 `--window-override "<reason>"` 并落 `deploys.log` 台账（rollback 永远豁免）；Runner 升级落地 **`drain-then-upgrade`** 为默认模式（停派新 turn、等在途 turn 结束即换盘） |
+| D4 | `prod-smoke.py` 接入方式 | owner-8 | **`deploy-hub.sh --prod-smoke` 显式 opt-in**（常规/canary 跑，不因上游模型慢误触发紧急热修回滚；离线/409 exit 2 skip） |
+| D5 | 输入翻译模型 | owner-12 | **Hub 显式可配（默认 `off`）**，开启时选用 model catalog 低延迟 flash 模型 |
+| D6 | `gpt-5.5` 污染渠道 | owner-14 | **直接从默认 Codex 模型/上游目录禁用或摘除该异常渠道**，不写内容过滤补丁 |
+| D7 | stuck-turn 告警 + stall-watch 权威 | owner-6 + R-22 | **Hub 单一权威**（按每 turn `last_visible_progress_at` 计算，等待权限/提问时暂停，默认 6min / 重复 5min × 6）；**取消 Runner 侧平行 stall 计时器**，Runner 只上报显式 `phase`，根除双发 |
+| D8 | unread 粒度 | tools_timeline-10、owner-15 | **严格以 `berry_protocol::event_class::CONTENT_EVENT_TYPES` 为唯一口径**（排除权限回执/取消、非 transcript notice、workflow/subagent/background 进度）；DB 异常时保持上次值/0，绝不退回 `seq` 差值 |
+| D9 | K2-3 Wasm 持久化 | k2k3-3 | **立即停写无读路径的 `localStorage` session/outbox 影子副本并清旧前缀**；在 Wave 5 由 `BerryClient` 完整接管 IndexedDB 游标缓存后统一读写 |
+| D10 | Wasm 体积预算 | k2k3-10 | **删除无消费者死导出（`BerryCoreWasm` 等）后以实测值定新基线**（目标 ≤ 3.5 MB raw / ≤ 600 KB gzip），纳入 CI 监控 |
+| D11 | Migration 0033 回滚策略 | tools_timeline-9 | **保留启动/迁移无损回填对账**；待 Wave 6 全面稳定后发 Contract 迁移回收旧 `session_state.tools` 列 |
+| D12 | Hub 启动机器在线态对账 | owner-2 | **Hub 启动时统一置所有机器为 `offline`**（配 60s hello grace 抑制重启期误告警），Runner 重连 hello 立即翻 `online` |
+| D13 | DSH 原生 fork/rewind | dsh-1、owner-11 | **定案采用 `seedHistory`**（已关闭原生 fork/rewind 追踪，只收尾生命周期与转义测试） |
 
 ---
 

@@ -7,10 +7,14 @@ on:
             - main
         paths:
             - 'rust/**'
+            - 'web/**'
+            - 'AGENTS.md'
             - '.github/workflows/rust-check.yml'
     pull_request:
         paths:
             - 'rust/**'
+            - 'web/**'
+            - 'AGENTS.md'
             - '.github/workflows/rust-check.yml'
     workflow_dispatch:
 
@@ -47,14 +51,17 @@ jobs:
             - uses: dtolnay/rust-toolchain@stable
               with:
                   components: rustfmt, clippy
+                  targets: wasm32-unknown-unknown
             - uses: Swatinem/rust-cache@v2
               with:
                   workspaces: rust
             # check.sh fails when no MySQL is reachable, sets BERRY_TEST_REQUIRE_DB=1
             # so DB-backed tests panic instead of skipping, and runs cargo test with
             # --no-fail-fast. The only #[ignore] is the manual live Web Push test.
-            - name: check.sh (fmt + schema + clippy + workspace tests with MySQL)
+            - name: check.sh (secrets + migrations + architecture + fmt + schema + clippy + workspace tests with MySQL)
               run: bash rust/scripts/check.sh
+            - name: wasm32 compile gate (berry-client-core + berry-client-wasm)
+              run: cd rust && cargo check --locked --target wasm32-unknown-unknown -p berry-client-core -p berry-client-wasm
             # 迁移只增不改的历史检查（K3-6）：相对 HEAD^1 没有已提交的迁移被修改/删除/改名；自带自检。
             - name: migrations are add-only (committed migration files unmodified)
               run: |
@@ -64,3 +71,18 @@ jobs:
             # hub-swap 迁移预检的四种拒绝、web-swap 回滚、hub-rollback 迁移快照对账与回滚成功。
             - name: deploy / migration script self-tests (sandbox)
               run: bash rust/deploy/scripts/selftest.sh
+
+    web-check:
+        runs-on: ubuntu-latest
+        timeout-minutes: 20
+        steps:
+            - uses: actions/checkout@v4
+            - uses: oven-sh/setup-bun@v2
+            - name: architecture L1 gate
+              run: bash rust/scripts/check-architecture.sh
+            - name: install dependencies
+              run: bun install --frozen-lockfile
+            - name: web typecheck & unit tests
+              run: |
+                  bun run --cwd web typecheck
+                  bun run --cwd web test
