@@ -225,6 +225,12 @@ struct AcpTurnState {
     /// dsh's compaction in progress, as its notice said of it — for the
     /// canonical compaction events every reader shows as one.
     dsh_compaction: Option<String>,
+    dsh_compaction_started_at: Option<std::time::Instant>,
+    dsh_compaction_tokens_before: Option<i64>,
+    dsh_compaction_trigger: Option<String>,
+    /// The error id of the retry currently in flight (resolved when an
+    /// answer or tool actually arrives, never merely because a retry began).
+    dsh_retry_error_id: Option<String>,
     /// Latest `configOptions` value from `session/new|resume|load` or a
     /// `config_option_update`, in the response shape
     /// (`{"configOptions": [...]}`).
@@ -261,6 +267,10 @@ impl AcpTurnState {
             live: LiveStream::default(),
             said_at: HashMap::new(),
             dsh_compaction: None,
+            dsh_compaction_started_at: None,
+            dsh_compaction_tokens_before: None,
+            dsh_compaction_trigger: None,
+            dsh_retry_error_id: None,
             config_options: None,
             turn_end_kind: None,
             turn_end_code: None,
@@ -397,6 +407,16 @@ impl AcpTurnState {
     /// One event of dsh's assistant-stream bridge: a notice, said at most so
     /// often; a snapshot, which streams what the attempt produced so far; or
     /// an attempt's end.
+    /// The retry that was in flight got visible output (or ended): resolve
+    /// its error once.
+    fn resolve_dsh_retry(&mut self, events: &crate::adapter::EventSink) {
+        if let Some(error_id) = self.dsh_retry_error_id.take() {
+            let _ = events.send(AdapterEvent::new(BerryEventPayload::ErrorResolved {
+                error_id: Some(error_id),
+            }));
+        }
+    }
+
     fn apply_stream(
         &mut self,
         event: crate::dsh_bridges::StreamEvent,
@@ -456,7 +476,7 @@ impl AcpTurnState {
                             None => format!("dsh-retry-{}", self.turn_id),
                         };
                         let error = berry_protocol::ErrorRecord {
-                            id: error_id,
+                            id: error_id.clone(),
                             kind: kind.to_string(),
                             message: error_message,
                             code: code.clone(),
@@ -468,6 +488,18 @@ impl AcpTurnState {
                             origin: provider.clone(),
                             ..Default::default()
                         };
+                        // A later retry for the same failure updates the same
+                        // error; a different retry id resolves the earlier one
+                        // (its attempt was abandoned and this is a new one).
+                        if let Some(previous) = self.dsh_retry_error_id.clone()
+                            && previous != error_id
+                        {
+                            let _ =
+                                events.send(AdapterEvent::new(BerryEventPayload::ErrorResolved {
+                                    error_id: Some(previous),
+                                }));
+                        }
+                        self.dsh_retry_error_id = Some(error_id.clone());
                         let _ = events.send(AdapterEvent::new(BerryEventPayload::ErrorRetry {
                             error: Some(error),
                             attempt: Some(*retry as u32),
@@ -490,10 +522,14 @@ impl AcpTurnState {
                             )
                         });
                         self.dsh_compaction = Some(id.clone());
+                        self.dsh_compaction_started_at = Some(std::time::Instant::now());
+                        self.dsh_compaction_tokens_before = None;
+                        let trigger = if *manual { "manual" } else { "auto" }.to_string();
+                        self.dsh_compaction_trigger = Some(trigger.clone());
                         let _ = events.send(
                             AdapterEvent::new(BerryEventPayload::CompactionStarted {
                                 compaction_id: Some(id.clone()),
-                                trigger: Some(if *manual { "manual" } else { "auto" }.to_string()),
+                                trigger: Some(trigger),
                                 tokens_before: None,
                             })
                             .with_item(format!("{id}-start")),
@@ -511,13 +547,19 @@ impl AcpTurnState {
                         if compaction_id.is_some() {
                             self.dsh_compaction = None;
                         }
+                        let tokens_before = self.dsh_compaction_tokens_before.take();
+                        let trigger = self.dsh_compaction_trigger.take();
+                        let duration_ms = self
+                            .dsh_compaction_started_at
+                            .take()
+                            .map(|started| started.elapsed().as_millis() as i64);
                         let ended = if error.is_empty() {
                             BerryEventPayload::CompactionCompleted {
                                 compaction_id: id.clone(),
-                                tokens_before: None,
+                                tokens_before,
                                 tokens_after: None,
-                                trigger: None,
-                                duration_ms: None,
+                                trigger,
+                                duration_ms,
                             }
                         } else {
                             BerryEventPayload::CompactionFailed {
@@ -544,7 +586,9 @@ impl AcpTurnState {
                             .clone()
                             .or_else(|| self.dsh_compaction.clone())
                             .unwrap_or_else(|| format!("dsh-compaction-{}", self.turn_id));
-                        let _ = tokens_before;
+                        if tokens_before.is_some() {
+                            self.dsh_compaction_tokens_before = *tokens_before;
+                        }
                         let _ = model;
                         let _ = provider;
                         let _ = events.send(
@@ -589,10 +633,11 @@ impl AcpTurnState {
                         }));
                         None
                     }
-                    crate::dsh_bridges::Notice::RetryStarted { retry_id, .. } => {
-                        let _ = events.send(AdapterEvent::new(BerryEventPayload::ErrorResolved {
-                            error_id: Some(format!("dsh-retry-{retry_id}")),
-                        }));
+                    crate::dsh_bridges::Notice::RetryStarted { .. } => {
+                        // An attempt beginning is not the error ending: the
+                        // retry may fail again. Keep the retry error until a
+                        // new retry id replaces it, a visible answer/tool
+                        // arrives, or the turn ends.
                         None
                     }
                     crate::dsh_bridges::Notice::SubagentStart {
@@ -1079,6 +1124,12 @@ impl AcpTurnState {
                         attempt.late = false;
                     }
                     self.say_text(&delta, events);
+                }
+                // Any visible output of the retried attempt means the retry
+                // actually got through: resolve the retry error now rather
+                // than leaving "retrying" on screen until the turn ends.
+                if !self.live.shown(false).is_empty() || !self.live.shown(true).is_empty() {
+                    self.resolve_dsh_retry(events);
                 }
             }
             StreamEvent::SteerEndpoint { .. } => {}
@@ -3691,6 +3742,11 @@ fn flush_acp_turn(state: &mut AcpTurnState) -> Vec<AdapterEvent> {
     out.extend(state.workflow.flush(now));
     out.extend(state.subagents.flush());
     out.extend(state.diag.resolve());
+    if let Some(error_id) = state.dsh_retry_error_id.take() {
+        out.push(AdapterEvent::new(BerryEventPayload::ErrorResolved {
+            error_id: Some(error_id),
+        }));
+    }
     out
 }
 
@@ -3953,8 +4009,12 @@ impl AcpAdapter {
             let mut state = lock_or_recover(&warm.state);
             let mut next = AcpTurnState::new(ctx.session_id.clone(), ctx.turn_id.clone(), true);
             // Background jobs belong to the dsh process, not to one turn: a
-            // job the previous turn left running stays tracked here.
+            // job the previous turn left running stays tracked here. The
+            // agent's latest config options (set during the previous turn or
+            // pushed by a config_option_update) also belong to the process:
+            // dropping them made the next turn plan from stale init values.
             next.background.carry_running(&mut state.background);
+            next.config_options = state.config_options.take();
             *state = next;
         }
         *lock_or_recover(&warm.question_turn_id) = ctx.turn_id.clone();

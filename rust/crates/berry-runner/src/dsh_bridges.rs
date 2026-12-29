@@ -1427,10 +1427,13 @@ pub fn notice_worth_saying_yet(notice: &Notice) -> bool {
 /// is not news for a while.
 fn pacing(notice: &Notice) -> (&'static str, Duration) {
     match notice {
-        Notice::ModelRetry { .. } => ("model-retry", Duration::from_secs(4)),
+        // Each retry attempt and each compaction start/end is a state change,
+        // not repeated chatter: pacing them swallowed the second retry or a
+        // quick follow-up compaction entirely.
+        Notice::ModelRetry { .. } => ("model-retry", Duration::ZERO),
         Notice::RetryStarted { .. } => ("retry-started", Duration::ZERO),
-        Notice::CompactionStart { .. } => ("compaction", Duration::from_secs(10)),
-        Notice::CompactionEnd { .. } => ("compaction-error", Duration::from_secs(10)),
+        Notice::CompactionStart { .. } => ("compaction", Duration::ZERO),
+        Notice::CompactionEnd { .. } => ("compaction-error", Duration::ZERO),
         Notice::CompactionSummary { .. } => ("compaction-summary", Duration::ZERO),
         Notice::Usage { .. } => ("usage", Duration::ZERO),
         Notice::SubagentStart { .. } => ("subagent-start", Duration::ZERO),
@@ -2110,10 +2113,7 @@ mod tests {
             notice_message(&retry),
             "DSH model request failed (ECONNRESET: socket hang up); retrying 2/3 in 5s."
         );
-        assert_eq!(
-            notice_pacing(&retry),
-            ("model-retry", Duration::from_secs(4))
-        );
+        assert_eq!(notice_pacing(&retry), ("model-retry", Duration::ZERO));
         let bare = Notice::ModelRetry {
             retry: 4.0,
             max_retries: 0.0,
