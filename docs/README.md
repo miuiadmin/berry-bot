@@ -6,7 +6,7 @@
 > - [`../rust/docs/architecture.md`](../rust/docs/architecture.md) — 架构总览（2026-12-29 更新：K2 wasm 内核、工具记录/时间线、告警部署、DSH seedHistory）
 > - [`../rust/docs/protocol-v1.md`](../rust/docs/protocol-v1.md)、[`../rust/docs/adr/`](../rust/docs/adr/)、[`../rust/docs/quickstart.md`](../rust/docs/quickstart.md)
 > - 部署/迁移/回滚：[`../rust/deploy/README.md`](../rust/deploy/README.md)
-> - 本地知识库（不进仓库）：`~/code/test/文档/技术调研/Berry-2.0架构计划-2026-12-29.md`、`Berry-近两日提交复盘与避坑-2026-12-29.md`、`Berry-对话不稳全面复盘-2026-12-29.md`
+> - 本地知识库（不进仓库）：**Berry 2.0 架构计划** `~/code/test/文档/技术调研/Berry-2.0架构计划-2026-12-29.md`（缺口/修复清单）、`Berry-2.0-Rust-架构重做方案-2026-12-29.md`（内核重做方案）、`Berry-近两日提交复盘与避坑-2026-12-29.md`、`Berry-对话不稳全面复盘-2026-12-29.md`
 >
 > 下列旧 TS 时代文档（`DEVELOPMENT.md`、`DESIGN.md`、`RELEASE.md`、`ROADMAP.md`、`docs/guide/*` 等）与 `docs/archive/` 仅作历史参考/恢复旧壳时查阅，**不再是 Rust 现行规范**；部分仍被引用作背景（如架构宪法、版本契约），阅读时以 `rust/docs/` 为准。
 

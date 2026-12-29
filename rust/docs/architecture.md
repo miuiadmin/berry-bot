@@ -1,8 +1,8 @@
 # Berry Rust 架构与命名
 
 > 2026-12-26 · 依据 `Berry-Rust全面改造总方案-2026-12-26.md`（v0.3，决策 #12 归档 + 统一命名）。
-> **2026-12-29 核对（HEAD `10db730d`）**：补充 K2 客户端内核（BerryClient 进 wasm）、工具记录独立成行（迁移 0033）、时间线单游标与并行读、内容未读/读态、会话与 peer MCP 工具、告警/升级/部署窗口现状、DSH seedHistory 定案；见 §3.10–§3.19。最近两天的变更与坑见 `~/code/test/文档/技术调研/Berry-近两日提交复盘与避坑-2026-12-29.md` 与总体计划 `~/code/test/文档/技术调研/Berry-2.0架构计划-2026-12-29.md`。完整环境变量清单以 `config.rs`/`*.example` 为准（§4 为关键项）。
-> **v0.4 纠偏（2026-12-26 晚）**：**不新建前端**——旧 `web/`（及旧 `android/`、`ios/`）保留为壳，数据/同步层改接 Rust Berry Core（Web 走 wasm，原生后续 UniFFI）；`web-next/`、`android-next/`、`ios-next/` 仅**本地协议原型，非产品、不部署、不用于生产/迁移**。现行计划见 `~/code/test/文档/技术调研/Berry-Rust全面复盘与旧Web改造计划-2026-12-26.md`（取代 v0.3 中把 web-next 当交付前端的说法；2026-12-29 起的执行主线以 `Berry-2.0架构计划-2026-12-29.md` 为准）。
+> **2026-12-29 核对（HEAD `10db730d`）**：补充 K2 客户端内核（BerryClient 进 wasm）、工具记录独立成行（迁移 0033）、时间线单游标与并行读、内容未读/读态、会话与 peer MCP 工具、告警/升级/部署窗口现状、DSH seedHistory 定案；见 §3.10–§3.19。最近两天的变更与坑见 `~/code/test/文档/技术调研/Berry-近两日提交复盘与避坑-2026-12-29.md` 与 Berry 2.0 架构计划 `~/code/test/文档/技术调研/Berry-2.0架构计划-2026-12-29.md`。完整环境变量清单以 `config.rs`/`*.example` 为准（§4 为关键项）。
+> **v0.4 纠偏（2026-12-26 晚）**：**不新建前端**——旧 `web/`（及旧 `android/`、`ios/`）保留为壳，数据/同步层改接 Rust Berry Core（Web 走 wasm，原生后续 UniFFI）；`web-next/`、`android-next/`、`ios-next/` 仅**本地协议原型，非产品、不部署、不用于生产/迁移**。现行计划见 `~/code/test/文档/技术调研/Berry-Rust全面复盘与旧Web改造计划-2026-12-26.md`（取代 v0.3 中把 web-next 当交付前端的说法；2026-12-29 起的执行主线以 **Berry 2.0 架构计划**（`Berry-2.0架构计划-2026-12-29.md` 缺口/修复清单 + `Berry-2.0-Rust-架构重做方案-2026-12-29.md` 内核重做方案）为准）。
 > 契约真相源在代码：`rust/crates/berry-protocol` 与生成的 `rust/schema/berry-protocol.schema.json`；本文是导航与总览，不重复协议细节（见 [`protocol-v1.md`](protocol-v1.md)）。
 
 ## 1. 术语表
@@ -199,8 +199,8 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 ### 3.11 客户端内核 K2：BerryClient 进 wasm（12-29）
 
 - **结构**：`berry-client-core` 的完整 `BerryClient`（REST/Ws/SSE、重连+心跳、订阅游标、快照同步与自动 resync、outbox、storage trait）已能跑在 wasm32（`runtime.rs`、`ws_browser.rs`、`rest.rs` 浏览器 fetch、`BrowserLocalStorage`）；`berry-client-wasm` 导出 `BerryClientWasm`（web 实际使用的约 21 个方法，`pkg` ~3.74MB raw / ~644KB gzip）；`web/src/core-bridge/` 退为薄适配（I/O 垫片 + 旧组件视图适配）；`berry-client-uniffi` 映射同一 `ClientNotification`（`event`/`sessions_changed`/`bots_changed`/`scope_subscribed`）。
-- **持久化现状**：wasm localStorage 只写不读（session 存了但 `load` 未接线；outbox 真实路径仍是壳 `web/src/lib/sendOutbox.ts`），750ms 合并写 + `pagehide` 同步 flush + 单会话 >2MB 不落盘。K2-3 去留见总体计划 D9。
-- **已知待修（P1/P2）**：每事件整会话深克隆 + 持久化再克隆；wasm fetch 无超时/AbortSignal/`cache:'no-store'`；自动 resync 在单条 WS 读循环内 await 快照；每帧 `HubFrame` 序列化；心跳 select 泄漏 JS timer + 非单调 `Date.now`；订阅跟踪泄漏；`inSnapshotCall` 全局抑制与 `needs_resync` 过滤；缺 wasm32 门禁。详见总体计划 W5-5 / `k2k3-1..15`。
+- **持久化现状**：wasm localStorage 只写不读（session 存了但 `load` 未接线；outbox 真实路径仍是壳 `web/src/lib/sendOutbox.ts`），750ms 合并写 + `pagehide` 同步 flush + 单会话 >2MB 不落盘。K2-3 去留见 2.0 架构计划 D9。
+- **已知待修（P1/P2）**：每事件整会话深克隆 + 持久化再克隆；wasm fetch 无超时/AbortSignal/`cache:'no-store'`；自动 resync 在单条 WS 读循环内 await 快照；每帧 `HubFrame` 序列化；心跳 select 泄漏 JS timer + 非单调 `Date.now`；订阅跟踪泄漏；`inSnapshotCall` 全局抑制与 `needs_resync` 过滤；缺 wasm32 门禁。详见 2.0 架构计划 W5-5 / `k2k3-1..15`。
 - `?core=old` 旧桥保留；`web-next/` 等仍非产品。
 
 ### 3.12 事件分类、读态与未读（12-29）
@@ -208,7 +208,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 - **单一事件表**：`berry-protocol/src/event_class.rs` 定义 `CONTENT_EVENT_TYPES`（21 类，含 `command.completed`），store 的未读/内容 SQL 与 fork/rewind 从它派生（`ea8ad81e`）；旧 Web contentRevision 也已对齐（`08f19d76`，必须持续 parity 测试防手抄漂移）。
 - **读态**：读确认是单调内容游标（`a033ff30`、`15e976c8`），旧「409 版本步进」语义取消；`sessions` 产品列（0026）承载列表热字段，列表 SQL 不再解析 metadata。
 - **未读**：按内容事件计数（`ea8ad81e`），粒度与 not-in-transcript notice / resolution / user prompt 的计入仍待 owner 决策（D8）；历史 `transcript_seq` 差值公式与 `basis:"last_call"` 的历史 usage 行需要文档/数据清理。
-- **事件语义**：`BerryEvent` 信封 + payload taxonomy 以 `berry-protocol`/`protocol-v1.md` 为准；`notice.inTranscript`（`12a396f1`）允许行内提示入时间线；记录合并集中到 `merge_from`（Subagent 已有，Tool/Goal/Background/Workflow 已落地但仍有状态/默认值缺陷见总体计划 W5-1）。
+- **事件语义**：`BerryEvent` 信封 + payload taxonomy 以 `berry-protocol`/`protocol-v1.md` 为准；`notice.inTranscript`（`12a396f1`）允许行内提示入时间线；记录合并集中到 `merge_from`（Subagent 已有，Tool/Goal/Background/Workflow 已落地但仍有状态/默认值缺陷见 2.0 架构计划 W5-1）。
 
 ### 3.13 工具记录与时间线（12-29）
 
@@ -222,12 +222,12 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 - **session tools**：会话级窄 token（subject `session`，scope `session-tools`）只开白名单路由（如 `PUT /api/v1/sessions/{id}/title` / `change_title`，`062d07ff`/`eab7a239`）；其他入口默认拒绝（`auth::refuse_session_tools`）；所有 agent 获取会话工具（`5565e5bb`）。
 - **peer/self tools**：`spawn_peer` 受门禁（`3d697fd7`）、peer-session 读工具（`eb4d2064`）、`ping_peer`（`67de0f3a`）、`session_job`/`notify`（`ba7bf293`）；peer 工具不遮蔽 bot 的工具（`d31b1572`）。
 - **MCP bridge**：runner 起 MCP streamable HTTP 桥（`c6919f28`），Codex/所有 ACP flavor/Pi 都可注入 berry MCP（`41d3fbe2`/`cc2170a6`/`e2e14323`）；`skill_lookup` 查调用方 flavor 的技能根（`99918bab`）；Claude 通过 `--mcp-config` 注入 `change_title`。
-- **现状风险**：`display_image` 未走敏感路径策略；HTTP loopback MCP 缺鉴权（C-06）；inline 处理阻塞 `tools/list`；`--system-prompt-file` 等参数检测不全；见总体计划 W6-6/R-23。
+- **现状风险**：`display_image` 未走敏感路径策略；HTTP loopback MCP 缺鉴权（C-06）；inline 处理阻塞 `tools/list`；`--system-prompt-file` 等参数检测不全；见 2.0 架构计划 W6-6/R-23。
 
 ### 3.15 权限、提问与敏感路径（现状）
 
 - **Claude 控制通道**：`can_use_tool`→权限卡→`control_response`；`AskUserQuestion` 走 question broker（`23fabbc2`）；`control_cancel_request`/客户端 abort 会取消挂起请求（`738cca96`）；`control_cancel_request` 已有 per-request 取消。
-- **权限规则（风险）**：`permission_rules.rs`/`sensitive_paths.rs`（`2ecbe28b`/`d6c954b7`）实现跨轮 always-allow 与敏感路径阀，但当前形状存在首词扩权、`Subject::Tool` 通用规则、shell `&`/`$(...)`/转义绕过、路径未规范化/symlink/相对路径、规则不分权限模式、`forget` 无调用、忽略 state-dir 等问题——**P0，尚未重写，不得依赖**；详见总体计划 W1/R-01。
+- **权限规则（风险）**：`permission_rules.rs`/`sensitive_paths.rs`（`2ecbe28b`/`d6c954b7`）实现跨轮 always-allow 与敏感路径阀，但当前形状存在首词扩权、`Subject::Tool` 通用规则、shell `&`/`$(...)`/转义绕过、路径未规范化/symlink/相对路径、规则不分权限模式、`forget` 无调用、忽略 state-dir 等问题——**P0，尚未重写，不得依赖**；详见 2.0 架构计划 W1/R-01。
 - **Codex/DSH**：审批/问题/elicit 桥接已有；amendment 选项顺序与规则记录仍是 P1（W3-4）；`ExitPlanMode` 2.1.358 计划文件流程未接线（W2-3）。
 
 ### 3.16 通知、告警、升级与部署（S-09/S-11 现状）
@@ -240,16 +240,16 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 ### 3.17 DSH fork/rewind 与 seedHistory（定案）
 
 - **定案**：DSH 0.3.0-rc.5 无原生 fork/rewind（ACP `sessionCapabilities` 只有 `close/list/resume`；rewind bundle 已在 0.3 alpha 移除；内部 `session/fork` 仅在 web-app 的 session-controller；旧 TS helper 锁 0.2.2-rc.5）。**Berry 统一用 `seedHistory` 把历史消息作为新会话的 prelude 灌入**（`session_ops.rs`/`history.rs`/`acp.rs`/`ws_runner.rs`），这对 Claude/Codex/Pi/DSH 是正确通用架构；不再把原生 fork/rewind 当缺失功能。
-- **待修生命周期 bug（P1）**：clear/delete/truncate 不清 `metadata.seedHistory`（下次 prompt 重灌已删内容）；runner 在 rewind/clear 后不清 cached/persisted native id，下次仍 resume 旧 DSH 会话并叠 seed；`TurnStarted` 在 cwd 检查/ACP session-new 之前清 seed 过急；`seedHistory` 未在 DTO 内部键中过滤、fork/rewind/clear 返回旧行；缺 e2e/转义/预算测试。详见总体计划 W4-5（`dsh-2..6`）。
+- **待修生命周期 bug（P1）**：clear/delete/truncate 不清 `metadata.seedHistory`（下次 prompt 重灌已删内容）；runner 在 rewind/clear 后不清 cached/persisted native id，下次仍 resume 旧 DSH 会话并叠 seed；`TurnStarted` 在 cwd 检查/ACP session-new 之前清 seed 过急；`seedHistory` 未在 DTO 内部键中过滤、fork/rewind/clear 返回旧行；缺 e2e/转义/预算测试。详见 2.0 架构计划 W4-5（`dsh-2..6`）。
 
 ### 3.18 流合并与 turn notices（12-29）
 
-- **流合并**：`stream_hold.rs`（`04c08a47`，默认 100ms，可 `BERRY_RUNNER_STREAM_HOLD_MS` 配置/0 关闭）把同 stream 连续 delta 合并为一个事件，按事件生成顺序发出（`c098a284`）；当前缺 cancel/Drop flush 与 order/cancel 测试（总体计划 W5-5）。
+- **流合并**：`stream_hold.rs`（`04c08a47`，默认 100ms，可 `BERRY_RUNNER_STREAM_HOLD_MS` 配置/0 关闭）把同 stream 连续 delta 合并为一个事件，按事件生成顺序发出（`c098a284`）；当前缺 cancel/Drop flush 与 order/cancel 测试（2.0 架构计划 W5-5）。
 - **turn notices**：协议 `turn_notices` 定义沉默/无文本回复规则；runner 与 hub 可各自发（`BERRY_RUNNER_TURN_STALL_MS` 默认 3min，`BERRY_HUB_TURN_STALL_MS` 默认 6min）；`notice.inTranscript` 允许被时间线渲染为行。已知：`ThinkingSettled` 覆盖 `Text`、notice/retry 计为 `Spoke`、双看门狗可能双发、stall 内容计入未读（W5-3/R-22）。
 
 ### 3.19 文档与门禁（指向）
 
-- 文档地图与写作规范见 [`README.md`](README.md)；现行 `check.sh` 顺序：密钥形状 → 迁移编号唯一 → fmt → schema freshness → clippy → `cargo test --workspace --no-fail-fast`（必须带库，剥离调用方 `BERRY_*`；`--quick` 跳过测试）。wasm32 编译/pkg freshness、env 文档核对、node 测试必跑为待落地门禁（总体计划 W6-10）。
+- 文档地图与写作规范见 [`README.md`](README.md)；现行 `check.sh` 顺序：密钥形状 → 迁移编号唯一 → fmt → schema freshness → clippy → `cargo test --workspace --no-fail-fast`（必须带库，剥离调用方 `BERRY_*`；`--quick` 跳过测试）。wasm32 编译/pkg freshness、env 文档核对、node 测试必跑为待落地门禁（2.0 架构计划 W6-10）。
 
 ## 4. 环境变量总表
 
@@ -323,7 +323,7 @@ CLI 参数（`--hub` / `--token` / `--machine-id` / `--agent` / `--cwd` / `--hea
 | `BERRY_RETENTION_DAYS` | `0`（关闭） | 事件/消息保留天数（maintenance prune 用）；`BERRY_TELEMETRY_WEB_RETENTION_DAYS` 默认 14。 |
 | `BERRY_HUB_AUTO_TITLE_PER_TURN` | 开 | Claude 会话每轮经 `change_title` 改写标题的开关（见 §3.9）。 |
 
-> 注：本节为 12-29 补录的关键项；`architecture.md §4` 尚未覆盖全部 `BERRY_*`（总体计划 W6-9 要求加 `check-env-docs` 自动核对，当前以 `config.rs`/`hub.env.example` 为准）。
+> 注：本节为 12-29 补录的关键项；`architecture.md §4` 尚未覆盖全部 `BERRY_*`（2.0 架构计划 W6-9 要求加 `check-env-docs` 自动核对，当前以 `config.rs`/`hub.env.example` 为准）。
 
 ### Importer（`berry-importer`）
 
@@ -381,10 +381,11 @@ bash rust/scripts/check.sh --help
 | `../schema/berry-protocol.schema.json` | 协议类型机器可读 JSON Schema（生成物，不手改）。 |
 | [`../../docs/ARCHITECTURE_CONSTITUTION.md`](../../docs/ARCHITECTURE_CONSTITUTION.md) | 架构宪法（长期不变量 / 十条铁律，保留原地）。 |
 | [`../../docs/VERSIONING.md`](../../docs/VERSIONING.md) | 统一应用版本号与独立 API 版本契约（旧栈文档，版本/API 部分仍参考）。 |
-| `~/code/test/文档/技术调研/Berry-2.0架构计划-2026-12-29.md` | **当前总体计划**（修复/兼容/安全/运维/验证 W0–W7，含 owner 决策 D1–D13）。 |
+| `~/code/test/文档/技术调研/Berry-2.0架构计划-2026-12-29.md` | **Berry 2.0 架构计划 · 缺口/修复清单**（修复/兼容/安全/运维/验证 W0–W7，含 owner 决策 D1–D13）。 |
+| `~/code/test/文档/技术调研/Berry-2.0-Rust-架构重做方案-2026-12-29.md` | **Berry 2.0 架构计划 · Rust 内核重做方案**（统一事件/reducer/链路/Berry MCP/Agent 基座/插件/wasm Client，Wave 0–6）。 |
 | `~/code/test/文档/技术调研/Berry-近两日提交复盘与避坑-2026-12-29.md` | **近两日提交复盘 + 避坑清单**（迁移撞号、共享工作树、Claude 生命周期、K2 wasm、工具时间线、告警盲区等）。 |
 | `~/code/test/文档/技术调研/Berry-对话不稳全面复盘-2026-12-29.md` | 线上「对话不稳」五类症状的结构性根因与证据（R1–R7、S1–S5）。 |
 | `~/code/test/文档/运维状态/Berry-Rust切流记录-2026-12-27.md` | 切流/部署/线上事件流水账（含 §60–§76）。 |
 | `~/code/test/文档/运维状态/未完成事项聚合输入-2026-12-28.md` | 未完成/待拍板事项聚合（注意需与最新代码对账）。 |
-| `~/code/test/文档/技术调研/Berry-Rust全面复盘与旧Web改造计划-2026-12-26.md` | 历史 v0.4 纠偏计划（旧 `web/` 壳 + Rust Core wasm；已被 12-29 总体计划取代为执行主线）。 |
+| `~/code/test/文档/技术调研/Berry-Rust全面复盘与旧Web改造计划-2026-12-26.md` | 历史 v0.4 纠偏计划（旧 `web/` 壳 + Rust Core wasm；已被 Berry 2.0 架构计划取代为执行主线）。 |
 | [`../../docs/archive/README.md`](../../docs/archive/README.md) | 旧 TS 时代文档归档说明。 |

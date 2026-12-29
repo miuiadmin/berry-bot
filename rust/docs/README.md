@@ -75,7 +75,8 @@
 - 架构总览：[`architecture.md`](architecture.md)
 - 协议规范：[`protocol-v1.md`](protocol-v1.md)
 - 本地研究/计划（不进仓库）：
-  - `~/code/test/文档/技术调研/Berry-2.0架构计划-2026-12-29.md`
+  - **Berry 2.0 架构计划**：`~/code/test/文档/技术调研/Berry-2.0架构计划-2026-12-29.md`（W0–W7 缺口/修复清单）
+  - **Berry 2.0 架构计划 · 内核重做方案**：`~/code/test/文档/技术调研/Berry-2.0-Rust-架构重做方案-2026-12-29.md`
   - `~/code/test/文档/技术调研/Berry-近两日提交复盘与避坑-2026-12-29.md`
   - `~/code/test/文档/技术调研/Berry-对话不稳全面复盘-2026-12-29.md`
 - 旧 TS 时代 docs/ 与 `docs/archive/` 仅历史参考，不是 Rust 现行规范。
