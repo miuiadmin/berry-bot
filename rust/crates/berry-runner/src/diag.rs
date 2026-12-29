@@ -89,14 +89,22 @@ fn folded(text: &str) -> String {
 /// through the words, a rate limit went out as `overloaded` or
 /// `provider_error` and a usage limit as `provider_error` (2026-12-29).
 pub fn classify_error_kind(message: &str, code: Option<&str>) -> &'static str {
-    let message = folded(message);
-    let code = folded(code.unwrap_or(""));
-    let has = |needle: &str| message.contains(needle) || code.contains(needle);
+    let message_folded = folded(message);
+    let code_folded = folded(code.unwrap_or(""));
+    let message_raw = message.to_lowercase();
+    let code_raw = code.unwrap_or("").to_lowercase();
+    let has = |needle: &str| message_folded.contains(needle) || code_folded.contains(needle);
+    // HTTP status numbers are matched as whole alphanumeric-bounded tokens on
+    // the un-folded text: `401`/`400` inside `14000`, `400ms` or a request id
+    // is not a status (2026-12-29 review).
+    let status = |code: &str| status_token(&message_raw, code) || status_token(&code_raw, code);
     if has("authenticationfailed")
         || has("authenticationerror")
         || has("invalidapikey")
         || has("unauthorized")
-        || has("401")
+        || has("forbidden")
+        || status("401")
+        || status("403")
     {
         return "auth";
     }
@@ -108,28 +116,47 @@ pub fn classify_error_kind(message: &str, code: Option<&str>) -> &'static str {
     {
         return "context_length";
     }
-    if code.contains("ratelimit") || code.contains("toomanyrequests") || code.contains("429") {
+    if code_folded.contains("ratelimit") || code_folded.contains("toomanyrequests") || status("429")
+    {
         return "rate_limit";
     }
-    if code.contains("usagelimit") {
+    if code_folded.contains("usagelimit") {
         return "usage_limit";
     }
-    if has("overloaded") || has("529") {
+    if has("overloaded") || status("529") {
         return "overloaded";
     }
-    if has("ratelimit") || has("toomanyrequests") || has("429") {
+    if has("ratelimit") || has("toomanyrequests") || status("429") {
         return "rate_limit";
     }
     if has("usagelimit") || has("quota") || has("insufficient") {
         return "usage_limit";
     }
-    if has("invalidrequest") || has("400") {
-        return "invalid_request";
-    }
     if has("timeout") || has("timedout") {
         return "timeout";
     }
+    if has("invalidrequest") || status("400") || status("422") {
+        return "invalid_request";
+    }
     "provider_error"
+}
+
+/// Whether `digits` appears as a whole token (not part of a larger number or
+/// another alphanumeric word) in `text`.
+fn status_token(text: &str, digits: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut start = 0;
+    while let Some(offset) = text[start..].find(digits) {
+        let at = start + offset;
+        let end = at + digits.len();
+        let before_ok = at == 0 || !bytes[at - 1].is_ascii_alphanumeric();
+        let after_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if before_ok && after_ok {
+            return true;
+        }
+        start = at + 1;
+    }
+    false
 }
 
 /// Extract `codexErrorInfo` (camel or snake) from a notification.
@@ -587,6 +614,21 @@ mod tests {
         assert_eq!(kind("Invalid API key", None), "auth");
         assert_eq!(kind("", Some("invalid_request_error")), "invalid_request");
         assert_eq!(kind("Upstream timed out", None), "timeout");
+    }
+
+    #[test]
+    fn http_status_numbers_are_matched_as_whole_tokens_not_substrings() {
+        use classify_error_kind as kind;
+        assert_eq!(kind("request timed out after 400 s", None), "timeout");
+        assert_eq!(kind("upstream error 400ms", None), "provider_error");
+        assert_eq!(
+            kind("provider returned request id 14000", None),
+            "provider_error"
+        );
+        assert_eq!(kind("HTTP 401 Unauthorized", None), "auth");
+        assert_eq!(kind("status 429: too many requests", None), "rate_limit");
+        assert_eq!(kind("HTTP 400 Bad Request", None), "invalid_request");
+        assert_eq!(kind("bad request", Some("http_400")), "invalid_request");
     }
 
     #[test]

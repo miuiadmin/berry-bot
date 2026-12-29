@@ -2720,6 +2720,9 @@ pub fn parse_claude_line_at(
                 state.outcome = None;
             } else {
                 state.outcome = Some("completed".into());
+                // A successful result closes the dedupe chain: a later error
+                // in the same turn gets its own id instead of overwriting it.
+                state.last_error_id = None;
                 out.extend(state.diag.resolve());
             }
             if let Some(denials) = value
