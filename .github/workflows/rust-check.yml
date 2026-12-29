@@ -60,8 +60,10 @@ jobs:
             # --no-fail-fast. The only #[ignore] is the manual live Web Push test.
             - name: check.sh (secrets + migrations + architecture + fmt + schema + clippy + workspace tests with MySQL)
               run: bash rust/scripts/check.sh
-            - name: wasm32 compile gate (berry-client-core + berry-client-wasm)
-              run: cd rust && cargo check --locked --target wasm32-unknown-unknown -p berry-client-core -p berry-client-wasm
+            - name: wasm32 compile & D10 size budget gate (berry-client-core + berry-client-wasm)
+              run: |
+                  cd rust && cargo check --locked --target wasm32-unknown-unknown -p berry-domain -p berry-client-core -p berry-client-wasm
+                  cd .. && bash rust/scripts/check-wasm-size.sh
             # 迁移只增不改的历史检查（K3-6）：相对 HEAD^1 没有已提交的迁移被修改/删除/改名；自带自检。
             - name: migrations are add-only (committed migration files unmodified)
               run: |

@@ -42,10 +42,11 @@ Web (wasm-bindgen) 绑定：把 `berry-client-core` 的**纯状态机**（`Clien
 
 ```sh
 cd rust
-cargo build -p berry-client-wasm --target wasm32-unknown-unknown --release
-wasm-bindgen --target web \
+cargo build -p berry-client-wasm --target wasm32-unknown-unknown --profile wasm-release
+wasm-bindgen --target web --remove-name-section --remove-producers-section \
   --out-dir crates/berry-client-wasm/pkg \
-  /Users/murongcheng/.cargo-target/wasm32-unknown-unknown/release/berry_client_wasm.wasm
+  /Users/murongcheng/.cargo-target/wasm32-unknown-unknown/wasm-release/berry_client_wasm.wasm
+bash scripts/check-wasm-size.sh
 ```
 
 （若 `CARGO_TARGET_DIR` 不同，把路径换成实际 target-dir。）

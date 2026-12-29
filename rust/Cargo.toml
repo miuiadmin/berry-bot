@@ -42,3 +42,12 @@ incremental = false
 [profile.release]
 debug = 0
 strip = "debuginfo"
+
+# D10 (A-06): size-optimised profile for the browser wasm artifact (`berry-client-wasm/pkg`).
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"
