@@ -21,7 +21,7 @@ import urllib.request
 NAMES = ['boot', 'reload', 'session_open_first_row', 'session_open_ready', 'http',
          'shell_update', 'ws_close', 'ws_reconnected', 'ws_reconnect_deferred', 'longtask',
          'chat_normalize', 'chat_reduce', 'thread_render', 'session_chat_render', 'session_list_render',
-         'timeline_fetch', 'timeline_project']
+         'timeline_fetch', 'timeline_project', 'snapshot_load', 'snapshot_apply']
 
 
 def percentile(values, p):
@@ -82,7 +82,7 @@ def main():
     summary = {'window_minutes': args.minutes, 'metrics': {}, 'http_routes': [], 'boot': {}, 'shell': {}, 'reload_reasons': {}}
     for name in ['session_open_first_row', 'session_open_ready', 'ws_reconnected', 'ws_reconnect_deferred',
                  'longtask', 'chat_normalize', 'chat_reduce', 'thread_render', 'session_chat_render', 'session_list_render',
-                 'timeline_fetch', 'timeline_project']:
+                 'timeline_fetch', 'timeline_project', 'snapshot_load', 'snapshot_apply']:
         values = [float(e['value']) for e in events.get(name, []) if isinstance(e.get('value'), (int, float))]
         summary['metrics'][name] = stats(values)
 

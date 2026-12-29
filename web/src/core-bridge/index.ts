@@ -58,6 +58,7 @@ import type {
 } from './projections'
 import { noteTranscriptEventsFromSnapshot, transcriptSeqIn } from './transcript'
 import { loadBerryCore } from './wasm'
+import { recordSlowOperation } from '@/lib/webDiagnostics'
 import { recordWebDiagnostic } from '@/lib/webDiagnostics'
 import type { CoreHandle, LoadedCore } from './wasm'
 
@@ -1144,7 +1145,10 @@ export class BerryCoreBridge {
         this.bufferingSessions.add(sessionId)
         let loaded = false
         try {
+            const nowMs = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now())
+            const snapshotStartedAt = nowMs()
             const snap = await this.rest.getSnapshot(sessionId, { limit: options.limit ?? this.snapshotEventLimit, signal: options.signal })
+            const snapshotFetchedAt = nowMs()
             if (this.disposed) throw new CoreBridgeError('Bridge is disposed', { code: 'disposed' })
             if (!isRecord(snap) || !isRecord(snap.session)) {
                 throw new CoreBridgeError('Invalid snapshot response: missing session', {
@@ -1192,10 +1196,13 @@ export class BerryCoreBridge {
             // history replays only the tools in it.
             this.toolTimingsBySession.delete(sessionId)
             for (const event of recentEvents) this.scanBerryEvent(event)
+            const snapshotScannedAt = nowMs()
 
             const snapshotJson = JSON.stringify(snap)
+            const stringifyMs = Math.round(nowMs() - snapshotScannedAt)
             let changes: StateChange[]
             const core = this.loadedCore?.core
+            const applyStartedAt = nowMs()
             if (core && typeof core.applyRemoteSnapshotJson === 'function') {
                 // W1.6: atomically reset + replay recentEvents + state overlay
                 // + seat title/cursor/epoch/lastSeq (the wasm export mirrors
@@ -1225,6 +1232,11 @@ export class BerryCoreBridge {
                     changes.push(...stateChanges)
                 }
             }
+            const applyMs = Math.round(nowMs() - applyStartedAt)
+            recordSlowOperation('snapshot_apply', applyStartedAt, {
+                bytes: snapshotJson.length,
+                events: recentEvents.length,
+            })
 
             // The snapshot's recentEvents are transcript history too: remember where
             // the transcript last changed so a read-through page keeps the session
@@ -1260,7 +1272,18 @@ export class BerryCoreBridge {
             this.cursors.set(sessionId, cursor)
             this.snapshottedSessions.add(sessionId)
             loaded = true
+            const emitStartedAt = nowMs()
             this.emitStateChanges(settledChanges)
+            recordSlowOperation('snapshot_load', snapshotStartedAt, {
+                fetch_ms: Math.round(snapshotFetchedAt - snapshotStartedAt),
+                scan_ms: Math.round(snapshotScannedAt - snapshotFetchedAt),
+                stringify_ms: stringifyMs,
+                apply_ms: applyMs,
+                emit_ms: Math.round(nowMs() - emitStartedAt),
+                bytes: snapshotJson.length,
+                events: recentEvents.length,
+                changes: settledChanges.length,
+            })
             return {
                 session: normalizedDto,
                 cursor,
