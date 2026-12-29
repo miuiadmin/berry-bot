@@ -30,6 +30,7 @@ export default {
   'branch.create': 'Создать ветку',
   'message.fork': 'Форк',
   'message.rewind': 'Откат',
+  'message.showEarlierParts': 'Показать ещё {count} ранних элементов',
   'message.fork.confirmTitle': 'Форк диалога',
   'message.fork.confirmDescription': 'Создать новую сессию с этого места?\nТекущая сессия не будет изменена.',
   'message.fork.confirming': 'Создание форка…',

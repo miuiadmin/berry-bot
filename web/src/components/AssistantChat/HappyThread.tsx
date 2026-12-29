@@ -3877,6 +3877,13 @@ export const HappyThread = memo(function HappyThread(props: {
                 html: row.outerHTML,
                 text: ((row as HTMLElement).innerText || row.textContent || '').trim()
             }))
+        // A joined assistant card mounts only its tail parts; a share snapshot
+        // of the turn needs the whole response, so expand them before reading.
+        for (const row of turnRows(start)) {
+            if (row.querySelector('[data-berry-show-earlier-parts]')) {
+                row.dispatchEvent(new CustomEvent('berry-expand-all-parts'))
+            }
+        }
         const plainLeft = (rows: Element[]) => rows.some((row) => [...row.querySelectorAll('pre.shiki')].some((pre) => !pre.querySelector('[style*="--shiki"]')))
         if (plainLeft(turnRows(start))) {
             const startId = start.id
@@ -3961,6 +3968,7 @@ export const HappyThread = memo(function HappyThread(props: {
             inputTranslationEnabled: inputTranslation.enabled,
             disabled: props.disabled,
             onRefresh: props.onRefresh,
+            activeTargetMessageId: activeSearchTargetId ?? props.initialTargetMessageId ?? null,
             codexPlanProposalId: props.session.active && props.session.metadata?.capabilities?.concurrentClients
                 ? props.session.agentState?.codexPlanProposalId : null,
             onContinuePlan: props.onContinuePlan,

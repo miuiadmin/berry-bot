@@ -1,5 +1,5 @@
 import { SuppressReplyLightContext, ThinkingIndicator } from '../ThinkingIndicator'
-import { memo, useContext } from 'react'
+import { memo, useContext, useRef } from 'react'
 import { MessagePrimitive, useAuiState, type TextMessagePart } from '@assistant-ui/react'
 import { Reasoning, ReasoningGroup } from '@/components/assistant-ui/reasoning'
 import { HappyToolMessage } from '@/components/AssistantChat/messages/ToolMessage'
@@ -12,6 +12,7 @@ import { MessageActions, isConversationHistoryBlocked } from '@/components/Assis
 import { useHappyChatContext } from '@/components/AssistantChat/context'
 import { NotifySummaryText } from '@/components/AssistantChat/messages/NotifySummaryText'
 import { useSessionSummaryInChat } from '@/hooks/useSessionSummaryInChat'
+import { AssistantMessageContent } from '@/components/AssistantChat/messages/AssistantMessageContent'
 
 const TOOL_COMPONENTS = {
     Fallback: HappyToolMessage
@@ -39,6 +40,7 @@ function WaitingForReply() {
 export const HappyAssistantMessage = memo(function HappyAssistantMessage() {
     const ctx = useHappyChatContext()
     const showSessionSummaryInChat = useSessionSummaryInChat()
+    const rootRef = useRef<HTMLDivElement>(null)
     const messageId = useAuiState((s) => s.message.id)
     const isOptimisticPlaceholder = useAuiState(({ message }) => (
         message.role === 'assistant' && message.metadata.isOptimistic === true && message.content.length === 0
@@ -103,12 +105,19 @@ export const HappyAssistantMessage = memo(function HappyAssistantMessage() {
         && ctx.onForkConversation
     )
 
+    const targetId = ctx.activeTargetMessageId?.trim()
+    const expandPartsForTarget = Boolean(
+        targetId
+        && (sourceMessageIds?.includes(targetId)
+            || (sourceMessageIds === undefined && messageId === targetId))
+    )
     const rootClass = toolOnly
         ? 'py-1 min-w-0 max-w-full overflow-x-hidden'
         : 'px-1 min-w-0 max-w-full overflow-x-hidden'
 
     return (
         <MessagePrimitive.Root
+            ref={rootRef}
             id={elementId}
             data-berry-message-role="assistant"
             data-berry-source-message-ids={sourceMessageIds?.join(' ') || undefined}
@@ -118,7 +127,11 @@ export const HappyAssistantMessage = memo(function HappyAssistantMessage() {
                 ? <CliOutputBlock text={cliText} />
                 : codexReview
                     ? <CodexReviewCard review={codexReview} />
-                    : <MessagePrimitive.Content components={MESSAGE_PART_COMPONENTS} />}
+                    : <AssistantMessageContent
+                        components={MESSAGE_PART_COMPONENTS}
+                        rootRef={rootRef}
+                        expandForTarget={expandPartsForTarget}
+                    />}
             <MessageActions
                 align="start"
                 copyText={copyText || undefined}

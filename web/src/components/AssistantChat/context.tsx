@@ -40,6 +40,8 @@ type HappyChatStableValue = {
      */
     dshHistoricalFork?: boolean
     onRefresh: () => void
+    /** A search / pending target message id; joined message parts stay fully mounted for it. */
+    activeTargetMessageId?: string | null
     codexPlanProposalId?: string | null
     onContinuePlan?: (planId: string) => void
     continuedPlanIds?: ReadonlySet<string>
@@ -80,7 +82,7 @@ export function HappyChatProvider(props: { value: HappyChatContextValue; childre
     const ids = continued.sessionId === props.value.sessionId ? continued.ids : NO_CONTINUED_PLANS
     const {
         api, sessionId, metadata, terminalToolDisplayMode, showSessionSummaryInChat, disabled, allowInactiveFork,
-        dshHistoricalFork, onRefresh, codexPlanProposalId, onContinuePlan, onRetryMessage, historyActionPending,
+        dshHistoricalFork, onRefresh, activeTargetMessageId, codexPlanProposalId, onContinuePlan, onRetryMessage, historyActionPending,
         onBranchConversation, onForkConversation, onRewindConversation, isLatestCompletedBoundary,
         assistantForkPoints, onShareTurn, onNestedScrollFollowChange, loadOlderMessagesPreservingScroll,
         hasMoreMessages, isSyncingTail, isLoadingMoreMessages,
@@ -98,6 +100,7 @@ export function HappyChatProvider(props: { value: HappyChatContextValue; childre
         allowInactiveFork,
         dshHistoricalFork,
         onRefresh,
+        activeTargetMessageId,
         codexPlanProposalId,
         continuedPlanIds: ids,
         onContinuePlan: onContinuePlan ? (planId: string) => {
@@ -117,7 +120,7 @@ export function HappyChatProvider(props: { value: HappyChatContextValue; childre
         loadOlderMessagesPreservingScroll,
     }), [
         api, sessionId, metadata, terminalToolDisplayMode, showSessionSummaryInChat, disabled, allowInactiveFork,
-        dshHistoricalFork, onRefresh, codexPlanProposalId, ids, onContinuePlan, onRetryMessage, historyActionPending,
+        dshHistoricalFork, onRefresh, activeTargetMessageId, codexPlanProposalId, ids, onContinuePlan, onRetryMessage, historyActionPending,
         onBranchConversation, onForkConversation, onRewindConversation, isLatestCompletedBoundary,
         assistantForkPoints, onShareTurn, onNestedScrollFollowChange, loadOlderMessagesPreservingScroll,
     ])
