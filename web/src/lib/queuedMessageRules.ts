@@ -30,13 +30,16 @@ export function cancelWasUnconfirmed(result: CancelMessageResponse): boolean {
 export function computeCanCancel({
     id,
     localId,
+    seq,
     isPending,
 }: {
     id: string
     localId: string | null | undefined
+    /** The hub's sequence number for the row: a hub-stored prompt keeps the client's id as its own, so the seq is what says the hub has it. */
+    seq?: number | null
     isPending: boolean
 }): boolean {
-    const hasServerEcho = localId ? id !== localId : true
+    const hasServerEcho = seq != null || (localId ? id !== localId : true)
     return hasServerEcho && !isPending
 }
 

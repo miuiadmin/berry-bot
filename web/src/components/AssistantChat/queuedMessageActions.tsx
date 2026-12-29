@@ -393,7 +393,7 @@ function useQueuedMessageActions(input: {
         // Before the hub echoes the row a DELETE would find nothing while the POST could
         // still land, so the only way to stop it is on this device.
         const canStopSend = sending && !hasServerEcho && !operationPending && Boolean(inputRef.current.onCancelSending)
-        const canCancel = !failed && (canStopSend || computeCanCancel({ id: msg.id, localId: msg.localId, isPending: operationPending }))
+        const canCancel = !failed && (canStopSend || computeCanCancel({ id: msg.id, localId: msg.localId, seq: msg.seq, isPending: operationPending }))
         const cancelRow = () => {
             if (!canCancel) return
             // An attempt of this message still on this device is stopped first, whatever the hub
@@ -747,7 +747,7 @@ function useQueuedMessageActions(input: {
             && !fromTask
             && msg.deliveryState !== 'indeterminate'
             && msg.scheduledAt == null
-            && computeCanCancel({ id: msg.id, localId: msg.localId, isPending: operationPending })
+            && computeCanCancel({ id: msg.id, localId: msg.localId, seq: msg.seq, isPending: operationPending })
         )
         const steerPending = steer.isPending
             && steer.variables?.sessionId === sessionId
@@ -774,7 +774,7 @@ function useQueuedMessageActions(input: {
                 // deliver-now for them, so keep ↑ available.
                 // 「排定的时间到了没」与别处的到期判据是同一件事（`shared/src/wait.ts`）。
                 && (msg.scheduledAt == null || deadlinePassed(msg.scheduledAt, Date.now()))
-                && computeCanCancel({ id: msg.id, localId: msg.localId, isPending: operationPending })
+                && computeCanCancel({ id: msg.id, localId: msg.localId, seq: msg.seq, isPending: operationPending })
         )
         const deliverNowPending = deliverNow.isPending
             && deliverNow.variables?.sessionId === sessionId

@@ -390,6 +390,23 @@ describe('the pending panel, open', () => {
         await waitFor(() => expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'queuedMessages.cancelled' })))
     })
 
+    it('cancels a queued row the hub stored under the client id (id === localId, with a seq)', async () => {
+        // The hub persists a queued prompt under the client message id: the row is
+        // the hub's even though id equals localId, and a numeric seq says so.
+        renderPanel([makeQueuedMessage(null, 'local-hub', { localId: 'local-hub', seq: 7, content: text('hubheld'), createdAt: Date.now() })], { agentBusy: true })
+        const row = anyRow('hubheld')
+        expect(row.getByText('queuedMessages.waiting')).toBeTruthy()
+        expect(screen.queryByText(/queuedMessages.verifyOutcome/)).toBeNull()
+        const cancelButton = row.getByRole('button', { name: 'queuedMessages.cancel' })
+        expect(cancelButton).toBeEnabled()
+        fireEvent.click(cancelButton)
+        await waitFor(() => expect(mocks.mutateAsync).toHaveBeenCalledTimes(1))
+        expect(mocks.mutateAsync.mock.calls[0][0]).toEqual(expect.objectContaining({
+            sessionId: 'session-1', messageId: 'local-hub', localId: 'local-hub',
+        }))
+        await resolveCancel({ status: 'cancelled', localId: 'local-hub' })
+    })
+
     it('edits a message the hub holds by cancelling it there first', async () => {
         const onEdit = vi.fn()
         renderPanel([sent('server-a', 1_000, 'first'), sent('server-b', 2_000, 'second')], { onEdit })
@@ -817,6 +834,14 @@ describe('computeCanCancel', () => {
             const localId = 'local-abc-123'
             const serverId = 'server-uuid-456'
             expect(computeCanCancel({ id: serverId, localId, isPending: false })).toBe(true)
+        })
+
+        it('is true when the hub stored the row under the client id (id === localId) with its own seq', () => {
+            // Queued prompts: the hub keeps the client message id as the row id and
+            // assigns a seq — the seq says the row is the hub's.
+            const localId = 'local-abc-123'
+            expect(computeCanCancel({ id: localId, localId, seq: 12, isPending: false })).toBe(true)
+            expect(computeCanCancel({ id: localId, localId, seq: null, isPending: false })).toBe(false)
         })
 
         it('is true when localId is undefined/null (server-only row, no local tracking)', () => {
