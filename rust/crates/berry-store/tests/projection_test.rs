@@ -611,7 +611,9 @@ async fn session_state_projects_full_event_stream() {
     assert_eq!(turn.turn_id, "turn-1");
     assert_eq!(turn.outcome.as_deref(), Some("completed"));
     assert_eq!(turn.model.as_deref(), Some("glm-5.4"));
-    assert_eq!(turn.status.as_deref(), Some("thinking"));
+    // A finished turn's status says how it ended (2b0cd4d7): it is no
+    // longer left at the status its start gave it.
+    assert_eq!(turn.status.as_deref(), Some("completed"));
     assert_eq!(turn.duration_ms, Some(1234));
 
     // Snapshot consistency: rebuilding from the event log yields the same
