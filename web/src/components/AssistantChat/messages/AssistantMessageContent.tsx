@@ -14,7 +14,7 @@ import { useTranslation } from '@/lib/use-translation'
  * parts mount when the reader asks for them (or all at once for a search
  * target / share snapshot). Normal messages keep the stock Content path.
  */
-export const ASSISTANT_MESSAGE_VISIBLE_PARTS = 24
+export const ASSISTANT_MESSAGE_VISIBLE_PARTS = 16
 
 type PartComponents = NonNullable<ComponentProps<typeof MessagePrimitive.Content>['components']>
 
