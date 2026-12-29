@@ -239,111 +239,157 @@ pub fn turn_end_pushes(mode: crate::notify::TurnEndMode) -> bool {
     !matches!(mode, crate::notify::TurnEndMode::Off)
 }
 
-/// The push an event calls for, if any: a permission or a question the agent
-/// waits for, a turn that ended (awaiting input, or not having completed), or
-/// an error.
-pub fn message_for(event: &BerryEvent, session: &SessionRow) -> Option<Message> {
-    let name = brief(Some(&session_name(session)), NAME_MAX_CHARS);
-    let agent = agent_label(session.agent.as_deref());
-    let url = format!("/sessions/{}", session.id);
-    let session_id = Some(session.id.clone());
-    let make = |title: String,
-                body: String,
-                tag: String,
-                kind: &'static str,
-                request_id: Option<String>,
-                always: bool| {
-        Some(Message {
+/// The push an event calls for, as the event alone tells it: a permission or
+/// a question the agent waits for, a turn that ended (awaiting input, or not
+/// having completed), or an error.
+///
+/// Whether an event has one is known from the event alone ([`PushForm::of`]),
+/// and nearly every event has none — they are streaming deltas — so that is
+/// asked before anything is started or read for a push (2026-12-29: a session
+/// row was read for every event, a hundred and more a second whenever a few
+/// sessions thought at once, for the few events a day that are pushed). What
+/// a form then says of the session it is about — its name, its agent, where
+/// it opens — is added when the session is read ([`PushForm::message`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PushForm {
+    /// The agent waits for a permission; `what` says for what, when that was said.
+    Permission {
+        request_id: String,
+        what: Option<String>,
+    },
+    /// The agent waits for an answer; `prompt` is its question.
+    Input { request_id: String, prompt: String },
+    /// The turn completed; the agent waits for the next message.
+    Ready,
+    /// The turn ended another way. `title` says how; `error` is the agent's
+    /// own account of it, when it gave one.
+    Ended {
+        title: String,
+        error: Option<String>,
+    },
+    /// The model failed; `title` says of what kind.
+    Error { title: String, event_id: String },
+}
+
+impl PushForm {
+    /// The form an event calls for; `None` for every other kind of event.
+    fn of(event: &BerryEvent) -> Option<Self> {
+        match &event.payload {
+            BerryEventPayload::PermissionRequested { request } => Some(Self::Permission {
+                request_id: request.request_id.clone(),
+                what: request
+                    .title
+                    .clone()
+                    .or_else(|| request.description.clone())
+                    .or_else(|| request.kind.clone()),
+            }),
+            BerryEventPayload::QuestionRequested { question } => Some(Self::Input {
+                request_id: question.request_id.clone(),
+                prompt: question
+                    .prompt
+                    .as_deref()
+                    .filter(|prompt| !prompt.trim().is_empty())
+                    .unwrap_or("Open the session to view and answer the question.")
+                    .to_string(),
+            }),
+            BerryEventPayload::TurnEnded { outcome, .. } if outcome == "completed" => {
+                Some(Self::Ready)
+            }
+            // A turn that did not complete. Whether it is told of is the
+            // notifier's one decision (`turn_end_pushes`), and then it goes to
+            // every sink, this one included: a push costs no quota, where
+            // ServerChan has five a day and a phone saw nothing of a failed
+            // turn.
+            BerryEventPayload::TurnEnded { outcome, error, .. } => Some(Self::Ended {
+                title: turn_ended_title(outcome),
+                error: error
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+                    .map(str::to_string),
+            }),
+            BerryEventPayload::ErrorOccurred { error } => Some(Self::Error {
+                title: error_title(&error.kind).to_string(),
+                event_id: event.event_id.clone(),
+            }),
+            _ => None,
+        }
+    }
+
+    /// The push itself, for the session the event belongs to.
+    fn message(&self, session: &SessionRow) -> Message {
+        let name = brief(Some(&session_name(session)), NAME_MAX_CHARS);
+        let agent = agent_label(session.agent.as_deref());
+        let (title, body, tag, kind, request_id, always) = match self {
+            Self::Permission { request_id, what } => (
+                "Permission requested".to_string(),
+                format!("{name} · {}", brief(what.as_deref(), BODY_MAX_CHARS)),
+                format!("permission-{}", session.id),
+                "permission-request",
+                Some(request_id.clone()),
+                false,
+            ),
+            Self::Input { request_id, prompt } => (
+                format!("{agent} needs your input"),
+                format!("{}\n{name}", brief(Some(prompt), BODY_MAX_CHARS)),
+                format!("input-request-{}", session.id),
+                "input-request",
+                Some(request_id.clone()),
+                false,
+            ),
+            Self::Ready => (
+                "Ready for input".to_string(),
+                format!("{agent} is waiting in {name}"),
+                format!("ready-{}", session.id),
+                "ready",
+                None,
+                false,
+            ),
+            Self::Ended { title, error } => (
+                title.clone(),
+                match error {
+                    Some(error) => {
+                        format!("{agent} — {name}\n{}", brief(Some(error), BODY_MAX_CHARS))
+                    }
+                    None => format!("{agent} — {name}"),
+                },
+                format!("turn-ended-{}", session.id),
+                "turn-ended",
+                None,
+                true,
+            ),
+            Self::Error { title, event_id } => (
+                title.clone(),
+                format!("{agent} — {name}"),
+                // One per error: the errors of one session do not replace each other.
+                format!("model-error-{}-{}", session.id, event_id),
+                "model-error",
+                None,
+                true,
+            ),
+        };
+        Message {
             payload: PushPayload {
                 title,
                 body,
                 tag,
                 data: PushData {
                     kind,
-                    session_id: session_id.clone(),
-                    url: url.clone(),
+                    session_id: Some(session.id.clone()),
+                    url: format!("/sessions/{}", session.id),
                     request_id,
                 },
             },
             always,
-        })
-    };
-    match &event.payload {
-        BerryEventPayload::PermissionRequested { request } => {
-            let what = request
-                .title
-                .as_deref()
-                .or(request.description.as_deref())
-                .or(request.kind.as_deref());
-            make(
-                "Permission requested".to_string(),
-                format!("{name} · {}", brief(what, BODY_MAX_CHARS)),
-                format!("permission-{}", session.id),
-                "permission-request",
-                Some(request.request_id.clone()),
-                false,
-            )
         }
-        BerryEventPayload::QuestionRequested { question } => make(
-            format!("{agent} needs your input"),
-            format!(
-                "{}\n{name}",
-                brief(
-                    Some(
-                        question
-                            .prompt
-                            .as_deref()
-                            .filter(|prompt| !prompt.trim().is_empty())
-                            .unwrap_or("Open the session to view and answer the question."),
-                    ),
-                    BODY_MAX_CHARS,
-                )
-            ),
-            format!("input-request-{}", session.id),
-            "input-request",
-            Some(question.request_id.clone()),
-            false,
-        ),
-        BerryEventPayload::TurnEnded { outcome, .. } if outcome == "completed" => make(
-            "Ready for input".to_string(),
-            format!("{agent} is waiting in {name}"),
-            format!("ready-{}", session.id),
-            "ready",
-            None,
-            false,
-        ),
-        // A turn that did not complete. Whether it is told of is the
-        // notifier's one decision (`turn_end_pushes`), and then it goes to
-        // every sink, this one included: a push costs no quota, where ServerChan
-        // has five a day and a phone saw nothing of a failed turn.
-        BerryEventPayload::TurnEnded { outcome, error, .. } => make(
-            turn_ended_title(outcome),
-            match error
-                .as_deref()
-                .map(str::trim)
-                .filter(|text| !text.is_empty())
-            {
-                Some(error) => {
-                    format!("{agent} — {name}\n{}", brief(Some(error), BODY_MAX_CHARS))
-                }
-                None => format!("{agent} — {name}"),
-            },
-            format!("turn-ended-{}", session.id),
-            "turn-ended",
-            None,
-            true,
-        ),
-        BerryEventPayload::ErrorOccurred { error } => make(
-            error_title(&error.kind).to_string(),
-            format!("{agent} — {name}"),
-            // One per error: the errors of one session do not replace each other.
-            format!("model-error-{}-{}", session.id, event.event_id),
-            "model-error",
-            None,
-            true,
-        ),
-        _ => None,
     }
+}
+
+/// The push an event calls for, if any: a permission or a question the agent
+/// waits for, a turn that ended (awaiting input, or not having completed), or
+/// an error.
+pub fn message_for(event: &BerryEvent, session: &SessionRow) -> Option<Message> {
+    PushForm::of(event).map(|form| form.message(session))
 }
 
 /// The push `POST /api/v1/push/test` makes.
@@ -713,9 +759,14 @@ pub async fn send_to_namespace(
 /// A runner event came in: push what it calls for, unless a page of the
 /// session's namespace is on screen (or it is an error, which is pushed
 /// whatever is). Nothing on the event's path waits for it: the session is
-/// read and the pushes are made on their own.
+/// read and the pushes are made on their own. An event that calls for no push
+/// — nearly every one is a streaming delta — costs that path a look at its
+/// kind, not a task and a session read.
 pub fn event_arrived(state: &AppState, event: &BerryEvent) {
     if !state.config.push.enabled() {
+        return;
+    }
+    if PushForm::of(event).is_none() {
         return;
     }
     let state = state.clone();
@@ -727,13 +778,14 @@ pub fn event_arrived(state: &AppState, event: &BerryEvent) {
 
 /// The pushes one event calls for, made. `None` when it calls for none.
 pub async fn push_for_event(state: &AppState, event: &BerryEvent) -> Option<PushSendResult> {
+    let form = PushForm::of(event)?;
     let session = state
         .store
         .get_session(&event.session_id)
         .await
         .ok()
         .flatten()?;
-    let message = message_for(event, &session)?;
+    let message = form.message(&session);
     if message.payload.data.kind == "turn-ended" && !turn_end_pushes(state.config.notify.turn_end) {
         tracing::debug!(
             session_id = %session.id,
@@ -898,7 +950,9 @@ mod tests {
     use super::*;
     use crate::config::DEFAULT_VAPID_SUBJECT;
     use berry_protocol::event::Channel;
-    use berry_protocol::{ErrorRecord, PermissionRequestRecord, QuestionRecord};
+    use berry_protocol::{
+        ErrorRecord, PermissionRequestRecord, QuestionRecord, StreamKind, StreamRef,
+    };
     use web_push_native::p256::SecretKey;
     use web_push_native::p256::elliptic_curve::Generate;
 
@@ -955,6 +1009,49 @@ mod tests {
             duration_ms: None,
             error: error.map(str::to_string),
         })
+    }
+
+    #[test]
+    fn a_streaming_delta_and_the_rest_of_a_turn_call_for_no_push() {
+        // The kinds that make up nearly every event are turned away from the
+        // event alone, before a session is read for them.
+        for payload in [
+            BerryEventPayload::MessageDelta {
+                stream: StreamRef::text("msg_1"),
+                offset: 3,
+                delta: "a".into(),
+                revision: None,
+            },
+            BerryEventPayload::ThinkingDelta {
+                stream: StreamRef {
+                    stream_id: "think_1".into(),
+                    kind: StreamKind::Reasoning,
+                },
+                offset: 3,
+                delta: "a".into(),
+                revision: None,
+            },
+            BerryEventPayload::TurnStarted {
+                trigger: Some("user_prompt".into()),
+                started_modes: None,
+                model: None,
+                attempt: None,
+            },
+            BerryEventPayload::MessageSettled {
+                stream: StreamRef::text("msg_1"),
+                item_id: None,
+                final_text: "done".into(),
+                supersedes_stream_id: None,
+            },
+        ] {
+            let event = event(payload);
+            assert!(
+                PushForm::of(&event).is_none(),
+                "{}",
+                event.payload.type_name()
+            );
+            assert!(message_for(&event, &session()).is_none());
+        }
     }
 
     #[test]
