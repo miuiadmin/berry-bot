@@ -231,6 +231,50 @@ describe('ThreadMessagesById', () => {
                 text: `row ${index + offset}`,
             }))
 
+        function Harness({ messages, historyVersion = 0 }: { messages: TestMessage[]; historyVersion?: number }) {
+            const runtime = useExternalStoreRuntime({
+                messages,
+                convertMessage: (message): ThreadMessageLike => ({
+                    id: message.id,
+                    role: message.role,
+                    content: [{ type: 'text', text: message.text }],
+                }),
+                onNew: async () => {},
+            })
+            return (
+                <AssistantRuntimeProvider runtime={runtime}>
+                    <ThreadMessagesById
+                        historyVersion={historyVersion}
+                        components={{
+                            UserMessage: () => <div data-testid="user-message" />,
+                            AssistantMessage: () => <div data-testid="assistant-message" />,
+                            SystemMessage: () => <div data-testid="system-message" />,
+                        }}
+                    />
+                </AssistantRuntimeProvider>
+            )
+        }
+
+        const view = render(<Harness messages={buildMessages(30, 40)} />)
+        const renderedCount = () =>
+            view.container.querySelectorAll('[data-testid="user-message"], [data-testid="assistant-message"]').length
+        expect(renderedCount()).toBe(30)
+
+        // The reader's older page (m-0..m-39) lands above the rows they have
+        // (m-40..m-69): history generation bumps, everything loaded stays mounted.
+        view.rerender(<Harness messages={buildMessages(70, 0)} historyVersion={1} />)
+        await waitFor(() => expect(renderedCount()).toBe(70))
+    })
+
+    it('keeps the bounded tail window when the initial sync fills in rows behind the preview', async () => {
+        type TestMessage = { id: string; role: 'user' | 'assistant'; text: string }
+        const buildMessages = (count: number, offset = 0): TestMessage[] =>
+            Array.from({ length: count }, (_, index) => ({
+                id: `m-${index + offset}`,
+                role: (index + offset) % 2 === 0 ? 'user' : 'assistant',
+                text: `row ${index + offset}`,
+            }))
+
         function Harness({ messages }: { messages: TestMessage[] }) {
             const runtime = useExternalStoreRuntime({
                 messages,
@@ -254,14 +298,14 @@ describe('ThreadMessagesById', () => {
             )
         }
 
-        const view = render(<Harness messages={buildMessages(30, 100)} />)
+        // A 20-row preview opens; its reconcile then adds 680 older rows above
+        // it without a history generation bump (tail sync, not the reader).
+        const view = render(<Harness messages={buildMessages(20, 680)} />)
         const renderedCount = () =>
             view.container.querySelectorAll('[data-testid="user-message"], [data-testid="assistant-message"]').length
-        expect(renderedCount()).toBe(30)
-
-        // An older page lands above the rows the reader has.
-        view.rerender(<Harness messages={buildMessages(70, 60)} />)
-        await waitFor(() => expect(renderedCount()).toBe(70))
+        expect(renderedCount()).toBe(20)
+        view.rerender(<Harness messages={buildMessages(700, 0)} />)
+        await waitFor(() => expect(renderedCount()).toBe(THREAD_RENDER_WINDOW_ROWS))
     })
 
     it('does not add a timestamp-only assistant row below a taken prompt while the agent starts its reply', async () => {

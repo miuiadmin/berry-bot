@@ -716,12 +716,21 @@ type PendingWindowPrepend = { viewport: HTMLElement; scrollTop: number; scrollHe
 export function ThreadMessagesById({
     components,
     anchorMessageIds,
+    historyVersion = 0,
     onWindowShift,
     handleRef,
 }: {
     components: ThreadMessageComponents
     /** Search/pending target ids whose rows must be mounted whenever they are loaded. */
     anchorMessageIds?: ReadonlyArray<string | null | undefined>
+    /**
+     * The thread's history generation (incremented when an older page is
+     * loaded). A prepend with an unchanged generation is the initial tail
+     * sync filling the loaded window behind the preview — it must not widen
+     * the mounted window to hundreds of rows — while a generation bump is the
+     * reader's history load and keeps every mounted row plus the new page.
+     */
+    historyVersion?: number
     /** The window's local prepend restored scrollTop; re-adopt the reading anchor. */
     onWindowShift?: () => void
     handleRef?: { current: ThreadRenderWindowHandle | null }
@@ -730,10 +739,11 @@ export function ThreadMessagesById({
     const total = messageIds.length
     const [windowStart, setWindowStart] = useState<{ id: string | null; index: number }>({ id: null, index: 0 })
     const stateRef = useRef({ start: 0, total: 0, ids: messageIds as readonly string[] })
-    const prevStateRef = useRef<{ first: string | null; count: number; start: number }>({
+    const prevStateRef = useRef<{ first: string | null; count: number; start: number; historyVersion: number }>({
         first: null,
         count: 0,
         start: 0,
+        historyVersion: 0,
     })
     const topGuardRef = useRef<HTMLDivElement | null>(null)
     const pendingPrependRef = useRef<PendingWindowPrepend | null>(null)
@@ -752,14 +762,19 @@ export function ThreadMessagesById({
         resolvedStart = initialThreadRenderStart(total)
     }
 
-    // An older page prepended while everything loaded was mounted (the reader
-    // had scrolled to the top of the history window): keep every row — the new
-    // older page too — instead of sliding the window over the reader's place.
+    // An older page the reader asked for prepended while everything loaded was
+    // mounted: keep every row — the new older page too — instead of sliding the
+    // window over the reader's place. The initial tail sync's reconcile also
+    // adds rows above the first preview page, but it does not bump
+    // `historyVersion`: that is the tail filling in behind the preview and
+    // keeps the bounded tail window (widening there mounted all 700–800 rows
+    // on open — the exact long task this window exists to remove, 2026-12-29).
     if (total > 0) {
         const previous = prevStateRef.current
         const previousFirstIndex = previous.first !== null ? messageIds.indexOf(previous.first) : -1
         const prepended = previous.count > 0 && previousFirstIndex > 0
-        if (prepended && previous.start === 0 && resolvedStart > 0) {
+        const readerHistoryLoad = previous.historyVersion !== historyVersion
+        if (prepended && readerHistoryLoad && previous.start === 0 && resolvedStart > 0) {
             resolvedStart = 0
             setWindowStart({ id: messageIds[0] ?? null, index: 0 })
         }
@@ -802,10 +817,18 @@ export function ThreadMessagesById({
     stateRef.current.ids = messageIds
 
     useEffect(() => {
+        const first = messageIds[0] ?? null
+        const previous = prevStateRef.current
+        const idsChanged = previous.first !== first || previous.count !== total
         prevStateRef.current = {
-            first: messageIds[0] ?? null,
+            first,
             count: total,
             start,
+            // Only advance the history generation together with the ids: a
+            // parent passing the new generation one render before the runtime
+            // delivers the page must not consume the "reader history load"
+            // signal before the rows it describes are here.
+            historyVersion: idsChanged ? historyVersion : previous.historyVersion,
         }
     })
 
@@ -4091,6 +4114,7 @@ export const HappyThread = memo(function HappyThread(props: {
                                     <ThreadMessagesById
                                         components={THREAD_MESSAGE_COMPONENTS}
                                         anchorMessageIds={[props.initialTargetMessageId, activeSearchTargetId]}
+                                        historyVersion={appliedHistoryVersion}
                                         onWindowShift={handleThreadWindowShift}
                                         handleRef={threadRenderWindowRef}
                                     />
