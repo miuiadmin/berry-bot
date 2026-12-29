@@ -66,6 +66,10 @@ use crate::turn::{DEFAULT_STALL_MAX_NOTICES, TurnRunner};
 use crate::util::{OUTBOUND_QUEUE_ENV, lock_or_recover, resolve_outbound_queue_capacity};
 
 const INITIAL_BACKOFF: Duration = Duration::from_millis(500);
+/// When the hub closes the socket itself (a hub restart or swap), the runner
+/// should be back as soon as the new process listens — not after the backoff
+/// a failed network attempt would earn.
+const CLEAN_CLOSE_BACKOFF: Duration = Duration::from_millis(150);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 const HELLO_ID: &str = "hello-1";
 
@@ -410,7 +414,7 @@ fn startup_cleanup(config: &RunnerConfig) {
 
 /// How long a connection has to stay up for its end not to count as another
 /// failed attempt.
-const STABLE_CONNECTION: Duration = Duration::from_secs(60);
+const STABLE_CONNECTION: Duration = Duration::from_secs(15);
 
 /// Run forever, reconnecting with exponential backoff (500ms → 30s) until
 /// `shutdown` is cancelled. The offline event spool, the sessions and their
@@ -459,7 +463,14 @@ pub async fn run_forever(config: RunnerConfig, shutdown: CancellationToken) -> R
                     tracing::warn!(hub = %config.hub_url, error = %err, "hub connection failed; reconnecting");
                 }
             }
-            if started.elapsed() >= STABLE_CONNECTION {
+            let hub_closed =
+                matches!(&result, Err(err) if err.starts_with("hub closed connection"));
+            if hub_closed {
+                // The hub shuts down on purpose before a swap and reconnects
+                // are expected right away; do not carry a backoff earned by
+                // an earlier failure into the restart.
+                wait = CLEAN_CLOSE_BACKOFF;
+            } else if started.elapsed() >= STABLE_CONNECTION {
                 wait = INITIAL_BACKOFF;
             }
             tokio::select! {

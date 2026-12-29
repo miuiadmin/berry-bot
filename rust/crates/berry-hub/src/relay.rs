@@ -39,7 +39,7 @@ use berry_protocol::{
 };
 use berry_store::RelayTokenRow;
 use bytes::Bytes;
-use futures_util::Stream;
+use futures_util::{Stream, StreamExt};
 use serde_json::json;
 use tokio::sync::{Notify, mpsc};
 
@@ -1040,6 +1040,9 @@ pub async fn relay(
             (status, response_headers, machine_pieces(answer, guard))
         }
     };
+    // A stop signal ends a relayed answer promptly so the hub's graceful
+    // drain finishes in a moment instead of waiting on a model call's stream.
+    let pieces = until_hub_stops(pieces, state.shutdown.subscribe());
     record.row.status = Some(status.as_u16() as i64);
     response_headers.insert("cache-control", "no-cache".parse().unwrap());
     response_headers.insert("x-accel-buffering", "no".parse().unwrap());
@@ -1757,6 +1760,39 @@ fn machine_pieces(
 
 /// The caller's body: the pieces as they come, each timed as the relay's
 /// limits say, and the call written down when it is over — however it ends.
+/// Ends a relayed answer when the hub is stopping. The stream yields a
+/// `hub-shutdown` break so the call's record finishes and the caller hears
+/// why; the swap then does not wait for a model call to finish.
+fn until_hub_stops(
+    pieces: Pin<Box<dyn Stream<Item = Piece> + Send>>,
+    shutdown: tokio::sync::watch::Receiver<bool>,
+) -> Pin<Box<dyn Stream<Item = Piece> + Send>> {
+    fn stopped() -> Piece {
+        Piece::Broke {
+            reason: "the hub is restarting".to_string(),
+            code: "hub-shutdown",
+        }
+    }
+    Box::pin(futures_util::stream::unfold(
+        Some((pieces, shutdown)),
+        |state| async move {
+            let (mut pieces, mut shutdown) = state?;
+            if *shutdown.borrow() {
+                return Some((stopped(), None));
+            }
+            let step = tokio::select! {
+                biased;
+                _ = shutdown.changed() => None,
+                piece = pieces.next() => Some(piece),
+            };
+            match step {
+                None => Some((stopped(), None)),
+                Some(piece) => piece.map(|piece| (piece, Some((pieces, shutdown)))),
+            }
+        },
+    ))
+}
+
 fn answer_body(mut pieces: Pin<Box<dyn Stream<Item = Piece> + Send>>, record: CallRecord) -> Body {
     let stream =
         futures_util::stream::poll_fn(move |cx| -> Poll<Option<Result<Bytes, std::io::Error>>> {
