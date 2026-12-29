@@ -23,12 +23,14 @@
 
 **必读顺序（按任务裁剪，不要盲读全部）**
 1. 本文件
-2. [`rust/docs/README.md`](rust/docs/README.md)（文档地图与写作规范）
-3. [`rust/docs/architecture.md`](rust/docs/architecture.md)（架构总览）
-4. 任务相关：`rust/docs/protocol-v1.md`、`rust/docs/adr/`、`rust/docs/quickstart.md`、`rust/deploy/README.md`
-5. 近期上下文（本地知识库）：
-   - [rust/docs/plans/berry-2.0-architecture-plan.md](rust/docs/plans/berry-2.0-architecture-plan.md)（**Berry 2.0 架构计划**：缺口/修复清单 W0–W7）
-   - [rust/docs/plans/berry-2.0-rust-redesign.md](rust/docs/plans/berry-2.0-rust-redesign.md)（**Berry 2.0 架构计划**：Rust 内核重做方案）
+2. [`rust/docs/architecture-constitution.md`](rust/docs/architecture-constitution.md)（**2.0 架构宪法 · 12 条黄金准则 + 三层强制核验 + 高危 6 问自检**）
+3. [`rust/docs/pitfalls.md`](rust/docs/pitfalls.md)（**工程避坑手册**：452 提交 8 类结构深坑与防呆位置）
+4. [`rust/docs/development.md`](rust/docs/development.md)（**开发与 Worktree 并行基建指南**）
+5. [`rust/docs/README.md`](rust/docs/README.md)（文档地图与写作规范）与 [`rust/docs/architecture.md`](rust/docs/architecture.md)（架构总览）
+6. 任务相关：`rust/docs/protocol-v1.md`、`rust/docs/adr/`、`rust/docs/quickstart.md`、`rust/deploy/README.md`
+7. 演进计划（仓库内与本地知识库同步）：
+   - [`rust/docs/plans/berry-2.0-architecture-plan.md`](rust/docs/plans/berry-2.0-architecture-plan.md)（**Berry 2.0 架构计划**：现役止血清单 W0–W7）
+   - [`rust/docs/plans/berry-2.0-rust-redesign.md`](rust/docs/plans/berry-2.0-rust-redesign.md)（**Berry 2.0 架构计划**：Rust 内核重做方案 Wave 0–6）
    - `~/code/test/文档/技术调研/Berry-近两日提交复盘与避坑-2026-12-29.md`
    - `~/code/test/文档/技术调研/Berry-对话不稳全面复盘-2026-12-29.md`
    - `~/code/test/文档/运维状态/Berry-Rust切流记录-2026-12-27.md`、`未完成事项聚合输入-2026-12-28.md`
@@ -128,7 +130,7 @@
 | 部署/运维脚本 | 沙箱自测/`--dry-run`；模拟时钟窗口/回滚/告警本地 sink；prod-smoke 退出码 |
 | 全量门禁 | `bash rust/scripts/check.sh`（无 skip；独立工作树、私有 `CARGO_TARGET_DIR`）；CI `rust-check` 绿 |
 
-> 当前统一入口：`bash rust/scripts/check.sh [--quick]`（密钥形状 → 迁移唯一性 → fmt → schema freshness → clippy → `cargo test --workspace --no-fail-fast`）。`--quick` 只跳过测试；`BERRY_CHECK_STRICT_CLIPPY=1` 才 `-D warnings`。Web 测试独立：`bun run --cwd web typecheck`、`bun run --cwd web test`。
+> 当前统一入口：`bash rust/scripts/check.sh [--quick]`（密钥形状 → 迁移唯一性 → **架构宪法机械核验 `check-architecture.sh`** → fmt → schema freshness → clippy → `cargo test --workspace --no-fail-fast`）。`--quick` 只跳过测试；`BERRY_CHECK_STRICT_CLIPPY=1` 才 `-D warnings`。Web 测试独立：`bun run --cwd web typecheck`、`bun run --cwd web test`。
 
 ---
 
@@ -149,6 +151,9 @@
 | 主题 | 入口 |
 |---|---|
 | 文档地图与写作规范 | [`rust/docs/README.md`](rust/docs/README.md) |
+| **2.0 架构宪法与黄金准则** | [`rust/docs/architecture-constitution.md`](rust/docs/architecture-constitution.md)（机械核验：`rust/scripts/check-architecture.sh`） |
+| **工程避坑手册（仓库真源）** | [`rust/docs/pitfalls.md`](rust/docs/pitfalls.md) |
+| **开发与 Worktree 基建指南** | [`rust/docs/development.md`](rust/docs/development.md) |
 | Rust 架构总览 | [`rust/docs/architecture.md`](rust/docs/architecture.md) |
 | 协议规范 v1 | [`rust/docs/protocol-v1.md`](rust/docs/protocol-v1.md) |
 | 本地开发/构建 | [`rust/docs/quickstart.md`](rust/docs/quickstart.md)、[`rust/README.md`](rust/README.md) |

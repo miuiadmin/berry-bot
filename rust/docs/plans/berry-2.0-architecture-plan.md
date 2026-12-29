@@ -1,11 +1,11 @@
 # Berry 2.0 架构计划（2026-12-29）
 
-> **定位：Berry 2.0 架构计划 · 缺口与修复清单（W0–W7）。** 配套内核重做方案（设计宪法/crate 蓝图/Wave 0–6）：[`berry-2.0-rust-redesign.md`](berry-2.0-rust-redesign.md)。
-> 快照：`berry-bot` 分支 `rust-rewrite`，HEAD `10db730d`（2026-12-29 18:53），工作树有并行线脏文件（`rust/crates/berry-hub/src/{queue,state}.rs`、`rust/crates/berry-runner/src/{spool,upgrade,ws}.rs`）未提交。
-> 本计划整合：BerryEvent 深度打磨复盘（本地研究笔记，未入库）+ 第二轮四域研究（K2/K3 客户端内核、工具记录/时间线、S-09/S-11、DSH seedHistory）+ critic 修正 + 两天提交复盘（`Berry-近两日提交复盘与避坑-2026-12-29.md`，本地知识库）。
-> 所有“已修”在本文中默认来自静态阅读/commit 声明；**没有在冻结 SHA 上重新编译/跑测试前，不得当最终验收**。仓库移动很快，开工前先 re-anchor 并更新状态。
+> **定位：Berry 2.0 架构计划 · 现役缺口与止血清单（W0–W7）。**
+> 配套核心文档：[`../architecture-constitution.md`](../architecture-constitution.md)（架构宪法与强制核验）、[`../pitfalls.md`](../pitfalls.md)（452 提交避坑手册）、[`../development.md`](../development.md)（开发与并行规范）、[`berry-2.0-rust-redesign.md`](berry-2.0-rust-redesign.md)（Rust 内核重做方案 Wave 0–6）。
+> **最新锚点**：2026-12-29 23:00 `rust-rewrite` HEAD `c2666813`（在 18:53 `10db730d` 后已合入：`ef38f064` UTF-8 脱敏与热路径隔离、`65e93f12`/`cb8a4c5b` 有界 WS、`e55e568d`/`580898e6`/`01e3b754` 重连/spool 派发、`2b0cd4d7` turn.status 终态、`43f34d73` Web Thinking 止血、`f7547f83` ACP 流收口序、`c4170cda` W1 权限、`c7862ebe` W2 错误分类、`ba36a041` W3 Codex、`355b2cee` W4-5 seedHistory、`89a61578` hub-swap 前置校验、`c2666813` 超长 correlation_id）。
+> **双轨收口原则（2026-12-29 审查定案）**：为避免把同一批代码在旧结构上改一遍又在 2.0 重写一遍，本清单中 **W0–W4 作为现役止血**快速收尾；**W5-1/4/5 与 W6-1..6 直接并入 `berry-2.0-rust-redesign.md` Wave 1–5 一次性落地**，不再在旧壳/旧投影上重复返工。
 
-> 命名约定（2026-12-29 用户定）：该组件的产品/架构名统一为 **Berry Agent Runtime**（简称 Agent Runtime），不再称 runner；新设计/新 crate/新协议用 `berry-agent-runtime` / `agent_runtime` 命名，既有代码/协议中的 `runner.*`、`berry-runner`、`BERRY_RUNNER_*`、`/ws/v1/runner`、`deploy-runner.sh` 属兼容期旧名，按重做方案逐步迁并保留别名，本文工作包里的旧名指现役代码。
+> 命名约定：对外产品/架构名称 **Berry Agent Runtime**；代码内部符号、协议前缀（`runner.*`、`/ws/v1/runner`、`BERRY_RUNNER_*`、`deploy-runner.sh`）保持稳定不强推全栈改名，避免双别名噪音。
 
 ---
 

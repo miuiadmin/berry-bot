@@ -1,30 +1,33 @@
 # Berry 2.0 架构计划 · Rust 架构重做方案（2026-12-29）
 
 > 定位：在 Rust 栈上**重做内核架构**，不是继续给现有实现打补丁；目标是更简洁、更强大、更复用、更优雅的实现——统一 Berry MCP、稳定对话、BerryEvent 事件、统一链路、数据库、性能、Agent 基座、插件化、模块化。
-> 输入：[`berry-2.0-architecture-plan.md`](berry-2.0-architecture-plan.md)（**Berry 2.0 架构计划 · 缺口/修复清单**，W0–W7）、`Berry-对话不稳全面复盘-2026-12-29.md`、`Berry-MCP统一强工具面设计-2026-12-29.md`、`Berry-MCP地基与工具面方案-2026-12-29.md`、`Berry-内核强化规划-2026-12-28.md`、`Berry-Rust全面改造总方案-2026-12-26.md`；并借 `Berry-Bot-Hub-统一API完整实施计划-v2.0.zip` 的**不变量**（单一可信读、提交前验证、幂等意图/收据、能力协商、测量门禁），**不照抄**其 SQLite 触发器/不透明句柄/批量预热等重机制。
-> 基线：`berry-bot` `rust-rewrite` `f7547f83`（2026-12-29 21:57）；并行线有未提交改动（W1 权限重写等）。本文是设计稿，不动运行时；可执行时先 re-anchor。
+> 配套宪法与基建：[`../architecture-constitution.md`](../architecture-constitution.md)（12 条黄金准则 + 三层强制核验）、[`../pitfalls.md`](../pitfalls.md)（452 提交避坑反推）、[`../development.md`](../development.md)（Worktree 并行与 SOP）、[`berry-2.0-architecture-plan.md`](berry-2.0-architecture-plan.md)（现役止血清单 W0–W7）。
+> 基线：`berry-bot` `rust-rewrite` `c2666813`（2026-12-29 23:00）；已吸收 2026-12-29 晚间架构审查的全部修正（增量 Effect、Checkpoint、连接握手状态机、`drain-then-upgrade`、Web 四层影子状态退场、务实 Crate 粒度、Runner 零 C 依赖出站 Spool）。
 
 ---
 
 ## 0. 一句话
 
-**一个事件真相、一个 reducer、一条统一链路、一套能力与插件接口。**
-所有状态由 `BerryEvent` 事件日志推导；所有写操作都有稳定 ID、幂等收据、可对账状态；所有 agent（Claude/Codex/DSH/Pi/…）接在同一个 **Berry Agent Runtime** 上并共用同一套 Berry MCP 工具面；所有客户端共用同一个 `BerryClient`；性能、正确性与模块边界由可机械验证的门禁守住。
+**一个事件真相、一个增量 domain 核、一条有界统一链路、一套声明式注册表、三层强制核验。**
+核心不变量与 12 条黄金准则已固化为仓库宪法 [`../architecture-constitution.md`](../architecture-constitution.md) 并由 `rust/scripts/check-architecture.sh` 机械守门。
 
-**命名约定**：该组件的产品/架构名统一为 **Berry Agent Runtime**（简称 Agent Runtime），**不再用 runner 作为架构/产品名**；新 crate/binary 为 `berry-agent-runtime`（库 `berry-agent-kit` 不变），协议方法/来源类型用 `agent_runtime.*`/`agent_runtime`，环境变量前缀 `BERRY_AGENT_RUNTIME_*`。兼容期保留旧名：`berry-runner` 二进制与路径、`/ws/v1/runner`、`runner.*` 方法、`BERRY_RUNNER_*`、`deploy-runner.sh` 在迁移波次内以别名/包装存在，旧客户端与旧 Agent Runtime 不中断；完成切换后删除旧名。
+**命名与务实边界（2026-12-29 审查定案）**：
+- **对外产品/架构名**称 **Berry Agent Runtime**；
+- **代码内部符号、协议前缀、环境变量、脚本**（`berry-runner`、`/ws/v1/runner`、`runner.*`、`BERRY_RUNNER_*`、`deploy-runner.sh`）**保持稳定不强推全栈改名**，避免在高速演进期引入全链路双别名噪音与双分支回归。
 
 ---
 
-## 1. 设计宪法（先定不变量，再谈实现）
+## 1. 设计宪法（摘要，全文见 [`architecture-constitution.md`](../architecture-constitution.md)）
 
-1. **事件是唯一真相**：`session_events` 追加日志是唯一权威。投影表、内存、DTO、客户端状态都是派生；任何一方不得单独裁决回合生死、投递状态或已读。
-2. **纯核与副作用分离**：状态机/reducer（回合、队列、时间线、读态、工具记录、权限/提问、goal/plan）是无 I/O 的 Rust 纯函数，hub 投影、store 重建、client-core、wasm **共用同一份**；副作用统一走 outbox/effect 在边界执行。
-3. **一个事实只存一处**：合并今天 6 套互不对账的状态源（内存 `active_turns`、`sessions` 行、`session_state` 投影、`messages.delivery_state`、`session_prompt_queue`、`commands`）为三类持久事实：**事件日志、命令账本、outbox**（加用户意图类的读态/设置）。
-4. **命令幂等、投递至少一次且可去重、状态可恢复**：稳定 ID（prompt/command/turn/event）、lease/fencing、Agent Runtime spool + ack、snapshot + subscribe(cursor)、周期 reconciler。**不用定时器猜生命周期**。
-5. **能力默认拒绝**：所有 agent 工具/API 动作都经 hub 侧 capability 校验；权限/提问/计划审批保持 **native-first**，MCP 只做无原生能力时的薄后备；always-allow 只记精确、可重现、非敏感规则。
-6. **协议加法演进 + 显式能力协商**：wire 契约由 Rust 类型生成 schema/golden；不靠 `apiVersion` 推断领域能力；旧 hub/旧 Agent Runtime/旧 web 混合运行必须不崩、可降级。
-7. **插件 = trait + manifest + conformance**：核心能力编译期注册（简单、快、可测）；外部适配器走版本化进程协议（隔离、跨语言），不做不稳定的动态库 ABI。
-8. **性能有预算、结构有边界**：关键路径有延迟/字节/SQL 次数预算与监控；模块依赖方向与文件规模有机械检查；壳里不复制业务规则。
+1. **事实分层与单一真源（G1）**：明确区分两类权威事实——
+   - **事件事实**（对话内容、工具执行、思考、回合起止、权限/提问、用量）：唯一真相是 `session_events` 追加日志；
+   - **控制面与用户意图事实**（命令幂等账本 `commands`、队列租约、`outbox`、用户读态 `session_read_state`、会话元数据/pin/归档、`seedHistory`、定时任务、Bot 配置、模型目录）：以各自权威 CRUD 表为准，**不伪装成事件日志**，内存绝不私藏第二套权威状态。
+2. **代数类型封死非法态 + 增量纯核（G2 / G5）**：用 Rust `enum` 让 `status="running"` 与 `outcome="completed"` 共存这类非法态不可编译；`berry-domain` 输出细粒度 **`DomainEffects` / `StatePatch`**（而非整包深克隆 `SessionState`），同时支持 Hub SQL 增量落库与 Client-Core/Wasm 增量 UI 订阅。
+3. **显式状态机替代超时，热路径零业务副作用（G3 / G4）**：补齐**回合活动轴状态机**与**连接交接状态机**（`Connecting → HelloAcked → ReconcilingTurns → DrainingSpool → Ready`）；WS/Ingest 读循环零业务副作用、零阻塞 await、有界单写任务，bot 摘要/推送/告警/resync 物理隔离。
+4. **单账本裁决与顺序无关（G7）**：入站命令权威账本唯一归属 Hub；Runner 本地保持**零 C 依赖**，只做**出站事件 `events.jsonl` spool** + **已执行 `command_id/turn_id` 去重表**，禁止在 Runner 本地建会自主重放旧命令的第二套入站持久化队列。
+5. **声明式单一注册表 + 安全默认 Fail-Closed（G6 / G9）**：工具与鉴权统一进 `berry-mcp`（仅区分执行位点 `Hub` / `Local`）；权限/提问/计划审批归为独立 **Interaction Protocol**（native-first），不与普通 MCP 工具混为一谈；always-allow 只记精确展示且规范化后的非敏感请求。
+6. **轻快照 + Checkpoint + Web 影子状态退场（G5 / G10）**：`/snapshot` 瘦身为 < 50 KB 轻状态头；大内容外置 blob；投影重建走 **Checkpoint + 增量 replay**（兼容流裁剪与百万 seq 大会话）；明确 `message-window-store.ts` 与 `reducerTimeline.ts` 的退场路径。
+7. **务实模块化 + 两阶段原子运维（G11 / G12）**：先拆 2,000–6,000 行巨石文件为 crate 内清晰子目录，只拆真正跨端复用的 `berry-domain` 与 `berry-mcp`（不盲拆 18 个碎 crate）；部署两阶段原子校验；Runner 升级补齐 **`drain-then-upgrade`**。
 
 ---
 
@@ -45,17 +48,36 @@
         ├─ berry-domain      纯状态机与 reducer（全部语义，一份代码）
         ├─ berry-mcp         工具注册表 / 能力策略 / MCP JSON-RPC 网关 / bridge 协议
         └─ berry-store       MySQL：事件日志 · 命令账本 · outbox · 可重建投影 · 迁移/重建
-        │  Agent Runtime WS（批量 ack / lease）
+        │  Runner WS（有界单写任务 / 批量 ack / lease / drain-then-upgrade）
         ▼
- berry-agent-runtime —— Berry Agent Runtime（Agent 宿主）
-   AgentRuntime（每会话驱动/回合围栏/phase）· durable spool · MCP bridge 宿主 · 本地工具
-        ├─ berry-agent-kit    AgentAdapter/AgentSession trait、进程监管、帧解析、生命周期、一致性测试
-        ├─ berry-agent-claude / -codex / -acp / -pi（内置插件，ACP 含 DSH 等 flavor）
-        └─ berry-mcp bridge   stdio + loopback HTTP 同一注册表
+ berry-runner —— Berry Agent Runtime（Agent 宿主，保持零 C 依赖）
+   SessionDriver（回合活动轴状态机/围栏）· 出站 durable spool(jsonl) + 已执行去重表 · MCP bridge
+        ├─ src/kit/          AgentAdapter/AgentSession trait、进程监管、流合并、一致性测试
+        ├─ src/adapters/     claude / codex / acp(DSH/Copilot) / pi（crate 内模块化子目录，共享解析）
+        └─ berry-mcp bridge  stdio + loopback HTTP（强制 per-turn bearer）同一注册表
 
- berry-testkit（dev）: fake clock/transport/storage/agent、golden trace 回放、故障注入
- berry-importer / berry-probe / berry-e2e 保留
+ berry-importer —— 复用 src/adapters 共享原生帧解码（不再维护平行解析器）
+ berry-testkit（dev）: fake clock/transport/storage/agent、真实抓包夹具回放、故障注入
+ berry-probe / berry-e2e 保留
 ```
+
+**Hub 核心外围子系统契约（此前遗漏，2.0 必须纳入同一边界）**：
+- **Bot / SessionTask / Workflow**：所有触发 prompt 的路径必须统一写入同一个 `commands` / `Prompt` 账本并遵守相同 `idempotency_key` 与排队/抢占仲裁规则，不再各写一套私下派发逻辑。
+- **Model Catalog / Relay**：作为独立无状态/版本化配置服务层挂载；Hub graceful shutdown 时对在途 LLM relay 流执行显式 drain 窗口并标明中止原因。
+- **Terminal PTY**：定义为 Runner 的独立 `terminal.*` 子协议（隔离于 `BerryEvent` 回合状态机，不污染对话未读和回合生命周期）。
+- **MCP 异步审批与 CLI 硬超时**：凡需要人工审批的 Hub MCP 工具（如 `spawn_peer`），当底层 CLI 有 60–120s 硬超时限制时，采用“创建挂起审批单 + turn phase 切入 `awaiting_approval`（暂停 stall-watch）+ 审批后回调/续跑”机制，绝不在 HTTP tool call 里盲目长挂直到 CLI 超时报错。
+
+**Web 端四层影子状态退场路径（Wave 5 硬要求）**：
+1. **现状**：`berry-client-wasm` → `core-bridge`（24K 行）→ `useSSE` + React Query → `message-window-store.ts`（4.6K 行 + IndexedDB）→ `reducerTimeline.ts`（1.2K 行）→ `SessionChat.tsx`。
+2. **退场步骤**：
+   - Step 1：`/snapshot` 瘦身为 < 50 KB 轻状态头，时间线按页走单游标 `/timeline`；
+   - Step 2：把窗口裁剪、stream 合并、subagent 归属、工具卡片折叠迁入 `berry-domain` / `berry-client-core` 增量视图（带结构共享 selector）；
+   - Step 3：下线 `reducerTimeline.ts` 与 `message-window-store.ts` 的二次归约与 pinned 缓存，`web/` 仅保留轻量展示适配和 IndexedDB 只读快开缓存（且以游标版本号严格校验失效）。
+
+**升级与回滚硬补齐**：
+- **Runner 并发宿主机升级**：在 `idle` 与 `forced/resume` 之间新增 **`drain-then-upgrade`**（Hub 置机器为 `draining`，停派新 turn、新 prompt 暂存队列，等在途 turn 结束立即换盘重启）。
+- **双向回滚窗口**：每个涉及新表/新格式的 Wave 必须定义 `Expand（双写旧表+新表）→ Verify → Switch Read → Contract（下个发布窗口才停旧写）`，确保“回滚只换二进制不碰库”在数据层真正成立。
+- **百万 seq 大会话**：`session_events` 配合周期性 **Checkpoint 基线** 落盘；投影重建与历史冷迁基于最近 Checkpoint + 增量 replay，保证大历史会话 O(增量) 恢复。
 
 **模块归属（硬边界）**
 
@@ -239,17 +261,17 @@ BerryEvent {
 
 ## 11. 实施波次（重做路线，不搞一夜切换）
 
-> 预计单人专注 20–35 人日，可并行拆分；共享文件（protocol、migrations、domain、client-core state）同一天单一 owner。**现有 W0–W7 的安全修复/止血（尤其 R-01 权限）继续按 2.0 计划并行，不被架构重做拖住**；重做以新 crate/模块落地、strangler 替换旧实现。
+> 预计单人专注 20–30 人日，可并行拆分（每条线用独立 `git worktree`）。**双轨收口原则**：`berry-2.0-architecture-plan.md` 中的 **W1–W4 作为现役止血**快速完成（多数已起跑）；**W5-1/4/5 与 W6-1..6 不在旧结构上重复做一遍，直接并入下方 Wave 1–5 一次落地**。重做期间持续执行 `rust/scripts/check-architecture.sh` 守住依赖边界与文件棘轮。
 
 | 波次 | 内容 | 交付/验收 | 粗估 |
 |---|---|---|---|
-| **Wave 0 冻结与 ADR** | 冻结 SHA/基线；6 份 ADR：事件信封/reducer 归属、命令-回合状态机、读写同步简化契约、MCP 能力/网关、Agent 插件边界、DB 投影/重建；搭 `berry-testkit` golden 壳与架构门禁 | ADR 评审通过；基线绿；不碰运行时 | 1d |
-| **Wave 1 Domain + Protocol 内核** | 新 `berry-domain`：Prompt/Turn/Queue 状态机、phase、时间线、读态、工具记录 reducer；protocol 补 turn/correlation/schema_version、capability/error/typed usage；golden trace 跨 hub/client/wasm | 同一事件序列各端终态/phase 一致；hub 投影与 client-core 改接共享 reducer（双跑对账） | 2–4d |
-| **Wave 2 事件管线 + DB 单一真相** | 批量 spool/ack、单事务 事件+投影+热列+outbox、命令账本/幂等、队列 lease/reconciler、turn_id 围栏、单读事务 snapshot/timeline、rebuild/verify、迁移护栏 | 故障注入（崩溃/重连/乱序/重复/租约过期）全绿；重建==现场；慢查询预算 | 4–7d |
-| **Wave 3 Agent 基座 + 适配器插件** | 抽 `berry-agent-kit`（driver/spool/监管/流合并/一致性套件）；Claude→Codex→ACP/DSH→Pi 依次迁入插件；phase/取消/后台/恢复语义统一；衰亡旧分支 | 每个适配器过一致性+真实夹具；Agent Runtime 重启/升级无丢无重；无 120s 尾巴回归 | 4–7d |
-| **Wave 4 Berry MCP 统一网关** | `berry-mcp` 注册表/能力/网关/bridge；能力令牌替换二元 scope；hub 强制审批；全 agent 同款注入；P0 工具收口 + structuredContent/分页 | 同一工具在各 agent 同 schema 同语义；越权/跨 owner/审批攻击矩阵全 fail-closed；MCP 测试进 CI | 3–5d |
-| **Wave 5 BerryClient + Web 切换** | wasm 完整 BerryClient（传输/存储/outbox/订阅/快照/重连）；统一 snapshot+subscribe 契约与 timeline 单游标；旧桥业务规则清零、`?core=old` 对照；IndexedDB/配额 | 同 reducers/同语义测试通过；桥业务规则清零；断网/重连/resync 可观测；Web 全量绿 | 4–6d |
-| **Wave 6 性能、灰度与清理** | 流合并/批量调优、N+1/索引/EXPLAIN、负载/故障基准；capability 灰度（core/next）、shadow 对比、canary、回滚演练；删旧路径/旧 TS 参照与文档收口 | 指标达预算；混合版本矩阵过；收据/回滚可执行；2.0 计划未完成项归并状态 | 3–5d |
+| **Wave 0 宪法与测试基座** | 冻结基线；落地 [`architecture-constitution.md`](../architecture-constitution.md) + `check-architecture.sh` 棘轮门禁（已完成）；搭 `berry-testkit` 真实抓包夹具库（Claude/Codex/DSH）与确定性假时钟/假传输 | `check.sh` 含架构核验全绿；真实夹具入库；不空写冗长纸面 ADR | 1d |
+| **Wave 1 `berry-domain` 增量纯核 + 协议收口** | 新建零 I/O `berry-domain`：代数类型 `TurnLifecycle` / `HandshakeState`、增量 `DomainEffects` / `StatePatch`、全字段 `merge_from`、顺序无关 `TurnEndReading`；`berry-protocol` 补 `serde(other)`、typed usage/error、唯一 `event_class` 导出（吸收原 W5-1、W6-1..4） | 同一真实 trace 在 hub/store/client-core/wasm 得到一致增量结果；非法组合态无法编译 | 3–4d |
+| **Wave 2 事件管线 + Checkpoint + DB 单一真相** | 单事务（事件 + 增量投影 + 热列 + outbox）；`commands` 账本/幂等与队列 lease/reconciler；Connection Handshake 状态机；Checkpoint 基线 + 增量 rebuild；轻 `/snapshot`（<50KB）与单读事务 `/timeline`；Bot/Task/Workflow 接入同一 Prompt 账本（吸收原 W5-4） | 故障注入（崩溃/重连/乱序/重复/租约过期/双写回滚窗口）全绿；百万 seq 增量重建达标；手机 `/snapshot` < 50KB | 4–6d |
+| **Wave 3 Runner 模块化基座 + `drain-then-upgrade`** | 在 `berry-runner` 内拆出 `src/kit/`（SessionDriver/有界传输/出站 jsonl spool + 已执行去重表/进程监管/Drop-flush 流合并）与 `src/adapters/{claude,codex,acp,pi}/`；按一致性套件统一四适配器；抽共享原生帧解码供 `berry-importer` 复用；落地 **`drain-then-upgrade`** 升级模式 | 6000 行巨石文件拆解达标（棘轮收紧）；四适配器过真实夹具一致性矩阵；并发宿主机可优雅 drain 换盘 | 4–6d |
+| **Wave 4 `berry-mcp` 统一网关** | 新建 `berry-mcp` 注册表/能力模型/审批注解/JSON-RPC 网关；统一 Hub/Local 工具执行位点，与 Interaction Protocol 分层；全 flavor 同装配同 per-turn bearer；解决 Hub 强制审批与 CLI 工具超时的异步挂起机制（吸收原 W6-6） | 同一工具在 4 flavor 同 schema 同鉴权同参数名；越权/审批超时矩阵全 fail-closed | 3–4d |
+| **Wave 5 `BerryClient` + Web 四层影子状态退场** | 完善 Wasm `BerryClient`（增量视图不深克隆整会话、超时/独立 resync、多标签存储协调）；下线 `reducerTimeline.ts` 与 `message-window-store.ts` 二次归约与 pinned 缓存；桥业务规则清零、状态灯遥测对比权威源（吸收原 W5-5、W6-5） | 前端无影子状态脑裂；首屏与滚动帧率达预算；Web 全量 vitest + 真机验收绿 | 4–6d |
+| **Wave 6 性能、双写收缩与清理** | N+1/覆盖索引/EXPLAIN 门禁、负载均衡与故障基准；混合版本矩阵与灰度切流；完成 Expand-Contract 旧列/旧桥/旧路径清理与文档收口（吸收原 W7） | 指标达预算；双写回滚演练通过；`architecture-limits.json` 棘轮全面收紧 | 2–4d |
 
 **兼容策略**：wire 保持 v1 端点/字段加法演进 + capability 声明；新内核在 `?core=next`/服务端开关后灰度，旧 `core=old` 保留到 Web parity 100%；不做 API v2 flag-day 大爆炸；旧 TS 代码只做参照，不移植。
 

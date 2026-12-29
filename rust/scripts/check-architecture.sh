@@ -1,0 +1,240 @@
+#!/usr/bin/env bash
+# Berry 2.0 架构宪法 L1 机械强核验（对应 rust/docs/architecture-constitution.md §2）：
+#   A1. Crate 依赖方向红线（berry-protocol / berry-domain 零 I/O，禁止反向依赖与 runner 引入 C/SQLite）
+#   A2. Web 壳防回退守卫（禁止 SessionChat 恢复 hasAbortableAgentRun、禁止 BEFORE_ANY_SEQ 回流）
+#   A3. 巨石文件棘轮上限（新生产源码 <= 1500 行；既有巨石受 architecture-limits.json 封顶、只降不升）
+#   A4. 核心文档相对链接完整性校验（杜绝死链）
+#
+# 用法：
+#   bash rust/scripts/check-architecture.sh           # 全量检查（check.sh / CI 调用）
+#   bash rust/scripts/check-architecture.sh --staged  # 仅检查暂存变更（pre-commit 极速调用）
+set -euo pipefail
+
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null || (cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd))"
+STAGED=0
+for arg in "$@"; do
+    case "$arg" in
+        --staged) STAGED=1 ;;
+        -h|--help)
+            sed -n '2,12p' "$0"
+            exit 0
+            ;;
+        *)
+            echo "check-architecture.sh: 未知参数: $arg" >&2
+            exit 2
+            ;;
+    esac
+done
+
+exec python3 - "$ROOT" "$STAGED" <<'PYEOF'
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+
+try:
+    import tomllib
+except ModuleNotFoundError:
+    tomllib = None
+
+root = pathlib.Path(sys.argv[1]).resolve()
+staged = sys.argv[2] == "1"
+
+errors = []
+warnings = []
+
+def staged_files():
+    out = subprocess.check_output(
+        ["git", "-C", str(root), "diff", "--cached", "--name-only", "--diff-filter=ACMR"],
+        text=True,
+    )
+    return [line.strip() for line in out.splitlines() if line.strip()]
+
+def read_text(rel: str) -> str:
+    if staged:
+        try:
+            return subprocess.check_output(
+                ["git", "-C", str(root), "show", f":{rel}"],
+                text=True,
+                errors="replace",
+            )
+        except subprocess.CalledProcessError:
+            pass
+    return (root / rel).read_text(encoding="utf-8", errors="replace")
+
+staged_set = set(staged_files()) if staged else None
+
+# ---------------------------------------------------------------------------
+# A1. Crate 依赖方向红线
+# ---------------------------------------------------------------------------
+FORBIDDEN_DEPS = {
+    "berry-protocol": {"tokio", "sqlx", "axum", "reqwest", "rusqlite", "tokio-tungstenite", "berry-store", "berry-hub", "berry-runner"},
+    "berry-domain": {"tokio", "sqlx", "axum", "reqwest", "rusqlite", "tokio-tungstenite", "berry-store", "berry-hub", "berry-runner"},
+    "berry-store": {"berry-hub", "berry-runner", "berry-client-core", "axum", "reqwest"},
+    "berry-client-core": {"berry-hub", "berry-store", "berry-runner", "sqlx", "axum"},
+    "berry-runner": {"berry-hub", "berry-store", "sqlx", "rusqlite"},
+    "berry-hub": {"berry-runner", "berry-client-core", "berry-client-wasm", "berry-client-uniffi"},
+}
+
+def parse_cargo_deps(text: str):
+    if tomllib is not None:
+        data = tomllib.loads(text)
+        name = data.get("package", {}).get("name", "")
+        deps = set(data.get("dependencies", {}).keys())
+        # Also inspect target-specific dependencies, exclude dev-dependencies.
+        for target_cfg in data.get("target", {}).values():
+            if isinstance(target_cfg, dict):
+                deps |= set(target_cfg.get("dependencies", {}).keys())
+        return name, deps
+    # Minimal fallback if Python < 3.11
+    name = ""
+    m = re.search(r'(?m)^name\s*=\s*"([^"]+)"', text)
+    if m:
+        name = m.group(1)
+    deps = set()
+    in_deps = False
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("["):
+            in_deps = s == "[dependencies]" or s.endswith(".dependencies]")
+            if "dev-dependencies" in s:
+                in_deps = False
+            continue
+        if in_deps and "=" in s and not s.startswith("#"):
+            deps.add(s.split("=", 1)[0].strip())
+    return name, deps
+
+cargo_paths = sorted(root.glob("rust/crates/*/Cargo.toml"))
+for cargo_path in cargo_paths:
+    rel = str(cargo_path.relative_to(root))
+    if staged_set is not None and rel not in staged_set:
+        continue
+    name, deps = parse_cargo_deps(read_text(rel))
+    forbidden = FORBIDDEN_DEPS.get(name, set())
+    bad = sorted(deps & forbidden)
+    if bad:
+        errors.append(
+            f"[A1 依赖红线] {rel} ({name}) 禁止依赖: {', '.join(bad)}（见 rust/docs/architecture-constitution.md G1/G4/G12）"
+        )
+
+# ---------------------------------------------------------------------------
+# A2. 前端回退防呆
+# ---------------------------------------------------------------------------
+def check_web_guards():
+    sc_rel = "web/src/components/SessionChat.tsx"
+    if (root / sc_rel).exists() and (staged_set is None or sc_rel in staged_set):
+        text = read_text(sc_rel)
+        for token in ("hasAbortableAgentRun", "hasRunningChildAgent"):
+            if token in text:
+                errors.append(
+                    f"[A2 前端防回退] {sc_rel} 禁止重新引入 `{token}` 覆盖 session.thinking（43f34d73 教训，见宪法 G2/G10）"
+                )
+
+    if staged_set is not None:
+        web_files = [r for r in staged_set if r.startswith("web/src/") and (r.endswith(".ts") or r.endswith(".tsx"))]
+    else:
+        web_files = [
+            str(p.relative_to(root))
+            for ext in ("*.ts", "*.tsx")
+            for p in (root / "web/src").rglob(ext)
+            if "node_modules" not in str(p)
+        ]
+
+    for rel in web_files:
+        if rel.endswith(".test.ts") or rel.endswith(".test.tsx"):
+            continue
+        text = read_text(rel)
+        if "BEFORE_ANY_SEQ" in text:
+            errors.append(
+                f"[A2 前端防回退] {rel} 禁止重新引入已废弃的 `BEFORE_ANY_SEQ`（见宪法 G10）"
+            )
+
+check_web_guards()
+
+# ---------------------------------------------------------------------------
+# A3. 巨石文件生产代码棘轮
+# ---------------------------------------------------------------------------
+limits_path = root / "rust/scripts/architecture-limits.json"
+limits_cfg = json.loads(limits_path.read_text(encoding="utf-8"))
+default_cap = int(limits_cfg["default_max_prod_lines"])
+overrides = limits_cfg.get("overrides", {})
+
+def rust_prod_lines(text: str) -> int:
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if re.match(r"^\s*#\[cfg\(test\)\]\s*$", line):
+            return i
+    return len(lines)
+
+def check_monolith(rel: str):
+    if rel.startswith("rust/crates/") and rel.endswith(".rs"):
+        if "/tests/" in rel or "/target/" in rel or "/pkg/" in rel or rel.endswith("_test.rs"):
+            return
+        n = rust_prod_lines(read_text(rel))
+    elif rel.startswith("web/src/") and (rel.endswith(".ts") or rel.endswith(".tsx")):
+        if "node_modules" in rel or "__fixtures__" in rel or "/locales/" in rel:
+            return
+        if rel.endswith(".test.ts") or rel.endswith(".test.tsx") or rel.endswith(".spec.ts"):
+            return
+        n = len(read_text(rel).splitlines())
+    else:
+        return
+    cap = int(overrides.get(rel, default_cap))
+    if n > cap:
+        errors.append(
+            f"[A3 巨石棘轮] {rel} 生产代码 {n} 行超过上限 {cap} 行——请先拆分子模块（见 rust/docs/development.md §4）"
+        )
+
+if staged_set is not None:
+    for rel in sorted(staged_set):
+        check_monolith(rel)
+else:
+    for p in sorted((root / "rust/crates").rglob("*.rs")):
+        check_monolith(str(p.relative_to(root)))
+    for ext in ("*.ts", "*.tsx"):
+        for p in sorted((root / "web/src").rglob(ext)):
+            check_monolith(str(p.relative_to(root)))
+
+# ---------------------------------------------------------------------------
+# A4. 核心文档相对链接完整性校验
+# ---------------------------------------------------------------------------
+DOC_FILES = [
+    "AGENTS.md",
+    "rust/docs/README.md",
+    "rust/docs/architecture-constitution.md",
+    "rust/docs/development.md",
+    "rust/docs/pitfalls.md",
+    "rust/docs/plans/berry-2.0-architecture-plan.md",
+    "rust/docs/plans/berry-2.0-rust-redesign.md",
+]
+
+LINK_RE = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
+for rel in DOC_FILES:
+    full = root / rel
+    if not full.exists():
+        continue
+    if staged_set is not None and rel not in staged_set:
+        continue
+    text = read_text(rel)
+    for m in LINK_RE.finditer(text):
+        target = m.group(1).strip()
+        if not target or target.startswith(("http://", "https://", "mailto:", "#", "~/")):
+            continue
+        target_path = target.split("#", 1)[0]
+        if not target_path:
+            continue
+        resolved = (full.parent / target_path).resolve()
+        if not resolved.exists():
+            errors.append(f"[A4 文档死链] {rel} 指向不存在的路径: ({target})")
+
+if errors:
+    print("FAIL: Berry 2.0 架构宪法核验未通过:", file=sys.stderr)
+    for err in errors:
+        print(f"  - {err}", file=sys.stderr)
+    sys.exit(1)
+
+mode = "staged" if staged else "full"
+print(f"ok: Berry 2.0 架构宪法核验通过（mode={mode}，A1 依赖红线 / A2 前端防回退 / A3 巨石棘轮 / A4 文档链接）")
+PYEOF

@@ -74,7 +74,7 @@ step() {
 # ---------------------------------------------------------------------------
 # 0. 密钥形状
 # ---------------------------------------------------------------------------
-step "0/6 密钥形状（rust/scripts/check-secrets.sh）"
+step "0/7 密钥形状（rust/scripts/check-secrets.sh）"
 if ! bash "$SCRIPT_DIR/check-secrets.sh"; then
     echo "" >&2
     echo "FAIL: 已跟踪的文件里有密钥形状。只删文件不够——已经提交过的密钥去服务商那边作废重发。" >&2
@@ -84,7 +84,7 @@ fi
 # ---------------------------------------------------------------------------
 # 1. 迁移目录
 # ---------------------------------------------------------------------------
-step "1/6 迁移编号唯一（rust/scripts/check-migrations.sh）"
+step "1/7 迁移编号唯一（rust/scripts/check-migrations.sh）"
 if ! bash "$SCRIPT_DIR/check-migrations.sh"; then
     echo "" >&2
     echo "FAIL: 迁移目录不合规（重号/换号/文件名）。迁移只增不改、不换号、不删除；新迁移取 MAX+1。" >&2
@@ -92,9 +92,19 @@ if ! bash "$SCRIPT_DIR/check-migrations.sh"; then
 fi
 
 # ---------------------------------------------------------------------------
-# 2. rustfmt
+# 2. 架构宪法 L1 机械核验
 # ---------------------------------------------------------------------------
-step "2/6 cargo fmt --all -- --check"
+step "2/7 架构宪法机械核验（rust/scripts/check-architecture.sh）"
+if ! bash "$SCRIPT_DIR/check-architecture.sh"; then
+    echo "" >&2
+    echo "FAIL: 架构宪法 L1 红线未通过（详见 rust/docs/architecture-constitution.md）。" >&2
+    exit 1
+fi
+
+# ---------------------------------------------------------------------------
+# 3. rustfmt
+# ---------------------------------------------------------------------------
+step "3/7 cargo fmt --all -- --check"
 if ! cargo fmt --all -- --check; then
     echo "" >&2
     echo "FAIL: 代码格式不符合 rustfmt。修复：cargo fmt --all" >&2
@@ -103,9 +113,9 @@ fi
 echo "ok: rustfmt 通过"
 
 # ---------------------------------------------------------------------------
-# 3. schema 新鲜度
+# 4. schema 新鲜度
 # ---------------------------------------------------------------------------
-step "3/6 schema 新鲜度（berry-schema vs schema/berry-protocol.schema.json）"
+step "4/7 schema 新鲜度（berry-schema vs schema/berry-protocol.schema.json）"
 if ! cargo run -q --locked -p berry-protocol --bin berry-schema > "$TMP_SCHEMA"; then
     echo "" >&2
     echo "FAIL: berry-schema 生成失败。" >&2
@@ -120,9 +130,9 @@ fi
 echo "ok: schema 与生成器一致"
 
 # ---------------------------------------------------------------------------
-# 4. clippy
+# 5. clippy
 # ---------------------------------------------------------------------------
-step "4/6 cargo clippy --workspace --all-targets"
+step "5/7 cargo clippy --workspace --all-targets"
 CLIPPY_CMD=(cargo clippy --locked --workspace --all-targets)
 case "${BERRY_CHECK_STRICT_CLIPPY:-}" in
     1|true|TRUE|yes|YES)
@@ -141,12 +151,12 @@ fi
 echo "ok: clippy 通过"
 
 # ---------------------------------------------------------------------------
-# 5. tests
+# 6. tests
 # ---------------------------------------------------------------------------
 if [ "$QUICK" -eq 1 ]; then
-    step "--quick: 跳过 5/6 cargo test --workspace"
+    step "--quick: 跳过 6/7 cargo test --workspace"
 else
-    step "5/6 cargo test --workspace --no-fail-fast"
+    step "6/7 cargo test --workspace --no-fail-fast"
 
     port_open() {
         local port="$1"

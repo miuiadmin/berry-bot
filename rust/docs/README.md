@@ -1,6 +1,6 @@
 # Rust 文档导航与写作规范
 
-> 最后整理：2026-12-29 · 快照 HEAD `10db730d`（`rust-rewrite`）。
+> 最后整理：2026-12-29 · 快照 HEAD `c2666813`（`rust-rewrite`）。
 > 这份文档回答两个问题：**遇到一件事该改哪份文档**、**文档该怎么写才不漂移**。
 > 约定：规范/架构以本目录为准；`~/code/test/文档/` 是本地运维知识库（研究、复盘、计划、切流记录），不进仓库。
 
@@ -9,6 +9,9 @@
 | 文档 | 管什么 | 什么时候必须改 | 不放在这里的内容 |
 |---|---|---|---|
 | [`../../AGENTS.md`](../../AGENTS.md) | **给 AI/开发者的操作手册**：当前主线、硬约束、协作/部署/测试纪律、文档入口 | 流程/红线/阶段目标变化时；保持短、可执行、无历史叙事 | 长篇事故复盘、完整协议字段、环境全表 |
+| [`architecture-constitution.md`](architecture-constitution.md) | **Berry 2.0 架构宪法与黄金准则（G1–G12）**：工程不变量、三层强制核验、6 问自检 | 新增长期工程红线或机械门禁规则变化时（同步改 `rust/scripts/check-architecture.sh`） | 临时待办、具体某次事故流水 |
+| [`pitfalls.md`](pitfalls.md) | **工程避坑手册**：按 8 类结构性病根归档真实坑、提交证据与防呆位置 | 踩出跨会话/高复发结构坑并修完根因时 | 未经核实的猜测 |
+| [`development.md`](development.md) | **开发者与 AI 工程基建指南**：Worktree 并行隔离、高频改动 SOP、模块拆分、常用命令 | 开发流程、门禁命令、拆分红线变化时 | 协议字段细则 |
 | `docs/README.md`（本文件） | **文档导航与写作规范** | 新增/迁移文档类型或目录时 | 架构细节、协议正文 |
 | [`architecture.md`](architecture.md) | **整体架构总览**：术语、crate 地图、数据流、状态归属、存储、环境变量、测试门禁 | 模块边界/数据流/新子系统/关键表/配置变化时 | 逐字段协议定义（去 protocol-v1）、带日期的研究结论 |
 | [`protocol-v1.md`](protocol-v1.md) | **规范**：REST/WS/SSE/帧/事件/游标/鉴权/语义 | 任何线上协议行为变化；与 `berry-protocol` + `schema/` 同步 | 实现状态/待办/事故故事 |
@@ -72,9 +75,12 @@
 
 ## 4. 当前有效入口（2026-12-29）
 - 协作红线与操作流程：[`../../AGENTS.md`](../../AGENTS.md)
+- **Berry 2.0 架构宪法与黄金准则**：[`architecture-constitution.md`](architecture-constitution.md)（机械核验：`rust/scripts/check-architecture.sh`）
+- **工程避坑手册**：[`pitfalls.md`](pitfalls.md)
+- **开发与并行基建指南**：[`development.md`](development.md)
 - 架构总览：[`architecture.md`](architecture.md)
 - 协议规范：[`protocol-v1.md`](protocol-v1.md)
-- Berry 2.0 架构计划：[`plans/berry-2.0-architecture-plan.md`](plans/berry-2.0-architecture-plan.md)（W0–W7 缺口/修复清单）、[`plans/berry-2.0-rust-redesign.md`](plans/berry-2.0-rust-redesign.md)（Rust 内核重做方案）
+- Berry 2.0 架构计划：[`plans/berry-2.0-architecture-plan.md`](plans/berry-2.0-architecture-plan.md)（W0–W7 现役止血清单）、[`plans/berry-2.0-rust-redesign.md`](plans/berry-2.0-rust-redesign.md)（Rust 内核重做方案 Wave 0–6）
 - 本地研究/计划（不进仓库）：
   - `~/code/test/文档/技术调研/Berry-近两日提交复盘与避坑-2026-12-29.md`
   - `~/code/test/文档/技术调研/Berry-对话不稳全面复盘-2026-12-29.md`

@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# 提交前查两件事，查的都是暂存的内容（不是工作树——工作树里可能有别人还没提交的改动）：
+# 提交前查三件事，查的都是暂存的内容（不是工作树——工作树里可能有别人还没提交的改动）：
 #   1. 有没有密钥（rust/scripts/check-secrets.sh）；
-#   2. Rust 文件是不是 rustfmt 之后的样子（rust/scripts/check-staged-fmt.sh）。
+#   2. 架构宪法 L1 红线（rust/scripts/check-architecture.sh --staged）；
+#   3. Rust 文件是不是 rustfmt 之后的样子（rust/scripts/check-staged-fmt.sh）。
 # 这些文件随仓库走，但 git 只在设了 hooks 路径的 clone 里运行它——每个 clone 一次：
 #   git config core.hooksPath .githooks
 # 非要绕过是 git commit --no-verify。仓库是公开的，密钥一旦推上去只能作废重发，所以别为了密钥绕。
 cd "$(git rev-parse --show-toplevel)" || exit 1
 bash rust/scripts/check-secrets.sh --staged || exit $?
+bash rust/scripts/check-architecture.sh --staged || exit $?
 exec bash rust/scripts/check-staged-fmt.sh
