@@ -1,5 +1,6 @@
-//! Thin REST client over `reqwest` for the protocol v1 `/api/v1/*` surface
-//! (plus `GET /health`).
+//! Thin REST client for the protocol v1 `/api/v1/*` surface (plus `GET /health`).
+//! Native targets use `reqwest`; wasm32 uses the browser's `fetch` through
+//! `web-sys` (both behind the same small [`HttpRequest`] / [`HttpResponse`]).
 //!
 //! Every method maps a non-2xx response body shaped
 //! `{"error":{"code","message"}}` onto [`ClientError::Http`] (or
@@ -13,7 +14,30 @@ use berry_protocol::{
     RpcError, SearchResponse, SessionDto, SessionListResponse, SessionQueueResponse,
     SetSessionModeRequest, SetSessionModeResponse, UsageSummaryResponse,
 };
-use reqwest::{Method, RequestBuilder};
+#[cfg(not(target_arch = "wasm32"))]
+use reqwest::Method;
+#[cfg(target_arch = "wasm32")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Method {
+    GET,
+    POST,
+    PATCH,
+    PUT,
+    DELETE,
+}
+#[cfg(target_arch = "wasm32")]
+#[allow(non_upper_case_globals)]
+impl Method {
+    fn as_str(self) -> &'static str {
+        match self {
+            Method::GET => "GET",
+            Method::POST => "POST",
+            Method::PATCH => "PATCH",
+            Method::PUT => "PUT",
+            Method::DELETE => "DELETE",
+        }
+    }
+}
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -108,8 +132,33 @@ impl PromptAck {
     }
 }
 
+/// Transport-agnostic REST request: method, absolute URL, optional bearer
+/// token and an optional JSON body.
+#[derive(Debug, Clone)]
+struct HttpRequest {
+    method: Method,
+    url: String,
+    token: Option<String>,
+    body: Option<Result<Vec<u8>, String>>,
+}
+
+impl HttpRequest {
+    fn json<T: Serialize>(mut self, value: &T) -> Self {
+        self.body = Some(serde_json::to_vec(value).map_err(|err| err.to_string()));
+        self
+    }
+}
+
+/// Transport-agnostic REST response: status and raw body bytes.
+#[derive(Debug, Clone)]
+struct HttpResponse {
+    status: u16,
+    bytes: Vec<u8>,
+}
+
 #[derive(Debug, Clone)]
 pub struct RestClient {
+    #[cfg(not(target_arch = "wasm32"))]
     http: reqwest::Client,
     base_url: String,
     token: Option<String>,
@@ -119,10 +168,21 @@ impl RestClient {
     /// Create a client. `base_url` may include a path prefix and trailing
     /// slash; `token` is sent as `Authorization: Bearer <token>` when present.
     pub fn new(base_url: impl Into<String>, token: Option<String>) -> Self {
-        Self::with_http_client(reqwest::Client::new(), base_url, token)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Self::with_http_client(reqwest::Client::new(), base_url, token)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Self {
+                base_url: base_url.into().trim_end_matches('/').to_string(),
+                token,
+            }
+        }
     }
 
     /// Use a preconfigured `reqwest::Client` (timeouts, proxies, TLS roots).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn with_http_client(
         http: reqwest::Client,
         base_url: impl Into<String>,
@@ -154,12 +214,13 @@ impl RestClient {
         url
     }
 
-    fn request(&self, method: Method, url: &str) -> RequestBuilder {
-        let mut builder = self.http.request(method, url);
-        if let Some(token) = &self.token {
-            builder = builder.bearer_auth(token);
+    fn request(&self, method: Method, url: &str) -> HttpRequest {
+        HttpRequest {
+            method,
+            url: url.to_string(),
+            token: self.token.clone(),
+            body: None,
         }
-        builder
     }
 
     // -- endpoints ----------------------------------------------------------
@@ -167,7 +228,7 @@ impl RestClient {
     /// `GET /health` (public; auth header is sent when a token is set).
     pub async fn health(&self) -> Result<HealthResponse, ClientError> {
         let url = self.url("/health", &[]);
-        let resp = send(self.request(Method::GET, &url)).await?;
+        let resp = self.send(self.request(Method::GET, &url)).await?;
         decode_json(resp).await
     }
 
@@ -177,7 +238,9 @@ impl RestClient {
         request: CreateSessionRequest,
     ) -> Result<CreateSessionResponse, ClientError> {
         let url = self.url("/api/v1/sessions", &[]);
-        let resp = send(self.request(Method::POST, &url).json(&request)).await?;
+        let resp = self
+            .send(self.request(Method::POST, &url).json(&request))
+            .await?;
         let value = decode_value(resp).await?;
         let session = decode_session_value(value)?;
         Ok(CreateSessionResponse { session })
@@ -226,7 +289,7 @@ impl RestClient {
             query.push(("namespace", namespace.to_string()));
         }
         let url = self.url("/api/v1/machines", &query);
-        let resp = send(self.request(Method::GET, &url)).await?;
+        let resp = self.send(self.request(Method::GET, &url)).await?;
         decode_json(resp).await
     }
 
@@ -244,14 +307,14 @@ impl RestClient {
             query.push(("limit", limit.to_string()));
         }
         let url = self.url("/api/v1/sessions", &query);
-        let resp = send(self.request(Method::GET, &url)).await?;
+        let resp = self.send(self.request(Method::GET, &url)).await?;
         decode_json(resp).await
     }
 
     /// `GET /api/v1/sessions/:id`
     pub async fn get_session(&self, id: &str) -> Result<SessionDto, ClientError> {
         let url = self.url(&session_path(id), &[]);
-        let resp = send(self.request(Method::GET, &url)).await?;
+        let resp = self.send(self.request(Method::GET, &url)).await?;
         let value = decode_value(resp).await?;
         decode_session_value(value)
     }
@@ -263,7 +326,9 @@ impl RestClient {
         patch: PatchSessionRequest,
     ) -> Result<SessionDto, ClientError> {
         let url = self.url(&session_path(id), &[]);
-        let resp = send(self.request(Method::PATCH, &url).json(&patch)).await?;
+        let resp = self
+            .send(self.request(Method::PATCH, &url).json(&patch))
+            .await?;
         let value = decode_value(resp).await?;
         decode_session_value(value)
     }
@@ -291,7 +356,9 @@ impl RestClient {
         };
         let path = format!("{}/fork", session_path(session_id));
         let url = self.url(&path, &[]);
-        let resp = send(self.request(Method::POST, &url).json(&body)).await?;
+        let resp = self
+            .send(self.request(Method::POST, &url).json(&body))
+            .await?;
         let value = decode_value(resp).await?;
         decode_session_value(value)
     }
@@ -314,7 +381,9 @@ impl RestClient {
         };
         let path = format!("{}/rewind", session_path(session_id));
         let url = self.url(&path, &[]);
-        let resp = send(self.request(Method::POST, &url).json(&body)).await?;
+        let resp = self
+            .send(self.request(Method::POST, &url).json(&body))
+            .await?;
         let value = decode_value(resp).await?;
         decode_session_value(value)
     }
@@ -335,7 +404,7 @@ impl RestClient {
         }
         let path = format!("{}/events", session_path(id));
         let url = self.url(&path, &query);
-        let resp = send(self.request(Method::GET, &url)).await?;
+        let resp = self.send(self.request(Method::GET, &url)).await?;
         decode_json(resp).await
     }
 
@@ -355,7 +424,7 @@ impl RestClient {
         }
         let path = format!("{}/messages", session_path(id));
         let url = self.url(&path, &query);
-        let resp = send(self.request(Method::GET, &url)).await?;
+        let resp = self.send(self.request(Method::GET, &url)).await?;
         let envelope: MessageListEnvelope = decode_json(resp).await?;
         Ok(envelope.messages)
     }
@@ -388,7 +457,9 @@ impl RestClient {
         };
         let path = format!("{}/prompt", session_path(id));
         let url = self.url(&path, &[]);
-        let resp = send(self.request(Method::POST, &url).json(&body)).await?;
+        let resp = self
+            .send(self.request(Method::POST, &url).json(&body))
+            .await?;
         let command: CommandResponse = decode_json(resp).await?;
         Ok(PromptAck {
             command_id: command.command_id,
@@ -431,7 +502,9 @@ impl RestClient {
             encode_component(request_id)
         );
         let url = self.url(&path, &[]);
-        let resp = send(self.request(Method::POST, &url).json(&body)).await?;
+        let resp = self
+            .send(self.request(Method::POST, &url).json(&body))
+            .await?;
         decode_json(resp).await
     }
 
@@ -464,7 +537,9 @@ impl RestClient {
             encode_component(request_id)
         );
         let url = self.url(&path, &[]);
-        let resp = send(self.request(Method::POST, &url).json(&body)).await?;
+        let resp = self
+            .send(self.request(Method::POST, &url).json(&body))
+            .await?;
         decode_json(resp).await
     }
 
@@ -483,7 +558,9 @@ impl RestClient {
         let body = CancelBody { reason };
         let path = format!("{}/cancel", session_path(id));
         let url = self.url(&path, &[]);
-        let resp = send(self.request(Method::POST, &url).json(&body)).await?;
+        let resp = self
+            .send(self.request(Method::POST, &url).json(&body))
+            .await?;
         decode_json(resp).await
     }
 
@@ -508,7 +585,7 @@ impl RestClient {
             query.push(("sessionId", session_id.to_string()));
         }
         let url = self.url("/api/v1/search", &query);
-        let resp = send(self.request(Method::GET, &url)).await?;
+        let resp = self.send(self.request(Method::GET, &url)).await?;
         decode_json(resp).await
     }
 
@@ -526,7 +603,7 @@ impl RestClient {
         }
         let path = format!("{}/messages/search", session_path(session_id));
         let url = self.url(&path, &query);
-        let resp = send(self.request(Method::GET, &url)).await?;
+        let resp = self.send(self.request(Method::GET, &url)).await?;
         decode_json(resp).await
     }
 
@@ -556,7 +633,7 @@ impl RestClient {
             query.push(("namespace", namespace.to_string()));
         }
         let url = self.url("/api/v1/usage", &query);
-        let resp = send(self.request(Method::GET, &url)).await?;
+        let resp = self.send(self.request(Method::GET, &url)).await?;
         decode_json(resp).await
     }
 
@@ -571,14 +648,14 @@ impl RestClient {
             query.push(("agent", agent.to_string()));
         }
         let url = self.url("/api/v1/models", &query);
-        let resp = send(self.request(Method::GET, &url)).await?;
+        let resp = self.send(self.request(Method::GET, &url)).await?;
         decode_json(resp).await
     }
 
     /// `GET /api/v1/devices` → `{devices: [DeviceDto]}`.
     pub async fn list_devices(&self) -> Result<DeviceListResponse, ClientError> {
         let url = self.url("/api/v1/devices", &[]);
-        let resp = send(self.request(Method::GET, &url)).await?;
+        let resp = self.send(self.request(Method::GET, &url)).await?;
         decode_json(resp).await
     }
 
@@ -597,7 +674,9 @@ impl RestClient {
             device_id: device_id.filter(|s| !s.is_empty()).map(str::to_string),
         };
         let url = self.url("/api/v1/devices", &[]);
-        let resp = send(self.request(Method::POST, &url).json(&body)).await?;
+        let resp = self
+            .send(self.request(Method::POST, &url).json(&body))
+            .await?;
         let envelope: DeviceEnvelope = decode_json(resp).await?;
         Ok(envelope.device)
     }
@@ -606,7 +685,7 @@ impl RestClient {
     pub async fn delete_device(&self, id: &str) -> Result<(), ClientError> {
         let path = format!("/api/v1/devices/{}", encode_component(id));
         let url = self.url(&path, &[]);
-        let resp = send(self.request(Method::DELETE, &url)).await?;
+        let resp = self.send(self.request(Method::DELETE, &url)).await?;
         expect_no_content(resp).await
     }
 
@@ -614,7 +693,7 @@ impl RestClient {
     pub async fn get_queue(&self, session_id: &str) -> Result<SessionQueueResponse, ClientError> {
         let path = format!("{}/queue", session_path(session_id));
         let url = self.url(&path, &[]);
-        let resp = send(self.request(Method::GET, &url)).await?;
+        let resp = self.send(self.request(Method::GET, &url)).await?;
         decode_json(resp).await
     }
 
@@ -632,7 +711,7 @@ impl RestClient {
             encode_component(client_message_id)
         );
         let url = self.url(&path, &[]);
-        let resp = send(self.request(Method::POST, &url)).await?;
+        let resp = self.send(self.request(Method::POST, &url)).await?;
         decode_json(resp).await
     }
 
@@ -650,7 +729,7 @@ impl RestClient {
             encode_component(client_message_id)
         );
         let url = self.url(&path, &[]);
-        let resp = send(self.request(Method::POST, &url)).await?;
+        let resp = self.send(self.request(Method::POST, &url)).await?;
         decode_json(resp).await
     }
 
@@ -670,7 +749,9 @@ impl RestClient {
     ) -> Result<SetSessionModeResponse, ClientError> {
         let path = format!("{}/mode", session_path(id));
         let url = self.url(&path, &[]);
-        let resp = send(self.request(Method::POST, &url).json(&request)).await?;
+        let resp = self
+            .send(self.request(Method::POST, &url).json(&request))
+            .await?;
         decode_json(resp).await
     }
 
@@ -690,7 +771,9 @@ impl RestClient {
     ) -> Result<GoalCommandResponse, ClientError> {
         let path = format!("{}/goal", session_path(id));
         let url = self.url(&path, &[]);
-        let resp = send(self.request(Method::POST, &url).json(&request)).await?;
+        let resp = self
+            .send(self.request(Method::POST, &url).json(&request))
+            .await?;
         decode_json(resp).await
     }
 
@@ -710,7 +793,9 @@ impl RestClient {
     ) -> Result<PlanResponseResponse, ClientError> {
         let path = format!("{}/plan/approve", session_path(id));
         let url = self.url(&path, &[]);
-        let resp = send(self.request(Method::POST, &url).json(&request)).await?;
+        let resp = self
+            .send(self.request(Method::POST, &url).json(&request))
+            .await?;
         decode_json(resp).await
     }
 
@@ -727,7 +812,7 @@ impl RestClient {
         }
         let path = format!("{}/snapshot", session_path(session_id));
         let url = self.url(&path, &query);
-        let resp = send(self.request(Method::GET, &url)).await?;
+        let resp = self.send(self.request(Method::GET, &url)).await?;
         decode_json(resp).await
     }
 }
@@ -781,19 +866,94 @@ fn non_blank_opt(value: Option<&str>) -> Option<String> {
 
 pub(crate) use crate::frame::encode_component;
 
-async fn send(builder: RequestBuilder) -> Result<reqwest::Response, ClientError> {
-    builder
-        .send()
-        .await
-        .map_err(|err| ClientError::Transport(err.to_string()))
+#[cfg(not(target_arch = "wasm32"))]
+impl RestClient {
+    async fn send(&self, req: HttpRequest) -> Result<HttpResponse, ClientError> {
+        let mut builder = self.http.request(req.method, &req.url);
+        if let Some(token) = &req.token {
+            builder = builder.bearer_auth(token);
+        }
+        if let Some(body) = req.body {
+            let bytes = body.map_err(|err| {
+                ClientError::Protocol(format!("failed to encode request body: {err}"))
+            })?;
+            builder = builder
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(bytes);
+        }
+        let resp = builder
+            .send()
+            .await
+            .map_err(|err| ClientError::Transport(err.to_string()))?;
+        let status = resp.status().as_u16();
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|err| ClientError::Transport(err.to_string()))?
+            .to_vec();
+        Ok(HttpResponse { status, bytes })
+    }
 }
 
-async fn decode_value(resp: reqwest::Response) -> Result<Value, ClientError> {
-    let status = resp.status().as_u16();
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|err| ClientError::Transport(err.to_string()))?;
+#[cfg(target_arch = "wasm32")]
+impl RestClient {
+    async fn send(&self, req: HttpRequest) -> Result<HttpResponse, ClientError> {
+        use wasm_bindgen::JsCast;
+        use wasm_bindgen_futures::JsFuture;
+
+        let transport = |err: wasm_bindgen::JsValue| {
+            ClientError::Transport(
+                err.as_string()
+                    .or_else(|| {
+                        js_sys::Reflect::get(&err, &"message".into())
+                            .ok()
+                            .and_then(|v| v.as_string())
+                    })
+                    .unwrap_or_else(|| format!("{err:?}")),
+            )
+        };
+
+        let window = web_sys::window()
+            .ok_or_else(|| ClientError::Transport("no browser window".to_string()))?;
+        let headers = web_sys::Headers::new().map_err(transport)?;
+        if let Some(token) = &req.token {
+            headers
+                .set("Authorization", &format!("Bearer {token}"))
+                .map_err(transport)?;
+        }
+        let options = web_sys::RequestInit::new();
+        options.set_method(req.method.as_str());
+        options.set_headers(&headers);
+        if let Some(body) = req.body {
+            let bytes = body.map_err(|err| {
+                ClientError::Protocol(format!("failed to encode request body: {err}"))
+            })?;
+            headers
+                .set("Content-Type", "application/json")
+                .map_err(transport)?;
+            let array = js_sys::Uint8Array::from(bytes.as_slice());
+            options.set_body(&array.into());
+        }
+        let request =
+            web_sys::Request::new_with_str_and_init(&req.url, &options).map_err(transport)?;
+        let response = JsFuture::from(window.fetch_with_request(&request))
+            .await
+            .map_err(transport)?;
+        let response: web_sys::Response = response.dyn_into().map_err(|_| {
+            ClientError::Transport("fetch did not resolve to a Response".to_string())
+        })?;
+        let status = response.status();
+        let buffer = JsFuture::from(response.array_buffer().map_err(transport)?)
+            .await
+            .map_err(transport)?;
+        let bytes = js_sys::Uint8Array::new(&buffer).to_vec();
+        Ok(HttpResponse { status, bytes })
+    }
+}
+
+async fn decode_value(resp: HttpResponse) -> Result<Value, ClientError> {
+    let status = resp.status;
+    let bytes = resp.bytes;
     if !(200..300).contains(&status) {
         let body = String::from_utf8_lossy(&bytes);
         return Err(parse_http_error(status, &body));
@@ -802,7 +962,7 @@ async fn decode_value(resp: reqwest::Response) -> Result<Value, ClientError> {
         .map_err(|err| ClientError::Protocol(format!("failed to decode response body: {err}")))
 }
 
-async fn decode_json<T: DeserializeOwned>(resp: reqwest::Response) -> Result<T, ClientError> {
+async fn decode_json<T: DeserializeOwned>(resp: HttpResponse) -> Result<T, ClientError> {
     let value = decode_value(resp).await?;
     serde_json::from_value::<T>(value)
         .map_err(|err| ClientError::Protocol(format!("unexpected response shape: {err}")))
@@ -810,12 +970,9 @@ async fn decode_json<T: DeserializeOwned>(resp: reqwest::Response) -> Result<T, 
 
 /// Consume a 2xx response whose body is empty (e.g. HTTP 204 No Content);
 /// non-2xx responses map through [`parse_http_error`].
-async fn expect_no_content(resp: reqwest::Response) -> Result<(), ClientError> {
-    let status = resp.status().as_u16();
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|err| ClientError::Transport(err.to_string()))?;
+async fn expect_no_content(resp: HttpResponse) -> Result<(), ClientError> {
+    let status = resp.status;
+    let bytes = resp.bytes;
     if !(200..300).contains(&status) {
         let body = String::from_utf8_lossy(&bytes);
         return Err(parse_http_error(status, &body));

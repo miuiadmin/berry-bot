@@ -11,17 +11,12 @@
 //! machine and forwards the resulting [`StateChange`]s as
 //! `ClientNotification::StateChanges`.
 
-#[cfg(not(target_arch = "wasm32"))]
 use std::collections::{BTreeSet, HashMap};
-#[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-#[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, Mutex};
-#[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 
 use berry_protocol::EventCursor;
-#[cfg(not(target_arch = "wasm32"))]
 use berry_protocol::{
     API_VERSION, BerryEvent, ClientSubscribeParams, CommandResponse, CreateSessionRequest,
     CreateSessionResponse, DeviceDto, DeviceListResponse, EventBatchKind, EventBatchResponse,
@@ -32,29 +27,22 @@ use berry_protocol::{
     UsageSummaryResponse, methods,
 };
 use serde::{Deserialize, Serialize};
-#[cfg(not(target_arch = "wasm32"))]
 use serde_json::Value;
 
-#[cfg(not(target_arch = "wasm32"))]
 use crate::error::ClientError;
 use crate::frame::HubFrame;
-#[cfg(not(target_arch = "wasm32"))]
 use crate::rest::{MachineListResponse, PromptAck, RemoteSnapshot, RestClient};
-#[cfg(not(target_arch = "wasm32"))]
+use crate::runtime::{self, MaybeSendSync, TaskHandle};
 use crate::snapshot_state::{SnapshotState, apply_remote_snapshot};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::sse_client::{SseClient, SseFrame, SseStream};
 use crate::state::StateChange;
-#[cfg(not(target_arch = "wasm32"))]
 use crate::state::{
     ClientState, ConnectionStatus, SessionSnapshot, SessionState, append_local_user_message,
     apply_event, apply_snapshot as state_apply_snapshot, handle_snapshot_required, now_ms,
 };
-#[cfg(not(target_arch = "wasm32"))]
 use crate::storage::ClientStorage;
-#[cfg(not(target_arch = "wasm32"))]
 use crate::view::{ClientSnapshot, SessionView};
-#[cfg(not(target_arch = "wasm32"))]
 use crate::ws::{WsReceiver, WsSender, connect_split, ws_url_with_token};
 #[cfg(not(target_arch = "wasm32"))]
 use futures_util::StreamExt;
@@ -149,7 +137,7 @@ impl BerryClientConfig {
 /// Handle + cancellation broadcast for one background SSE task.
 #[cfg(not(target_arch = "wasm32"))]
 struct SseTask {
-    handle: tokio::task::JoinHandle<()>,
+    handle: TaskHandle,
     stop: tokio::sync::watch::Sender<bool>,
 }
 
@@ -159,6 +147,16 @@ impl SseTask {
         let _ = self.stop.send(true);
         self.handle.abort();
     }
+}
+
+/// wasm32 has no SSE channel (WebSocket is the transport); an empty marker
+/// keeps the client's task table uniform without pulling the SSE client in.
+#[cfg(target_arch = "wasm32")]
+struct SseTask;
+
+#[cfg(target_arch = "wasm32")]
+impl SseTask {
+    fn cancel(self) {}
 }
 
 /// Push notification emitted by [`BerryClient`].
@@ -243,10 +241,11 @@ pub struct OutboxFailure {
     pub error: String,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-type Listener = Arc<dyn Fn(ClientNotification) + Send + Sync>;
+trait ListenerFn: Fn(ClientNotification) + MaybeSendSync {}
+impl<T: Fn(ClientNotification) + MaybeSendSync> ListenerFn for T {}
 
-#[cfg(not(target_arch = "wasm32"))]
+type Listener = Arc<dyn ListenerFn>;
+
 struct BerryClientInner {
     config: BerryClientConfig,
     rest: RestClient,
@@ -254,7 +253,7 @@ struct BerryClientInner {
     listener: Mutex<Option<Listener>>,
     broadcast: tokio::sync::broadcast::Sender<ClientNotification>,
     ws_sender: tokio::sync::Mutex<Option<WsSender>>,
-    ws_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    ws_task: Mutex<Option<TaskHandle>>,
     /// Sessions this client has subscribed to over the current WS lifetime;
     /// re-subscribed automatically (with each session's local cursor) after a
     /// reconnect driven by [`BerryClient::connect_ws_with_reconnect`].
@@ -275,13 +274,11 @@ struct BerryClientInner {
 /// `open_session`, `send_prompt`, `cancel`, `apply_event`, ...), snapshot
 /// getters (`snapshot`, `session_view`) and push notifications (`set_listener`
 /// / `subscribe_notifications`).
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone)]
 pub struct BerryClient {
     inner: Arc<BerryClientInner>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl BerryClient {
     /// Create a client from config (no persistent storage).
     pub fn new(config: BerryClientConfig) -> Self {
@@ -337,7 +334,7 @@ impl BerryClient {
     }
 
     /// Register (or replace) the notification listener callback.
-    pub fn set_listener(&self, listener: impl Fn(ClientNotification) + Send + Sync + 'static) {
+    pub fn set_listener(&self, listener: impl Fn(ClientNotification) + MaybeSendSync + 'static) {
         *self
             .inner
             .listener
@@ -910,7 +907,7 @@ impl BerryClient {
             state.connection.reconnect_attempt = 0;
         }
         let inner = self.inner.clone();
-        let handle = tokio::spawn(async move {
+        let handle = runtime::spawn(async move {
             let message = run_read_loop(inner.clone(), receiver).await;
             inner.set_disconnected(message).await;
         });
@@ -973,7 +970,7 @@ impl BerryClient {
         }
         self.inner.reconnect_enabled.store(true, Ordering::SeqCst);
         let inner = self.inner.clone();
-        let handle = tokio::spawn(async move {
+        let handle = runtime::spawn(async move {
             run_reconnect_supervisor(inner, receiver).await;
         });
         {
@@ -1152,6 +1149,7 @@ impl BerryClient {
     /// Open the SSE event stream for `session_id` and hand back the raw
     /// [`SseStream`] (caller drives frames manually). When `after` is `None`
     /// and a local cursor is known for the session, that cursor is used.
+    #[cfg(not(target_arch = "wasm32"))]
     pub async fn open_session_sse(
         &self,
         session_id: &str,
@@ -1185,6 +1183,7 @@ impl BerryClient {
     /// reconnect automatically (re-open the stream on demand). Use
     /// [`BerryClient::connect_sse_with_reconnect`] for the reconnecting
     /// variant.
+    #[cfg(not(target_arch = "wasm32"))]
     pub async fn connect_sse(
         &self,
         session_id: &str,
@@ -1193,7 +1192,7 @@ impl BerryClient {
         let mut stream = self.open_session_sse(session_id, after).await?;
         let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
         let inner = self.inner.clone();
-        let handle = tokio::spawn(async move {
+        let handle = runtime::spawn(async move {
             loop {
                 let frame = tokio::select! {
                     _ = wait_sse_stop(&mut stop_rx) => return,
@@ -1237,6 +1236,7 @@ impl BerryClient {
     /// signal) with task abort as a backstop. Like `connect_sse`, SSE does not
     /// touch `connection.status` or emit `Connected` / `Disconnected`
     /// notifications.
+    #[cfg(not(target_arch = "wasm32"))]
     pub async fn connect_sse_with_reconnect(
         &self,
         session_id: &str,
@@ -1260,7 +1260,7 @@ impl BerryClient {
         let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
         let inner = self.inner.clone();
         let sid = session_id.to_string();
-        let handle = tokio::spawn(async move {
+        let handle = runtime::spawn(async move {
             run_sse_reconnect(inner, sid, stream, effective_after, stop_rx).await;
         });
         self.replace_sse_task(session_id, handle, stop_tx);
@@ -1280,10 +1280,11 @@ impl BerryClient {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn replace_sse_task(
         &self,
         session_id: &str,
-        handle: tokio::task::JoinHandle<()>,
+        handle: TaskHandle,
         stop: tokio::sync::watch::Sender<bool>,
     ) {
         let previous = self
@@ -1407,28 +1408,25 @@ impl BerryClient {
 // ---------------------------------------------------------------------------
 
 /// Application-level heartbeat state for one WS connection.
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 struct WsPingState {
     interval: Duration,
     /// Time allowed between sending `client.ping` and receiving any frame
     /// (`2 * interval`).
     timeout: Duration,
-    next_ping_at: tokio::time::Instant,
-    ping_sent_at: Option<tokio::time::Instant>,
+    next_ping_at: runtime::Instant,
+    ping_sent_at: Option<runtime::Instant>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 enum PingTick {
     SendPing,
     TimedOut,
     Idle,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl WsPingState {
     fn new(interval: Duration) -> Self {
-        let now = tokio::time::Instant::now();
+        let now = runtime::Instant::now();
         Self {
             interval,
             timeout: interval.saturating_mul(2),
@@ -1437,7 +1435,7 @@ impl WsPingState {
         }
     }
 
-    fn next_deadline(&self) -> tokio::time::Instant {
+    fn next_deadline(&self) -> runtime::Instant {
         match self.ping_sent_at {
             Some(sent) => sent + self.timeout,
             None => self.next_ping_at,
@@ -1445,7 +1443,7 @@ impl WsPingState {
     }
 
     fn on_deadline(&mut self) -> PingTick {
-        let now = tokio::time::Instant::now();
+        let now = runtime::Instant::now();
         if let Some(sent) = self.ping_sent_at {
             if now >= sent + self.timeout {
                 PingTick::TimedOut
@@ -1468,12 +1466,10 @@ impl WsPingState {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 async fn run_read_loop(inner: Arc<BerryClientInner>, receiver: WsReceiver) -> String {
     run_read_loop_with_ping(inner, receiver, None).await
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 async fn run_read_loop_with_ping(
     inner: Arc<BerryClientInner>,
     mut receiver: WsReceiver,
@@ -1485,7 +1481,7 @@ async fn run_read_loop_with_ping(
             tokio::select! {
                 biased;
                 frame = receiver.recv_frame() => Some(frame),
-                _ = tokio::time::sleep_until(deadline) => None,
+                _ = runtime::sleep_until(deadline) => None,
             }
         } else {
             Some(receiver.recv_frame().await)
@@ -1622,7 +1618,7 @@ async fn run_sse_reconnect(
             tokio::select! {
                 biased;
                 _ = wait_sse_stop(&mut stop_rx) => return,
-                _ = tokio::time::sleep(delay) => {}
+                _ = runtime::sleep(delay) => {}
             }
             if *stop_rx.borrow() {
                 return;
@@ -1659,7 +1655,6 @@ async fn run_sse_reconnect(
 /// ends while reconnecting is enabled, backs off exponentially, reconnects
 /// (re-sending `client.hello`) and re-subscribes all remembered sessions with
 /// their local cursors.
-#[cfg(not(target_arch = "wasm32"))]
 async fn run_reconnect_supervisor(inner: Arc<BerryClientInner>, mut receiver: WsReceiver) {
     let mut attempt: u32 = 0;
     let ping_interval = inner.config.ws_ping_interval();
@@ -1689,7 +1684,7 @@ async fn run_reconnect_supervisor(inner: Arc<BerryClientInner>, mut receiver: Ws
             }
             tokio::select! {
                 _ = inner.reconnect_stop.notified() => return,
-                _ = tokio::time::sleep(delay) => {}
+                _ = runtime::sleep(delay) => {}
             }
             if !inner.reconnect_enabled.load(Ordering::SeqCst) {
                 return;
@@ -1721,7 +1716,6 @@ async fn run_reconnect_supervisor(inner: Arc<BerryClientInner>, mut receiver: Ws
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl BerryClientInner {
     /// Open a fresh WS connection and send `client.hello` (storing the
     /// sender in `ws_sender`). Connection status bookkeeping is left to the
@@ -1810,6 +1804,7 @@ impl BerryClientInner {
     }
 
     /// Cursor of the last applied event for `session_id`, if known.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     async fn session_cursor(&self, session_id: &str) -> Option<EventCursor> {
         let state = self.state.read().await;
         state

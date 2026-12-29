@@ -26,5 +26,30 @@ futures-util = { workspace = true, features = ["sink"] }
 reqwest = { workspace = true, features = ["query", "stream"] }
 rusqlite = { version = "0.32.1", features = ["bundled"] }
 
+# wasm32: the same BerryClient (state machine + transport + reconnect +
+# subscriptions + outbox) compiled for the browser. REST goes through
+# reqwest's fetch backend; WebSocket / timers / storage use the browser APIs
+# through web-sys / js-sys (see `ws.rs` wasm half, `runtime.rs`).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+tokio = { version = "1", default-features = false, features = ["sync", "macros"] }
+futures-util = { workspace = true }
+wasm-bindgen = "=0.2.131"
+wasm-bindgen-futures = "=0.4.81"
+js-sys = "=0.3.108"
+web-sys = { version = "0.3.108", features = [
+    "BinaryType",
+    "CloseEvent",
+    "Event",
+    "ErrorEvent",
+    "EventTarget",
+    "Headers",
+    "MessageEvent",
+    "Request",
+    "RequestInit",
+    "Response",
+    "WebSocket",
+    "Window",
+] }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 axum.workspace = true

@@ -392,6 +392,7 @@ dependencies = [
  "axum",
  "berry-protocol",
  "futures-util",
+ "js-sys",
  "reqwest",
  "rusqlite",
  "serde",
@@ -400,6 +401,9 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.30.0",
  "tracing",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]
@@ -425,6 +429,7 @@ dependencies = [
  "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

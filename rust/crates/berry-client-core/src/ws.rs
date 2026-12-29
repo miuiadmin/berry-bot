@@ -11,8 +11,6 @@
 //! library does **not** run a background reconnect loop itself (callers such
 //! as `BerryClient` or the binding layer drive `connect` / backoff).
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use std::time::Duration;
 
 use berry_protocol::{

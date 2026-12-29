@@ -24,7 +24,7 @@ use crate::state::{ClientState, SessionState};
 /// never affect the client's in-memory outbox. Implementations must be cheap
 /// enough to call from an async context (SQLite: bundled/local; IndexedDB:
 /// wrapping is the binding's job).
-pub trait ClientStorage: Send + Sync {
+pub trait ClientStorage: crate::runtime::MaybeSendSync {
     /// Load the persisted whole-client state, if any.
     fn load_state(&self) -> Result<Option<ClientState>, ClientError>;
 

@@ -26,6 +26,11 @@ pub mod core;
 pub mod read_state;
 pub mod semantics;
 
+#[cfg(target_arch = "wasm32")]
+mod client;
+#[cfg(target_arch = "wasm32")]
+mod storage;
+
 pub use core::{BerryCore, CoreError};
 
 /// Core crate version reported by the binding.

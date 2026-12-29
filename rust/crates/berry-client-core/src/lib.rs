@@ -56,8 +56,8 @@
 pub mod client;
 pub mod error;
 pub mod frame;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod rest;
+pub mod runtime;
 pub mod snapshot_state;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sqlite_storage;
@@ -68,11 +68,14 @@ pub mod state;
 pub mod storage;
 pub mod view;
 #[cfg(not(target_arch = "wasm32"))]
+#[path = "ws.rs"]
+pub mod ws;
+#[cfg(target_arch = "wasm32")]
+#[path = "ws_browser.rs"]
 pub mod ws;
 
 pub use berry_protocol;
 
-#[cfg(not(target_arch = "wasm32"))]
 pub use client::BerryClient;
 pub use client::{
     BerryClientConfig, ClientNotification, DEFAULT_WS_PING_INTERVAL_MS, OutboxEntry, OutboxFailure,
@@ -83,7 +86,6 @@ pub use frame::{
     HubFrame, RECONNECT_BACKOFF_FACTOR, RECONNECT_BASE_DELAY_MS, RECONNECT_MAX_DELAY_MS,
     parse_hub_frame, reconnect_delay, reconnect_delay_ms, ws_url_with_token,
 };
-#[cfg(not(target_arch = "wasm32"))]
 pub use rest::{MachineDto, MachineListResponse, MessageJson, PromptAck, RestClient};
 pub use snapshot_state::{
     RemoteSnapshot, RemoteSnapshotError, SnapshotPromptEntry, SnapshotState, apply_remote_snapshot,
@@ -107,5 +109,4 @@ pub use state::{
 };
 pub use storage::{ClientStorage, MemoryStorage};
 pub use view::{ClientSnapshot, SessionView};
-#[cfg(not(target_arch = "wasm32"))]
 pub use ws::{WsClient, WsReceiver, WsSender, connect_split};

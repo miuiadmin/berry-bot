@@ -54,7 +54,8 @@ pub const MAX_SEEN_EVENT_IDS: usize = 4096;
 pub fn now_ms() -> i64 {
     #[cfg(target_arch = "wasm32")]
     {
-        0
+        // The page's own clock (milliseconds since the Unix epoch).
+        js_sys::Date::now() as i64
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
