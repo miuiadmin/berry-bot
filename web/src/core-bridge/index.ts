@@ -749,12 +749,13 @@ export class BerryCoreBridge {
         switch (item.kind) {
             case 'state_changes': {
                 if (item.suppressedChanges) return
-                const changes = parseStateChanges(item.payload)
-                // Snapshot replays carry the reset flags (`needs_resync` /
-                // `stream_desync`) of the rebuild itself; never report those as
-                // a live gap to subscribers.
-                const settled = changes.filter((change) => change.type !== 'needs_resync' && change.type !== 'stream_desync')
-                this.emitStateChanges(settled)
+                // `needs_resync` / `stream_desync` produced outside a snapshot
+                // call are live gap signals from core (a hub `snapshot-required`
+                // or a sequence break) and must reach subscribers: dropping them
+                // left the mounted window and React Query cache stale while the
+                // core rebuilt its own state. Rebuild flags raised synchronously
+                // inside a snapshot call are suppressed above instead.
+                this.emitStateChanges(parseStateChanges(item.payload))
                 return
             }
             case 'event': {
@@ -784,6 +785,18 @@ export class BerryCoreBridge {
                 this.listScopeAcked = false
                 if (!this.wantConnected) {
                     this.setConnectionState('disconnected')
+                    return
+                }
+                if (!this.hadConnected) {
+                    // A first connection that never succeeded is an error the
+                    // page can show, not a "reconnecting" that looks alive.
+                    // The core supervisor keeps retrying; `connected` clears it.
+                    this.setConnectionState('error')
+                    recordWebDiagnostic('ws_close', 1, {
+                        was_welcomed: false,
+                        attempt: this.reconnectAttempt + 1,
+                        hidden: typeof document !== 'undefined' && document.visibilityState === 'hidden'
+                    })
                     return
                 }
                 this.reconnectAttempt += 1
@@ -1246,8 +1259,14 @@ export class BerryCoreBridge {
         const normalizedDto = normalizeSessionDto(sessionRaw)
         const previousDto = this.sessionDtos.get(sessionId)
         if (previousDto) {
+            // A snapshot from an older hub may omit the caller's decorated
+            // fields; never replace what the detail/list fetch just knew with
+            // null (availability/thinking and the read-state version).
             if (normalizedDto.unreadCount === null && previousDto.unreadCount !== null) normalizedDto.unreadCount = previousDto.unreadCount
             if (normalizedDto.lastReadSeq === null && previousDto.lastReadSeq !== null) normalizedDto.lastReadSeq = previousDto.lastReadSeq
+            if (normalizedDto.manualUnread === null && previousDto.manualUnread !== null) normalizedDto.manualUnread = previousDto.manualUnread
+            if (normalizedDto.readStateVersion === null && previousDto.readStateVersion !== null) normalizedDto.readStateVersion = previousDto.readStateVersion
+            if (normalizedDto.availability === null && previousDto.availability !== null) normalizedDto.availability = previousDto.availability
         }
         this.sessionDtos.set(sessionId, this.withTranscriptSeq(normalizedDto))
         this.snapshottedSessions.add(sessionId)

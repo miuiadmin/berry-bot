@@ -96,6 +96,10 @@ pub struct BerryClientConfig {
     /// (200); values are clamped to `1..=MAX_SNAPSHOT_EVENT_LIMIT`.
     #[serde(default)]
     pub snapshot_event_limit: Option<u32>,
+    /// Per-request REST timeout in ms (`None` = 30 s). Requests are aborted
+    /// and rejected rather than allowed to hang the UI forever.
+    #[serde(default)]
+    pub http_timeout_ms: Option<u64>,
 }
 
 impl BerryClientConfig {
@@ -112,6 +116,7 @@ impl BerryClientConfig {
             reconnect_base_delay_ms: None,
             ws_ping_interval_ms: None,
             snapshot_event_limit: None,
+            http_timeout_ms: None,
         }
     }
 
@@ -132,6 +137,23 @@ impl BerryClientConfig {
     pub fn with_ws_ping_interval_ms(mut self, ms: u64) -> Self {
         self.ws_ping_interval_ms = Some(ms);
         self
+    }
+
+    /// Override the per-request REST timeout (ms); see
+    /// [`BerryClientConfig::http_timeout_ms`].
+    pub fn with_http_timeout_ms(mut self, ms: u64) -> Self {
+        self.http_timeout_ms = Some(ms);
+        self
+    }
+
+    /// Effective REST timeout: configured value clamped to 10 ms..=10 min,
+    /// else 30 s.
+    pub fn http_timeout(&self) -> Duration {
+        Duration::from_millis(
+            self.http_timeout_ms
+                .unwrap_or(crate::rest::DEFAULT_HTTP_TIMEOUT_MS)
+                .clamp(10, 600_000),
+        )
     }
 
     /// Effective WS heartbeat interval: `None` disables it (`Some(0)`),
@@ -350,7 +372,8 @@ impl BerryClient {
     }
 
     fn build(config: BerryClientConfig, storage: Option<Arc<dyn ClientStorage>>) -> Self {
-        let rest = RestClient::new(config.http_url.clone(), config.client_token.clone());
+        let rest = RestClient::new(config.http_url.clone(), config.client_token.clone())
+            .with_timeout(config.http_timeout());
         let (broadcast, _) = tokio::sync::broadcast::channel(256);
         // Restore any persisted outbox immediately so a restarted process can
         // retry failed prompts before touching the network.
@@ -1196,8 +1219,12 @@ impl BerryClient {
             }
             Err(err) => {
                 // Same state a dropped connection leaves: retrying in the
-                // background, the error reported once as `Disconnected`.
-                self.inner.set_disconnected(err.to_string()).await;
+                // background, the error reported once as `Disconnected` and
+                // `Error` so a first failure is visible, not hidden as
+                // "reconnecting".
+                let message = err.to_string();
+                self.inner.set_disconnected(message.clone()).await;
+                self.inner.notify(ClientNotification::Error { message });
                 self.inner.reconnect_enabled.store(true, Ordering::SeqCst);
                 let inner = self.inner.clone();
                 let handle = runtime::spawn(async move {
@@ -1741,18 +1768,39 @@ async fn run_read_loop_with_ping(
     mut receiver: WsReceiver,
     mut ping: Option<WsPingState>,
 ) -> String {
+    // A socket that opens but never says `hub.welcome` is not a live hub:
+    // bound the handshake so the page learns instead of waiting forever.
+    let mut welcomed = false;
+    let welcome_deadline = runtime::Instant::now() + crate::frame::WS_WELCOME_TIMEOUT;
     loop {
         let frame_result = if let Some(state) = ping.as_ref() {
-            let deadline = state.next_deadline();
+            let deadline = if welcomed {
+                state.next_deadline()
+            } else {
+                state.next_deadline().min(welcome_deadline)
+            };
             tokio::select! {
                 biased;
                 frame = receiver.recv_frame() => Some(frame),
                 _ = runtime::sleep_until(deadline) => None,
             }
+        } else if !welcomed {
+            match runtime::timeout(
+                welcome_deadline.saturating_duration_since(runtime::Instant::now()),
+                receiver.recv_frame(),
+            )
+            .await
+            {
+                Ok(frame) => Some(frame),
+                Err(()) => return "websocket welcome timed out".to_string(),
+            }
         } else {
             Some(receiver.recv_frame().await)
         };
         let Some(frame_result) = frame_result else {
+            if !welcomed && runtime::Instant::now() >= welcome_deadline {
+                return "websocket welcome timed out".to_string();
+            }
             let state = ping
                 .as_mut()
                 .expect("deadline tick only occurs while heartbeat is enabled");
@@ -1781,7 +1829,10 @@ async fn run_read_loop_with_ping(
                     frame: frame.clone(),
                 });
                 match frame {
-                    HubFrame::Welcome(welcome) => inner.set_welcome(&welcome).await,
+                    HubFrame::Welcome(welcome) => {
+                        welcomed = true;
+                        inner.set_welcome(&welcome).await
+                    }
                     HubFrame::Event(notification) => {
                         let changes = inner.apply_live_event(&notification.event).await;
                         let session_id = &notification.event.session_id;

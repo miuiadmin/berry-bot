@@ -319,7 +319,7 @@ describe('legacy route table — read routes', () => {
         const sessions = res.json.sessions as Array<Record<string, unknown>>
         expect(sessions.map((s) => s.id)).toEqual(['s1', 's2'])
         // pinned row projected from the open view carries read state; summary fields present
-        expect(sessions[0]).toMatchObject({ id: 's1', pinned: true, readState: { readRevision: 10, manualUnread: false, version: 7000000010 } })
+        expect(sessions[0]).toMatchObject({ id: 's1', pinned: true, readState: { readRevision: 10, manualUnread: false, version: 10 } })
         expect(sessions[0]!.metadata).toMatchObject({ path: '/work', name: 'Session s1' })
 
         // default namespace when token has no :ns

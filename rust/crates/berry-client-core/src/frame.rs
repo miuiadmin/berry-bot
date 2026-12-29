@@ -211,6 +211,11 @@ pub const RECONNECT_BASE_DELAY_MS: u64 = 500;
 /// Reconnect backoff multiplier.
 pub const RECONNECT_BACKOFF_FACTOR: u32 = 2;
 /// Reconnect delay ceiling: 30 s.
+/// How long one WebSocket connect may take before it is abandoned.
+pub const WS_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a connected socket may stay silent before `hub.welcome` arrives.
+pub const WS_WELCOME_TIMEOUT: Duration = Duration::from_secs(10);
+
 pub const RECONNECT_MAX_DELAY_MS: u64 = 30_000;
 
 /// Exponential backoff delay in milliseconds for reconnect attempt `attempt`

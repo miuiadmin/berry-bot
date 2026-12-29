@@ -146,12 +146,12 @@ async function restartAtHub(ctx: RouteContext, sessionId: string): Promise<Row |
     return isRecord(raw) && isRecord(raw.session) ? raw.session : null
 }
 
-/** Keep `patch` among the session's own settings (`metadata`), leaving the rest as it was. */
+/// Keep `patch` among the session's own settings (`metadata`), leaving the rest as it was.
+/// Sends only the keys being changed (`metadataPatch`): a whole cached map
+/// would overwrite concurrent writes from another tab/device/runner with
+/// stale values.
 async function setSessionSettings(ctx: RouteContext, sessionId: string, patch: Record<string, unknown>): Promise<void> {
-    const bridge = ctx.facade.ensureBridge(ctx.token)
-    const dto = bridge.getSessionDto(sessionId) ?? (await sessionDto(ctx, sessionId))
-    const metadata = isRecord(dto?.metadata) ? dto.metadata : {}
-    const raw = await coreRequest(ctx, 'PATCH', sessionPath(ctx), { body: { metadata: { ...metadata, ...patch } } })
+    const raw = await coreRequest(ctx, 'PATCH', sessionPath(ctx), { body: { metadataPatch: patch } })
     remember(ctx, raw)
 }
 

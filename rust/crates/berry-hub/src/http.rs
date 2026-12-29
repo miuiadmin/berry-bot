@@ -4100,6 +4100,11 @@ async fn get_snapshot(
 ) -> Result<Json<SnapshotResponse>, ApiError> {
     let caller = require_client(&state, &headers).await?;
     let session = fetch_session_for_caller(&state, &caller, &id).await?;
+    // The snapshot's session is the caller's decorated DTO: read state with
+    // its authoritative version, manual unread, availability, active turn and
+    // tasks. Sending the bare row made the browser rebuild those fields from
+    // epoch/seq and lose the caller's state.
+    let session_dto = decorate_session_dto_for_caller(&state, &caller, &session).await?;
     let limit = parse_limit(&query, 200);
     let start_seq = (session.last_seq - limit).max(0);
     let page = state
@@ -4154,7 +4159,7 @@ async fn get_snapshot(
         })
         .collect();
     Ok(Json(SnapshotResponse {
-        session: crate::session_view::session_dto(&session, false),
+        session: session_dto,
         cursor,
         recent_events,
         active_streams,

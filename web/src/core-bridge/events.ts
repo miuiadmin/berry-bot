@@ -465,14 +465,38 @@ export class CoreEventHub {
             }
             if (change.type === 'snapshot_applied') {
                 if (!this.openedSessions.has(sessionId)) continue
-                // A fresh snapshot replaces derived state: settle any open
-                // stream tracking and drop synthetic fingerprints so the new
-                // view's tools/goal/errors are re-projected.
+                // A fresh snapshot replaces derived state: close the old
+                // window's live stream rows (or they keep spinning after the
+                // core has rebuilt), settle tracker state, drop synthetic
+                // fingerprints so tools/goal/errors re-project, push the new
+                // turn/thinking state into the detail cache, and ask the
+                // mounted window to catch its tail up.
                 const vm = this.viewFor(sessionId)
+                for (const [streamId, entry] of [...this.streamMap(sessionId).entries()]) {
+                    this.emit({
+                        type: 'stream-end',
+                        sessionId,
+                        streamId,
+                        kind: entry.kind,
+                        reason: 'resync'
+                    } as unknown as SyncEvent)
+                }
                 this.resetStreamTrackers(sessionId, vm)
                 this.settledStreams.delete(sessionId)
                 this.clearSynthetic(sessionId)
                 this.syncHistoricalSynthetic(sessionId, vm)
+                if (vm) {
+                    this.emitSessionPatch(sessionId, {
+                        active: vm.session.active,
+                        thinking: vm.session.thinking,
+                        activeAt: vm.session.activeAt,
+                        activeTurnStartedAt: vm.session.activeTurnStartedAt ?? null,
+                        updatedAt: Math.max(vm.session.updatedAt, this.now()),
+                        contentRevision: vm.session.contentRevision,
+                        agentState: { version: this.agentVersion(vm), value: vm.agentState }
+                    })
+                }
+                this.emitGap(sessionId)
             }
         }
     }
@@ -552,6 +576,9 @@ export class CoreEventHub {
                     return
                 case 'session.settings.changed':
                     this.handleSessionSettingsEvent(sessionId, payload, event)
+                    return
+                case 'session.config.changed':
+                    this.handleSessionConfigChanged(sessionId, payload, event)
                     return
                 case 'prompt.consumed':
                 case 'prompt.steered':
@@ -1525,6 +1552,32 @@ export class CoreEventHub {
             type: 'toast',
             data: { title: title ?? 'Notice', body, sessionId, url: '' }
         } as unknown as SyncEvent)
+    }
+
+    /** `session.config.changed` (runner-side config: model, effort, modes). */
+    private handleSessionConfigChanged(sessionId: string, payload: Record<string, unknown>, event: Record<string, unknown>): void {
+        const config = isRecord(payload.config) ? payload.config : payload
+        const patch: Record<string, unknown> = {}
+        if ('model' in config && (config.model === null || typeof config.model === 'string')) {
+            patch.model = config.model
+        }
+        if ('reasoningEffort' in config && (config.reasoningEffort === null || typeof config.reasoningEffort === 'string')) {
+            patch.modelReasoningEffort = config.reasoningEffort
+            patch.effort = config.reasoningEffort
+        }
+        if (typeof config.permissionMode === 'string' && PERMISSION_MODES.has(config.permissionMode)) {
+            patch.permissionMode = config.permissionMode
+        }
+        if (config.interactionMode === 'default' || config.interactionMode === 'plan') {
+            patch.collaborationMode = config.interactionMode
+        }
+        if (Object.keys(patch).length === 0) {
+            this.countNoop('session.config.changed')
+            return
+        }
+        const vm = this.viewFor(sessionId)
+        patch.updatedAt = Math.max(vm?.session.updatedAt ?? 0, this.eventTimestamp(event))
+        this.emitSessionPatch(sessionId, patch)
     }
 
     private handleSessionSettingsEvent(sessionId: string, payload: Record<string, unknown>, event: Record<string, unknown>): void {

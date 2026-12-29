@@ -41,6 +41,12 @@ impl Method {
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::time::Duration;
+
+/// Default per-request REST timeout: a hanging fetch must fail visibly, not
+/// leave the UI's send/loading state pending forever.
+pub const DEFAULT_HTTP_TIMEOUT_MS: u64 = 30_000;
+const DEFAULT_HTTP_TIMEOUT: Duration = Duration::from_millis(DEFAULT_HTTP_TIMEOUT_MS);
 
 use crate::error::ClientError;
 pub use crate::snapshot_state::RemoteSnapshot;
@@ -201,6 +207,8 @@ pub struct RestClient {
     http: reqwest::Client,
     base_url: String,
     token: Option<String>,
+    /// Per-request timeout (`None` lets the caller's HTTP client decide).
+    timeout: Option<Duration>,
 }
 
 impl RestClient {
@@ -210,14 +218,23 @@ impl RestClient {
         #[cfg(not(target_arch = "wasm32"))]
         {
             Self::with_http_client(reqwest::Client::new(), base_url, token)
+                .with_timeout(DEFAULT_HTTP_TIMEOUT)
         }
         #[cfg(target_arch = "wasm32")]
         {
             Self {
                 base_url: base_url.into().trim_end_matches('/').to_string(),
                 token,
+                timeout: Some(DEFAULT_HTTP_TIMEOUT),
             }
         }
+    }
+
+    /// Apply a per-request timeout (covers headers and body on both targets;
+    /// the browser request is aborted on expiry).
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
+        self
     }
 
     /// Use a preconfigured `reqwest::Client` (timeouts, proxies, TLS roots).
@@ -231,6 +248,8 @@ impl RestClient {
             http,
             base_url: base_url.into().trim_end_matches('/').to_string(),
             token,
+            // A caller-supplied client carries its own timeout policy.
+            timeout: None,
         }
     }
 
@@ -969,6 +988,9 @@ impl RestClient {
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
                 .body(bytes);
         }
+        if let Some(timeout) = self.timeout {
+            builder = builder.timeout(timeout);
+        }
         let resp = builder
             .send()
             .await
@@ -1024,6 +1046,18 @@ impl RestClient {
         let options = web_sys::RequestInit::new();
         options.set_method(req.method.as_str());
         options.set_headers(&headers);
+        // AbortController lets an expired request really stop in the browser,
+        // not just resolve a racing timer while the socket stays busy.
+        let controller = web_sys::AbortController::new().map_err(transport)?;
+        options.set_signal(Some(&controller.signal()));
+        let timeout = self.timeout.unwrap_or(DEFAULT_HTTP_TIMEOUT);
+        let timed_out = || {
+            controller.abort();
+            ClientError::Transport(format!(
+                "request timed out after {} ms",
+                timeout.as_millis()
+            ))
+        };
         if let Some(body) = req.body {
             let bytes = body.map_err(|err| {
                 ClientError::Protocol(format!("failed to encode request body: {err}"))
@@ -1036,17 +1070,29 @@ impl RestClient {
         }
         let request =
             web_sys::Request::new_with_str_and_init(&req.url, &options).map_err(transport)?;
-        let response = JsFuture::from(window.fetch_with_request(&request))
-            .await
-            .map_err(transport)?;
+        let response = match crate::runtime::timeout(
+            timeout,
+            JsFuture::from(window.fetch_with_request(&request)),
+        )
+        .await
+        {
+            Ok(response) => response.map_err(transport)?,
+            Err(()) => return Err(timed_out()),
+        };
         let response: web_sys::Response = response.dyn_into().map_err(|_| {
             ClientError::Transport("fetch did not resolve to a Response".to_string())
         })?;
         let status = response.status();
         let etag = response.headers().get("etag").map_err(transport)?;
-        let buffer = JsFuture::from(response.array_buffer().map_err(transport)?)
-            .await
-            .map_err(transport)?;
+        let buffer = match crate::runtime::timeout(
+            timeout,
+            JsFuture::from(response.array_buffer().map_err(transport)?),
+        )
+        .await
+        {
+            Ok(buffer) => buffer.map_err(transport)?,
+            Err(()) => return Err(timed_out()),
+        };
         let bytes = js_sys::Uint8Array::new(&buffer).to_vec();
         Ok(HttpResponse {
             status,

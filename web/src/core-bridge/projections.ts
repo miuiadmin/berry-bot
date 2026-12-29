@@ -1448,9 +1448,10 @@ function readStateOf(dto: NormalizedSessionDto): LegacyReadState {
     const readSeq = dto.lastReadSeq ?? 0
     const version = typeof dto.readStateVersion === 'number' && Number.isFinite(dto.readStateVersion)
         ? dto.readStateVersion
-        // Fallback for fixtures/older hubs without a version: keep above old
-        // client values so a rewind/clear lowering the watermark is accepted.
-        : dto.epoch * 1_000_000_000 + readSeq
+        // Older hubs that state no version: the read sequence itself, never an
+        // epoch-sized counter the server's authoritative versions can never
+        // reach (it poisoned the persisted last-seen version).
+        : readSeq
     return { readRevision: readSeq, manualUnread: dto.manualUnread === true, version }
 }
 

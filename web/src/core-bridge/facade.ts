@@ -1151,7 +1151,7 @@ const routes: RouteDef[] = [
                 : kind === 'unread'
             const version = isRecord(raw) && typeof raw.version === 'number'
                 ? raw.version
-                : (dto.readStateVersion ?? ((dto.epoch ?? 0) * 1_000_000_000 + applied))
+                : (dto.readStateVersion ?? applied)
             const unreadCount = isRecord(raw) && typeof raw.unreadCount === 'number' ? raw.unreadCount : null
             const safeInt = (value: number): number => (
                 Number.isSafeInteger(value) && value >= 0 ? value : Math.max(0, Math.trunc(Number.isFinite(value) ? value : 0))

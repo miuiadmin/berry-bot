@@ -464,7 +464,7 @@ describe('notification mapping', () => {
         expect(h.bridge.toolTimings('s1').get('c9')).toEqual({ firstSeen: 500, lastSeen: 500, startedSeen: true })
     })
 
-    it('forwards non-event state_changes (filtered) and ignores hub_frame', async () => {
+    it('forwards non-event state_changes including live resync signals and ignores hub_frame', async () => {
         const h = setup({ handler: () => ({ body: {} }) })
         await connectBridge(h)
         const states: StateChange[][] = []
@@ -475,7 +475,10 @@ describe('notification mapping', () => {
         ])
         h.emulated()!.emit('hub_frame', { type: 'hub_frame', frame: { Pong: 'Pong' } })
         await flushMicrotasks()
-        expect(states).toEqual([[{ type: 'user_message', sessionId: 's1', itemId: 'm1', text: 'hi' }]])
+        expect(states).toEqual([[
+            { type: 'needs_resync', sessionId: 's1', reason: 'snapshot_sync' },
+            { type: 'user_message', sessionId: 's1', itemId: 'm1', text: 'hi' }
+        ]])
     })
 
     it('maps sessions_changed and bots_changed notices to their listeners', async () => {

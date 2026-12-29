@@ -187,9 +187,16 @@ pub async fn connect_split(url: &str) -> Result<(WsSender, WsReceiver), ClientEr
     }
 
     // The handshake must finish (or fail) before the caller holds a socket.
-    let opened = open_rx
-        .await
-        .map_err(|_| ClientError::Ws("websocket closed during handshake".to_string()))?;
+    // A browser socket can sit in CONNECTING for a long time; bound it.
+    let opened = match crate::runtime::timeout(crate::frame::WS_CONNECT_TIMEOUT, open_rx).await {
+        Ok(opened) => {
+            opened.map_err(|_| ClientError::Ws("websocket closed during handshake".to_string()))?
+        }
+        Err(()) => {
+            let _ = ws.close();
+            return Err(ClientError::Ws("websocket connect timed out".to_string()));
+        }
+    };
     if let Err(message) = opened {
         let _ = ws.close();
         return Err(ClientError::Ws(message));

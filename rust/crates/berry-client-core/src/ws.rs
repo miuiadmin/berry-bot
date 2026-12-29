@@ -176,9 +176,11 @@ pub fn split_stream(stream: WsStream) -> (WsSender, WsReceiver) {
 /// string, e.g. `ws://host/ws/v1/client?token=...`) and split the socket into
 /// a [`WsSender`] and a [`WsReceiver`].
 pub async fn connect_split(url: &str) -> Result<(WsSender, WsReceiver), ClientError> {
-    let (stream, _response) = connect_async(url)
-        .await
-        .map_err(|err| ClientError::Ws(err.to_string()))?;
+    let (stream, _response) =
+        crate::runtime::timeout(crate::frame::WS_CONNECT_TIMEOUT, connect_async(url))
+            .await
+            .map_err(|()| ClientError::Ws("websocket connect timed out".to_string()))?
+            .map_err(|err| ClientError::Ws(err.to_string()))?;
     Ok(split_stream(stream))
 }
 
