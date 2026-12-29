@@ -39,6 +39,24 @@ const POST_RESULT_EXIT_GRACE: std::time::Duration = std::time::Duration::from_se
 /// call ("Claude ended this turn without a text reply", 2026-12-29).
 const RESULT_QUIET_BEFORE_CLOSE: std::time::Duration = std::time::Duration::from_millis(1000);
 
+/// Once a result was seen, this much silence ends the attempt whatever else
+/// is left open. A frame between the result and the quiet close (a trailing
+/// harness line) disarms the close; without this bound the read loop then
+/// waited on stdout forever and the turn stayed open (2026-12-29: seven
+/// turns "Thinking" with stall notices until cancelled by hand).
+const RESULT_SILENCE_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// [`RESULT_SILENCE_LIMIT`], overridable for a test through
+/// `BERRY_CLAUDE_RESULT_SILENCE_MS`.
+fn result_silence_limit() -> std::time::Duration {
+    std::env::var("BERRY_CLAUDE_RESULT_SILENCE_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+        .map(std::time::Duration::from_millis)
+        .unwrap_or(RESULT_SILENCE_LIMIT)
+}
+
 /// The adapter scratch key under which Claude's cumulative-usage baseline is
 /// kept in the session state (see `AdapterScratch`).
 pub const CLAUDE_USAGE_BASELINE_KEY: &str = "claude.usageBaseline";
@@ -3290,6 +3308,9 @@ impl ClaudeAdapter {
         // When the stdin is closed after a result stood quiet; another frame
         // before then means a new turn of the same process began.
         let mut stdin_close_at: Option<tokio::time::Instant> = None;
+        // Set once any result frame was seen: from then on the attempt always
+        // carries a deadline (see RESULT_SILENCE_LIMIT).
+        let mut seen_result = false;
         loop {
             line_buf.clear();
             tokio::select! {
@@ -3298,41 +3319,44 @@ impl ClaudeAdapter {
                     let _ = child.kill().await;
                 }
                 res = async {
-                    if let Some(close_at) = stdin_close_at {
-                        return match tokio::time::timeout_at(
-                            close_at,
+                    let deadline = match (stdin_close_at, post_result_deadline) {
+                        (Some(quiet), Some(hard)) => Some(quiet.min(hard)),
+                        (quiet, hard) => quiet.or(hard),
+                    };
+                    match deadline {
+                        Some(at) => match tokio::time::timeout_at(
+                            at,
                             reader.read_line(&mut line_buf),
                         )
                         .await
                         {
                             Ok(res) => res,
-                            // The result stood quiet: done with this process
-                            // (the sentinel closes stdin below).
+                            // A deadline passed: `usize::MAX` tells the loop
+                            // which one (close stdin, or end the attempt).
                             Err(_) => Ok(usize::MAX),
-                        };
-                    }
-                    match post_result_deadline {
-                        Some(deadline) => {
-                            match tokio::time::timeout_at(deadline, reader.read_line(&mut line_buf))
-                                .await
-                            {
-                                Ok(res) => res,
-                                // Grace over: treat as the end of the stream.
-                                Err(_) => Ok(0),
-                            }
-                        }
+                        },
                         None => reader.read_line(&mut line_buf).await,
                     }
                 } => {
                     match res {
                         Ok(0) => break,
                         Ok(n) if n == usize::MAX => {
-                            stdin_handle = None;
-                            stdin_close_at = None;
-                            post_result_deadline.get_or_insert(
-                                tokio::time::Instant::now() + POST_RESULT_EXIT_GRACE,
+                            let now = tokio::time::Instant::now();
+                            if stdin_close_at.is_some_and(|at| now + std::time::Duration::from_millis(1) >= at) {
+                                // The result stood quiet: close the CLI's stdin
+                                // and give it the grace to exit.
+                                stdin_close_at = None;
+                                stdin_handle = None;
+                                post_result_deadline = Some(now + POST_RESULT_EXIT_GRACE);
+                                continue;
+                            }
+                            // The silence limit after a result passed: stop
+                            // reading and end the turn rather than wait on.
+                            tracing::warn!(
+                                session_id = %ctx.session_id,
+                                "claude: no end after a result; ending the turn"
                             );
-                            continue;
+                            break;
                         }
                         Ok(_) => {
                             lines_seen += 1;
@@ -3428,6 +3452,7 @@ impl ClaudeAdapter {
                                 // quiet window ends (a second init, a streamed
                                 // answer) means this result closed only an
                                 // earlier harness turn of the same process.
+                                seen_result = true;
                                 stdin_close_at = Some(
                                     tokio::time::Instant::now() + RESULT_QUIET_BEFORE_CLOSE,
                                 );
@@ -3435,6 +3460,14 @@ impl ClaudeAdapter {
                                 // Anything else said after a result: the CLI
                                 // went on with a new turn, keep stdin open.
                                 stdin_close_at = None;
+                            }
+                            if seen_result {
+                                // After a result the attempt always has a
+                                // deadline: silence ends it (RESULT_SILENCE_LIMIT),
+                                // and every line that does come pushes it on.
+                                post_result_deadline = Some(
+                                    tokio::time::Instant::now() + result_silence_limit(),
+                                );
                             }
                         }
                         Err(err) => {
