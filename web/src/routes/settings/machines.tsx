@@ -26,6 +26,7 @@ import { stateLabel } from '@/components/settings/agentModelConfigLabels'
 import { getNamespaceFromToken } from '@/components/settings/SettingsNav'
 import { RestartSessionsDialog } from '@/components/settings/RestartSessionsDialog'
 import { Button } from '@/components/ui/button'
+import { RunnerUpgradeModeSelect, type RunnerUpgradeMode } from '@/components/RunnerUpgradeModeSelect'
 import { RefreshIcon } from '@/components/icons'
 import { SettingsPageContent, SettingsRow, SettingsSection, SettingsSwitch } from '@/components/settings/SettingsPrimitives'
 
@@ -341,6 +342,7 @@ function MachineRow(props: {
     const [draft, setDraft] = useState('')
     const [error, setError] = useState<string | null>(null)
     const upgrade = useAgentUpgrade(props.api, props.machine)
+    const [upgradeMode, setUpgradeMode] = useState<RunnerUpgradeMode>('resume')
     const [rechecking, setRechecking] = useState(false)
     async function recheckDevice() {
         setRechecking(true)
@@ -500,6 +502,13 @@ function MachineRow(props: {
                     focus with it, while the same action at the top of the page is only disabled (2026-12-11 audit). */}
                 <div className="flex min-w-0 flex-wrap items-center gap-2 sm:max-w-[60%] sm:justify-end">
                     {props.canUpgradeRunner ? (
+                        <>
+                        <RunnerUpgradeModeSelect
+                            value={upgradeMode}
+                            onChange={setUpgradeMode}
+                            disabled={upgrade.blocked || (officialSite && release.isLoading)}
+                            testId={`machine-upgrade-mode-${props.machine.id}`}
+                        />
                         <Button
                             type="button"
                             variant="outline"
@@ -507,12 +516,13 @@ function MachineRow(props: {
                             className="min-w-0 max-w-full flex-1 sm:flex-none"
                             disabled={upgrade.blocked || (officialSite && release.isLoading)}
                             aria-label={`${t(checkOnly ? 'settings.machines.ota.check' : 'settings.machines.upgradeRunner')}: ${label}`}
-                            onClick={() => void upgrade.start(officialSite ? checkRelease : undefined)}
+                            onClick={() => void upgrade.start(officialSite ? checkRelease : undefined, upgradeMode)}
                         >
                             {upgrade.blocked && !upgrade.verify
                                 ? t(checkOnly ? 'settings.machines.recovery.checking' : 'settings.machines.upgradingRunner')
                                 : t(checkOnly ? 'settings.machines.ota.check' : 'settings.machines.upgradeRunner')}
                         </Button>
+                        </>
                     ) : null}
                     {props.onRestart && props.onlineCount > 0 ? (
                         <Button

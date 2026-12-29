@@ -6,17 +6,39 @@
 # 自己取下来、核对哈希、放到自己旁边，空闲时换上并重新启动。
 #
 # 用法：
-#   bash rust/deploy/scripts/publish-runner-build.sh <berry-runner 可执行文件> <platform> <version> [hub-api-url] [--env-file <hub.env>]
+#   bash rust/deploy/scripts/publish-runner-build.sh <berry-runner 可执行文件> <platform> <version> [hub-api-url] [选项]
 #   platform  darwin-arm64、linux-x64、linux-arm64 …（与 runner 在 hello 里报的 buildPlatform 一致）
 #   version   这份构建的名字（构建脚本编进 runner 的提交短哈希）
 #   hub-api-url  默认 http://127.0.0.1:8787 —— 在中枢主机上运行时直接走本机，不经 nginx
+# 选项：
+#   --env-file <path>        从这个 hub.env 读 BERRY_CLIENT_TOKEN
+#   --upgrade-mode <m>       发布后对同平台在线机器请求升级：resume（默认，强制更新且恢复切掉的回合）/
+#                            forced（强制更新但不恢复）/ idle（等空闲）/ none（只发布不请求）
 # 令牌：环境变量 BERRY_CLIENT_TOKEN（管理员），或用 --env-file 指向中枢的 hub.env 从中读取
 set -euo pipefail
 
-BIN="${1:-}"; PLATFORM="${2:-}"; VERSION="${3:-}"; URL="${4:-http://127.0.0.1:8787}"
-ENV_FILE=""
-if [ "${5:-}" = "--env-file" ]; then ENV_FILE="${6:?--env-file 需要一个路径}"; fi
-[ -n "$BIN" ] && [ -n "$PLATFORM" ] && [ -n "$VERSION" ] || { sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+BIN=""; PLATFORM=""; VERSION=""; URL="http://127.0.0.1:8787"; ENV_FILE=""; UPGRADE_MODE="resume"; POS=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --env-file) ENV_FILE="${2:?--env-file 需要一个路径}"; shift 2 ;;
+    --upgrade-mode) UPGRADE_MODE="${2:?--upgrade-mode 需要 resume|forced|idle|none}"; shift 2 ;;
+    --upgrade-mode=*) UPGRADE_MODE="${1#*=}"; shift ;;
+    -h|--help) sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --*) echo "未知选项：$1" >&2; exit 2 ;;
+    *)
+      POS=$((POS + 1))
+      case "$POS" in
+        1) BIN="$1" ;;
+        2) PLATFORM="$1" ;;
+        3) VERSION="$1" ;;
+        4) URL="$1" ;;
+        *) echo "多出的参数：$1" >&2; exit 2 ;;
+      esac
+      shift ;;
+  esac
+done
+case "$UPGRADE_MODE" in resume|forced|idle|none) ;; *) echo "✗ --upgrade-mode 只能是 resume、forced、idle 或 none" >&2; exit 2 ;; esac
+[ -n "$BIN" ] && [ -n "$PLATFORM" ] && [ -n "$VERSION" ] || { sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 [ -f "$BIN" ] && [ -x "$BIN" ] || { echo "✗ 不是可执行文件：$BIN" >&2; exit 2; }
 
 if [ -z "${BERRY_CLIENT_TOKEN:-}" ] && [ -n "$ENV_FILE" ]; then
@@ -50,3 +72,63 @@ HTTP="$(curl -sS -o "$OUT" -w '%{http_code}' -X POST \
 cat "$OUT"; echo
 [ "$HTTP" = "201" ] || { echo "✗ 中枢答 HTTP $HTTP" >&2; exit 1; }
 echo "✔ 已放上；该平台的机器下次升级即到这一份（sha256 与上面一致: $([ "$(python3 -c 'import sys,json; print(json.load(open(sys.argv[1]))["sha256"])' "$OUT" 2>/dev/null)" = "$SHA" ] && echo 是 || echo 否)）"
+
+# A build put on the hub is not an update anyone sees until a machine takes it.
+# Ask the machines of this platform now — `resume` by default, so a turn that
+# was running is cut, the runner changes to the build, and that turn's prompt
+# is dispatched again on the new build. `--upgrade-mode none` only publishes.
+APPLY_RC=0
+if [ "$UPGRADE_MODE" = "none" ]; then
+  echo "== --upgrade-mode none：只放构建，不请求机器升级"
+else
+  echo "== 请求同平台在线机器升级（mode=$UPGRADE_MODE）"
+  set +e
+  BERRY_CLIENT_TOKEN="$BERRY_CLIENT_TOKEN" python3 - "$URL" "$PLATFORM" "$UPGRADE_MODE" <<'PY'
+import json, os, sys, urllib.error, urllib.request
+base, platform, mode = sys.argv[1].rstrip('/'), sys.argv[2], sys.argv[3]
+tok = os.environ.get('BERRY_CLIENT_TOKEN', '')
+if not tok:
+    print('  ✗ 缺少管理员令牌'); sys.exit(2)
+def call(method, path, body=None, timeout=200):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(base + path, data=data, method=method,
+                                 headers={'Authorization': 'Bearer ' + tok, 'content-type': 'application/json'})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read().decode(errors='replace')
+            return r.status, json.loads(raw) if raw[:1] in '{[' else raw
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode(errors='replace')
+        try:
+            return e.code, json.loads(raw)
+        except Exception:
+            return e.code, raw[:200]
+    except Exception as e:
+        return 0, str(e)
+status, data = call('GET', '/api/v1/machines', timeout=20)
+if status != 200 or not isinstance(data, dict):
+    print(f'  ✗ 读机器列表失败: HTTP {status} {data}'); sys.exit(1)
+machines = [m for m in data.get('machines', [])
+            if isinstance(m, dict) and isinstance(m.get('capabilities'), dict)
+            and m['capabilities'].get('buildPlatform') == platform]
+if not machines:
+    print(f'  （没有找到 {platform} 平台的机器）'); sys.exit(0)
+failed = 0
+for m in machines:
+    mid, label = m.get('id'), (m.get('name') or str(m.get('id'))[:8])
+    if m.get('onlineState') != 'online':
+        print(f'  - {label}: 离线，跳过'); continue
+    status, res = call('POST', f'/api/v1/machines/{mid}/upgrade-runner', {'mode': mode})
+    if status == 200 and isinstance(res, dict) and res.get('ok'):
+        print(f"  ✔ {label}: state={res.get('state')} mode={res.get('mode')} cancelledTurns={res.get('cancelledTurns')} — {res.get('message', '')}")
+    else:
+        failed += 1
+        details = res.get('error', {}).get('message') if isinstance(res, dict) else res
+        print(f'  ✗ {label}: HTTP {status} {details or res}')
+sys.exit(1 if failed else 0)
+PY
+  APPLY_RC=$?
+  set -e
+  if [ "$APPLY_RC" != 0 ]; then echo "  ⚠ 有机器升级请求未成功（退出码 $APPLY_RC）"; fi
+fi
+exit "$APPLY_RC"

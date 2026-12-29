@@ -6,6 +6,7 @@ import type { AttendedUpgradeNotice } from '@berry/protocol/apiTypes'
 import { useAttendedUpgrades } from '@/hooks/queries/useAttendedUpgrades'
 import type { Machine } from '@/types/api'
 import { useAgentUpgrade } from '@/hooks/useAgentUpgrade'
+import { RunnerUpgradeModeSelect, type RunnerUpgradeMode } from '@/components/RunnerUpgradeModeSelect'
 import { useMachines } from '@/hooks/queries/useMachines'
 import { useTranslation } from '@/lib/use-translation'
 import { useAppContext } from '@/lib/app-context'
@@ -228,6 +229,7 @@ function SkewRow({ machine, restartBusy, onRestart, clearError, attended }: {
     const { t } = useTranslation()
     const { haptic } = usePlatform()
     const upgrade = useAgentUpgrade(api, machine)
+    const [upgradeMode, setUpgradeMode] = useState<RunnerUpgradeMode>('resume')
     const host = machineDisplayHost(machine)
     const version = machine.metadata?.happyCliVersion
     const newerOnDisk = cliBinaryUpdatedOnDisk(machine.metadata)
@@ -261,21 +263,29 @@ function SkewRow({ machine, restartBusy, onRestart, clearError, attended }: {
                     )}
                 </div>
                 {canUpgradeOta ? (
-                    <button
-                        type="button"
-                        data-testid={`runner-version-skew-upgrade-${machine.id}`}
-                        disabled={upgrade.blocked || restartBusy}
-                        onClick={() => {
-                            haptic.impact('medium')
-                            clearError()
-                            void upgrade.start()
-                        }}
-                        className="shrink-0 rounded bg-amber-900 px-2 py-1 text-xs font-medium text-amber-50 disabled:opacity-50 dark:bg-amber-100 dark:text-amber-950"
-                    >
-                        {upgrade.blocked && !upgrade.verify
-                            ? t('settings.machines.upgradingRunner')
-                            : t('settings.machines.upgradeRunner')}
-                    </button>
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                        <RunnerUpgradeModeSelect
+                            value={upgradeMode}
+                            onChange={setUpgradeMode}
+                            disabled={upgrade.blocked || restartBusy}
+                            testId={`runner-version-skew-upgrade-mode-${machine.id}`}
+                        />
+                        <button
+                            type="button"
+                            data-testid={`runner-version-skew-upgrade-${machine.id}`}
+                            disabled={upgrade.blocked || restartBusy}
+                            onClick={() => {
+                                haptic.impact('medium')
+                                clearError()
+                                void upgrade.start(undefined, upgradeMode)
+                            }}
+                            className="shrink-0 rounded bg-amber-900 px-2 py-1 text-xs font-medium text-amber-50 disabled:opacity-50 dark:bg-amber-100 dark:text-amber-950"
+                        >
+                            {upgrade.blocked && !upgrade.verify
+                                ? t('settings.machines.upgradingRunner')
+                                : t('settings.machines.upgradeRunner')}
+                        </button>
+                    </div>
                 ) : !canUpgradeRunnerOverWire(machine.metadata?.capabilities) && attended ? (
                     <div className="flex min-w-0 flex-wrap items-center gap-2" data-testid={`runner-version-skew-attended-${machine.id}`}>
                         <code className="break-all rounded bg-amber-950/10 px-1.5 py-0.5 font-mono text-[11px] text-amber-950 dark:bg-amber-50/10 dark:text-amber-50">

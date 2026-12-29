@@ -187,14 +187,17 @@ export const maintenanceRoutes: RouteDef[] = [
             // hub states, and changes to it at once or when nothing is running.
             const machineId = ctx.params[0]!
             const currentVersion = await runnerBuildLabel(ctx, machineId)
-            // Three modes: `idle` (default) waits for a quiet moment; `forced`
-            // stops what runs on the machine first; `resume` does the same and
-            // sends the cut turns' prompts again once the runner is on the new
-            // build. `force`/`resume` booleans stay accepted from older pages.
+            // Three modes: `idle` waits for a quiet moment; `forced` stops what
+            // runs on the machine first; `resume` does the same and sends the
+            // cut turns' prompts again once the runner is on the new build.
+            // Omitted mode is the hub's default (resume). An explicit `idle`
+            // must reach the hub as `idle`, not as an omitted field.
+            // `force`/`resume` booleans stay accepted from older pages.
             const request = parseBodyObject(ctx.req)
-            const forced = request.mode === 'forced' || request.force === true
-            const resume = request.mode === 'resume' || request.resume === true
-            const mode = resume ? 'resume' : forced ? 'forced' : null
+            const requested = typeof request.mode === 'string' ? request.mode.trim() : null
+            const forced = requested === 'forced' || request.force === true
+            const resume = requested === 'resume' || request.resume === true
+            const mode = resume ? 'resume' : forced ? 'forced' : requested === 'idle' ? 'idle' : null
             let raw: unknown
             try {
                 raw = await coreRequest(ctx, 'POST', `/api/v1/machines/${enc(machineId)}/upgrade-runner`, { body: mode ? { mode } : {}, timeoutMs: null })

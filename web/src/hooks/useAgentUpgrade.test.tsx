@@ -131,6 +131,18 @@ describe('Agent update feedback', () => {
         expect(install).toHaveBeenCalledTimes(1)
     })
 
+    it.each(['resume', 'idle', 'forced'] as const)('sends the %s mode when chosen', async mode => {
+        const { result, install } = setup(machine())
+        await act(() => result.current.start(undefined, mode))
+        expect(install).toHaveBeenCalledWith('laptop', { mode })
+    })
+
+    it('defaults to force update and resume', async () => {
+        const { result, install } = setup(machine())
+        await act(() => result.current.start())
+        expect(install).toHaveBeenCalledWith('laptop', { mode: 'resume' })
+    })
+
     it('keeps a legacy acknowledgement pending through duplicate clicks until registration', async () => {
         const { result, install, rerender } = setup(machine())
         await act(() => result.current.start())

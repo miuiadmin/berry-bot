@@ -163,3 +163,88 @@ async fn a_look_that_finds_another_running_stands_aside() {
 
     db.cleanup().await;
 }
+
+/// `POST /api/v1/machines/{id}/upgrade-runner` without a mode is the
+/// force-update-and-resume one: what a person who says "update the runner"
+/// means. An explicit `idle` stays idle.
+#[tokio::test]
+async fn an_upgrade_without_a_mode_forces_and_resumes() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let newest = "a".repeat(64);
+    db.store
+        .insert_runner_build(&NewRunnerBuild {
+            id: None,
+            platform: "darwin-arm64".into(),
+            version: "mode-test-newest".into(),
+            sha256: newest.clone(),
+            size: 18_322_096,
+        })
+        .await
+        .expect("the newest build");
+    let mut runner = connect_runner_on(&hub, "m-default-mode", &"b".repeat(64)).await;
+    let client = Client::new();
+
+    let ask = |body: Value| {
+        let client = client.clone();
+        let url = hub.url("/api/v1/machines/m-default-mode/upgrade-runner");
+        async move {
+            let response = client
+                .post(url)
+                .bearer_auth(CLIENT_TOKEN)
+                .json(&body)
+                .send()
+                .await
+                .expect("POST upgrade-runner")
+                .json::<Value>()
+                .await
+                .expect("upgrade-runner json");
+            response
+        }
+    };
+
+    // No mode given: the runner is asked, and the answer says resume.
+    let request = tokio::spawn(ask(json!({})));
+    let frame = recv_until_method(
+        &mut runner,
+        "runner.upgrade",
+        std::time::Duration::from_secs(5),
+    )
+    .await
+    .expect("the runner is asked to upgrade");
+    assert_eq!(frame["params"]["sha256"], newest);
+    let id = frame["id"].clone();
+    send_json(
+        &mut runner,
+        &json!({"id": id, "result": {"state": "staged"}}),
+    )
+    .await;
+    let answer = request.await.expect("the upgrade request finished");
+    assert_eq!(answer["ok"], true, "upgrade failed: {answer}");
+    assert_eq!(answer["mode"], "resume");
+    assert_eq!(answer["state"], "staged");
+
+    // An explicit idle still asks the runner without forcing anything.
+    let request = tokio::spawn(ask(json!({"mode": "idle"})));
+    let frame = recv_until_method(
+        &mut runner,
+        "runner.upgrade",
+        std::time::Duration::from_secs(5),
+    )
+    .await
+    .expect("the runner is asked to upgrade");
+    let id = frame["id"].clone();
+    send_json(
+        &mut runner,
+        &json!({"id": id, "result": {"state": "staged"}}),
+    )
+    .await;
+    let answer = request.await.expect("the idle upgrade request finished");
+    assert_eq!(answer["ok"], true, "idle upgrade failed: {answer}");
+    assert_eq!(answer["mode"], "idle");
+
+    db.cleanup().await;
+}

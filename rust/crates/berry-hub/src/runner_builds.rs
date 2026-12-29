@@ -533,11 +533,12 @@ fn message_for(state: &str, build: &RunnerBuildRow) -> String {
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpgradeRunnerBody {
-    /// How the runner takes the build over: `idle` (and an omitted field)
-    /// when nothing is running on it; `forced` after its running turns are
-    /// cancelled — the administrator chose interruption over waiting;
-    /// `resume` is `forced` and the interrupted turns' prompts are sent
-    /// again once the runner is back on the new build.
+    /// How the runner takes the build over: `idle` when nothing is running
+    /// on it; `forced` after its running turns are cancelled — the
+    /// administrator chose interruption over waiting; `resume` is `forced`
+    /// and the interrupted turns' prompts are sent again once the runner is
+    /// back on the new build. **Omitted means `resume`** — an update asked
+    /// for is brought in now and the turns it cuts are continued.
     #[serde(default)]
     pub mode: Option<String>,
 }
@@ -559,7 +560,7 @@ async fn upgrade_runner(
     let caller = require_client(&state, &headers).await?;
     crate::auth::require_admin(&caller)?;
     let body = crate::http::parse_json(body)?;
-    let mode = body.mode.as_deref().map(str::trim).unwrap_or("idle");
+    let mode = body.mode.as_deref().map(str::trim).unwrap_or("resume");
     if !matches!(mode, "idle" | "forced" | "resume") {
         return Err(ApiError::bad_request(
             "invalid_request",
