@@ -215,6 +215,12 @@ def check_adapter_layout():
             )
     if not (base / "kit" / "mod.rs").exists():
         errors.append("[A6 适配器布局] 缺少 rust/crates/berry-runner/src/kit/mod.rs（共用基座边界）")
+    if (base / "adapter.rs").exists():
+        errors.append(
+            "[A6 适配器布局] rust/crates/berry-runner/src/adapter.rs 必须位于 kit/adapter.rs（AgentAdapter trait 属于共用基座）"
+        )
+    if not (base / "kit" / "adapter.rs").exists():
+        errors.append("[A6 适配器布局] 缺少 rust/crates/berry-runner/src/kit/adapter.rs")
 
 check_adapter_layout()
 

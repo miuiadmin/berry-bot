@@ -130,6 +130,16 @@ fi
 echo "ok: schema 与生成器一致"
 
 # ---------------------------------------------------------------------------
+# 4b. env 文档核对
+# ---------------------------------------------------------------------------
+step "4b/7 env 文档核对（rust/scripts/check-env-docs.sh）"
+if ! bash "$SCRIPT_DIR/check-env-docs.sh"; then
+    echo "" >&2
+    echo "FAIL: 生产代码里的 BERRY_* 环境变量没有在文档登记（rust/docs/architecture.md §4 环境变量总表）。" >&2
+    exit 1
+fi
+
+# ---------------------------------------------------------------------------
 # 5. clippy
 # ---------------------------------------------------------------------------
 step "5/7 cargo clippy --workspace --all-targets"
@@ -215,8 +225,8 @@ fi
 
 if [ "$QUICK" -eq 1 ]; then
     echo ""
-    echo "PASS: check.sh 通过（--quick：迁移 + fmt + schema + clippy；已跳过 cargo test --workspace）"
+    echo "PASS: check.sh 通过（--quick：迁移 + fmt + schema + env 文档 + clippy；已跳过 cargo test --workspace）"
 else
     echo ""
-    echo "PASS: check.sh 全部通过（迁移 + fmt + schema + clippy + cargo test --workspace --no-fail-fast）"
+    echo "PASS: check.sh 全部通过（迁移 + fmt + schema + env 文档 + clippy + cargo test --workspace --no-fail-fast）"
 fi

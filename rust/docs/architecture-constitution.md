@@ -109,7 +109,7 @@ Berry 2.0 采用 **三层核验金字塔**：
 | **A4 · 文档相对链接** | 单一真源 | 校验 `AGENTS.md` 与 `rust/docs/{README,architecture-constitution,development,pitfalls}.md` 及 `rust/docs/plans/*.md` 中所有仓库内相对链接真实存在 |
 | **A5 · 单一真源补强** | G1 / G2 / G6 | `berry-testkit` 只允许出现在 `[dev-dependencies]`（不污染生产二进制）；禁止任何 crate 本地重定义 `is_terminal_tool_status`（统一用 `ToolStatus::is_terminal`）。 |
 | **A6 · Runner 适配器布局** | G6 / G12 | 四适配器必须位于 `berry-runner/src/adapters/{claude,codex,acp,pi}/mod.rs`；共用基座在 `berry-runner/src/kit/mod.rs`；根目录同名 `*.rs` 不得回流。 |
-| **A5b · 既有基建守门** | G8 / G9 / G11 | `check-secrets.sh`（密钥零入库）+ `check-migrations.sh`（迁移只增不改/唯一编号）+ `berry-schema` 新鲜度 + `rustfmt` |
+| **A5b · 既有基建守门** | G8 / G9 / G11 | `check-secrets.sh`（密钥零入库）+ `check-migrations.sh`（迁移只增不改/唯一编号）+ `berry-schema` 新鲜度 + `check-env-docs.sh`（`BERRY_*` 环境变量必须在文档登记）+ `rustfmt` |
 
 运行方式：
 ```bash

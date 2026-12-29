@@ -15,7 +15,7 @@ pub use adapters::codex::parse as codex_parse;
 pub use adapters::pi;
 pub use adapters::pi::extension as pi_extension;
 
-pub mod adapter;
+pub use kit::adapter;
 pub mod agent_sessions;
 pub mod attachments;
 pub mod auth;
@@ -64,14 +64,14 @@ pub mod util;
 pub mod workflow;
 pub mod ws;
 
-pub use adapter::{
-    AdapterEvent, AdapterOutcome, AgentAdapter, TurnContext, adapters_from_spec,
-    adapters_from_spec_with_permissions, default_channel,
-};
 pub use config::{Cli, Command, DEFAULT_HEARTBEAT_MS, PermissionMode, RunArgs, RunnerConfig};
 pub use flavors::{
     AcpFlavor, apply_flavor_env, find_flavor, flavor_specs, resolve_dsh_command,
     resolve_flavor_command, supported_agents,
+};
+pub use kit::adapter::{
+    AdapterEvent, AdapterOutcome, AgentAdapter, TurnContext, adapters_from_spec,
+    adapters_from_spec_with_permissions, default_channel,
 };
 pub use permission::{PermissionBroker, PermissionDecision, PermissionRegistration};
 pub use question::{QuestionBroker, QuestionDecision, QuestionRegistration};

@@ -252,7 +252,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 
 ### 3.19 文档与门禁（指向）
 
-- 文档地图与写作规范见 [`README.md`](README.md)；现行 `check.sh` 顺序：密钥形状 → 迁移编号唯一 → fmt → schema freshness → clippy → `cargo test --workspace --no-fail-fast`（必须带库，剥离调用方 `BERRY_*`；`--quick` 跳过测试）。wasm32 编译/pkg freshness、env 文档核对、node 测试必跑为待落地门禁（2.0 架构计划 W6-10）。
+- 文档地图与写作规范见 [`README.md`](README.md)；现行 `check.sh` 顺序：密钥形状 → 迁移编号唯一 → fmt → schema freshness → clippy → `cargo test --workspace --no-fail-fast`（必须带库，剥离调用方 `BERRY_*`；`--quick` 跳过测试）。env 文档核对已落地（`rust/scripts/check-env-docs.sh`，`check.sh` 第 4b 步）；wasm32 编译/pkg freshness、node 测试必跑仍为待落地门禁（2.0 架构计划 W6-10）。
 
 ## 4. 环境变量总表
 
@@ -325,6 +325,31 @@ CLI 参数（`--hub` / `--token` / `--machine-id` / `--agent` / `--cwd` / `--hea
 | `BERRY_SERVERCHAN_DAILY_CAP` | `0`（不限） | 中枢 ServerChan 日上限；免费档与主机共享每日 5 条，生产应设置（安全默认 2 待 D1）。 |
 | `BERRY_RETENTION_DAYS` | `0`（关闭） | 事件/消息保留天数（maintenance prune 用）；`BERRY_TELEMETRY_WEB_RETENTION_DAYS` 默认 14。 |
 | `BERRY_HUB_AUTO_TITLE_PER_TURN` | 开 | Claude 会话每轮经 `change_title` 改写标题的开关（见 §3.9）。 |
+
+### 补充登记（W6-10 `check-env-docs` 核对后补齐）
+
+> 以下由 `rust/scripts/check-env-docs.sh` 逐名核对生产源码后补录；新增 `BERRY_*` 读取时同一提交必须在此登记，否则 `check.sh` 第 4b 步失败。
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `BERRY_AGENT_DATA_DIR` | `~/.berry-agent` | runner 本地数据根（`agent=berry` 的会话与 agent 文件；`local.rs`）。 |
+| `BERRY_CLAUDE_RESULT_SILENCE_MS` | `120000`（120s） | Claude `result` 之后的静默等待窗口（测试可用短值；`0`/非法回退默认）。 |
+| `BERRY_CLI_TOKEN` | — | runner 任务/CLI 客户端 token：`BERRY_CLIENT_TOKEN` 未设时的回落（旧 CLI 同名）。 |
+| `BERRY_DSH_KEY_FIXED` | — | dsh 改址固定路由的 API key 环境变量名（`model_launch::DSH_FIXED_KEY_ENV`，随计划下发为 `apiKeyEnv`）。 |
+| `BERRY_DSH_QUESTIONS_URL` / `BERRY_DSH_QUESTIONS_TOKEN` | 每回合生成 | runner 注入 dsh 子进程的提问桥回环地址与一次性令牌（内部，勿手工设置）。 |
+| `BERRY_DSH_STREAM_URL` / `BERRY_DSH_STREAM_TOKEN` | 每回合生成 | runner 注入 dsh 子进程的助手流桥回环地址与一次性令牌（内部）。 |
+| `BERRY_E2E_LOG` | 未设 | `berry-e2e` 进程输出日志级别（`info` / `debug`，排查 e2e 用）。 |
+| `BERRY_HUB_DELTA_TTL_HOURS` | `24` | 已结算流的旧 delta 保留小时数（`0` 关闭裁剪；每小时裁剪当前 epoch）。 |
+| `BERRY_HUB_SOCKET_WRITE_WAIT_MS` | `20000` | WS 单写任务：一帧写出超过该时长即判半开连接并断开（2026-12-29 半开僵死教训）。 |
+| `BERRY_IMPORTER_SETTINGS` | — | `berry-importer catalog`：旧中枢 `settings.json` 路径（`--settings` 同义）。 |
+| `BERRY_LEGACY_JWT_SECRET_FILE` | 未设 | 旧 TS 中枢 HS256 JWT 密钥文件：设置后才验旧 JWT（兼容旧客户端 token）。 |
+| `BERRY_PI_MCP_URL` / `BERRY_PI_MCP_TOKEN_FILE` | 每回合生成 | runner 注入 Pi 子进程的本机回环 MCP 地址与 0600 bearer 令牌文件（内部）。 |
+| `BERRY_RELAY_FIRST_BYTE_TIMEOUT_MS` | `60000` | 模型中继等待上游首字节超时（60s；见 `relay.rs`）。 |
+| `BERRY_RUNNER_OUTBOUND_QUEUE` | `1024` | runner→hub WS 有界出站队列容量（帧）；非法/`0` 回退默认。 |
+| `BERRY_RUNNER_PERMISSION_TIMEOUT_MS` | `300000`（300s） | 权限/审批等待客户端决定的超时（独立于提问超时；`0`/非法回退默认）。 |
+| `BERRY_TITLE_TOOL` | `1` | 是否给 agent 暴露 `change_title` 工具（`0` 关闭，如 Codex 子进程）。 |
+| `BERRY_ALERTS_DISABLED` | 未设（告警开） | 设为 `1`/`true` 时 hub 不启动告警循环（告警扫描整体关闭）。 |
+| `BERRY_IMPORTER_BIN` | 自动探测 `berry-importer` | `berry-runner import` 委托的导入器二进制路径（`--importer-bin` 优先）。 |
 
 > 注：本节为 12-29 补录的关键项；`architecture.md §4` 尚未覆盖全部 `BERRY_*`（2.0 架构计划 W6-9 要求加 `check-env-docs` 自动核对，当前以 `config.rs`/`hub.env.example` 为准）。
 
