@@ -30,6 +30,15 @@ history starts at zero; live delayed output counts. A replay with the same
 Unread is `manualUnread || contentRevision > readRevision`, including while the
 session is running; clients show running activity beside the unread dot. Input
 and permission attention remain independent. Selecting a session does not make it read.
+
+`contentRevision` is the session's content head (`transcriptSeq` — the newest
+event that changed the visible conversation), and the read cursor lives in the
+same space: messages carry their content event seq as `contentRevision`, the
+latest timeline page's `readThroughRevision` is its `transcriptSeq`, and the hub
+clamps any `readRevision` above `transcriptSeq` (a journal seq past the content
+head) down to it. A cursor never stands ahead of content that is not written
+yet. The shared pure rules are `berry_protocol::read_state` (Rust) with wasm
+JSON exports and a TS fallback pinned by `rust/schema/read-state-golden.json`.
 Session patches can arrive before the message they count, so a client may hide the
 ordinary dot of a session whose visible chat follows its tail (the same conditions as
 an automatic read below) until that output renders and is acknowledged. This is

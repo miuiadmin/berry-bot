@@ -150,22 +150,30 @@ impl Store {
                 version: initial_version,
             },
         };
-        let next_read = row.last_read_seq.max(last_read_seq);
-        let clears_manual = row.manual_unread && expected_version == Some(row.version);
-        let next_manual = row.manual_unread && !clears_manual;
-        let changed =
-            current.is_none() || next_read != row.last_read_seq || next_manual != row.manual_unread;
-        let next_version = if changed {
-            row.version.saturating_add(1)
+        let exists = current.is_some();
+        let (next, state_changed) = berry_protocol::read_state::ack_read_state(
+            berry_protocol::ReadState {
+                read_revision: row.last_read_seq,
+                manual_unread: row.manual_unread,
+                version: row.version,
+            },
+            last_read_seq,
+            expected_version,
+        );
+        // A first row is written at the epoch anchor + 1 even when the pure
+        // transition found nothing to change (nothing existed to change).
+        let changed = !exists || state_changed;
+        let next_version = if exists {
+            next.version
         } else {
-            row.version
+            row.version.saturating_add(1)
         };
         let row = SessionReadStateRow {
             namespace: namespace.to_string(),
             user_id: user_id.map(str::to_string),
-            last_read_seq: next_read,
+            last_read_seq: next.read_revision,
             last_read_at: if changed { now } else { row.last_read_at },
-            manual_unread: next_manual,
+            manual_unread: next.manual_unread,
             version: next_version,
             ..row
         };

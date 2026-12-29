@@ -45,20 +45,10 @@ export const EMPTY_READ_STATE: SessionReadState = {
     version: 0,
 }
 
-/** Full responses and both SSE subscriptions may arrive out of order. */
-export function mergeReadState(
-    current: SessionReadState | undefined,
-    incoming: SessionReadState | undefined
-): SessionReadState | undefined {
-    if (!incoming) return current
-    if (!current) return incoming
-    if (incoming.version > current.version) return incoming
-    if (incoming.version < current.version) return current
-    return {
-        ...current,
-        readRevision: Math.max(current.readRevision, incoming.readRevision),
-    }
-}
+/** Full responses and both SSE subscriptions may arrive out of order. The
+ * rule is `berry_protocol::read_state::merge_read_state` — shared with wasm
+ * when loaded; see `readStateRules.ts`. */
+export { mergeReadState } from '@/lib/readStateRules'
 
 /** Upstream-safe defaults: forge facts only, no Meta prose / mood-ring emoji. */
 export const DEFAULT_PR_CHIP_DISPLAY: PrChipDisplayProfile = {

@@ -382,6 +382,36 @@ export class BerryCoreWasm {
 if (Symbol.dispose) BerryCoreWasm.prototype[Symbol.dispose] = BerryCoreWasm.prototype.free;
 
 /**
+ * The hub's `read` acknowledgement transition: `{state, changed}`.
+ * @param {string} current_json
+ * @param {number} read_revision
+ * @param {number | null} [expected_version]
+ * @returns {string}
+ */
+export function ackReadStateJson(current_json, read_revision, expected_version) {
+    let deferred5_0;
+    let deferred5_1;
+    try {
+        const val2 = +read_revision;
+        const val3 = +(isLikeNone(expected_version) ? 0 : expected_version);
+        const ptr0 = passStringToWasm0(current_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.ackReadStateJson(ptr0, len0, val2, !isLikeNone(expected_version), val3);
+        var ptr4 = ret[0];
+        var len4 = ret[1];
+        if (ret[3]) {
+            ptr4 = 0; len4 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred5_0 = ptr4;
+        deferred5_1 = len4;
+        return getStringFromWasm0(ptr4, len4);
+    } finally {
+        wasm.__wbindgen_free(deferred5_0, deferred5_1, 1);
+    }
+}
+
+/**
  * Berry API version (`berry-protocol::API_VERSION`).
  * @returns {number}
  */
@@ -652,6 +682,42 @@ export function groupSessionsJson(rows_json, sort, active_first, archiving_json,
 }
 
 /**
+ * Merge an authoritative read state into the held one (highest version wins).
+ * @param {string | null | undefined} current_json
+ * @param {string} incoming_json
+ * @returns {string}
+ */
+export function mergeReadStateJson(current_json, incoming_json) {
+    let deferred4_0;
+    let deferred4_1;
+    try {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = isLikeNone(current_json) ? 0 : passStringToWasm0(current_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passStringToWasm0(incoming_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.mergeReadStateJson(ptr0, len0, ptr1, len1);
+        var ptr3 = ret[0];
+        var len3 = ret[1];
+        if (ret[3]) {
+            ptr3 = 0; len3 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred4_0 = ptr3;
+        deferred4_1 = len3;
+        return getStringFromWasm0(ptr3, len3);
+    } finally {
+        wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
+    }
+}
+
+/**
  * Row ids kept by `prepareSidebarSessions`.
  * @param {string} rows_json
  * @param {string | null} [selected]
@@ -694,6 +760,120 @@ export function prepareSidebarSessionsJson(rows_json, selected) {
 export function protocolVersion() {
     const ret = wasm.protocolVersion();
     return ret;
+}
+
+/**
+ * What to do after a conflict (409) carrying the authoritative state:
+ * `null` drops the intent, otherwise `{intent, attempts}`.
+ * @param {string} rejected_json
+ * @param {string} authoritative_json
+ * @param {string | null | undefined} restore_json
+ * @param {number} attempts
+ * @returns {string | undefined}
+ */
+export function readIntentAfterConflictJson(rejected_json, authoritative_json, restore_json, attempts) {
+    const val4 = +attempts;
+    let ptr0, len0, ptr1, len1, ptr2, len2;
+    try {
+        ptr0 = passStringToWasm0(rejected_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        len0 = WASM_VECTOR_LEN;
+        ptr1 = passStringToWasm0(authoritative_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        len1 = WASM_VECTOR_LEN;
+        ptr2 = isLikeNone(restore_json) ? 0 : passStringToWasm0(restore_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        len2 = WASM_VECTOR_LEN;
+    } catch (e) {
+        if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+        if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+        if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+        throw e;
+    }
+    const ret = wasm.readIntentAfterConflictJson(ptr0, len0, ptr1, len1, ptr2, len2, val4);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    let v5;
+    if (ret[0] !== 0) {
+        v5 = getStringFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    }
+    return v5;
+}
+
+/**
+ * The state a page shows: authoritative state + a queued intent applied.
+ * @param {string} server_json
+ * @param {string | null} [pending_json]
+ * @returns {string}
+ */
+export function readStateEffectiveJson(server_json, pending_json) {
+    let deferred4_0;
+    let deferred4_1;
+    try {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(server_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = isLikeNone(pending_json) ? 0 : passStringToWasm0(pending_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.readStateEffectiveJson(ptr0, len0, ptr1, len1);
+        var ptr3 = ret[0];
+        var len3 = ret[1];
+        if (ret[3]) {
+            ptr3 = 0; len3 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred4_0 = ptr3;
+        deferred4_1 = len3;
+        return getStringFromWasm0(ptr3, len3);
+    } finally {
+        wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
+    }
+}
+
+/**
+ * A queued read-state intent rebased on an acknowledged state of an
+ * in-flight request.
+ * @param {string} queued_json
+ * @param {string} in_flight_json
+ * @param {string} response_json
+ * @returns {string}
+ */
+export function rebaseQueuedReadIntentJson(queued_json, in_flight_json, response_json) {
+    let deferred5_0;
+    let deferred5_1;
+    try {
+        let ptr0, len0, ptr1, len1, ptr2, len2;
+        try {
+            ptr0 = passStringToWasm0(queued_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passStringToWasm0(in_flight_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passStringToWasm0(response_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len2 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.rebaseQueuedReadIntentJson(ptr0, len0, ptr1, len1, ptr2, len2);
+        var ptr4 = ret[0];
+        var len4 = ret[1];
+        if (ret[3]) {
+            ptr4 = 0; len4 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred5_0 = ptr4;
+        deferred5_1 = len4;
+        return getStringFromWasm0(ptr4, len4);
+    } finally {
+        wasm.__wbindgen_free(deferred5_0, deferred5_1, 1);
+    }
 }
 
 /**

@@ -381,7 +381,6 @@ describe('legacy route table — messages pagination (timeline cursor)', () => {
         hasMoreAfter: false,
         head: null,
         lastSeq: 50,
-        transcriptSeq: 0,
         ...overrides
     })
 
@@ -424,6 +423,15 @@ describe('legacy route table — messages pagination (timeline cursor)', () => {
         })
         expect(page.nextAfterSeq).toBeNull()
         for (const message of messages) expect(typeof message.rowHash).toBe('string')
+    })
+
+    it('latest page certifies reading only through the content head, not the journal head', async () => {
+        // Journal seq 10 (a thinking/tool event) is newer than the newest
+        // content event (seq 6). A read cursor must stop at 6; otherwise the
+        // page would claim to have read content not written yet.
+        const h = createHarness(withTimeline(timelineBody({ lastSeq: 10, transcriptSeq: 6 })))
+        const res = await call(h.facade, 'GET', '/api/sessions/s1/messages?limit=20')
+        expect((res.json.page as Record<string, unknown>).readThroughRevision).toBe(6)
     })
 
     it('before page maps the cursor to the journal seq and reports the hub boundary', async () => {

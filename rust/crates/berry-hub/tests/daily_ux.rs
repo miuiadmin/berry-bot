@@ -867,9 +867,9 @@ async fn read_state_is_per_caller_and_unread_is_derived() {
     assert_eq!(body["error"]["code"], "read_state_conflict");
     assert_eq!(body["readState"]["manualUnread"], true);
     assert_eq!(body["readState"]["version"], manual_version);
-    // A stale automatic read is never a conflict: the watermark still advances,
-    // the newer manual flag it did not see survives, and the opaque version
-    // steps by exactly one (never by the size of the revision jump).
+    // A stale automatic read is never a conflict: the newer manual flag it did
+    // not see survives, and a revision past the content head clamps to it
+    // (ra-7 is a streaming delta at journal seq 7; transcriptSeq is 6).
     let (status, body) = put_json(
         &client,
         &hub,
@@ -879,24 +879,42 @@ async fn read_state_is_per_caller_and_unread_is_derived() {
     )
     .await;
     assert_eq!(status, 200, "{body}");
-    assert_eq!(body["lastReadSeq"], 7);
+    assert_eq!(
+        body["lastReadSeq"], 6,
+        "the cursor stops at the content head"
+    );
     assert_eq!(
         body["manualUnread"], true,
         "a stale read cannot clear a newer manual choice"
     );
-    assert_eq!(body["version"].as_i64().unwrap(), manual_version + 1);
-    // The read that observed the manual flag clears it and steps the version again.
+    assert_eq!(body["version"], manual_version, "no state changed, no step");
+    // The read that observed the manual flag clears it and steps the version.
     let (status, body) = put_json(
         &client,
         &hub,
         "/api/v1/sessions/read-a/read-state",
-        json!({"type": "read", "readRevision": 7, "expectedVersion": manual_version + 1}),
+        json!({"type": "read", "readRevision": 7, "expectedVersion": manual_version}),
         Some(CLIENT_TOKEN),
     )
     .await;
     assert_eq!(status, 200, "{body}");
+    assert_eq!(body["lastReadSeq"], 6);
     assert_eq!(body["manualUnread"], false);
-    assert_eq!(body["version"].as_i64().unwrap(), manual_version + 2);
+    assert_eq!(body["version"].as_i64().unwrap(), manual_version + 1);
+
+    // Alice is at 5 with one unread notice (seq 6). A journal-seq revision past
+    // it advances to the content head (6) and not to the delta's seq (7).
+    let (status, body) = put_json(
+        &client,
+        &hub,
+        "/api/v1/sessions/read-a/read-state",
+        json!({"type": "read", "readRevision": 7}),
+        Some(&alice),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["lastReadSeq"], 6);
+    assert_eq!(body["unreadCount"], 0);
 
     hub.abort();
     db.cleanup().await;

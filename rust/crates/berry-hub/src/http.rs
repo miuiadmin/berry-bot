@@ -1856,9 +1856,13 @@ fn parse_opt_i64_query(
 /// `POST /api/v1/sessions/{id}/read` body `{lastReadSeq?}` -> 200
 /// `SessionReadStateResponse{lastReadSeq, lastReadAt?, unreadCount}` (B-09).
 ///
-/// `lastReadSeq` defaults to the session's current `lastSeq`; it must satisfy
-/// `0 <= lastReadSeq <= lastSeq` (400 `invalid_request`). Read state is
-/// per-caller (`user:<id>` / `admin`).
+/// The read cursor is the session's **content revision** (`transcript_seq`,
+/// the newest event that changed the visible conversation): `lastReadSeq`
+/// defaults to it, must satisfy `0 <= lastReadSeq <= lastSeq`
+/// (400 `invalid_request`), and values above `transcriptSeq` (a journal seq
+/// past the content head, as older clients sent) clamp down to it — a cursor
+/// can never stand ahead of content that has not been written yet. Read state
+/// is per-caller (`user:<id>` / `admin`).
 async fn mark_session_read(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1879,9 +1883,9 @@ async fn mark_session_read(
                     ),
                 ));
             }
-            seq
+            seq.min(session.transcript_seq)
         }
-        None => session.last_seq,
+        None => session.transcript_seq,
     };
     let (reader, user_id) = reader_key(&caller);
     let row = state
@@ -1946,7 +1950,10 @@ async fn get_session_read_state(
 ///   advances to the maximum, and a manual unread flag is cleared only when
 ///   `expectedVersion` names the version the caller observed. A stale
 ///   automatic read therefore cannot erase a newer manual choice, and still
-///   advances what it has seen instead of being rejected.
+///   advances what it has seen instead of being rejected. The cursor is a
+///   **content revision** (`transcriptSeq`): `readRevision` (default: the
+///   content head) must be `<= lastSeq` and clamps to `transcriptSeq` — a
+///   journal seq past the content head never stands ahead of future content.
 async fn set_session_read_state(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -2004,6 +2011,11 @@ async fn set_session_read_state(
             .await
             .map_err(ApiError::from_store)?
     } else {
+        // The read cursor lives in content-revision space (`transcript_seq`),
+        // the same number unread is computed against. A journal seq between
+        // the content head and `lastSeq` (older clients sent the page's
+        // `lastSeq`) is accepted and clamped to the content head; one past
+        // `lastSeq` is invalid.
         let last_read_seq = match req.read_revision {
             Some(seq) => {
                 if seq < 0 || seq > session.last_seq {
@@ -2015,9 +2027,9 @@ async fn set_session_read_state(
                         ),
                     ));
                 }
-                seq
+                seq.min(session.transcript_seq)
             }
-            None => session.last_seq,
+            None => session.transcript_seq,
         };
         state
             .store

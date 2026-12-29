@@ -1842,6 +1842,12 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
     const snapshotHead = snapshotSeq > 0 ? { at: snapshotAt, seq: snapshotSeq } : headPos
 
     if (direction === 'latest') {
+        // The read cursor is a content revision (`transcriptSeq` — the newest
+        // event that changed the visible conversation), the same space the
+        // hub stores and unread is computed in. A journal seq past it belongs
+        // to thinking/tool events and must not be called read. Older hubs
+        // without transcriptSeq keep the old journal-head receipt.
+        const transcriptHead = asFiniteNumber(raw.transcriptSeq)
         const page = {
             direction: 'latest' as const,
             limit,
@@ -1856,12 +1862,12 @@ async function getMessagesHandler(ctx: RouteContext): Promise<HandlerResult> {
             snapshotHeadSeq: snapshotHead?.seq ?? null,
             snapshotHeadAt: snapshotHead?.at ?? null,
             hasMore: raw.hasMoreBefore === true,
-            // A page served at the tail is read through the head it was cut at —
-            // the old hub's rule, and the only thing that moves the read
-            // watermark on. The watermark itself is never the receipt: handed
-            // back, a session could be opened for ever and its new activity
-            // would never count as read.
-            readThroughRevision: Math.max(0, Math.trunc(lastSeq ?? dto.lastSeq))
+            // A page served at the tail is read through the content head it
+            // was cut at — the old hub's rule, and the only thing that moves
+            // the read watermark on. The watermark itself is never the
+            // receipt: handed back, a session could be opened for ever and
+            // its new activity would never count as read.
+            readThroughRevision: Math.max(0, Math.trunc(transcriptHead ?? lastSeq ?? dto.lastSeq))
         }
         // After the page's own arithmetic: a row that is only a schedule has
         // no journal position and must not move the page's bounds. Its id is

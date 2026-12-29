@@ -48,6 +48,17 @@ export interface WasmSemantics {
     groupSessionsJson?(rowsJson: string, sort: string, activeFirst: boolean, archivingJson: string, reopeningJson: string): string
     /** Machine groups (K1-2 `groupByMachine`) from directory groups as JSON. */
     groupSessionMachinesJson?(groupsJson: string): string
+    /** Shared read-state semantics (`berry_protocol::read_state`). */
+    mergeReadStateJson?(currentJson: string | null, incomingJson: string): string
+    readStateEffectiveJson?(serverJson: string, pendingJson: string | null): string
+    rebaseQueuedReadIntentJson?(queuedJson: string, inFlightJson: string, responseJson: string): string
+    readIntentAfterConflictJson?(
+        rejectedJson: string,
+        authoritativeJson: string,
+        restoreJson: string | null,
+        attempts: number
+    ): string | null
+    ackReadStateJson?(currentJson: string, readRevision: number, expectedVersion: number | null): string
 }
 
 let wasmSemantics: WasmSemantics | null = null

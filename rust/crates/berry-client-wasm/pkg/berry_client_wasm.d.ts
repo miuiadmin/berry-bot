@@ -105,6 +105,11 @@ export class BerryCoreWasm {
 }
 
 /**
+ * The hub's `read` acknowledgement transition: `{state, changed}`.
+ */
+export function ackReadStateJson(current_json: string, read_revision: number, expected_version?: number | null): string;
+
+/**
  * Berry API version (`berry-protocol::API_VERSION`).
  */
 export function apiVersion(): number;
@@ -150,6 +155,11 @@ export function groupSessionMachinesJson(groups_json: string): string;
 export function groupSessionsJson(rows_json: string, sort: string, active_first: boolean, archiving_json: string, reopening_json: string): string;
 
 /**
+ * Merge an authoritative read state into the held one (highest version wins).
+ */
+export function mergeReadStateJson(current_json: string | null | undefined, incoming_json: string): string;
+
+/**
  * Row ids kept by `prepareSidebarSessions`.
  */
 export function prepareSidebarSessionsJson(rows_json: string, selected?: string | null): string;
@@ -158,6 +168,23 @@ export function prepareSidebarSessionsJson(rows_json: string, selected?: string 
  * Berry protocol version (`berry-protocol::PROTOCOL_VERSION`).
  */
 export function protocolVersion(): number;
+
+/**
+ * What to do after a conflict (409) carrying the authoritative state:
+ * `null` drops the intent, otherwise `{intent, attempts}`.
+ */
+export function readIntentAfterConflictJson(rejected_json: string, authoritative_json: string, restore_json: string | null | undefined, attempts: number): string | undefined;
+
+/**
+ * The state a page shows: authoritative state + a queued intent applied.
+ */
+export function readStateEffectiveJson(server_json: string, pending_json?: string | null): string;
+
+/**
+ * A queued read-state intent rebased on an acknowledged state of an
+ * in-flight request.
+ */
+export function rebaseQueuedReadIntentJson(queued_json: string, in_flight_json: string, response_json: string): string;
 
 /**
  * `{unread, attention}` for one session summary (K1-1/K1-2).
@@ -209,6 +236,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_berrycorewasm_free: (a: number, b: number) => void;
+    readonly ackReadStateJson: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly apiVersion: () => number;
     readonly attachedJobClaimJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly berrycorewasm_appendLocalUserMessage: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
@@ -232,8 +260,12 @@ export interface InitOutput {
     readonly filterWorkingSessionsJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly groupSessionMachinesJson: (a: number, b: number) => [number, number, number, number];
     readonly groupSessionsJson: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number, number];
+    readonly mergeReadStateJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly prepareSidebarSessionsJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly protocolVersion: () => number;
+    readonly readIntentAfterConflictJson: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
+    readonly readStateEffectiveJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly rebaseQueuedReadIntentJson: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly sessionAttentionJson: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
     readonly sessionDedupKeyJson: (a: number, b: number) => [number, number, number, number];
     readonly sessionInProgressJson: (a: number, b: number, c: number) => [number, number, number, number];

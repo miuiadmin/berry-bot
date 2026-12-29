@@ -2,6 +2,7 @@
 /* eslint-disable */
 export const memory: WebAssembly.Memory;
 export const __wbg_berrycorewasm_free: (a: number, b: number) => void;
+export const ackReadStateJson: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
 export const apiVersion: () => number;
 export const attachedJobClaimJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const berrycorewasm_appendLocalUserMessage: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
@@ -25,8 +26,12 @@ export const filterSessionsStatusJson: (a: number, b: number, c: number, d: numb
 export const filterWorkingSessionsJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const groupSessionMachinesJson: (a: number, b: number) => [number, number, number, number];
 export const groupSessionsJson: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number, number];
+export const mergeReadStateJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const prepareSidebarSessionsJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const protocolVersion: () => number;
+export const readIntentAfterConflictJson: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
+export const readStateEffectiveJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+export const rebaseQueuedReadIntentJson: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
 export const sessionAttentionJson: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
 export const sessionDedupKeyJson: (a: number, b: number) => [number, number, number, number];
 export const sessionInProgressJson: (a: number, b: number, c: number) => [number, number, number, number];

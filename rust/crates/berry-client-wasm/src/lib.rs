@@ -23,6 +23,7 @@
 //! so its logic can be unit-tested with `cargo test -p berry-client-wasm`.
 
 pub mod core;
+pub mod read_state;
 pub mod semantics;
 
 pub use core::{BerryCore, CoreError};
@@ -408,6 +409,67 @@ mod web {
         now: f64,
     ) -> Result<String, JsValue> {
         crate::semantics::bucket_running_sessions_json(rows_json, mode, now as i64)
+            .map_err(to_js_msg)
+    }
+
+    /// Merge an authoritative read state into the held one (highest version wins).
+    #[wasm_bindgen(js_name = mergeReadStateJson)]
+    pub fn merge_read_state_json(
+        current_json: Option<String>,
+        incoming_json: &str,
+    ) -> Result<String, JsValue> {
+        crate::read_state::merge_read_state_json(current_json.as_deref(), incoming_json)
+            .map_err(to_js_msg)
+    }
+
+    /// The state a page shows: authoritative state + a queued intent applied.
+    #[wasm_bindgen(js_name = readStateEffectiveJson)]
+    pub fn read_state_effective_json(
+        server_json: &str,
+        pending_json: Option<String>,
+    ) -> Result<String, JsValue> {
+        crate::read_state::read_state_effective_json(server_json, pending_json.as_deref())
+            .map_err(to_js_msg)
+    }
+
+    /// A queued read-state intent rebased on an acknowledged state of an
+    /// in-flight request.
+    #[wasm_bindgen(js_name = rebaseQueuedReadIntentJson)]
+    pub fn rebase_queued_read_intent_json(
+        queued_json: &str,
+        in_flight_json: &str,
+        response_json: &str,
+    ) -> Result<String, JsValue> {
+        crate::read_state::rebase_queued_intent_json(queued_json, in_flight_json, response_json)
+            .map_err(to_js_msg)
+    }
+
+    /// What to do after a conflict (409) carrying the authoritative state:
+    /// `null` drops the intent, otherwise `{intent, attempts}`.
+    #[wasm_bindgen(js_name = readIntentAfterConflictJson)]
+    pub fn read_intent_after_conflict_json(
+        rejected_json: &str,
+        authoritative_json: &str,
+        restore_json: Option<String>,
+        attempts: f64,
+    ) -> Result<Option<String>, JsValue> {
+        crate::read_state::read_intent_after_conflict_json(
+            rejected_json,
+            authoritative_json,
+            restore_json.as_deref(),
+            attempts,
+        )
+        .map_err(to_js_msg)
+    }
+
+    /// The hub's `read` acknowledgement transition: `{state, changed}`.
+    #[wasm_bindgen(js_name = ackReadStateJson)]
+    pub fn ack_read_state_json(
+        current_json: &str,
+        read_revision: f64,
+        expected_version: Option<f64>,
+    ) -> Result<String, JsValue> {
+        crate::read_state::ack_read_state_json(current_json, read_revision, expected_version)
             .map_err(to_js_msg)
     }
 }

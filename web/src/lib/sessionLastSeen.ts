@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import type { SessionReadState, SessionReadStateRequest } from '@berry/protocol'
 import { EMPTY_READ_STATE, mergeReadState } from '@/lib/protocolLite'
+import { effectiveReadState, intentOfRequest, readIntentAfterConflict, rebaseQueuedReadIntent, requestOfIntent } from '@/lib/readStateRules'
 import { randomId } from '@/lib/randomId'
 import { relieveStoragePressure } from '@/lib/storagePressure'
 
@@ -116,12 +117,7 @@ function notify(): void {
 function effective(entry?: Entry, incoming?: SessionReadState): SessionReadState {
     const pending = entry?.pending?.request
     const state = mergeReadState(entry?.server, incoming) ?? EMPTY_READ_STATE
-    if (!pending) return state
-    return {
-        ...state,
-        readRevision: pending.type === 'read' ? Math.max(state.readRevision, pending.readRevision) : state.readRevision,
-        manualUnread: pending.expectedVersion === state.version ? pending.type === 'unread' : state.manualUnread
-    }
+    return effectiveReadState(state, pending ? intentOfRequest(pending) : null)
 }
 
 /** Scope includes the authenticated namespace; never re-use another hub's outbox. */
@@ -186,15 +182,20 @@ export async function flushSessionReadState(): Promise<void> {
                         request: { ...current.pending.request, expectedVersion: response.readState.version }
                     }
                 } else if (current.pending?.id === pending.id) delete current.pending
-                else if (current.pending?.request.expectedVersion === pending.request.expectedVersion
-                    && response.readState.version > pending.request.expectedVersion
-                    && response.readState.manualUnread === (pending.request.type === 'unread')) {
+                else if (current.pending) {
                     // A newer local intent follows our own acknowledged write.
-                    // The version is opaque — an epoch anchor or a foreign write
-                    // can step it by more than one — so rebase on what the hub
-                    // answered, never on `expectedVersion + 1`. Do not rebase
+                    // The shared rule rebases it on the version the hub answered
+                    // (the opaque version can step by more than one) and never
                     // across another client's manual-unread change.
-                    current.pending.request.expectedVersion = response.readState.version
+                    const queued = intentOfRequest(current.pending.request)
+                    const rebased = rebaseQueuedReadIntent(
+                        queued,
+                        intentOfRequest(pending.request),
+                        response.readState
+                    )
+                    if (rebased.expectedVersion !== queued.expectedVersion) {
+                        current.pending.request = requestOfIntent(rebased)
+                    }
                 }
                 store[id] = current
                 if (!save(store, key)) failed = true
@@ -211,24 +212,24 @@ export async function flushSessionReadState(): Promise<void> {
                         try {
                             const body = JSON.parse(failure.body ?? '{}') as { readState?: SessionReadState }
                             current.server = mergeReadState(current.server, body.readState)!
-                            const fallback = current.pending.onUnreadConflict
                             const observed = current.pending
-                            if (failure.status === 409 && body.readState && !current.server.manualUnread) {
-                                // An older hub rejects a read whose expectedVersion it does not
-                                // recognise (a version that stepped by more than one, or an
-                                // epoch anchor). The read is still what the page observed: ask
-                                // again from the authoritative version, a bounded number of times.
-                                if (observed.request.type === 'read'
-                                    && observed.request.readRevision > current.server.readRevision
-                                    && (observed.attempts ?? 0) < 2) {
-                                    restore = {
-                                        type: 'read',
-                                        readRevision: observed.request.readRevision,
-                                        expectedVersion: body.readState.version
-                                    }
-                                    retryAttempts = (observed.attempts ?? 0) + 1
-                                } else if (fallback && fallback.readRevision > current.server.readRevision) {
-                                    restore = fallback
+                            if (failure.status === 409 && body.readState) {
+                                // The shared conflict rule: a monotonic read is asked
+                                // again from the authoritative version (bounded); an
+                                // explicit clear is restored when the hub shows no
+                                // manual flag; a newer manual choice refuses it.
+                                const restoreIntent = observed.onUnreadConflict
+                                    ? intentOfRequest(observed.onUnreadConflict)
+                                    : null
+                                const outcome = readIntentAfterConflict(
+                                    intentOfRequest(observed.request),
+                                    current.server,
+                                    restoreIntent,
+                                    observed.attempts ?? 0
+                                )
+                                if (outcome) {
+                                    restore = requestOfIntent(outcome.intent) as ReadRequest
+                                    retryAttempts = outcome.attempts
                                 }
                             }
                         } catch { /* a removed/replaced session has no read state */ }
