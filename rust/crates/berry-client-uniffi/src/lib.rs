@@ -680,6 +680,22 @@ fn notification_parts(notification: &ClientNotification) -> (String, String) {
             "error".to_string(),
             json!({ "message": message }).to_string(),
         ),
+        ClientNotification::Event { .. } => (
+            "event".to_string(),
+            serde_json::to_string(notification).unwrap_or_else(|_| "null".to_string()),
+        ),
+        ClientNotification::SessionsChanged { .. } => (
+            "sessions_changed".to_string(),
+            serde_json::to_string(notification).unwrap_or_else(|_| "null".to_string()),
+        ),
+        ClientNotification::BotsChanged { .. } => (
+            "bots_changed".to_string(),
+            serde_json::to_string(notification).unwrap_or_else(|_| "null".to_string()),
+        ),
+        ClientNotification::ScopeSubscribed { .. } => (
+            "scope_subscribed".to_string(),
+            serde_json::to_string(notification).unwrap_or_else(|_| "null".to_string()),
+        ),
     }
 }
 
