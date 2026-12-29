@@ -2126,12 +2126,14 @@ fn session_runner(
         runner =
             runner.with_turn_timeout(Some(Duration::from_millis(shared.config.turn_timeout_ms)));
     }
-    if shared.config.turn_stall_ms > 0 {
-        runner = runner.with_turn_stall(
-            Some(Duration::from_millis(shared.config.turn_stall_ms)),
-            DEFAULT_STALL_MAX_NOTICES,
-        );
-    }
+    // D7 (S-06 / A-04): explicitly pass `None` when `turn_stall_ms == 0` so
+    // `TurnRunner::new`'s default 180s watcher is actually disabled and Hub
+    // remains the single stall authority (no dual notices).
+    runner = runner.with_turn_stall(
+        (shared.config.turn_stall_ms > 0)
+            .then(|| Duration::from_millis(shared.config.turn_stall_ms)),
+        DEFAULT_STALL_MAX_NOTICES,
+    );
     if shared.config.stream_hold_ms > 0 {
         runner = runner.with_stream_hold(Duration::from_millis(shared.config.stream_hold_ms));
     }

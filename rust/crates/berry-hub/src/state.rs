@@ -337,6 +337,10 @@ pub struct AppState {
     pub mcp_approvals: Arc<std::sync::Mutex<HashMap<(String, String), i64>>>,
     /// Sliding 1-hour peer-spawn timestamps per parent session (P0 S-02 / A-02 quota).
     pub peer_spawn_history: Arc<std::sync::Mutex<HashMap<String, Vec<i64>>>>,
+    /// Per-session last visible turn progress timestamp (ms, D7 / S-06 / A-04).
+    /// Updated only on user-visible output/tool/plan events — NEVER reset by
+    /// thinking-only deltas or usage ticks so thinking loops trigger stall watch.
+    pub last_visible_progress: Arc<std::sync::Mutex<HashMap<String, i64>>>,
     /// Each session's namespace as the hub last saw it (in memory): a journal
     /// event knows its session, not its namespace.
     pub session_namespaces: Arc<RwLock<HashMap<String, String>>>,
@@ -433,6 +437,7 @@ impl AppState {
             runner_handshakes: Arc::new(std::sync::Mutex::new(HashMap::new())),
             mcp_approvals: Arc::new(std::sync::Mutex::new(HashMap::new())),
             peer_spawn_history: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            last_visible_progress: Arc::new(std::sync::Mutex::new(HashMap::new())),
             session_namespaces: Arc::new(RwLock::new(HashMap::new())),
             next_sub_id: Arc::new(AtomicU64::new(1)),
             next_conn_id: Arc::new(AtomicU64::new(1)),
@@ -621,6 +626,68 @@ impl AppState {
         }
         list.push(now);
         true
+    }
+
+    /// Whether `payload` counts as visible turn progress under D7 (S-06 / A-04).
+    /// Thinking-only deltas, thinking usage ticks, and background churn do NOT
+    /// reset the stall clock.
+    pub fn is_visible_progress_payload(payload: &berry_protocol::BerryEventPayload) -> bool {
+        use berry_protocol::BerryEventPayload as P;
+        matches!(
+            payload,
+            P::TurnStarted { .. }
+                | P::MessageDelta { .. }
+                | P::MessageSettled { .. }
+                | P::ToolStarted { .. }
+                | P::ToolOutput { .. }
+                | P::ToolDiff { .. }
+                | P::ToolCompleted { .. }
+                | P::ToolCancelled { .. }
+                | P::PlanUpdated { .. }
+                | P::GoalUpdated { .. }
+                | P::PermissionRequested { .. }
+                | P::QuestionRequested { .. }
+                | P::SubagentStarted { .. }
+                | P::SubagentUpdated { .. }
+                | P::SubagentCompleted { .. }
+                | P::WorkflowStarted { .. }
+                | P::WorkflowUpdated { .. }
+                | P::WorkflowCompleted { .. }
+        )
+    }
+
+    /// Update (or clear on `TurnEnded`) the per-session visible-progress clock.
+    pub fn record_visible_progress(
+        &self,
+        session_id: &str,
+        payload: &berry_protocol::BerryEventPayload,
+        timestamp_ms: i64,
+    ) {
+        if matches!(payload, berry_protocol::BerryEventPayload::TurnEnded { .. }) {
+            self.last_visible_progress
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(session_id);
+            return;
+        }
+        if Self::is_visible_progress_payload(payload) {
+            let mut guard = self
+                .last_visible_progress
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let entry = guard.entry(session_id.to_string()).or_insert(timestamp_ms);
+            if timestamp_ms > *entry {
+                *entry = timestamp_ms;
+            }
+        }
+    }
+
+    pub fn last_visible_progress_at(&self, session_id: &str) -> Option<i64> {
+        self.last_visible_progress
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(session_id)
+            .copied()
     }
 
     /// Note the prompt handed out under `turn_id`, until its `turn.started`
@@ -1060,5 +1127,32 @@ mod drain_lease_tests {
         };
         assert!(!active, "expired drain lease must not hold prompts");
         assert!(leases.lock().unwrap().is_empty(), "stale lease evicted");
+    }
+
+    #[test]
+    fn thinking_only_events_do_not_count_as_visible_progress() {
+        use berry_protocol::BerryEventPayload as P;
+        let thinking: P = serde_json::from_value(serde_json::json!({
+            "type": "thinking.delta",
+            "stream": {"streamId": "s1", "kind": "reasoning"},
+            "delta": "hmm",
+            "offset": 0
+        }))
+        .unwrap();
+        let usage_thinking: P = serde_json::from_value(serde_json::json!({
+            "type": "usage.thinking",
+            "tokens": 100
+        }))
+        .unwrap();
+        let msg: P = serde_json::from_value(serde_json::json!({
+            "type": "message.delta",
+            "stream": {"streamId": "m1", "kind": "text"},
+            "delta": "hello",
+            "offset": 0
+        }))
+        .unwrap();
+        assert!(!AppState::is_visible_progress_payload(&thinking));
+        assert!(!AppState::is_visible_progress_payload(&usage_thinking));
+        assert!(AppState::is_visible_progress_payload(&msg));
     }
 }

@@ -26,8 +26,8 @@ use crate::state::{AppState, now_ms};
 
 /// How often the alerts look.
 pub const TICK: Duration = Duration::from_secs(60);
-/// A runner offline longer than this alerts.
-pub const RUNNER_OFFLINE_MS: i64 = 2 * 60 * 1000;
+/// A runner offline longer than this alerts (D12: 60s startup/reconnect grace).
+pub const RUNNER_OFFLINE_MS: i64 = 60 * 1000;
 /// A prompt in `dispatched` this long with its turn never started alerts.
 pub const PROMPT_UNTAKEN_MS: i64 = 2 * 60 * 1000;
 /// Events may land in MySQL at most this far after their timestamp.

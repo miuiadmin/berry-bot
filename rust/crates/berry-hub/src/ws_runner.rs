@@ -237,11 +237,14 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
     // re-queued when it reconnects).
     let mut last_rx = Instant::now();
     let ping_period = Duration::from_secs(5);
-    // Runners heartbeat every 15 s; a loaded runner can be late by a few
-    // seconds, and a runner from an older build does not answer hub.ping. 45 s
-    // is three heartbeats — still a quick verdict on a dead socket, without
-    // dropping a live busy runner (which would re-queue its prompts).
-    let silence_limit = Duration::from_secs(45);
+    // Runners heartbeat every 15 s; configurable via `BERRY_RUNNER_SILENCE_LIMIT_SECS`
+    // (default 45 s = three heartbeats, clamped 15..=300 s; owner-13 / A-05).
+    let silence_secs: u64 = std::env::var("BERRY_RUNNER_SILENCE_LIMIT_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(|s| s.clamp(15, 300))
+        .unwrap_or(45);
+    let silence_limit = Duration::from_secs(silence_secs);
     let mut ping = interval_at(Instant::now() + ping_period, ping_period);
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut app_shutdown = state.shutdown.subscribe();
@@ -1258,6 +1261,11 @@ async fn handle_events(
                 // The prompt was taken: the conversation it carried is told.
                 crate::session_ops::forget_seed(state, &session_id).await;
             }
+            state.record_visible_progress(
+                &session_id,
+                &outcome.event.payload,
+                outcome.event.timestamp,
+            );
             match &outcome.event.payload {
                 BerryEventPayload::TurnStarted { .. } | BerryEventPayload::TurnEnded { .. } => {
                     let kind = if matches!(

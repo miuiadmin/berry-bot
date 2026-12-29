@@ -282,7 +282,8 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 | `BERRY_VAPID_PRIVATE_KEY` | 未设禁用 | Web Push 的签名私钥（32 字节，base64url 无填充；公钥由它导出）。未设：中枢不发 Web Push，`GET /api/v1/push/key` 答 404 `push_not_configured`。 |
 | `BERRY_VAPID_SUBJECT` | `mailto:admin@berry.ucyy.cn` | Web Push 签名里的联系地址。 |
 | `BERRY_SESSION_TASKS_TICK_MS` | `5000` | 会话任务调度器的间隔；`0` 关掉调度器（任务和记录仍在，只是不再发出，见 §3.3）。 |
-| `BERRY_HUB_TURN_STALL_MS` | `360000` | 中枢替没自带表的 runner 说「回合开着但沉默」的阈值（runner 自己的三分钟的两倍）；`0` 关掉（`protocol-v1.md` §25）。 |
+| `BERRY_HUB_TURN_STALL_MS` | `360000` | 中枢单一沉默权威（D7）：仅统计可见进展（非 thinking-only / usage），超时发提示并走 `NoServerChan` 告警；`0` 关掉（`protocol-v1.md` §25）。 |
+| `BERRY_RUNNER_SILENCE_LIMIT_SECS` | `45` | 中枢判定 runner WS 静默断开的超时秒数（范围 `15..=300`；默认 45s = 3 次心跳）。 |
 | `BERRY_HUB_AUTO_TITLE_PER_TURN` | 开 | Claude 通过 `change_title` 改标题的规则：开 = 每轮结束前改写成当前任务（旧中枢当时的设置）；`0/false/off/no` = 只在目标明显变化时改一次。随 prompt 带给 runner（见 §3.9）。 |
 | `RUST_LOG` | `info` | tracing `EnvFilter`。 |
 
@@ -317,7 +318,7 @@ CLI 参数（`--hub` / `--token` / `--machine-id` / `--agent` / `--cwd` / `--hea
 |---|---|---|
 | `BERRY_RUNNER_STATE_DIR` | 未设不持久化 | runner 状态目录（session 绑定/native session id 等以文件保存；设置后跨进程恢复，rewind/clear 必须清对应缓存，见 §3.17）。 |
 | `BERRY_RUNNER_TURN_TIMEOUT_MS` | `14400000`（4h） | 单回合硬超时（非 0 时生效）；不要用短超时掩盖生命周期状态机缺失。 |
-| `BERRY_RUNNER_TURN_STALL_MS` | `180000`（3min） | runner 本地沉默提示阈值（`0` 关闭；每 5min 重复至上限）。 |
+| `BERRY_RUNNER_TURN_STALL_MS` | `0`（关闭） | runner 本地沉默提示阈值（D7 默认 `0` 关闭，由中枢单一判定；设 `>0` 时每 5min 重复至上限）。 |
 | `BERRY_RUNNER_STREAM_HOLD_MS` | `100` | 流式 delta 合并窗口（`0` 关闭，见 §3.18）。 |
 | `BERRY_RUNNER_MAX_CONCURRENT_TURNS` | `8` | 单 runner 并发回合上限。 |
 | `BERRY_RUNNER_UPGRADE_TICK_MS` | `120000` | hub 驱动 runner 升级检查周期。 |

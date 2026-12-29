@@ -152,11 +152,14 @@ async fn say_if_quiet(
     let waiting_on_person = !crate::queue::pending_requests(state, session_id)
         .await
         .is_empty();
+    // D7 (S-06 / A-04): measure silence from last *visible* turn progress
+    // (never reset by thinking-only deltas or usage ticks), falling back to
+    // `turn.started_at_ms` so thinking loops cannot mask a stalled turn.
     let quiet = Quiet {
         started: turn.started,
         waiting_on_person,
         turn_started_at_ms: turn.started_at_ms,
-        last_event_at_ms: session.last_event_at,
+        last_event_at_ms: state.last_visible_progress_at(session_id),
         turn_id,
     };
     let Some(silent_ms) = due(
@@ -171,6 +174,7 @@ async fn say_if_quiet(
     };
     let last = said + 1 >= STALL_MAX_NOTICES;
     let agent = agent_label(session.agent.as_deref().unwrap_or_default());
+    let notice_text = stall_notice(&agent, silent_ms, last);
     let mut event = crate::queue::build_hub_event(
         session_id,
         "notice",
@@ -179,7 +183,7 @@ async fn say_if_quiet(
             severity: Some("warning".into()),
             title: None,
             description: None,
-            message: Some(stall_notice(&agent, silent_ms, last)),
+            message: Some(notice_text.clone()),
             code: Some(STALL_CODE.into()),
             source: Some("hub".into()),
             data: None,
@@ -197,6 +201,16 @@ async fn say_if_quiet(
                 line = said + 1,
                 "a turn is still open and quiet; the hub says so"
             );
+            // Owner-6 / D7: alert via NoServerChan (Telegram/Webhook) without
+            // spending ServerChan's emergency outage quota.
+            if let Some(notifier) = &state.notifier {
+                notifier.notify_text_detached(
+                    crate::notify::Sinks::NoServerChan,
+                    "turn.stalled",
+                    &format!("Turn stalled ({agent})"),
+                    &format!("[{session_id}] {notice_text}"),
+                );
+            }
             true
         }
         Err(err) => {
