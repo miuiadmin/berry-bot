@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from 'react'
 import { recordWebDiagnostic } from '@/lib/webDiagnostics'
 
 const MIN_RENDER_MS = 25
+const MAX_RENDER_MS = 60_000
 
 /**
  * Report a heavy component render as `name` when render + commit (and the
@@ -39,14 +40,17 @@ export function useRenderTiming(
         const commitMs = Math.round(now - startedAt)
         const minMs = optionsRef.current.minMs ?? MIN_RENDER_MS
         const attrs = attributesRef.current?.() ?? {}
-        if (commitMs >= minMs) {
+        if (commitMs >= minMs && commitMs < MAX_RENDER_MS) {
             recordWebDiagnostic(name, commitMs, { ...attrs, phase: 'commit' })
         }
         if (optionsRef.current.frame === false || typeof requestAnimationFrame !== 'function') return
         const frame = requestAnimationFrame(() => {
             const frameNow = typeof performance !== 'undefined' ? performance.now() : Date.now()
             const frameMs = Math.round(frameNow - startedAt)
-            if (frameMs >= minMs) {
+            // A tab suspended between commit and its next frame reports the
+            // whole suspension as one frame (minutes); those are not jank.
+            const visible = typeof document === 'undefined' || document.visibilityState === 'visible'
+            if (visible && frameMs >= minMs && frameMs < MAX_RENDER_MS) {
                 recordWebDiagnostic(name, frameMs, { ...attrs, phase: 'frame' })
             }
         })

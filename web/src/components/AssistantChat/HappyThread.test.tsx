@@ -403,7 +403,8 @@ describe('ThreadMessagesById', () => {
 describe('thread render window helpers', () => {
     it('starts at the tail window unless the thread is short', () => {
         expect(initialThreadRenderStart(0)).toBe(0)
-        expect(initialThreadRenderStart(10)).toBe(0)
+        expect(initialThreadRenderStart(10, 20)).toBe(0)
+        expect(initialThreadRenderStart(THREAD_RENDER_WINDOW_ROWS)).toBe(0)
         expect(initialThreadRenderStart(100, 60)).toBe(40)
     })
 
