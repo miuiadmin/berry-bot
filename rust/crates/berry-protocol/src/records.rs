@@ -232,6 +232,82 @@ pub struct ToolCallRecord {
     pub meta: Option<Value>,
 }
 
+impl ToolCallRecord {
+    /// Fold a later reading of the same call into this one (MF-07).
+    ///
+    /// One rule for every field, shared by the store projection, the client
+    /// state machine and the hub transcript: an optional field the later
+    /// record carries replaces the one held; a field it leaves out (`None`)
+    /// keeps what was known. `status` only moves forward — a lagging
+    /// `in_progress` never reopens a settled call — and `kind` is only
+    /// replaced when the later record names one.
+    pub fn merge_from(&mut self, incoming: &ToolCallRecord) {
+        if !incoming.call_id.is_empty() {
+            self.call_id = incoming.call_id.clone();
+        }
+        macro_rules! take {
+            ($($field:ident),+ $(,)?) => {
+                $(if incoming.$field.is_some() { self.$field = incoming.$field.clone(); })+
+            };
+        }
+        take!(
+            native_call_id,
+            native_name,
+            name,
+            title,
+            scope,
+            input,
+            output,
+            changes,
+            progress,
+            exit_code,
+            error,
+            status_detail,
+            locations,
+            parent_item_id,
+            agent_id,
+            ordinal,
+            process_id,
+            duration_ms,
+            started_at,
+            completed_at,
+            command_actions,
+            source,
+            plugin_id,
+            script_path,
+            server,
+            environment_id,
+            namespace,
+            read_only_hint,
+            output_offset,
+            structured_output,
+            meta,
+        );
+        if incoming.kind != ToolKind::Other {
+            self.kind = incoming.kind.clone();
+        }
+        if status_rank(&incoming.status) >= status_rank(&self.status)
+            && incoming.status != ToolStatus::Pending
+        {
+            self.status = incoming.status.clone();
+        }
+    }
+}
+
+/// How far along a tool call status is: a later reading at the same or a
+/// higher rank replaces the held one.
+fn status_rank(status: &ToolStatus) -> u8 {
+    match status {
+        ToolStatus::Pending => 0,
+        ToolStatus::InProgress | ToolStatus::AwaitingApproval => 1,
+        ToolStatus::Completed
+        | ToolStatus::Failed
+        | ToolStatus::Cancelled
+        | ToolStatus::Interrupted
+        | ToolStatus::Unverifiable => 2,
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Plans
 // ---------------------------------------------------------------------------
@@ -345,6 +421,94 @@ pub struct GoalRecord {
     pub blocked_code: Option<String>,
 }
 
+impl GoalRecord {
+    /// Fold a later goal reading into this one (MF-07): a provider's partial
+    /// goal update no longer wipes the budget/checks a hub or an earlier
+    /// reading set — fields the later record leaves out keep their value.
+    pub fn merge_from(&mut self, incoming: &GoalRecord) {
+        if !incoming.goal_id.is_empty() {
+            self.goal_id = incoming.goal_id.clone();
+        }
+        if !incoming.objective.is_empty() {
+            self.objective = incoming.objective.clone();
+        }
+        if incoming.status != GoalStatus::default() {
+            self.status = incoming.status;
+        }
+        macro_rules! take {
+            ($($field:ident),+ $(,)?) => {
+                $(if incoming.$field.is_some() { self.$field = incoming.$field.clone(); })+
+            };
+        }
+        take!(
+            thread_id,
+            turn_id,
+            origin,
+            confidence,
+            token_budget,
+            tokens_used,
+            time_used_seconds,
+            iterations,
+            last_reason,
+            checks,
+            last_check,
+            created_at,
+            updated_at,
+            native_ref,
+            rounds_started,
+            max_rounds,
+            revision,
+            blocked_code,
+        );
+    }
+}
+
+impl BackgroundTaskRecord {
+    /// Fold a later reading of the task into this one (MF-07).
+    pub fn merge_from(&mut self, incoming: &BackgroundTaskRecord) {
+        if !incoming.task_id.is_empty() {
+            self.task_id = incoming.task_id.clone();
+        }
+        if !incoming.kind.is_empty() {
+            self.kind = incoming.kind.clone();
+        }
+        if !incoming.status.is_empty() {
+            self.status = incoming.status.clone();
+        }
+        macro_rules! take {
+            ($($field:ident),+ $(,)?) => {
+                $(if incoming.$field.is_some() { self.$field = incoming.$field.clone(); })+
+            };
+        }
+        take!(
+            session_id,
+            turn_id,
+            label,
+            description,
+            command,
+            awaited,
+            needs_user_action,
+            parent_task_id,
+            native_item_id,
+            tool_call_id,
+            exit_code,
+            output_path,
+            stoppable,
+            started_at,
+            settled_at,
+            provenance,
+            confidence,
+            run_id,
+            tokens,
+            last_output_at,
+            native_kind,
+            progress,
+            result,
+            cause,
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Workflows and subagents
 // ---------------------------------------------------------------------------
@@ -436,6 +600,48 @@ pub struct WorkflowRecord {
     pub confidence: Option<String>,
     #[serde(default)]
     pub script_truncated: Option<bool>,
+}
+
+impl WorkflowRecord {
+    /// Fold a later reading of the workflow into this one (MF-07): optional
+    /// fields the later record carries replace, those it leaves out keep
+    /// their value; empty phase/agent lists never erase the ones held.
+    pub fn merge_from(&mut self, incoming: &WorkflowRecord) {
+        if !incoming.workflow_id.is_empty() {
+            self.workflow_id = incoming.workflow_id.clone();
+        }
+        if !incoming.status.is_empty() {
+            self.status = incoming.status.clone();
+        }
+        if !incoming.phases.is_empty() {
+            self.phases = incoming.phases.clone();
+        }
+        if !incoming.agents.is_empty() {
+            self.agents = incoming.agents.clone();
+        }
+        macro_rules! take {
+            ($($field:ident),+ $(,)?) => {
+                $(if incoming.$field.is_some() { self.$field = incoming.$field.clone(); })+
+            };
+        }
+        take!(
+            session_id,
+            turn_id,
+            name,
+            description,
+            background,
+            job_id,
+            return_value,
+            error,
+            script_path,
+            started_at,
+            updated_at,
+            completed_at,
+            provenance,
+            confidence,
+            script_truncated,
+        );
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
