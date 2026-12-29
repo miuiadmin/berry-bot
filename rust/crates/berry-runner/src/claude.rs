@@ -3363,10 +3363,22 @@ impl ClaudeAdapter {
                             let trimmed = line_buf.trim();
                             let mut control = false;
                             let mut result_seen = false;
+                            // What a CLI process says when it begins another turn in
+                            // the same process (e.g. it answers a queued background
+                            // notice first): the streamed answer or a second
+                            // `system/init`. Trailing harness frames after a `result`
+                            // (`command_lifecycle`, `system/status`, ...) are not.
+                            let mut new_turn_frame = false;
                             if trimmed.starts_with('{')
                                 && let Ok(frame) = serde_json::from_str::<Value>(trimmed)
                             {
-                                if str_at(&frame, "type") == Some("control_cancel_request") {
+                                let frame_type = str_at(&frame, "type");
+                                new_turn_frame = matches!(
+                                    frame_type,
+                                    Some("stream_event" | "assistant" | "user")
+                                ) || (frame_type == Some("system")
+                                    && str_at(&frame, "subtype") == Some("init"));
+                                if frame_type == Some("control_cancel_request") {
                                     control = true;
                                     let rid = str_at(&frame, "request_id")
                                         .unwrap_or_default()
@@ -3456,11 +3468,17 @@ impl ClaudeAdapter {
                                 stdin_close_at = Some(
                                     tokio::time::Instant::now() + RESULT_QUIET_BEFORE_CLOSE,
                                 );
-                            } else {
-                                // Anything else said after a result: the CLI
-                                // went on with a new turn, keep stdin open.
+                            } else if stdin_close_at.is_some() && new_turn_frame {
+                                // Another turn of the same process began: the
+                                // result closed only an earlier harness turn,
+                                // keep stdin open for this one.
                                 stdin_close_at = None;
                             }
+                            // A trailing harness frame after the result (the CLI
+                            // prints `command_lifecycle`; 2026-12-29) leaves the
+                            // armed quiet close standing: disarming on it made
+                            // every turn end by the 120s silence limit and the
+                            // session read "responding" long after the reply.
                             if seen_result {
                                 // After a result the attempt always has a
                                 // deadline: silence ends it (RESULT_SILENCE_LIMIT),

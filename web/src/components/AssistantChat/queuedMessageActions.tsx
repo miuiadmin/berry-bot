@@ -303,7 +303,10 @@ function useQueuedMessageActions(input: {
         const awaitingCancel = failed && sendIsAwaitingCancel(sessionId, localId)
         const sending = msg.status === 'sending'
         const hasLocalId = Boolean(msg.localId)
-        const hasServerEcho = hasLocalId ? msg.id !== msg.localId : true
+        // The hub stores a prompt under the id the client sent it with (id === localId)
+        // as soon as it has the row, so a differing id is not what says the row is the
+        // hub's: a numeric seq does (a row still only on this device has none).
+        const hasServerEcho = msg.seq != null || (hasLocalId ? msg.id !== msg.localId : true)
 
         const waitingForCompaction = msg.deliveryState === 'indeterminate'
             && compactionPendingMessageIds?.includes(localId) === true

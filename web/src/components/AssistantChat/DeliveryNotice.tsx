@@ -66,7 +66,10 @@ export function useDeliveryNotice(row?: DecryptedMessage, actions?: QueuedRowAct
     // read it for nineteen minutes behind a turn that was working the whole time). A steer is not a queued prompt.
     if (promptWait && !actions?.steerPending && !row.deliveryPending) return promptWaitNotice(promptWait, now)
     if (!waitExpired(wait, now)) return null
-    const unconfirmed = row.deliveryState === 'indeterminate' || row.deliveryPending || row.id === row.localId || actions?.steerPending
+    // A row the hub holds keeps its seq even when its id is the client's own
+    // (queued prompts are stored that way): only a row without one is still
+    // unconfirmed here.
+    const unconfirmed = row.deliveryState === 'indeterminate' || row.deliveryPending || row.seq == null || actions?.steerPending
     if (!unconfirmed) return { key: 'queuedMessages.awaitingPickup' }
     return { key: unsupported ? 'queuedMessages.deliveryUnsupported' : 'queuedMessages.verifyOutcome' }
 }
