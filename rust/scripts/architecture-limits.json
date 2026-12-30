@@ -5,7 +5,6 @@
     "rust/crates/berry-client-core/src/client.rs": 2600,
     "rust/crates/berry-client-core/src/state.rs": 3100,
     "rust/crates/berry-hub/src/bots.rs": 2000,
-    "rust/crates/berry-hub/src/http.rs": 2080,
     "rust/crates/berry-hub/src/model_catalog.rs": 2250,
     "rust/crates/berry-hub/src/model_catalog/plan.rs": 2100,
     "rust/crates/berry-hub/src/queue.rs": 2400,
