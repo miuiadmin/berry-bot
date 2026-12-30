@@ -131,6 +131,26 @@ pub const MAX_TELEMETRY_MAX_BATCH: u64 = 500;
 pub const DEFAULT_MAINTENANCE_DEFAULT_DAYS: u64 = 30;
 /// Default VAPID subject (`BERRY_VAPID_SUBJECT` unset): the contact every Web
 /// Push is signed for.
+/// Model relay (Track 3-C): time the hub waits for the gateway's first byte
+/// before failing a call (default 60 s; clamped 5 s..30 min).
+pub const DEFAULT_RELAY_FIRST_BYTE_TIMEOUT_MS: u64 = 60_000;
+/// Model relay: longest silence allowed once a stream started (default 300 s;
+/// clamped 1 s..1 h). Per-source overrides can be added later; a slow-thinking
+/// model may need a larger value.
+pub const DEFAULT_RELAY_STREAM_IDLE_TIMEOUT_MS: u64 = 300_000;
+/// Model relay: how long an already-started stream may keep running after the
+/// hub receives its stop signal (default 0 = end at once; clamped 0..10 min).
+pub const DEFAULT_RELAY_DRAIN_MS: u64 = 0;
+/// Model relay: idle lifetime of a session's relay token (default 12 h).
+pub const DEFAULT_RELAY_TOKEN_IDLE_MS: u64 = 12 * 60 * 60 * 1000;
+/// Model relay: scrub cloud infrastructure details from error response bodies
+/// (default on; see `sanitize_upstream_error_text`).
+pub const DEFAULT_RELAY_SCRUB_ERROR_BODIES: bool = true;
+/// Model relay: consecutive provider failures that open a source's circuit
+/// breaker (default 5; 0 disables the breaker).
+pub const DEFAULT_RELAY_BREAKER_FAILURES: u64 = 5;
+/// Model relay: how long an open circuit breaker refuses calls (default 30 s).
+pub const DEFAULT_RELAY_BREAKER_COOLDOWN_MS: u64 = 30_000;
 pub const DEFAULT_VAPID_SUBJECT: &str = "mailto:admin@berry.ucyy.cn";
 
 /// Web Push: what the hub signs its pushes with — `BERRY_VAPID_PRIVATE_KEY`
@@ -355,6 +375,21 @@ pub struct Config {
     /// days when the prune request carries neither `olderThanMs` nor `days`
     /// and `BERRY_RETENTION_DAYS` is 0 (G-13).
     pub maintenance_default_days: u64,
+    /// `BERRY_RELAY_FIRST_BYTE_TIMEOUT_MS` (default 60000; 5 s..30 min).
+    pub relay_first_byte_timeout_ms: u64,
+    /// `BERRY_RELAY_STREAM_IDLE_TIMEOUT_MS` (default 300000; 1 s..1 h).
+    pub relay_stream_idle_timeout_ms: u64,
+    /// `BERRY_RELAY_DRAIN_MS` (default 0 = end in-flight streams at once;
+    /// 0..10 min).
+    pub relay_drain_ms: u64,
+    /// `BERRY_RELAY_TOKEN_IDLE_MS` (default 12 h; 1 min..24 h).
+    pub relay_token_idle_ms: u64,
+    /// `BERRY_RELAY_SCRUB_ERROR_BODIES` (default on).
+    pub relay_scrub_error_bodies: bool,
+    /// `BERRY_RELAY_BREAKER_FAILURES` (default 5; 0 disables).
+    pub relay_breaker_failures: u64,
+    /// `BERRY_RELAY_BREAKER_COOLDOWN_MS` (default 30000; 1 s..1 h).
+    pub relay_breaker_cooldown_ms: u64,
 }
 
 impl fmt::Debug for Config {
@@ -615,6 +650,40 @@ impl Config {
             env_non_empty("BERRY_MAINTENANCE_DEFAULT_DAYS"),
             DEFAULT_MAINTENANCE_DEFAULT_DAYS,
         );
+        let relay_first_byte_timeout_ms = parse_non_negative_u64(
+            env_non_empty("BERRY_RELAY_FIRST_BYTE_TIMEOUT_MS"),
+            DEFAULT_RELAY_FIRST_BYTE_TIMEOUT_MS,
+        )
+        .clamp(5_000, 1_800_000);
+        let relay_stream_idle_timeout_ms = parse_non_negative_u64(
+            env_non_empty("BERRY_RELAY_STREAM_IDLE_TIMEOUT_MS"),
+            DEFAULT_RELAY_STREAM_IDLE_TIMEOUT_MS,
+        )
+        .clamp(1_000, 3_600_000);
+        let relay_drain_ms = parse_non_negative_u64(
+            env_non_empty("BERRY_RELAY_DRAIN_MS"),
+            DEFAULT_RELAY_DRAIN_MS,
+        )
+        .min(600_000);
+        let relay_token_idle_ms = parse_non_negative_u64(
+            env_non_empty("BERRY_RELAY_TOKEN_IDLE_MS"),
+            DEFAULT_RELAY_TOKEN_IDLE_MS,
+        )
+        .clamp(60_000, 86_400_000);
+        let relay_scrub_error_bodies = parse_on_off(
+            env_non_empty("BERRY_RELAY_SCRUB_ERROR_BODIES"),
+            DEFAULT_RELAY_SCRUB_ERROR_BODIES,
+        );
+        let relay_breaker_failures = parse_non_negative_u64(
+            env_non_empty("BERRY_RELAY_BREAKER_FAILURES"),
+            DEFAULT_RELAY_BREAKER_FAILURES,
+        )
+        .min(100);
+        let relay_breaker_cooldown_ms = parse_non_negative_u64(
+            env_non_empty("BERRY_RELAY_BREAKER_COOLDOWN_MS"),
+            DEFAULT_RELAY_BREAKER_COOLDOWN_MS,
+        )
+        .clamp(1_000, 3_600_000);
         Ok(Self {
             bind,
             mysql_url,
@@ -665,6 +734,13 @@ impl Config {
             bind_code_ttl_ms,
             telemetry_max_batch,
             maintenance_default_days,
+            relay_first_byte_timeout_ms,
+            relay_stream_idle_timeout_ms,
+            relay_drain_ms,
+            relay_token_idle_ms,
+            relay_scrub_error_bodies,
+            relay_breaker_failures,
+            relay_breaker_cooldown_ms,
         })
     }
 }
@@ -896,6 +972,13 @@ mod tests {
             bind_code_ttl_ms: DEFAULT_BIND_CODE_TTL_MS,
             telemetry_max_batch: DEFAULT_TELEMETRY_MAX_BATCH,
             maintenance_default_days: DEFAULT_MAINTENANCE_DEFAULT_DAYS,
+            relay_first_byte_timeout_ms: DEFAULT_RELAY_FIRST_BYTE_TIMEOUT_MS,
+            relay_stream_idle_timeout_ms: DEFAULT_RELAY_STREAM_IDLE_TIMEOUT_MS,
+            relay_drain_ms: DEFAULT_RELAY_DRAIN_MS,
+            relay_token_idle_ms: DEFAULT_RELAY_TOKEN_IDLE_MS,
+            relay_scrub_error_bodies: DEFAULT_RELAY_SCRUB_ERROR_BODIES,
+            relay_breaker_failures: DEFAULT_RELAY_BREAKER_FAILURES,
+            relay_breaker_cooldown_ms: DEFAULT_RELAY_BREAKER_COOLDOWN_MS,
         };
         let rendered = format!("{config:?}");
         assert!(!rendered.contains("runner-secret-ivory"), "{rendered}");

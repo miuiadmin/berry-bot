@@ -149,12 +149,15 @@ struct MintedToken {
     token: String,
     gateways: Vec<String>,
     machine_id: String,
+    namespace: String,
 }
 
 pub struct ModelCatalog {
     store: Store,
     cipher: Arc<KeyCipher>,
     public_url: Option<String>,
+    /// Idle lifetime of a session's relay token (`BERRY_RELAY_TOKEN_IDLE_MS`).
+    token_idle_ms: i64,
     inner: RwLock<Arc<Snapshot>>,
     /// The newest token of each live session, for re-use while it covers
     /// what is asked (lost on restart; the stored hashes stay good).
@@ -209,6 +212,7 @@ impl ModelCatalog {
             store,
             cipher,
             public_url: public_url.map(|url| url.trim().trim_end_matches('/').to_string()),
+            token_idle_ms: i64::try_from(RELAY_TOKEN_IDLE_MS).unwrap_or(43_200_000),
             inner: RwLock::new(Arc::new(Snapshot::default())),
             minted: Mutex::new(HashMap::new()),
             reachability: Mutex::new(Reachability::default()),
@@ -320,6 +324,12 @@ impl ModelCatalog {
 
     pub fn cipher(&self) -> &KeyCipher {
         &self.cipher
+    }
+
+    /// Set the relay token idle lifetime (`BERRY_RELAY_TOKEN_IDLE_MS`).
+    pub fn with_token_idle_ms(mut self, ms: u64) -> Self {
+        self.token_idle_ms = i64::try_from(ms.clamp(60_000, 86_400_000)).unwrap_or(43_200_000);
+        self
     }
 
     /// `<public url>/api/v1/relay`: what a session's agent is pointed at.
@@ -929,7 +939,7 @@ impl ModelCatalog {
             .await?;
         let tokens = self
             .store
-            .prune_relay_tokens(now - RELAY_TOKEN_IDLE_MS)
+            .prune_relay_tokens(now - self.token_idle_ms)
             .await?;
         Ok((calls, tokens))
     }
@@ -1625,7 +1635,7 @@ impl ModelCatalog {
                 url_base,
                 token: current.token.clone(),
                 sources: current.gateways.clone(),
-                expires_at: now + RELAY_TOKEN_IDLE_MS,
+                expires_at: now + self.token_idle_ms,
             });
         }
         let mut bytes = [0u8; 24];
@@ -1649,6 +1659,7 @@ impl ModelCatalog {
                 token: token.clone(),
                 gateways: wanted.clone(),
                 machine_id: machine_id.to_string(),
+                namespace: namespace.to_string(),
             },
         );
         drop(minted);
@@ -1673,7 +1684,7 @@ impl ModelCatalog {
             url_base,
             token,
             sources: wanted,
-            expires_at: now + RELAY_TOKEN_IDLE_MS,
+            expires_at: now + self.token_idle_ms,
         })
     }
 
@@ -1683,13 +1694,33 @@ impl ModelCatalog {
         let hash = sha256_hex(token.trim().as_bytes());
         let row = self.store.relay_token_by_hash(&hash).await.ok()??;
         let now = now_ms();
-        if row.revoked_at.is_some() || now - row.last_used_at > RELAY_TOKEN_IDLE_MS {
+        if row.revoked_at.is_some() || now - row.last_used_at > self.token_idle_ms {
             return None;
         }
         if now - row.last_used_at > TOUCH_EVERY_MS {
             let _ = self.store.touch_relay_token(&row.token_hash, now).await;
         }
         Some(row)
+    }
+
+    /// Withdraw every relay token of a namespace (`logout-all`): the stored
+    /// hashes and the in-memory plaintext cache alike.
+    pub async fn revoke_namespace(&self, namespace: &str) -> u64 {
+        self.minted
+            .lock()
+            .await
+            .retain(|_, minted| minted.namespace != namespace);
+        match self
+            .store
+            .revoke_relay_tokens_for_namespace(namespace, now_ms())
+            .await
+        {
+            Ok(count) => count,
+            Err(err) => {
+                tracing::warn!(error = %err, namespace, "failed to revoke relay tokens");
+                0
+            }
+        }
     }
 
     /// Withdraw a session's tokens (it ended, was archived or deleted).

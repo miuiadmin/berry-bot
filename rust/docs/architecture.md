@@ -347,7 +347,13 @@ CLI 参数（`--hub` / `--token` / `--machine-id` / `--agent` / `--cwd` / `--hea
 | `BERRY_IMPORTER_SETTINGS` | — | `berry-importer catalog`：旧中枢 `settings.json` 路径（`--settings` 同义）。 |
 | `BERRY_LEGACY_JWT_SECRET_FILE` | 未设 | 旧 TS 中枢 HS256 JWT 密钥文件：设置后才验旧 JWT（兼容旧客户端 token）。 |
 | `BERRY_PI_MCP_URL` / `BERRY_PI_MCP_TOKEN_FILE` | 每回合生成 | runner 注入 Pi 子进程的本机回环 MCP 地址与 0600 bearer 令牌文件（内部）。 |
-| `BERRY_RELAY_FIRST_BYTE_TIMEOUT_MS` | `60000` | 模型中继等待上游首字节超时（60s；见 `relay.rs`）。 |
+| `BERRY_RELAY_FIRST_BYTE_TIMEOUT_MS` | `60000` | 模型中继等待上游首字节超时（5s–30min 夹取；读入类型化 `Config`）。 |
+| `BERRY_RELAY_STREAM_IDLE_TIMEOUT_MS` | `300000` | 模型流开始后最长静默（1s–1h 夹取）。 |
+| `BERRY_RELAY_DRAIN_MS` | `0` | Hub 停止信号后在途 LLM 流的最长 drain 窗口（0=立即以 `hub-shutdown` 结束；≤10min）。 |
+| `BERRY_RELAY_TOKEN_IDLE_MS` | `43200000` | 会话 relay token 的空闲有效期（默认 12h；1min–24h 夹取）。 |
+| `BERRY_RELAY_SCRUB_ERROR_BODIES` | `1` | 是否对 4xx/5xx 小 JSON/文本错误体做上游基础设施脱敏（`projects/<id>`、`aiplatform.googleapis.com`）；流式响应不动。 |
+| `BERRY_RELAY_BREAKER_FAILURES` | `5` | 单源熔断：连续 provider 失败多少次后开路（`0` 关闭熔断）。 |
+| `BERRY_RELAY_BREAKER_COOLDOWN_MS` | `30000` | 单源熔断开路后的冷却时间（1s–1h 夹取；之后半开探一次）。 |
 | `BERRY_RUNNER_OUTBOUND_QUEUE` | `1024` | runner→hub WS 有界出站队列容量（帧）；非法/`0` 回退默认。 |
 | `BERRY_RUNNER_PERMISSION_TIMEOUT_MS` | `300000`（300s） | 权限/审批等待客户端决定的超时（独立于提问超时；`0`/非法回退默认）。 |
 | `BERRY_TITLE_TOOL` | `1` | 是否给 agent 暴露 `change_title` 工具（`0` 关闭，如 Codex 子进程）。 |

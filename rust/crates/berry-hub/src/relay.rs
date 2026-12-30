@@ -49,24 +49,21 @@ use crate::state::{AppState, RunnerHandle};
 /// Largest request body forwarded (32 MiB).
 pub const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 /// How long the gateway may take to answer at all before the call is failed
-/// (default 60 s; `BERRY_RELAY_FIRST_BYTE_TIMEOUT_MS` overrides, clamped
-/// 5 s..30 min). A stalled gateway used to hold a call for 3 minutes; the
-/// runner is told to stop the upstream request as soon as the hub gives up.
-pub const FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(60);
-/// How long a started stream may stay silent.
-pub const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+/// (default 60 s, `BERRY_RELAY_FIRST_BYTE_TIMEOUT_MS`; 5 s..30 min).
+fn first_byte_timeout(state: &AppState) -> Duration {
+    Duration::from_millis(state.config.relay_first_byte_timeout_ms)
+}
 
-/// The first-byte timeout in force (`BERRY_RELAY_FIRST_BYTE_TIMEOUT_MS`).
-fn first_byte_timeout() -> Duration {
-    static TIMEOUT: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
-    *TIMEOUT.get_or_init(|| {
-        std::env::var("BERRY_RELAY_FIRST_BYTE_TIMEOUT_MS")
-            .ok()
-            .and_then(|value| value.trim().parse::<u64>().ok())
-            .filter(|ms| (5_000..=1_800_000).contains(ms))
-            .map(Duration::from_millis)
-            .unwrap_or(FIRST_BYTE_TIMEOUT)
-    })
+/// How long a started stream may stay silent (default 300 s,
+/// `BERRY_RELAY_STREAM_IDLE_TIMEOUT_MS`).
+fn stream_idle_timeout(state: &AppState) -> Duration {
+    Duration::from_millis(state.config.relay_stream_idle_timeout_ms)
+}
+
+/// How long an already-started stream may outlive the hub's stop signal
+/// (`BERRY_RELAY_DRAIN_MS`; 0 = end at once).
+fn drain_window(state: &AppState) -> Duration {
+    Duration::from_millis(state.config.relay_drain_ms)
 }
 /// Longest call overall.
 pub const MAX_CALL: Duration = Duration::from_secs(1800);
@@ -744,8 +741,9 @@ pub async fn relay(
     // answer's stream already ends on the stop signal in `until_hub_stops`).
     let mut stop = state.shutdown.subscribe();
     if *stop.borrow() {
-        return hub_restarting_response();
+        return hub_restarting_response(&agent);
     }
+    let call_agent = agent.clone();
     let call = relay_inner(
         State(state.clone()),
         method,
@@ -756,13 +754,14 @@ pub async fn relay(
     );
     tokio::select! {
         biased;
-        _ = stop.changed() => hub_restarting_response(),
+        _ = stop.changed() => hub_restarting_response(&call_agent),
         response = call => response,
     }
 }
 
-fn hub_restarting_response() -> Response {
-    error_response(
+fn hub_restarting_response(agent: &str) -> Response {
+    error_response_for_agent(
+        agent,
         StatusCode::SERVICE_UNAVAILABLE,
         "api_error",
         "the hub is restarting",
@@ -1122,8 +1121,9 @@ async fn relay_inner(
     let machine_possible = body_bytes.len() <= MAX_VIA_BODY_BYTES;
     let machine_first =
         machine_possible && holder.is_some() && state.relay_routes.is_unreachable(&source_id, now);
-    let mut direct = None;
-    if !machine_first {
+    let direct = if machine_first {
+        None
+    } else {
         let attempt = send_direct(&state, &method, &url, &forward, body_bytes.clone()).await;
         if let Err((_, _, true)) = &attempt
             && state.relay_routes.mark_unreachable(&source_id, now)
@@ -1133,44 +1133,57 @@ async fn relay_inner(
                 "the hub cannot reach this gateway: its calls go through a machine until it can"
             );
         }
-        direct = Some(attempt);
-    }
-    let opened = if let Some(Ok(response)) = direct {
-        Opened::Direct(response)
-    } else if let Some((machine_id, handle)) = holder.filter(|_| machine_possible) {
-        match open_via_machine(
-            &state,
-            &machine_id,
-            &handle,
-            &method,
-            &url,
-            &forward,
-            &body_bytes,
-            &mut record,
-        )
-        .await
-        {
-            Ok(opened) => opened,
-            Err(response) => return response,
+        Some(attempt)
+    };
+    // A machine may make the call only when the hub has not sent it at all
+    // (the gateway is known to be out of reach) or when connecting itself
+    // failed. A call that reached the gateway and then timed out is never
+    // resent through a machine: that would duplicate the model call (and its
+    // billing) for a request the gateway already has.
+    let opened = match direct {
+        Some(Ok(response)) => Opened::Direct(response),
+        Some(Err((reason, code, false))) => {
+            record.finish("error", Some(reason), Some(code.to_string()));
+            return unreachable_response(code);
         }
-    } else {
-        match direct {
-            Some(Err((reason, code, _))) => {
-                record.finish("error", Some(reason), Some(code.to_string()));
-                return unreachable_response(code);
+        other => {
+            let holder = holder.filter(|_| machine_possible);
+            match holder {
+                Some((machine_id, handle)) => match open_via_machine(
+                    &state,
+                    &machine_id,
+                    &handle,
+                    &method,
+                    &url,
+                    &forward,
+                    &body_bytes,
+                    &mut record,
+                )
+                .await
+                {
+                    Ok(opened) => opened,
+                    Err(response) => return response,
+                },
+                None => match other {
+                    Some(Err((reason, code, _))) => {
+                        record.finish("error", Some(reason), Some(code.to_string()));
+                        return unreachable_response(code);
+                    }
+                    // Held unreachable with no machine to call through: the
+                    // hub's own try, however it goes.
+                    _ => match send_direct(&state, &method, &url, &forward, body_bytes).await {
+                        Ok(response) => Opened::Direct(response),
+                        Err((reason, code, _)) => {
+                            record.finish("error", Some(reason), Some(code.to_string()));
+                            return unreachable_response(code);
+                        }
+                    },
+                },
             }
-            // Held unreachable with no machine to call through: the hub's
-            // own try, however it goes.
-            _ => match send_direct(&state, &method, &url, &forward, body_bytes).await {
-                Ok(response) => Opened::Direct(response),
-                Err((reason, code, _)) => {
-                    record.finish("error", Some(reason), Some(code.to_string()));
-                    return unreachable_response(code);
-                }
-            },
         }
     };
 
+    let idle = stream_idle_timeout(&state);
     let (status, mut response_headers, pieces) = match opened {
         Opened::Direct(upstream) => {
             let status =
@@ -1187,7 +1200,7 @@ async fn relay_inner(
                 }
                 response_headers.insert(name, value.clone());
             }
-            (status, response_headers, direct_pieces(upstream))
+            (status, response_headers, direct_pieces(upstream, idle))
         }
         Opened::Machine(machine) => {
             let MachineAnswer {
@@ -1201,15 +1214,36 @@ async fn relay_inner(
                 if let (Ok(name), Ok(value)) =
                     (HeaderName::from_bytes(name.as_bytes()), value.parse())
                 {
+                    // The machine's hop must not carry what the direct hop
+                    // does not: hop-by-hop names and every private header.
+                    if NOT_FORWARDED_BACK.contains(&name.as_str())
+                        || name.as_str().starts_with(PRIVATE_PREFIX)
+                    {
+                        continue;
+                    }
                     response_headers.insert(name, value);
                 }
             }
-            (status, response_headers, machine_pieces(answer, guard))
+            (
+                status,
+                response_headers,
+                machine_pieces(answer, guard, idle),
+            )
         }
     };
-    // A stop signal ends a relayed answer promptly so the hub's graceful
-    // drain finishes in a moment instead of waiting on a model call's stream.
-    let pieces = until_hub_stops(pieces, state.shutdown.subscribe());
+    // Error bodies can carry upstream infrastructure details (project ids,
+    // internal hostnames); scrub them when configured unless they stream.
+    let pieces = if state.config.relay_scrub_error_bodies
+        && (status.is_client_error() || status.is_server_error())
+        && scrub_error_content_type(&response_headers)
+    {
+        scrub_error_pieces(pieces)
+    } else {
+        pieces
+    };
+    // A stop signal ends a relayed answer after the drain window (0 = at
+    // once), saying why, so the swap finishes and the caller hears a reason.
+    let pieces = until_hub_stops(pieces, state.shutdown.subscribe(), drain_window(&state));
     record.row.status = Some(status.as_u16() as i64);
     response_headers.insert("cache-control", "no-cache".parse().unwrap());
     response_headers.insert("x-accel-buffering", "no".parse().unwrap());
@@ -1236,7 +1270,7 @@ async fn send_direct(
     for (name, value) in forward.iter() {
         request = request.header(name, value);
     }
-    match tokio::time::timeout(first_byte_timeout(), request.body(body).send()).await {
+    match tokio::time::timeout(first_byte_timeout(state), request.body(body).send()).await {
         Ok(Ok(response)) => Ok(response),
         Ok(Err(err)) => {
             let reason = if err.is_timeout() {
@@ -1427,7 +1461,7 @@ async fn open_via_machine(
         handle,
         methods::HUB_RELAY_OPEN,
         params,
-        first_byte_timeout(),
+        first_byte_timeout(state),
     )
     .await;
     // A machine still waiting on the gateway is told to stop.
@@ -1849,12 +1883,15 @@ enum Piece {
 
 /// The gateway's bytes as they come from the gateway: nothing after its
 /// last piece, whether it ended or broke.
-fn direct_pieces(upstream: reqwest::Response) -> Pin<Box<dyn Stream<Item = Piece> + Send>> {
+fn direct_pieces(
+    upstream: reqwest::Response,
+    idle: Duration,
+) -> Pin<Box<dyn Stream<Item = Piece> + Send>> {
     Box::pin(futures_util::stream::unfold(
         Some(upstream),
-        |state| async move {
+        move |state| async move {
             let mut upstream = state?;
-            match tokio::time::timeout(STREAM_IDLE_TIMEOUT, upstream.chunk()).await {
+            match tokio::time::timeout(idle, upstream.chunk()).await {
                 Ok(Ok(Some(bytes))) => Some((Piece::Data(bytes), Some(upstream))),
                 Ok(Ok(None)) => Some((Piece::Ended, None)),
                 Ok(Err(err)) => Some((
@@ -1885,10 +1922,11 @@ fn direct_pieces(upstream: reqwest::Response) -> Pin<Box<dyn Stream<Item = Piece
 fn machine_pieces(
     answer: Arc<AnswerBuffer>,
     guard: MachineCall,
+    idle: Duration,
 ) -> Pin<Box<dyn Stream<Item = Piece> + Send>> {
     Box::pin(futures_util::stream::unfold(
         Some((answer, guard)),
-        |state| async move {
+        move |state| async move {
             let (answer, guard) = state?;
             loop {
                 if let Some(bytes) = answer.pop() {
@@ -1910,7 +1948,7 @@ fn machine_pieces(
                 }
                 tokio::select! {
                     _ = answer.changed.notified() => {}
-                    _ = tokio::time::sleep(STREAM_IDLE_TIMEOUT) => {
+                    _ = tokio::time::sleep(idle) => {
                         return Some((
                             Piece::Broke {
                                 reason: "the gateway's stream went silent".to_string(),
@@ -1925,14 +1963,83 @@ fn machine_pieces(
     ))
 }
 
+/// Scrub error response bodies (small JSON/text bodies) for upstream
+/// infrastructure details before they reach the caller. Only called for
+/// 4xx/5xx responses; streaming bodies are untouched.
+fn scrub_error_content_type(headers: &HeaderMap) -> bool {
+    let content_type = headers
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    !content_type.contains("event-stream")
+        && (content_type.is_empty()
+            || content_type.contains("json")
+            || content_type.contains("text/plain"))
+}
+
+const MAX_ERROR_BODY_SCRUB_BYTES: usize = 64 * 1024;
+
+/// Buffer at most [`MAX_ERROR_BODY_SCRUB_BYTES`] of an error response, scrub
+/// it with [`sanitize_upstream_error_text`], and pass the rest through. Any
+/// parse over the bound simply stops scrubbing and passes the bytes as they
+/// came — a body is never truncated or failed because of this.
+fn scrub_error_pieces(
+    pieces: Pin<Box<dyn Stream<Item = Piece> + Send>>,
+) -> Pin<Box<dyn Stream<Item = Piece> + Send>> {
+    type State = (Pin<Box<dyn Stream<Item = Piece> + Send>>, Vec<u8>, bool);
+    Box::pin(futures_util::stream::unfold(
+        Some((pieces, Vec::new(), false)) as Option<State>,
+        |state| async move {
+            let (mut pieces, mut buffered, passthrough) = state?;
+            loop {
+                match pieces.next().await {
+                    Some(Piece::Data(bytes)) => {
+                        if passthrough {
+                            return Some((Piece::Data(bytes), Some((pieces, buffered, true))));
+                        }
+                        if buffered.len() + bytes.len() > MAX_ERROR_BODY_SCRUB_BYTES {
+                            let mut out = Vec::with_capacity(buffered.len() + bytes.len());
+                            out.extend_from_slice(&buffered);
+                            out.extend_from_slice(&bytes);
+                            buffered.clear();
+                            return Some((
+                                Piece::Data(Bytes::from(out)),
+                                Some((pieces, buffered, true)),
+                            ));
+                        }
+                        buffered.extend_from_slice(&bytes);
+                    }
+                    Some(terminal @ (Piece::Ended | Piece::Broke { .. })) => {
+                        if passthrough || buffered.is_empty() {
+                            return Some((terminal, None));
+                        }
+                        let text = String::from_utf8_lossy(&buffered);
+                        let scrubbed = sanitize_upstream_error_text(&text).into_bytes();
+                        let tail = Box::pin(futures_util::stream::iter([terminal]))
+                            as Pin<Box<dyn Stream<Item = Piece> + Send>>;
+                        return Some((
+                            Piece::Data(Bytes::from(scrubbed)),
+                            Some((tail, Vec::new(), true)),
+                        ));
+                    }
+                    None => return None,
+                }
+            }
+        },
+    ))
+}
+
 /// The caller's body: the pieces as they come, each timed as the relay's
 /// limits say, and the call written down when it is over — however it ends.
-/// Ends a relayed answer when the hub is stopping. The stream yields a
-/// `hub-shutdown` break so the call's record finishes and the caller hears
-/// why; the swap then does not wait for a model call to finish.
+/// Ends a relayed answer when the hub is stopping: with `drain` = 0 at once,
+/// otherwise once the drain window passes. The stream yields a
+/// `hub-shutdown` break so the call's record finishes with a reason and the
+/// caller hears why; the swap then does not wait for a model call forever.
 fn until_hub_stops(
     pieces: Pin<Box<dyn Stream<Item = Piece> + Send>>,
     shutdown: tokio::sync::watch::Receiver<bool>,
+    drain: Duration,
 ) -> Pin<Box<dyn Stream<Item = Piece> + Send>> {
     fn stopped() -> Piece {
         Piece::Broke {
@@ -1941,20 +2048,42 @@ fn until_hub_stops(
         }
     }
     Box::pin(futures_util::stream::unfold(
-        Some((pieces, shutdown)),
-        |state| async move {
-            let (mut pieces, mut shutdown) = state?;
-            if *shutdown.borrow() {
-                return Some((stopped(), None));
-            }
-            let step = tokio::select! {
-                biased;
-                _ = shutdown.changed() => None,
-                piece = pieces.next() => Some(piece),
-            };
-            match step {
-                None => Some((stopped(), None)),
-                Some(piece) => piece.map(|piece| (piece, Some((pieces, shutdown)))),
+        Some((pieces, shutdown, None::<tokio::time::Instant>)),
+        move |state| async move {
+            let (mut pieces, mut shutdown, mut deadline) = state?;
+            loop {
+                if deadline.is_none() && *shutdown.borrow() {
+                    if drain.is_zero() {
+                        return Some((stopped(), None));
+                    }
+                    deadline = Some(tokio::time::Instant::now() + drain);
+                }
+                let step = if let Some(at) = deadline {
+                    tokio::select! {
+                        biased;
+                        _ = tokio::time::sleep_until(at) => return Some((stopped(), None)),
+                        piece = pieces.next() => Some(piece),
+                    }
+                } else {
+                    tokio::select! {
+                        biased;
+                        _ = shutdown.changed() => None,
+                        piece = pieces.next() => Some(piece),
+                    }
+                };
+                match step {
+                    None => continue,
+                    Some(None) => return None,
+                    Some(Some(piece)) => {
+                        let terminal = matches!(piece, Piece::Ended | Piece::Broke { .. });
+                        let next = if terminal {
+                            None
+                        } else {
+                            Some((pieces, shutdown, deadline))
+                        };
+                        return Some((piece, next));
+                    }
+                }
             }
         },
     ))
@@ -2254,5 +2383,106 @@ mod tests {
         assert!(!clean.contains("aiplatform.googleapis.com"), "{clean}");
         assert!(clean.contains("projects/[redacted]"), "{clean}");
         assert!(clean.contains("[upstream-gateway]"), "{clean}");
+    }
+
+    #[tokio::test]
+    async fn scrub_error_pieces_redacts_small_error_bodies_and_passes_oversize_through() {
+        let raw = br#"{"error":{"message":"HTTP \u8bf7\u6c42 projects/oppo-gcp-prod-159055 at aiplatform.googleapis.com failed"}}"#;
+        let pieces: Pin<Box<dyn Stream<Item = Piece> + Send>> =
+            Box::pin(futures_util::stream::iter(vec![
+                Piece::Data(Bytes::from_static(raw)),
+                Piece::Ended,
+            ]));
+        let out: Vec<Piece> = scrub_error_pieces(pieces).collect().await;
+        let mut bytes = Vec::new();
+        for piece in out {
+            if let Piece::Data(data) = piece {
+                bytes.extend_from_slice(&data);
+            }
+        }
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(!text.contains("oppo-gcp-prod-159055"), "{text}");
+        assert!(!text.contains("aiplatform.googleapis.com"), "{text}");
+        assert!(text.contains("projects/[redacted]"), "{text}");
+        assert!(text.contains("[upstream-gateway]"), "{text}");
+
+        // Over the scrub bound: passed through untouched.
+        let big = vec![b'x'; MAX_ERROR_BODY_SCRUB_BYTES + 32];
+        let pieces: Pin<Box<dyn Stream<Item = Piece> + Send>> =
+            Box::pin(futures_util::stream::iter(vec![
+                Piece::Data(Bytes::from(big.clone())),
+                Piece::Ended,
+            ]));
+        let out: Vec<Piece> = scrub_error_pieces(pieces).collect().await;
+        let mut bytes = Vec::new();
+        for piece in out {
+            if let Piece::Data(data) = piece {
+                bytes.extend_from_slice(&data);
+            }
+        }
+        assert_eq!(bytes, big);
+    }
+
+    #[tokio::test]
+    async fn until_hub_stops_ends_at_once_without_a_drain_window() {
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        let pieces: Pin<Box<dyn Stream<Item = Piece> + Send>> =
+            Box::pin(futures_util::stream::unfold(0u8, |index| async move {
+                if index < 5 {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    Some((Piece::Data(Bytes::from(vec![index])), index + 1))
+                } else {
+                    Some((Piece::Ended, index + 1))
+                }
+            }));
+        let wrapped = until_hub_stops(pieces, rx, Duration::ZERO);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            let _ = tx.send(true);
+        });
+        let out: Vec<Piece> = wrapped.collect().await;
+        assert_eq!(out.len(), 1);
+        assert!(matches!(
+            &out[0],
+            Piece::Broke {
+                code: "hub-shutdown",
+                ..
+            }
+        ));
+    }
+
+    #[tokio::test]
+    async fn until_hub_stops_lets_in_flight_stream_drain_then_breaks() {
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        let pieces: Pin<Box<dyn Stream<Item = Piece> + Send>> =
+            Box::pin(futures_util::stream::unfold(0u8, |index| async move {
+                if index < 6 {
+                    tokio::time::sleep(Duration::from_millis(15)).await;
+                    Some((Piece::Data(Bytes::from(vec![index])), index + 1))
+                } else {
+                    Some((Piece::Ended, index + 1))
+                }
+            }));
+        let wrapped = until_hub_stops(pieces, rx, Duration::from_millis(40));
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            let _ = tx.send(true);
+        });
+        let out: Vec<Piece> = wrapped.collect().await;
+        let data = out
+            .iter()
+            .filter(|piece| matches!(piece, Piece::Data(_)))
+            .count();
+        assert!(data >= 1, "in-flight pieces still flowed: {data}");
+        assert!(
+            matches!(
+                out.last(),
+                Some(Piece::Broke {
+                    code: "hub-shutdown",
+                    ..
+                })
+            ),
+            "drain must end with hub-shutdown"
+        );
     }
 }

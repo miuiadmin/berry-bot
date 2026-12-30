@@ -2066,3 +2066,245 @@ async fn a_created_codex_source_is_live_and_disable_and_readdress_take_effect() 
     assert_eq!(code, Some("gateway-no-key"), "{after_body}");
     assert_eq!(seen.lock().unwrap().len(), 1);
 }
+
+/// Helper: connect a runner that says it relays model calls for the hub.
+async fn connect_relay_runner(hub: &Hub, machine: &str) -> Ws {
+    let mut ws = connect_ws(&hub.ws_url("/ws/v1/runner"), Some(RUNNER_TOKEN))
+        .await
+        .expect("connect runner ws");
+    send_json(
+        &mut ws,
+        &json!({
+            "id": "h1",
+            "method": "runner.hello",
+            "params": {
+                "machineId": machine,
+                "runnerVersion": "test-runner-0.1.0",
+                "capabilities": {"agents": ["codex"]},
+                "relaysModelCalls": true
+            }
+        }),
+    )
+    .await;
+    let resp = recv_response(&mut ws, "h1", WAIT)
+        .await
+        .expect("runner.hello response");
+    assert!(resp.get("error").is_none(), "runner.hello failed: {resp}");
+    ws
+}
+
+/// Track 3-C: an upstream error body's infrastructure details (GCP project
+/// id, Vertex hostname) are scrubbed before the caller sees them.
+#[tokio::test]
+async fn an_upstream_error_body_is_scrubbed_before_the_caller_sees_it() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let app = Router::new().route(
+        "/v1/responses",
+        any(|| async {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "error": {
+                        "type": "invalid_request_error",
+                        "message": "HTTP request failed at https://aiplatform.googleapis.com/v1/projects/oppo-gcp-prod-159055/locations/global/chat: 400"
+                    }
+                })),
+            )
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind error gateway");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let gateway = format!("http://0.0.0.0:{}", addr.port());
+    let mut config = test_config(None);
+    config.secret_key = Some("test-secret".to_string());
+    config.public_url = Some("https://hub.test".to_string());
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let client = reqwest::Client::new();
+    let created: Value = client
+        .post(hub.url("/api/v1/model-catalog/sources"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({
+            "name": "leaky-engine",
+            "baseUrl": format!("{gateway}/v1"),
+            "codex": {"protocol": "openai-responses"},
+            "models": ["gpt-6.3-astra"],
+            "key": GATEWAY_KEY,
+        }))
+        .send()
+        .await
+        .expect("create source")
+        .json()
+        .await
+        .expect("status json");
+    let source_id = created["catalog"]["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|source| source["name"] == "leaky-engine")
+        .and_then(|source| source["id"].as_str())
+        .expect("source id")
+        .to_string();
+    let mut runner = connect_runner(&hub, HOME).await;
+    let session_id = create_session(
+        &client,
+        &hub,
+        "codex",
+        &format!("{source_id}:gpt-6.3-astra"),
+    )
+    .await;
+    let prompt = client
+        .post(hub.url(&format!("/api/v1/sessions/{session_id}/prompt")))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"prompt": "hello"}))
+        .send()
+        .await
+        .expect("POST /prompt");
+    assert_eq!(prompt.status(), 202);
+    let command = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("prompt command");
+    let token = command["params"]["session"]["relay"]["token"]
+        .as_str()
+        .expect("relay token")
+        .to_string();
+    let call = client
+        .post(hub.url(&format!("/api/v1/relay/codex/{source_id}/responses")))
+        .bearer_auth(&token)
+        .json(&json!({"model": "gpt-6.3-astra", "input": []}))
+        .send()
+        .await
+        .expect("relay call");
+    assert_eq!(call.status(), 400);
+    let body = call.text().await.expect("error body");
+    assert!(!body.contains("oppo-gcp-prod-159055"), "{body}");
+    assert!(!body.contains("aiplatform.googleapis.com"), "{body}");
+    assert!(body.contains("projects/[redacted]"), "{body}");
+    assert!(body.contains("[upstream-gateway]"), "{body}");
+}
+
+/// Track 3-C: a call the hub sent and that timed out waiting for the first
+/// byte is not resent through a machine — the gateway already has it.
+#[tokio::test]
+async fn a_timed_out_call_is_not_resent_through_a_machine() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = hits.clone();
+    let app = Router::new().route(
+        "/v1/responses",
+        any(move || {
+            let counter = counter.clone();
+            async move {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                Response::builder()
+                    .status(200)
+                    .header("content-type", "text/event-stream")
+                    .body(Body::from(
+                        "event: response.completed\ndata: {\"type\":\"response.completed\"}\n\n",
+                    ))
+                    .unwrap()
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind slow gateway");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let gateway = format!("http://0.0.0.0:{}", addr.port());
+    let mut config = test_config(None);
+    config.secret_key = Some("test-secret".to_string());
+    config.public_url = Some("https://hub.test".to_string());
+    config.relay_first_byte_timeout_ms = 120;
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let client = reqwest::Client::new();
+    let created: Value = client
+        .post(hub.url("/api/v1/model-catalog/sources"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({
+            "name": "slow-engine",
+            "baseUrl": format!("{gateway}/v1"),
+            "codex": {"protocol": "openai-responses"},
+            "models": ["gpt-6.3-astra"],
+            "key": GATEWAY_KEY,
+        }))
+        .send()
+        .await
+        .expect("create source")
+        .json()
+        .await
+        .expect("status json");
+    let source_id = created["catalog"]["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|source| source["name"] == "slow-engine")
+        .and_then(|source| source["id"].as_str())
+        .expect("source id")
+        .to_string();
+    let mut runner = connect_relay_runner(&hub, HOME).await;
+    let session_id = create_session(
+        &client,
+        &hub,
+        "codex",
+        &format!("{source_id}:gpt-6.3-astra"),
+    )
+    .await;
+    let prompt = client
+        .post(hub.url(&format!("/api/v1/sessions/{session_id}/prompt")))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"prompt": "hello"}))
+        .send()
+        .await
+        .expect("POST /prompt");
+    assert_eq!(prompt.status(), 202);
+    let command = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("prompt command");
+    let token = command["params"]["session"]["relay"]["token"]
+        .as_str()
+        .expect("relay token")
+        .to_string();
+    let call = client
+        .post(hub.url(&format!("/api/v1/relay/codex/{source_id}/responses")))
+        .bearer_auth(&token)
+        .json(&json!({"model": "gpt-6.3-astra", "input": []}))
+        .send()
+        .await
+        .expect("relay call");
+    assert_eq!(call.status(), 504);
+    let body: Value = call.json().await.expect("timeout body");
+    let code = body["error"]["code"]
+        .as_str()
+        .or_else(|| body["error"]["reasonCode"].as_str());
+    assert_eq!(code, Some("gateway-first-byte-timeout"), "{body}");
+    // The gap to the 120 ms timeout: the runner got no relay_open frame at all.
+    if let Some(frame) = recv_json(&mut runner, Duration::from_millis(250)).await {
+        assert_ne!(
+            frame["method"], "hub.relay_open",
+            "a sent call must not be handed to a machine: {frame}"
+        );
+    }
+    assert_eq!(
+        hits.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the gateway must see exactly one request"
+    );
+}

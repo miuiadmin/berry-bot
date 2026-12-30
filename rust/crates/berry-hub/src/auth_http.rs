@@ -34,7 +34,7 @@ async fn logout_all(
     headers: HeaderMap,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let caller = refuse_tool_tokens(require_client(&state, &headers).await?)?;
-    let (user_revoked, session_revoked) = match (&caller, caller.user_id()) {
+    let (user_revoked, session_revoked, relay_revoked) = match (&caller, caller.user_id()) {
         (Caller::User { namespace, .. }, Some(uid)) => {
             let u = state
                 .store
@@ -46,16 +46,18 @@ async fn logout_all(
                 .revoke_namespace_session_tokens(namespace)
                 .await
                 .map_err(ApiError::from_store)?;
-            (u, s)
+            let r = state.model_catalog.revoke_namespace(namespace).await;
+            (u, s, r)
         }
-        _ => (0, 0),
+        _ => (0, 0, 0),
     };
     Ok((
         StatusCode::OK,
         Json(json!({
-            "revoked": user_revoked + session_revoked,
+            "revoked": user_revoked + session_revoked + relay_revoked,
             "userTokens": user_revoked,
             "sessionTokens": session_revoked,
+            "relayTokens": relay_revoked,
         })),
     ))
 }

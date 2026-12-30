@@ -267,6 +267,13 @@ pub fn test_config(model_catalog_file: Option<PathBuf>) -> Config {
         bind_code_ttl_ms: DEFAULT_BIND_CODE_TTL_MS,
         telemetry_max_batch: DEFAULT_TELEMETRY_MAX_BATCH,
         maintenance_default_days: DEFAULT_MAINTENANCE_DEFAULT_DAYS,
+        relay_first_byte_timeout_ms: berry_hub::config::DEFAULT_RELAY_FIRST_BYTE_TIMEOUT_MS,
+        relay_stream_idle_timeout_ms: berry_hub::config::DEFAULT_RELAY_STREAM_IDLE_TIMEOUT_MS,
+        relay_drain_ms: berry_hub::config::DEFAULT_RELAY_DRAIN_MS,
+        relay_token_idle_ms: berry_hub::config::DEFAULT_RELAY_TOKEN_IDLE_MS,
+        relay_scrub_error_bodies: berry_hub::config::DEFAULT_RELAY_SCRUB_ERROR_BODIES,
+        relay_breaker_failures: berry_hub::config::DEFAULT_RELAY_BREAKER_FAILURES,
+        relay_breaker_cooldown_ms: berry_hub::config::DEFAULT_RELAY_BREAKER_COOLDOWN_MS,
         delta_ttl_hours: DEFAULT_DELTA_TTL_HOURS,
     }
 }

@@ -150,6 +150,22 @@ impl Store {
         Ok(result.rows_affected())
     }
 
+    /// Revoke every live token of a namespace (`logout-all`).
+    pub async fn revoke_relay_tokens_for_namespace(
+        &self,
+        namespace: &str,
+        now: i64,
+    ) -> Result<u64> {
+        let result = sqlx::query(
+            "UPDATE relay_tokens SET revoked_at = ? WHERE namespace = ? AND revoked_at IS NULL",
+        )
+        .bind(now)
+        .bind(namespace)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected())
+    }
+
     /// Revoke every token (the catalog was switched off).
     pub async fn revoke_all_relay_tokens(&self, now: i64) -> Result<u64> {
         let result = sqlx::query("UPDATE relay_tokens SET revoked_at = ? WHERE revoked_at IS NULL")

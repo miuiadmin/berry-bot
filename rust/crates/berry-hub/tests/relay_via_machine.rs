@@ -601,3 +601,88 @@ async fn a_runner_that_makes_no_calls_leaves_the_hub_own_answer() {
     assert_eq!(rows[0]["provider"], "hub");
     db.cleanup().await;
 }
+
+/// Track 3-C: a machine's answer head is filtered like the hub's direct
+/// answer — hop-by-hop and `x-berry-*` headers never reach the caller.
+#[tokio::test]
+async fn a_machine_answers_private_headers_are_filtered_like_the_hubs() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    seed_office_gateway(&db).await;
+    let mut config = test_config(None);
+    config.secret_key = Some("test-secret".to_string());
+    config.public_url = Some("https://hub.test".to_string());
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let client = reqwest::Client::new();
+    let mut runner = connect_runner(&hub, true).await;
+    hand_key_to_hub(&client, &hub).await;
+    let source = wait_for_gateway(&client, &hub).await;
+    let token = session_token(&client, &hub, &mut runner).await;
+    let body = r#"{"model":"glm-5.4","max_tokens":16,"stream":true,"messages":[]}"#.to_string();
+
+    let call = tokio::spawn({
+        let hub_url = hub.url("");
+        let source = source.clone();
+        let token = token.clone();
+        let body = body.clone();
+        async move {
+            let resp = reqwest::Client::new()
+                .post(format!(
+                    "{hub_url}/api/v1/relay/claude/{source}/v1/messages?beta=true"
+                ))
+                .header("x-api-key", token)
+                .body(body)
+                .send()
+                .await
+                .expect("relay call");
+            let status = resp.status().as_u16();
+            let leak = resp.headers().get("x-berry-relay-injected").cloned();
+            let hop = resp.headers().get("connection").cloned();
+            let text = resp.text().await.unwrap_or_default();
+            (status, leak, hop, text)
+        }
+    });
+    let open = recv_until_method(&mut runner, "hub.relay_open", WAIT)
+        .await
+        .expect("the hub hands the call to the machine");
+    let call_id = open["params"]["callId"].as_str().unwrap().to_string();
+    send_json(
+        &mut runner,
+        &json!({"id": open["id"], "result": {
+            "status": 200,
+            "headers": {
+                "content-type": "text/event-stream",
+                "x-berry-relay-injected": "evil",
+                "connection": "close",
+                "request-id": "req_machine_2"
+            }
+        }}),
+    )
+    .await;
+    send_json(
+        &mut runner,
+        &json!({"method": "runner.relay_chunk", "params": {"callId": call_id, "data": b64("event: ok\n\n")}}),
+    )
+    .await;
+    send_json(
+        &mut runner,
+        &json!({"method": "runner.relay_end", "params": {"callId": call_id}}),
+    )
+    .await;
+    let (status, leak, hop, text) = call.await.expect("the call task");
+    assert_eq!(status, 200);
+    assert!(
+        leak.is_none(),
+        "x-berry-* from the machine must not reach the caller"
+    );
+    assert!(
+        hop.is_none(),
+        "a hop-by-hop header must not reach the caller"
+    );
+    assert_eq!(text, "event: ok\n\n");
+    db.cleanup().await;
+}

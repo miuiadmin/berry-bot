@@ -99,6 +99,10 @@ async fn main() -> ExitCode {
     );
 
     let shutdown_signal = state.shutdown.clone();
+    // A started relay stream may outlive the stop signal by the configured
+    // drain window; the watchdog gives it that much plus the close grace.
+    let shutdown_grace =
+        Duration::from_millis(state.config.relay_drain_ms) + Duration::from_millis(1_500);
     let app = router(state);
 
     // systemd stops a service with SIGTERM (SIGINT is only the terminal's).
@@ -111,8 +115,11 @@ async fn main() -> ExitCode {
         async move {
             wait_for_stop_signal().await;
             shutdown_signal.send_replace(true);
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            tracing::warn!("graceful shutdown timed out after 1s; exiting");
+            tokio::time::sleep(shutdown_grace).await;
+            tracing::warn!(
+                grace_ms = shutdown_grace.as_millis(),
+                "graceful shutdown timed out; exiting"
+            );
             std::process::exit(0);
         }
     });

@@ -374,6 +374,7 @@ impl AppState {
                 Arc::new(KeyCipher::from_secret(config.secret_key.as_deref())),
                 config.public_url.clone(),
             )
+            .map(|catalog| catalog.with_token_idle_ms(config.relay_token_idle_ms))
             .map_err(|err| CatalogError(err.to_string()))?,
         );
         let relay_http = reqwest::Client::builder()
