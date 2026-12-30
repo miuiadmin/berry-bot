@@ -114,12 +114,12 @@ describe('goal cards in ToolCard', () => {
     it('shows metadata and collapsed original JSON only in the detail dialog', () => {
         renderGoal({ goal })
         fireEvent.click(screen.getByRole('button', { expanded: false }))
-        const dialog = screen.getByRole('dialog')
-        expect(within(dialog).getByText('thread-1')).toBeInTheDocument()
-        const raw = within(dialog).getByText('Raw JSON').closest('details')!
+        const detail = screen.getByTestId('tool-inline-detail')
+        expect(within(detail).getByText('thread-1')).toBeInTheDocument()
+        const raw = within(detail).getByText('Raw JSON').closest('details')!
         expect(raw.open).toBe(false)
-        fireEvent.click(within(dialog).getByText('Raw JSON'))
-        expect(within(dialog).getByText('Raw JSON').closest('details')).toBe(raw)
+        fireEvent.click(within(detail).getByText('Raw JSON'))
+        expect(within(detail).getByText('Raw JSON').closest('details')).toBe(raw)
     })
 
     it('keeps metadata and raw output when used by a trace result without a surface', () => {

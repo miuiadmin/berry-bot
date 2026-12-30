@@ -8,7 +8,6 @@ import { getToolTimingDetails, ToolDetailDialogContent, ToolStatusIcon, toolStat
 import { useToolSemantic } from './ToolSemanticsProvider'
 import { getToolPresentation } from '@/components/ToolCard/knownTools'
 import { formatGroupedHeaderTitle, safeGroupedLabelValue } from '@/components/ToolCard/groupedPresentation'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { WrenchIcon } from '@/components/ToolCard/icons'
 import { cn } from '@/lib/utils'
 import { useTranslation } from '@/lib/use-translation'
@@ -365,19 +364,6 @@ export function ToolGroupCard(props: {
         detailTool !== null,
         detailTool?.truncatedMessageIds,
     )
-    const selectedName = useToolSemantic(selectedTool?.tool)?.canonicalName ?? selectedTool?.tool.name
-    const selectedPresentation = useMemo(() => {
-        if (!selectedTool || selectedName === undefined) return null
-        return getToolPresentation({
-            toolName: selectedName,
-            input: selectedTool.tool.input,
-            result: selectedTool.tool.result,
-            childrenCount: selectedTool.children.length,
-            description: selectedTool.tool.nativeTitle ?? selectedTool.tool.description,
-            metadata: props.metadata
-        }, t)
-    }, [selectedName, selectedTool, props.metadata, t])
-
     const groupRunning = groupTiming.running || props.block.summary.pendingCount > 0
     const primaryTitle = formatGroupedHeaderTitle(props.block, t)
     const summaryText = formatZCodeGroupSummary(props.block, !groupRunning, t)
@@ -455,28 +441,23 @@ export function ToolGroupCard(props: {
                                 </div>
                             ) : null}
                         </div>
+                        {isCodexExploration && selectedTool ? (
+                            <div
+                                data-testid="tool-inline-detail"
+                                data-zcode-stream-animate="true"
+                                className="mt-1 ml-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] px-3 pb-3 pt-2"
+                            >
+                                <ToolDetailDialogContent
+                                    block={selectedTool}
+                                    metadata={props.metadata}
+                                    loadingFullContent={isLoadingDetail}
+                                    inline
+                                />
+                            </div>
+                        ) : null}
                     </div>
                 </div>
             ) : null}
-
-            <Dialog open={selectedTool !== null} onOpenChange={(nextOpen) => {
-                if (!nextOpen) setSelectedToolId(null)
-            }}>
-                <DialogContent className="max-w-2xl" closeButtonClassName="top-2" aria-describedby={undefined}>
-                    {selectedTool && selectedPresentation ? (
-                        <>
-                            <DialogHeader className="text-left">
-                                <DialogTitle>{selectedPresentation.title}</DialogTitle>
-                            </DialogHeader>
-                            <ToolDetailDialogContent
-                                block={selectedTool}
-                                metadata={props.metadata}
-                                loadingFullContent={isLoadingDetail}
-                            />
-                        </>
-                    ) : null}
-                </DialogContent>
-            </Dialog>
         </div>
     )
 }

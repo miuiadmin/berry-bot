@@ -132,10 +132,10 @@ describe('PluginManagerView in ToolCard', () => {
             })
         }))
         fireEvent.click(screen.getByRole('button', { expanded: false }))
-        const dialog = screen.getByRole('dialog')
+        const detail = screen.getByTestId('tool-inline-detail')
         // Input view keeps only the chips; the Result section carries the verdict.
-        expect(dialog.querySelectorAll('[data-plugin-application]')).toHaveLength(0)
-        expect(within(dialog).getByText('install_bundle')).toBeInTheDocument()
+        expect(detail.querySelectorAll('[data-plugin-application]')).toHaveLength(0)
+        expect(within(detail).getByText('install_bundle')).toBeInTheDocument()
     })
 
     it('titles the card from the action and target', () => {

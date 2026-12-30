@@ -1,35 +1,31 @@
 import { useEffect, useRef } from 'react'
 
 // 20px icon slot orb: 105 points on a Fibonacci sphere that rotate, then
-// gather into the Berry robot face mark for part of an 8.24s cycle. Geometry
-// adapted from ZCode's ChatLoading Orbs (Apache-2.0), target glyph is Berry's.
+// gather into a dot-matrix letter "B" (Berry / 树莓) for part of an 8.24s
+// cycle. Cycle timing adapted from ZCode's ChatLoading Orbs (Apache-2.0); the
+// target glyph is a simple 5×7 dotted B.
 const ORB_POINT_COUNT = 105
 const ORB_CYCLE_MS = 8240
 
-// Dot-matrix Berry robot face in a 20×20 viewBox: rounded face frame, side
-// handoff ports, two eyes, smile and cheeks.
-const BERRY_FACE_TARGETS: ReadonlyArray<readonly [number, number]> = [
-    // top edge
-    [5, 3.5], [7.5, 3.5], [10, 3.5], [12.5, 3.5], [15, 3.5],
-    // left edge
-    [3.5, 5.5], [3.5, 8], [3.5, 10], [3.5, 12], [3.5, 14.5],
-    // right edge
-    [16.5, 5.5], [16.5, 8], [16.5, 10], [16.5, 12], [16.5, 14.5],
-    // bottom edge
-    [5, 16.5], [7.5, 16.5], [10, 16.5], [12.5, 16.5], [15, 16.5],
-    // side handoff ports
-    [1.5, 9], [1.5, 11], [18.5, 9], [18.5, 11],
-    // eyes
-    [7.2, 8.5], [7.8, 8.5], [12.2, 8.5], [12.8, 8.5],
-    // smile
-    [6.4, 11.8], [7.8, 13.3], [10, 14.2], [12.2, 13.3], [13.6, 11.8],
-    // cheeks
-    [5.7, 12.2], [14.3, 12.2],
+// 5×7 dot-matrix B centered in a 20×20 viewBox.
+const B_DOT_TARGETS: ReadonlyArray<readonly [number, number]> = [
+    // top bar
+    [4.5, 2.5], [7.25, 2.5], [10, 2.5], [12.75, 2.5],
+    // upper bowl sides
+    [4.5, 5], [15.5, 5],
+    [4.5, 7.5], [15.5, 7.5],
+    // middle bar
+    [4.5, 10], [7.25, 10], [10, 10], [12.75, 10],
+    // lower bowl sides
+    [4.5, 12.5], [15.5, 12.5],
+    [4.5, 15], [15.5, 15],
+    // bottom bar
+    [4.5, 17.5], [7.25, 17.5], [10, 17.5], [12.75, 17.5],
 ]
 
-const BERRY_TARGETS = new Map(
-    BERRY_FACE_TARGETS.map((point, index) => [
-        Math.floor((index * ORB_POINT_COUNT) / BERRY_FACE_TARGETS.length),
+const B_TARGETS = new Map(
+    B_DOT_TARGETS.map((point, index) => [
+        Math.floor((index * ORB_POINT_COUNT) / B_DOT_TARGETS.length),
         point,
     ]),
 )
@@ -54,7 +50,7 @@ function setDot(dot: SVGCircleElement, x: number, y: number, r: number, opacity:
 
 function renderStatic(dots: SVGCircleElement[]) {
     dots.forEach((dot, index) => {
-        const target = BERRY_TARGETS.get(index)
+        const target = B_TARGETS.get(index)
         const [x, y] = target ?? [10, 10]
         setDot(dot, x, y, 0.5, target ? 1 : 0)
     })
@@ -94,7 +90,7 @@ export function BerryOrbs({ className }: { className?: string }) {
             const sin = Math.sin(angle)
             dots.forEach((dot, index) => {
                 const sphere = ORB_SPHERE[index]
-                const target = BERRY_TARGETS.get(index)
+                const target = B_TARGETS.get(index)
                 if (!sphere) return
                 const [sx, sy, sz] = sphere
                 const orbX = 10 + 8.5 * (sx * cos + sz * sin)
@@ -156,7 +152,7 @@ export function BerryOrbs({ className }: { className?: string }) {
         >
             <g ref={groupRef} fill="currentColor" style={{ filter: 'drop-shadow(0 0 0.2px currentColor)' }}>
                 {ORB_SPHERE.map((_, index) => {
-                    const target = BERRY_TARGETS.get(index)
+                    const target = B_TARGETS.get(index)
                     return (
                         <circle
                             key={index}

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { ApiClient } from '@/api/client'
 import type { ToolCallBlock } from '@/chat/types'
 import { ToolCard } from '@/components/ToolCard/ToolCard'
@@ -13,20 +13,23 @@ const block: ToolCallBlock = {
     }, children: [],
 }
 
-describe('ToolCard inline detail focus', () => {
-    it('restores focus to both the header trigger and an inline preview invoker', async () => {
+describe('ToolCard inline detail', () => {
+    it('expands and collapses from both the header trigger and an inline preview invoker', async () => {
         const { container } = render(
-            <I18nProvider><ToolCard api={{} as ApiClient} sessionId="session-1" metadata={null} terminalToolDisplayMode="detailed" disabled={false} onDone={() => {}} block={block} /></I18nProvider>
+            <I18nProvider><ToolCard api={{ request: vi.fn() } as unknown as ApiClient} sessionId="session-1" metadata={null} terminalToolDisplayMode="detailed" disabled={false} onDone={() => {}} block={block} /></I18nProvider>
         )
 
         const headerTrigger = container.querySelector('button')!
+        headerTrigger.focus()
         fireEvent.click(headerTrigger)
-        fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }))
+        expect(screen.getByTestId('tool-inline-detail')).toBeInTheDocument()
+        fireEvent.click(headerTrigger)
+        expect(screen.queryByTestId('tool-inline-detail')).not.toBeInTheDocument()
         await waitFor(() => expect(headerTrigger).toHaveFocus())
 
         const inlinePreview = container.querySelector('[role="button"]') as HTMLElement
         fireEvent.click(inlinePreview)
-        fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }))
-        await waitFor(() => expect(inlinePreview).toHaveFocus())
+        expect(screen.getByTestId('tool-inline-detail')).toBeInTheDocument()
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     })
 })

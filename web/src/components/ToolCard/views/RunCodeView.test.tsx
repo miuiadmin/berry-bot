@@ -91,11 +91,11 @@ describe('RunCodeView in ToolCard', () => {
             result: JSON.stringify({ logs: ['done'], result: { count: 3 } })
         }))
         fireEvent.click(screen.getByRole('button', { expanded: false }))
-        const dialog = screen.getByRole('dialog')
-        // The dialog input view shows the program only; the Result section
+        const detail = screen.getByTestId('tool-inline-detail')
+        // The inline detail input view shows the program only; the Result section
         // below carries the outcome, so the inline fold must not duplicate it.
-        expect(dialog.querySelectorAll('[data-run-code-outcome]')).toHaveLength(0)
-        expect(within(dialog).getByText('Program')).toBeInTheDocument()
+        expect(detail.querySelectorAll('[data-run-code-outcome]')).toHaveLength(0)
+        expect(within(detail).getByText('Program')).toBeInTheDocument()
     })
 
     it('titles the card from the description with the code first line as subtitle', () => {

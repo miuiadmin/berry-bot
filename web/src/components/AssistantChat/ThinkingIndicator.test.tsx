@@ -38,6 +38,18 @@ describe('ThinkingIndicator', () => {
         expect(indicator.textContent).not.toContain('…')
     })
 
+    it('gathers into a 20-dot letter B in the reduced-motion static fallback', () => {
+        render(<ThinkingIndicator startedAt={999_000} />)
+        const visible = Array.from(
+            document.querySelectorAll('[data-testid="working-orbs"] circle')
+        ).filter((dot) => Number(dot.getAttribute('opacity')) > 0)
+        expect(visible).toHaveLength(20)
+        const xs = new Set(visible.map((dot) => dot.getAttribute('cx')))
+        const ys = new Set(visible.map((dot) => dot.getAttribute('cy')))
+        expect(xs.size).toBe(5)
+        expect(ys.size).toBe(7)
+    })
+
     it('ticks every second from the turn start and freezes when unmounted', () => {
         const { unmount } = render(<ThinkingIndicator startedAt={939_000} />)
         expect(screen.getByTestId('working-elapsed')).toHaveTextContent('1m 1s')

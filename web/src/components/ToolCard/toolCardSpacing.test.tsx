@@ -73,16 +73,18 @@ describe('ToolCard spacing', () => {
     })
 })
 
-describe('ToolCard detail dialog', () => {
-    it('keeps the tool detail title left-aligned on mobile', () => {
+describe('ToolCard inline detail', () => {
+    it('opens the per-tool detail inline on the row instead of a modal card', () => {
         renderDetailedBash('pwd')
-
-        fireEvent.click(screen.getByRole('button', { expanded: false }))
-
-        const dialog = screen.getByRole('dialog')
-        const title = within(dialog).getByRole('heading')
-        expect(title.parentElement).toHaveClass('text-left')
-        expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveClass('top-2')
+        const trigger = screen.getByRole('button', { expanded: false })
+        fireEvent.click(trigger)
+        expect(trigger).toHaveAttribute('aria-expanded', 'true')
+        const detail = screen.getByTestId('tool-inline-detail')
+        expect(within(detail).getAllByText('Input').length).toBeGreaterThan(0)
+        expect(within(detail).getAllByText('Result').length).toBeGreaterThan(0)
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+        fireEvent.click(trigger)
+        expect(screen.queryByTestId('tool-inline-detail')).not.toBeInTheDocument()
     })
 })
 

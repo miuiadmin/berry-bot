@@ -105,11 +105,11 @@ describe('WorkflowView in ToolCard', () => {
             result: 'workflow "repo-audit" completed (6 agents)\nReturn value:\n```json\n{"ok": true}\n```'
         }))
         fireEvent.click(screen.getByRole('button', { expanded: false }))
-        const dialog = screen.getByRole('dialog')
-        // Inline card body + dialog result section: the agent-count badge must
-        // not appear twice inside the dialog (input view defers to it).
-        expect(within(dialog).getAllByText('6 agents')).toHaveLength(1)
-        expect(within(dialog).getByText('Return value')).toBeInTheDocument()
+        const detail = screen.getByTestId('tool-inline-detail')
+        // Inline body + inline detail result section: the agent-count badge must
+        // not appear twice inside the detail (input view defers to it).
+        expect(within(detail).getAllByText('6 agents')).toHaveLength(1)
+        expect(within(detail).getByText('Return value')).toBeInTheDocument()
     })
 
     it('titles the card Workflow with the meta name as subtitle', () => {

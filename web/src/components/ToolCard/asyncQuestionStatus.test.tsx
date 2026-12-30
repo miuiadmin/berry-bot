@@ -76,9 +76,8 @@ describe('async question transcript status', () => {
         const waiting = screen.getByText('Waiting for your reply')
         expect(waiting.closest('div[class*="rounded-lg"]')).not.toBeNull()
         expect(waiting).toHaveClass('mb-2')
-        const cardRoot = waiting.closest('div[class*="rounded-[20px]"]')
-        expect(cardRoot).not.toBeNull()
-        expect(cardRoot!.firstElementChild!.contains(waiting)).toBe(false)
+        const header = screen.getByRole('button', { expanded: false })
+        expect(header.contains(waiting)).toBe(false)
     })
 
     it('counts the elapsed waiting time in the status row while pending', () => {
@@ -93,8 +92,8 @@ describe('async question transcript status', () => {
         const { container } = render(card(question('pending', undefined, 'AskUserQuestion')))
         const waiting = screen.getByText('Waiting for your reply')
         expect(waiting.closest('div[class*="rounded-2xl"]')).not.toBeNull()
-        const cardRoot = waiting.closest('div[class*="rounded-[20px]"]')
-        expect(cardRoot!.firstElementChild!.contains(waiting)).toBe(false)
+        const header = screen.getByRole('button', { expanded: false })
+        expect(header.contains(waiting)).toBe(false)
         expect(container.querySelector('span[title*="Duration"]')).not.toBeNull()
     })
 })

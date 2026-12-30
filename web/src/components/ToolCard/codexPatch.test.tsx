@@ -34,8 +34,8 @@ describe('CodexPatch', () => {
             expect(file.getByText('+const retries = 3;').className).toContain('--app-diff-added-bg')
         }
         check(screen)
-        fireEvent.click(screen.getByRole('button', { name: /Apply changes/ }))
-        check(within(screen.getByRole('dialog')))
+        fireEvent.click(screen.getByTestId('tool-card-header-patch'))
+        check(within(screen.getByTestId('tool-inline-detail')))
     })
 
     it('keeps files with the same basename separate and leaves opaque changes as paths', () => {
@@ -53,9 +53,9 @@ describe('CodexPatch', () => {
 
     it('opens path-only details when no diff was supplied', () => {
         renderPatch({ [path]: { type: 'update' } })
-        fireEvent.click(screen.getByRole('button', { name: /Apply changes/ }))
-        const dialog = screen.getByRole('dialog')
-        expect(within(dialog).getByText(path)).toBeInTheDocument()
-        expect(dialog.querySelector('pre')).toBeNull()
+        fireEvent.click(screen.getByTestId('tool-card-header-patch'))
+        const detail = screen.getByTestId('tool-inline-detail')
+        expect(within(detail).getByText(path)).toBeInTheDocument()
+        expect(detail.querySelector('pre')).toBeNull()
     })
 })

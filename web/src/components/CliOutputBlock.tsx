@@ -1,8 +1,8 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { stripAnsiAndControls } from '@/components/assistant-ui/markdown-utils'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { CodeBlock } from '@/components/CodeBlock'
 import { useTranslation } from '@/lib/use-translation'
+import { cn } from '@/lib/utils'
 
 const CLI_TAG_PATTERN = '(?:local-command-[a-z-]+|command-(?:name|message|args))'
 const CLI_TAG_CHECK_REGEX = new RegExp(`<${CLI_TAG_PATTERN}>`, 'i')
@@ -19,7 +19,6 @@ const LABELS: Record<string, string> = {
 const COMMAND_NAME_REGEX = /<command-name>([\s\S]*?)<\/command-name>/i
 const PREVIEW_LINE_THRESHOLD = 14
 const PREVIEW_CHAR_THRESHOLD = 1600
-const PREVIEW_MAX_HEIGHT = 220
 
 export function hasCliOutputTags(text: string): boolean {
     return CLI_TAG_CHECK_REGEX.test(text)
@@ -92,14 +91,6 @@ function extractCommandName(text: string): string | null {
     return firstLine && firstLine.length > 0 ? firstLine : null
 }
 
-function DetailsIcon() {
-    return (
-        <svg className="h-4 w-4" viewBox="0 0 16 16" fill="none">
-            <path d="M6 3l5 5-5 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-    )
-}
-
 function CliIcon() {
     return (
         <svg className="h-4 w-4" viewBox="0 0 16 16" fill="none">
@@ -111,51 +102,53 @@ function CliIcon() {
 
 export function CliOutputBlock(props: { text: string }) {
     const { t } = useTranslation()
+    const [open, setOpen] = useState(false)
     const content = useMemo(() => buildCliOutput(props.text, t), [props.text, t])
     const commandName = useMemo(() => extractCommandName(props.text), [props.text])
     const isCollapsedPreview = useMemo(() => shouldCollapsePreview(content), [content])
     const title = commandName ?? t('terminal.commandName')
 
     return (
-        <div className="overflow-hidden rounded-[20px] bg-[var(--app-tool-card-bg)] p-3 shadow-none">
-            <Dialog>
-                <DialogTrigger asChild>
-                    <button type="button" className="w-full text-left">
-                        <div className="flex flex-col gap-2">
-                            <div className="flex items-center justify-between gap-3">
-                                <div className="min-w-0 flex items-center gap-2">
-                                    <div className="flex h-4 w-4 shrink-0 items-center justify-center text-[var(--app-tool-card-accent)] leading-none">
-                                        <CliIcon />
-                                    </div>
-                                    <div className="min-w-0 truncate text-sm font-medium leading-tight text-[var(--app-fg)]">
-                                        {title}
-                                    </div>
-                                </div>
-                                <span className="text-[var(--app-hint)]">
-                                    <DetailsIcon />
-                                </span>
-                            </div>
-                            <CodeBlock
-                                code={content}
-                                language="shellscript"
-                                title={t('terminal.output')}
-                                showCopyButton={false}
-                                showWrapToggle={false}
-                                collapseLongContent={isCollapsedPreview}
-                                collapsedHeight={PREVIEW_MAX_HEIGHT}
-                            />
-                        </div>
-                    </button>
-                </DialogTrigger>
-                <DialogContent className="max-w-3xl">
-                    <DialogHeader>
-                        <DialogTitle>{title}</DialogTitle>
-                    </DialogHeader>
-                    <div className="mt-3 max-h-[75vh] overflow-auto">
-                        <CodeBlock code={content} language="shellscript" title={t('terminal.output')} />
-                    </div>
-                </DialogContent>
-            </Dialog>
+        <div data-testid="cli-output-block" className="min-w-0 w-full max-w-full">
+            <button
+                type="button"
+                aria-expanded={open}
+                onClick={() => setOpen((value) => !value)}
+                className="summary-hover-text group/tool-row flex w-full min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left text-sm transition-colors hover:bg-[var(--app-subtle-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]"
+            >
+                <span className="flex h-4 w-4 shrink-0 items-center justify-center text-[var(--app-hint)] group-hover/tool-row:text-[var(--app-fg)] leading-none">
+                    <CliIcon />
+                </span>
+                <span className="shrink-0 whitespace-nowrap text-sm text-[var(--app-hint)] group-hover/tool-row:text-[var(--app-fg)]">
+                    {t('chat.toolCall.execute.ran')}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-sm text-[var(--app-fg)]" title={title}>
+                    {title}
+                </span>
+                <svg
+                    aria-hidden="true"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    data-state={open ? 'open' : 'closed'}
+                    className={cn('h-4 w-4 shrink-0 text-[var(--app-hint)] opacity-0 transition-transform transition-opacity duration-200 group-hover/tool-row:opacity-100 group-focus-visible/tool-row:opacity-100', open ? 'rotate-90' : 'rotate-0')}
+                >
+                    <path d="M6 3l5 5-5 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+            </button>
+            {open ? (
+                <div
+                    data-testid="cli-output-detail"
+                    data-zcode-stream-animate="true"
+                    className="mt-1 ml-2 flex min-w-0 flex-col gap-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] px-3 pb-3 pt-2"
+                >
+                    <CodeBlock
+                        code={content}
+                        language="shellscript"
+                        title={t('terminal.output')}
+                        collapseLongContent={isCollapsedPreview}
+                    />
+                </div>
+            ) : null}
         </div>
     )
 }

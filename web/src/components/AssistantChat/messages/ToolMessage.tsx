@@ -11,13 +11,15 @@ import { getEventPresentation } from '@/chat/presentation'
 import { CodeBlock } from '@/components/CodeBlock'
 import { MarkdownRenderer } from '@/components/MarkdownRenderer'
 import { MessageStatusIndicator } from '@/components/AssistantChat/messages/MessageStatusIndicator'
-import { ToolCard } from '@/components/ToolCard/ToolCard'
+import { ToolCard, ToolStatusIcon, toolStatusColorClass } from '@/components/ToolCard/ToolCard'
+import { WrenchIcon } from '@/components/ToolCard/icons'
 import { useHappyChatContext } from '@/components/AssistantChat/context'
 import { CliOutputBlock } from '@/components/CliOutputBlock'
 import { UserBubbleContent, getUserBubbleClassName, shouldShowMessageStatus } from '@/components/AssistantChat/messages/user-bubble'
 import { ImagePreview } from '@/components/ImagePreview'
 import { FileIcon } from '@/components/FileIcon'
 import { generatedMediaPool } from '@/lib/generatedMediaPool'
+import { cn } from '@/lib/utils'
 import { useTranslation } from '@/lib/use-translation'
 import { inlineMediaLabelKey, isInlineAudioMimeType, isInlineImageMimeType, isInlineVideoMimeType } from '@/lib/generatedInlineMedia'
 
@@ -461,6 +463,85 @@ function HappyNestedBlockList(props: {
     )
 }
 
+function FlatFallbackTool(props: {
+    label: string
+    errorLabel: string | null
+    runningLabel: string | null
+    inputTitle: string
+    outputTitle: string
+    argsText: string | null
+    result: unknown
+    resultText: string
+    isError: boolean
+    isRunning: boolean
+    hasDetails: boolean
+}) {
+    const [open, setOpen] = useState(false)
+    const tone = props.isError
+        ? 'text-red-600'
+        : props.isRunning
+            ? 'text-[var(--app-fg)]'
+            : 'text-[var(--app-hint)] group-hover/tool-row:text-[var(--app-fg)]'
+    return (
+        <div data-testid="zcode-fallback-tool" className="min-w-0 w-full max-w-full">
+            <button
+                type="button"
+                aria-expanded={open}
+                disabled={!props.hasDetails}
+                onClick={() => setOpen((value) => !value)}
+                className="summary-hover-text group/tool-row flex w-full min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left text-sm transition-colors hover:bg-[var(--app-subtle-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)] disabled:cursor-default"
+            >
+                <span className="flex h-4 w-4 shrink-0 items-center justify-center text-[var(--app-hint)] group-hover/tool-row:text-[var(--app-fg)] leading-none">
+                    <WrenchIcon className="h-3.5 w-3.5" />
+                </span>
+                <span className={cn('min-w-0 flex-1 truncate font-mono text-sm', tone, props.isRunning && 'animated-gradient-text animated-gradient-text-foreground')}>
+                    {props.label}
+                </span>
+                {props.errorLabel ? (
+                    <span className="shrink-0 text-xs text-red-600">{props.errorLabel}</span>
+                ) : null}
+                {props.runningLabel ? (
+                    <span className="shrink-0 text-xs text-[var(--app-hint)]">{props.runningLabel}</span>
+                ) : null}
+                {props.isError || props.isRunning ? (
+                    <span className={cn('shrink-0', toolStatusColorClass(props.isError ? 'error' : 'running'))}>
+                        <ToolStatusIcon state={props.isError ? 'error' : 'running'} />
+                    </span>
+                ) : null}
+                {props.hasDetails ? (
+                    <svg
+                        aria-hidden="true"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        data-state={open ? 'open' : 'closed'}
+                        className={cn('h-4 w-4 shrink-0 text-[var(--app-hint)] opacity-0 transition-transform transition-opacity duration-200 group-hover/tool-row:opacity-100 group-focus-visible/tool-row:opacity-100', open ? 'rotate-90' : 'rotate-0')}
+                    >
+                        <path d="M6 3l5 5-5 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                ) : null}
+            </button>
+            {open && props.hasDetails ? (
+                <div
+                    data-testid="tool-inline-detail"
+                    data-zcode-stream-animate="true"
+                    className="mt-1 ml-2 flex min-w-0 flex-col gap-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] px-3 pb-3 pt-2"
+                >
+                    {props.argsText ? (
+                        <CodeBlock code={props.argsText} language="json" title={props.inputTitle} />
+                    ) : null}
+                    {props.result !== undefined ? (
+                        <CodeBlock
+                            code={props.resultText}
+                            language={typeof props.result === 'string' ? 'text' : 'json'}
+                            title={props.outputTitle}
+                        />
+                    ) : null}
+                </div>
+            ) : null}
+        </div>
+    )
+}
+
 export function HappyToolMessage(props: ToolCallMessagePartProps) {
     const ctx = useHappyChatContext()
     const { t } = useTranslation()
@@ -490,34 +571,24 @@ export function HappyToolMessage(props: ToolCallMessagePartProps) {
         const hasArgsText = argsText.length > 0
         const hasResult = props.result !== undefined
         const resultText = hasResult ? safeStringify(props.result) : ''
+        const isRunning = props.status.type === 'running' && !hasResult
+        const hasDetails = hasArgsText || hasResult
 
         return (
             <div data-berry-share-exclude="true" className="py-1 min-w-0 max-w-full overflow-x-hidden">
-                <div className="overflow-hidden rounded-[20px] bg-[var(--app-tool-card-bg)] p-3 shadow-none">
-                    <div className="flex items-center gap-2 text-xs">
-                        <div className="font-mono text-[var(--app-tool-card-accent)]">
-                            {t('tool.label', { name: props.toolName ?? '' })}
-                        </div>
-                        {props.isError ? (
-                            <span className="text-red-500">{t('tool.errorLabel')}</span>
-                        ) : null}
-                        {props.status.type === 'running' && !hasResult ? (
-                            <span className="text-[var(--app-hint)]">{t('tool.placeholder.running')}</span>
-                        ) : null}
-                    </div>
-
-                    {hasArgsText ? (
-                        <div className="mt-2">
-                            <CodeBlock code={argsText} language="json" title={t('tool.input')} />
-                        </div>
-                    ) : null}
-
-                    {hasResult ? (
-                        <div className="mt-2">
-                            <CodeBlock code={resultText} language={typeof props.result === 'string' ? 'text' : 'json'} title={t('tool.output')} />
-                        </div>
-                    ) : null}
-                </div>
+                <FlatFallbackTool
+                    label={t('tool.label', { name: props.toolName ?? '' })}
+                    errorLabel={props.isError ? t('tool.errorLabel') : null}
+                    runningLabel={isRunning ? t('tool.placeholder.running') : null}
+                    inputTitle={t('tool.input')}
+                    outputTitle={t('tool.output')}
+                    argsText={hasArgsText ? argsText : null}
+                    result={hasResult ? props.result : undefined}
+                    resultText={hasResult ? resultText : ''}
+                    isError={props.isError === true}
+                    isRunning={isRunning}
+                    hasDetails={hasDetails}
+                />
             </div>
         )
     }
