@@ -1,30 +1,26 @@
-//! REST API (`/api/v1`), SSE event stream and router assembly.
+//! REST API (`/api/v1`) core session/prompt routes and router assembly.
 
 use std::collections::HashMap;
-use std::convert::Infallible;
 use std::time::Duration;
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware;
-use axum::response::IntoResponse;
-use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use berry_protocol::{
-    API_VERSION, AttachmentRef, BerryEvent, BerryEventPayload, CancelCommandParams, Channel,
-    CommandResponse, CreateSessionRequest, CreateSessionResponse, EventBatchKind, EventCursor,
-    HealthResponse, MarkSessionReadRequest, MessageDeleteResponse, MessageStateDto,
-    MessageStatesRequest, MessageStatesResponse, PROTOCOL_VERSION, PatchSessionRequest,
-    PromptCommandParams, PromptSession, QueuedPromptActionResponse, RespondPermissionParams,
-    RespondQuestionParams, SessionDto, SessionListResponse, SessionQueueResponse,
-    SessionReadStateResponse, SetSessionReadStateRequest, StreamKind, TruncateMessagesRequest,
-    methods,
+    API_VERSION, AttachmentRef, BerryEventPayload, CancelCommandParams, Channel, CommandResponse,
+    CreateSessionRequest, CreateSessionResponse, EventCursor, HealthResponse,
+    MarkSessionReadRequest, MessageDeleteResponse, MessageStateDto, MessageStatesRequest,
+    MessageStatesResponse, PROTOCOL_VERSION, PatchSessionRequest, PromptCommandParams,
+    PromptSession, QueuedPromptActionResponse, RespondPermissionParams, RespondQuestionParams,
+    SessionDto, SessionListResponse, SessionQueueResponse, SessionReadStateResponse,
+    SetSessionReadStateRequest, TruncateMessagesRequest, methods,
 };
 use berry_store::{
     MessageRow, NewMessage, NewSession, SessionArchiveFilter, SessionListFilter,
-    SessionReadStateRow, SessionRow, SessionStateProjection,
+    SessionReadStateRow, SessionRow,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -35,20 +31,8 @@ use crate::auth::{Caller, bearer_from_headers, refuse_session_tools, resolve_cal
 use crate::error::ApiError;
 pub(crate) use crate::machines_http::MachineResponse;
 use crate::mode_goal_http::{append_and_broadcast_event, hub_event};
-use crate::state::{
-    ActiveTurn, AppState, CONNECTION_BUFFER, CommandMeta, RunnerHandle, SUBSCRIBER_BUFFER,
-    Subscriber, now_ms, remove_subscription,
-};
-use crate::ws_util::{hub_event_position, notification};
-
-/// Maximum events fetched per SSE replay page (same as WS replay).
-const SSE_REPLAY_PAGE_LIMIT: i64 = 500;
-/// Hard cap on SSE replay pages before forcing a snapshot.
-const SSE_REPLAY_MAX_PAGES: usize = 10;
-/// Interval between SSE keep-alive comments (`: ping`).
-const SSE_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
-/// Capacity of an SSE connection's lag-notification queue.
-const SSE_CONTROL_BUFFER: usize = 8;
+use crate::state::{ActiveTurn, AppState, CommandMeta, RunnerHandle, now_ms};
+use crate::ws_util::notification;
 
 pub fn router(state: AppState) -> Router {
     Router::new()
