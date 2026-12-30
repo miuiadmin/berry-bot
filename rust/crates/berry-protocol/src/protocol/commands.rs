@@ -906,6 +906,24 @@ pub struct RunnerRelayOpenParams {
 
 /// From how large a body on the hop to a machine is worth compressing.
 pub const RELAY_COMPRESS_ABOVE_BYTES: usize = 32 * 1024;
+/// Maximum raw chunk size per `hub.relay_req_chunk` WebSocket frame (2 MiB raw
+/// -> ~2.67 MiB base64, safely under the 8 MiB WS frame limit).
+pub const RELAY_REQ_CHUNK_BYTES: usize = 2 * 1024 * 1024;
+/// Hard cap on total reassembled chunked request body size (matches gateway 32 MiB cap).
+pub const MAX_RELAY_REASSEMBLED_BYTES: usize = 32 * 1024 * 1024;
+
+/// `hub.relay_req_chunk` params (hub -> runner, Berry 2.1 `2.1-W2-02`): carries
+/// one ordered base64 slice of a `> 6 MiB` multimodal request body before
+/// `hub.relay_open` fires the upstream call.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerRelayReqChunkParams {
+    pub call_id: String,
+    pub seq: u32,
+    pub data_b64: String,
+    #[serde(default)]
+    pub last: bool,
+}
 
 /// The answer to `hub.relay_open` (runner -> hub): the head of what the
 /// gateway answered. The headers are those the hub may pass back (the runner

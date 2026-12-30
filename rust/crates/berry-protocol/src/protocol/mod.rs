@@ -53,6 +53,10 @@ pub mod methods {
     /// (`RunnerRelayOpenParams` → `RunnerRelayHead`). The answer follows in
     /// `runner.relay_chunk` frames, up to `runner.relay_end`.
     pub const HUB_RELAY_OPEN: &str = "hub.relay_open";
+    /// hub -> runner notification (Berry 2.1 `2.1-W2-02`): one chunk of an
+    /// oversized (`> 6 MiB`) multimodal request body (`RunnerRelayReqChunkParams`),
+    /// reassembled by `call_id` before `hub.relay_open` dispatches the upstream call.
+    pub const HUB_RELAY_REQ_CHUNK: &str = "hub.relay_req_chunk";
     /// hub -> runner notification: the caller is gone or the hub will read no
     /// further; the call is dropped on the machine (`RunnerRelayAbortParams`).
     pub const HUB_RELAY_ABORT: &str = "hub.relay_abort";

@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use base64::Engine;
 use berry_protocol::{
-    RunnerRelayAbortParams, RunnerRelayChunk, RunnerRelayEnd, RunnerRelayFailed, RunnerRelayHead,
-    RunnerRelayOpenParams, methods,
+    MAX_RELAY_REASSEMBLED_BYTES, RunnerRelayAbortParams, RunnerRelayChunk, RunnerRelayEnd,
+    RunnerRelayFailed, RunnerRelayHead, RunnerRelayOpenParams, RunnerRelayReqChunkParams, methods,
 };
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -53,9 +53,19 @@ struct Live {
     held: watch::Sender<bool>,
 }
 
+/// In-flight chunked request body reassembly state for one `call_id`
+/// (`hub.relay_req_chunk`, Berry 2.1 `2.1-W2-02`).
+#[derive(Debug, Default)]
+struct ReqChunkBuffer {
+    expected_seq: u32,
+    bytes: Vec<u8>,
+    complete: bool,
+}
+
 /// The calls being made for the hub right now, by call id.
 pub struct RelayCallManager {
     calls: Arc<Mutex<HashMap<String, Live>>>,
+    req_chunks: Arc<Mutex<HashMap<String, ReqChunkBuffer>>>,
     outbox: Arc<Outbox>,
 }
 
@@ -63,8 +73,54 @@ impl RelayCallManager {
     pub fn new(outbox: Arc<Outbox>) -> Self {
         Self {
             calls: Arc::new(Mutex::new(HashMap::new())),
+            req_chunks: Arc::new(Mutex::new(HashMap::new())),
             outbox,
         }
+    }
+
+    /// Buffer one ordered `hub.relay_req_chunk` frame for `call_id`. Enforces
+    /// strict monotonic `seq` ordering and the `MAX_RELAY_REASSEMBLED_BYTES`
+    /// (32 MiB) cap so an oversized/corrupted stream fails loudly instead of OOMing.
+    pub fn push_req_chunk(&self, params: RunnerRelayReqChunkParams) -> Result<bool, String> {
+        let piece = base64::engine::general_purpose::STANDARD
+            .decode(params.data_b64.as_bytes())
+            .map_err(|err| format!("invalid base64 in hub.relay_req_chunk: {err}"))?;
+        let mut map = lock_or_recover(&self.req_chunks);
+        let entry = map.entry(params.call_id.clone()).or_default();
+        let expected = entry.expected_seq;
+        if params.seq != expected {
+            map.remove(&params.call_id);
+            return Err(format!(
+                "out-of-order hub.relay_req_chunk: expected seq {}, got {}",
+                expected, params.seq
+            ));
+        }
+        if entry.bytes.len().saturating_add(piece.len()) > MAX_RELAY_REASSEMBLED_BYTES {
+            map.remove(&params.call_id);
+            return Err(format!(
+                "chunked relay request body exceeds {} byte limit",
+                MAX_RELAY_REASSEMBLED_BYTES
+            ));
+        }
+        entry.bytes.extend_from_slice(&piece);
+        entry.expected_seq = entry.expected_seq.saturating_add(1);
+        entry.complete = params.last;
+        Ok(entry.complete)
+    }
+
+    /// Take the completed reassembled request body for `call_id`, if present.
+    pub fn take_reassembled_req_body(&self, call_id: &str) -> Option<Vec<u8>> {
+        let mut map = lock_or_recover(&self.req_chunks);
+        if map.get(call_id).is_some_and(|buf| buf.complete) {
+            map.remove(call_id).map(|buf| buf.bytes)
+        } else {
+            None
+        }
+    }
+
+    /// Drop any staged request chunks for an aborted `call_id`.
+    pub fn discard_req_chunks(&self, call_id: &str) {
+        lock_or_recover(&self.req_chunks).remove(call_id);
     }
 
     /// How many calls are open.
@@ -492,5 +548,52 @@ mod tests {
         let params = abort_params(serde_json::json!({"callId": "rc_9"})).expect("read");
         assert_eq!(params.call_id, "rc_9");
         assert!(abort_params(serde_json::json!({"id": "rc_9"})).is_err());
+    }
+
+    #[test]
+    fn chunked_relay_request_reassembles_large_payload_and_rejects_out_of_order() {
+        let outbox = Outbox::new(None);
+        let mgr = RelayCallManager::new(outbox);
+        // Simulate a 7.5 MiB multimodal body split across 4 ordered 2 MiB chunks.
+        let chunk_raw = vec![0xABu8; 2 * 1024 * 1024];
+        let chunk_b64 = base64::engine::general_purpose::STANDARD.encode(&chunk_raw);
+        for seq in 0..3u32 {
+            let done = mgr
+                .push_req_chunk(RunnerRelayReqChunkParams {
+                    call_id: "rc_big".into(),
+                    seq,
+                    data_b64: chunk_b64.clone(),
+                    last: false,
+                })
+                .expect("ordered chunk");
+            assert!(!done);
+        }
+        let tail = vec![0xCDu8; 1536 * 1024];
+        let done = mgr
+            .push_req_chunk(RunnerRelayReqChunkParams {
+                call_id: "rc_big".into(),
+                seq: 3,
+                data_b64: base64::engine::general_purpose::STANDARD.encode(&tail),
+                last: true,
+            })
+            .expect("final chunk");
+        assert!(done);
+        let assembled = mgr
+            .take_reassembled_req_body("rc_big")
+            .expect("reassembled bytes");
+        assert_eq!(assembled.len(), 3 * 2 * 1024 * 1024 + 1536 * 1024);
+        assert_eq!(assembled[0], 0xAB);
+        assert_eq!(*assembled.last().unwrap(), 0xCD);
+
+        // Out-of-order seq is rejected and drops staged state.
+        let err = mgr
+            .push_req_chunk(RunnerRelayReqChunkParams {
+                call_id: "rc_bad".into(),
+                seq: 2,
+                data_b64: base64::engine::general_purpose::STANDARD.encode(b"x"),
+                last: true,
+            })
+            .unwrap_err();
+        assert!(err.contains("out-of-order"));
     }
 }
