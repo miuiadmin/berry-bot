@@ -1,5 +1,5 @@
 import type { SyncEvent } from '@/types/api'
-import { CoreEventHub } from './events'
+import { CoreEventHub } from './eventsHub'
 import type { EventListener, GapListener } from './eventsFormatters'
 import type { BerryCoreBridge, ConnectionChangeListener } from './index'
 import { errorMessage } from './transport'

@@ -61,7 +61,7 @@ import {
     listSummariesConditional,
     type HandlerResult,
     type RouteDef,
-} from './facade'
+} from './facadeHelpers'
 
 // ---------------------------------------------------------------------------
 // Route handlers (P0 set, DESIGN §6.3)

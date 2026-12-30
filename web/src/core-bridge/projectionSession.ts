@@ -1,5 +1,5 @@
-import { ACTIVE_BACKGROUND_STATUSES, CODEX_COLLABORATION_MODES, OPEN_TOOL_STATUSES, PENDING_REQUEST_SUMMARY_CAP, PERMISSION_MODES, asBoolean, asNumber, asRecord, asString, classifyKind, getSeenAt, isRecord, nonEmptyString, normalizeSessionDto, normalizeSessionView, projectMetadataNormalized, projectSummaryMetadata, safeJsonStringify } from './projections'
-import type { CoreSessionViewModel, LegacyAgentState, LegacyAgentStateCompletedRequest, LegacyAgentStatePermissionOption, LegacyAgentStateRequest, LegacyAskQuestion, LegacyAskQuestionOption, LegacyBackgroundTask, LegacyMessageItem, LegacyPendingRequest, LegacyPermissionItem, LegacyQuestionArguments, LegacyQuestionItem, LegacyReadState, LegacySession, LegacySessionStatus, LegacySessionSummary, LegacyTodoItem, LegacyToolItem, NormalizedSessionDto, NormalizedSessionView, PendingRequestKind, PermissionOptionLike, ProjectionContext, ResolvedRecordLike, SessionListItem, ToolCallRecordLike, TurnStateLike } from './projections'
+import { ACTIVE_BACKGROUND_STATUSES, resolveActiveTurn, CODEX_COLLABORATION_MODES, OPEN_TOOL_STATUSES, PENDING_REQUEST_SUMMARY_CAP, PERMISSION_MODES, asBoolean, asNumber, asRecord, asString, classifyKind, getSeenAt, isRecord, nonEmptyString, normalizeSessionDto, normalizeSessionView, projectMetadataNormalized, projectSummaryMetadata, safeJsonStringify } from './projectionCore'
+import type { CoreSessionViewModel, LegacyAgentState, LegacyAgentStateCompletedRequest, LegacyAgentStatePermissionOption, LegacyAgentStateRequest, LegacyAskQuestion, LegacyAskQuestionOption, LegacyBackgroundTask, LegacyMessageItem, LegacyPendingRequest, LegacyPermissionItem, LegacyQuestionArguments, LegacyQuestionItem, LegacyReadState, LegacySession, LegacySessionStatus, LegacySessionSummary, LegacyTodoItem, LegacyToolItem, NormalizedSessionDto, NormalizedSessionView, PendingRequestKind, PermissionOptionLike, ProjectionContext, ResolvedRecordLike, SessionListItem, ToolCallRecordLike, TurnStateLike } from './projectionCore'
 
 // ---------------------------------------------------------------------------
 
@@ -416,22 +416,6 @@ export function computePromptWait(dto: NormalizedSessionDto, view: NormalizedSes
  *  A dispatched prompt whose turn has not started yet (`thinking: true`, no
  *  turn id) is kept whatever the view read since — its `turn.started` is the
  *  very next event. */
-export function resolveActiveTurn(dto: NormalizedSessionDto, view: NormalizedSessionView | null): TurnStateLike | null {
-    const dispatchedNotStarted = dto.thinking === true && !dto.activeTurnId
-    if (view && !dispatchedNotStarted && view.epoch === dto.epoch && view.lastSeq > dto.lastSeq) {
-        return view.activeTurn ?? null
-    }
-    if (dto.thinking === false) return null
-    if (dto.thinking === true) {
-        return view?.activeTurn ?? {
-            turnId: dto.activeTurnId ?? undefined,
-            startedAt: dto.activeTurnStartedAt ?? null,
-            status: dto.activeTurnStatus ?? 'running'
-        }
-    }
-    return view?.activeTurn ?? null
-}
-
 export function readStateOf(dto: NormalizedSessionDto): LegacyReadState {
     const readSeq = dto.lastReadSeq ?? 0
     const version = typeof dto.readStateVersion === 'number' && Number.isFinite(dto.readStateVersion)

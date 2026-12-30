@@ -18,7 +18,6 @@ import { usePlatform } from '@/hooks/usePlatform'
 import { isSessionReopening, sessionArchiveMutationKey, sessionArchiveMutationScope, sessionPinMutationKey, sessionReopenMutationScope, usePendingSessionIds, useSessionActions } from '@/hooks/mutations/useSessionActions'
 import { useIsMutating, useQueryClient } from '@tanstack/react-query'
 import { showPendingArchives } from '@/lib/sessionArchiveLook'
-import { SessionActionMenu } from '@/components/SessionActionMenu'
 import { GroupActionMenu } from '@/components/GroupActionMenu'
 import {
     applyGroupDisplayNames,

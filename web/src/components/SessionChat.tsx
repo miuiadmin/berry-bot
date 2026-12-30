@@ -202,14 +202,7 @@ export function SessionChat(props: SessionChatProps) {
  * to the view that holds the provider and draws the notice of a stop: its
  * "send" is pressed outside the rows.
  */
-export function QueuedActionsBridge(props: { capture: (actions: QueuedMessageActions | null) => void }) {
-    const actions = useOptionalQueuedMessageActions()
-    const { capture } = props
-    useEffect(() => {
-        capture(actions)
-    }, [actions, capture])
-    return null
-}
+export { QueuedActionsBridge } from './SessionChatHelpers'
 
 // memo: SessionPage re-renders on every message-window store notification
 // (each tail-sync step); the chat only re-renders when one of its props actually

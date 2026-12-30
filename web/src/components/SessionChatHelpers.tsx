@@ -801,3 +801,12 @@ export type SessionChatProps = {
  * supersedes the effect-based mode-reset that previously lived in
  * SessionChatInner.
  */
+
+export function QueuedActionsBridge(props: { capture: (actions: QueuedMessageActions | null) => void }) {
+    const actions = useOptionalQueuedMessageActions()
+    const { capture } = props
+    useEffect(() => {
+        capture(actions)
+    }, [actions, capture])
+    return null
+}

@@ -1,4 +1,4 @@
-import { QueuedActionsBridge } from './SessionChat'
+import { QueuedActionsBridge } from './SessionChatHelpers'
 import { ToolSemanticsProvider } from '@/components/ToolCard/ToolSemanticsProvider'
 import { useSessionFilesPanel } from '@/components/SessionFilesPanel'
 import { BranchConversationDialog } from '@/components/BranchConversationDialog'

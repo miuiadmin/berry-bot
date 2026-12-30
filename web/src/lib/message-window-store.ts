@@ -1,3 +1,4 @@
+import { mwHooks } from './message-window-types'
 import { fitsTimelineBudget, readingSlice } from './timelineReading'
 import { readWarmSessionPage } from './warmSessionCache'
 import { holdSessionWarmup } from '@/lib/sessionPageWarmup'
@@ -1245,3 +1246,5 @@ registerMessageWindowBridge({
     syncTailMessages,
     windowNeedsReconcile,
 })
+
+mwHooks.markMessageWindowForLatestReset = markMessageWindowForLatestReset

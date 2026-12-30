@@ -32,11 +32,10 @@ import {
     writeOfflineWindow
 } from '@/lib/offlineCache'
 
-import { CACHED_REENTRY_PAGE_SIZE, GAP_ROW_REFRESH_LIMIT, INITIAL_PAGE_SIZE, MAX_CATCH_UP_PAGES, OLDER_LOAD_WINDOW_SIZE, PAGE_SIZE, TAIL_SYNC_PAGE_TIMEOUT_MESSAGE, TAIL_SYNC_PAGE_TIMEOUT_MS, TAIL_SYNC_RETRY_BASE_MS, TAIL_SYNC_RETRY_MAX_MS, VISIBLE_WINDOW_SIZE, coldPaint, cutPageLoadRequest, cutSpentRequests, cutTailSyncRequest, evictExcessInactiveWindows, getState, lastApiBySession, listeners, messageWindowTargetLocks, olderPageRows, openReconciles, pageLoadRequests, readPosition, readerRequests, scopeGeneration, setState, states, tailSyncControllers, tailSyncRequests } from './message-window-types'
+import { CACHED_REENTRY_PAGE_SIZE, mwHooks, GAP_ROW_REFRESH_LIMIT, INITIAL_PAGE_SIZE, MAX_CATCH_UP_PAGES, OLDER_LOAD_WINDOW_SIZE, PAGE_SIZE, TAIL_SYNC_PAGE_TIMEOUT_MESSAGE, TAIL_SYNC_PAGE_TIMEOUT_MS, TAIL_SYNC_RETRY_BASE_MS, TAIL_SYNC_RETRY_MAX_MS, VISIBLE_WINDOW_SIZE, coldPaint, cutPageLoadRequest, cutSpentRequests, cutTailSyncRequest, evictExcessInactiveWindows, getState, lastApiBySession, listeners, messageWindowTargetLocks, olderPageRows, openReconciles, pageLoadRequests, readPosition, readerRequests, scopeGeneration, setState, states, tailSyncControllers, tailSyncRequests } from './message-window-types'
 import type { InternalState, MessagePosition, MessageWindowState, OlderLoadOutcome, TailSyncController } from './message-window-types'
 import { applyLatestResponse, applyReadingPage, applyReconcileResponse, beginTailSync, buildState, comparePosition, countNewRenderableMessages, finishTailSync, getObservedHead, isCurrentTailSync, isReadingTimeline, maxPosition, mergeIntoWindow, messagePosition, pagePosition, pagingWindow, reconcileWindowWithPage, shouldRetainWindowMessage, tailSyncRetries, trimPreservingQueued, updateState, visibleStart } from './message-window-merge'
 import type { TailSyncRetry } from './message-window-merge'
-import { markMessageWindowForLatestReset } from './message-window-store'
 
 export function clearTailSyncRetry(sessionId: string): void {
     const retry = tailSyncRetries.get(sessionId)
@@ -1273,7 +1272,7 @@ export async function fetchOlderMessages(
             if (current.olderGeneration !== generation) {
                 return { kind: 'stopped', reason: 'invalidated' }
             }
-            markMessageWindowForLatestReset(sessionId, current.messages)
+            mwHooks.markMessageWindowForLatestReset(sessionId, current.messages)
             await syncTailMessages(api, sessionId, { ensureAfterCurrent: true })
             return { kind: 'stopped', reason: 'epoch-reset' }
         }
@@ -1362,3 +1361,6 @@ export async function fetchOlderMessages(
     }
 }
 
+
+mwHooks.clearTailSyncRetry = clearTailSyncRetry
+mwHooks.scheduleTailSyncRetry = scheduleTailSyncRetry

@@ -4,7 +4,8 @@ import type { SessionSummary } from '@/types/api'
 const WARMUP_RETRY_MS = 5_000
 
 // Shared by scheduling, the transport handoff and the IDB preview inventory.
-export const WARM_BUDGET = { perScope: 50, perWindowBytes: 1024 * 1024, totalBytes: 8 * 1024 * 1024 } as const
+import { WARM_BUDGET } from '@/api/clientTypes'
+export { WARM_BUDGET }
 
 // Hint only. Neither the unread revision nor a timestamp proves completeness.
 export function sessionWarmVersion(s: SessionSummary): string {

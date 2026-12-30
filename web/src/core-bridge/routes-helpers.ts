@@ -58,6 +58,8 @@ export interface CoreFacade {
      * (`./scheduled-send`, `ServedSchedules`; declared here by shape so the
      * helper module need not be imported for it).
      */
+    readonly onlineMachineSets: Map<string, Set<string>>
+    readonly diagnostics: { messagesAfterFallback: number }
     readonly servedSchedules: {
         /** Note what a page was served; answer the ids served before that this list no longer holds. */
         note(sessionId: string, ids: readonly string[]): string[]

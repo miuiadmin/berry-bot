@@ -32,10 +32,8 @@ import {
     writeOfflineWindow
 } from '@/lib/offlineCache'
 
-import { AGENT_RUN_WINDOW_SIZE, HISTORY_WINDOW_SIZE, OLDER_LOAD_WINDOW_SIZE, PAGE_SIZE, VISIBLE_WINDOW_SIZE, coldPaint, cutPageLoadRequest, cutTailSyncRequest, getState, messageWindowTargetLocks, olderPageRows, pageLoadRequests, readPosition, readerRequests, setState, tailSyncRequests } from './message-window-types'
+import { AGENT_RUN_WINDOW_SIZE, mwHooks, HISTORY_WINDOW_SIZE, OLDER_LOAD_WINDOW_SIZE, PAGE_SIZE, VISIBLE_WINDOW_SIZE, coldPaint, cutPageLoadRequest, cutTailSyncRequest, getState, messageWindowTargetLocks, olderPageRows, pageLoadRequests, readPosition, readerRequests, setState, tailSyncRequests } from './message-window-types'
 import type { InternalState, MessagePosition, MessageWindowState } from './message-window-types'
-import { clearTailSyncRetry, scheduleTailSyncRetry } from './message-window-sync'
-import { loadMessageContext } from './message-window-store'
 
 export function updateState(
     sessionId: string,
@@ -843,9 +841,9 @@ export function finishTailSync(sessionId: string, generation: number, warning: s
         return
     }
     if (warning !== null) {
-        scheduleTailSyncRetry(sessionId)
+        mwHooks.scheduleTailSyncRetry(sessionId)
     } else {
-        clearTailSyncRetry(sessionId)
+        mwHooks.clearTailSyncRetry(sessionId)
     }
     // Open timeline (developer mode): this sync is done. The open settles only
     // when the sync left the window tail-current.
@@ -888,3 +886,11 @@ export type TailSyncRetry = {
 }
 export const tailSyncRetries = new Map<string, TailSyncRetry>()
 
+
+mwHooks.boundReadingTimeline = boundReadingTimeline
+mwHooks.buildState = buildState
+mwHooks.comparePosition = comparePosition
+mwHooks.isReadingTimeline = isReadingTimeline
+mwHooks.lastReadingRows = lastReadingRows
+mwHooks.shouldRetainWindowMessage = shouldRetainWindowMessage
+mwHooks.updateState = updateState

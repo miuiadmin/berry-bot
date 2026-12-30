@@ -4,7 +4,7 @@ import { HUB_CLOCK_HEADER, HubClock, parseHubClockHeader } from '@/lib/hubClock'
 import { getConfiguredEndpointPool, isTransportFailureStatus, type EndpointPool } from '@/lib/endpointPool'
 // `decodeJwtClaims` reads the token's `ns` (tenant) claim — half of the identity a remembered validator is bound
 // to (`noteConditionalIdentity`). `offlineCache` pulls in nothing from this module, so there is no cycle.
-import { WARM_BUDGET } from '@/lib/sessionPageWarmup'
+export const WARM_BUDGET = { perScope: 50, perWindowBytes: 1024 * 1024, totalBytes: 8 * 1024 * 1024 } as const
 import { decodeJwtClaims, estimateStructuredBytes } from '@/lib/offlineCache'
 import type {
     AttachedJob,

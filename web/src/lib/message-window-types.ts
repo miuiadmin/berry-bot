@@ -32,9 +32,6 @@ import {
     writeOfflineWindow
 } from '@/lib/offlineCache'
 
-import { boundReadingTimeline, buildState, comparePosition, isReadingTimeline, lastReadingRows, shouldRetainWindowMessage, updateState } from './message-window-merge'
-import { activateMessageWindow, clearTailSyncRetry, fetchOlderMessages, runTailSync } from './message-window-sync'
-import { fetchNewerMessages, loadMessageContext } from './message-window-store'
 
 export type MessageViewMode = 'tail' | 'history'
 
@@ -303,8 +300,8 @@ export function noteSessionTap(sessionId: string): void {
     if (!controller?.running && !tailSyncRequests.has(sessionId) && !state?.isSyncingTail && !state?.isLoadingMore) return
     cutSpentRequests(sessionId)
     tailSyncControllers.delete(sessionId)
-    clearTailSyncRetry(sessionId)
-    updateState(sessionId, (previous) => buildState(previous, {
+    mwHooks.clearTailSyncRetry(sessionId)
+    mwHooks.updateState(sessionId, (previous) => mwHooks.buildState(previous, {
         syncGeneration: previous.syncGeneration + 1,
         olderGeneration: previous.olderGeneration + 1,
         isSyncingTail: false,
@@ -431,10 +428,10 @@ onOfflineScopeInvalidated(() => {
     for (const [id, state] of states) {
         nextGenerationFloor = Math.max(nextGenerationFloor, state.syncGeneration + 1, state.olderGeneration + 1)
         cutSpentRequests(id)
-        clearTailSyncRetry(id)
+        mwHooks.clearTailSyncRetry(id)
     }
     states.clear()
-    lastReadingRows.clear()
+    mwHooks.lastReadingRows.clear()
     tailSyncControllers.clear()
     lastApiBySession.clear()
     sessionAccessOrder.clear()
@@ -655,7 +652,7 @@ export function shouldPersistState(state: InternalState): boolean {
 export function buildPersistedPayload(state: InternalState): PersistedMessageWindowState {
     return {
         messages: state.messages,
-        bufferedHistory: state.bufferedHistory || isReadingTimeline(state),
+        bufferedHistory: state.bufferedHistory || mwHooks.isReadingTimeline(state),
         verifiedThrough: state.verifiedThrough,
         hasMore: state.hasMore,
         oldestPositionAt: state.oldestPositionAt,
@@ -876,12 +873,12 @@ export function evictExcessInactiveWindows(protectedSessionId?: string): void {
         if (pendingPersistSessionIds.delete(candidateId)) persistState(candidateId, state)
         states.delete(candidateId)
         preloadedIdbWindows.delete(candidateId)
-        lastReadingRows.delete(candidateId)
+        mwHooks.lastReadingRows.delete(candidateId)
         hydrationTokens.delete(candidateId)
         coldPaint.delete(candidateId)
         cutSpentRequests(candidateId)
         tailSyncControllers.delete(candidateId)
-        clearTailSyncRetry(candidateId)
+        mwHooks.clearTailSyncRetry(candidateId)
         appliedRewindLocalIds.delete(candidateId)
         pendingNotifySessionIds.delete(candidateId)
         sessionAccessOrder.delete(candidateId)
@@ -1083,7 +1080,7 @@ export function hydratePayloadToState(
     const requiresLatestReset = typeof parsed.requiresLatestReset === 'boolean'
         ? parsed.requiresLatestReset
         : parsed.messages.length > 0 && (newest === null || epoch === null)
-    return buildState(createState(sessionId), {
+    return mwHooks.buildState(createState(sessionId), {
         messages: mergeMessages([], parsed.messages.map(restoreMessage)),
         bufferedHistory: parsed.bufferedHistory === true,
         verifiedThrough: parsed.verifiedThrough === undefined ? newest
@@ -1099,7 +1096,7 @@ export function hydratePayloadToState(
         // window still stops short of the head.
         hasMoreNewer: contextNewest !== null
             && newest !== null
-            && comparePosition(contextNewest, newest) < 0,
+            && mwHooks.comparePosition(contextNewest, newest) < 0,
         epoch,
         requiresLatestReset
     })
@@ -1124,7 +1121,7 @@ export async function hydrateMessageWindowFromIdb(sessionId: string, scope?: str
         if (warm || current?.isSyncingTail || payload?.verifiedThrough === undefined) {
             // No coverage record (v1), or a new server request already in
             // flight. Paint only; never give this data a tail cursor by guess.
-            const messages = warm?.messages.filter(shouldRetainWindowMessage) ?? hydrated?.messages
+            const messages = warm?.messages.filter(mwHooks.shouldRetainWindowMessage) ?? hydrated?.messages
             if (!messages?.length || messageWindowTargetLocks.has(sessionId)) return false
             coldPaint.set(sessionId, {
                 rows: messages.slice(-VISIBLE_WINDOW_SIZE),
@@ -1220,9 +1217,9 @@ export function setState(sessionId: string, next: InternalState, immediate = fal
     touchSessionAccess(sessionId)
     const previous = states.get(sessionId)
     if (next.epoch !== null || next.messages.length || next.requiresLatestReset) coldPaint.delete(sessionId)
-    if (previous?.messages !== next.messages) next = boundReadingTimeline(next)
+    if (previous?.messages !== next.messages) next = mwHooks.boundReadingTimeline(next)
     states.set(sessionId, next)
-    if (!next.pinned && (next.messages.length <= OLDER_LOAD_WINDOW_SIZE || !isReadingTimeline(next))) lastReadingRows.delete(sessionId)
+    if (!next.pinned && (next.messages.length <= OLDER_LOAD_WINDOW_SIZE || !mwHooks.isReadingTimeline(next))) mwHooks.lastReadingRows.delete(sessionId)
     if (previous?.isLoadingMore && !next.isLoadingMore && previous.olderGeneration !== next.olderGeneration) {
         cutPageLoadRequest(sessionId)
     }
@@ -1246,3 +1243,30 @@ export function setState(sessionId: string, next: InternalState, immediate = fal
     evictExcessInactiveWindows(sessionId)
 }
 
+
+
+export interface MessageWindowHooks {
+    boundReadingTimeline: (state: InternalState) => InternalState
+    buildState: (previous: InternalState, updates: Partial<InternalState>) => InternalState
+    comparePosition: (a: MessagePosition, b: MessagePosition) => number
+    isReadingTimeline: (state: InternalState) => boolean
+    lastReadingRows: Map<string, MessageWindowState>
+    shouldRetainWindowMessage: (message: DecryptedMessage) => boolean
+    updateState: (sessionId: string, updater: (previous: InternalState) => InternalState, immediate?: boolean) => void
+    clearTailSyncRetry: (sessionId: string) => void
+    scheduleTailSyncRetry: (sessionId: string) => void
+    markMessageWindowForLatestReset: (sessionId: string, messages: DecryptedMessage[]) => void
+}
+
+export const mwHooks: MessageWindowHooks = {
+    boundReadingTimeline: (s) => s,
+    buildState: (p, u) => ({ ...p, ...u }),
+    comparePosition: () => 0,
+    isReadingTimeline: () => false,
+    lastReadingRows: new Map<string, MessageWindowState>(),
+    shouldRetainWindowMessage: () => true,
+    updateState: () => {},
+    clearTailSyncRetry: () => {},
+    scheduleTailSyncRetry: () => {},
+    markMessageWindowForLatestReset: () => {},
+}
