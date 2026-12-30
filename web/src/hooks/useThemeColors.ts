@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { applyColorTheme, getColorThemePickerValue, getColorThemeStorageKey, getStoredColorTheme, type ColorScheme } from './useColorTheme'
+import { applyColorTheme, getColorThemePickerValue, getColorThemeStorageKey, getStoredColorTheme, type ColorScheme, type ThemeColorKeyId } from './useColorTheme'
+export type { ThemeColorKeyId } from './useColorTheme'
 
 /**
  * Per-appearance "key color" customization.
@@ -13,15 +14,6 @@ import { applyColorTheme, getColorThemePickerValue, getColorThemeStorageKey, get
  */
 
 export type ThemeScheme = 'light' | 'dark' | 'oled'
-
-export type ThemeColorKeyId =
-    | 'background'
-    | 'surface'
-    | 'text'
-    | 'hint'
-    | 'accent'
-    | 'border'
-    | 'userBubble'
 
 interface ThemeColorKey {
     id: ThemeColorKeyId

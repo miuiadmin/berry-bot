@@ -8,7 +8,7 @@ import {
     TELEMETRY_MAX_EVENTS_PER_BATCH,
 } from './protocol'
 import { resolveDeviceKind, resolveLiveBaseUrl, resolveOriginKind, randomTelemetryId, telemetryAppVersion } from './device'
-import { onFlushSuccessMaybeRefreshLevel, probeCapability, resolveBearerToken } from './negotiate'
+import { onFlushSuccessMaybeRefreshLevel, probeCapability, registerNegotiatedFlush, resolveBearerToken } from './negotiate'
 import { appendOutbox, readOutbox, removeFromOutbox } from './outbox'
 import { postTelemetryBatch } from './uplink'
 import {
@@ -423,3 +423,7 @@ export function flushPageHideNow(): void {
 export function queuedEventsForTest(): TelemetryEvent[] {
     return state.queue.map(({ ev }) => ev)
 }
+
+registerNegotiatedFlush((reason) => {
+    void flushQueue(reason)
+})

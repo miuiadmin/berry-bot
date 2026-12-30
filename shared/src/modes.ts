@@ -1,5 +1,13 @@
 import { z } from 'zod'
 import { AGENT_FLAVORS, getPermissionModesForFlavor } from './flavors'
+import { PERMISSION_MODES, type PermissionMode } from './flavorTypes'
+export {
+    PERMISSION_MODES,
+    type PermissionMode,
+    type SteeringCapability,
+    type SteeringSessionMetadata,
+    type SteeringSessionState,
+} from './flavorTypes'
 
 // Re-exported for importers of '@berry/protocol/modes'.
 export {
@@ -26,24 +34,6 @@ export const AgentFlavorSchema = z.enum(AGENT_FLAVORS)
 
 export const CODEX_COLLABORATION_MODES = ['default', 'plan'] as const
 export type CodexCollaborationMode = typeof CODEX_COLLABORATION_MODES[number]
-
-export const PERMISSION_MODES = [
-    'default',
-    'acceptEdits',
-    'auto',
-    'bypassPermissions',
-    'plan',
-    'ask',
-    'debug',
-    'autoReview',
-    'read-only',
-    'safe-yolo',
-    'yolo',
-    'request-review',
-    'always-proceed'
-] as const
-export type PermissionMode = typeof PERMISSION_MODES[number]
-
 
 export const PERMISSION_MODE_LABELS: Record<PermissionMode, string> = {
     default: 'Default',
@@ -120,22 +110,4 @@ export function getCodexCollaborationModeOptions(): CodexCollaborationModeOption
         mode,
         label: getCodexCollaborationModeLabel(mode)
     }))
-}
-
-export type SteeringSessionMetadata = {
-    flavor?: string | null
-    cursorSessionId?: string | null
-    cursorSessionProtocol?: 'acp' | 'stream-json' | null
-    agyProtocol?: 'acp' | null
-}
-
-export type SteeringSessionState = {
-    metadata?: SteeringSessionMetadata | null
-    thinking?: boolean
-    agentState?: { steeringActive?: boolean | null } | null
-}
-
-export type SteeringCapability = {
-    activeTurnState: 'thinking' | 'steeringActive'
-    supportsSession?: (metadata: SteeringSessionMetadata) => boolean
 }

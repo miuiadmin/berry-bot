@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, ApiTimeoutError, type ApiClient } from '@/api/client'
 import type { ForceStopOutcome } from '@berry/protocol/schemas'
-import { stopNoticeFor } from '@/components/StopNotice'
+import { stopNoticeFor, type StopPhase } from '@/components/StopNotice'
+export type { StopPhase } from '@/components/StopNotice'
 import { useStreamsLive } from '@/lib/streamLive'
 import { useOptionalToast } from '@/lib/toast-context'
 import { useTranslation } from '@/lib/use-translation'
@@ -45,8 +46,6 @@ export function theLineFailed(error: unknown): boolean {
  * - `detached`: the hub could only mark the session stopped here.
  * - `failed`: the hub could not be made to stop the session.
  */
-export type StopPhase = 'stopping' | 'forcing' | 'stopped' | 'forced' | 'detached' | 'failed'
-
 const PHASE_OF_OUTCOME: Record<ForceStopOutcome, StopPhase> = {
     'already-idle': 'stopped',
     aborted: 'stopped',

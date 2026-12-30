@@ -1,40 +1,24 @@
 import { VOICE_LANGUAGE_KEY } from '@/lib/storageKeys'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ApiClient } from '@/api/client'
-import { clearDraft, getDraft, getDraftRevision, saveDraft } from '@/lib/composer-drafts'
-import { transferComposerDraftThenNavigate } from '@/lib/composer-draft-transfer'
+import { clearDraft, getDraft, getDraftRevision } from '@/lib/composer-drafts'
 import { sendVoiceMessage } from '@/lib/dictationSend'
 import type { ConversationStatus } from '@/realtime/types'
 import type { MessageDeliveryMode } from '@berry/protocol'
 import type { TranscriptionMode, TranscriptionProvider } from '@berry/protocol/voice'
 import { useRealtimeDictation } from './useRealtimeDictation'
-import { getLiveComposerDraft } from './useComposerDraft'
-
-export function appendTranscript(text: string, transcript: string): string {
-    const addition = transcript.trim()
-    if (!addition) return text
-    if (!text) return addition
-    return `${text}${/\s$/.test(text) ? '' : ' '}${addition}`
-}
-
-export function transferVoiceDraftAfterSend(
-    sourceSessionId: string,
-    targetSessionId: string,
-    draftAtStart: string,
-    draftRevisionAtStart: number,
-    onResolved?: (sessionId: string) => void,
-): Promise<void> {
-    return transferComposerDraftThenNavigate(sourceSessionId, targetSessionId, () => {
-        getLiveComposerDraft(targetSessionId)?.setText(getDraft(targetSessionId))
-        onResolved?.(targetSessionId)
-    }, [], { preserveTargetAttachments: true, textOverride: (sampledSource) => {
-        const sourceDraft = getLiveComposerDraft(sourceSessionId)?.getText() ?? sampledSource
-        const followUp = sourceDraft === draftAtStart && getDraftRevision(sourceSessionId) === draftRevisionAtStart ? '' : sourceDraft
-        return targetSessionId === sourceSessionId
-            ? followUp
-            : appendTranscript(getLiveComposerDraft(targetSessionId)?.getText() ?? getDraft(targetSessionId), followUp)
-    } })
-}
+import {
+    appendTranscript,
+    recoverFailedVoiceSend,
+    transferVoiceDraftAfterSend,
+    type DictationPendingSendOptions,
+} from './dictationHelpers'
+export {
+    appendTranscript,
+    recoverFailedVoiceSend,
+    transferVoiceDraftAfterSend,
+    type DictationPendingSendOptions,
+} from './dictationHelpers'
 
 function recordingExtension(mimeType: string): string {
     if (mimeType.includes('mp4')) return 'm4a'
@@ -50,85 +34,6 @@ function preferredMimeType(): string | undefined {
         'audio/webm',
         'audio/ogg;codecs=opus'
     ].find((type) => MediaRecorder.isTypeSupported(type))
-}
-
-/**
- * Recover a failed voice send into the draft store without losing text the
- * operator typed while transcription/delivery was pending.
- *
- * While the composer is mounted its edits live in memory (session storage is
- * only written on unmount), so the live composer text is the authoritative
- * replacement source; a persisted draft written since `draftAtStart` covers
- * the unmounted case. Either way the failed voice text is appended after the
- * replacement so both remain recoverable, and the composer (when mounted) is
- * reseated to the merged draft so the later unmount persists the same value.
- */
-export function recoverFailedVoiceSend(args: {
-    mounted: boolean
-    getCurrentText: () => string
-    onTextChange: (text: string) => void
-    recoverySessionId: string
-    /** Composer text captured when the send was requested. */
-    initialText: string
-    /** Text that failed to deliver (the voice message to retry). */
-    failedText: string
-    /** Persisted draft baseline captured before the delivery attempt. */
-    draftAtStart: string
-    draftRevisionAtStart: number
-    sourceSessionId?: string
-    sourceDraftAtStart?: string
-}): void {
-    const target = getLiveComposerDraft(args.recoverySessionId)
-    const liveReplacement = target?.getText() ?? (args.mounted ? args.getCurrentText() : undefined)
-    const replaceLiveText = target?.setText ?? (args.mounted ? args.onTextChange : undefined)
-    const sourceSessionId = args.sourceSessionId !== args.recoverySessionId
-        ? args.sourceSessionId
-        : undefined
-    const persistedDraft = getDraft(args.recoverySessionId)
-    const edited = getDraftRevision(args.recoverySessionId) !== args.draftRevisionAtStart
-    let replacement = liveReplacement !== undefined
-        ? liveReplacement !== args.initialText || edited ? liveReplacement : ''
-        : persistedDraft !== args.draftAtStart || edited ? persistedDraft : ''
-    if (sourceSessionId) {
-        replacement = target?.getText() ?? persistedDraft
-        const sourceDraft = getLiveComposerDraft(sourceSessionId)?.getText()
-            ?? (args.mounted ? args.getCurrentText() : getDraft(sourceSessionId))
-        if (sourceDraft && ((sourceDraft !== args.sourceDraftAtStart && sourceDraft !== args.initialText)
-            || getDraftRevision(sourceSessionId) !== args.draftRevisionAtStart)) {
-            replacement = appendTranscript(replacement, sourceDraft)
-        }
-    }
-    const merged = appendTranscript(replacement, args.failedText)
-    saveDraft(args.recoverySessionId, merged)
-    replaceLiveText?.(merged)
-    if (sourceSessionId) clearDraft(sourceSessionId)
-}
-
-
-/**
- * Optional session resolution for a `stopAndSend` voice send.
- *
- * Mirrors the text-send pipeline's `resolveSessionId` contract
- * (`useSendMessage`): an inactive session must be resumed via
- * `api.resumeSession` before the message POST, because the hub rejects
- * messages to inactive sessions with 409 `session_inactive`. The
- * dictation hooks send after transcription completes (possibly after the
- * composer unmounted), so the resolver is captured at call time and
- * applied at send time.
- */
-export type DictationPendingSendOptions = {
-    /**
-     * Maps the target session id to the id the message should actually be
-     * sent to (e.g. the resumed session id for an inactive session).
-     * Invoked right before the message send. May throw to abort the send.
-     */
-    resolveSessionId?: (sessionId: string) => Promise<{ sessionId: string; resumed: boolean }>
-    /**
-     * Called when `resolveSessionId` resumed the session into a live one,
-     * so the caller can navigate/seed the resumed session. Fires only
-     * after the message was delivered successfully.
-     */
-    onSessionResolved?: (sessionId: string) => void
 }
 
 export function useDictation(config: {

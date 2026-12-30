@@ -34,15 +34,7 @@ export const AgentConfigFieldDescriptorSchema = z.object({
 export type AgentConfigFieldDescriptor = z.infer<typeof AgentConfigFieldDescriptorSchema>
 
 /** Model and effort field shape declared by a flavor and projected into a config descriptor. */
-export type AgentConfigFieldShape = {
-    readonly kind: Exclude<AgentConfigFieldKind, 'status'>
-    readonly optionSource: AgentConfigOptionSource
-}
-
-/** Extra create-form settings field declared by a flavor. */
-export type AgentConfigSettingField = AgentConfigFieldShape & {
-    readonly id: Exclude<AgentConfigFieldId, 'model' | 'effort' | 'permission'>
-}
+export type { AgentConfigFieldShape, AgentConfigSettingField } from './flavorTypes'
 
 export const AgentConfigDescriptorSchema = z.object({
     flavor: z.string().min(1),

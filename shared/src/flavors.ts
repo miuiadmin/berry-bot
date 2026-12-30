@@ -1,5 +1,11 @@
-import type { AgentConfigFieldShape, AgentConfigSettingField } from './agentConfig'
-import type { PermissionMode, SteeringCapability, SteeringSessionMetadata, SteeringSessionState } from './modes'
+import type {
+    AgentConfigFieldShape,
+    AgentConfigSettingField,
+    PermissionMode,
+    SteeringCapability,
+    SteeringSessionMetadata,
+    SteeringSessionState,
+} from './flavorTypes'
 
 export type Capability = 'model-change' | 'effort-change'
 

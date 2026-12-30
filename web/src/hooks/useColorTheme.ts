@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { ThemeColorKeyId } from './useThemeColors'
+export type ThemeColorKeyId =
+    | 'background'
+    | 'surface'
+    | 'text'
+    | 'hint'
+    | 'accent'
+    | 'border'
+    | 'userBubble'
 
 export type ColorScheme = 'light' | 'dark' | 'oled'
 export type ColorThemePreset =

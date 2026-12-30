@@ -179,7 +179,7 @@ export async function probeCapability(): Promise<void> {
             if (!wasEnabled) {
                 // Freshly negotiated: deliver anything the outbox held from a
                 // previous page lifetime.
-                void import('./queue').then(({ flushQueue }) => flushQueue('negotiated'))
+                onNegotiatedFlush?.('negotiated')
             }
         }
     } catch {
@@ -216,4 +216,9 @@ export function onFlushSuccessMaybeRefreshLevel(levelFromResponse?: unknown): vo
     } catch {
         // fail-silent
     }
+}
+let onNegotiatedFlush: ((reason: 'negotiated') => void) | null = null
+
+export function registerNegotiatedFlush(fn: (reason: 'negotiated') => void): void {
+    onNegotiatedFlush = fn
 }

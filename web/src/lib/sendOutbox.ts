@@ -1,4 +1,4 @@
-import type { SendMessageInput } from '@/hooks/mutations/useSendMessage'
+import type { SendMessageInput } from '@/hooks/mutations/sendMessageHelpers'
 import { relieveStoragePressure } from './storagePressure'
 
 /**

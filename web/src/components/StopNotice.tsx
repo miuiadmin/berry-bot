@@ -1,5 +1,5 @@
 import type { I18nContextValue } from '@/lib/i18n-context'
-import type { StopPhase } from '@/hooks/useStopSession'
+export type StopPhase = 'stopping' | 'forcing' | 'stopped' | 'forced' | 'detached' | 'failed'
 
 /** What a notice of a stop is said about. */
 export type StopNoticeFacts = {
