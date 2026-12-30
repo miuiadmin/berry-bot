@@ -22,6 +22,63 @@ pub const CHILDREN_DIR: &str = "children";
 /// Set to `0`/`false` to disable killing live orphan children on startup.
 pub const REAP_ENV: &str = "BERRY_RUNNER_REAP_ORPHAN_CHILDREN";
 
+/// Spawn a child command in its own process group (`process_group(0)` on Unix)
+/// with 5x20ms backoff retry on transient Linux `ETXTBSY` (`ExecutableFileBusy`).
+///
+/// Placing every agent adapter child in its own process group lets
+/// [`kill_process_group`] / [`kill_child_tree`] terminate the entire descendant
+/// tree (`bash`, `node`, `cargo`, MCP servers, sub-workflows) with zero
+/// surviving orphans (Berry 2.1 `2.1-W1-04`).
+pub async fn spawn_in_process_group(
+    cmd: &mut tokio::process::Command,
+) -> std::io::Result<tokio::process::Child> {
+    #[cfg(unix)]
+    cmd.process_group(0);
+    let mut res = cmd.spawn();
+    for _ in 0..5 {
+        match &res {
+            Err(err) if err.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                res = cmd.spawn();
+            }
+            _ => break,
+        }
+    }
+    res
+}
+
+/// Send `SIGKILL` to the entire process group led by `pid` (`kill(-pid, SIGKILL)`
+/// on Unix). Safe no-op when `pid` is `None` or `0`.
+pub fn kill_process_group(pid: Option<u32>) {
+    let Some(pid) = pid.filter(|p| *p > 0) else {
+        return;
+    };
+    #[cfg(unix)]
+    {
+        unsafe extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        // SAFETY: sending SIGKILL (9) to `-pgid` only targets the isolated
+        // child process group created via `process_group(0)`.
+        unsafe {
+            kill(-(pid as i32), 9);
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+    }
+}
+
+/// Terminate an agent child and its entire process group, then reap it (bounded
+/// wait so a wedged kernel handle never hangs cancellation).
+pub async fn kill_child_tree(child: &mut tokio::process::Child) {
+    let pid = child.id();
+    kill_process_group(pid);
+    let _ = child.start_kill();
+    let _ = tokio::time::timeout(Duration::from_millis(500), child.wait()).await;
+}
+
 /// Persisted record of one spawned agent child.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -452,5 +509,40 @@ mod tests {
         assert_eq!(report.stale_removed, 2, "{report:?}");
         assert_eq!(report.children_terminated, 0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn kill_child_tree_terminates_grandchild_in_process_group() {
+        use tokio::io::AsyncBufReadExt;
+        let mut cmd = tokio::process::Command::new("/bin/sh");
+        cmd.arg("-c")
+            .arg("sleep 30 & echo $!; wait")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null());
+        let mut child = spawn_in_process_group(&mut cmd).await.unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let mut lines = tokio::io::BufReader::new(stdout).lines();
+        let grandchild_pid: u32 = lines
+            .next_line()
+            .await
+            .unwrap()
+            .expect("grandchild pid line")
+            .trim()
+            .parse()
+            .expect("numeric pid");
+        assert!(pid_alive(grandchild_pid), "grandchild must start alive");
+        kill_child_tree(&mut child).await;
+        // Give the OS a brief moment to reap the killed grandchild.
+        for _ in 0..20 {
+            if !pid_alive(grandchild_pid) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(
+            !pid_alive(grandchild_pid),
+            "kill_child_tree must terminate grandchild {grandchild_pid} in the same process group"
+        );
     }
 }

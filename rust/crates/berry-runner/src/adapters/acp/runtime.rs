@@ -34,6 +34,7 @@ impl Drop for WarmProcess {
         if let Ok(mut target) = self.target.lock() {
             target.clear();
         }
+        crate::process::kill_process_group(self.child_pid);
         let _ = self.child.start_kill();
         self.reader_handle.abort();
         if let (Some(tracker), Some(pid)) = (&self.processes, self.child_pid) {
@@ -528,7 +529,7 @@ impl AgentAdapter for AcpAdapter {
         } else {
             None
         };
-        let mut child = match cmd.spawn() {
+        let mut child = match crate::process::spawn_in_process_group(&mut cmd).await {
             Ok(child) => child,
             Err(err) => {
                 let message = format!(
@@ -548,7 +549,7 @@ impl AgentAdapter for AcpAdapter {
         let (Some(stdin), Some(stdout)) = (stdin, stdout) else {
             let message = "acp agent stdio was not piped".to_string();
             emit_error(&events, &ctx.turn_id, &message);
-            let _ = child.kill().await;
+            crate::process::kill_child_tree(&mut child).await;
             ctx.unregister_child(child_pid);
             return AdapterOutcome::failed(message);
         };
@@ -1430,7 +1431,6 @@ pub(super) async fn finish_child(
     child: &mut tokio::process::Child,
     reader_handle: tokio::task::JoinHandle<()>,
 ) {
-    let _ = child.kill().await;
-    let _ = tokio::time::timeout(Duration::from_millis(500), child.wait()).await;
+    crate::process::kill_child_tree(child).await;
     reader_handle.abort();
 }

@@ -222,7 +222,7 @@ impl AgentAdapter for CodexAdapter {
         if let Some(cwd) = &ctx.cwd {
             cmd.current_dir(cwd);
         }
-        let mut child = match cmd.spawn() {
+        let mut child = match crate::process::spawn_in_process_group(&mut cmd).await {
             Ok(child) => child,
             Err(err) => {
                 let message = format!(
@@ -242,7 +242,7 @@ impl AgentAdapter for CodexAdapter {
         let (Some(stdin), Some(stdout)) = (stdin, stdout) else {
             let message = "codex app-server stdio was not piped".to_string();
             emit_error(&events, &ctx.turn_id, &message);
-            let _ = child.kill().await;
+            crate::process::kill_child_tree(&mut child).await;
             ctx.unregister_child(child_pid);
             return AdapterOutcome::failed(message);
         };

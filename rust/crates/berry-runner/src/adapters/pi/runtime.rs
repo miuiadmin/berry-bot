@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use async_trait::async_trait;
 use berry_protocol::{BerryEventPayload, ErrorRecord};
@@ -194,8 +193,7 @@ async fn finish_child(
     child: &mut tokio::process::Child,
     reader_handle: tokio::task::JoinHandle<()>,
 ) {
-    let _ = child.kill().await;
-    let _ = tokio::time::timeout(Duration::from_millis(500), child.wait()).await;
+    crate::process::kill_child_tree(child).await;
     reader_handle.abort();
 }
 
@@ -350,7 +348,7 @@ impl PiAdapter {
         if let Some(cwd) = &ctx.cwd {
             cmd.current_dir(cwd);
         }
-        let mut child = match cmd.spawn() {
+        let mut child = match crate::process::spawn_in_process_group(&mut cmd).await {
             Ok(child) => child,
             Err(err) => {
                 let message = format!("failed to spawn pi agent {}: {err}", self.command.join(" "));
@@ -367,7 +365,7 @@ impl PiAdapter {
         let (Some(stdin), Some(stdout)) = (stdin, stdout) else {
             let message = "pi agent stdio was not piped".to_string();
             emit_error(&events, &ctx.turn_id, &message);
-            let _ = child.kill().await;
+            crate::process::kill_child_tree(&mut child).await;
             ctx.unregister_child(child_pid);
             return AdapterOutcome::failed(message);
         };

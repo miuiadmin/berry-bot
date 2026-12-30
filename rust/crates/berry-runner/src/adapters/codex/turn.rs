@@ -850,8 +850,7 @@ pub(super) async fn finish_child(
     child: &mut tokio::process::Child,
     reader_handle: tokio::task::JoinHandle<()>,
 ) {
-    let _ = child.kill().await;
-    let _ = tokio::time::timeout(Duration::from_millis(500), child.wait()).await;
+    crate::process::kill_child_tree(child).await;
     reader_handle.abort();
 }
 

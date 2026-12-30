@@ -69,19 +69,6 @@ fn result_silence_limit() -> std::time::Duration {
         .unwrap_or(RESULT_SILENCE_LIMIT)
 }
 
-/// Kill the child's whole process group: tools, MCP servers and background
-/// workflows it started live in the same group (see `process_group(0)` at
-/// spawn) and would otherwise keep stdout open or keep running on their own.
-fn kill_claude_process_group(pid: Option<u32>) {
-    let Some(pid) = pid else { return };
-    #[cfg(unix)]
-    unsafe {
-        libc::kill(-(pid as i32), libc::SIGKILL);
-    }
-    #[cfg(not(unix))]
-    let _ = pid;
-}
-
 /// The adapter scratch key under which Claude's cumulative-usage baseline is
 /// kept in the session state (see `AdapterScratch`).
 pub const CLAUDE_USAGE_BASELINE_KEY: &str = "claude.usageBaseline";
@@ -613,23 +600,8 @@ impl ClaudeAdapter {
         }
         // Own process group: cancel / post-result timeout kills the CLI and
         // everything it started (tool shells, MCP servers, workflow agents)
-        // together; a grandchild holding stdout cannot keep the turn open.
-        #[cfg(unix)]
-        cmd.process_group(0);
-        // Retry transient Linux `ETXTBSY` (os error 26) when spawning a freshly
-        // written/replaced executable while a sibling thread briefly holds a
-        // forked fd open before exec.
-        let mut child_res = cmd.spawn();
-        for _ in 0..5 {
-            match &child_res {
-                Err(err) if err.kind() == std::io::ErrorKind::ExecutableFileBusy => {
-                    tokio::time::sleep(Duration::from_millis(20)).await;
-                    child_res = cmd.spawn();
-                }
-                _ => break,
-            }
-        }
-        let mut child = match child_res {
+        // together via `crate::process::spawn_in_process_group` (PGID + ETXTBSY retry).
+        let mut child = match crate::process::spawn_in_process_group(&mut cmd).await {
             Ok(child) => child,
             Err(err) => {
                 return ClaudeAttempt {
@@ -742,7 +714,7 @@ impl ClaudeAdapter {
                     // The CLI and its whole group (tools, MCP servers,
                     // workflow agents) end now; the reader is bounded below
                     // in case something outside the group holds stdout.
-                    kill_claude_process_group(child_pid);
+                    crate::process::kill_process_group(child_pid);
                     let _ = child.start_kill();
                     cancel_deadline = Some(
                         tokio::time::Instant::now() + std::time::Duration::from_secs(2),
@@ -1012,7 +984,7 @@ impl ClaudeAdapter {
         if force_killed || cancelled {
             // End the whole group at once; waiting another 5s on a CLI the
             // timers already gave up on only delays the turn's end.
-            kill_claude_process_group(child_pid);
+            crate::process::kill_process_group(child_pid);
             let _ = child.start_kill();
         }
         if ctx.cancel.is_cancelled() {
@@ -1026,7 +998,7 @@ impl ClaudeAdapter {
         let exit_status = match tokio::time::timeout(wait_for, child.wait()).await {
             Ok(Ok(status)) => Some(status),
             _ => {
-                kill_claude_process_group(child_pid);
+                crate::process::kill_process_group(child_pid);
                 let _ = child.start_kill();
                 let _ = tokio::time::timeout(Duration::from_secs(1), child.wait()).await;
                 None
