@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Berry 2.0 D10 (A-06) browser Wasm artifact size budget gate:
-#   raw  <= 3,500,000 bytes (~3.34 MiB / 3.5 MB)
-#   gzip <=   614,400 bytes (600 KiB)
+# Berry 2.1 D10 (2.1-W1-03) browser Wasm artifact size budget gate (ratcheted):
+#   raw  <= 2,400,000 bytes (~2.29 MiB)
+#   gzip <=   583,680 bytes (570 KiB)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WASM="$ROOT/rust/crates/berry-client-wasm/pkg/berry_client_wasm_bg.wasm"
-MAX_RAW="${BERRY_WASM_MAX_RAW_BYTES:-3500000}"
-MAX_GZIP="${BERRY_WASM_MAX_GZIP_BYTES:-614400}"
+MAX_RAW="${BERRY_WASM_MAX_RAW_BYTES:-2400000}"
+MAX_GZIP="${BERRY_WASM_MAX_GZIP_BYTES:-583680}"
 
 if [ ! -f "$WASM" ]; then
     echo "FAIL: missing wasm artifact at $WASM" >&2

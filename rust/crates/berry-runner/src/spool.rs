@@ -185,7 +185,49 @@ pub struct Spool {
     inner: Mutex<SpoolInner>,
 }
 
+/// Durable pending command receipts persisted alongside `events.jsonl`
+/// (Berry 2.1 `2.1-W1-04`: survives Runner restarts while disconnected).
+const RECEIPTS_FILE_NAME: &str = "pending-receipts.json";
+
 impl Spool {
+    /// Load any crash-durable pending command receipts stored in the spool dir.
+    pub fn load_pending_receipts(&self) -> HashMap<String, String> {
+        let path = {
+            let inner = lock_or_recover(&self.inner);
+            inner.dir.join(RECEIPTS_FILE_NAME)
+        };
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            return HashMap::new();
+        };
+        serde_json::from_str(&raw).unwrap_or_default()
+    }
+
+    /// Atomically persist `pending_receipts` (`0600` tmp + rename) so command
+    /// receipts buffered while disconnected survive Runner restarts.
+    pub fn save_pending_receipts(&self, receipts: &HashMap<String, String>) {
+        let dir = {
+            let inner = lock_or_recover(&self.inner);
+            inner.dir.clone()
+        };
+        let path = dir.join(RECEIPTS_FILE_NAME);
+        if receipts.is_empty() {
+            let _ = std::fs::remove_file(&path);
+            return;
+        }
+        let Ok(encoded) = serde_json::to_vec(receipts) else {
+            return;
+        };
+        let tmp = dir.join(format!("{RECEIPTS_FILE_NAME}.tmp"));
+        if std::fs::write(&tmp, &encoded).is_ok() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+            }
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+
     /// Open (or create) the spool in `dir`, loading any existing entries.
     pub fn open(dir: &Path, max_events: usize, max_bytes: usize) -> Result<Self, String> {
         std::fs::create_dir_all(dir)
@@ -594,6 +636,10 @@ pub struct Outbox {
 
 impl Outbox {
     pub fn new(spool: Option<std::sync::Arc<Spool>>) -> std::sync::Arc<Self> {
+        let initial_receipts = spool
+            .as_ref()
+            .map(|sp| sp.load_pending_receipts())
+            .unwrap_or_default();
         std::sync::Arc::new(Self {
             spool,
             state: Mutex::new(OutboxState {
@@ -604,12 +650,18 @@ impl Outbox {
                 again: VecDeque::new(),
             }),
             sending: tokio::sync::Mutex::new(()),
-            pending_receipts: Mutex::new(HashMap::new()),
+            pending_receipts: Mutex::new(initial_receipts),
             live_again: tokio::sync::Notify::new(),
             gone: tokio::sync::Notify::new(),
             pending_live: Mutex::new(HashMap::new()),
             next_batch_id: AtomicU64::new(0),
         })
+    }
+
+    fn persist_receipts(&self, map: &HashMap<String, String>) {
+        if let Some(sp) = &self.spool {
+            sp.save_pending_receipts(map);
+        }
     }
 
     /// Send a command receipt frame; when there is no connection (or its
@@ -624,10 +676,15 @@ impl Outbox {
         if let Some(tx) = tx
             && tx.send(text.clone()).await.is_ok()
         {
-            lock_or_recover(&self.pending_receipts).remove(command_id);
+            let mut pending = lock_or_recover(&self.pending_receipts);
+            if pending.remove(command_id).is_some() {
+                self.persist_receipts(&pending);
+            }
             return true;
         }
-        lock_or_recover(&self.pending_receipts).insert(command_id.to_string(), text);
+        let mut pending = lock_or_recover(&self.pending_receipts);
+        pending.insert(command_id.to_string(), text);
+        self.persist_receipts(&pending);
         false
     }
 
@@ -653,7 +710,9 @@ impl Outbox {
             if !sent {
                 break;
             }
-            lock_or_recover(&self.pending_receipts).remove(&id);
+            let mut pending = lock_or_recover(&self.pending_receipts);
+            pending.remove(&id);
+            self.persist_receipts(&pending);
         }
     }
 
@@ -1689,5 +1748,35 @@ mod tests {
             DEFAULT_SPOOL_MAX_EVENTS
         );
         assert_eq!(resolve_spool_max_bytes(Some("1024")), 1024);
+    }
+
+    #[tokio::test]
+    async fn outbox_persists_pending_receipts_across_restart() {
+        let dir = std::env::temp_dir().join(format!(
+            "berry-receipt-durability-{}-{}",
+            std::process::id(),
+            crate::turn::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let spool1 = std::sync::Arc::new(Spool::open(&dir, 64, 1024 * 1024).unwrap());
+        let outbox1 = Outbox::new(Some(spool1));
+        let sent = outbox1
+            .send_receipt_frame(
+                "cmd_offline_1",
+                r#"{"method":"runner.command.result"}"#.into(),
+            )
+            .await;
+        assert!(!sent, "receipt while offline must buffer");
+        drop(outbox1);
+
+        // Reopen Spool & Outbox (simulating Runner process restart).
+        let spool2 = std::sync::Arc::new(Spool::open(&dir, 64, 1024 * 1024).unwrap());
+        let outbox2 = Outbox::new(Some(spool2));
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        outbox2.attach(tx);
+        outbox2.flush_receipt_frames().await;
+        let received = rx.recv().await.expect("flushed persisted receipt");
+        assert!(received.contains("runner.command.result"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

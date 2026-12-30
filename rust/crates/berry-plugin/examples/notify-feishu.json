@@ -1,0 +1,23 @@
+{
+  "apiVersion": "berry.plugin/v1",
+  "layer": "hub",
+  "source": "/etc/berry/plugins.d/notify-feishu.json",
+  "plugins": [
+    {
+      "id": "notify-feishu",
+      "slot": "notify_channel",
+      "runtime": "tier2-signed-webhook",
+      "scope": "hub",
+      "endpoint": "https://notify-bridge.internal.example.com/berry/feishu",
+      "capabilities": {
+        "secretsEnv": ["FEISHU_SIGNING_SECRET"],
+        "netEgress": ["notify-bridge.internal.example.com"]
+      },
+      "volatileKeys": ["outboxMaxRetries", "backgroundOnly"],
+      "config": {
+        "outboxMaxRetries": 5,
+        "backgroundOnly": true
+      }
+    }
+  ]
+}

@@ -28,6 +28,38 @@ const STATE_COLUMNS: &str = "`goal`, `plan`, `background`, `subagents`, `usage`,
     `workflows`, `questions`, `goal_commands`, `errors`, `notices`, `compactions`, `prompts`, `waiting`, \
     `mode`, `turns`, `active_turn`, `usage_round_summaries`, `rate_limit`, `state`, `images`, `diffs`,     `config`, `catalog`, `commands`";
 
+/// Berry 2.1 (`2.1-W1-02`): vertical split spill threshold for oversized `diffs`
+/// payloads so the hot `session_state` row stays compact (< 16 KiB).
+const STATE_BLOB_SPILL_BYTES: usize = 16 * 1024;
+const BLOB_FACET_DIFFS: &str = "diffs";
+const BLOB_KEY_ALL: &str = "all";
+
+async fn rehydrate_spilled_diffs(
+    tx: &mut Transaction<'_, MySql>,
+    session_id: &str,
+    projection: &mut SessionStateProjection,
+) -> Result<()> {
+    if !projection.diffs.is_empty() {
+        return Ok(());
+    }
+    let row = sqlx::query(
+        "SELECT payload_json FROM session_state_blobs \
+         WHERE session_id = ? AND facet = ? AND item_key = ?",
+    )
+    .bind(session_id)
+    .bind(BLOB_FACET_DIFFS)
+    .bind(BLOB_KEY_ALL)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if let Some(row) = row {
+        let raw: String = row.try_get("payload_json")?;
+        if let Ok(spilled) = serde_json::from_str(&raw) {
+            projection.diffs = spilled;
+        }
+    }
+    Ok(())
+}
+
 fn parse_opt<T: DeserializeOwned>(row: &MySqlRow, name: &str) -> Result<Option<T>> {
     let raw: Option<String> = row.try_get(name)?;
     match raw {
@@ -131,7 +163,11 @@ pub(crate) async fn save_projection_in_tx(
     let rate_limit = opt_json(&projection.rate_limit)?;
     let state = opt_json(&projection.state)?;
     let images = vec_json(&projection.images)?;
-    let diffs = vec_json(&projection.diffs)?;
+    let full_diffs = vec_json(&projection.diffs)?;
+    let (diffs, spilled_diffs) = match full_diffs {
+        Some(raw) if raw.len() > STATE_BLOB_SPILL_BYTES => (None, Some(raw)),
+        other => (other, None),
+    };
     let config = opt_json(&projection.config)?;
     let catalog = opt_json(&projection.catalog)?;
     let commands = vec_json(&projection.commands)?;
@@ -186,6 +222,29 @@ pub(crate) async fn save_projection_in_tx(
     .bind(updated_at)
     .execute(&mut **tx)
     .await?;
+    if let Some(blob_json) = spilled_diffs {
+        sqlx::query(
+            "INSERT INTO session_state_blobs (session_id, facet, item_key, payload_json, updated_at) \
+             VALUES (?, ?, ?, ?, ?) \
+             ON DUPLICATE KEY UPDATE payload_json = VALUES(payload_json), updated_at = VALUES(updated_at)",
+        )
+        .bind(session_id)
+        .bind(BLOB_FACET_DIFFS)
+        .bind(BLOB_KEY_ALL)
+        .bind(blob_json)
+        .bind(updated_at)
+        .execute(&mut **tx)
+        .await?;
+    } else {
+        sqlx::query(
+            "DELETE FROM session_state_blobs WHERE session_id = ? AND facet = ? AND item_key = ?",
+        )
+        .bind(session_id)
+        .bind(BLOB_FACET_DIFFS)
+        .bind(BLOB_KEY_ALL)
+        .execute(&mut **tx)
+        .await?;
+    }
     Ok(())
 }
 
@@ -443,6 +502,7 @@ impl Store {
             Some(row) => {
                 let mut proj = row_to_projection(&row)?;
                 proj.tools = tool_records(&mut tx, session_id).await?;
+                rehydrate_spilled_diffs(&mut tx, session_id, &mut proj).await?;
                 proj
             }
             None => SessionStateProjection::default(),
@@ -495,6 +555,7 @@ impl Store {
         };
         let mut projection = row_to_projection(&row)?;
         projection.tools = tool_records(&mut tx, session_id).await?;
+        rehydrate_spilled_diffs(&mut tx, session_id, &mut projection).await?;
         tx.commit().await?;
         Ok(Some(SessionStateRow {
             session_id: row.try_get("session_id")?,

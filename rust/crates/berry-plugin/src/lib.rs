@@ -554,4 +554,25 @@ mod tests {
         assert!(!diff_config_requires_restart(&old, &hot, &volatile));
         assert!(diff_config_requires_restart(&old, &cold, &volatile));
     }
+
+    #[test]
+    fn official_reference_plugin_manifests_parse_and_validate() {
+        let feishu: OverlayDocument =
+            serde_json::from_str(include_str!("../examples/notify-feishu.json")).unwrap();
+        let guard: OverlayDocument =
+            serde_json::from_str(include_str!("../examples/policy-approval-guard.json")).unwrap();
+        let (resolved, index) = compose_overlays(vec![feishu, guard]).unwrap();
+        assert_eq!(resolved.len(), 2);
+        assert_eq!(index.by_plugin.len(), 2);
+        let feishu_plugin = resolved.iter().find(|p| p.id == "notify-feishu").unwrap();
+        assert!(validate_webhook_plugin(feishu_plugin).is_ok());
+        let guard_plugin = resolved
+            .iter()
+            .find(|p| p.id == "policy-approval-guard")
+            .unwrap();
+        assert_eq!(
+            guard_plugin.capabilities.write_approval_floor,
+            Some(ApprovalPolicy::HubEnforcedPrompt)
+        );
+    }
 }

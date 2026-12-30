@@ -1,0 +1,23 @@
+{
+  "apiVersion": "berry.plugin/v1",
+  "layer": "machine",
+  "source": "~/.berry/plugins.patch.json",
+  "plugins": [
+    {
+      "id": "policy-approval-guard",
+      "slot": "conversation_hook",
+      "runtime": "tier1-stdio-json-rpc",
+      "scope": "runner",
+      "command": ["/usr/local/bin/berry-plugin-policy-guard", "--stdio"],
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "capabilities": {
+        "writeApprovalFloor": "hub_enforced_prompt"
+      },
+      "volatileKeys": ["timeoutMs"],
+      "config": {
+        "timeoutMs": 150,
+        "failClosed": true
+      }
+    }
+  ]
+}
