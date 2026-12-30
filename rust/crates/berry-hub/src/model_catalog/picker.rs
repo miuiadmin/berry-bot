@@ -1,0 +1,463 @@
+//! Model picker row builders (Claude, DSH, fallback) extracted from
+//! `model_catalog/plan.rs` (graduating `plan.rs` < 1,500 lines).
+
+use std::collections::{BTreeMap, HashSet};
+
+use berry_protocol::{
+    DSH_OWN_ROUTE, ModelCatalogModel, catalog_route_name, claude_catalog_value,
+    codex_catalog_value, dsh_model_value, source_id_of_catalog_route, strip_claude_1m_suffix,
+};
+
+use super::claude_plan::resolve_claude_target;
+use super::plan::{
+    PlanInput, Purpose, ReasonCode, dsh_plan, fixed_route, models_of, non_blank, own_source_id,
+    parse_model_value, reach,
+};
+use super::{Snapshot, SourceEntry};
+
+// ---------------------------------------------------------------------------
+// Pickers
+// ---------------------------------------------------------------------------
+
+/// One row of a picker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickerRow {
+    /// The picker's value: `src_…:<model>` for Claude Code, dsh's JSON pair
+    /// for dsh.
+    pub value: String,
+    pub name: String,
+    pub source_id: Option<String>,
+    pub source_name: Option<String>,
+    pub available: bool,
+    pub unavailable_reason: Option<ReasonCode>,
+    pub is_current: bool,
+    pub efforts: Vec<String>,
+}
+
+pub(crate) fn efforts_of(model: &ModelCatalogModel) -> Vec<String> {
+    model
+        .dsh_model
+        .as_ref()
+        .and_then(|dsh| dsh.get("reasoningEfforts"))
+        .and_then(serde_json::Value::as_object)
+        .map(|efforts| efforts.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
+/// The rows with a value seen before left out. A model is filed in the
+/// catalog once per list of agents that serve it, so a picker asking for one
+/// agent meets it twice; it is one choice. Of two, the one the machine can use
+/// stays.
+pub fn first_of_each_value(rows: Vec<PickerRow>) -> Vec<PickerRow> {
+    let mut kept: Vec<PickerRow> = Vec::with_capacity(rows.len());
+    for row in rows {
+        match kept.iter_mut().find(|earlier| earlier.value == row.value) {
+            None => kept.push(row),
+            Some(earlier) if !earlier.available && row.available => *earlier = row,
+            Some(_) => {}
+        }
+    }
+    kept
+}
+
+/// Claude Code's picker on one machine: the ticked models of each gateway it
+/// can use, its own first. The model the session is on stays listed even
+/// after it was unticked.
+pub fn claude_picker_rows(
+    snap: &Snapshot,
+    machine_id: &str,
+    current: Option<(&str, &str)>,
+) -> Vec<PickerRow> {
+    let mut rows = Vec::new();
+    let current_target = non_blank(current.map(|(_, model)| model)).and_then(|model| {
+        resolve_claude_target(
+            snap,
+            &PlanInput {
+                machine_id,
+                machine: snap.machine(machine_id),
+                agent: "claude",
+                model: Some(model),
+                model_source_id: current.map(|(source, _)| source),
+                purpose: Purpose::Spawn,
+                was_model: None,
+            },
+        )
+        .target
+    });
+    for entry in snap.ordered_sources(machine_id, "claude") {
+        if entry.source.claude.is_none() {
+            continue;
+        }
+        let mut current_listed = false;
+        let row_of = |model: &ModelCatalogModel| -> PickerRow {
+            let claude_model = model.claude_model_string(&entry.source);
+            let access = reach(snap, machine_id, entry, "claude");
+            PickerRow {
+                value: claude_catalog_value(&entry.source.id, &claude_model),
+                name: model
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| strip_claude_1m_suffix(&claude_model).to_string()),
+                source_id: Some(entry.source.id.clone()),
+                source_name: Some(entry.source.name.clone()),
+                available: access.is_ok(),
+                unavailable_reason: access.err(),
+                is_current: current_target.as_ref().is_some_and(|target| {
+                    target.source_id() == entry.source.id && target.claude_model == claude_model
+                }),
+                efforts: efforts_of(model),
+            }
+        };
+        for model in models_of(snap, &entry.source.id, "claude") {
+            if !model.shown_in_picker {
+                continue;
+            }
+            let row = row_of(model);
+            if row.is_current {
+                current_listed = true;
+            }
+            rows.push(row);
+        }
+        // The model the session is on stays listed even after it was unticked.
+        if let Some(target) = &current_target
+            && !current_listed
+            && target.source_id() == entry.source.id
+        {
+            // The unticked current model still carries the levels the catalog
+            // knows for it, so its effort picker is not emptied by the switch.
+            let fallback = models_of(snap, &entry.source.id, "claude")
+                .into_iter()
+                .find(|model| model.claude_model_string(&entry.source) == target.claude_model);
+            let fallback_efforts = fallback.map(efforts_of).unwrap_or_default();
+            let mut row = row_of(&ModelCatalogModel {
+                id: String::new(),
+                source_id: entry.source.id.clone(),
+                model: target.claude_model.clone(),
+                name: None,
+                claude_model: None,
+                dsh_model: None,
+                agents: vec!["claude".into()],
+                shown_in_picker: false,
+                tick_chosen: None,
+                missing: None,
+                origin: None,
+                extra: BTreeMap::new(),
+            });
+            row.efforts = fallback_efforts;
+            rows.push(PickerRow {
+                is_current: true,
+                ..row
+            });
+        }
+    }
+    rows
+}
+
+/// dsh's picker on one machine: the ticked models of each gateway it can
+/// use, its own first.
+pub fn dsh_picker_rows(
+    snap: &Snapshot,
+    machine_id: &str,
+    current: Option<(&str, Option<&str>)>,
+) -> Vec<PickerRow> {
+    let (current_value, current_source) = current
+        .map(|(value, source)| (Some(value), source))
+        .unwrap_or((None, None));
+    let parsed = parse_model_value(current_value);
+    let machine = snap.machine(machine_id);
+    let current_source_id = parsed
+        .as_ref()
+        .and_then(|(route, _)| source_id_of_catalog_route(route))
+        .or_else(|| {
+            non_blank(current_source).and_then(|id| {
+                snap.source_of(id, "dsh")
+                    .map(|entry| entry.source.id.clone())
+            })
+        })
+        .or_else(|| {
+            // Where the plan would put the session, for a value that names no
+            // catalog route.
+            let plan = dsh_plan(
+                snap,
+                &PlanInput {
+                    machine_id,
+                    machine,
+                    agent: "dsh",
+                    model: current_value,
+                    model_source_id: current_source,
+                    purpose: Purpose::Spawn,
+                    was_model: None,
+                },
+            );
+            plan.source_id
+        });
+    let current_model_id = parsed.as_ref().map(|(_, model)| model.as_str());
+    let own_route_ids: HashSet<&str> = machine
+        .and_then(|machine| machine.dsh.as_ref())
+        .map(|dsh| {
+            dsh.own_routes
+                .iter()
+                .map(|route| route.route_id.as_str())
+                .collect()
+        })
+        .unwrap_or_default();
+    let names_an_own_route = parsed
+        .as_ref()
+        .is_some_and(|(route, _)| own_route_ids.contains(route.as_str()));
+    let is_current = |source_id: Option<&str>, model_id: &str, route_id: Option<&str>| -> bool {
+        source_id == current_source_id.as_deref()
+            && Some(model_id) == current_model_id
+            && (!names_an_own_route || route_id == parsed.as_ref().map(|(route, _)| route.as_str()))
+    };
+    let row = |value: String,
+               name: String,
+               source: Option<&SourceEntry>,
+               available: bool,
+               reason: Option<ReasonCode>,
+               is_current: bool,
+               efforts: Vec<String>| PickerRow {
+        value,
+        name,
+        source_id: source.map(|entry| entry.source.id.clone()),
+        source_name: source.map(|entry| entry.source.name.clone()),
+        available,
+        unavailable_reason: reason,
+        is_current,
+        efforts,
+    };
+    let mut rows: Vec<PickerRow> = Vec::new();
+    let Some(dsh) = machine.and_then(|machine| machine.dsh.as_ref()) else {
+        return rows;
+    };
+    // A machine whose own dsh routes another tool wrote: its own routes with
+    // every model they list, then the fixed route as pointed at the relay.
+    if dsh.status == "routes" {
+        if let Some(own_source_id) = &dsh.own_source_id
+            && let Some(entry) = snap.source_of(own_source_id, "dsh")
+        {
+            for model in models_of(snap, &entry.source.id, "dsh") {
+                let is_current =
+                    is_current(Some(&entry.source.id), &model.model, Some(DSH_OWN_ROUTE));
+                if !model.shown_in_picker && !is_current {
+                    continue;
+                }
+                rows.push(row(
+                    dsh_model_value(DSH_OWN_ROUTE, &model.model),
+                    model.dsh_label(),
+                    Some(entry),
+                    true,
+                    None,
+                    is_current,
+                    efforts_of(model),
+                ));
+            }
+        }
+        if let Some(fixed) = fixed_route(snap, machine_id, None) {
+            for model in &fixed.models {
+                let entry = snap.source_of(&model.source_id, "dsh");
+                let catalog_row = entry.and_then(|entry| {
+                    models_of(snap, &entry.source.id, "dsh")
+                        .into_iter()
+                        .find(|row| row.model == model.model.id)
+                });
+                let shown = catalog_row.is_some_and(|row| row.shown_in_picker);
+                let is_current =
+                    is_current(Some(&model.source_id), &model.model.id, Some(DSH_OWN_ROUTE));
+                if !shown && !is_current {
+                    continue;
+                }
+                rows.push(row(
+                    dsh_model_value(DSH_OWN_ROUTE, &model.model.id),
+                    catalog_row
+                        .map(|row| row.dsh_label())
+                        .unwrap_or_else(|| model.model.id.clone()),
+                    entry,
+                    true,
+                    None,
+                    is_current,
+                    catalog_row.map(efforts_of).unwrap_or_default(),
+                ));
+            }
+        }
+        for route in dsh.own_routes.iter() {
+            let entry = route
+                .source_id
+                .as_deref()
+                .and_then(|source| snap.source_of(source, "dsh"));
+            for model in &route.models {
+                let is_current =
+                    is_current(route.source_id.as_deref(), &model.id, Some(&route.route_id));
+                let ticked = entry.is_some_and(|entry| {
+                    models_of(snap, &entry.source.id, "dsh")
+                        .iter()
+                        .any(|row| row.model == model.id && row.shown_in_picker)
+                });
+                if !ticked && !is_current && route.source_id.is_some() {
+                    continue;
+                }
+                let catalog_row = entry.and_then(|entry| {
+                    models_of(snap, &entry.source.id, "dsh")
+                        .into_iter()
+                        .find(|row| row.model == model.id)
+                });
+                rows.push(row(
+                    dsh_model_value(&route.route_id, &model.id),
+                    catalog_row
+                        .map(|row| row.dsh_label())
+                        .unwrap_or_else(|| model.name.clone().unwrap_or_else(|| model.id.clone())),
+                    entry,
+                    true,
+                    None,
+                    is_current,
+                    catalog_row.map(efforts_of).unwrap_or_default(),
+                ));
+            }
+        }
+        // The gateways the machine reaches through the hub, each as a route
+        // of the session, when the plan mounts them beside its own.
+        let plan = dsh_plan(
+            snap,
+            &PlanInput {
+                machine_id,
+                machine,
+                agent: "dsh",
+                model: current_value,
+                model_source_id: current_source,
+                purpose: Purpose::Spawn,
+                was_model: None,
+            },
+        );
+        for route in plan
+            .launch
+            .iter()
+            .filter_map(|launch| launch.dsh.as_ref())
+            .flat_map(|dsh| dsh.routes.iter())
+        {
+            let Some(entry) = snap.source_of(&route.source_id, "dsh") else {
+                continue;
+            };
+            let is_catalog_name = route.route == catalog_route_name(&entry.source.id);
+            for model in &entry_models(snap, &route.source_id) {
+                let is_current =
+                    is_current(Some(&entry.source.id), &model.model, Some(&route.route));
+                if !model.shown_in_picker && !is_current && is_catalog_name {
+                    continue;
+                }
+                if !is_catalog_name && !is_current {
+                    // A former name: listed only for the session that names it.
+                    continue;
+                }
+                if rows
+                    .iter()
+                    .any(|existing| existing.value == dsh_model_value(&route.route, &model.model))
+                {
+                    continue;
+                }
+                let access = reach(snap, machine_id, entry, "dsh");
+                rows.push(row(
+                    dsh_model_value(&route.route, &model.model),
+                    model.dsh_label(),
+                    Some(entry),
+                    access.is_ok(),
+                    access.err(),
+                    is_current,
+                    efforts_of(model),
+                ));
+            }
+        }
+        return rows;
+    }
+    // A machine whose dsh the catalog fills: its own gateway's models on the
+    // fixed route, then every other gateway's on its route.
+    if let Some(own_id) = own_source_id(machine, "dsh")
+        && let Some(entry) = snap.source_of(&own_id, "dsh")
+    {
+        for model in models_of(snap, &entry.source.id, "dsh") {
+            let is_current = is_current(Some(&entry.source.id), &model.model, Some(DSH_OWN_ROUTE));
+            if !model.shown_in_picker && !is_current {
+                continue;
+            }
+            rows.push(row(
+                dsh_model_value(DSH_OWN_ROUTE, &model.model),
+                model.dsh_label(),
+                Some(entry),
+                true,
+                None,
+                is_current,
+                efforts_of(model),
+            ));
+        }
+    }
+    for entry in snap.ordered_sources(machine_id, "dsh") {
+        if entry.source.dsh.is_none()
+            || own_source_id(machine, "dsh").as_deref() == Some(entry.source.id.as_str())
+        {
+            continue;
+        }
+        let access = reach(snap, machine_id, entry, "dsh");
+        for model in models_of(snap, &entry.source.id, "dsh") {
+            let route = catalog_route_name(&entry.source.id);
+            let is_current = is_current(Some(&entry.source.id), &model.model, Some(&route));
+            if !model.shown_in_picker && !is_current {
+                continue;
+            }
+            rows.push(row(
+                dsh_model_value(&route, &model.model),
+                model.dsh_label(),
+                Some(entry),
+                access.is_ok(),
+                access.err(),
+                is_current,
+                efforts_of(model),
+            ));
+        }
+    }
+    rows
+}
+
+/// Every ticked model of every gateway serving `agent`, with no machine to
+/// state availability for.
+pub fn picker_rows_without_machine(snap: &Snapshot, agent: &str) -> Vec<PickerRow> {
+    snap.sources
+        .iter()
+        .filter(|entry| entry.source.serves(agent) && !entry.source.disabled)
+        .flat_map(|entry| {
+            models_of(snap, &entry.source.id, agent)
+                .into_iter()
+                .filter(|model| model.shown_in_picker)
+                .map(move |model| {
+                    let (value, name) = match agent {
+                        "claude" => {
+                            let model_string = model.claude_model_string(&entry.source);
+                            (
+                                claude_catalog_value(&entry.source.id, &model_string),
+                                model.name.clone().unwrap_or(model_string),
+                            )
+                        }
+                        "codex" => (
+                            codex_catalog_value(&entry.source.id, &model.model),
+                            model.name.clone().unwrap_or_else(|| model.model.clone()),
+                        ),
+                        _ => (
+                            dsh_model_value(&catalog_route_name(&entry.source.id), &model.model),
+                            model.dsh_label(),
+                        ),
+                    };
+                    PickerRow {
+                        value,
+                        name,
+                        source_id: Some(entry.source.id.clone()),
+                        source_name: Some(entry.source.name.clone()),
+                        available: true,
+                        unavailable_reason: None,
+                        is_current: false,
+                        efforts: efforts_of(model),
+                    }
+                })
+        })
+        .collect()
+}
+
+pub(super) fn entry_models<'a>(snap: &'a Snapshot, source_id: &str) -> Vec<&'a ModelCatalogModel> {
+    models_of(snap, source_id, "dsh")
+}
