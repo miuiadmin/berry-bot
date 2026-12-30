@@ -44,7 +44,6 @@ portable-pty = "0.9"
 sha2.workspace = true
 hex.workspace = true
 libc = "0.2"
-serde_yaml = "0.9"
 reqwest.workspace = true
 axum.workspace = true
 

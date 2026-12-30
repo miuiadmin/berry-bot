@@ -771,7 +771,8 @@ pub fn write_dsh_overlay(
     if rows.is_empty() {
         return Ok(None);
     }
-    let yaml = serde_yaml::to_string(&rows).map_err(|err| format!("dsh overlay: {err}"))?;
+    let value = serde_json::to_value(&rows).map_err(|err| format!("dsh overlay: {err}"))?;
+    let yaml = value_to_yaml(&value);
     std::fs::create_dir_all(dir)
         .map_err(|err| format!("dsh overlay dir {}: {err}", dir.display()))?;
     let nanos = std::time::SystemTime::now()
@@ -806,6 +807,100 @@ pub fn dsh_permission_env(
         Some("default") | Some("safe-yolo") => Some("workspace-write"),
         None | Some("yolo") => Some("danger-full-access"),
         Some(_) => None,
+    }
+}
+
+/// Serialize a JSON value as standard block YAML 1.2 without depending on the
+/// deprecated `serde_yaml` / `unsafe-libyaml` crate (RUSTSEC-2024-0449).
+fn value_to_yaml(value: &serde_json::Value) -> String {
+    let mut out = String::new();
+    write_yaml_value(value, 0, &mut out);
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
+fn write_yaml_key(key: &str, out: &mut String) {
+    let plain = !key.is_empty()
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if plain {
+        out.push_str(key);
+    } else {
+        out.push_str(&serde_json::to_string(key).unwrap_or_else(|_| format!("{key:?}")));
+    }
+}
+
+fn write_yaml_value(value: &serde_json::Value, indent: usize, out: &mut String) {
+    use serde_json::Value;
+    let pad = " ".repeat(indent);
+    match value {
+        Value::Null => out.push_str("null"),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Value::Number(n) => out.push_str(&n.to_string()),
+        Value::String(s) => {
+            out.push_str(&serde_json::to_string(s).unwrap_or_else(|_| format!("{s:?}")));
+        }
+        Value::Array(items) if items.is_empty() => out.push_str("[]"),
+        Value::Array(items) => {
+            for (idx, item) in items.iter().enumerate() {
+                if idx > 0 {
+                    out.push('\n');
+                }
+                out.push_str(&pad);
+                match item {
+                    Value::Object(map) if !map.is_empty() => {
+                        out.push_str("- ");
+                        write_yaml_map(map, indent + 2, true, out);
+                    }
+                    Value::Array(sub) if !sub.is_empty() => {
+                        out.push_str("-\n");
+                        write_yaml_value(item, indent + 2, out);
+                    }
+                    _ => {
+                        out.push_str("- ");
+                        write_yaml_value(item, indent + 2, out);
+                    }
+                }
+            }
+        }
+        Value::Object(map) if map.is_empty() => out.push_str("{}"),
+        Value::Object(map) => write_yaml_map(map, indent, false, out),
+    }
+}
+
+fn write_yaml_map(
+    map: &serde_json::Map<String, serde_json::Value>,
+    indent: usize,
+    inline_first: bool,
+    out: &mut String,
+) {
+    use serde_json::Value;
+    let pad = " ".repeat(indent);
+    for (idx, (k, v)) in map.iter().enumerate() {
+        if idx > 0 {
+            out.push('\n');
+            out.push_str(&pad);
+        } else if !inline_first {
+            out.push_str(&pad);
+        }
+        write_yaml_key(k, out);
+        match v {
+            Value::Object(sub) if !sub.is_empty() => {
+                out.push_str(":\n");
+                write_yaml_map(sub, indent + 2, false, out);
+            }
+            Value::Array(sub) if !sub.is_empty() => {
+                out.push_str(":\n");
+                write_yaml_value(v, indent + 2, out);
+            }
+            _ => {
+                out.push_str(": ");
+                write_yaml_value(v, indent + 2, out);
+            }
+        }
     }
 }
 
