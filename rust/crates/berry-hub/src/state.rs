@@ -25,7 +25,7 @@ use crate::http_guard::HttpRateLimiter;
 use crate::model_catalog::{CatalogError as ModelCatalogError, ModelCatalog};
 use crate::model_keys::KeyCipher;
 use crate::notify::Notifier;
-use crate::relay::{RelayCallSlots, RelayLimits, RelayRoutes};
+use crate::relay::{PriceTable, RelayBreaker, RelayCallSlots, RelayLimits, RelayRoutes};
 use crate::terminal::TerminalHandle;
 use crate::ws_util::notification;
 
@@ -296,6 +296,10 @@ pub struct AppState {
     /// The gateways the hub found it cannot reach itself, and until when it
     /// holds that; such a gateway is called through a machine.
     pub relay_routes: Arc<RelayRoutes>,
+    /// Track 3-D: per-source circuit breakers (derived, in memory).
+    pub relay_breaker: Arc<RelayBreaker>,
+    /// Track 3-D: optional model price table for relay cost estimates.
+    pub relay_prices: Arc<PriceTable>,
     /// What the session-task scheduler remembers between ticks (C-06, H-14).
     /// A short synchronous `std::sync::Mutex`: never held across an `.await`.
     pub task_runtime: std::sync::Arc<std::sync::Mutex<crate::session_tasks::TaskRuntime>>,
@@ -377,6 +381,22 @@ impl AppState {
             .map(|catalog| catalog.with_token_idle_ms(config.relay_token_idle_ms))
             .map_err(|err| CatalogError(err.to_string()))?,
         );
+        let relay_breaker = Arc::new(RelayBreaker::new(
+            config.relay_breaker_failures,
+            config.relay_breaker_cooldown_ms,
+        ));
+        let relay_prices = Arc::new(
+            match PriceTable::from_json(config.relay_model_prices_json.as_deref()) {
+                Ok(table) => table,
+                Err(err) => {
+                    tracing::warn!(
+                        error = %err,
+                        "BERRY_RELAY_MODEL_PRICES_JSON is invalid; relay cost will be null"
+                    );
+                    PriceTable::default()
+                }
+            },
+        );
         let relay_http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             // Connecting is its own, short wait: a gateway the hub has no
@@ -425,6 +445,8 @@ impl AppState {
             runner_rpc: Arc::new(std::sync::Mutex::new(HashMap::new())),
             relay_calls: Arc::new(std::sync::Mutex::new(HashMap::new())),
             relay_routes: Arc::new(RelayRoutes::default()),
+            relay_breaker,
+            relay_prices,
             task_runtime: std::sync::Arc::new(std::sync::Mutex::new(
                 crate::session_tasks::TaskRuntime::default(),
             )),

@@ -354,6 +354,7 @@ CLI 参数（`--hub` / `--token` / `--machine-id` / `--agent` / `--cwd` / `--hea
 | `BERRY_RELAY_SCRUB_ERROR_BODIES` | `1` | 是否对 4xx/5xx 小 JSON/文本错误体做上游基础设施脱敏（`projects/<id>`、`aiplatform.googleapis.com`）；流式响应不动。 |
 | `BERRY_RELAY_BREAKER_FAILURES` | `5` | 单源熔断：连续 provider 失败多少次后开路（`0` 关闭熔断）。 |
 | `BERRY_RELAY_BREAKER_COOLDOWN_MS` | `30000` | 单源熔断开路后的冷却时间（1s–1h 夹取；之后半开探一次）。 |
+| `BERRY_RELAY_MODEL_PRICES_JSON` | 未设 | 模型单价 JSON（按模型名 → `{inputUsdPerMillion, outputUsdPerMillion, cacheReadUsdPerMillion, cacheWriteUsdPerMillion}`），用于 relay 调用成本估算（微美元整数）；未设则只记 usage 不记成本。 |
 | `BERRY_RUNNER_OUTBOUND_QUEUE` | `1024` | runner→hub WS 有界出站队列容量（帧）；非法/`0` 回退默认。 |
 | `BERRY_RUNNER_PERMISSION_TIMEOUT_MS` | `300000`（300s） | 权限/审批等待客户端决定的超时（独立于提问超时；`0`/非法回退默认）。 |
 | `BERRY_TITLE_TOOL` | `1` | 是否给 agent 暴露 `change_title` 工具（`0` 关闭，如 Codex 子进程）。 |

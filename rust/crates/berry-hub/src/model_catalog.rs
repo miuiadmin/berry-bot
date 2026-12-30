@@ -15,11 +15,12 @@
 //!
 //! The plan itself is built in [`plan`].
 
+mod budget;
 pub mod codex_plan;
 pub mod plan;
 mod sources;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -168,6 +169,8 @@ pub struct ModelCatalog {
     /// asks; a machine away for ten minutes is forgotten, so an id that
     /// comes back is probed anew.
     reachability: Mutex<Reachability>,
+    /// Soft budget alerts already logged, by `budget:day` (in memory).
+    pub(super) soft_alerted: Mutex<HashSet<String>>,
     prober: Prober,
 }
 
@@ -216,6 +219,7 @@ impl ModelCatalog {
             inner: RwLock::new(Arc::new(Snapshot::default())),
             minted: Mutex::new(HashMap::new()),
             reachability: Mutex::new(Reachability::default()),
+            soft_alerted: Mutex::new(HashSet::new()),
             prober: Prober::new(Duration::from_secs(8)).map_err(CatalogError::Unavailable)?,
         })
     }

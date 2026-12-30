@@ -17,9 +17,10 @@ use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use berry_protocol::{
     AddModelCatalogModelRequest, CollectModelSetupRequest, CollectModelSetupResponse,
-    CreateModelCatalogSourceRequest, ModelCatalogSourceKeyResponse, RELAY_AGENTS,
-    SessionConfigCommandParams, SetModelCatalogSourceKeyRequest, SetSessionModelRequest,
-    SetSessionModelResponse, UpdateModelCatalogModelRequest, UpdateModelCatalogSourceRequest,
+    CreateModelCatalogSourceRequest, ModelBudgetListResponse, ModelCatalogSourceKeyResponse,
+    ModelHealthResponse, ModelUsageResponse, RELAY_AGENTS, SessionConfigCommandParams,
+    SetModelCatalogSourceKeyRequest, SetSessionModelRequest, SetSessionModelResponse,
+    UpdateModelCatalogModelRequest, UpdateModelCatalogSourceRequest, UpsertModelBudgetRequest,
     methods,
 };
 use berry_store::MachineRow;
@@ -92,6 +93,22 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v1/model-catalog/unreadable/acknowledge",
             axum::routing::post(acknowledge),
+        )
+        .route(
+            "/api/v1/model-catalog/usage",
+            axum::routing::get(usage_report),
+        )
+        .route(
+            "/api/v1/model-catalog/budgets",
+            axum::routing::get(list_budgets).put(upsert_budget),
+        )
+        .route(
+            "/api/v1/model-catalog/budgets/{id}",
+            axum::routing::delete(delete_budget),
+        )
+        .route(
+            "/api/v1/model-catalog/health",
+            axum::routing::get(source_health),
         )
         .route(
             "/api/v1/sessions/{id}/model",
@@ -190,6 +207,90 @@ async fn create_source(
         }
         Err(err) => catalog_error(err).into_response(),
     }
+}
+
+/// `GET /api/v1/model-catalog/usage?days=N` (Track 3-D): daily usage
+/// aggregates, newest first.
+async fn usage_report(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    if let Err(err) = require_owner(&state, &headers).await {
+        return err.into_response();
+    }
+    let days = query
+        .get("days")
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .unwrap_or(7)
+        .clamp(1, 90);
+    match state.model_catalog.usage_report(days).await {
+        Ok(report) => Json::<ModelUsageResponse>(report).into_response(),
+        Err(err) => catalog_error(err).into_response(),
+    }
+}
+
+async fn list_budgets(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(err) = require_owner(&state, &headers).await {
+        return err.into_response();
+    }
+    match state.model_catalog.list_budgets().await {
+        Ok(budgets) => Json(ModelBudgetListResponse { budgets }).into_response(),
+        Err(err) => catalog_error(err).into_response(),
+    }
+}
+
+async fn upsert_budget(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Result<Json<UpsertModelBudgetRequest>, JsonRejection>,
+) -> Response {
+    if let Err(err) = require_owner(&state, &headers).await {
+        return err.into_response();
+    }
+    let request = match crate::http::parse_json(body) {
+        Ok(request) => request,
+        Err(err) => return err.into_response(),
+    };
+    match state.model_catalog.upsert_budget(request).await {
+        Ok(_) => match state.model_catalog.list_budgets().await {
+            Ok(budgets) => Json(ModelBudgetListResponse { budgets }).into_response(),
+            Err(err) => catalog_error(err).into_response(),
+        },
+        Err(err) => catalog_error(err).into_response(),
+    }
+}
+
+async fn delete_budget(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(err) = require_owner(&state, &headers).await {
+        return err.into_response();
+    }
+    match state.model_catalog.delete_budget(&id).await {
+        Ok(deleted) => Json(json!({"ok": true, "deleted": deleted})).into_response(),
+        Err(err) => catalog_error(err).into_response(),
+    }
+}
+
+/// `GET /api/v1/model-catalog/health` (Track 3-D): per-source circuit breaker
+/// state.
+async fn source_health(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(err) = require_owner(&state, &headers).await {
+        return err.into_response();
+    }
+    let snap = state.model_catalog.snapshot().await;
+    let ids: Vec<String> = snap
+        .sources
+        .iter()
+        .map(|entry| entry.source.id.clone())
+        .collect();
+    Json(ModelHealthResponse {
+        sources: state.relay_breaker.snapshot(&ids),
+    })
+    .into_response()
 }
 
 async fn update_source(

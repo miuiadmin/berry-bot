@@ -72,6 +72,13 @@ fn call_from_row(row: &MySqlRow) -> Result<ModelCallAuditRow> {
         bytes_out: row.try_get("bytes_out")?,
         ms: row.try_get("ms")?,
         first_byte_ms: row.try_get("first_byte_ms")?,
+        input_tokens: row.try_get("input_tokens")?,
+        output_tokens: row.try_get("output_tokens")?,
+        cache_read_tokens: row.try_get("cache_read_tokens")?,
+        cache_write_tokens: row.try_get("cache_write_tokens")?,
+        reasoning_tokens: row.try_get("reasoning_tokens")?,
+        cost_usd_micros: row.try_get("cost_usd_micros")?,
+        usage_source: row.try_get("usage_source")?,
     })
 }
 
@@ -190,8 +197,9 @@ impl Store {
 
     pub async fn insert_model_call(&self, call: &ModelCallAuditRow) -> Result<()> {
         sqlx::query(
-            "INSERT INTO model_call_audit (at_ms, session_id, caller, provider, gateway, model, outcome, reason, reason_code, status, bytes_in, bytes_out, ms, first_byte_ms) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO model_call_audit (at_ms, session_id, caller, provider, gateway, model, outcome, reason, reason_code, status, bytes_in, bytes_out, ms, first_byte_ms, \
+               input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, cost_usd_micros, usage_source) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(call.at)
         .bind(call.session_id.as_deref())
@@ -207,6 +215,13 @@ impl Store {
         .bind(call.bytes_out)
         .bind(call.ms)
         .bind(call.first_byte_ms)
+        .bind(call.input_tokens)
+        .bind(call.output_tokens)
+        .bind(call.cache_read_tokens)
+        .bind(call.cache_write_tokens)
+        .bind(call.reasoning_tokens)
+        .bind(call.cost_usd_micros)
+        .bind(call.usage_source.as_deref())
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -223,7 +238,8 @@ impl Store {
         let rows = match machine.map(str::trim).filter(|m| !m.is_empty()) {
             Some(machine) => {
                 sqlx::query(
-                    "SELECT at_ms, session_id, caller, provider, gateway, model, outcome, reason, reason_code, status, bytes_in, bytes_out, ms, first_byte_ms \
+                    "SELECT at_ms, session_id, caller, provider, gateway, model, outcome, reason, reason_code, status, bytes_in, bytes_out, ms, first_byte_ms, \
+                            input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, cost_usd_micros, usage_source \
                      FROM model_call_audit WHERE caller = ? ORDER BY id DESC LIMIT ?",
                 )
                 .bind(machine)
@@ -233,7 +249,8 @@ impl Store {
             }
             None => {
                 sqlx::query(
-                    "SELECT at_ms, session_id, caller, provider, gateway, model, outcome, reason, reason_code, status, bytes_in, bytes_out, ms, first_byte_ms \
+                    "SELECT at_ms, session_id, caller, provider, gateway, model, outcome, reason, reason_code, status, bytes_in, bytes_out, ms, first_byte_ms, \
+                            input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, cost_usd_micros, usage_source \
                      FROM model_call_audit ORDER BY id DESC LIMIT ?",
                 )
                 .bind(limit)

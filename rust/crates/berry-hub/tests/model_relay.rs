@@ -2308,3 +2308,333 @@ async fn a_timed_out_call_is_not_resent_through_a_machine() {
         "the gateway must see exactly one request"
     );
 }
+
+async fn usage_gateway(
+    State((hits, failing)): State<(
+        Arc<std::sync::atomic::AtomicUsize>,
+        Arc<std::sync::atomic::AtomicBool>,
+    )>,
+    _body: Bytes,
+) -> Response {
+    hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    if failing.load(std::sync::atomic::Ordering::SeqCst) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": {"type": "server_error", "message": "boom"}})),
+        )
+            .into_response();
+    }
+    let event = "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_u\",\"status\":\"completed\",\"usage\":{\"input_tokens\":1000,\"output_tokens\":100}}}\n\n";
+    Response::builder()
+        .status(200)
+        .header("content-type", "text/event-stream")
+        .body(Body::from(event))
+        .unwrap()
+}
+
+async fn poll_usage_calls(client: &reqwest::Client, hub: &Hub, expected: i64) {
+    let mut last = Value::Null;
+    for _ in 0..80 {
+        let usage: Value = client
+            .get(hub.url("/api/v1/model-catalog/usage?days=1"))
+            .bearer_auth(CLIENT_TOKEN)
+            .send()
+            .await
+            .expect("GET usage")
+            .json()
+            .await
+            .expect("usage json");
+        let calls: i64 = usage["rows"]
+            .as_array()
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|row| row["calls"].as_i64())
+                    .sum::<i64>()
+            })
+            .unwrap_or(0);
+        if calls >= expected {
+            return;
+        }
+        last = usage.clone();
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    let calls_json: Value = client
+        .get(hub.url("/api/v1/model-catalog/calls"))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    panic!("usage never reached {expected} calls; usage={last} calls={calls_json}");
+}
+
+/// Track 3-D: usage read from the provider stream lands on the audit row and
+/// the daily aggregate, cost comes from the price table, a hard budget
+/// refuses further calls with 429 + Retry-After, and the circuit breaker
+/// opens after provider failures and closes after a successful half-open
+/// probe.
+#[tokio::test]
+async fn usage_cost_budgets_and_the_provider_breaker_work_end_to_end() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let failing = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let app = Router::new()
+        .route("/v1/responses", any(usage_gateway))
+        .with_state((hits.clone(), failing.clone()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind usage gateway");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let gateway = format!("http://0.0.0.0:{}", addr.port());
+    let mut config = test_config(None);
+    config.secret_key = Some("test-secret".to_string());
+    config.public_url = Some("https://hub.test".to_string());
+    config.relay_model_prices_json = Some(
+        r#"{"gpt-6.3-astra":{"inputUsdPerMillion":1.0,"outputUsdPerMillion":10.0}}"#.to_string(),
+    );
+    config.relay_breaker_failures = 1;
+    config.relay_breaker_cooldown_ms = 1_000;
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let client = reqwest::Client::new();
+    let created: Value = client
+        .post(hub.url("/api/v1/model-catalog/sources"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({
+            "name": "usage-engine",
+            "baseUrl": format!("{gateway}/v1"),
+            "codex": {"protocol": "openai-responses"},
+            "models": ["gpt-6.3-astra"],
+            "key": GATEWAY_KEY,
+        }))
+        .send()
+        .await
+        .expect("create source")
+        .json()
+        .await
+        .expect("status json");
+    let source_id = created["catalog"]["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|source| source["name"] == "usage-engine")
+        .and_then(|source| source["id"].as_str())
+        .expect("source id")
+        .to_string();
+    let mut runner = connect_runner(&hub, HOME).await;
+    let session_id = create_session(
+        &client,
+        &hub,
+        "codex",
+        &format!("{source_id}:gpt-6.3-astra"),
+    )
+    .await;
+    let prompt = client
+        .post(hub.url(&format!("/api/v1/sessions/{session_id}/prompt")))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"prompt": "hello"}))
+        .send()
+        .await
+        .expect("POST /prompt");
+    assert_eq!(prompt.status(), 202);
+    let command = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("prompt command");
+    let token = command["params"]["session"]["relay"]["token"]
+        .as_str()
+        .expect("relay token")
+        .to_string();
+    let relay_url = hub.url(&format!("/api/v1/relay/codex/{source_id}/responses"));
+    let call = |body: Value| {
+        client
+            .post(relay_url.clone())
+            .bearer_auth(&token)
+            .json(&body)
+            .send()
+    };
+
+    // First call: usage + cost recorded (1000*1 micro + 100*10 micro = 2000).
+    let first = call(json!({"model": "gpt-6.3-astra", "input": []}))
+        .await
+        .expect("call 1");
+    assert_eq!(first.status(), 200);
+    let _ = first.text().await.unwrap();
+    poll_usage_calls(&client, &hub, 1).await;
+    let usage: Value = client
+        .get(hub.url("/api/v1/model-catalog/usage?days=1"))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let row = usage["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["sourceId"] == source_id.as_str())
+        .expect("usage row");
+    assert_eq!(row["calls"], 1);
+    assert_eq!(row["inputTokens"], 1000);
+    assert_eq!(row["outputTokens"], 100);
+    assert_eq!(row["costUsdMicros"], 2000);
+    let calls: Value = client
+        .get(hub.url("/api/v1/model-catalog/calls"))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let audit = calls["calls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["status"] == 200 && row["inputTokens"].as_i64() == Some(1000))
+        .expect("audit row with usage");
+    assert_eq!(audit["outputTokens"], 100);
+    assert_eq!(audit["costUsdMicros"], 2000);
+    assert_eq!(audit["usageSource"], "provider");
+
+    // Budget validation + upsert (hard cap 2500 micro; 2000 spent).
+    let bad = client
+        .put(hub.url("/api/v1/model-catalog/budgets"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({
+            "scopeKind": "model", "scopeId": "gpt-6.3-astra", "windowKind": "day",
+            "softUsdMicros": 3000, "hardUsdMicros": 2000
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), 400);
+    let budgets: Value = client
+        .put(hub.url("/api/v1/model-catalog/budgets"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({
+            "scopeKind": "model", "scopeId": "gpt-6.3-astra", "windowKind": "day",
+            "hardUsdMicros": 2500
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let budget_id = budgets["budgets"][0]["id"].as_str().unwrap().to_string();
+    assert_eq!(budgets["budgets"][0]["hardUsdMicros"], 2500);
+
+    // Second call fits (spent 2000 < 2500) and adds another 2000.
+    let second = call(json!({"model": "gpt-6.3-astra", "input": []}))
+        .await
+        .expect("call 2");
+    assert_eq!(second.status(), 200);
+    let _ = second.text().await.unwrap();
+    poll_usage_calls(&client, &hub, 2).await;
+    // Third call is refused before reaching the gateway.
+    let third = call(json!({"model": "gpt-6.3-astra", "input": []}))
+        .await
+        .expect("call 3");
+    assert_eq!(third.status(), 429);
+    assert!(third.headers().get("retry-after").is_some());
+    let third_body: Value = third.json().await.unwrap();
+    let code = third_body["error"]["code"]
+        .as_str()
+        .or_else(|| third_body["error"]["reasonCode"].as_str());
+    assert_eq!(code, Some("budget-exceeded"), "{third_body}");
+    assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+    // Lift the budget: calls go through again.
+    let deleted: Value = client
+        .delete(hub.url(&format!("/api/v1/model-catalog/budgets/{budget_id}")))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(deleted["deleted"], true);
+    let fourth = call(json!({"model": "gpt-6.3-astra", "input": []}))
+        .await
+        .expect("call 4");
+    assert_eq!(fourth.status(), 200);
+    let _ = fourth.text().await.unwrap();
+    assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 3);
+
+    // Breaker: a 500 opens it (threshold 1), the next call is refused without
+    // touching the gateway; after the cooldown a half-open success closes it.
+    failing.store(true, std::sync::atomic::Ordering::SeqCst);
+    let failed = call(json!({"model": "gpt-6.3-astra", "input": []}))
+        .await
+        .expect("call 5");
+    assert_eq!(failed.status(), 500);
+    let _ = failed.text().await.unwrap();
+    let refused = call(json!({"model": "gpt-6.3-astra", "input": []}))
+        .await
+        .expect("call 6");
+    assert_eq!(refused.status(), 503);
+    let refused_body: Value = refused.json().await.unwrap();
+    let code = refused_body["error"]["code"]
+        .as_str()
+        .or_else(|| refused_body["error"]["reasonCode"].as_str());
+    assert_eq!(code, Some("gateway-circuit-open"), "{refused_body}");
+    assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 4);
+    let health: Value = client
+        .get(hub.url("/api/v1/model-catalog/health"))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let source_health = health["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|source| source["sourceId"] == source_id.as_str())
+        .expect("source health");
+    assert_eq!(source_health["state"], "open");
+    assert_eq!(source_health["consecutiveFailures"], 1);
+    failing.store(false, std::sync::atomic::Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(1_050)).await;
+    let probe = call(json!({"model": "gpt-6.3-astra", "input": []}))
+        .await
+        .expect("call 7");
+    assert_eq!(probe.status(), 200);
+    let _ = probe.text().await.unwrap();
+    let after = call(json!({"model": "gpt-6.3-astra", "input": []}))
+        .await
+        .expect("call 8");
+    assert_eq!(after.status(), 200);
+    let _ = after.text().await.unwrap();
+    let health: Value = client
+        .get(hub.url("/api/v1/model-catalog/health"))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let source_health = health["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|source| source["sourceId"] == source_id.as_str())
+        .expect("source health");
+    assert_eq!(source_health["state"], "closed");
+    assert_eq!(source_health["consecutiveFailures"], 0);
+}

@@ -33,9 +33,9 @@ use axum::http::{HeaderMap, HeaderName, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use berry_protocol::{
-    ModelCallAuditRow, RELAY_COMPRESS_ABOVE_BYTES, RunnerRelayAbortParams, RunnerRelayChunk,
-    RunnerRelayEnd, RunnerRelayFailed, RunnerRelayHead, RunnerRelayOpenParams, dsh_route_address,
-    methods,
+    ModelCallAuditRow, ModelTokenUsage, RELAY_COMPRESS_ABOVE_BYTES, RunnerRelayAbortParams,
+    RunnerRelayChunk, RunnerRelayEnd, RunnerRelayFailed, RunnerRelayHead, RunnerRelayOpenParams,
+    dsh_route_address, methods,
 };
 use berry_store::RelayTokenRow;
 use bytes::Bytes;
@@ -45,6 +45,13 @@ use tokio::sync::{Notify, mpsc};
 
 use crate::model_catalog::{Snapshot, SourceEntry};
 use crate::state::{AppState, RunnerHandle};
+
+pub(crate) mod breaker;
+pub(crate) mod usage;
+
+pub(crate) use breaker::RelayBreaker;
+pub(crate) use usage::PriceTable;
+use usage::{UsageTap, UsageTotals, utc_day};
 
 /// Largest request body forwarded (32 MiB).
 pub const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
@@ -390,6 +397,14 @@ struct CallRecord {
     /// `count_tokens`): a 404 to it is recorded as an optional miss, not a
     /// failure of the gateway.
     optional_interface: bool,
+    /// Track 3-D: governance context (canonical source, namespace, prices,
+    /// breaker, usage read from the answer).
+    prices: Arc<PriceTable>,
+    breaker: Arc<RelayBreaker>,
+    namespace: Option<String>,
+    agent: String,
+    source_id: String,
+    usage: Mutex<Option<(ModelTokenUsage, &'static str)>>,
 }
 
 impl CallRecord {
@@ -402,6 +417,10 @@ impl CallRecord {
         let now = crate::state::now_ms();
         let bytes_in = Arc::new(AtomicI64::new(0));
         let bytes_out = Arc::new(AtomicI64::new(0));
+        let (agent, source_id) = gateway
+            .split_once(':')
+            .map(|(agent, source)| (agent.to_string(), source.to_string()))
+            .unwrap_or_else(|| (String::new(), gateway.to_string()));
         Self {
             store: state.store.clone(),
             row: ModelCallAuditRow {
@@ -419,6 +438,13 @@ impl CallRecord {
                 bytes_out: 0,
                 ms: 0,
                 first_byte_ms: None,
+                input_tokens: None,
+                output_tokens: None,
+                cache_read_tokens: None,
+                cache_write_tokens: None,
+                reasoning_tokens: None,
+                cost_usd_micros: None,
+                usage_source: None,
             },
             started: Instant::now(),
             bytes_in,
@@ -426,6 +452,51 @@ impl CallRecord {
             first_byte: AtomicI64::new(-1),
             written: Mutex::new(false),
             optional_interface: false,
+            prices: state.relay_prices.clone(),
+            breaker: state.relay_breaker.clone(),
+            namespace: token.map(|token| token.namespace.clone()),
+            agent,
+            source_id,
+            usage: Mutex::new(None),
+        }
+    }
+
+    fn set_usage(&self, totals: UsageTotals) {
+        let mut usage = self
+            .usage
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if usage.is_none() {
+            *usage = Some((totals.tokens, totals.source()));
+        }
+    }
+
+    /// Feed the circuit breaker with how the call went (synchronously, before
+    /// the audit row is spawned).
+    fn note_breaker(&self, row: &ModelCallAuditRow) {
+        if self.source_id.is_empty() {
+            return;
+        }
+        let code = row.reason_code.as_str();
+        let is_failure = matches!(
+            code,
+            "gateway-unreachable"
+                | "gateway-first-byte-timeout"
+                | "gateway-stream-idle-timeout"
+                | "gateway-stream-failed"
+                | "gateway-address"
+        ) || row.status.is_some_and(|status| status >= 500);
+        let is_success = row
+            .status
+            .is_some_and(|status| (200..500).contains(&status))
+            || row.outcome == "ok";
+        if is_failure {
+            self.breaker
+                .record_failure(&self.source_id, code, crate::state::now_ms());
+        } else if is_success {
+            self.breaker.record_success(&self.source_id);
+        } else if row.outcome != "refused" {
+            self.breaker.record_neutral(&self.source_id);
         }
     }
 
@@ -453,10 +524,58 @@ impl CallRecord {
         row.ms = self.started.elapsed().as_millis() as i64;
         let first_byte = self.first_byte.load(Ordering::Relaxed);
         row.first_byte_ms = (first_byte >= 0).then_some(first_byte);
+        let usage = self
+            .usage
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        let mut tokens = ModelTokenUsage::default();
+        if let Some((read, source)) = usage {
+            tokens = read;
+            row.input_tokens = Some(tokens.input_tokens);
+            row.output_tokens = Some(tokens.output_tokens);
+            row.cache_read_tokens = Some(tokens.cache_read_tokens);
+            row.cache_write_tokens = Some(tokens.cache_write_tokens);
+            row.reasoning_tokens = Some(tokens.reasoning_tokens);
+            row.usage_source = Some(source.to_string());
+            if let Some(model) = row.model.as_deref() {
+                row.cost_usd_micros = self.prices.cost_micros(model, &tokens);
+            }
+        }
+        self.note_breaker(&row);
         let store = self.store.clone();
+        let namespace = self.namespace.clone().unwrap_or_default();
+        let agent = self.agent.clone();
+        let source_id = self.source_id.clone();
         tokio::spawn(async move {
             if let Err(err) = store.insert_model_call(&row).await {
                 tracing::warn!(error = %err, "failed to record a model call");
+            }
+            // Daily aggregates feed budgets and reports beyond the raw audit
+            // retention; refused calls did not reach a gateway and are not
+            // counted.
+            if row.outcome != "refused"
+                && !source_id.is_empty()
+                && let (Some(session_id), Some(model)) =
+                    (row.session_id.as_deref(), row.model.as_deref())
+            {
+                let day = utc_day(row.at);
+                if let Err(err) = store
+                    .record_model_usage(
+                        &day,
+                        &namespace,
+                        session_id,
+                        &agent,
+                        &source_id,
+                        model,
+                        &tokens,
+                        row.cost_usd_micros.unwrap_or(0),
+                        row.at,
+                    )
+                    .await
+                {
+                    tracing::warn!(error = %err, "failed to record daily model usage");
+                }
             }
         });
     }
@@ -1039,6 +1158,75 @@ async fn relay_inner(
             "gateway-disabled",
         );
     }
+    record.agent = agent.clone();
+    record.source_id = entry.source.id.clone();
+    if let Err(retry) = state.relay_breaker.check_at(&record.source_id, now) {
+        record.finish(
+            "refused",
+            Some("the gateway's circuit breaker is open".to_string()),
+            Some("gateway-circuit-open".to_string()),
+        );
+        return with_retry_after(
+            error_response_for_agent(
+                &agent,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "api_error",
+                "the gateway's circuit breaker is open",
+                "gateway-circuit-open",
+            ),
+            retry,
+        );
+    }
+    let budget_model = record.row.model.clone().unwrap_or_default();
+    match state
+        .model_catalog
+        .check_budgets(
+            &token_row.namespace,
+            &token_row.session_id,
+            &agent,
+            &record.source_id,
+            &budget_model,
+            now,
+        )
+        .await
+    {
+        Ok(Some(over)) => {
+            record.finish(
+                "refused",
+                Some(format!(
+                    "model budget {} is exhausted ({} spent of {})",
+                    over.budget_id, over.spent_usd_micros, over.hard_usd_micros
+                )),
+                Some("budget-exceeded".to_string()),
+            );
+            return with_retry_after(
+                error_response_for_agent(
+                    &agent,
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "rate_limit_error",
+                    "the model budget is exhausted",
+                    "budget-exceeded",
+                ),
+                over.retry_after_seconds,
+            );
+        }
+        Ok(None) => {}
+        Err(err) => {
+            tracing::warn!(error = %err, "model budget check failed");
+            record.finish(
+                "error",
+                Some("the model budget could not be checked".to_string()),
+                Some("budget-check-failed".to_string()),
+            );
+            return error_response_for_agent(
+                &agent,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "api_error",
+                "the model budget could not be checked",
+                "budget-check-failed",
+            );
+        }
+    }
     // dsh's Anthropic route is spelled without its `/v1` (the incoming path
     // already has it); everything else is the address as catalogued.
     let base = if agent == "dsh" {
@@ -1245,12 +1433,17 @@ async fn relay_inner(
     // once), saying why, so the swap finishes and the caller hears a reason.
     let pieces = until_hub_stops(pieces, state.shutdown.subscribe(), drain_window(&state));
     record.row.status = Some(status.as_u16() as i64);
+    let usage_tap = UsageTap::new(
+        response_headers
+            .get("content-type")
+            .and_then(|value| value.to_str().ok()),
+    );
     response_headers.insert("cache-control", "no-cache".parse().unwrap());
     response_headers.insert("x-accel-buffering", "no".parse().unwrap());
 
     let mut response = Response::builder()
         .status(status)
-        .body(answer_body(pieces, record))
+        .body(answer_body(pieces, record, usage_tap))
         .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response());
     *response.headers_mut() = response_headers;
     response
@@ -2089,10 +2282,18 @@ fn until_hub_stops(
     ))
 }
 
-fn answer_body(mut pieces: Pin<Box<dyn Stream<Item = Piece> + Send>>, record: CallRecord) -> Body {
+fn answer_body(
+    mut pieces: Pin<Box<dyn Stream<Item = Piece> + Send>>,
+    record: CallRecord,
+    tap: UsageTap,
+) -> Body {
+    let mut tap = Some(tap);
     let stream =
         futures_util::stream::poll_fn(move |cx| -> Poll<Option<Result<Bytes, std::io::Error>>> {
             if record.started.elapsed() > MAX_CALL {
+                if let Some(tap) = tap.take() {
+                    record.set_usage(tap.finish());
+                }
                 record.finish(
                     "error",
                     Some("the call ran past the hub's time limit".to_string()),
@@ -2104,6 +2305,9 @@ fn answer_body(mut pieces: Pin<Box<dyn Stream<Item = Piece> + Send>>, record: Ca
             }
             match pieces.as_mut().poll_next(cx) {
                 Poll::Ready(Some(Piece::Data(bytes))) => {
+                    if let Some(tap) = tap.as_mut() {
+                        tap.feed(&bytes);
+                    }
                     record
                         .bytes_out
                         .fetch_add(bytes.len() as i64, Ordering::Relaxed);
@@ -2118,6 +2322,9 @@ fn answer_body(mut pieces: Pin<Box<dyn Stream<Item = Piece> + Send>>, record: Ca
                     Poll::Ready(Some(Ok(bytes)))
                 }
                 Poll::Ready(Some(Piece::Ended)) => {
+                    if let Some(tap) = tap.take() {
+                        record.set_usage(tap.finish());
+                    }
                     let status = record.row.status.unwrap_or(0);
                     if status == 404 && record.optional_interface {
                         record.finish(
@@ -2137,10 +2344,18 @@ fn answer_body(mut pieces: Pin<Box<dyn Stream<Item = Piece> + Send>>, record: Ca
                     Poll::Ready(None)
                 }
                 Poll::Ready(Some(Piece::Broke { reason, code })) => {
+                    if let Some(tap) = tap.take() {
+                        record.set_usage(tap.finish());
+                    }
                     record.finish("error", Some(reason.clone()), Some(code.to_string()));
                     Poll::Ready(Some(Err(std::io::Error::other(reason))))
                 }
-                Poll::Ready(None) => Poll::Ready(None),
+                Poll::Ready(None) => {
+                    if let Some(tap) = tap.take() {
+                        record.set_usage(tap.finish());
+                    }
+                    Poll::Ready(None)
+                }
                 Poll::Pending => Poll::Pending,
             }
         });

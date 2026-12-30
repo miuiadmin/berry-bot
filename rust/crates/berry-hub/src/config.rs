@@ -390,6 +390,10 @@ pub struct Config {
     pub relay_breaker_failures: u64,
     /// `BERRY_RELAY_BREAKER_COOLDOWN_MS` (default 30000; 1 s..1 h).
     pub relay_breaker_cooldown_ms: u64,
+    /// `BERRY_RELAY_MODEL_PRICES_JSON` (optional JSON object: model name →
+    /// `{inputUsdPerMillion, outputUsdPerMillion, cacheReadUsdPerMillion,
+    /// cacheWriteUsdPerMillion}`). Unset: relay calls record usage but no cost.
+    pub relay_model_prices_json: Option<String>,
 }
 
 impl fmt::Debug for Config {
@@ -684,6 +688,7 @@ impl Config {
             DEFAULT_RELAY_BREAKER_COOLDOWN_MS,
         )
         .clamp(1_000, 3_600_000);
+        let relay_model_prices_json = env_non_empty("BERRY_RELAY_MODEL_PRICES_JSON");
         Ok(Self {
             bind,
             mysql_url,
@@ -741,6 +746,7 @@ impl Config {
             relay_scrub_error_bodies,
             relay_breaker_failures,
             relay_breaker_cooldown_ms,
+            relay_model_prices_json,
         })
     }
 }
@@ -979,6 +985,7 @@ mod tests {
             relay_scrub_error_bodies: DEFAULT_RELAY_SCRUB_ERROR_BODIES,
             relay_breaker_failures: DEFAULT_RELAY_BREAKER_FAILURES,
             relay_breaker_cooldown_ms: DEFAULT_RELAY_BREAKER_COOLDOWN_MS,
+            relay_model_prices_json: None,
         };
         let rendered = format!("{config:?}");
         assert!(!rendered.contains("runner-secret-ivory"), "{rendered}");

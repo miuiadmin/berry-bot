@@ -1152,6 +1152,23 @@ pub struct ModelCallAuditRow {
     /// token on a stream; `None` when no byte came.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_byte_ms: Option<i64>,
+    /// Track 3-D: token usage read from the provider's stream (or none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_tokens: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_read_tokens: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write_tokens: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_tokens: Option<i64>,
+    /// Estimated cost in micro-USD (integer, so no float drift in billing).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_usd_micros: Option<i64>,
+    /// `provider` (read from the stream) | `none` (no usage came).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_source: Option<String>,
 }
 
 /// `GET /api/v1/model-catalog/calls`.
@@ -1160,6 +1177,125 @@ pub struct ModelCallAuditRow {
 pub struct ModelCallAuditResponse {
     pub retained_days: u32,
     pub calls: Vec<ModelCallAuditRow>,
+}
+
+/// Token counts of one model call (Track 3-D), canonical over the four
+/// wire protocols the relay watches.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelTokenUsage {
+    #[serde(default)]
+    pub input_tokens: i64,
+    #[serde(default)]
+    pub output_tokens: i64,
+    #[serde(default)]
+    pub cache_read_tokens: i64,
+    #[serde(default)]
+    pub cache_write_tokens: i64,
+    #[serde(default)]
+    pub reasoning_tokens: i64,
+}
+
+impl ModelTokenUsage {
+    pub fn total(&self) -> i64 {
+        self.input_tokens + self.output_tokens + self.cache_read_tokens + self.cache_write_tokens
+    }
+}
+
+/// One day's aggregated usage, by scope (session for budgets, source/model
+/// for reports).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelUsageDailyRow {
+    pub day: String,
+    pub namespace: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    pub agent: String,
+    pub source_id: String,
+    pub model: String,
+    pub calls: i64,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cache_read_tokens: i64,
+    pub cache_write_tokens: i64,
+    pub reasoning_tokens: i64,
+    pub cost_usd_micros: i64,
+    pub updated_at: i64,
+}
+
+/// `GET /api/v1/model-catalog/usage?days=N`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelUsageResponse {
+    pub days: u32,
+    pub rows: Vec<ModelUsageDailyRow>,
+}
+
+/// A budget row (Track 3-D): at most one per (scope, window).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelBudgetRow {
+    pub id: String,
+    /// `session` | `namespace` | `source` | `model` | `agent`.
+    pub scope_kind: String,
+    pub scope_id: String,
+    /// `day` | `month` (UTC).
+    pub window_kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub soft_usd_micros: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hard_usd_micros: Option<i64>,
+    pub enabled: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// `GET /api/v1/model-catalog/budgets`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelBudgetListResponse {
+    pub budgets: Vec<ModelBudgetRow>,
+}
+
+/// `PUT /api/v1/model-catalog/budgets`: upsert by (scopeKind, scopeId,
+/// windowKind). At least one of soft/hard must be given.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertModelBudgetRequest {
+    pub scope_kind: String,
+    #[serde(default)]
+    pub scope_id: String,
+    pub window_kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub soft_usd_micros: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hard_usd_micros: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}
+
+/// The circuit breaker state of one source (`GET /api/v1/model-catalog/health`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelSourceHealth {
+    pub source_id: String,
+    /// `closed` | `open` | `half_open`.
+    pub state: String,
+    pub consecutive_failures: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_until_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error_at: Option<i64>,
+}
+
+/// `GET /api/v1/model-catalog/health`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelHealthResponse {
+    pub sources: Vec<ModelSourceHealth>,
 }
 
 /// `POST /api/v1/model-catalog/sources` (Track 3-C): create a gateway from

@@ -20,6 +20,7 @@ mod fork;
 mod machines;
 mod maintenance;
 mod messages;
+mod model_usage;
 mod models;
 mod observations;
 mod projection;
