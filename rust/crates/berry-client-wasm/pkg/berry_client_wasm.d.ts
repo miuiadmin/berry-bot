@@ -69,109 +69,6 @@ export class BerryClientWasm {
 }
 
 /**
- * Web handle over the Berry Core state machine.
- *
- * `new BerryCoreWasm()` creates an empty state. Feed it hub frames with
- * `ingestHubFrameJson(frameJson)` or events directly with
- * `applyEventJson(eventJson)`; both return a JSON array of
- * `StateChange`. Call `setListener(cb)` to receive
- * `(kind, payloadJson)` notifications on every change.
- */
-export class BerryCoreWasm {
-    free(): void;
-    [Symbol.dispose](): void;
-    /**
-     * Append (or update) an optimistic locally-known user message in the
-     * session timeline and return the `StateChange[]` JSON (`"[]"` when
-     * no change). Pass the same `local_id` (`clientMessageId`) sent to
-     * `POST /api/v1/sessions/{id}/prompt` so a later `prompt.queued`
-     * event dedupes/updates the same row. When `local_id` is omitted/null
-     * a client-only `local-<ms>-<n>` id is generated.
-     */
-    appendLocalUserMessage(session_id: string, text: string, local_id?: string | null): string;
-    /**
-     * Deserialize a `BerryEvent` JSON object, apply it and return the
-     * resulting `StateChange[]` JSON (or `"[]"`).
-     */
-    applyEventJson(event_json: string): string;
-    /**
-     * Apply a REST snapshot response (`GET /api/v1/sessions/{id}/snapshot`:
-     * `{session, cursor, recentEvents, state?}`) in one atomic call.
-     *
-     * Resets the session's derived state, replays `recentEvents`, overlays
-     * `state` when present (older hubs may omit it; mode is then seeded
-     * from the session DTO's `permissionMode`/`interactionMode`), seats the
-     * title and cursor/epoch/lastSeq, and returns the ordered
-     * `StateChange[]` JSON. Throws (without touching state) when the JSON
-     * is invalid or `snapshot.session.id` does not match `session_id`.
-     */
-    applyRemoteSnapshotJson(session_id: string, snapshot_json: string): string;
-    /**
-     * Apply an authoritative `SessionSnapshot` JSON for `session_id`.
-     * Errors when the JSON is invalid or the embedded `sessionId` does
-     * not match `session_id`.
-     */
-    applySnapshotJson(session_id: string, snapshot_json: string): string;
-    /**
-     * Apply a hub snapshot `state` projection JSON (the `state` field of
-     * `GET /api/v1/sessions/{id}/snapshot`) onto `session_id`. Timeline
-     * state already fed from `recentEvents` is preserved; derived fields
-     * (mode/goal/plan/workflows/background/subagents/...) are replaced by
-     * the projection.
-     */
-    applySnapshotStateJson(session_id: string, state_json: string): string;
-    /**
-     * Remove the listener callback.
-     */
-    clearListener(): void;
-    /**
-     * Flag a session as needing resync. Returns the `StateChange[]` JSON.
-     */
-    handleSnapshotRequired(session_id: string, reason: string): string;
-    /**
-     * Ingest a raw hub WebSocket frame JSON string. Handles `hub.event`,
-     * `hub.snapshot-required` and `hub.event-gap`; other frames return
-     * `"[]"`.
-     */
-    ingestHubFrameJson(frame_json: string): string;
-    /**
-     * Create an empty core handle.
-     */
-    constructor();
-    /**
-     * Clear derived state for a session and mark it for resync.
-     * `reason` defaults to `"manual_resync"`.
-     */
-    resetSessionForResync(session_id: string, reason?: string | null): string;
-    /**
-     * One session's `SessionView` JSON, or `null`/`undefined` when unknown.
-     */
-    sessionViewJson(session_id: string): string | undefined;
-    /**
-     * Replace the connection state from a `ConnectionState` JSON object
-     * (camelCase `{status, hubVersion?, protocolVersion?, apiVersion?,
-     * lastError?, lastConnectedAt?, reconnectAttempt?}`). Returns the
-     * stored `ConnectionState` JSON and emits a `"connection"`
-     * notification when the state changed. Throws (without touching
-     * state) on invalid JSON.
-     */
-    setConnectionJson(connection_json: string): string;
-    /**
-     * Register a listener callback `cb(kind: string, payloadJson: string)`.
-     * Emitted kinds: `"state_changes"` (JSON array of `StateChange`,
-     * fired only when a call produced non-empty changes) and
-     * `"connection"` (updated `ConnectionState` JSON, fired by
-     * `setConnectionJson` when the connection state changed). Passing
-     * `null`/`undefined` clears it.
-     */
-    setListener(listener?: Function | null): void;
-    /**
-     * Full `ClientSnapshot` JSON (`{connection, sessions}`).
-     */
-    snapshotJson(): string;
-}
-
-/**
  * The hub's `read` acknowledgement transition: `{state, changed}`.
  */
 export function ackReadStateJson(current_json: string, read_revision: number, expected_version?: number | null): string;
@@ -303,7 +200,6 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_berryclientwasm_free: (a: number, b: number) => void;
-    readonly __wbg_berrycorewasm_free: (a: number, b: number) => void;
     readonly ackReadStateJson: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly apiVersion: () => number;
     readonly attachedJobClaimJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
@@ -329,20 +225,6 @@ export interface InitOutput {
     readonly berryclientwasm_withLocalStorage: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly berryclientwasm_wsPing: (a: number) => any;
     readonly berryclientwasm_wsUnsubscribe: (a: number, b: number, c: number) => any;
-    readonly berrycorewasm_appendLocalUserMessage: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
-    readonly berrycorewasm_applyEventJson: (a: number, b: number, c: number) => [number, number, number, number];
-    readonly berrycorewasm_applyRemoteSnapshotJson: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
-    readonly berrycorewasm_applySnapshotJson: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
-    readonly berrycorewasm_applySnapshotStateJson: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
-    readonly berrycorewasm_clearListener: (a: number) => void;
-    readonly berrycorewasm_handleSnapshotRequired: (a: number, b: number, c: number, d: number, e: number) => [number, number];
-    readonly berrycorewasm_ingestHubFrameJson: (a: number, b: number, c: number) => [number, number, number, number];
-    readonly berrycorewasm_new: () => number;
-    readonly berrycorewasm_resetSessionForResync: (a: number, b: number, c: number, d: number, e: number) => [number, number];
-    readonly berrycorewasm_sessionViewJson: (a: number, b: number, c: number) => [number, number];
-    readonly berrycorewasm_setConnectionJson: (a: number, b: number, c: number) => [number, number, number, number];
-    readonly berrycorewasm_setListener: (a: number, b: number) => void;
-    readonly berrycorewasm_snapshotJson: (a: number) => [number, number];
     readonly bucketRunningSessionsJson: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly coreVersion: () => [number, number];
     readonly deduplicateSessionsJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
@@ -368,7 +250,7 @@ export interface InitOutput {
     readonly wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___js_sys_90a05d39b40be05e___Function_fn_wasm_bindgen_29e15d940ca4e0c7___JsValue_____wasm_bindgen_29e15d940ca4e0c7___sys__Undefined___js_sys_90a05d39b40be05e___Function_fn_wasm_bindgen_29e15d940ca4e0c7___JsValue_____wasm_bindgen_29e15d940ca4e0c7___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___wasm_bindgen_29e15d940ca4e0c7___JsValue__core_7d5f0a2ba6a62c33___result__Result_____wasm_bindgen_29e15d940ca4e0c7___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___web_sys_a9fddc35da1360a9___features__gen_CloseEvent__CloseEvent______true_: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___web_sys_a9fddc35da1360a9___features__gen_CloseEvent__CloseEvent______true__65: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___web_sys_a9fddc35da1360a9___features__gen_CloseEvent__CloseEvent______true__51: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___web_sys_a9fddc35da1360a9___features__gen_Event__Event______true_: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke_______true_: (a: number, b: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

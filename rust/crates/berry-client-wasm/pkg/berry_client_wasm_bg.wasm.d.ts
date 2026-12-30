@@ -2,7 +2,6 @@
 /* eslint-disable */
 export const memory: WebAssembly.Memory;
 export const __wbg_berryclientwasm_free: (a: number, b: number) => void;
-export const __wbg_berrycorewasm_free: (a: number, b: number) => void;
 export const ackReadStateJson: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
 export const apiVersion: () => number;
 export const attachedJobClaimJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
@@ -28,20 +27,6 @@ export const berryclientwasm_unsubscribeNamespace: (a: number) => any;
 export const berryclientwasm_withLocalStorage: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const berryclientwasm_wsPing: (a: number) => any;
 export const berryclientwasm_wsUnsubscribe: (a: number, b: number, c: number) => any;
-export const berrycorewasm_appendLocalUserMessage: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
-export const berrycorewasm_applyEventJson: (a: number, b: number, c: number) => [number, number, number, number];
-export const berrycorewasm_applyRemoteSnapshotJson: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
-export const berrycorewasm_applySnapshotJson: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
-export const berrycorewasm_applySnapshotStateJson: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
-export const berrycorewasm_clearListener: (a: number) => void;
-export const berrycorewasm_handleSnapshotRequired: (a: number, b: number, c: number, d: number, e: number) => [number, number];
-export const berrycorewasm_ingestHubFrameJson: (a: number, b: number, c: number) => [number, number, number, number];
-export const berrycorewasm_new: () => number;
-export const berrycorewasm_resetSessionForResync: (a: number, b: number, c: number, d: number, e: number) => [number, number];
-export const berrycorewasm_sessionViewJson: (a: number, b: number, c: number) => [number, number];
-export const berrycorewasm_setConnectionJson: (a: number, b: number, c: number) => [number, number, number, number];
-export const berrycorewasm_setListener: (a: number, b: number) => void;
-export const berrycorewasm_snapshotJson: (a: number) => [number, number];
 export const bucketRunningSessionsJson: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
 export const coreVersion: () => [number, number];
 export const deduplicateSessionsJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
@@ -67,7 +52,7 @@ export const sortSessionsJson: (a: number, b: number, c: number, d: number, e: n
 export const wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___js_sys_90a05d39b40be05e___Function_fn_wasm_bindgen_29e15d940ca4e0c7___JsValue_____wasm_bindgen_29e15d940ca4e0c7___sys__Undefined___js_sys_90a05d39b40be05e___Function_fn_wasm_bindgen_29e15d940ca4e0c7___JsValue_____wasm_bindgen_29e15d940ca4e0c7___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
 export const wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___wasm_bindgen_29e15d940ca4e0c7___JsValue__core_7d5f0a2ba6a62c33___result__Result_____wasm_bindgen_29e15d940ca4e0c7___JsError___true_: (a: number, b: number, c: any) => [number, number];
 export const wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___web_sys_a9fddc35da1360a9___features__gen_CloseEvent__CloseEvent______true_: (a: number, b: number, c: any) => void;
-export const wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___web_sys_a9fddc35da1360a9___features__gen_CloseEvent__CloseEvent______true__65: (a: number, b: number, c: any) => void;
+export const wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___web_sys_a9fddc35da1360a9___features__gen_CloseEvent__CloseEvent______true__51: (a: number, b: number, c: any) => void;
 export const wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___web_sys_a9fddc35da1360a9___features__gen_Event__Event______true_: (a: number, b: number, c: any) => void;
 export const wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke_______true_: (a: number, b: number) => void;
 export const __wbindgen_malloc: (a: number, b: number) => number;

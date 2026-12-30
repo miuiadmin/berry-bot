@@ -347,387 +347,6 @@ export class BerryClientWasm {
 if (Symbol.dispose) BerryClientWasm.prototype[Symbol.dispose] = BerryClientWasm.prototype.free;
 
 /**
- * Web handle over the Berry Core state machine.
- *
- * `new BerryCoreWasm()` creates an empty state. Feed it hub frames with
- * `ingestHubFrameJson(frameJson)` or events directly with
- * `applyEventJson(eventJson)`; both return a JSON array of
- * `StateChange`. Call `setListener(cb)` to receive
- * `(kind, payloadJson)` notifications on every change.
- */
-export class BerryCoreWasm {
-    __destroy_into_raw() {
-        const ptr = this.__wbg_ptr;
-        this.__wbg_ptr = 0;
-        BerryCoreWasmFinalization.unregister(this);
-        return ptr;
-    }
-    free() {
-        const ptr = this.__destroy_into_raw();
-        wasm.__wbg_berrycorewasm_free(ptr, 0);
-    }
-    /**
-     * Append (or update) an optimistic locally-known user message in the
-     * session timeline and return the `StateChange[]` JSON (`"[]"` when
-     * no change). Pass the same `local_id` (`clientMessageId`) sent to
-     * `POST /api/v1/sessions/{id}/prompt` so a later `prompt.queued`
-     * event dedupes/updates the same row. When `local_id` is omitted/null
-     * a client-only `local-<ms>-<n>` id is generated.
-     * @param {string} session_id
-     * @param {string} text
-     * @param {string | null} [local_id]
-     * @returns {string}
-     */
-    appendLocalUserMessage(session_id, text, local_id) {
-        let deferred4_0;
-        let deferred4_1;
-        try {
-            let ptr0, len0, ptr1, len1, ptr2, len2;
-            try {
-                ptr0 = passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-                len0 = WASM_VECTOR_LEN;
-                ptr1 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-                len1 = WASM_VECTOR_LEN;
-                ptr2 = isLikeNone(local_id) ? 0 : passStringToWasm0(local_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-                len2 = WASM_VECTOR_LEN;
-            } catch (e) {
-                if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
-                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
-                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
-                throw e;
-            }
-            const ret = wasm.berrycorewasm_appendLocalUserMessage(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2);
-            deferred4_0 = ret[0];
-            deferred4_1 = ret[1];
-            return getStringFromWasm0(ret[0], ret[1]);
-        } finally {
-            wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
-        }
-    }
-    /**
-     * Deserialize a `BerryEvent` JSON object, apply it and return the
-     * resulting `StateChange[]` JSON (or `"[]"`).
-     * @param {string} event_json
-     * @returns {string}
-     */
-    applyEventJson(event_json) {
-        let deferred3_0;
-        let deferred3_1;
-        try {
-            const ptr0 = passStringToWasm0(event_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            const len0 = WASM_VECTOR_LEN;
-            const ret = wasm.berrycorewasm_applyEventJson(this.__wbg_ptr, ptr0, len0);
-            var ptr2 = ret[0];
-            var len2 = ret[1];
-            if (ret[3]) {
-                ptr2 = 0; len2 = 0;
-                throw takeFromExternrefTable0(ret[2]);
-            }
-            deferred3_0 = ptr2;
-            deferred3_1 = len2;
-            return getStringFromWasm0(ptr2, len2);
-        } finally {
-            wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
-        }
-    }
-    /**
-     * Apply a REST snapshot response (`GET /api/v1/sessions/{id}/snapshot`:
-     * `{session, cursor, recentEvents, state?}`) in one atomic call.
-     *
-     * Resets the session's derived state, replays `recentEvents`, overlays
-     * `state` when present (older hubs may omit it; mode is then seeded
-     * from the session DTO's `permissionMode`/`interactionMode`), seats the
-     * title and cursor/epoch/lastSeq, and returns the ordered
-     * `StateChange[]` JSON. Throws (without touching state) when the JSON
-     * is invalid or `snapshot.session.id` does not match `session_id`.
-     * @param {string} session_id
-     * @param {string} snapshot_json
-     * @returns {string}
-     */
-    applyRemoteSnapshotJson(session_id, snapshot_json) {
-        let deferred4_0;
-        let deferred4_1;
-        try {
-            let ptr0, len0, ptr1, len1;
-            try {
-                ptr0 = passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-                len0 = WASM_VECTOR_LEN;
-                ptr1 = passStringToWasm0(snapshot_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-                len1 = WASM_VECTOR_LEN;
-            } catch (e) {
-                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
-                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
-                throw e;
-            }
-            const ret = wasm.berrycorewasm_applyRemoteSnapshotJson(this.__wbg_ptr, ptr0, len0, ptr1, len1);
-            var ptr3 = ret[0];
-            var len3 = ret[1];
-            if (ret[3]) {
-                ptr3 = 0; len3 = 0;
-                throw takeFromExternrefTable0(ret[2]);
-            }
-            deferred4_0 = ptr3;
-            deferred4_1 = len3;
-            return getStringFromWasm0(ptr3, len3);
-        } finally {
-            wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
-        }
-    }
-    /**
-     * Apply an authoritative `SessionSnapshot` JSON for `session_id`.
-     * Errors when the JSON is invalid or the embedded `sessionId` does
-     * not match `session_id`.
-     * @param {string} session_id
-     * @param {string} snapshot_json
-     * @returns {string}
-     */
-    applySnapshotJson(session_id, snapshot_json) {
-        let deferred4_0;
-        let deferred4_1;
-        try {
-            let ptr0, len0, ptr1, len1;
-            try {
-                ptr0 = passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-                len0 = WASM_VECTOR_LEN;
-                ptr1 = passStringToWasm0(snapshot_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-                len1 = WASM_VECTOR_LEN;
-            } catch (e) {
-                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
-                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
-                throw e;
-            }
-            const ret = wasm.berrycorewasm_applySnapshotJson(this.__wbg_ptr, ptr0, len0, ptr1, len1);
-            var ptr3 = ret[0];
-            var len3 = ret[1];
-            if (ret[3]) {
-                ptr3 = 0; len3 = 0;
-                throw takeFromExternrefTable0(ret[2]);
-            }
-            deferred4_0 = ptr3;
-            deferred4_1 = len3;
-            return getStringFromWasm0(ptr3, len3);
-        } finally {
-            wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
-        }
-    }
-    /**
-     * Apply a hub snapshot `state` projection JSON (the `state` field of
-     * `GET /api/v1/sessions/{id}/snapshot`) onto `session_id`. Timeline
-     * state already fed from `recentEvents` is preserved; derived fields
-     * (mode/goal/plan/workflows/background/subagents/...) are replaced by
-     * the projection.
-     * @param {string} session_id
-     * @param {string} state_json
-     * @returns {string}
-     */
-    applySnapshotStateJson(session_id, state_json) {
-        let deferred4_0;
-        let deferred4_1;
-        try {
-            let ptr0, len0, ptr1, len1;
-            try {
-                ptr0 = passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-                len0 = WASM_VECTOR_LEN;
-                ptr1 = passStringToWasm0(state_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-                len1 = WASM_VECTOR_LEN;
-            } catch (e) {
-                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
-                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
-                throw e;
-            }
-            const ret = wasm.berrycorewasm_applySnapshotStateJson(this.__wbg_ptr, ptr0, len0, ptr1, len1);
-            var ptr3 = ret[0];
-            var len3 = ret[1];
-            if (ret[3]) {
-                ptr3 = 0; len3 = 0;
-                throw takeFromExternrefTable0(ret[2]);
-            }
-            deferred4_0 = ptr3;
-            deferred4_1 = len3;
-            return getStringFromWasm0(ptr3, len3);
-        } finally {
-            wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
-        }
-    }
-    /**
-     * Remove the listener callback.
-     */
-    clearListener() {
-        wasm.berrycorewasm_clearListener(this.__wbg_ptr);
-    }
-    /**
-     * Flag a session as needing resync. Returns the `StateChange[]` JSON.
-     * @param {string} session_id
-     * @param {string} reason
-     * @returns {string}
-     */
-    handleSnapshotRequired(session_id, reason) {
-        let deferred3_0;
-        let deferred3_1;
-        try {
-            let ptr0, len0, ptr1, len1;
-            try {
-                ptr0 = passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-                len0 = WASM_VECTOR_LEN;
-                ptr1 = passStringToWasm0(reason, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-                len1 = WASM_VECTOR_LEN;
-            } catch (e) {
-                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
-                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
-                throw e;
-            }
-            const ret = wasm.berrycorewasm_handleSnapshotRequired(this.__wbg_ptr, ptr0, len0, ptr1, len1);
-            deferred3_0 = ret[0];
-            deferred3_1 = ret[1];
-            return getStringFromWasm0(ret[0], ret[1]);
-        } finally {
-            wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
-        }
-    }
-    /**
-     * Ingest a raw hub WebSocket frame JSON string. Handles `hub.event`,
-     * `hub.snapshot-required` and `hub.event-gap`; other frames return
-     * `"[]"`.
-     * @param {string} frame_json
-     * @returns {string}
-     */
-    ingestHubFrameJson(frame_json) {
-        let deferred3_0;
-        let deferred3_1;
-        try {
-            const ptr0 = passStringToWasm0(frame_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            const len0 = WASM_VECTOR_LEN;
-            const ret = wasm.berrycorewasm_ingestHubFrameJson(this.__wbg_ptr, ptr0, len0);
-            var ptr2 = ret[0];
-            var len2 = ret[1];
-            if (ret[3]) {
-                ptr2 = 0; len2 = 0;
-                throw takeFromExternrefTable0(ret[2]);
-            }
-            deferred3_0 = ptr2;
-            deferred3_1 = len2;
-            return getStringFromWasm0(ptr2, len2);
-        } finally {
-            wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
-        }
-    }
-    /**
-     * Create an empty core handle.
-     */
-    constructor() {
-        const ret = wasm.berrycorewasm_new();
-        this.__wbg_ptr = ret;
-        BerryCoreWasmFinalization.register(this, this.__wbg_ptr, this);
-        return this;
-    }
-    /**
-     * Clear derived state for a session and mark it for resync.
-     * `reason` defaults to `"manual_resync"`.
-     * @param {string} session_id
-     * @param {string | null} [reason]
-     * @returns {string}
-     */
-    resetSessionForResync(session_id, reason) {
-        let deferred3_0;
-        let deferred3_1;
-        try {
-            let ptr0, len0, ptr1, len1;
-            try {
-                ptr0 = passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-                len0 = WASM_VECTOR_LEN;
-                ptr1 = isLikeNone(reason) ? 0 : passStringToWasm0(reason, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-                len1 = WASM_VECTOR_LEN;
-            } catch (e) {
-                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
-                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
-                throw e;
-            }
-            const ret = wasm.berrycorewasm_resetSessionForResync(this.__wbg_ptr, ptr0, len0, ptr1, len1);
-            deferred3_0 = ret[0];
-            deferred3_1 = ret[1];
-            return getStringFromWasm0(ret[0], ret[1]);
-        } finally {
-            wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
-        }
-    }
-    /**
-     * One session's `SessionView` JSON, or `null`/`undefined` when unknown.
-     * @param {string} session_id
-     * @returns {string | undefined}
-     */
-    sessionViewJson(session_id) {
-        const ptr0 = passStringToWasm0(session_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.berrycorewasm_sessionViewJson(this.__wbg_ptr, ptr0, len0);
-        let v2;
-        if (ret[0] !== 0) {
-            v2 = getStringFromWasm0(ret[0], ret[1]);
-            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
-        }
-        return v2;
-    }
-    /**
-     * Replace the connection state from a `ConnectionState` JSON object
-     * (camelCase `{status, hubVersion?, protocolVersion?, apiVersion?,
-     * lastError?, lastConnectedAt?, reconnectAttempt?}`). Returns the
-     * stored `ConnectionState` JSON and emits a `"connection"`
-     * notification when the state changed. Throws (without touching
-     * state) on invalid JSON.
-     * @param {string} connection_json
-     * @returns {string}
-     */
-    setConnectionJson(connection_json) {
-        let deferred3_0;
-        let deferred3_1;
-        try {
-            const ptr0 = passStringToWasm0(connection_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            const len0 = WASM_VECTOR_LEN;
-            const ret = wasm.berrycorewasm_setConnectionJson(this.__wbg_ptr, ptr0, len0);
-            var ptr2 = ret[0];
-            var len2 = ret[1];
-            if (ret[3]) {
-                ptr2 = 0; len2 = 0;
-                throw takeFromExternrefTable0(ret[2]);
-            }
-            deferred3_0 = ptr2;
-            deferred3_1 = len2;
-            return getStringFromWasm0(ptr2, len2);
-        } finally {
-            wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
-        }
-    }
-    /**
-     * Register a listener callback `cb(kind: string, payloadJson: string)`.
-     * Emitted kinds: `"state_changes"` (JSON array of `StateChange`,
-     * fired only when a call produced non-empty changes) and
-     * `"connection"` (updated `ConnectionState` JSON, fired by
-     * `setConnectionJson` when the connection state changed). Passing
-     * `null`/`undefined` clears it.
-     * @param {Function | null} [listener]
-     */
-    setListener(listener) {
-        wasm.berrycorewasm_setListener(this.__wbg_ptr, isLikeNone(listener) ? 0 : addToExternrefTable0(listener));
-    }
-    /**
-     * Full `ClientSnapshot` JSON (`{connection, sessions}`).
-     * @returns {string}
-     */
-    snapshotJson() {
-        let deferred1_0;
-        let deferred1_1;
-        try {
-            const ret = wasm.berrycorewasm_snapshotJson(this.__wbg_ptr);
-            deferred1_0 = ret[0];
-            deferred1_1 = ret[1];
-            return getStringFromWasm0(ret[0], ret[1]);
-        } finally {
-            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
-        }
-    }
-}
-if (Symbol.dispose) BerryCoreWasm.prototype[Symbol.dispose] = BerryCoreWasm.prototype.free;
-
-/**
  * The hub's `read` acknowledgement transition: `{state, changed}`.
  * @param {string} current_json
  * @param {number} read_revision
@@ -1769,23 +1388,23 @@ function __wbg_get_imports() {
             return ret;
         },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 567, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 561, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___wasm_bindgen_29e15d940ca4e0c7___JsValue__core_7d5f0a2ba6a62c33___result__Result_____wasm_bindgen_29e15d940ca4e0c7___JsError___true_);
             return ret;
         },
         __wbindgen_generic_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("CloseEvent")], shim_idx: 241, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("CloseEvent")], shim_idx: 225, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___web_sys_a9fddc35da1360a9___features__gen_CloseEvent__CloseEvent______true_);
             return ret;
         },
         __wbindgen_generic_0000000000000003: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 242, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 226, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___web_sys_a9fddc35da1360a9___features__gen_Event__Event______true_);
             return ret;
         },
         __wbindgen_generic_0000000000000004: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("MessageEvent")], shim_idx: 241, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___web_sys_a9fddc35da1360a9___features__gen_CloseEvent__CloseEvent______true__65);
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("MessageEvent")], shim_idx: 225, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___web_sys_a9fddc35da1360a9___features__gen_CloseEvent__CloseEvent______true__51);
             return ret;
         },
         __wbindgen_generic_0000000000000005: function(arg0, arg1) {
@@ -1830,8 +1449,8 @@ function wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___web_sys_
     wasm.wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___web_sys_a9fddc35da1360a9___features__gen_Event__Event______true_(arg0, arg1, arg2);
 }
 
-function wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___web_sys_a9fddc35da1360a9___features__gen_CloseEvent__CloseEvent______true__65(arg0, arg1, arg2) {
-    wasm.wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___web_sys_a9fddc35da1360a9___features__gen_CloseEvent__CloseEvent______true__65(arg0, arg1, arg2);
+function wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___web_sys_a9fddc35da1360a9___features__gen_CloseEvent__CloseEvent______true__51(arg0, arg1, arg2) {
+    wasm.wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___web_sys_a9fddc35da1360a9___features__gen_CloseEvent__CloseEvent______true__51(arg0, arg1, arg2);
 }
 
 function wasm_bindgen_29e15d940ca4e0c7___convert__closures_____invoke___wasm_bindgen_29e15d940ca4e0c7___JsValue__core_7d5f0a2ba6a62c33___result__Result_____wasm_bindgen_29e15d940ca4e0c7___JsError___true_(arg0, arg1, arg2) {
@@ -1850,9 +1469,6 @@ const __wbindgen_enum_BinaryType = ["blob", "arraybuffer"];
 const BerryClientWasmFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_berryclientwasm_free(ptr, 1));
-const BerryCoreWasmFinalization = (typeof FinalizationRegistry === 'undefined')
-    ? { register: () => {}, unregister: () => {} }
-    : new FinalizationRegistry(ptr => wasm.__wbg_berrycorewasm_free(ptr, 1));
 
 function addToExternrefTable0(obj) {
     const idx = wasm.__externref_table_alloc();

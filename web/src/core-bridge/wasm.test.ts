@@ -1,125 +1,110 @@
 import { describe, expect, it, vi } from 'vitest'
 import { CoreBridgeError } from './transport'
 import {
-    createWasmCoreHandle,
-    defaultWasmBinaryUrl,
-    loadBerryCore,
     WASM_BINARY_FILE_NAME,
-    type CoreHandle,
-    type WasmCoreModule
+    WASM_GLUE_RELATIVE_PATH,
+    defaultWasmBinaryUrl,
+    loadBerryClientModule,
+    type ClientHandle,
+    type WasmClientModule
 } from './wasm'
 
-function createStubHandle(): CoreHandle & { freed: boolean; listenerCleared: boolean } {
-    const handle = {
-        freed: false,
-        listenerCleared: false,
-        applyEventJson: () => '[]',
-        ingestHubFrameJson: () => '[]',
-        applySnapshotStateJson: () => '[]',
-        resetSessionForResync: () => '[]',
-        sessionViewJson: () => undefined,
-        snapshotJson: () => '{"connection":{"status":"disconnected"},"sessions":[]}',
-        clearListener() {
-            handle.listenerCleared = true
-        },
-        free() {
-            handle.freed = true
-        }
-    }
-    return handle
-}
-
-function createFakeModule(): { module: WasmCoreModule; core: CoreHandle & { freed: boolean }; init: ReturnType<typeof vi.fn> } {
-    const core = createStubHandle()
-    const init = vi.fn(async () => undefined)
-    const BerryCoreWasm = function BerryCoreWasm(): CoreHandle {
-        return core
-    } as unknown as new () => CoreHandle
-    const module: WasmCoreModule = {
+function createFakeClientModule(): { module: WasmClientModule; init: ReturnType<typeof vi.fn> } {
+    const init = vi.fn(async () => ({}))
+    const BerryClientWasm = {
+        withLocalStorage: vi.fn(() => ({}) as ClientHandle)
+    } as unknown as WasmClientModule['BerryClientWasm']
+    const module: WasmClientModule = {
         default: init,
-        BerryCoreWasm,
-        protocolVersion: () => 3,
-        apiVersion: () => 4,
-        coreVersion: () => '9.9.9'
+        BerryClientWasm,
+        protocolVersion: () => 7,
+        apiVersion: () => 1,
+        coreVersion: () => '0.2.87'
     }
-    return { module, core, init }
+    return { module, init }
 }
 
-describe('wasm loader (injected fakes — never loads the real binary)', () => {
-    it('points the default binary URL at the repo pkg wasm file', () => {
-        const url = defaultWasmBinaryUrl()
-        expect(url).toContain(WASM_BINARY_FILE_NAME)
+describe('wasm loader', () => {
+    it('exports default paths without eagerly loading wasm', () => {
+        expect(WASM_BINARY_FILE_NAME).toBe('berry_client_wasm_bg.wasm')
+        expect(WASM_GLUE_RELATIVE_PATH).toContain('berry_client_wasm.js')
+        expect(defaultWasmBinaryUrl()).toContain('berry_client_wasm_bg.wasm')
     })
 
-    it('loadBerryCore imports the module, calls init with the wasm URL and reports versions', async () => {
-        const { module, init, core } = createFakeModule()
-        const importModule = vi.fn(async () => module)
-        const loaded = await loadBerryCore({ importModule, wasmUrl: 'https://cdn.test/berry_client_wasm_bg.wasm' })
-        expect(importModule).toHaveBeenCalledTimes(1)
-        expect(init).toHaveBeenCalledTimes(1)
+    it('loadBerryClientModule imports the module, calls init with the wasm URL and reports versions', async () => {
+        const { module, init } = createFakeClientModule()
+        const importClientModule = vi.fn(async () => module)
+        const loaded = await loadBerryClientModule({
+            importClientModule,
+            wasmUrl: 'https://cdn.test/berry_client_wasm_bg.wasm'
+        })
+
+        expect(importClientModule).toHaveBeenCalledTimes(1)
         expect(init).toHaveBeenCalledWith({ module_or_path: 'https://cdn.test/berry_client_wasm_bg.wasm' })
-        expect(loaded.core).toBe(core)
-        expect(loaded.protocolVersion).toBe(3)
-        expect(loaded.apiVersion).toBe(4)
-        expect(loaded.coreVersion).toBe('9.9.9')
-        expect(loaded.source).toBe('wasm')
-        loaded.dispose?.()
-        expect(core.freed).toBe(true)
-        expect((core as unknown as { listenerCleared: boolean }).listenerCleared).toBe(true)
-        // dispose is idempotent
-        loaded.dispose?.()
+        expect(loaded.module).toBe(module)
+        expect(loaded.protocolVersion).toBe(7)
+        expect(loaded.apiVersion).toBe(1)
+        expect(loaded.coreVersion).toBe('0.2.87')
     })
 
-    it('supports an injected init function', async () => {
-        const { module } = createFakeModule()
-        const init = vi.fn(async () => undefined)
-        await loadBerryCore({ importModule: async () => module, init, wasmUrl: 'blob:test' })
+    it('loadBerryClientModule honours an explicit init override', async () => {
+        const { module } = createFakeClientModule()
+        const init = vi.fn(async () => ({}))
+        await loadBerryClientModule({ importClientModule: async () => module, init, wasmUrl: 'blob:test' })
         expect(init).toHaveBeenCalledWith({ module_or_path: 'blob:test' })
     })
 
-    it('wraps init/import failures into CoreBridgeError(wasm_init_failed)', async () => {
-        await expect(loadBerryCore({ importModule: async () => { throw new Error('import boom') } })).rejects.toMatchObject({
+    it('wraps import and init failures as CoreBridgeError(wasm_init_failed)', async () => {
+        await expect(
+            loadBerryClientModule({
+                importClientModule: async () => {
+                    throw new Error('import boom')
+                }
+            })
+        ).rejects.toMatchObject({
             name: 'CoreBridgeError',
             code: 'wasm_init_failed'
         })
-        const { module } = createFakeModule()
+
+        const { module } = createFakeClientModule()
         const failingInit = vi.fn(async () => {
-            throw new Error('instantiate boom')
+            throw new Error('compile failed')
         })
-        await expect(loadBerryCore({ importModule: async () => module, init: failingInit, wasmUrl: 'x' })).rejects.toMatchObject({
-            name: 'CoreBridgeError',
-            code: 'wasm_init_failed'
-        })
-        const brokenModule: WasmCoreModule = {
+        await expect(
+            loadBerryClientModule({ importClientModule: async () => module, init: failingInit, wasmUrl: 'x' })
+        ).rejects.toMatchObject({ code: 'wasm_init_failed' })
+
+        const brokenModule: WasmClientModule = {
             ...module,
-            default: undefined as unknown as WasmCoreModule['default']
+            default: undefined as unknown as WasmClientModule['default']
         }
-        await expect(loadBerryCore({ importModule: async () => brokenModule, wasmUrl: 'x' })).rejects.toBeInstanceOf(CoreBridgeError)
+        await expect(
+            loadBerryClientModule({ importClientModule: async () => brokenModule, wasmUrl: 'x' })
+        ).rejects.toBeInstanceOf(CoreBridgeError)
     })
 
-    it('createWasmCoreHandle rejects a module without BerryCoreWasm and tolerates optional methods', () => {
-        expect(() => createWasmCoreHandle({
-            default: async () => undefined,
-            protocolVersion: () => 1,
-            apiVersion: () => 1,
-            coreVersion: () => 'x'
-        } as unknown as WasmCoreModule)).toThrow(/BerryCoreWasm/)
+    it('rejects a module without BerryClientWasm and tolerates missing version getters', async () => {
+        const { module } = createFakeClientModule()
+        await expect(
+            loadBerryClientModule({
+                importClientModule: async () => ({
+                    ...module,
+                    BerryClientWasm: undefined as unknown as WasmClientModule['BerryClientWasm']
+                }),
+                wasmUrl: 'x'
+            })
+        ).rejects.toThrow(/BerryClientWasm/)
 
-        const core = createStubHandle()
-        const BerryCoreWasm = function BerryCoreWasm(): CoreHandle {
-            return core
-        } as unknown as new () => CoreHandle
-        const loaded = createWasmCoreHandle({
-            default: async () => undefined,
-            BerryCoreWasm,
-            protocolVersion: () => 1,
-            apiVersion: () => 2,
-            coreVersion: () => 'v'
+        const loaded = await loadBerryClientModule({
+            importClientModule: async () =>
+                ({
+                    default: async () => ({}),
+                    BerryClientWasm: module.BerryClientWasm
+                }) as unknown as WasmClientModule,
+            wasmUrl: 'x'
         })
-        expect(loaded.protocolVersion).toBe(1)
-        expect(loaded.apiVersion).toBe(2)
-        expect(loaded.coreVersion).toBe('v')
-        loaded.dispose?.()
-        expect(core.freed).toBe(true)
+        expect(loaded.protocolVersion).toBe(0)
+        expect(loaded.apiVersion).toBe(0)
+        expect(loaded.coreVersion).toBe('unknown')
     })
 })
