@@ -84,7 +84,7 @@ pub async fn serve(bind: &str, state: Arc<GatewayState>) -> Result<(), String> {
         match tokio::net::TcpListener::bind(bind).await {
             Ok(listener) => break listener,
             Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
-                if waits == 0 || waits % 15 == 0 {
+                if waits == 0 || waits.is_multiple_of(15) {
                     tracing::warn!(
                         bind = %bind,
                         error = %err,
