@@ -120,10 +120,9 @@
 
 - **Audit A-16 残余**：`codex/mod.rs`（5360）、`acp/mod.rs`（5060）、`pi/mod.rs`（2050）巨石未再拆；四适配器真实抓包夹具与 Pi dialog bridge（`ctx.ui.confirm` → 提问桥）未做。
 
-- **Audit A-13 残余**：`source_seq` 唯一/去重、`UsageRoundSummary`/`RateLimit` typed payload 未做（其余条目本轮已落）。
+- **Audit A-13 残余**：`source_seq` 唯一/去重未做；`UsageRoundSummary`/`RateLimit` typed payload 已补（`5ac7405b`，见文末「后续补漏」）。
 
 - **Wave 5 Web 四层影子状态退场**：`web/src/lib/message-window-store.ts`、`web/src/chat/reducerTimeline.ts` 仍被旧壳 `SessionChat`/`ToolCard`/hooks 栈深度引用（`?core=old` 与默认壳共用），未下线。
-- **Wave 5 `CommutativeTurnEndReading` 类型合并**：runner `turn_notices::TurnEndReading` 已与 domain 语义对齐并加六排列 parity 测试，但仍保留自身枚举（携带 `ToolKind` 供「等待人的工具」判定），未改成直接包装 `berry-domain` 类型。
 - **Wave 6 §12.5 旧栈清退**：`hub/`、`cli/`、`shared/`、`relay/`、`web-next/`、`android-next/`、`ios-next/` 与 `.github/workflows/architecture.yml` 仍在（CI 仍引用 `cli/package.json` 等，需与 workflow/发布管线一并清理）；`session_state.tools` 旧列 Contract 迁移、nginx 遗留路由下线未做。
 - **Track 3-B** 外置 OSS 跨协议转换网关未启动（待基础设施）。
 
@@ -214,3 +213,12 @@
 | **A-09 (0036) & D6** `call_id VARCHAR(512)` + 摘除 `gpt-5.5` | **已闭环并上线** | `affe1ccc` | 生产 MySQL 已打上 `0036_widen_tool_record_call_id.sql`（实查 `call_id varchar(512) NOT NULL PRI`）；`catalog.rs` 默认 Codex 改为 `gpt-5.4`；`tool_records_test` 4/4 + `models` 4/4 绿 |
 | **A-14 / A-15 / A-17 & D8** 单调 CAS + SLA timer + 环境变量/文档对齐 | **已闭环并上线** | `eafb420c`, `563cf7c1` + 本提交 | `checkpoints.rs` 单调 `(epoch, through_seq)` CAS（`checkpoint_test` 2/2 绿）；`http.rs` D8 DB 错返 `0`；`hub-sla.py` 加 `--max-live-avg-lag-ms 2000` 并装入生产 `berry-rust-sla.timer`（每 15 分钟）；`rust/README.md` 与 `hub.env.example` 对齐 13 crates / 0036；生产 Hub `20261230-berry-2.0-563c`（sha `bb4c878c087d`，9s 换装），`berry-hub-sla` 绿（`live avg=255ms`，`snapshot?light=1 = 28.8KB`，`telegram.configured=True`） |
 
+
+## 2026-12-30 后续补漏（A-13 残余 typed payload + Wave 5 类型合并，本线 48536b）
+
+| 项 | 落地内容 | 验收 |
+|---|---|---|
+| **Audit A-13 残余 · typed usage payloads** | `usage.round_summary.summary` 改为 `UsageRoundSummaryRecord`（按 CLI 实际线形：snake_case 键、`modelUsage` 对象、`result_index`/`permission_denials`/`subagent_stats`/`safety_stops`，未知字段进 `extra`，缺字段不写 null）；`usage.rate_limit.info` 改为 `RateLimitRecord`（`RateLimitRecord::from_json` 宽容读取：装不下 typed 字段的负载原样留在 `extra`）；Claude result 在 `adapters/claude/parse/summary.rs` 构造（`parse.rs` 棘轮 2388 → 2376），Codex 直接返回记录，ACP 与 Claude 诊断走 `from_json`；store/client-core 序列化回 `Value` 视图字段（线形不变）；schema 重生成；wasm pkg 按当前 tip 重建（指纹随提交） | `5ac7405b`：`cargo test -p berry-protocol`（wire_evolution 新用例：旧存储 JSON 往返、装不下 typed 字段的负载原样保留；schema test 校验两个字模型字段）、`-p berry-runner --test claude_parse --test codex_polish --lib diag`、`-p berry-store --test projection_test`、`-p berry-hub --test machine_build`、`-p berry-client-core -p berry-domain -p berry-testkit -p berry-client-wasm` 绿；`check-wasm-fresh.sh` / `check-wasm-size.sh` 绿；门禁步骤 0–5（含 4c wasm）过 |
+| **Wave 5 · `CommutativeTurnEndReading` 类型合并** | runner 的 `TurnEndReading` 即 `berry_domain::CommutativeTurnEndReading`（枚举 `Nothing`/`Spoke`/`Text`/`Thinking{characters}`/`Tool{name,failed,kind}`，`observe` 顺序无关、`mark_runner_spoke`、`ends_on_a_wait`、`needs_silent_end_notice`），domain 旧布尔结构删除；runner `turn_notices` 改为 re-export，`turn_end_notice` 与 turn 循环不变 | `dbb7c2aa`：`cargo test -p berry-domain`、`cargo test -p berry-runner --lib -- turn_notices`（六排列 + 等待人的工具 Question/SwitchMode）绿 |
+
+注：本批改动在 `d5b6a175` 上跑过完整 `check.sh`：152 个测试目标 150 过；红的 2 个是负载相关（本机同时在跑别的线的编译/门禁，测试 MySQL 容器 1GB 内存上限下全新库迁 36 个迁移约 24 秒）：`berry-e2e` 7 条 `hub did not become healthy after 30s`、`berry-hub::hub::prompt_routing` 断线清理（DB 已标 offline 到注册表摘除之间）的 409 竞态——单独跑均过（e2e 单条 30.28s 擦线过、prompt_routing 有改动 4/4 过与清 tip 4/4 过），与本批无交集。之后 rebase 到 `b5b78900` 合入，受影响各 crate 的测试重跑绿。
