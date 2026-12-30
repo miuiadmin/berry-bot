@@ -115,6 +115,8 @@ while [ $# -gt 0 ]; do
     --no-backup) BACKUP=0; shift ;;
     --no-smoke) SMOKE=0; shift ;;
     --dry-run) DRY=1; shift ;;
+    --window-override) WINDOW_OVERRIDE="${2:?}"; shift 2 ;;
+    --window-override=*) WINDOW_OVERRIDE="${1#*=}"; shift ;;
     -h|--help) sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) fail 5 "未知参数：$1" ;;
   esac
@@ -131,6 +133,25 @@ fi
 [ -f "$ENV_FILE" ] || fail 2 "没有 $ENV_FILE"
 [ -x "$MYSQL" ] || fail 2 "没有 $MYSQL"
 T_START=$(date +%s)
+# D3 / A-03: optional quiet-window guard (`BERRY_HUB_DEPLOY_WINDOW="HH:MM-HH:MM"`,
+# e.g. "02:00-06:00"). When set, swaps outside the window require `--window-override <reason>`.
+if [ -n "${BERRY_HUB_DEPLOY_WINDOW:-}" ] && [ "${DRY:-0}" != 1 ]; then
+  W_START="${BERRY_HUB_DEPLOY_WINDOW%-*}"
+  W_END="${BERRY_HUB_DEPLOY_WINDOW#*-}"
+  NOW_HM="$(date '+%H:%M')"
+  IN_WIN=0
+  if [[ "$W_START" < "$W_END" ]]; then
+    [[ ! "$NOW_HM" < "$W_START" && ! "$NOW_HM" > "$W_END" ]] && IN_WIN=1
+  else
+    [[ ! "$NOW_HM" < "$W_START" || ! "$NOW_HM" > "$W_END" ]] && IN_WIN=1
+  fi
+  if [ "$IN_WIN" = 0 ] && [ -z "${WINDOW_OVERRIDE:-}" ]; then
+    fail 3 "当前时间 $NOW_HM 不在换装窗口 ${BERRY_HUB_DEPLOY_WINDOW} 内；紧急发布请显式传 --window-override <原因>"
+  fi
+  if [ -n "${WINDOW_OVERRIDE:-}" ]; then
+    ledger "window-override" "reason=${WINDOW_OVERRIDE// /_}"
+  fi
+fi
 
 # ---------- the lock: one swap at a time ----------
 exec 9>"$LOCK" || fail 2 "打不开锁 $LOCK"

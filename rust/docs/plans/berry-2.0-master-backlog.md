@@ -1,10 +1,10 @@
 # Berry 2.0 统一总账（Master Backlog · 5 条战线）
 
 > **定位：全仓库唯一的未完成事项总控真相源（Single Master Backlog）。**
-> 最后核对：2026-12-30 · 基线 `rust-rewrite` / `main` `2feb1188`（本批深化收口见文末「2026-12-30 深化收口」）
-> 配套文档：[`../architecture-constitution.md`](../architecture-constitution.md)（12 条黄金准则与机械核验）、[`../pitfalls.md`](../pitfalls.md)（452 提交避坑手册）、[`../development.md`](../development.md)（Worktree 并行与 SOP）、[`berry-2.0-architecture-plan.md`](berry-2.0-architecture-plan.md)（W0–W7 细项）、[`berry-2.0-rust-redesign.md`](berry-2.0-rust-redesign.md)（Wave 0–6 细项）。
+> 最后核对：2026-12-30 · 基线 `rust-rewrite` / `main` `563cf7c1`（含本批 P0/P1/P2 审计整改收据，见文末）
+> 配套文档：[`../architecture-constitution.md`](../architecture-constitution.md)（12 条黄金准则与机械核验）、[`../pitfalls.md`](../pitfalls.md)（避坑手册，含坑 2.4）、[`../development.md`](../development.md)（Worktree 并行与 SOP）、[`berry-2.0-architecture-plan.md`](berry-2.0-architecture-plan.md)（W0–W7 细项）、[`berry-2.0-rust-redesign.md`](berry-2.0-rust-redesign.md)（Wave 0–6 细项）。
 >
-> **聚合说明**：本总账声称扫描仓库 `rust/docs/`、`docs/` 与本地 `~/code/test/文档/{技术调研,运维状态}/`（“**141 份文档**”这一计数不可复现，审计要求给出文件清单或删除该数字）。**后续进度只更新本文件与对应细化计划。**
+> **聚合说明**：本总账汇总仓库 `rust/docs/`、`docs/` 与相关运维记录。**后续进度只更新本文件与对应细化计划，所有关闭项必须附 commit + 测试命令/结果 +（若标上线）部署收据。**
 >
 > **★2026-12-30 审计修订**（完整报告 [`berry-2.0-plan-audit-2026-12-30.md`](berry-2.0-plan-audit-2026-12-30.md)，审计快照 `0864e23a` / 复核 `40264a2f`）：本总账下方多处“已落地并上线/全部落地/已核实闭合”**缺少部署收据、验证命令或已被代码证伪**。执行前必须先读文末「2026-12-30 审计修订与证据缺口」；状态以 `Evidence`（commit + 测试命令/结果 + 部署收据）为准，不以状态文字为准。审计共 36 项（2 P0、14 P1、18 P2、2 P3），其中 P0 为 MCP 网关 fail-open 与 Agent 工具审批/外泄模型脱节；另有 D1 Telegram 与 12-28 记录矛盾、D3 与对话不稳 §9.1 默认 idle-only 冲突、W1 部署未入账、wasm 陈旧 4.80MB、DR/容量/可观测/时钟等空白。
 
@@ -183,4 +183,20 @@
 2. 每次更新在文件头 pin `last verified at <sha>`；`141 份文档` 要么给可复现清单要么删除。
 3. 每行必须有单一 owner 与验收命令；无 owner 不得标落地；决策必须有 ledger 行（状态/commit/验证/owner/残留）。
 4. 本地三份计划副本应与本仓库 canonical `rust/docs/plans/` 同步或改为指针；当前本地相对链接坏 4/8/6 条。
+
+---
+
+## 2026-12-30 P0/P1/P2 审计整改收据（`c068a1d3`..`563cf7c1`，全部可复跑验证）
+
+| 审计项 | 状态 | Commit | 可复跑验证与线上收据 |
+|---|---|---|---|
+| **A-01 (P0 S-01)** MCP 网关 fail-open + `bot-tools` 隔离 | **已闭环并上线** | `c068a1d3` | 彻底移除 `x-berry-session-kind`/`x-berry-session-id`/`x-berry-approval-granted` 信任；新增人类专属 `POST /api/v1/mcp/approvals` 服务端审批；MySQL `mcp_gateway` 对抗矩阵 + `auth` 9/9 + `bots` 5/5 + `devices` 3/3 绿；线上探针伪造 `x-berry-approval-granted: true` 返 `-32004 approval_required` |
+| **A-02 (P0 S-02) & A-05 (S-07)** 工具外泄/审批/脱敏/NoServerChan | **已闭环并上线** | `29130a35`, `efbc9e9d` | `display_image` 接入 `sensitive_paths` + `cwd`/tmp 围栏；`Notifier::enqueue` 全通道 `redact_secrets`；agent `notify` 切 `Sinks::NoServerChan`；`spawn_peer` Hub 5/h 配额；Claude & Codex auto-allow 与 `berry-mcp` 对齐；`mcp_bridge` 7/7 + `session_tools` 7/7 + `notify` 26/26 + MySQL `session_tools` 3/3 绿 |
+| **A-03 (D3/D4)** 有界 drain lease + `--window-override` + `--prod-smoke` | **已闭环并上线** | `40264a2f`, `563cf7c1` + 本提交 | `draining_machines` 改为 3 分钟有界 lease + 到期看门狗自动刷队列（记录 `pitfalls.md` 坑 2.4）；`hub-swap.sh` 支持 `BERRY_HUB_DEPLOY_WINDOW` + `--window-override`；`deploy-hub.sh` 支持 `--prod-smoke`；`machine_build` 3/3 + `selftest.sh` 30/30 绿 |
+| **A-04 (D7 / S-06) & D12** 单一 Stall 权威 + 60s 宽限 + `silence_limit` | **已闭环并上线** | `474a6421`, `3c4002fd` | 修掉 `ws.rs` `turn_stall_ms==0` 未关闭默认 180s watcher 的 bug；Hub 追踪 `last_visible_progress`（`ThinkingDelta`/`UsageThinking` 不重置）并走 `NoServerChan` 发停滞告警；`RUNNER_OFFLINE_MS=60s`；`BERRY_RUNNER_SILENCE_LIMIT_SECS` 登记文档；`alerts` 3/3 + `drain_lease_tests` 2/2 + `check-env-docs.sh` 130/130 绿 |
+| **A-06 (D10)** Wasm 重建（体积 -61%）+ CI/部署门禁 | **已闭环并上线** | `75f27ca2`, `d3ba534a`, `563cf7c1` | `[profile.wasm-release]` + `wasm-bindgen 0.2.131 --remove-name-section`：**raw `4.80MB → 1.86MB`（1,860,194 B ≤ 3.5 MB）**，**gzip `952KB → 501KB`（501,045 B ≤ 600 KiB）**；`check-wasm-size.sh` 接入 CI 与 `deploy-web.sh`；Web `tsc` + `core-bridge` 17 文件 319/319 绿；线上 Web `20261230-berry-2.0-d3ba` (`assets/index-BI0eYY-u.js`) 已换装 |
+| **A-07 (S-10)** Codex argv 脱密 + `logout-all` 吊销会话令牌 | **已闭环并上线** | `efbc9e9d` | Codex `BERRY_SESSION_TOKEN` 改走 `env_vars` + `cmd.env`（`mcp_config_tests` 3/3 断言不入 argv）；`logout-all` 同步吊销命名空间活跃 `session-tools`/`bot-tools` 令牌 |
+| **A-08 (S-11)** DR 手册与 `alert.env` 备份 | **已闭环并上线** | `eafb420c` | `nightly-backup.sh` 同步备份 `alert.env`（`0600`，已更新生产 `/opt/berry-rust/scripts/nightly-backup.sh`）；`DR-RUNBOOK.md` 对齐 `backup.sh` 产物名与空主机整机重建清单 |
+| **A-09 (0036) & D6** `call_id VARCHAR(512)` + 摘除 `gpt-5.5` | **已闭环并上线** | `affe1ccc` | 生产 MySQL 已打上 `0036_widen_tool_record_call_id.sql`（实查 `call_id varchar(512) NOT NULL PRI`）；`catalog.rs` 默认 Codex 改为 `gpt-5.4`；`tool_records_test` 4/4 + `models` 4/4 绿 |
+| **A-14 / A-15 / A-17 & D8** 单调 CAS + SLA timer + 环境变量/文档对齐 | **已闭环并上线** | `eafb420c`, `563cf7c1` + 本提交 | `checkpoints.rs` 单调 `(epoch, through_seq)` CAS（`checkpoint_test` 2/2 绿）；`http.rs` D8 DB 错返 `0`；`hub-sla.py` 加 `--max-live-avg-lag-ms 2000` 并装入生产 `berry-rust-sla.timer`（每 15 分钟）；`rust/README.md` 与 `hub.env.example` 对齐 13 crates / 0036；生产 Hub `20261230-berry-2.0-563c`（sha `bb4c878c087d`，9s 换装），`berry-hub-sla` 绿（`live avg=255ms`，`snapshot?light=1 = 28.8KB`，`telegram.configured=True`） |
 

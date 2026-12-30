@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Berry 2.0 Hub SLA audit every 15 minutes (A-15)
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=15min
+Unit=berry-rust-sla.service
+
+[Install]
+WantedBy=timers.target

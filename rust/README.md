@@ -15,8 +15,12 @@ Berry 全面改造为 Rust：**Berry Core**（服务端，crate `berry-hub`）+ 
 
 | crate | 状态 | 说明 |
 |---|---|---|
-| `crates/berry-protocol` | ✅ M0/M3 | `BerryEvent` 统一事件（信封 + 判别 payload + 全量 taxonomy）、稳定 `eventId`、协议 v1 帧/REST DTO、版本/能力常量；`berry-schema` 生成 `schema/berry-protocol.schema.json`（新鲜度测试） |
-| `crates/berry-store` | ✅ M0/M3 | MySQL（sqlx 0.9）：`0001_init.sql`–`0009_auxiliary_routes.sql`；事件日志事务分配 `(epoch, seq)`、幂等、游标分页、`snapshot_required`；sessions/machines/messages/auth/search/queue/devices/files（元数据）/file_uploads/scratchlist 仓储、会话 permission/interaction 模式列与 `session_state` 事件投影（goal/plan/workflow/background/subagent/usage/compaction/errors-notices 折叠/turns/prompts/tools；与 append 同事务、fork/rewind 一致）；辅助仓储 hub_settings/hub_audit/bind_codes/observations/telemetry_events + 维护清理（MySQL 真库测试） |
+| `crates/berry-protocol` | ✅ 2.0 | `BerryEvent` 统一事件、稳定 `eventId`、协议 v1 帧/REST DTO、`tool_semantics.rs` 单一工具语义真源、版本/能力常量；`berry-schema` 生成 `schema/berry-protocol.schema.json` |
+| `crates/berry-domain` | ✅ 2.0 | 零 I/O 纯域内核：`TurnLifecycle`、`HandshakeState` FSM、`fold_delta -> DomainEffects`、`SessionCheckpoint`、顺序无关 `CommutativeTurnEndReading`（原生 + `wasm32`） |
+| `crates/berry-mcp` | ✅ 2.0 | 零 SQL 统一 MCP 工具目录与能力策略矩阵（17 工具、Ordinary/BotHome/Worker 审批策略、路由与 schema 单一真源） |
+| `crates/berry-probe` | ✅ 2.0 | 轻量独立探针 crate（模型网关与端到端探测共用） |
+| `crates/berry-testkit` | ✅ 2.0 | Dev-only 统一测试套件：`FakeClock`、`FaultControl`、四端共享 26 事件 `golden_trace` 夹具（A5 门禁守护） |
+| `crates/berry-store` | ✅ 2.0 | MySQL（sqlx 0.9）：迁移 `0001_init.sql`–`0036_widen_tool_record_call_id.sql`（共 35 条，历史缺 `0023`）；事件日志事务分配 `(epoch, seq)`、单调 CAS `session_checkpoints`、`session_tool_records`（`VARCHAR(512)`）、auth/devices/queue/files/search/usage 全仓储 |
 | `crates/berry-hub` | ✅ M1/M2/M3 | axum：REST `/api/v1/*`（auth、sessions、events、snapshot（含 `state` 投影）、messages、search、prompt、cancel、queue、permissions、questions、mode、goal、plan approve、models、devices、machines、files（上传/下载/分块/附件/scratchlist）、辅助路由（bootstrap/features/hub settings+audit/agent directory/bind codes/maintenance prune+status/activity observations/telemetry））+ `/health`、WS runner/client/terminal、SSE、Bearer 鉴权 + 多用户/namespace 隔离、模型目录、持久队列、出站通知（webhook/Telegram/ServerChan）、会话模式能力校验、goal/plan 命令路由与 `workflow` 纯函数解析/归一化（`berry_hub::workflow`） |
 | `crates/berry-runner` | ✅ M1/M3 | Berry Agent daemon（WS 客户端 + 重连 + 心跳）、`AgentAdapter`（通用 ACP、Claude stream-json、Codex app-server、Pi、9 个声明式 ACP flavor）、权限审批/提问 broker、终端 PTY；测试 mock bins `berry-test-mock-agent`/`-codex`/`-pi` |
 | `crates/berry-e2e` | ✅ M1/M3 | 真实进程 e2e：hub + runner(mock ACP) + WS/REST 客户端（含权限/提问/终端/队列）；`cargo build --workspace` 后跑，需 `BERRY_TEST_MYSQL_URL` |

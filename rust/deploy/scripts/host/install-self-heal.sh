@@ -18,10 +18,11 @@ ETC=/etc/systemd/system
 DROP="$ETC/berry-rust-hub.service.d"
 
 if [ "${1:-}" = "--uninstall" ]; then
-  systemctl disable --now berry-rust-hub-watch.timer berry-rust-backup.timer berry-rust-alert.timer 2>/dev/null || true
+  systemctl disable --now berry-rust-hub-watch.timer berry-rust-backup.timer berry-rust-alert.timer berry-rust-sla.timer 2>/dev/null || true
   rm -f "$ETC/berry-rust-hub-watch.timer" "$ETC/berry-rust-hub-watch.service" "$ETC/berry-rust-hub-rescue.service" \
          "$ETC/berry-rust-backup.service" "$ETC/berry-rust-backup.timer" "$ETC/berry-rust-alert.service" "$ETC/berry-rust-alert.timer" \
-         "$DROP/10-self-heal.conf" "$SBIN/berry-hub-rescue" "$SBIN/berry-hub-watch" "$SBIN/berry-rust-nightly-backup" "$SBIN/berry-hub-alert"
+         "$ETC/berry-rust-sla.service" "$ETC/berry-rust-sla.timer" \
+         "$DROP/10-self-heal.conf" "$SBIN/berry-hub-rescue" "$SBIN/berry-hub-watch" "$SBIN/berry-rust-nightly-backup" "$SBIN/berry-hub-alert" "$SBIN/berry-hub-sla"
   rmdir "$DROP" 2>/dev/null || true
   systemctl daemon-reload
   echo "✔ 自愈护栏已卸载（berry-hub.last-good 留在 /opt/berry-rust/bin）"
@@ -32,6 +33,7 @@ install -m 755 "$HERE/berry-hub-rescue.sh" "$SBIN/berry-hub-rescue"
 install -m 755 "$HERE/berry-hub-watch.sh" "$SBIN/berry-hub-watch"
 install -m 755 "$HERE/nightly-backup.sh" "$SBIN/berry-rust-nightly-backup"
 install -m 755 "$HERE/hub-alert.sh" "$SBIN/berry-hub-alert"
+install -m 755 "$HERE/../hub-sla.py" "$SBIN/berry-hub-sla"
 install -d /opt/berry-rust/scripts
 install -m 755 "$HERE/../backup.sh" /opt/berry-rust/scripts/backup.sh
 install -d "$DROP"
@@ -43,8 +45,10 @@ install -m 644 "$UNITS/berry-rust-backup.service" "$ETC/berry-rust-backup.servic
 install -m 644 "$UNITS/berry-rust-backup.timer" "$ETC/berry-rust-backup.timer"
 install -m 644 "$UNITS/berry-rust-alert.service" "$ETC/berry-rust-alert.service"
 install -m 644 "$UNITS/berry-rust-alert.timer" "$ETC/berry-rust-alert.timer"
+install -m 644 "$UNITS/berry-rust-sla.service" "$ETC/berry-rust-sla.service"
+install -m 644 "$UNITS/berry-rust-sla.timer" "$ETC/berry-rust-sla.timer"
 systemctl daemon-reload
-systemctl enable --now berry-rust-hub-watch.timer berry-rust-backup.timer berry-rust-alert.timer
+systemctl enable --now berry-rust-hub-watch.timer berry-rust-backup.timer berry-rust-alert.timer berry-rust-sla.timer
 # 正在跑的构建若已经跑稳，立刻记成 last-good，不必等下一分钟
 "$SBIN/berry-hub-watch" || true
 

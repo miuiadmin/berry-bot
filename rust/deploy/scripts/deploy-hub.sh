@@ -43,7 +43,7 @@ REPO_DIR="$(cd "$RUST_DIR/.." && pwd)"
 # shellcheck source=lib/deploy-guard.sh
 . "$SCRIPT_DIR/lib/deploy-guard.sh"
 
-LABEL=; CHECK_ONLY=0; BUILD_ONLY=0; BACKUP=1; SMOKE=1; ALLOW_STALE=0; PROD_SMOKE=0
+LABEL=; CHECK_ONLY=0; BUILD_ONLY=0; BACKUP=1; SMOKE=1; ALLOW_STALE=0; PROD_SMOKE=0; WINDOW_OVERRIDE=""
 ROLLBACK=0; TO=""; LIST=0; DRY_RUN=0; NOTE=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -53,6 +53,8 @@ while [ $# -gt 0 ]; do
     --no-backup) BACKUP=0; shift ;;
     --no-smoke) SMOKE=0; shift ;;
     --prod-smoke) PROD_SMOKE=1; shift ;;
+    --window-override) WINDOW_OVERRIDE="${2:?}"; shift 2 ;;
+    --window-override=*) WINDOW_OVERRIDE="${1#*=}"; shift ;;
     --allow-stale) ALLOW_STALE=1; shift ;;
     --rollback) ROLLBACK=1; shift ;;
     --to) TO="${2:?}"; shift 2 ;;
@@ -181,6 +183,7 @@ TIP_SCRIPTS="$WT/rust/deploy/scripts"
 mkdir -p "$OUT/scripts/host"; cp "$TIP_SCRIPTS/host/hub-swap.sh" "$TIP_SCRIPTS/host/hub-smoke.py" "$TIP_SCRIPTS/host/hub-prune.sh" "$OUT/scripts/host/"; cp "$TIP_SCRIPTS/backup.sh" "$OUT/scripts/"
 hub_tar_to "$OUT/scripts" "$STAGE"
 FLAGS=(); [ "$BACKUP" = 1 ] || FLAGS+=(--no-backup); [ "$SMOKE" = 1 ] || FLAGS+=(--no-smoke)
+[ -z "$WINDOW_OVERRIDE" ] || FLAGS+=(--window-override "$WINDOW_OVERRIDE")
 if [ -n "$LIVE_BUILD" ]; then FLAGS+=(--expect-live "$LIVE_BUILD"); fi
 tip_moved "上传期间"
 echo "== 换装（主机侧 hub-swap.sh；线上现在是 ${LIVE_BUILD:-不回答 /health}）"
