@@ -1,0 +1,8 @@
+[Unit]
+Description=Berry 2.1 weekly automated MySQL restore drill (2.1-W3-02)
+After=berry-rust-hub.service
+OnFailure=berry-rust-alert.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash -euo pipefail -c 'LATEST="$(ls -1dt /root/berry-backups-nightly/berry-* /root/berry-backups/berry-* 2>/dev/null | head -1)"; [ -n "$LATEST" ] || { echo "no backup directory found" >&2; exit 2; }; exec bash /opt/berry-rust/scripts/restore-drill.sh --backup "$LATEST"'

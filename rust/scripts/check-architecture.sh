@@ -271,16 +271,10 @@ else:
 # ---------------------------------------------------------------------------
 # A4. 核心文档相对链接完整性校验
 # ---------------------------------------------------------------------------
-DOC_FILES = [
-    "AGENTS.md",
-    "rust/docs/README.md",
-    "rust/docs/architecture-constitution.md",
-    "rust/docs/development.md",
-    "rust/docs/pitfalls.md",
-    "rust/docs/plans/berry-2.0-master-backlog.md",
-    "rust/docs/plans/berry-2.0-architecture-plan.md",
-    "rust/docs/plans/berry-2.0-rust-redesign.md",
-]
+# Berry 2.1 (`2.1-W3-03`): scan AGENTS.md + every Markdown file under rust/docs/.
+DOC_FILES = ["AGENTS.md"] + sorted(
+    p.relative_to(root).as_posix() for p in (root / "rust/docs").rglob("*.md")
+)
 
 LINK_RE = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 for rel in DOC_FILES:

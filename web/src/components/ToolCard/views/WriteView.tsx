@@ -1,4 +1,4 @@
-import type { ToolViewProps } from '@/components/ToolCard/views/_all'
+import type { ToolViewProps } from '@/components/ToolCard/views/types'
 import { isObject } from '@berry/protocol'
 import { CodeBlock } from '@/components/CodeBlock'
 import { DiffView } from '@/components/DiffView'

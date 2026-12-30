@@ -1,4 +1,4 @@
-import type { ToolViewProps } from '@/components/ToolCard/views/_all'
+import type { ToolViewProps } from '@/components/ToolCard/views/types'
 import {
     parseRequestUserInputInput,
     parseRequestUserInputAnswers,

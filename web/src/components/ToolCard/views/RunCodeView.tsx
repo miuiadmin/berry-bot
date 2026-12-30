@@ -1,6 +1,6 @@
 import { isObject, safeStringify } from '@berry/protocol'
 import { CodeBlock } from '@/components/CodeBlock'
-import type { ToolViewProps } from '@/components/ToolCard/views/_all'
+import type { ToolViewProps } from '@/components/ToolCard/views/types'
 import { useTranslation } from '@/lib/use-translation'
 
 /**

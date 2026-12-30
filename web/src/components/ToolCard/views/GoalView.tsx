@@ -3,7 +3,7 @@ import { CodeBlock } from '@/components/CodeBlock'
 import { formatDuration } from '@/chat/presentation'
 import { useTranslation } from '@/lib/use-translation'
 import { getPendingGoalRequest, parseGoalToolResult, type GoalResult } from '../goalTools'
-import type { ToolViewProps } from './_all'
+import type { ToolViewProps } from './types'
 
 const STATUS_TONES: Record<string, string> = {
     active: 'bg-blue-500/10 text-blue-700 dark:text-blue-300',

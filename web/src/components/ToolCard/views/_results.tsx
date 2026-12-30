@@ -1,4 +1,4 @@
-import type { ToolViewComponent, ToolViewProps } from '@/components/ToolCard/views/_all'
+import type { ToolViewComponent, ToolViewProps } from '@/components/ToolCard/views/types'
 import { useTranslation } from '@/lib/use-translation'
 import type { ToolCallBlock } from '@/chat/types'
 import type { ReactNode } from 'react'

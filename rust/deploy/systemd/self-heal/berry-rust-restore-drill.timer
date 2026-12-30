@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Berry 2.1 automated restore drill every Sunday at 04:30 (2.1-W3-02)
+
+[Timer]
+OnCalendar=Sun *-*-* 04:30:00
+Persistent=true
+Unit=berry-rust-restore-drill.service
+
+[Install]
+WantedBy=timers.target

@@ -8,7 +8,7 @@ import {
     type WorkflowOutcome,
     type WorkflowPlan
 } from '@/components/ToolCard/workflowParse'
-import type { ToolViewProps } from '@/components/ToolCard/views/_all'
+import type { ToolViewProps } from '@/components/ToolCard/views/types'
 
 function Chip(props: { children: string; title?: string }) {
     return (

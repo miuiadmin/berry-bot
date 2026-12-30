@@ -1,7 +1,7 @@
-import type { ComponentType } from 'react'
 import { useTranslation } from '@/lib/use-translation'
-import type { ChatToolCall, ToolCallBlock } from '@/chat/types'
-import type { SessionMetadataSummary } from '@/types/api'
+import type { ChatToolCall } from '@/chat/types'
+import type { ToolViewComponent, ToolViewProps } from '@/components/ToolCard/views/types'
+export type { ToolViewComponent, ToolViewProps } from '@/components/ToolCard/views/types'
 import { CodexDiffCompactView, CodexDiffFullView } from '@/components/ToolCard/views/CodexDiffView'
 import { CodexPatchView } from '@/components/ToolCard/views/CodexPatchView'
 import { EditView } from '@/components/ToolCard/views/EditView'
@@ -24,14 +24,6 @@ import {
     getCodexAgentPrompt,
     summarizeCodexAgentResult
 } from '@/components/ToolCard/codexAgents'
-
-export type ToolViewProps = {
-    block: ToolCallBlock
-    metadata: SessionMetadataSummary | null
-    surface?: 'inline' | 'dialog'
-}
-
-export type ToolViewComponent = ComponentType<ToolViewProps>
 
 const SkillFullView: ToolViewComponent = ({ block }: ToolViewProps) => {
     const { t } = useTranslation()

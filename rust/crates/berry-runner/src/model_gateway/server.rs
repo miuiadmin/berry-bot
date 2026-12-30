@@ -425,23 +425,11 @@ async fn handle(
         .json(&upstream_body);
     builder = with_upstream_auth(builder, upstream_protocol, &upstream_key, &headers);
     if wants_stream {
-        // Anthropic callers get headers (and a ping) at once because a long
-        // answer can take minutes. The other protocols wait for the upstream
-        // answer (the conversion calls upstream non-streaming anyway), so an
-        // upstream error keeps its real HTTP status and native JSON error
-        // envelope instead of turning into a 200 SSE error event.
-        if protocol == Protocol::Anthropic {
-            let future = async move {
-                match builder.send().await {
-                    Ok(response) => Ok(response),
-                    Err(err) => Err(format!("the upstream gateway could not be reached: {err}")),
-                }
-            };
-            let future: Pin<Box<dyn Future<Output = Result<reqwest::Response, String>> + Send>> =
-                Box::pin(future);
-            let stream = gateway_stream(future, protocol, upstream_protocol, upstream_model);
-            return sse_response(Body::from_stream(stream));
-        }
+        // Berry 2.1 (`2.1-W2-02`): ALWAYS await upstream HTTP status headers
+        // BEFORE emitting `200 OK` SSE for ALL protocols (including Anthropic).
+        // That ensures upstream `429`/`5xx`/`401` errors keep their true HTTP
+        // status code so Hub relay & circuit breakers can fail over cleanly
+        // instead of being trapped inside a 200 SSE stream.
         let response = match builder.send().await {
             Ok(response) => response,
             Err(err) => {
@@ -455,11 +443,18 @@ async fn handle(
         };
         let status =
             StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-        let bytes = response.bytes().await.unwrap_or_default();
         if !status.is_success() {
+            let bytes = response.bytes().await.unwrap_or_default();
             let message = upstream_error_message(status, &bytes);
             return error_response(protocol, status, &message, "upstream-error");
         }
+        if protocol == Protocol::Anthropic {
+            let future: Pin<Box<dyn Future<Output = Result<reqwest::Response, String>> + Send>> =
+                Box::pin(async move { Ok(response) });
+            let stream = gateway_stream(future, protocol, upstream_protocol, upstream_model);
+            return sse_response(Body::from_stream(stream));
+        }
+        let bytes = response.bytes().await.unwrap_or_default();
         let value: Value = match serde_json::from_slice(&bytes) {
             Ok(value) => value,
             Err(_) => {

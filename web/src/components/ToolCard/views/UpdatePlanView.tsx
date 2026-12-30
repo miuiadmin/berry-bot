@@ -1,4 +1,4 @@
-import type { ToolViewProps } from '@/components/ToolCard/views/_all'
+import type { ToolViewProps } from '@/components/ToolCard/views/types'
 import { ChecklistList, extractUpdatePlanChecklist } from '@/components/ToolCard/checklist'
 
 export function UpdatePlanView(props: ToolViewProps) {

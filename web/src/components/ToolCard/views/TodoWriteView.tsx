@@ -1,4 +1,4 @@
-import type { ToolViewProps } from '@/components/ToolCard/views/_all'
+import type { ToolViewProps } from '@/components/ToolCard/views/types'
 import { ChecklistList, extractTodoChecklist } from '@/components/ToolCard/checklist'
 
 export function TodoWriteView(props: ToolViewProps) {

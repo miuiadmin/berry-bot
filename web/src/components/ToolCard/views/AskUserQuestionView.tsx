@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import type { ToolViewProps } from '@/components/ToolCard/views/_all'
+import type { ToolViewProps } from '@/components/ToolCard/views/types'
 import { DSH_QUESTION_ANSWERS_KEY, isDshNativeQuestion, parseAskUserQuestionInput } from '@/components/ToolCard/askUserQuestion'
 import { isObject } from '@berry/protocol'
 import { useTranslation } from '@/lib/use-translation'

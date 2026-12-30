@@ -92,7 +92,8 @@ jobs:
               run: bash rust/scripts/check-architecture.sh
             - name: install dependencies
               run: bun install --frozen-lockfile
-            - name: web typecheck & unit tests
+            - name: web typecheck, production bundle & unit tests
               run: |
                   bun run --cwd web typecheck
+                  bun run --cwd web build
                   bun run --cwd web test
