@@ -308,13 +308,29 @@ fn runner_process(bins: &Binaries) -> Command {
 }
 
 pub fn spawn_hub(bins: &Binaries, port: u16, mysql_url: &str) -> ChildGuard {
-    let child = own_process(&bins.hub)
+    spawn_hub_with_env(bins, port, mysql_url, &[])
+}
+
+/// [`spawn_hub`], with extra environment variables (e.g. a secret key and a
+/// public URL for relay-backed tests).
+pub fn spawn_hub_with_env(
+    bins: &Binaries,
+    port: u16,
+    mysql_url: &str,
+    extra_env: &[(&str, &str)],
+) -> ChildGuard {
+    let mut command = own_process(&bins.hub);
+    command
         .env("BERRY_HUB_BIND", format!("127.0.0.1:{port}"))
         .env("BERRY_HUB_MYSQL_URL", mysql_url)
         .env("BERRY_RUNNER_TOKEN", RUNNER_TOKEN)
         .env("BERRY_CLIENT_TOKEN", CLIENT_TOKEN)
         .env("BERRY_HUB_VERSION", "e2e")
-        .env("RUST_LOG", child_log_level())
+        .env("RUST_LOG", child_log_level());
+    for (name, value) in extra_env {
+        command.env(name, value);
+    }
+    let child = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
@@ -357,6 +373,42 @@ pub fn spawn_runner_with_spec(
     agent_spec: &str,
 ) -> ChildGuard {
     spawn_runner_with_spec_and_args(bins, port, machine_id, agent_spec, &[])
+}
+
+/// [`spawn_runner_with_spec`], with extra environment variables (for example
+/// a scratch `HOME`/`CODEX_HOME` for a real-agent test).
+pub fn spawn_runner_with_spec_and_env(
+    bins: &Binaries,
+    port: u16,
+    machine_id: &str,
+    agent_spec: &str,
+    extra_env: &[(&str, &str)],
+) -> ChildGuard {
+    let hub_url = format!("ws://127.0.0.1:{port}/ws/v1/runner");
+    let args: Vec<String> = vec![
+        "--hub".to_string(),
+        hub_url,
+        "--token".to_string(),
+        RUNNER_TOKEN.to_string(),
+        "--machine-id".to_string(),
+        machine_id.to_string(),
+        "--agent".to_string(),
+        agent_spec.to_string(),
+        "--heartbeat-ms".to_string(),
+        "1000".to_string(),
+    ];
+    let mut command = runner_process(bins);
+    command.args(&args).env("RUST_LOG", child_log_level());
+    for (name, value) in extra_env {
+        command.env(name, value);
+    }
+    let child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .expect("spawn berry-runner");
+    ChildGuard(child)
 }
 
 /// Spawn a runner with an explicit agent spec plus extra CLI args (e.g.
