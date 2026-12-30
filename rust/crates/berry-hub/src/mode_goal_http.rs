@@ -2,6 +2,13 @@
 //! (`POST /api/v1/sessions/{id}/mode`, `/goal`, `/plan/approve`)
 //! extracted from `http.rs` under Berry 2.0 monolith decomposition.
 
+use crate::error::ApiError;
+use crate::http::{
+    fetch_session_for_caller, parse_json, record_command, require_client, runner_for_session,
+    send_command_frame,
+};
+use crate::state::{AppState, now_ms};
+use crate::ws_util::notification;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -13,16 +20,6 @@ use berry_protocol::{
     SessionConfigCommandParams, SessionModeDto, SetSessionModeRequest, SetSessionModeResponse,
     SourceKind, derive_event_id, methods,
 };
-use berry_store::SessionRow;
-use serde_json::{Value, json};
-
-use crate::error::ApiError;
-use crate::http::{
-    fetch_session_for_caller, parse_json, record_command, require_client, runner_for_session,
-    send_command_frame,
-};
-use crate::state::{AppState, now_ms};
-use crate::ws_util::notification;
 
 pub fn router() -> Router<AppState> {
     Router::new()

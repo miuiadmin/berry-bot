@@ -44,6 +44,7 @@ pub mod session_tasks;
 pub mod session_tasks_http;
 pub mod session_tools;
 pub mod session_view;
+pub mod sse_snapshot_http;
 pub mod state;
 pub mod telemetry;
 pub mod terminal;

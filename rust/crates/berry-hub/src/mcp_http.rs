@@ -552,6 +552,64 @@ async fn handle_mcp_rpc(
                         }),
                     ))
                 }
+                "ping_peer" => {
+                    let prefix = args
+                        .get("sessionIdPrefix")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .unwrap_or_default();
+                    let message = args
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .unwrap_or_default();
+                    if prefix.is_empty() || message.is_empty() {
+                        return Ok(rpc_err(
+                            req.id,
+                            -32602,
+                            "invalid_request",
+                            "sessionIdPrefix and message are required",
+                        ));
+                    }
+                    let rows = state
+                        .store
+                        .list_sessions(caller.namespace(), 100)
+                        .await
+                        .map_err(ApiError::from_store)?;
+                    let Some(peer) = rows
+                        .into_iter()
+                        .find(|s| session_id != Some(s.id.as_str()) && s.id.starts_with(prefix))
+                    else {
+                        return Ok(rpc_err(
+                            req.id,
+                            -32004,
+                            "peer_not_found",
+                            "peer session not found",
+                        ));
+                    };
+                    let dispatched = crate::http::dispatch_prompt_in(
+                        &state,
+                        &caller,
+                        &peer.id,
+                        message,
+                        None,
+                        None,
+                        &[],
+                        false,
+                    )
+                    .await?;
+                    Ok(rpc_ok(
+                        req.id,
+                        json!({
+                            "content": [{ "type": "text", "text": format!("Delivered message to peer {}", peer.id) }],
+                            "structuredContent": {
+                                "peerSessionId": peer.id,
+                                "commandId": dispatched.command_id,
+                                "state": dispatched.state,
+                            },
+                        }),
+                    ))
+                }
                 "spawn_peer" => {
                     let Some(own_id) = session_id else {
                         return Ok(rpc_err(
