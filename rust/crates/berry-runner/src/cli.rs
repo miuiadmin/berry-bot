@@ -24,6 +24,19 @@ pub async fn execute(cli: Cli) -> i32 {
         Command::Usage(args) => execute_usage(args),
         Command::Import(args) => execute_import(args),
         Command::Task(args) => execute_task(args).await,
+        Command::Rollback => match crate::upgrade::rollback_self() {
+            Ok(prev) => {
+                println!(
+                    "rolled back runner executable from {}; restart runner service to activate",
+                    prev.display()
+                );
+                0
+            }
+            Err(err) => {
+                eprintln!("berry-runner rollback: {err}");
+                1
+            }
+        },
     }
 }
 

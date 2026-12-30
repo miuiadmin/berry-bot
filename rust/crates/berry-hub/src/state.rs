@@ -375,6 +375,9 @@ pub struct AppState {
     /// Wakes the notice-outbox worker when a newly enqueued notice should be
     /// delivered immediately instead of waiting for the next 2 s tick.
     pub notice_wake: Arc<Notify>,
+    /// Cumulative count of subscriber frames dropped due to bounded-queue
+    /// backpressure (`TrySendError::Full`, Berry 2.1 `2.1-W3-02` `/metrics`).
+    pub broadcast_dropped_total: Arc<AtomicU64>,
     next_sub_id: Arc<AtomicU64>,
     next_conn_id: Arc<AtomicU64>,
     id_counter: Arc<AtomicU64>,
@@ -495,6 +498,7 @@ impl AppState {
             next_sub_id: Arc::new(AtomicU64::new(1)),
             next_conn_id: Arc::new(AtomicU64::new(1)),
             id_counter: Arc::new(AtomicU64::new(0)),
+            broadcast_dropped_total: Arc::new(AtomicU64::new(0)),
         })
     }
 
@@ -1218,6 +1222,17 @@ pub async fn remove_subscription(
 /// or without subscribers of this session.
 pub async fn broadcast_event(state: &AppState, session_id: &str, event: &BerryEvent) {
     crate::list_changes::note_event(state, session_id, event.payload.type_name()).await;
+    // Snapshot live subscribers FIRST so background sessions with zero viewers
+    // pay ZERO JSON serialization cost (Berry 2.1 `2.1-W2-03`).
+    let subscribers: Vec<(u64, Subscriber)> = {
+        let guard = state.subscribers.read().await;
+        match guard.get(session_id) {
+            Some(map) if !map.is_empty() => {
+                map.iter().map(|(id, sub)| (*id, sub.clone())).collect()
+            }
+            _ => return,
+        }
+    };
     let params = match serde_json::to_value(HubEventNotification {
         session_id: session_id.to_string(),
         event: event.clone(),
@@ -1236,19 +1251,13 @@ pub async fn broadcast_event(state: &AppState, session_id: &str, event: &BerryEv
         }
     };
 
-    // Snapshot senders under the read lock, then release before sending.
-    let subscribers: Vec<(u64, Subscriber)> = {
-        let guard = state.subscribers.read().await;
-        match guard.get(session_id) {
-            Some(map) => map.iter().map(|(id, sub)| (*id, sub.clone())).collect(),
-            None => return,
-        }
-    };
-
     for (sub_id, sub) in subscribers {
         match sub.tx.try_send(frame.clone()) {
             Ok(()) => {}
             Err(mpsc::error::TrySendError::Full(_)) => {
+                state
+                    .broadcast_dropped_total
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if let Some(removed) = remove_subscription(state, session_id, sub_id).await {
                     let snap = notification(
                         methods::HUB_SNAPSHOT_REQUIRED,

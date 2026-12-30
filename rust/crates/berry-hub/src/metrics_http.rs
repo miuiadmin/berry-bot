@@ -22,6 +22,24 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
 
     let runners_connected = state.runners.read().await.len();
     let active_turns = state.active_turns.read().await.len();
+    let ws_subscribers_active: usize = state
+        .subscribers
+        .read()
+        .await
+        .values()
+        .map(|m| m.len())
+        .sum();
+    let broadcast_dropped_total = state
+        .broadcast_dropped_total
+        .load(std::sync::atomic::Ordering::Relaxed);
+    let notice_outbox_pending: i64 = sqlx::query(
+        "SELECT CAST(COUNT(*) AS SIGNED) AS cnt FROM notice_outbox WHERE status = 'pending'",
+    )
+    .fetch_one(state.store.read_pool())
+    .await
+    .ok()
+    .and_then(|row| row.try_get::<i64, _>("cnt").ok())
+    .unwrap_or(0);
     let terminals_open = state
         .terminals
         .lock()
@@ -91,6 +109,15 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
          # HELP berry_hub_active_turns Number of currently active agent turns tracked by Hub.\n\
          # TYPE berry_hub_active_turns gauge\n\
          berry_hub_active_turns {active_turns}\n\
+         # HELP berry_hub_ws_subscribers_active Number of active WS/SSE session subscriptions.\n\
+         # TYPE berry_hub_ws_subscribers_active gauge\n\
+         berry_hub_ws_subscribers_active {ws_subscribers_active}\n\
+         # HELP berry_hub_broadcast_dropped_total Cumulative broadcast frames dropped due to slow subscribers.\n\
+         # TYPE berry_hub_broadcast_dropped_total counter\n\
+         berry_hub_broadcast_dropped_total {broadcast_dropped_total}\n\
+         # HELP berry_hub_notice_outbox_pending Number of pending rows in notice_outbox.\n\
+         # TYPE berry_hub_notice_outbox_pending gauge\n\
+         berry_hub_notice_outbox_pending {notice_outbox_pending}\n\
          # HELP berry_hub_terminals_open Number of open PTY terminal bridges.\n\
          # TYPE berry_hub_terminals_open gauge\n\
          berry_hub_terminals_open {terminals_open}\n\

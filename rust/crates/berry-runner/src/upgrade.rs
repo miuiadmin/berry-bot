@@ -346,6 +346,38 @@ fn take_start_on_upgraded(target: &Path) -> Result<bool, String> {
         .map_err(|err| format!("the build before could not be put back: {err}"))
 }
 
+/// Atomically restore `<target>.prev` back over `target` (`berry-runner rollback`,
+/// Berry 2.1 `2.1-W3-01` / `RC-P4`), preserving executable mode and clearing
+/// any pending `.upgraded` marker.
+pub fn rollback_target(target: &Path) -> Result<PathBuf, String> {
+    let previous = beside(target, ".prev");
+    if !previous.is_file() {
+        return Err(format!(
+            "no previous runner build found at {}",
+            previous.display()
+        ));
+    }
+    let back = beside(target, ".back");
+    std::fs::copy(&previous, &back)
+        .map_err(|err| format!("failed to stage rollback copy: {err}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&back, std::fs::Permissions::from_mode(0o755));
+    }
+    std::fs::rename(&back, target)
+        .map_err(|err| format!("failed to replace executable during rollback: {err}"))?;
+    let _ = std::fs::remove_file(upgrade_mark(target));
+    Ok(previous)
+}
+
+/// Restore this runner's own `<exe>.prev` backup atomically.
+pub fn rollback_self() -> Result<PathBuf, String> {
+    let target =
+        executable().ok_or_else(|| "cannot resolve current runner executable".to_string())?;
+    rollback_target(&target)
+}
+
 /// The hub accepted this runner's `runner.hello`: the build running is up,
 /// and is no longer one whose starts are counted.
 pub fn note_up() {
@@ -843,6 +875,19 @@ mod tests {
         .await;
         assert_eq!(answer.unwrap_err().code, "upgrade_fetch_failed");
         assert!(!beside(&exe, ".download").exists());
+        clean(&exe);
+    }
+
+    #[test]
+    fn rollback_target_restores_prev_binary_atomically_and_fails_when_missing() {
+        let exe = stand_in("rollback", b"new-broken-build");
+        assert!(rollback_target(&exe).is_err());
+        std::fs::write(beside(&exe, ".prev"), b"good-previous-build").unwrap();
+        std::fs::write(upgrade_mark(&exe), b"1\n").unwrap();
+        let prev = rollback_target(&exe).expect("rollback succeeds");
+        assert_eq!(prev, beside(&exe, ".prev"));
+        assert_eq!(std::fs::read(&exe).unwrap(), b"good-previous-build");
+        assert!(!upgrade_mark(&exe).exists());
         clean(&exe);
     }
 }

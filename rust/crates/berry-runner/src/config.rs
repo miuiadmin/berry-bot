@@ -71,6 +71,8 @@ pub enum Command {
     Import(ImportArgs),
     /// A session's scheduled and repeating tasks, asked of the hub.
     Task(TaskArgs),
+    /// Atomically roll back this runner executable to its `<exe>.prev` backup (`RC-P4`).
+    Rollback,
 }
 
 /// `berry-runner task list|pause|resume`: a client of the hub's task API,
