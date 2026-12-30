@@ -397,7 +397,7 @@ impl DiagState {
         self.last_rate_limit_key = Some(key);
         self.last_notice_key = None;
         vec![AdapterEvent::new(BerryEventPayload::UsageRateLimit {
-            info,
+            info: berry_protocol::RateLimitRecord::from_json(info),
         })]
     }
 
@@ -746,8 +746,13 @@ mod tests {
         assert_eq!(events.len(), 1);
         match &events[0].payload {
             BerryEventPayload::UsageRateLimit { info } => {
-                assert_eq!(info["status"], "rejected");
-                assert_eq!(info["resetsAt"], 1234);
+                assert_eq!(info.status.as_deref(), Some("rejected"));
+                assert_eq!(info.resets_at, Some(1234));
+                assert_eq!(
+                    info.extra.get("rateLimitType").and_then(Value::as_str),
+                    Some("five_hour"),
+                    "a field the typed record does not name is kept in extra"
+                );
             }
             other => panic!("expected usage.rate_limit, got {other:?}"),
         }

@@ -1845,7 +1845,9 @@
             },
             {
               "properties": {
-                "summary": true,
+                "summary": {
+                  "$ref": "#/$defs/UsageRoundSummaryRecord"
+                },
                 "type": {
                   "const": "usage.round_summary",
                   "type": "string"
@@ -1859,7 +1861,9 @@
             },
             {
               "properties": {
-                "info": true,
+                "info": {
+                  "$ref": "#/$defs/RateLimitRecord"
+                },
                 "type": {
                   "const": "usage.rate_limit",
                   "type": "string"
@@ -3428,6 +3432,92 @@
           ],
           "type": "object"
         },
+        "RateLimitRecord": {
+          "additionalProperties": true,
+          "description": "Typed rate-limit snapshot (`usage.rate_limit`). Unknown provider fields\nare preserved in `extra` so existing consumers keep working.",
+          "properties": {
+            "accountKey": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "allowed": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "credits": true,
+            "isUsingOverage": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "limitType": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "overageResetsAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "overageStatus": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "planType": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "primary": true,
+            "resetsAt": {
+              "description": "Reset time in epoch milliseconds (normalized from seconds when the\nprovider reports seconds).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "secondary": true,
+            "spendControlReached": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "status": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "surpassedThreshold": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "utilization": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
         "SessionCatalogRecord": {
           "description": "Session catalog snapshot (`session.commands.changed`): the tools, skills,\nslash commands, subagents and MCP servers the agent currently offers.",
           "properties": {
@@ -4387,6 +4477,107 @@
                 "integer",
                 "null"
               ]
+            }
+          },
+          "type": "object"
+        },
+        "UsageRoundSummaryRecord": {
+          "additionalProperties": true,
+          "description": "Typed summary of one completed round/turn (`usage.round_summary`): the\nshape the CLI reports and the old Web's turn-summary parser reads —\nsnake_case keys, an object-shaped `modelUsage` map, and the structured\nextras beside them. Unknown provider fields are preserved in `extra`.",
+          "properties": {
+            "api_duration_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "duration_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "generation_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "generation_output_tokens": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "is_error": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "modelUsage": {
+              "description": "Per-model usage, an object keyed by model id (`modelUsage`)."
+            },
+            "num_turns": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "permission_denials": true,
+            "provider": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "result_index": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "safety_stops": true,
+            "stop_reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "subagent_stats": true,
+            "terminal_reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "total_cost_usd": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "turn_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "usage": {
+              "description": "The `usage` object of the result, as the CLI reported it."
             }
           },
           "type": "object"
@@ -5724,6 +5915,92 @@
           ],
           "type": "object"
         },
+        "RateLimitRecord": {
+          "additionalProperties": true,
+          "description": "Typed rate-limit snapshot (`usage.rate_limit`). Unknown provider fields\nare preserved in `extra` so existing consumers keep working.",
+          "properties": {
+            "accountKey": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "allowed": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "credits": true,
+            "isUsingOverage": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "limitType": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "overageResetsAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "overageStatus": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "planType": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "primary": true,
+            "resetsAt": {
+              "description": "Reset time in epoch milliseconds (normalized from seconds when the\nprovider reports seconds).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "secondary": true,
+            "spendControlReached": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "status": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "surpassedThreshold": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "utilization": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
         "SessionCatalogRecord": {
           "description": "Session catalog snapshot (`session.commands.changed`): the tools, skills,\nslash commands, subagents and MCP servers the agent currently offers.",
           "properties": {
@@ -6669,6 +6946,107 @@
                 "integer",
                 "null"
               ]
+            }
+          },
+          "type": "object"
+        },
+        "UsageRoundSummaryRecord": {
+          "additionalProperties": true,
+          "description": "Typed summary of one completed round/turn (`usage.round_summary`): the\nshape the CLI reports and the old Web's turn-summary parser reads —\nsnake_case keys, an object-shaped `modelUsage` map, and the structured\nextras beside them. Unknown provider fields are preserved in `extra`.",
+          "properties": {
+            "api_duration_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "duration_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "generation_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "generation_output_tokens": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "is_error": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "modelUsage": {
+              "description": "Per-model usage, an object keyed by model id (`modelUsage`)."
+            },
+            "num_turns": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "permission_denials": true,
+            "provider": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "result_index": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "safety_stops": true,
+            "stop_reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "subagent_stats": true,
+            "terminal_reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "total_cost_usd": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "turn_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "usage": {
+              "description": "The `usage` object of the result, as the CLI reported it."
             }
           },
           "type": "object"
@@ -8127,7 +8505,9 @@
         },
         {
           "properties": {
-            "summary": true,
+            "summary": {
+              "$ref": "#/$defs/UsageRoundSummaryRecord"
+            },
             "type": {
               "const": "usage.round_summary",
               "type": "string"
@@ -8141,7 +8521,9 @@
         },
         {
           "properties": {
-            "info": true,
+            "info": {
+              "$ref": "#/$defs/RateLimitRecord"
+            },
             "type": {
               "const": "usage.rate_limit",
               "type": "string"
@@ -13299,7 +13681,9 @@
             },
             {
               "properties": {
-                "summary": true,
+                "summary": {
+                  "$ref": "#/$defs/UsageRoundSummaryRecord"
+                },
                 "type": {
                   "const": "usage.round_summary",
                   "type": "string"
@@ -13313,7 +13697,9 @@
             },
             {
               "properties": {
-                "info": true,
+                "info": {
+                  "$ref": "#/$defs/RateLimitRecord"
+                },
                 "type": {
                   "const": "usage.rate_limit",
                   "type": "string"
@@ -14907,6 +15293,92 @@
           ],
           "type": "object"
         },
+        "RateLimitRecord": {
+          "additionalProperties": true,
+          "description": "Typed rate-limit snapshot (`usage.rate_limit`). Unknown provider fields\nare preserved in `extra` so existing consumers keep working.",
+          "properties": {
+            "accountKey": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "allowed": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "credits": true,
+            "isUsingOverage": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "limitType": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "overageResetsAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "overageStatus": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "planType": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "primary": true,
+            "resetsAt": {
+              "description": "Reset time in epoch milliseconds (normalized from seconds when the\nprovider reports seconds).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "secondary": true,
+            "spendControlReached": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "status": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "surpassedThreshold": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "utilization": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
         "SessionCatalogRecord": {
           "description": "Session catalog snapshot (`session.commands.changed`): the tools, skills,\nslash commands, subagents and MCP servers the agent currently offers.",
           "properties": {
@@ -15866,6 +16338,107 @@
                 "integer",
                 "null"
               ]
+            }
+          },
+          "type": "object"
+        },
+        "UsageRoundSummaryRecord": {
+          "additionalProperties": true,
+          "description": "Typed summary of one completed round/turn (`usage.round_summary`): the\nshape the CLI reports and the old Web's turn-summary parser reads —\nsnake_case keys, an object-shaped `modelUsage` map, and the structured\nextras beside them. Unknown provider fields are preserved in `extra`.",
+          "properties": {
+            "api_duration_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "duration_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "generation_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "generation_output_tokens": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "is_error": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "modelUsage": {
+              "description": "Per-model usage, an object keyed by model id (`modelUsage`)."
+            },
+            "num_turns": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "permission_denials": true,
+            "provider": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "result_index": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "safety_stops": true,
+            "stop_reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "subagent_stats": true,
+            "terminal_reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "total_cost_usd": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "turn_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "usage": {
+              "description": "The `usage` object of the result, as the CLI reported it."
             }
           },
           "type": "object"
@@ -19019,7 +19592,9 @@
             },
             {
               "properties": {
-                "summary": true,
+                "summary": {
+                  "$ref": "#/$defs/UsageRoundSummaryRecord"
+                },
                 "type": {
                   "const": "usage.round_summary",
                   "type": "string"
@@ -19033,7 +19608,9 @@
             },
             {
               "properties": {
-                "info": true,
+                "info": {
+                  "$ref": "#/$defs/RateLimitRecord"
+                },
                 "type": {
                   "const": "usage.rate_limit",
                   "type": "string"
@@ -20602,6 +21179,92 @@
           ],
           "type": "object"
         },
+        "RateLimitRecord": {
+          "additionalProperties": true,
+          "description": "Typed rate-limit snapshot (`usage.rate_limit`). Unknown provider fields\nare preserved in `extra` so existing consumers keep working.",
+          "properties": {
+            "accountKey": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "allowed": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "credits": true,
+            "isUsingOverage": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "limitType": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "overageResetsAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "overageStatus": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "planType": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "primary": true,
+            "resetsAt": {
+              "description": "Reset time in epoch milliseconds (normalized from seconds when the\nprovider reports seconds).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "secondary": true,
+            "spendControlReached": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "status": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "surpassedThreshold": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "utilization": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
         "SessionCatalogRecord": {
           "description": "Session catalog snapshot (`session.commands.changed`): the tools, skills,\nslash commands, subagents and MCP servers the agent currently offers.",
           "properties": {
@@ -21561,6 +22224,107 @@
                 "integer",
                 "null"
               ]
+            }
+          },
+          "type": "object"
+        },
+        "UsageRoundSummaryRecord": {
+          "additionalProperties": true,
+          "description": "Typed summary of one completed round/turn (`usage.round_summary`): the\nshape the CLI reports and the old Web's turn-summary parser reads —\nsnake_case keys, an object-shaped `modelUsage` map, and the structured\nextras beside them. Unknown provider fields are preserved in `extra`.",
+          "properties": {
+            "api_duration_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "duration_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "generation_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "generation_output_tokens": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "is_error": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "modelUsage": {
+              "description": "Per-model usage, an object keyed by model id (`modelUsage`)."
+            },
+            "num_turns": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "permission_denials": true,
+            "provider": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "result_index": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "safety_stops": true,
+            "stop_reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "subagent_stats": true,
+            "terminal_reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "total_cost_usd": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "turn_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "usage": {
+              "description": "The `usage` object of the result, as the CLI reported it."
             }
           },
           "type": "object"
@@ -26152,38 +26916,31 @@
       "description": "Typed rate-limit snapshot (`usage.rate_limit`). Unknown provider fields\nare preserved in `extra` so existing consumers keep working.",
       "properties": {
         "accountKey": {
-          "default": null,
           "type": [
             "string",
             "null"
           ]
         },
         "allowed": {
-          "default": null,
           "type": [
             "boolean",
             "null"
           ]
         },
-        "credits": {
-          "default": null
-        },
+        "credits": true,
         "isUsingOverage": {
-          "default": null,
           "type": [
             "boolean",
             "null"
           ]
         },
         "limitType": {
-          "default": null,
           "type": [
             "string",
             "null"
           ]
         },
         "overageResetsAt": {
-          "default": null,
           "format": "int64",
           "type": [
             "integer",
@@ -26191,24 +26948,19 @@
           ]
         },
         "overageStatus": {
-          "default": null,
           "type": [
             "string",
             "null"
           ]
         },
         "planType": {
-          "default": null,
           "type": [
             "string",
             "null"
           ]
         },
-        "primary": {
-          "default": null
-        },
+        "primary": true,
         "resetsAt": {
-          "default": null,
           "description": "Reset time in epoch milliseconds (normalized from seconds when the\nprovider reports seconds).",
           "format": "int64",
           "type": [
@@ -26216,32 +26968,26 @@
             "null"
           ]
         },
-        "secondary": {
-          "default": null
-        },
+        "secondary": true,
         "spendControlReached": {
-          "default": null,
           "type": [
             "boolean",
             "null"
           ]
         },
         "status": {
-          "default": null,
           "type": [
             "string",
             "null"
           ]
         },
         "surpassedThreshold": {
-          "default": null,
           "type": [
             "boolean",
             "null"
           ]
         },
         "utilization": {
-          "default": null,
           "format": "double",
           "type": [
             "number",
@@ -28459,7 +29205,9 @@
             },
             {
               "properties": {
-                "summary": true,
+                "summary": {
+                  "$ref": "#/$defs/UsageRoundSummaryRecord"
+                },
                 "type": {
                   "const": "usage.round_summary",
                   "type": "string"
@@ -28473,7 +29221,9 @@
             },
             {
               "properties": {
-                "info": true,
+                "info": {
+                  "$ref": "#/$defs/RateLimitRecord"
+                },
                 "type": {
                   "const": "usage.rate_limit",
                   "type": "string"
@@ -30042,6 +30792,92 @@
           ],
           "type": "object"
         },
+        "RateLimitRecord": {
+          "additionalProperties": true,
+          "description": "Typed rate-limit snapshot (`usage.rate_limit`). Unknown provider fields\nare preserved in `extra` so existing consumers keep working.",
+          "properties": {
+            "accountKey": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "allowed": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "credits": true,
+            "isUsingOverage": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "limitType": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "overageResetsAt": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "overageStatus": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "planType": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "primary": true,
+            "resetsAt": {
+              "description": "Reset time in epoch milliseconds (normalized from seconds when the\nprovider reports seconds).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "secondary": true,
+            "spendControlReached": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "status": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "surpassedThreshold": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "utilization": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
         "SessionCatalogRecord": {
           "description": "Session catalog snapshot (`session.commands.changed`): the tools, skills,\nslash commands, subagents and MCP servers the agent currently offers.",
           "properties": {
@@ -31001,6 +31837,107 @@
                 "integer",
                 "null"
               ]
+            }
+          },
+          "type": "object"
+        },
+        "UsageRoundSummaryRecord": {
+          "additionalProperties": true,
+          "description": "Typed summary of one completed round/turn (`usage.round_summary`): the\nshape the CLI reports and the old Web's turn-summary parser reads —\nsnake_case keys, an object-shaped `modelUsage` map, and the structured\nextras beside them. Unknown provider fields are preserved in `extra`.",
+          "properties": {
+            "api_duration_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "duration_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "generation_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "generation_output_tokens": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "is_error": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "modelUsage": {
+              "description": "Per-model usage, an object keyed by model id (`modelUsage`)."
+            },
+            "num_turns": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "permission_denials": true,
+            "provider": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "result_index": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "safety_stops": true,
+            "stop_reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "subagent_stats": true,
+            "terminal_reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "total_cost_usd": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "turn_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "usage": {
+              "description": "The `usage` object of the result, as the CLI reported it."
             }
           },
           "type": "object"
@@ -35770,197 +36707,103 @@
       "type": "object"
     },
     "UsageRoundSummaryRecord": {
-      "$defs": {
-        "ModelUsageRecord": {
-          "description": "One model's slice of a turn's usage.",
-          "properties": {
-            "cacheCreationTokens": {
-              "default": null,
-              "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "cacheReadTokens": {
-              "default": null,
-              "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "contextWindow": {
-              "default": null,
-              "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "costUsd": {
-              "default": null,
-              "format": "double",
-              "type": [
-                "number",
-                "null"
-              ]
-            },
-            "inputTokens": {
-              "default": 0,
-              "format": "int64",
-              "type": "integer"
-            },
-            "maxOutputTokens": {
-              "default": null,
-              "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "model": {
-              "type": "string"
-            },
-            "outputTokens": {
-              "default": 0,
-              "format": "int64",
-              "type": "integer"
-            },
-            "provider": {
-              "default": null,
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "thoughtTokens": {
-              "default": null,
-              "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "webSearchRequests": {
-              "default": null,
-              "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
-            }
-          },
-          "required": [
-            "model"
-          ],
-          "type": "object"
-        }
-      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": true,
-      "description": "Typed summary of one completed round/turn (`usage.round_summary`).\nUnknown provider fields are preserved in `extra`.",
+      "description": "Typed summary of one completed round/turn (`usage.round_summary`): the\nshape the CLI reports and the old Web's turn-summary parser reads —\nsnake_case keys, an object-shaped `modelUsage` map, and the structured\nextras beside them. Unknown provider fields are preserved in `extra`.",
       "properties": {
-        "apiDurationMs": {
-          "default": null,
+        "api_duration_ms": {
           "format": "int64",
           "type": [
             "integer",
             "null"
           ]
         },
-        "durationMs": {
-          "default": null,
+        "duration_ms": {
           "format": "int64",
           "type": [
             "integer",
             "null"
           ]
         },
-        "generationMs": {
-          "default": null,
+        "generation_ms": {
           "format": "int64",
           "type": [
             "integer",
             "null"
           ]
         },
-        "generationOutputTokens": {
-          "default": null,
+        "generation_output_tokens": {
           "format": "int64",
           "type": [
             "integer",
             "null"
           ]
         },
-        "isError": {
-          "default": null,
+        "is_error": {
           "type": [
             "boolean",
             "null"
           ]
         },
         "model": {
-          "default": null,
           "type": [
             "string",
             "null"
           ]
         },
         "modelUsage": {
-          "default": null,
-          "items": {
-            "$ref": "#/$defs/ModelUsageRecord"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
+          "description": "Per-model usage, an object keyed by model id (`modelUsage`)."
         },
-        "numTurns": {
-          "default": null,
-          "format": "uint32",
-          "minimum": 0,
+        "num_turns": {
+          "format": "int64",
           "type": [
             "integer",
             "null"
           ]
         },
+        "permission_denials": true,
         "provider": {
-          "default": null,
           "type": [
             "string",
             "null"
           ]
         },
-        "stopReason": {
-          "default": null,
+        "result_index": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "safety_stops": true,
+        "stop_reason": {
           "type": [
             "string",
             "null"
           ]
         },
-        "terminalReason": {
-          "default": null,
+        "subagent_stats": true,
+        "terminal_reason": {
           "type": [
             "string",
             "null"
           ]
         },
-        "totalCostUsd": {
-          "default": null,
+        "total_cost_usd": {
           "format": "double",
           "type": [
             "number",
             "null"
           ]
         },
-        "turnId": {
-          "default": null,
+        "turn_id": {
           "type": [
             "string",
             "null"
           ]
+        },
+        "usage": {
+          "description": "The `usage` object of the result, as the CLI reported it."
         }
       },
       "title": "UsageRoundSummaryRecord",

@@ -548,7 +548,9 @@ fn usage_total_rate_limit_and_patch_updates() {
     let info = rate_events
         .iter()
         .find_map(|e| match &e.payload {
-            BerryEventPayload::UsageRateLimit { info } => Some(info.clone()),
+            BerryEventPayload::UsageRateLimit { info } => {
+                Some(serde_json::to_value(info).expect("rate limit json"))
+            }
             _ => None,
         })
         .expect("usage.rate_limit");

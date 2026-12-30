@@ -1129,37 +1129,55 @@ pub struct UsageBreakdownRecord {
     pub total_tokens: Option<i64>,
 }
 
-/// Typed summary of one completed round/turn (`usage.round_summary`).
-/// Unknown provider fields are preserved in `extra`.
+/// Typed summary of one completed round/turn (`usage.round_summary`): the
+/// shape the CLI reports and the old Web's turn-summary parser reads —
+/// snake_case keys, an object-shaped `modelUsage` map, and the structured
+/// extras beside them. Unknown provider fields are preserved in `extra`.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
-#[serde(rename_all = "camelCase")]
 pub struct UsageRoundSummaryRecord {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    #[serde(default)]
-    pub model_usage: Option<Vec<ModelUsageRecord>>,
-    #[serde(default)]
+    /// The `usage` object of the result, as the CLI reported it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<Value>,
+    /// Per-model usage, an object keyed by model id (`modelUsage`).
+    #[serde(
+        rename = "modelUsage",
+        alias = "model_usage",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub model_usage: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total_cost_usd: Option<f64>,
-    #[serde(default)]
-    pub num_turns: Option<u32>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub num_turns: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<i64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_duration_ms: Option<i64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generation_ms: Option<i64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generation_output_tokens: Option<i64>,
-    #[serde(default)]
-    pub stop_reason: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_index: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal_reason: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_error: Option<bool>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_denials: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent_stats: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safety_stops: Option<Value>,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
 }
@@ -1209,40 +1227,66 @@ pub struct ErrorRecord {
 #[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RateLimitRecord {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_type: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub utilization: Option<f64>,
     /// Reset time in epoch milliseconds (normalized from seconds when the
     /// provider reports seconds).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resets_at: Option<i64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed: Option<bool>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_key: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overage_status: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overage_resets_at: Option<i64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_using_overage: Option<bool>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surpassed_threshold: Option<bool>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_type: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub primary: Option<Value>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secondary: Option<Value>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credits: Option<Value>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spend_control_reached: Option<bool>,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
+}
+
+impl RateLimitRecord {
+    /// Read a provider's rate-limit snapshot as this record. A payload that
+    /// does not fit the typed fields is kept as it came, in `extra`, so no
+    /// field the provider sent is lost on the way out.
+    pub fn from_json(value: Value) -> Self {
+        match value {
+            Value::Object(map) => match serde_json::from_value(Value::Object(map.clone())) {
+                Ok(record) => record,
+                Err(_) => RateLimitRecord {
+                    extra: map,
+                    ..Default::default()
+                },
+            },
+            Value::Null => RateLimitRecord::default(),
+            other => {
+                let mut extra = serde_json::Map::new();
+                extra.insert("value".to_string(), other);
+                RateLimitRecord {
+                    extra,
+                    ..Default::default()
+                }
+            }
+        }
+    }
 }
 
 /// Session configuration snapshot/changes (`session.config.changed`).

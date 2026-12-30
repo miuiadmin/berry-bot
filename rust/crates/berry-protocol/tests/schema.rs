@@ -541,13 +541,45 @@ fn payload_union_covers_taxonomy_and_variant_shapes() {
         );
     }
 
-    // Arbitrary JSON fields stay unconstrained (`true` schema under Option).
+    // The usage payloads are typed records (A-13): the summary has the CLI
+    // shape the old Web reads (snake_case keys, a `modelUsage` object), the
+    // rate-limit snapshot its own record — neither is the any-JSON schema.
     let round_summary = variant_named(event, "usage.round_summary");
-    assert_eq!(
-        round_summary["properties"]["summary"],
-        json!(true),
-        "serde_json::Value fields must map to the any-JSON schema"
-    );
+    let summary = resolve_ref(event, &round_summary["properties"]["summary"]);
+    let summary_props = object_property_names(summary);
+    for key in [
+        "provider",
+        "model",
+        "usage",
+        "modelUsage",
+        "total_cost_usd",
+        "num_turns",
+        "api_duration_ms",
+        "terminal_reason",
+        "is_error",
+    ] {
+        assert!(
+            summary_props.contains(&key),
+            "UsageRoundSummaryRecord schema missing `{key}`; got {summary_props:?}"
+        );
+    }
+    let rate_limit = variant_named(event, "usage.rate_limit");
+    let info = resolve_ref(event, &rate_limit["properties"]["info"]);
+    let info_props = object_property_names(info);
+    for key in [
+        "status",
+        "limitType",
+        "utilization",
+        "resetsAt",
+        "primary",
+        "credits",
+        "spendControlReached",
+    ] {
+        assert!(
+            info_props.contains(&key),
+            "RateLimitRecord schema missing `{key}`; got {info_props:?}"
+        );
+    }
 }
 
 #[test]

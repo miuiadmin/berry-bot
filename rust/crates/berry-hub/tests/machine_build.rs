@@ -379,7 +379,10 @@ async fn an_upgrade_without_a_mode_cuts_the_stalled_turns_only() {
                 &answered,
                 Channel::Transcript,
                 BerryEventPayload::UsageRoundSummary {
-                    summary: json!({"numTurns": 1}),
+                    summary: berry_protocol::UsageRoundSummaryRecord {
+                        num_turns: Some(1),
+                        ..Default::default()
+                    },
                 },
                 now_ms() - 20 * MIN,
             ),

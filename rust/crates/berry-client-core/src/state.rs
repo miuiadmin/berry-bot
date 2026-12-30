@@ -1380,17 +1380,19 @@ impl SessionState {
                 });
             }
             UsageRoundSummary { summary } => {
+                let summary = serde_json::to_value(summary).unwrap_or(Value::Null);
                 self.usage_round_summaries.push(summary.clone());
                 changes.push(StateChange::UsageRoundSummary {
                     session_id: self.session_id.clone(),
-                    summary: summary.clone(),
+                    summary,
                 });
             }
             UsageRateLimit { info } => {
+                let info = serde_json::to_value(info).unwrap_or(Value::Null);
                 self.rate_limit = Some(info.clone());
                 changes.push(StateChange::RateLimitChanged {
                     session_id: self.session_id.clone(),
-                    info: info.clone(),
+                    info,
                 });
             }
 

@@ -770,14 +770,15 @@ impl SessionStateProjection {
                 }
             }
             UsageRoundSummary { summary } => {
-                self.usage_round_summaries.push(summary.clone());
+                self.usage_round_summaries
+                    .push(serde_json::to_value(summary).unwrap_or(Value::Null));
                 truncate_front(
                     &mut self.usage_round_summaries,
                     MAX_PROJECTED_USAGE_ROUND_SUMMARIES,
                 );
             }
             UsageRateLimit { info } => {
-                self.rate_limit = Some(info.clone());
+                self.rate_limit = Some(serde_json::to_value(info).unwrap_or(Value::Null));
             }
 
             // ---- errors / notices (D-12 folded) --------------------------

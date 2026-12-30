@@ -1584,7 +1584,7 @@ fn usage_from_params(params: &Value, state_model: Option<&str>) -> Option<UsageR
 
 /// Normalize Codex `account/rateLimits/updated` into the typed rate-limit
 /// shape while preserving the raw payload under `extra` for older consumers.
-fn codex_rate_limit_info(params: &Value) -> Value {
+fn codex_rate_limit_info(params: &Value) -> berry_protocol::RateLimitRecord {
     let snapshot = params
         .get("rateLimits")
         .or_else(|| params.get("rateLimitsSnapshot"))
@@ -1612,7 +1612,7 @@ fn codex_rate_limit_info(params: &Value) -> Value {
             extra.insert(key.clone(), value.clone());
         }
     }
-    let record = berry_protocol::RateLimitRecord {
+    berry_protocol::RateLimitRecord {
         status: None,
         limit_type: get_str(snapshot, &["limitId", "limit_id"]),
         utilization: used_percent.map(|percent| percent / 100.0),
@@ -1632,8 +1632,7 @@ fn codex_rate_limit_info(params: &Value) -> Value {
             &["spendControlReached", "spend_control_reached"],
         ),
         extra,
-    };
-    serde_json::to_value(record).unwrap_or_else(|_| params.clone())
+    }
 }
 
 fn handle_token_usage(params: &Value, state: &mut CodexTurnState) -> Vec<AdapterEvent> {

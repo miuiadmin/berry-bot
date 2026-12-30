@@ -449,9 +449,9 @@ pub enum BerryEventPayload {
     #[serde(rename = "usage.updated")]
     UsageUpdated { usage: UsageRecord },
     #[serde(rename = "usage.round_summary")]
-    UsageRoundSummary { summary: Value },
+    UsageRoundSummary { summary: UsageRoundSummaryRecord },
     #[serde(rename = "usage.rate_limit")]
-    UsageRateLimit { info: Value },
+    UsageRateLimit { info: RateLimitRecord },
     /// Live estimate of thought tokens produced so far (Claude
     /// `system/thinking_tokens`). Updates only `usage.thoughtTokens`.
     #[serde(rename = "usage.thinking")]

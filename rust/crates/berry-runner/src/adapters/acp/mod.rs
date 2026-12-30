@@ -2806,7 +2806,7 @@ fn handle_session_update(params: &Value, ctx: &ReaderCtx) {
             let _ = ctx
                 .events
                 .send(AdapterEvent::new(BerryEventPayload::UsageRateLimit {
-                    info,
+                    info: berry_protocol::RateLimitRecord::from_json(info),
                 }));
         }
         "current_mode_update" => {

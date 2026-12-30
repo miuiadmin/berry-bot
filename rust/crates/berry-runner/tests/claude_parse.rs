@@ -441,7 +441,9 @@ fn result_cost_model_usage_and_round_summary() {
     let summary = events
         .iter()
         .find_map(|p| match p {
-            BerryEventPayload::UsageRoundSummary { summary } => Some(summary.clone()),
+            BerryEventPayload::UsageRoundSummary { summary } => {
+                Some(serde_json::to_value(summary).expect("summary json"))
+            }
             _ => None,
         })
         .expect("usage.round_summary");
@@ -586,7 +588,9 @@ fn real_claude_2_1_358_stream_sample_parses_into_unified_events() {
     let summary = events
         .iter()
         .find_map(|e| match &e.payload {
-            BerryEventPayload::UsageRoundSummary { summary } => Some(summary.clone()),
+            BerryEventPayload::UsageRoundSummary { summary } => {
+                Some(serde_json::to_value(summary).expect("summary json"))
+            }
             _ => None,
         })
         .unwrap();

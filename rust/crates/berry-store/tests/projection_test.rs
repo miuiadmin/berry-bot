@@ -320,7 +320,7 @@ async fn session_state_projects_full_event_stream() {
         &sid,
         "e-usage-round",
         BerryEventPayload::UsageRoundSummary {
-            summary: json!({"round": 1}),
+            summary: serde_json::from_value(json!({"round": 1})).expect("summary record"),
         },
     )
     .await;
@@ -329,7 +329,7 @@ async fn session_state_projects_full_event_stream() {
         &sid,
         "e-rate",
         BerryEventPayload::UsageRateLimit {
-            info: json!({"remaining": 5}),
+            info: berry_protocol::RateLimitRecord::from_json(json!({"remaining": 5})),
         },
     )
     .await;

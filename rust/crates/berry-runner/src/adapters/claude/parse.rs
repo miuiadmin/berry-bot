@@ -7,6 +7,8 @@
 
 #![allow(unused_imports)]
 
+mod summary;
+
 use super::*;
 use crate::adapter::{AdapterEvent, EventSink};
 use crate::background::BackgroundState;
@@ -2080,30 +2082,16 @@ pub fn parse_claude_line_at(
                         }),
                     );
                 }
-                let summary = json!({
-                    "provider": "claude",
-                    "model": model,
-                    "usage": usage,
-                    "modelUsage": Value::Object(model_usage_map),
-                    // Per-result differences, not the native session's sums.
-                    "total_cost_usd": cost_usd,
-                    "num_turns": value.get("num_turns").cloned().unwrap_or(Value::Null),
-                    "duration_ms": value.get("duration_ms").cloned().unwrap_or(Value::Null),
-                    "api_duration_ms": duration_api_ms,
-                    "generation_ms": value.get("generation_ms").cloned().unwrap_or(Value::Null),
-                    "generation_output_tokens": value
-                        .get("generation_output_tokens")
-                        .cloned()
-                        .unwrap_or(Value::Null),
-                    "result_index": value.get("result_index").cloned().unwrap_or(Value::Null),
-                    "terminal_reason": value.get("terminal_reason").cloned().unwrap_or(Value::Null),
-                    "stop_reason": state.message_stop_reason.clone().or_else(|| state.stop_reason.clone()),
-                    "is_error": is_error,
-                    "turn_id": state.turn_id,
-                    "permission_denials": value.get("permission_denials").cloned().unwrap_or(Value::Null),
-                    "subagent_stats": value.get("subagent_stats").cloned().unwrap_or(Value::Null),
-                    "safety_stops": value.get("safety_stops").cloned().unwrap_or(Value::Null),
-                });
+                let summary = summary::round_summary_record(
+                    state,
+                    &value,
+                    usage,
+                    model_usage_map,
+                    model,
+                    cost_usd,
+                    duration_api_ms,
+                    is_error,
+                );
                 out.push(
                     AdapterEvent::new(BerryEventPayload::UsageRoundSummary { summary })
                         .with_native_type("result/summary"),
