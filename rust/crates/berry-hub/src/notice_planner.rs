@@ -293,9 +293,15 @@ async fn ensure_notice_state(state: &AppState, session_id: &str, exclude_event_i
         }
         derived.apply_event(&event);
     }
-    lock_notice_states(state)
-        .entry(session_id.to_string())
-        .or_insert(derived);
+    let mut states = lock_notice_states(state);
+    const MAX_CACHED_NOTICE_STATES: usize = 4_096;
+    if states.len() >= MAX_CACHED_NOTICE_STATES
+        && !states.contains_key(session_id)
+        && let Some(evict_key) = states.keys().next().cloned()
+    {
+        states.remove(&evict_key);
+    }
+    states.entry(session_id.to_string()).or_insert(derived);
 }
 
 /// Enqueue outbox intents for one committed event. Called off the event's

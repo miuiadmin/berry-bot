@@ -821,10 +821,20 @@ impl AppState {
             return;
         }
         if Self::is_visible_progress_payload(payload) {
+            const MAX_VISIBLE_PROGRESS_ENTRIES: usize = 4_096;
             let mut guard = self
                 .last_visible_progress
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if guard.len() >= MAX_VISIBLE_PROGRESS_ENTRIES
+                && !guard.contains_key(session_id)
+                && let Some(oldest_key) = guard
+                    .iter()
+                    .min_by_key(|(_, ts)| **ts)
+                    .map(|(k, _)| k.clone())
+            {
+                guard.remove(&oldest_key);
+            }
             let entry = guard.entry(session_id.to_string()).or_insert(timestamp_ms);
             if timestamp_ms > *entry {
                 *entry = timestamp_ms;

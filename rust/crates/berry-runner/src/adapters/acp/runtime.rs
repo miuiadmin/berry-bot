@@ -529,6 +529,8 @@ impl AgentAdapter for AcpAdapter {
         } else {
             None
         };
+        let _tool_transport = crate::tool_transport::maybe_spawn_for_turn(&ctx);
+        crate::tool_transport::attach_env(&mut cmd, &_tool_transport);
         let mut child = match crate::process::spawn_in_process_group(&mut cmd).await {
             Ok(child) => child,
             Err(err) => {

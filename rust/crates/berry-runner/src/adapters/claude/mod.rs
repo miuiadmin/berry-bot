@@ -598,6 +598,8 @@ impl ClaudeAdapter {
         if let Some(cwd) = &ctx.cwd {
             cmd.current_dir(cwd);
         }
+        let _tool_transport = crate::tool_transport::maybe_spawn_for_turn(ctx);
+        crate::tool_transport::attach_env(&mut cmd, &_tool_transport);
         // Own process group: cancel / post-result timeout kills the CLI and
         // everything it started (tool shells, MCP servers, workflow agents)
         // together via `crate::process::spawn_in_process_group` (PGID + ETXTBSY retry).

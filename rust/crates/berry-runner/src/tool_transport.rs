@@ -64,6 +64,52 @@ impl ToolTransportHandle {
     }
 }
 
+/// Spawn a turn-scoped `0600` short-path Unix `ToolTransport` when the turn
+/// carries a Hub session/bot token and `BERRY_HUB_URL` is configured.
+/// Dropping the returned handle cleans up the listener and socket file.
+pub fn maybe_spawn_for_turn(ctx: &crate::adapter::TurnContext) -> Option<ToolTransportHandle> {
+    #[cfg(unix)]
+    {
+        let hub_origin = crate::bot_launch::hub_url().filter(|h| !h.is_empty())?;
+        let session_token = ctx
+            .bot
+            .as_ref()
+            .map(|b| b.tool_token.as_str())
+            .or_else(|| ctx.tools.as_ref().map(|t| t.tool_token.as_str()))
+            .filter(|t| !t.is_empty())?
+            .to_string();
+        let cfg = ToolTransportConfig {
+            session_id: ctx.session_id.clone(),
+            hub_origin: hub_origin.to_string(),
+            session_token,
+            cwd: ctx.cwd.clone(),
+        };
+        match spawn_unix_tool_transport(cfg) {
+            Ok(handle) => Some(handle),
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    session_id = %ctx.session_id,
+                    "failed to start BERRY_TOOL_SOCK proxy; continuing without socket transport"
+                );
+                None
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = ctx;
+        None
+    }
+}
+
+/// Inject `BERRY_TOOL_SOCK` into a child command when a transport handle is active.
+pub fn attach_env(cmd: &mut tokio::process::Command, handle: &Option<ToolTransportHandle>) {
+    if let Some(h) = handle {
+        cmd.env("BERRY_TOOL_SOCK", h.socket_path());
+    }
+}
+
 impl Drop for ToolTransportHandle {
     fn drop(&mut self) {
         self.task.abort();

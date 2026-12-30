@@ -49,6 +49,9 @@ impl GatewayState {
             .filter(|token| !token.is_empty());
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(std::time::Duration::from_secs(15))
+            .pool_idle_timeout(std::time::Duration::from_secs(90))
+            .read_timeout(std::time::Duration::from_secs(180))
             .build()
             .map_err(|err| format!("model gateway http client: {err}"))?;
         Ok(Self {
@@ -231,13 +234,24 @@ fn candidate_tokens(headers: &HeaderMap, uri: &Uri) -> Vec<String> {
     tokens
 }
 
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 fn authorized(state: &GatewayState, headers: &HeaderMap, uri: &Uri) -> bool {
     let Some(expected) = state.token.as_deref() else {
         return true;
     };
     candidate_tokens(headers, uri)
         .iter()
-        .any(|token| token.as_str() == expected)
+        .any(|token| constant_time_eq(token.as_bytes(), expected.as_bytes()))
 }
 
 fn kind_for(status: StatusCode) -> &'static str {
