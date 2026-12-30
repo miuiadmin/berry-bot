@@ -486,10 +486,12 @@ impl CallRecord {
                 | "gateway-stream-idle-timeout"
                 | "gateway-stream-failed"
                 | "gateway-address"
-        ) || row.status.is_some_and(|status| status >= 500);
+        ) || row
+            .status
+            .is_some_and(|status| status == 429 || status >= 500);
         let is_success = row
             .status
-            .is_some_and(|status| (200..500).contains(&status))
+            .is_some_and(|status| (200..500).contains(&status) && status != 429)
             || row.outcome == "ok";
         if is_failure {
             self.breaker

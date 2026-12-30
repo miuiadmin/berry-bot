@@ -389,6 +389,56 @@ async fn mcp_gateway_rejects_forged_headers_cross_namespace_and_tool_token_escal
     let replay_body: serde_json::Value = replay.json().await.unwrap();
     assert_eq!(replay_body["error"]["code"], "ticket_expired");
 
+    // 5d. Berry 2.1 `2.1-W2-01`: Pure CLI-First `GET /api/v1/tools/catalog` &
+    //     `POST /api/v1/tools/call` with two-phase `202 pending_approval` + `argsSha256`.
+    let cat: serde_json::Value = client
+        .get(hub.url("/api/v1/tools/catalog"))
+        .bearer_auth(session_tok)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(cat["sessionKind"], "Ordinary");
+    assert!(
+        cat["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == "list_peers")
+    );
+
+    let pending_res = client
+        .post(hub.url("/api/v1/tools/call"))
+        .bearer_auth(session_tok)
+        .json(&json!({"tool": "spawn_peer", "args": {"message": "hello"}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(pending_res.status(), StatusCode::ACCEPTED);
+    let pending_body: serde_json::Value = pending_res.json().await.unwrap();
+    assert_eq!(pending_body["status"], "pending_approval");
+    assert!(
+        pending_body["approvalId"]
+            .as_str()
+            .unwrap()
+            .starts_with("appr_")
+    );
+    assert_eq!(pending_body["argsSha256"].as_str().unwrap().len(), 64);
+
+    // Auto-approved tool (`list_peers`) succeeds directly with 200 `{status: "ok"}`.
+    let ok_res = client
+        .post(hub.url("/api/v1/tools/call"))
+        .bearer_auth(session_tok)
+        .json(&json!({"tool": "list_peers", "args": {}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok_res.status(), StatusCode::OK);
+    let ok_body: serde_json::Value = ok_res.json().await.unwrap();
+    assert_eq!(ok_body["status"], "ok");
+
     // 6. Real server-side approval granted by human allows inspect_peer ONCE, then consumes grant,
     //    AND ns-one session token still CANNOT inspect ns-two session (namespace isolation).
     let grant_res = client

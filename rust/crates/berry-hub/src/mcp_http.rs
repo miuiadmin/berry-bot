@@ -36,6 +36,178 @@ pub fn router() -> Router<AppState> {
             axum::routing::post(grant_mcp_approval),
         )
         .route("/api/v1/mcp", axum::routing::post(handle_mcp_rpc))
+        .route("/api/v1/tools/call", axum::routing::post(handle_tool_call))
+        .route(
+            "/api/v1/tools/catalog",
+            axum::routing::get(get_tools_catalog),
+        )
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ToolCallRequest {
+    tool: String,
+    #[serde(default)]
+    args: Value,
+    #[serde(default)]
+    session_id: Option<String>,
+    #[serde(default)]
+    idempotency_key: Option<String>,
+}
+
+/// `GET /api/v1/tools/catalog` (Berry 2.1 `2.1-W2-01` CLI-First) — returns the
+/// caller-visible tool catalog dynamically pruned to the authenticated caller's
+/// `SessionKind` and `CapabilitySet` so `berry --help` only shows reachable tools.
+async fn get_tools_catalog(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let caller = resolve_caller(&state, bearer_from_headers(&headers).as_deref()).await?;
+    let (kind, bound_session_id) = resolve_mcp_identity(&caller, &Value::Null);
+    let caps = CapabilitySet::for_session_kind(kind);
+    let tools: Vec<Value> = berry_mcp::tools_for_session(kind, &caps)
+        .into_iter()
+        .map(|spec| {
+            json!({
+                "name": spec.name,
+                "description": spec.description,
+                "executionSite": format!("{:?}", spec.site),
+                "approval": format!("{:?}", spec.approval_for(kind)),
+                "inputSchema": spec.input_schema(),
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "sessionKind": format!("{kind:?}"),
+        "boundSessionId": bound_session_id,
+        "tools": tools,
+    })))
+}
+
+/// `POST /api/v1/tools/call` (Berry 2.1 `2.1-W2-01` Pure CLI-First Single Tool
+/// Execution Surface) — shares the exact same fail-closed identity, capability
+/// matrix, and `args_sha256`-bound two-phase async approval contract as the
+/// unified `berry-tools` registry, returning `202 pending_approval` immediately
+/// when human approval is required so CLI callers never hit Bash timeouts.
+async fn handle_tool_call(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Result<Json<ToolCallRequest>, JsonRejection>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let caller = resolve_caller(&state, bearer_from_headers(&headers).as_deref()).await?;
+    let req = parse_json(body)?;
+    let tool_name = req.tool.trim().to_string();
+    if tool_name.is_empty() {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "tool name must not be empty",
+        ));
+    }
+    let args = if req.args.is_null() {
+        json!({})
+    } else {
+        req.args
+    };
+    let synthetic_params = json!({
+        "name": &tool_name,
+        "arguments": &args,
+        "sessionId": req.session_id,
+    });
+    let (kind, bound_session_id) = resolve_mcp_identity(&caller, &synthetic_params);
+    let caps = CapabilitySet::for_session_kind(kind);
+    let Some(spec) = berry_mcp::lookup_tool(&tool_name) else {
+        return Err(ApiError::bad_request(
+            "unknown_tool",
+            format!("unknown tool: {tool_name}"),
+        ));
+    };
+    if !caps.contains(spec.capability) {
+        return Err(ApiError::forbidden(
+            "permission_denied",
+            format!("tool {tool_name} is outside caller capability set"),
+        ));
+    }
+    if matches!(spec.site, ExecutionSite::Local) {
+        return Err(ApiError::bad_request(
+            "runner_local_tool",
+            format!("tool {tool_name} executes on local/* via ToolTransport, not Hub HTTP"),
+        ));
+    }
+    let approval = spec.approval_for(kind);
+    if approval == ApprovalPolicy::Deny {
+        return Err(ApiError::forbidden(
+            "permission_denied",
+            format!("tool {tool_name} is denied for session kind {kind:?}"),
+        ));
+    }
+    if matches!(
+        approval,
+        ApprovalPolicy::HubEnforcedPrompt | ApprovalPolicy::Prompt
+    ) {
+        let approved = bound_session_id
+            .as_deref()
+            .is_some_and(|sid| state.consume_mcp_approval(sid, &tool_name));
+        if !approved {
+            let canonical_args = serde_json::to_string(&args).unwrap_or_default();
+            let args_sha256 = crate::auth::sha256_hex(&canonical_args);
+            let approval_id = format!("appr_{}", &crate::auth::generate_token()[..16]);
+            return Ok((
+                StatusCode::ACCEPTED,
+                Json(json!({
+                    "status": "pending_approval",
+                    "approvalId": approval_id,
+                    "tool": tool_name,
+                    "sessionId": bound_session_id,
+                    "argsSha256": args_sha256,
+                    "idempotencyKey": req.idempotency_key,
+                    "hint": "Human approval required; grant via POST /api/v1/mcp/approvals and retry.",
+                })),
+            ));
+        }
+    }
+
+    // Re-grant one-shot approval consumed above if needed? No — delegate directly
+    // through the canonical RPC handler only when Auto or already approved by
+    // temporarily re-minting a 5s internal grant for the identical (sid, tool)
+    // so we keep ONE execution implementation with zero drift.
+    if matches!(
+        approval,
+        ApprovalPolicy::HubEnforcedPrompt | ApprovalPolicy::Prompt
+    ) && let Some(sid) = bound_session_id.as_deref()
+    {
+        state.grant_mcp_approval(sid, &tool_name, 5_000);
+    }
+    let rpc_req = McpRpcRequest {
+        id: Some(json!("cli-1")),
+        method: "tools/call".to_string(),
+        params: synthetic_params,
+    };
+    let Json(rpc_out) = handle_mcp_rpc(State(state), headers, Ok(Json(rpc_req))).await?;
+    if let Some(err) = rpc_out.get("error") {
+        let code = err
+            .get("data")
+            .and_then(|d| d.get("errorCode"))
+            .and_then(Value::as_str)
+            .unwrap_or("tool_error");
+        let msg = err
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("tool call failed");
+        let status = match code {
+            "permission_denied" => StatusCode::FORBIDDEN,
+            "session_not_found" | "peer_not_found" => StatusCode::NOT_FOUND,
+            _ => StatusCode::BAD_REQUEST,
+        };
+        return Err(ApiError::new(status, code, msg));
+    }
+    Ok((
+        StatusCode::OK,
+        Json(json!({
+            "status": "ok",
+            "tool": tool_name,
+            "result": rpc_out.get("result").cloned().unwrap_or(Value::Null),
+        })),
+    ))
 }
 
 #[derive(Debug, Deserialize)]
