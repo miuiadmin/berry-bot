@@ -1217,6 +1217,7 @@ mod tests {
     use super::*;
     use berry_protocol::{
         CatalogSourceClaude, CatalogSourceDsh, MachineClaude, MachineDsh, MachineDshRoute,
+        ModelCatalogSource,
     };
     use berry_store::CatalogMachineRow;
     use serde_json::json;
