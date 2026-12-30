@@ -91,14 +91,10 @@ impl PluginCapabilities {
             return true;
         }
         let own_net: BTreeSet<&str> = self.net_egress.iter().map(String::as_str).collect();
-        if other
+        other
             .net_egress
             .iter()
             .any(|n| !own_net.contains(n.as_str()))
-        {
-            return true;
-        }
-        false
     }
 }
 
