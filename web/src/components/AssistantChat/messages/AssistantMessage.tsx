@@ -80,6 +80,7 @@ export const HappyAssistantMessage = memo(function HappyAssistantMessage() {
     const messageModel = useAuiState(({ message }) => (message.metadata.custom as Partial<HappyChatMessageMetadata> | undefined)?.model)
     const turnCount = useAuiState(({ message }) => (message.metadata.custom as Partial<HappyChatMessageMetadata> | undefined)?.turnCount)
     const roundSummary = useAuiState(({ message }) => (message.metadata.custom as Partial<HappyChatMessageMetadata> | undefined)?.roundSummary)
+    const workHeader = useAuiState(({ message }) => (message.metadata.custom as Partial<HappyChatMessageMetadata> | undefined)?.workHeader)
 
     // The first token has no timestamp or actions yet. Render just the live
     // status in the runtime's temporary slot, never a synthetic message.
@@ -131,6 +132,7 @@ export const HappyAssistantMessage = memo(function HappyAssistantMessage() {
                         components={MESSAGE_PART_COMPONENTS}
                         rootRef={rootRef}
                         expandForTarget={expandPartsForTarget}
+                        workHeader={workHeader}
                     />}
             <MessageActions
                 align="start"

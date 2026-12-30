@@ -1082,3 +1082,106 @@ html[data-theme="oled"] .shiki span:not([data-line-number]) {
     transition: none;
   }
 }
+
+/* ── ZCode-style streaming / reasoning / tool-call motion ─────────────────── */
+
+@keyframes zcode-gradient-flow {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+.animated-gradient-text {
+  display: inline-block;
+  background: linear-gradient(
+    90deg,
+    var(--animated-gradient-text-strong, var(--app-fg)) 0%,
+    var(--animated-gradient-text-strong, var(--app-fg)) 34%,
+    var(--animated-gradient-text-soft, color-mix(in srgb, var(--app-fg) 24%, transparent)) 50%,
+    var(--animated-gradient-text-strong, var(--app-fg)) 66%,
+    var(--animated-gradient-text-strong, var(--app-fg)) 100%
+  );
+  background-size: 300% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: zcode-gradient-flow 4s linear infinite;
+  will-change: background-position;
+}
+
+.animated-gradient-text-foreground {
+  --animated-gradient-text-strong: var(--app-fg);
+  --animated-gradient-text-soft: color-mix(in srgb, var(--app-fg) 24%, transparent);
+}
+
+.animated-gradient-text-subtle {
+  --animated-gradient-text-strong: var(--app-hint);
+  --animated-gradient-text-soft: color-mix(in srgb, var(--app-hint) 24%, transparent);
+}
+
+@keyframes zcode-stream-text-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+[data-zcode-stream-animate="true"] {
+  animation: zcode-stream-text-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Streaming Markdown reveal: DOM text is complete from the first frame; only
+ * opacity runs on new units. */
+[data-zcode-reveal] {
+  transition: opacity 300ms ease-out var(--zcode-reveal-delay, 0ms);
+}
+
+@starting-style {
+  [data-zcode-reveal="new"] {
+    opacity: 0;
+  }
+}
+
+.zcode-collapse-panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 300ms ease-in-out;
+}
+
+.zcode-collapse-panel[data-open] {
+  grid-template-rows: 1fr;
+}
+
+.zcode-collapse-panel > .zcode-collapse-inner {
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 300ms ease-in-out;
+  min-height: 0;
+}
+
+.zcode-collapse-panel[data-open] > .zcode-collapse-inner {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animated-gradient-text {
+    animation: none;
+  }
+
+  [data-zcode-stream-animate="true"],
+  [data-zcode-reveal] {
+    animation: none;
+    transition: none;
+  }
+
+  .zcode-collapse-panel,
+  .zcode-collapse-panel > .zcode-collapse-inner {
+    transition: none;
+  }
+}

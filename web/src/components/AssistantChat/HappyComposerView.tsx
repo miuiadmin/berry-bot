@@ -52,6 +52,7 @@ import { useComposerEnterBehavior } from '@/hooks/useComposerEnterBehavior'
 import { FloatingOverlay } from '@/components/ChatInput/FloatingOverlay'
 import { Autocomplete } from '@/components/ChatInput/Autocomplete'
 import { StatusBar, type StatusBarInputTranslation } from '@/components/AssistantChat/StatusBar'
+import { ComposerStatusCapsules } from '@/components/AssistantChat/ComposerStatusCapsules'
 import {
     ComposerButtons,
     UnifiedButton,
@@ -1157,6 +1158,11 @@ export function useHappyComposerView(ctx: any) {
             <div className={innerClassName}>
                 <ComposerPrimitive.Root className={rootClassName} onSubmit={handleSubmit}>
                     {overlays}
+
+                    <ComposerStatusCapsules
+                        todos={props.composerTodos}
+                        fileChanges={props.composerFileChanges}
+                    />
 
                     <StatusBar
                         active={active}

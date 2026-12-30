@@ -32,6 +32,14 @@ export type AggregatedAssistantMeta = {
     roundSummary?: RoundSummary
 }
 
+/** ZCode-style work header carried by the first block of an assistant response group. */
+export type TurnWorkHeader = {
+    startedAt: number | null
+    endedAt: number | null
+    durationMs?: number
+    running: boolean
+}
+
 export type HappyChatMessageMetadata = {
     kind: 'user' | 'assistant' | 'tool' | 'event' | 'cli-output' | 'codex-review' | 'compact-summary' | 'system-note'
     status?: HappyMessageStatus
@@ -60,6 +68,8 @@ export type HappyChatMessageMetadata = {
      * per-message footer is rendered unchanged.
      */
     turnCount?: number
+    /** ZCode-style 'Working for / Worked for' header for a joined assistant group. */
+    workHeader?: TurnWorkHeader
     /** Raw Berry Bot message ids represented by this rendered assistant-ui card. */
     sourceMessageIds?: string[]
 }
@@ -363,6 +373,89 @@ export function aggregateResponseGroups(
 
     flush()
     return aggregates
+}
+
+function blockHasWork(block: VisibleChatBlock): boolean {
+    return block.kind === 'agent-reasoning' || block.kind === 'tool-group' || block.kind === 'tool-call'
+}
+
+/**
+ * Compute one work header per assistant response group that actually contains
+ * reasoning/tool work. Header data rides on the group's first block; when
+ * assistant-ui joins the group into one message its metadata survives.
+ */
+export function computeTurnWorkHeaders(
+    blocks: readonly VisibleChatBlock[],
+    isRunning: boolean,
+    activeTurnStartedAt: number | null,
+): Map<string, TurnWorkHeader> {
+    type Group = {
+        firstId: string
+        startedAt: number | null
+        endedAt: number | null
+        hasWork: boolean
+        durationMs?: number
+    }
+    const groups: Group[] = []
+    let current: Group | null = null
+    let latestUserInvokedAt: number | null = null
+    const flush = () => {
+        if (current) groups.push(current)
+        current = null
+    }
+    for (const block of blocks) {
+        if (visibleBlockRole(block) !== 'assistant') {
+            flush()
+            if (block.kind === 'user-text') latestUserInvokedAt = block.invokedAt ?? null
+            continue
+        }
+        const timestamp = getBlockPresentationTimestamp(block)
+        if (!current) {
+            current = {
+                firstId: block.id,
+                startedAt: latestUserInvokedAt ?? block.invokedAt ?? block.createdAt,
+                endedAt: timestamp,
+                hasWork: false,
+            }
+        }
+        current.endedAt = Math.max(current.endedAt ?? 0, timestamp)
+        if (blockHasWork(block)) current.hasWork = true
+        const durationCandidate = block.kind === 'tool-group'
+            ? block.roundSummary?.durationMs
+            : (block as { durationMs?: number; roundSummary?: RoundSummary }).roundSummary?.durationMs
+                ?? (block as { durationMs?: number }).durationMs
+        if (typeof durationCandidate === 'number' && Number.isFinite(durationCandidate)) {
+            current.durationMs = current.durationMs === undefined
+                ? durationCandidate
+                : Math.max(current.durationMs, durationCandidate)
+        }
+    }
+    flush()
+    const headers = new Map<string, TurnWorkHeader>()
+    for (let index = 0; index < groups.length; index += 1) {
+        const group = groups[index]!
+        if (!group.hasWork) continue
+        let running = false
+        if (isRunning) {
+            if (activeTurnStartedAt !== null) {
+                running = (group.endedAt ?? 0) >= activeTurnStartedAt
+                    || (group.startedAt ?? 0) >= activeTurnStartedAt
+            } else {
+                running = index === groups.length - 1
+            }
+        }
+        let durationMs = group.durationMs
+        if (durationMs === undefined && group.startedAt !== null && group.endedAt !== null && group.endedAt >= group.startedAt) {
+            durationMs = group.endedAt - group.startedAt
+        }
+        headers.set(group.firstId, {
+            startedAt: group.startedAt,
+            endedAt: group.endedAt,
+            durationMs,
+            running,
+        })
+    }
+    return headers
 }
 
 export type BlockWithThreadMessageId = {
@@ -1032,6 +1125,10 @@ export function useHappyRuntime(props: {
             assistantBlockSignatures
         )
     const isRunningForMessages = isRunning && !waitingForAssistantOutput
+    const workHeaders = useMemo(
+        () => computeTurnWorkHeaders(props.blocks, isRunningForMessages, props.session.activeTurnStartedAt ?? null),
+        [props.blocks, isRunningForMessages, props.session.activeTurnStartedAt]
+    )
 
     // Compute response-group aggregates once per block list so we can
     // inject the summed metadata onto each group's first visible block.
@@ -1071,7 +1168,8 @@ export function useHappyRuntime(props: {
             )
             const aggregate = aggregates.get(block.id)
             const sourceMessageIds = sourceMessageIdsByBlock.get(block)
-            if (!aggregate && (!sourceMessageIds || sourceMessageIds.length === 0)) return message
+            const workHeader = workHeaders.get(block.id)
+            if (!aggregate && !workHeader && (!sourceMessageIds || sourceMessageIds.length === 0)) return message
             const existing = message.metadata?.custom as HappyChatMessageMetadata | undefined
             return {
                 ...message,
@@ -1079,6 +1177,7 @@ export function useHappyRuntime(props: {
                     ...message.metadata,
                     custom: {
                         ...(existing ?? { kind: 'assistant' }),
+                        ...(workHeader ? { workHeader } : {}),
                         ...(aggregate ? {
                             usage: aggregate.usage,
                             model: aggregate.model,
@@ -1092,7 +1191,7 @@ export function useHappyRuntime(props: {
                 }
             }
         },
-        [aggregates, responseGroupTimestamps, sourceMessageIdsByBlock]
+        [aggregates, responseGroupTimestamps, sourceMessageIdsByBlock, workHeaders]
     )
 
     // Use cached message converter for performance optimization

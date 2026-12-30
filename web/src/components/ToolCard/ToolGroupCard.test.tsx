@@ -108,21 +108,17 @@ describe('ToolGroupCard', () => {
         cleanup()
     })
 
-    it('renders a collapsed target-first header', () => {
-        const view = renderCard(makeGroup())
+    it('renders a collapsed ZCode-style summary row', () => {
+        renderCard(makeGroup())
 
-        expect(screen.getByRole('button', { name: /inspect a\.ts/i })).toHaveAttribute('aria-expanded', 'false')
-        expect(screen.getByText('Run 1 · Read 1')).toBeInTheDocument()
-        expect(screen.getByText('Actions 2')).toBeInTheDocument()
-        expect(screen.getByText('Actions 2')).toHaveClass('inline-flex', 'sm:hidden')
-        expect(screen.getByText('Run 1 · Read 1')).toHaveClass('hidden', 'sm:inline-flex')
-        expect(screen.queryByText('2 actions')).not.toBeInTheDocument()
-        expect(screen.getByText('Run 1 · Read 1')).toHaveClass('text-xs', 'font-normal', 'text-[var(--app-hint)]')
-        expect(within(view.container).getByTestId('tool-group-card-header')).toHaveClass('px-3', 'pt-2', 'pb-2')
+        const toggle = screen.getByTestId('tool-group-card-header')
+        expect(toggle).toHaveAttribute('aria-expanded', 'false')
+        expect(toggle).toHaveAttribute('aria-label', 'Explored 1 item, Ran 1 command')
+        expect(screen.getByText('Explored 1 item, Ran 1 command')).toBeInTheDocument()
         expect(screen.queryByText('src/a.ts')).not.toBeInTheDocument()
         expect(screen.queryByText('bun test')).not.toBeInTheDocument()
-
-        expect(view.container.innerHTML).toContain('bg-[var(--app-tool-group-bg)]')
+        // chevron starts hidden until hover/focus (ZCode summary row)
+        expect(toggle.querySelector('svg[data-state="closed"]')).toHaveClass('opacity-0')
     })
 
     it('derives completed group wall-clock timing from the earliest start and latest finish', () => {
@@ -141,34 +137,27 @@ describe('ToolGroupCard', () => {
         })
     })
 
-    it('shows group start, live duration, and a spinner while collapsed and running', () => {
-        const startedAt = Date.now() - 5_000
+    it('sweeps the summary text and uses present-tense counts while the group runs', () => {
         const completed = makeToolBlock('read-1', 'Read')
-        completed.tool.startedAt = startedAt
-        completed.tool.completedAt = startedAt + 1_000
+        completed.tool.startedAt = 1_000
+        completed.tool.completedAt = 1_500
         const running = makeToolBlock('bash-1', 'Bash')
         running.tool.state = 'running'
-        running.tool.startedAt = startedAt + 1_000
+        running.tool.startedAt = 1_500
         running.tool.completedAt = null
 
-        const group = makeGroup({
+        renderCard(makeGroup({
             tools: [completed, running],
             summary: {
                 ...makeGroup().summary,
                 runningCount: 1,
             },
-        })
-        const view = renderCard(group)
+        }))
 
-        expect(screen.getByText(/5\.0s|6\.0s/)).toBeInTheDocument()
-        expect(screen.queryByText('Started')).not.toBeInTheDocument()
-        expect(screen.queryByText('Finished')).not.toBeInTheDocument()
-        expect(screen.getByText(/5\.0s|6\.0s/).parentElement).toHaveClass('items-center')
-        expect(screen.getByText(/5\.0s|6\.0s/).parentElement).toHaveClass('shrink-0')
-        expect(within(view.container).getByLabelText('Running')).toBeInTheDocument()
+        expect(screen.getByText('Explore 1 item, Run 1 command')).toHaveClass('animated-gradient-text')
     })
 
-    it('shows only the duration in the collapsed header after every tool finishes', () => {
+    it('uses past-tense summary after every tool finishes, without a header clock', () => {
         const startedAt = Date.now() - 4_000
         const first = makeToolBlock('read-1', 'Read')
         first.tool.startedAt = startedAt
@@ -179,42 +168,62 @@ describe('ToolGroupCard', () => {
 
         renderCard(makeGroup({ tools: [first, second] }))
 
-        expect(screen.getByText('4.0s')).toBeInTheDocument()
-        expect(screen.queryByText('Started')).not.toBeInTheDocument()
-        expect(screen.queryByText('Finished')).not.toBeInTheDocument()
-        expect(screen.getByText('4.0s').parentElement).toHaveClass('items-center')
-        expect(screen.getByText('4.0s').parentElement).toHaveClass('shrink-0')
+        expect(screen.getByText('Explored 1 item, Ran 1 command')).toBeInTheDocument()
+        expect(screen.queryByText('4.0s')).not.toBeInTheDocument()
     })
 
-    it('expands to show compact rows and opens a detail dialog per row', async () => {
+    it('expands flat rows with a guide line and opens details inline per row', () => {
         const view = renderCard(makeGroup())
-        const groupToggle = within(view.container).getByRole('button', { name: /inspect a\.ts/i })
+        const groupToggle = screen.getByTestId('tool-group-card-header')
 
-        expect(view.container.querySelector('svg[data-state="closed"]')).toBeInTheDocument()
         fireEvent.click(groupToggle)
         expect(groupToggle).toHaveAttribute('aria-expanded', 'true')
         expect(view.container.querySelector('svg[data-state="open"]')).toBeInTheDocument()
-        expect(screen.getByText('Run 1 · Read 1')).toBeInTheDocument()
-        expect(screen.queryByText('2 actions')).not.toBeInTheDocument()
         expect(screen.getByText('src/a.ts')).toBeInTheDocument()
         expect(screen.getByText('bun test')).toBeInTheDocument()
+        expect(view.container.querySelector('[data-testid="tool-group-collapse"]')).toHaveClass('zcode-collapse-panel')
 
-        const firstRowButton = within(view.container)
-            .getAllByRole('button')
-            .find((button) => button !== groupToggle)
+        const row = screen.getByTestId('tool-row-read-1')
+        expect(row).toHaveTextContent('Read')
+        expect(row).toHaveTextContent('src/a.ts')
+        expect(screen.queryByTestId('tool-inline-detail')).not.toBeInTheDocument()
+        fireEvent.click(row)
+        expect(row).toHaveAttribute('aria-expanded', 'true')
+        const detail = screen.getByTestId('tool-inline-detail')
+        expect(within(detail).getAllByText('Input').length).toBeGreaterThan(0)
+        expect(within(detail).getAllByText('Result').length).toBeGreaterThan(0)
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 
-        expect(firstRowButton).toBeDefined()
-        fireEvent.click(firstRowButton!)
+        fireEvent.click(row)
+        expect(screen.queryByTestId('tool-inline-detail')).not.toBeInTheDocument()
+    })
 
-        await waitFor(() => {
-            expect(screen.getByRole('dialog')).toBeInTheDocument()
+    it('shows a ZCode command preview with three-line truncation and expand command control', () => {
+        const command = Array.from({ length: 8 }, (_, index) => `line-${index + 1}`).join('\n')
+        const group = makeGroup({
+            tools: [
+                makeToolBlock('bash-1', 'Bash', { command }),
+                makeToolBlock('bash-2', 'Bash', { command: 'echo ok' }),
+            ],
+            summary: {
+                ...makeGroup().summary,
+                countsByKind: { read: 0, search: 0, command: 2, mutation: 0, web: 0, other: 0 },
+            },
         })
-        const dialog = screen.getByRole('dialog')
-        expect(screen.getAllByText('src/a.ts')[0]).toBeInTheDocument()
-        expect(within(dialog).getAllByText('Input').length).toBeGreaterThan(0)
-        expect(within(dialog).getAllByText('Result').length).toBeGreaterThan(0)
-        expect(within(dialog).getByRole('heading').parentElement).toHaveClass('text-left')
-        expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveClass('top-2')
+        renderCard(group)
+        fireEvent.click(screen.getByTestId('tool-group-card-header'))
+        const row = screen.getByTestId('tool-row-bash-1')
+        const scrollHeightSpy = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(200)
+        const clientHeightSpy = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(60)
+        fireEvent.click(row)
+        const preview = screen.getByTestId('zcode-command-preview')
+        expect(preview).toHaveTextContent('$')
+        expect(preview).toHaveTextContent('line-1')
+        const expand = screen.getByRole('button', { name: /Show full command/i })
+        fireEvent.click(expand)
+        expect(preview.className).toContain('max-h-[10lh]')
+        scrollHeightSpy.mockRestore()
+        clientHeightSpy.mockRestore()
     })
 
     it('shows structured Codex exploration actions by default without a generic action count', () => {
@@ -238,7 +247,7 @@ describe('ToolGroupCard', () => {
                 }]
             })
         ]
-        const view = renderCard(makeGroup({
+        renderCard(makeGroup({
             tools,
             defaultOpen: true,
             presentationMode: 'codex-exploration',
@@ -256,7 +265,7 @@ describe('ToolGroupCard', () => {
             }
         }))
 
-        expect(within(view.container).getByRole('button', { name: /^explored\b/i })).toHaveAttribute('aria-expanded', 'true')
+        expect(within(document.body).getByRole('button', { name: /^explored\b/i })).toHaveAttribute('aria-expanded', 'true')
         expect(screen.getByText('Read')).toBeInTheDocument()
         expect(screen.getByText('package.json')).toBeInTheDocument()
         expect(screen.getByText('Search')).toBeInTheDocument()
@@ -264,9 +273,9 @@ describe('ToolGroupCard', () => {
         expect(screen.queryByText('2 actions')).not.toBeInTheDocument()
     })
 
-    it('uses a neutral header for all-generic tool groups without duplicate counters', () => {
+    it('summarizes all-generic tool groups without duplicate counters', () => {
         const tools = Array.from({ length: 25 }, (_, index) => makeToolBlock(`tool-${index + 1}`, 'Tool', { name: `Tool ${index + 1}` }))
-        const view = renderCard(makeGroup({
+        renderCard(makeGroup({
             tools,
             summary: {
                 totalTools: tools.length,
@@ -289,67 +298,25 @@ describe('ToolGroupCard', () => {
             },
         }))
 
-        expect(screen.getByRole('button', { name: /tool activity/i })).toBeInTheDocument()
-        expect(screen.getByText('25 actions')).toBeInTheDocument()
-        expect(screen.queryByText('Use tool +24')).not.toBeInTheDocument()
-        expect(screen.queryByText('Tool 25')).not.toBeInTheDocument()
-
-        fireEvent.click(within(view.container).getByRole('button', { name: /tool activity/i }))
-
-        expect(screen.getAllByText('Tool').length).toBeGreaterThan(0)
+        const toggle = screen.getByTestId('tool-group-card-header')
+        expect(toggle).toHaveAttribute('aria-label', 'Tool 25')
+        expect(screen.getByText('Tool 25')).toBeInTheDocument()
+        fireEvent.click(toggle)
+        expect(screen.getByTestId('tool-row-tool-1')).toHaveTextContent('Completed')
         expect(screen.getByText('Tool 1')).toBeInTheDocument()
     })
 
     it('auto-loads older history after expand when the group is incomplete', async () => {
-        const loadOlder = vi.fn()
-
-        function Harness() {
-            const loadOlderMessagesPreservingScroll = useCallback(async () => {
-                loadOlder()
-                return 'terminal-stop' as const
-            }, [])
-
-            return (
-                <I18nProvider>
-                    <HappyChatProvider value={{
-                        api: {} as never,
-                        sessionId: 'session-1',
-                        metadata: { path: 'repo', host: 'local' },
-                        terminalToolDisplayMode: 'detailed',
-                        showSessionSummaryInChat: false,
-                        disabled: false,
-                        onRefresh: vi.fn(),
-                        hasMoreMessages: true,
-                        isSyncingTail: false,
-                        isLoadingMoreMessages: false,
-                        loadOlderMessagesPreservingScroll,
-                    }}>
-                        <ToolGroupCard
-                            block={makeGroup({
-                                id: 'tool-group:bash-1',
-                                historyState: 'needs-older-history',
-                                needsOlderHistory: true,
-                            })}
-                            metadata={{ path: 'repo', host: 'local' }}
-                        />
-                    </HappyChatProvider>
-                </I18nProvider>
-            )
-        }
-
-        const view = render(<Harness />)
-        const groupToggle = within(view.container).getByRole('button', { name: /inspect a\.ts/i })
-
+        const loadOlder = vi.fn(async () => 'terminal-stop' as const)
+        renderCard(makeGroup({
+            id: 'tool-group:bash-1',
+            historyState: 'needs-older-history',
+            needsOlderHistory: true,
+        }), { loadOlder, hasMore: true })
+        const groupToggle = screen.getByTestId('tool-group-card-header')
         fireEvent.click(groupToggle)
-
-        await waitFor(() => {
-            expect(loadOlder).toHaveBeenCalledTimes(1)
-        })
-        await waitFor(() => {
-            expect(screen.getByText('Earlier tool activity is unavailable.')).toBeInTheDocument()
-        })
-        await new Promise((resolve) => setTimeout(resolve, 300))
-        expect(loadOlder).toHaveBeenCalledTimes(1)
+        await waitFor(() => expect(loadOlder).toHaveBeenCalledTimes(1))
+        await waitFor(() => expect(screen.getByText('Earlier tool activity is unavailable.')).toBeInTheDocument())
     })
 
     it('waits for tail synchronization after a transient stop, then retries', async () => {
@@ -397,8 +364,8 @@ describe('ToolGroupCard', () => {
             )
         }
 
-        const view = render(<Harness />)
-        fireEvent.click(within(view.container).getByRole('button', { name: /inspect a\.ts/i }))
+        render(<Harness />)
+        fireEvent.click(screen.getByTestId('tool-group-card-header'))
 
         await waitFor(() => {
             expect(loadOlder).toHaveBeenCalledTimes(1)
@@ -466,17 +433,10 @@ describe('ToolGroupCard', () => {
             )
         }
 
-        const view = render(<Harness />)
-        const groupToggle = within(view.container).getByRole('button', { name: /inspect a\.ts/i })
-
-        fireEvent.click(groupToggle)
-
-        await waitFor(() => {
-            expect(loadCount).toBe(2)
-        })
-        await waitFor(() => {
-            expect(screen.getByText('Earlier tool activity is unavailable.')).toBeInTheDocument()
-        })
+        render(<Harness />)
+        fireEvent.click(screen.getByTestId('tool-group-card-header'))
+        await waitFor(() => expect(loadCount).toBe(2))
+        await waitFor(() => expect(screen.getByText('Earlier tool activity is unavailable.')).toBeInTheDocument())
     })
 
     it('waits for an in-flight thread pagination to finish before retrying hydration', async () => {
@@ -523,23 +483,14 @@ describe('ToolGroupCard', () => {
             )
         }
 
-        const view = render(<Harness />)
-        const groupToggle = within(view.container).getByRole('button', { name: /inspect a\.ts/i })
-
-        fireEvent.click(groupToggle)
-
+        render(<Harness />)
+        fireEvent.click(screen.getByTestId('tool-group-card-header'))
         expect(loadOlder).not.toHaveBeenCalled()
         expect(screen.queryByText('Earlier tool activity is unavailable.')).not.toBeInTheDocument()
-
         await act(async () => {
             releaseThreadLoad?.()
         })
-
-        await waitFor(() => {
-            expect(loadOlder).toHaveBeenCalledTimes(1)
-        })
-        await waitFor(() => {
-            expect(screen.getByText('Earlier tool activity is unavailable.')).toBeInTheDocument()
-        })
+        await waitFor(() => expect(loadOlder).toHaveBeenCalledTimes(1))
+        await waitFor(() => expect(screen.getByText('Earlier tool activity is unavailable.')).toBeInTheDocument())
     })
 })

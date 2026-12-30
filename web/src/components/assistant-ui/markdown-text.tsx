@@ -54,6 +54,7 @@ import {
 export { classifyScheme, denyOnlyTransform, isExternalHttpHref } from '@/lib/markdown-uri-policy'
 
 import type { MarkdownTextPrimitiveProps } from '@assistant-ui/react-markdown'
+import { rehypeStreamingReveal } from '@/lib/rehype-streaming-reveal'
 
 // Session file being previewed; relative links/images resolve against its directory.
 // fileSearch carries the preview's browsing context (origin/tab/query) so Back still returns to it.
@@ -1235,7 +1236,11 @@ export function MarkdownText({ smooth }: { smooth?: boolean } = {}) {
         && !REFERENCE_DEFINITION_LINE.test(text)
     )
     const tailText = useStreamingBlocks && split ? split.tailBlock : text
-    const rehypePlugins = useMarkdownRehypePlugins(tailText)
+    const baseRehypePlugins = useMarkdownRehypePlugins(tailText)
+    const rehypePlugins = useMemo(
+        () => (isStreaming ? [...baseRehypePlugins, rehypeStreamingReveal] : baseRehypePlugins),
+        [baseRehypePlugins, isStreaming]
+    )
     const mermaidStreaming = useMemo(
         () => ({
             isStreaming,

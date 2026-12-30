@@ -335,7 +335,7 @@ describe('PendingUserMessages', () => {
         act(() => {
             appendOptimisticMessage(sid, userRow('local-new', 'local-new', 'just sent', { seq: null, createdAt: Date.now(), status: 'sending', originalText: 'just sent' }))
         })
-        expect(screen.getByTestId('thinking-indicator')).toHaveTextContent('Thinking')
+        expect(screen.getByTestId('thinking-indicator')).toHaveTextContent('Working')
         // Its own send is what makes the agent look busy (the hub marks a session as thinking the moment
         // a prompt is queued); the row stays, and keeps saying it is sending: nothing is ahead of it.
         view.show({ agentBusy: true })

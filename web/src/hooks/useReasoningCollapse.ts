@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from 'react'
 
-export const DEFAULT_REASONING_COLLAPSED = false
+export const DEFAULT_REASONING_COLLAPSED = true
 
 const REASONING_COLLAPSED_STORAGE_KEY = 'berry-reasoning-collapsed'
 

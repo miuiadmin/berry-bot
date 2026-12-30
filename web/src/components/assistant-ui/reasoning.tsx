@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type FC, type KeyboardEvent, type PropsWithChildren, type UIEvent } from 'react'
+import { useState, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, type FC, type KeyboardEvent, type PropsWithChildren, type UIEvent } from 'react'
 import {
     useAuiState,
     type ReasoningGroupProps,
@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils'
 import { useReasoningCollapse } from '@/hooks/useReasoningCollapse'
 import { useExpandTruncatedMessages } from '@/hooks/useExpandTruncatedMessages'
 import { useOptionalHappyChatContext } from '@/components/AssistantChat/context'
+import { I18nContext } from '@/lib/i18n-context'
 import {
     MARKDOWN_CLASSNAME,
     MARKDOWN_COMPONENTS_BY_LANGUAGE,
@@ -19,33 +20,69 @@ import {
     UriConfirmProvider,
 } from '@/components/assistant-ui/markdown-text'
 
+const REASONING_TICK_MS = 1000
+
+const FALLBACK_LABELS: Record<string, string> = {
+    'chat.reasoning.thinking': 'Thinking',
+    'chat.reasoning.thought': 'Thought',
+    'chat.reasoning.durationFewSeconds': 'a few seconds',
+    'chat.reasoning.durationSeconds': '{seconds} seconds',
+}
+
+function fallbackTranslate(key: string, params?: Record<string, string | number>): string {
+    let text = FALLBACK_LABELS[key] ?? key
+    if (params) {
+        for (const [name, value] of Object.entries(params)) text = text.replace(`{${name}}`, String(value))
+    }
+    return text
+}
+
 function ChevronIcon(props: { className?: string; open?: boolean }) {
     return (
         <svg
             xmlns="http://www.w3.org/2000/svg"
-            width="12"
-            height="12"
+            width="16"
+            height="16"
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
             strokeWidth="2"
             strokeLinecap="round"
             strokeLinejoin="round"
-            className={cn(
-                'transition-transform duration-200',
-                props.open ? 'rotate-90' : '',
-                props.className
-            )}
+            aria-hidden="true"
+            className={cn('transition-transform transition-opacity duration-200', props.open ? 'rotate-90' : '', props.className)}
         >
             <polyline points="9 18 15 12 9 6" />
         </svg>
     )
 }
 
-function ShimmerDot() {
+function BrainIcon({ className }: { className?: string }) {
     return (
-        <span className="inline-block h-1.5 w-1.5 rounded-full bg-current animate-pulse" />
+        <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className={cn('h-4 w-4 shrink-0', className)}
+        >
+            <path d="M9.5 4.5A2.5 2.5 0 0 0 7 7v.5a2.5 2.5 0 0 0-1 4.8V14a3 3 0 0 0 3 3h.5a2.5 2.5 0 0 0 2.5-2.5V7a2.5 2.5 0 0 0-2.5-2.5Z" />
+            <path d="M14.5 4.5A2.5 2.5 0 0 1 17 7v.5a2.5 2.5 0 0 1 1 4.8V14a3 3 0 0 1-3 3h-.5a2.5 2.5 0 0 1-2.5-2.5V7a2.5 2.5 0 0 1 2.5-2.5Z" />
+            <path d="M9.5 9h1M13.5 9h1M10 13h1M13 13h1" />
+        </svg>
     )
+}
+
+export function resolveReasoningStreamingSummary(streamingText: string): { key: string; text: string } | null {
+    const lines = streamingText.replace(/\r\n?/gu, '\n').split('\n')
+    for (let index = lines.length - 1; index >= 0; index -= 1) {
+        const text = lines[index]?.trim() ?? ''
+        if (text.length > 0) return { key: String(index), text }
+    }
+    return null
 }
 
 export const Reasoning: ReasoningMessagePartComponent = ({ text, status }) => {
@@ -60,9 +97,7 @@ export const Reasoning: ReasoningMessagePartComponent = ({ text, status }) => {
     if (status.type !== 'running') {
         runStartedWithRunningRef.current = false
         hasTextChangedDuringRunRef.current = false
-    } else if (
-        text !== previousTextRef.current
-    ) {
+    } else if (text !== previousTextRef.current) {
         hasTextChangedDuringRunRef.current = true
     }
     const isNarrowMobile = typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth < 768
@@ -97,19 +132,43 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
     startIndex = 0,
     endIndex,
 }) => {
+    const { t } = (() => {
+        const context = useContext(I18nContext)
+        return context ?? { t: fallbackTranslate }
+    })()
     const [isOpen, setIsOpen] = useState(false)
+    const [durationSec, setDurationSec] = useState<number | null>(null)
+    const startTimeRef = useRef<number | null>(null)
+    const wasStreamingRef = useRef(false)
+    const userInteractedRef = useRef(false)
     const scrollRef = useRef<HTMLDivElement | null>(null)
+    const summaryViewportRef = useRef<HTMLSpanElement | null>(null)
     const followLatestRef = useRef(true)
     const pointerActiveRef = useRef(false)
     const pointerCleanupRef = useRef<(() => void) | null>(null)
     const followSyncFrameRef = useRef<number | null>(null)
 
     const isStreaming = useAuiState((state) => {
-        const parts = state.message.parts.slice(startIndex, endIndex === undefined ? undefined : endIndex + 1)
-        return parts.some((part) => part.type === 'reasoning' && part.status.type === 'running')
+        const end = endIndex === undefined ? state.message.parts.length - 1 : endIndex
+        return state.message.parts.slice(startIndex, end + 1)
+            .some((part) => part.type === 'reasoning' && part.status.type === 'running')
     })
+    const reasoningText = useAuiState((state) => {
+        const end = endIndex === undefined ? state.message.parts.length - 1 : endIndex
+        return state.message.parts.slice(startIndex, end + 1)
+            .filter((part) => part.type === 'reasoning')
+            .map((part) => {
+                const text = (part as { text?: unknown }).text
+                return typeof text === 'string' ? text : ''
+            })
+            .join('\n')
+    })
+    const streamingSummary = isStreaming && !isOpen
+        ? resolveReasoningStreamingSummary(reasoningText)
+        : null
     const truncatedMessageIdsKey = useAuiState((state) => {
-        const parts = state.message.parts.slice(startIndex, endIndex === undefined ? undefined : endIndex + 1)
+        const end = endIndex === undefined ? state.message.parts.length - 1 : endIndex
+        const parts = state.message.parts.slice(startIndex, end + 1)
         const ids: string[] = []
         for (const part of parts) {
             if (part.type !== 'reasoning') continue
@@ -131,23 +190,53 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
         chatContext?.api,
         chatContext?.sessionId,
         isOpen,
-        truncatedMessageIds,
+        truncatedMessageIds
     )
 
     useEffect(() => {
-        if (!isStreaming) return
-        const nextOpen = !reasoningCollapsed
-        if (nextOpen) {
-            followLatestRef.current = true
+        if (!isStreaming) {
+            if (wasStreamingRef.current) {
+                if (startTimeRef.current !== null) {
+                    setDurationSec(Math.max(1, Math.ceil((Date.now() - startTimeRef.current) / 1000)))
+                }
+                startTimeRef.current = null
+                if (!userInteractedRef.current) setIsOpen(false)
+            }
+            wasStreamingRef.current = false
+            return
         }
-        setIsOpen(nextOpen)
-    }, [isStreaming, reasoningCollapsed])
+        if (!wasStreamingRef.current) {
+            wasStreamingRef.current = true
+            userInteractedRef.current = false
+            startTimeRef.current = Date.now()
+            setDurationSec(null)
+        }
+        if (!userInteractedRef.current) {
+            setIsOpen(!reasoningCollapsed)
+        }
+        if (!isOpen) return
+        const update = () => {
+            if (startTimeRef.current === null) return
+            setDurationSec(Math.max(1, Math.ceil((Date.now() - startTimeRef.current) / 1000)))
+        }
+        update()
+        const timer = window.setInterval(update, REASONING_TICK_MS)
+        return () => window.clearInterval(timer)
+    }, [isStreaming, isOpen, reasoningCollapsed])
+
+    useEffect(() => {
+        const viewport = summaryViewportRef.current
+        if (!viewport || !streamingSummary) return
+        viewport.scrollLeft = viewport.scrollWidth
+    }, [streamingSummary?.key, streamingSummary?.text])
 
     useEffect(() => {
         if (isOpen || followLatestRef.current) return
         followLatestRef.current = true
         chatContext?.onNestedScrollFollowChange?.(true)
-    }, [isOpen, chatContext])
+        // Only opening the panel should release the nested-scroll handoff.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isOpen])
 
     useLayoutEffect(() => {
         const scroll = scrollRef.current
@@ -156,6 +245,7 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
     })
 
     const handleToggle = () => {
+        userInteractedRef.current = true
         const nextOpen = !isOpen
         if (nextOpen && isStreaming) {
             followLatestRef.current = true
@@ -229,60 +319,99 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
         }
     }, [])
 
+    const durationText = durationSec === null
+        ? t('chat.reasoning.durationFewSeconds')
+        : t('chat.reasoning.durationSeconds', { seconds: durationSec })
+    const showStreamingThinking = isStreaming && !isOpen
+
     return (
-        <div data-berry-share-exclude="true" className="aui-reasoning-group my-3 overflow-hidden rounded-2xl bg-[var(--app-reasoning-bg)]">
+        <div data-berry-share-exclude="true" className="aui-reasoning-group my-2 min-w-0 flex flex-col">
             <button
                 type="button"
+                data-testid="reasoning-trigger"
+                aria-expanded={isOpen}
                 onClick={handleToggle}
                 className={cn(
-                    'flex w-full items-center gap-1.5 px-3.5 py-2.5 text-left text-xs font-medium',
-                    'text-[var(--app-hint)] hover:text-[var(--app-fg)]',
-                    'transition-colors cursor-pointer select-none'
+                    'summary-hover-text group/reasoning inline-flex max-w-full min-w-0 cursor-pointer items-center gap-2 self-start text-left text-sm',
+                    'text-[var(--app-hint)] transition-colors',
+                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]'
                 )}
             >
-                <ChevronIcon open={isOpen} />
-                <span>Reasoning</span>
-                {isStreaming && (
-                    <span className="ml-1 flex items-center gap-1 text-[var(--app-hint)]">
-                        <ShimmerDot />
+                <BrainIcon className="text-[var(--app-hint)] group-hover/reasoning:text-[var(--app-fg)]" />
+                {showStreamingThinking ? (
+                    <span className="shrink-0 whitespace-nowrap font-normal animated-gradient-text animated-gradient-text-foreground">
+                        {t('chat.reasoning.thinking')}
+                    </span>
+                ) : (
+                    <span className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap">
+                        <span className={cn(
+                            'font-normal',
+                            isStreaming
+                                ? 'animated-gradient-text animated-gradient-text-foreground'
+                                : 'text-[var(--app-hint)] group-hover/reasoning:text-[var(--app-fg)]'
+                        )}>
+                            {t('chat.reasoning.thought')}
+                        </span>
+                        <span className="font-normal text-[var(--app-hint)] opacity-80">
+                            {durationText}
+                        </span>
                     </span>
                 )}
+                {streamingSummary ? (
+                    <span
+                        ref={summaryViewportRef}
+                        data-testid="reasoning-streaming-summary"
+                        className="min-w-0 flex-1 overflow-hidden whitespace-nowrap text-sm text-[var(--app-hint)] opacity-80 [mask-image:linear-gradient(to_right,transparent_0,black_16px,black_calc(100%-16px),transparent_100%)]"
+                    >
+                        <span className="inline-block min-w-max">{streamingSummary.text}</span>
+                    </span>
+                ) : null}
+                <ChevronIcon
+                    open={isOpen}
+                    className={cn(
+                        'ml-auto shrink-0 text-[var(--app-hint)] opacity-0 group-hover/reasoning:opacity-100 group-focus-visible/reasoning:opacity-100',
+                        isOpen && 'opacity-100'
+                    )}
+                />
             </button>
 
             <div
+                data-testid="reasoning-collapse"
+                data-open={isOpen ? 'true' : undefined}
                 className={cn(
-                    'overflow-hidden transition-all duration-200 ease-in-out',
-                    isOpen ? 'max-h-[5000px] opacity-100' : 'max-h-0 opacity-0'
+                    'overflow-hidden transition-all duration-300 ease-in-out',
+                    isOpen ? 'max-h-[60vh] opacity-100' : 'max-h-0 opacity-0'
                 )}
             >
-                <div
-                    ref={scrollRef}
-                    data-berry-nested-scroll="true"
-                    tabIndex={isOpen ? 0 : -1}
-                    onScroll={handleScroll}
-                    onPointerDown={claimNestedPointerScroll}
-                    onWheel={claimNestedWheelScroll}
-                    onKeyDown={claimNestedKeyboardScroll}
-                    // No overscroll containment: native scroll chaining must pass
-                    // to the outer chat viewport once the panel reaches its
-                    // bottom (see #1264). The follow-tail coordination above
-                    // (onNestedScrollFollowChange) already pauses the outer
-                    // auto-follow while the user scrolls inside this panel, so
-                    // contain is not needed to stop the two from fighting.
-                    className="aui-reasoning-scroll max-h-[60vh] overflow-y-auto border-t border-[var(--app-divider)] px-3.5 py-3"
-                >
-                    {isLoadingFullContent ? (
-                        <div
-                            role="status"
-                            aria-live="polite"
-                            data-berry-loading-full-content="true"
-                            className="mb-2 flex items-center gap-1.5 text-xs text-[var(--app-hint)]"
-                        >
-                            <ShimmerDot />
-                            <span>Loading…</span>
-                        </div>
-                    ) : null}
-                    {children}
+                <div className="pt-2">
+                    <div
+                        ref={scrollRef}
+                        data-berry-nested-scroll="true"
+                        tabIndex={isOpen ? 0 : -1}
+                        onScroll={handleScroll}
+                        onPointerDown={claimNestedPointerScroll}
+                        onWheel={claimNestedWheelScroll}
+                        onKeyDown={claimNestedKeyboardScroll}
+                        // No overscroll containment: native scroll chaining must pass
+                        // to the outer chat viewport once the panel reaches its
+                        // bottom (see #1264). Keep the follow-tail coordination above
+                        // (onNestedScrollFollowChange pauses outer auto-follow while the
+                        // reader scrolls inside this panel).
+                        className="aui-reasoning-scroll ml-2 max-h-60 overflow-y-auto border-l border-[var(--app-border)] pl-3.5 text-[13px] text-[var(--app-hint)]"
+                    >
+                        {isLoadingFullContent ? (
+                            <div
+                                role="status"
+                                aria-live="polite"
+                                data-berry-loading-full-content="true"
+                                className="mb-2 flex items-center gap-1.5 text-xs text-[var(--app-hint)]"
+                            >
+                                <span className="inline-block h-1.5 w-1.5 rounded-full bg-current animate-pulse" />
+                                <span>Loading…</span>
+                            </div>
+                        ) : null}
+                        {children}
+                    </div>
                 </div>
             </div>
         </div>

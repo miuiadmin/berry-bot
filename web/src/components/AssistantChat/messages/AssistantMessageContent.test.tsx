@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { AssistantRuntimeProvider, ThreadPrimitive } from '@assistant-ui/react'
 import type { Session } from '@/types/api'
 import { I18nProvider } from '@/lib/i18n-context'
@@ -12,15 +12,15 @@ import { ASSISTANT_MESSAGE_VISIBLE_PARTS } from './AssistantMessageContent'
 
 afterEach(() => cleanup())
 
-function Harness(props: { blocks: unknown[]; activeTargetMessageId?: string | null }) {
-    const session = { id: 'parts-window', active: true, thinking: false } as Session
+function Harness(props: { blocks: unknown[]; activeTargetMessageId?: string | null; thinking?: boolean; activeTurnStartedAt?: number | null }) {
+    const session = { id: 'parts-window', active: true, thinking: props.thinking === true, activeTurnStartedAt: props.activeTurnStartedAt ?? null } as Session
     const runtime = useHappyRuntime({
         session,
         blocks: props.blocks as never,
         messagesVersion: 1,
         historyVersion: 0,
         isSending: false,
-        isRunning: false,
+        isRunning: props.thinking === true,
         onSendMessage: vi.fn(),
         onAbort: vi.fn(async () => {}),
     })
@@ -103,4 +103,36 @@ describe('AssistantMessageContent part window', () => {
         expect(screen.getByText('part-2')).toBeTruthy()
         expect(screen.queryByRole('button', { name: /earlier items/ })).toBeNull()
     })
+    it('shows a ZCode-style turn work header with duration and collapses work before the final answer', () => {
+        render(<Harness blocks={[
+            { kind: 'user-text', id: 'u1', localId: null, createdAt: 1_000, invokedAt: 1_000, text: 'go' },
+            { kind: 'agent-reasoning', id: 'r1', localId: null, createdAt: 1_000, invokedAt: 1_000, text: 'hidden thinking' },
+            { kind: 'agent-text', id: 'a1', localId: null, createdAt: 4_000, invokedAt: 1_000, text: 'final answer' },
+        ] as never} />)
+        const header = screen.getByTestId('turn-work-header')
+        expect(header).toHaveAttribute('aria-expanded', 'false')
+        expect(header).toHaveTextContent('Worked for 3s')
+        expect(screen.getByText('final answer')).toBeTruthy()
+        expect(screen.queryByText('hidden thinking')).toBeNull()
+        fireEvent.click(header)
+        expect(header).toHaveAttribute('aria-expanded', 'true')
+        expect(screen.getByText('hidden thinking')).toBeTruthy()
+    })
+
+    it('opens the turn work header while running and ticks its working duration', async () => {
+        const base = Date.now() - 5_000
+        const view = render(<Harness thinking={false} blocks={[
+            { kind: 'user-text', id: 'u1', localId: null, createdAt: base, invokedAt: base, text: 'go' },
+            { kind: 'agent-reasoning', id: 'r1', localId: null, createdAt: base, invokedAt: base, text: 'seed' },
+        ] as never} />)
+        view.rerender(<Harness thinking activeTurnStartedAt={base} blocks={[
+            { kind: 'user-text', id: 'u1', localId: null, createdAt: base, invokedAt: base, text: 'go' },
+            { kind: 'agent-reasoning', id: 'r1', localId: null, createdAt: base, invokedAt: base, text: 'live thinking' },
+        ] as never} />)
+        const header = await screen.findByTestId('turn-work-header')
+        await waitFor(() => expect(header).toHaveAttribute('aria-expanded', 'true'))
+        expect(header).toHaveTextContent(/Working for \d+s/)
+        expect(screen.getAllByText('live thinking').length).toBeGreaterThan(0)
+    })
+
 })

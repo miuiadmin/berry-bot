@@ -13,7 +13,7 @@ describe('useReasoningCollapse helpers', () => {
         window.localStorage.clear()
     })
 
-    it('defaults to expanded', () => {
+    it('defaults to collapsed (ZCode-style)', () => {
         expect(getInitialReasoningCollapsed()).toBe(DEFAULT_REASONING_COLLAPSED)
     })
 
@@ -31,19 +31,7 @@ describe('useReasoningCollapse', () => {
         window.localStorage.clear()
     })
 
-    it('persists the collapsed preference', () => {
-        const { result } = renderHook(() => useReasoningCollapse())
-
-        act(() => {
-            result.current.setReasoningCollapsed(true)
-        })
-
-        expect(result.current.reasoningCollapsed).toBe(true)
-        expect(window.localStorage.getItem(STORAGE_KEY)).toBe('true')
-    })
-
-    it('removes the stored preference when restored to the default', () => {
-        window.localStorage.setItem(STORAGE_KEY, 'true')
+    it('persists the expanded preference', () => {
         const { result } = renderHook(() => useReasoningCollapse())
 
         act(() => {
@@ -51,6 +39,19 @@ describe('useReasoningCollapse', () => {
         })
 
         expect(result.current.reasoningCollapsed).toBe(false)
+        expect(window.localStorage.getItem(STORAGE_KEY)).toBe('false')
+    })
+
+    it('removes the stored preference when restored to the default', () => {
+        window.localStorage.setItem(STORAGE_KEY, 'false')
+        const { result } = renderHook(() => useReasoningCollapse())
+        expect(result.current.reasoningCollapsed).toBe(false)
+
+        act(() => {
+            result.current.setReasoningCollapsed(true)
+        })
+
+        expect(result.current.reasoningCollapsed).toBe(true)
         expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull()
     })
 
@@ -106,18 +107,18 @@ describe('useReasoningCollapse', () => {
         const { result } = renderHook(() => useReasoningCollapse())
 
         act(() => {
-            window.localStorage.setItem(STORAGE_KEY, 'true')
+            window.localStorage.setItem(STORAGE_KEY, 'false')
             window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }))
         })
 
-        expect(result.current.reasoningCollapsed).toBe(true)
+        expect(result.current.reasoningCollapsed).toBe(false)
 
         act(() => {
             window.localStorage.removeItem(STORAGE_KEY)
             window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }))
         })
 
-        expect(result.current.reasoningCollapsed).toBe(false)
+        expect(result.current.reasoningCollapsed).toBe(true)
     })
 
     it('shares a single storage listener across all hook instances', () => {

@@ -601,8 +601,7 @@ describe('responsive settings pages', () => {
         expect(screen.getByRole('radio', { name: 'Compact' })).toBeInTheDocument()
         expect(screen.getByRole('radio', { name: 'Detailed' })).toBeInTheDocument()
         expect(screen.getByText('Combine consecutive tool calls into one card')).toBeInTheDocument()
-        expect(screen.getByText('Edit project files')).toBeInTheDocument()
-        expect(screen.getByText('Edit 2')).toBeInTheDocument()
+        expect(screen.getByText('Changed 2 files')).toBeInTheDocument()
         const groupedPreview = screen.getByTestId('tool-card-display-preview')
         const groupedPreviewContent = screen.getByTestId('tool-card-display-preview-content')
         expect(groupedPreview.className).toContain('bg-[var(--app-bg)]')
@@ -610,8 +609,9 @@ describe('responsive settings pages', () => {
         expect(groupedPreviewContent).not.toHaveAttribute('inert')
         expect(groupedPreviewContent).not.toHaveAttribute('aria-hidden')
 
-        fireEvent.click(within(groupedPreviewContent).getByText('Edit project files'))
-        expect(within(groupedPreviewContent).getAllByText('Apply changes')).toHaveLength(2)
+        fireEvent.click(within(groupedPreviewContent).getByTestId('tool-group-card-header'))
+        expect(within(groupedPreviewContent).getAllByText('Edited')).toHaveLength(2)
+        expect(within(groupedPreviewContent).getByText('ToolCard.tsx')).toBeInTheDocument()
 
         fireEvent.click(screen.getByRole('radio', { name: 'Compact' }))
         expect(screen.getByText('Show each tool separately; terminal cards show commands only')).toBeInTheDocument()

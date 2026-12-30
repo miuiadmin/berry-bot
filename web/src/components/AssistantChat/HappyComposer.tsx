@@ -195,6 +195,10 @@ export function HappyComposer(props: {
     // Scratchlist drawer props - SessionChat owns the state. Threaded
     // straight through to ComposerButtons. When undefined, the toggle
     // button doesn't render (back-compat for any other consumer).
+    /** Session todo list rendered as a composer status capsule (ZCode style). */
+    composerTodos?: readonly import('@berry/protocol/types').TodoItem[] | null
+    /** Latest-turn changed files + line stats rendered as a composer status capsule. */
+    composerFileChanges?: import('@/components/AssistantChat/ComposerStatusCapsules').ComposerFileChanges | null
     scratchlistMode?: boolean
     scratchlistCount?: number
     onScratchlistToggle?: () => void

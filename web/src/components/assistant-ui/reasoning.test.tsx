@@ -8,7 +8,7 @@ const { mockMessage, onNestedScrollFollowChange } = vi.hoisted(() => ({
     mockMessage: {
         status: null as { type: string } | null,
         content: [] as { type: string }[],
-        parts: [] as { type: string; status: { type: string } }[],
+        parts: [] as { type: string; status: { type: string }; text?: string }[],
     },
     onNestedScrollFollowChange: vi.fn(),
 }))
@@ -105,7 +105,20 @@ describe('ReasoningGroup', () => {
         expect(scroll.tabIndex).toBe(0)
     })
 
-    it('auto-expands while streaming', () => {
+    it('stays collapsed while streaming by default, like ZCode', () => {
+        const { container, rerender } = renderGroup()
+        setStreaming()
+        rerender(
+            <ReasoningGroup>
+                <div data-testid="reasoning-content">thinking text</div>
+            </ReasoningGroup>
+        )
+        expect(isCollapsed(container)).toBe(true)
+        expect(screen.getByText('Thinking')).toHaveClass('animated-gradient-text')
+    })
+
+    it('auto-expands while streaming when the expanded preference is set', () => {
+        window.localStorage.setItem(STORAGE_KEY, 'false')
         const { container, rerender } = renderGroup()
         setStreaming()
         rerender(
@@ -116,19 +129,8 @@ describe('ReasoningGroup', () => {
         expect(isCollapsed(container)).toBe(false)
     })
 
-    it('stays collapsed while streaming when the preference is enabled', () => {
-        window.localStorage.setItem(STORAGE_KEY, 'true')
-        const { container, rerender } = renderGroup()
-        setStreaming()
-        rerender(
-            <ReasoningGroup>
-                <div data-testid="reasoning-content">thinking text</div>
-            </ReasoningGroup>
-        )
-        expect(isCollapsed(container)).toBe(true)
-    })
-
     it('collapses an auto-expanded streaming block when the preference is enabled from another tab', () => {
+        window.localStorage.setItem(STORAGE_KEY, 'false')
         const { container, rerender } = renderGroup()
         setStreaming()
         rerender(
@@ -157,7 +159,6 @@ describe('ReasoningGroup', () => {
     })
 
     it('opens a streaming reasoning panel at the latest content and follows new output at the bottom', () => {
-        window.localStorage.setItem(STORAGE_KEY, 'true')
         setStreaming()
         const { container, rerender } = renderGroup()
         const scroll = container.querySelector('.aui-reasoning-scroll') as HTMLDivElement
@@ -180,6 +181,7 @@ describe('ReasoningGroup', () => {
     })
 
     it('stops following new output after the user scrolls away from the bottom', () => {
+        window.localStorage.setItem(STORAGE_KEY, 'false')
         setStreaming()
         const { container, rerender } = renderGroup()
         const scroll = container.querySelector('.aui-reasoning-scroll') as HTMLDivElement
@@ -201,6 +203,7 @@ describe('ReasoningGroup', () => {
     })
 
     it('releases nested scroll ownership when a scrolled-away panel is collapsed', () => {
+        window.localStorage.setItem(STORAGE_KEY, 'false')
         setStreaming()
         const { container } = renderGroup()
         const scroll = container.querySelector('.aui-reasoning-scroll') as HTMLDivElement
@@ -235,6 +238,7 @@ describe('ReasoningGroup', () => {
     })
 
     it('keeps nested ownership until pointer-up while reasoning continues streaming', () => {
+        window.localStorage.setItem(STORAGE_KEY, 'false')
         setStreaming()
         const { container, rerender } = renderGroup()
         const scroll = container.querySelector('.aui-reasoning-scroll') as HTMLDivElement
@@ -293,10 +297,10 @@ describe('ReasoningGroup', () => {
         expect(isCollapsed(container)).toBe(true)
     })
 
-    it('uses the reasoning part status for the running indicator', () => {
+    it('uses the reasoning part status for the running shimmer', () => {
         setHydratedReasoning()
         const { container, rerender } = renderGroup()
-        expect(container.querySelector('.animate-pulse')).toBeNull()
+        expect(container.querySelector('.animated-gradient-text')).toBeNull()
 
         setStreaming()
         rerender(
@@ -304,9 +308,41 @@ describe('ReasoningGroup', () => {
                 <div data-testid="reasoning-content">thinking text</div>
             </ReasoningGroup>
         )
-        expect(container.querySelector('.animate-pulse')).toBeInTheDocument()
-        expect(isCollapsed(container)).toBe(false)
+        expect(container.querySelector('.animated-gradient-text')).toBeInTheDocument()
+        expect(isCollapsed(container)).toBe(true)
     })
+    it('shows the latest reasoning line as a one-line streaming summary while collapsed', () => {
+        setStreaming()
+        mockMessage.parts = [{ type: 'reasoning', status: { type: 'running' }, text: 'first line\nlast thought' }]
+        const { container } = renderGroup()
+        const summary = container.querySelector('[data-testid="reasoning-streaming-summary"]')
+        expect(summary).not.toBeNull()
+        expect(summary).toHaveTextContent('last thought')
+    })
+
+    it('shows a live duration while open, then freezes it and auto-collapses untouched panels on completion', () => {
+        vi.useFakeTimers()
+        vi.setSystemTime(1_000_000)
+        window.localStorage.setItem(STORAGE_KEY, 'false')
+        setStreaming()
+        const { container, rerender } = renderGroup()
+        expect(isCollapsed(container)).toBe(false)
+        act(() => {
+            vi.advanceTimersByTime(2_000)
+        })
+        expect(screen.getByText('2 seconds')).toBeInTheDocument()
+
+        mockMessage.parts = [{ type: 'reasoning', status: { type: 'complete' } }]
+        rerender(
+            <ReasoningGroup>
+                <div data-testid="reasoning-content">thinking text</div>
+            </ReasoningGroup>
+        )
+        expect(isCollapsed(container)).toBe(true)
+        expect(screen.getByText('2 seconds')).toBeInTheDocument()
+        vi.useRealTimers()
+    })
+
 })
 
 describe('Reasoning', () => {

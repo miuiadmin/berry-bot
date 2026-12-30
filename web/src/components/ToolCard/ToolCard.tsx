@@ -15,6 +15,7 @@ import { isAskUserQuestionToolName } from '@/components/ToolCard/askUserQuestion
 import { isRequestUserInputToolName } from '@/components/ToolCard/requestUserInput'
 import { useToolSemantic } from './ToolSemanticsProvider'
 import { getToolPresentation } from '@/components/ToolCard/knownTools'
+import { ZCodeCommandPreview } from '@/components/ToolCard/ZCodeCommandPreview'
 import { getToolFullViewComponent, getToolViewComponent } from '@/components/ToolCard/views/_all'
 import { getToolResultViewComponent } from '@/components/ToolCard/views/_results'
 import { TaskChildLabel, TaskStateIcon } from '@/components/ToolCard/helpers'
@@ -418,9 +419,17 @@ export function ToolDetailDialogContent(props: {
     block: ToolCallBlock
     metadata: SessionMetadataSummary | null
     loadingFullContent?: boolean
+    /** Rendered inside a tool row instead of a modal dialog. */
+    inline?: boolean
 }) {
     const { t } = useTranslation()
     const toolName = props.block.tool.name
+    const commandText = props.inline && getToolGroupActionKind(props.block) === 'command'
+        ? (getInputStringAny(props.block.tool.input, ['command', 'cmd'])
+            ?? (Array.isArray((props.block.tool.input as { command?: unknown } | null)?.command)
+                ? ((props.block.tool.input as { command: unknown[] }).command.filter((part): part is string => typeof part === 'string').join(' '))
+                : null))
+        : null
     const FullToolView = getToolFullViewComponent(toolName)
     const ResultToolView = getToolResultViewComponent(toolName, props.block)
     const permission = props.block.tool.permission
@@ -431,7 +440,7 @@ export function ToolDetailDialogContent(props: {
         && permission?.answers
         && Object.keys(permission.answers).length > 0
     return (
-        <div className="mt-3 flex max-h-[75vh] flex-col gap-4 overflow-auto">
+        <div className={props.inline ? 'mt-2 flex max-h-[50vh] flex-col gap-3 overflow-auto' : 'mt-3 flex max-h-[75vh] flex-col gap-4 overflow-auto'}>
             {props.loadingFullContent ? (
                 <div
                     role="status"
@@ -448,7 +457,9 @@ export function ToolDetailDialogContent(props: {
                 <div className="mb-1 text-xs font-medium text-[var(--app-hint)]">
                     {isQuestionToolWithAnswers ? t('tool.questionsAnswers') : t('tool.input')}
                 </div>
-                {FullToolView ? (
+                {commandText ? (
+                    <ZCodeCommandPreview command={commandText} />
+                ) : FullToolView ? (
                     <FullToolView block={props.block} metadata={props.metadata} surface="dialog" />
                 ) : (
                     renderToolInput(props.block, 'dialog')

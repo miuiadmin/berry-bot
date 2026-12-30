@@ -221,7 +221,7 @@ describe('R3-12 truncatedContent on-demand full expansion', () => {
 
         expect(loadFullMessageMock).not.toHaveBeenCalled()
 
-        fireEvent.click(screen.getByRole('button', { name: /Reasoning/i }))
+        fireEvent.click(screen.getByRole('button', { name: /Thought/i }))
 
         await waitFor(() => {
             expect(loadFullMessageMock).toHaveBeenCalledWith(

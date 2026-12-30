@@ -702,6 +702,7 @@ export function useHappyThreadView(ctx: any) {
             sessionId: props.sessionId,
             metadata: props.metadata,
             terminalToolDisplayMode,
+            activeTurnStartedAt: props.session.activeTurnStartedAt ?? null,
             showSessionSummaryInChat,
             inputTranslationEnabled: inputTranslation.enabled,
             disabled: props.disabled,

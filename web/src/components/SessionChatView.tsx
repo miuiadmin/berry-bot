@@ -38,6 +38,7 @@ import { filterConciseChatBlocks } from '@/chat/conciseView'
 import { getAssistantResponseGroups, hasUnambiguousResponseOwner, responseBlockKey, responseBlockIdentity, responseGroupIdentity } from '@/chat/responseGroups'
 import { useUnseenBlockCount } from '@/hooks/useUnseenBlockCount'
 import { useRenderTiming } from '@/hooks/useRenderTiming'
+import { summarizeFileChanges } from '@/components/ToolCard/zcodeToolPresentation'
 import { useCodexExplorationCollapse } from '@/hooks/useCodexExplorationCollapse'
 import { isQueuedForInvocation } from '@/lib/messages'
 import { recordSlowOperation } from '@/lib/webDiagnostics'
@@ -619,6 +620,13 @@ export function useSessionChatView(ctx: any) {
     }, [props.api, props.session.id, props.session.active, props.resolveSessionIdForUpload, scratchlistMode, inactiveCanResume])
 
 
+    const composerFileChanges = useMemo(() => {
+        const lastUserIndex = visibleBlocks.reduce((latest: number, block: VisibleChatBlock, index: number) => block.kind === 'user-text' ? index : latest, -1)
+        const latestBlocks = visibleBlocks.slice(lastUserIndex + 1)
+        const summary = summarizeFileChanges(latestBlocks)
+        return summary.files > 0 ? summary : null
+    }, [visibleBlocks])
+
     const runtime = useHappyRuntime({
         session: props.session,
         blocks: visibleBlocks,
@@ -1005,6 +1013,8 @@ export function useSessionChatView(ctx: any) {
                         onSchedule={updatePendingSchedule}
                         onClearSchedule={() => updatePendingSchedule(null)}
                         createSessionTask={createSessionTaskFromComposer}
+                        composerTodos={props.session.todos}
+                        composerFileChanges={composerFileChanges}
                         api={props.api}
                         permissionMode={props.session.permissionMode}
                         collaborationMode={codexCollaborationModeSupported ? props.session.collaborationMode : undefined}

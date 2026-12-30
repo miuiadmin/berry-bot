@@ -26,6 +26,8 @@ type HappyChatStableValue = {
     sessionId: string
     metadata: SessionMetadataSummary | null
     terminalToolDisplayMode: TerminalToolDisplayMode
+    /** Epoch ms of the session's running turn (for the working timer). */
+    activeTurnStartedAt?: number | null
     /** Hub-wide AGENT_NOTIFY_SUMMARY chat display; polled once at chat shell. */
     showSessionSummaryInChat: boolean
     /** Effective hub input translation for this session; labels in-flight sends "Translating…". */

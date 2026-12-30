@@ -1,31 +1,62 @@
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { act, cleanup, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { selectLastMessageId } from './messages/MessageActions'
 import { ThinkingIndicator } from './ThinkingIndicator'
 
 describe('ThinkingIndicator', () => {
-    it('is a blue breathing dot with one word beside it', () => {
-        render(<ThinkingIndicator />)
+    beforeEach(() => {
+        vi.useFakeTimers()
+        vi.setSystemTime(1_000_000)
+        // Keep the Orbs animation static in jsdom; motion is exercised by the
+        // raster/static fallback and does not affect the elapsed clock.
+        vi.stubGlobal('matchMedia', (query: string) => ({
+            matches: query.includes('prefers-reduced-motion'),
+            media: query,
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+            addListener: vi.fn(),
+            removeListener: vi.fn(),
+            onchange: null,
+            dispatchEvent: vi.fn(),
+        }))
+    })
+
+    afterEach(() => {
+        cleanup()
+        vi.unstubAllGlobals()
+        vi.useRealTimers()
+    })
+
+    it('renders the Berry Orbs icon, a working label and an elapsed clock', () => {
+        render(<ThinkingIndicator startedAt={980_000} />)
         const indicator = screen.getByTestId('thinking-indicator')
-        const dot = indicator.firstElementChild as HTMLElement
-        expect(dot.className).toContain('bg-[#007AFF]')
-        expect(dot.className).toContain('animate-pulse')
-        // The word alone: the dot breathes, the text does not trail off.
-        expect(indicator.textContent).toBe('Thinking')
-        expect(dot).toHaveClass('h-2.5', 'w-2.5')
-        expect(indicator.lastElementChild).toHaveClass('text-xs', 'font-sans')
+        expect(indicator.querySelector('[data-testid="working-orbs"]')).not.toBeNull()
+        expect(indicator.querySelector('[data-testid="working-orbs"]')!.querySelectorAll('circle')).toHaveLength(105)
+        const label = screen.getByText('Working')
+        expect(label.className).toContain('animated-gradient-text')
+        expect(screen.getByTestId('working-elapsed')).toHaveTextContent('20s')
+        expect(indicator.textContent).not.toContain('…')
     })
 
-    it('carries no trailing ellipsis', () => {
-        render(<ThinkingIndicator />)
-        expect(screen.getByTestId('thinking-indicator').textContent).not.toContain('…')
+    it('ticks every second from the turn start and freezes when unmounted', () => {
+        const { unmount } = render(<ThinkingIndicator startedAt={939_000} />)
+        expect(screen.getByTestId('working-elapsed')).toHaveTextContent('1m 1s')
+        act(() => {
+            vi.advanceTimersByTime(1_000)
+        })
+        expect(screen.getByTestId('working-elapsed')).toHaveTextContent('1m 2s')
+        unmount()
+        expect(vi.getTimerCount()).toBe(0)
     })
 
-    it('keeps its word across re-renders, so a streaming reply does not reshuffle it', () => {
-        const { rerender } = render(<ThinkingIndicator />)
-        const first = screen.getByTestId('thinking-indicator').textContent
-        rerender(<ThinkingIndicator />)
-        expect(screen.getByTestId('thinking-indicator').textContent).toBe(first)
+    it('never lets a calibration move the clock backward for the same run', () => {
+        const { rerender } = render(<ThinkingIndicator startedAt={950_000} />)
+        act(() => {
+            vi.advanceTimersByTime(2_000)
+        })
+        expect(screen.getByTestId('working-elapsed')).toHaveTextContent('52s')
+        rerender(<ThinkingIndicator startedAt={995_000} />)
+        expect(screen.getByTestId('working-elapsed')).toHaveTextContent('52s')
     })
 })
 
