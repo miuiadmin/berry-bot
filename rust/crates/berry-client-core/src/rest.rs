@@ -505,7 +505,9 @@ impl RestClient {
         let path = format!("{}/events", session_path(id));
         let url = self.url(&path, &query);
         let resp = self.send(self.request(Method::GET, &url)).await?;
-        decode_json(resp).await
+        let raw: Value = decode_json(resp).await?;
+        decode_event_batch_resilient(raw)
+            .map_err(|err| ClientError::Protocol(format!("decode events failed: {err}")))
     }
 
     /// `GET /api/v1/sessions/:id/messages?limit=&before=`
@@ -1193,6 +1195,48 @@ fn fallback_message(status: u16, body: &str) -> String {
     }
 }
 
+/// A-13 per-event batch decode resilience: try whole-batch decode first; if a
+/// single event inside `events` is malformed, decode element-by-element and
+/// skip only the bad entry instead of rejecting the entire batch.
+pub(crate) fn decode_event_batch_resilient(
+    raw: Value,
+) -> Result<EventBatchResponse, serde_json::Error> {
+    if let Ok(batch) = serde_json::from_value::<EventBatchResponse>(raw.clone()) {
+        return Ok(batch);
+    }
+    let Value::Object(mut obj) = raw else {
+        return serde_json::from_value(raw);
+    };
+    let raw_events = match obj.remove("events") {
+        Some(Value::Array(items)) => items,
+        other => {
+            if let Some(v) = other {
+                obj.insert("events".to_string(), v);
+            }
+            return serde_json::from_value(Value::Object(obj));
+        }
+    };
+    let mut kept = Vec::with_capacity(raw_events.len());
+    let mut dropped = 0usize;
+    for item in raw_events {
+        match serde_json::from_value::<berry_protocol::BerryEvent>(item) {
+            Ok(ev) => kept.push(ev),
+            Err(_) => dropped += 1,
+        }
+    }
+    if dropped > 0 {
+        tracing::warn!(
+            dropped,
+            kept = kept.len(),
+            "skipped malformed event(s) inside REST /events batch instead of rejecting page"
+        );
+    }
+    obj.insert("events".to_string(), Value::Array(Vec::new()));
+    let mut batch: EventBatchResponse = serde_json::from_value(Value::Object(obj))?;
+    batch.events = kept;
+    Ok(batch)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1258,5 +1302,44 @@ mod tests {
         let wrapped = serde_json::json!({"session": dto.clone()});
         assert_eq!(decode_session_value(wrapped).unwrap().id, "s1");
         assert_eq!(decode_session_value(dto).unwrap().epoch, 2);
+    }
+
+    #[test]
+    fn rest_event_batch_keeps_valid_events_when_one_event_is_malformed() {
+        let valid1 = serde_json::json!({
+            "version": 1,
+            "eventId": "ev-1",
+            "sessionId": "s1",
+            "epoch": 1,
+            "seq": 1,
+            "timestamp": 1000,
+            "source": {"kind": "agent"},
+            "channel": "transcript",
+            "payload": {"type": "turn.started", "turnId": "t1"}
+        });
+        let malformed = serde_json::json!({
+            "version": "corrupted",
+            "eventId": 999
+        });
+        let valid2 = serde_json::json!({
+            "version": 1,
+            "eventId": "ev-2",
+            "sessionId": "s1",
+            "epoch": 1,
+            "seq": 2,
+            "timestamp": 2000,
+            "source": {"kind": "agent"},
+            "channel": "transcript",
+            "payload": {"type": "turn.ended", "turnId": "t1", "outcome": "completed"}
+        });
+        let raw = serde_json::json!({
+            "kind": "events",
+            "events": [valid1, malformed, valid2],
+            "hasMore": false
+        });
+        let batch = decode_event_batch_resilient(raw).expect("resilient decode");
+        assert_eq!(batch.events.len(), 2, "must retain both valid events");
+        assert_eq!(batch.events[0].event_id, "ev-1");
+        assert_eq!(batch.events[1].event_id, "ev-2");
     }
 }

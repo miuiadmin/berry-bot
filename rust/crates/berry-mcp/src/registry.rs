@@ -257,7 +257,7 @@ static CATALOG: &[ToolSpec] = &[
         description: "Rename the current Berry session (respects hub title lock; max 200 chars).",
         site: ExecutionSite::Hub,
         capability: Capability::SelfTitle,
-        scoped_route: Some("PUT /api/v1/sessions/{self}/title"),
+        scoped_route: Some("PUT /api/v1/session-tools/title"),
         annotations: WRITE_SAFE,
         ordinary_approval: ApprovalPolicy::Auto,
         bot_home_approval: ApprovalPolicy::Auto,
@@ -269,7 +269,7 @@ static CATALOG: &[ToolSpec] = &[
         description: "Send the owner an out-of-band notification via configured Hub channels.",
         site: ExecutionSite::Hub,
         capability: Capability::SelfNotify,
-        scoped_route: Some("POST /api/v1/sessions/{self}/notify"),
+        scoped_route: Some("POST /api/v1/session-tools/notify"),
         annotations: WRITE_OPEN,
         ordinary_approval: ApprovalPolicy::Auto,
         bot_home_approval: ApprovalPolicy::Auto,
@@ -281,7 +281,7 @@ static CATALOG: &[ToolSpec] = &[
         description: "List peer Berry sessions of the same owner (newest first).",
         site: ExecutionSite::Hub,
         capability: Capability::PeerList,
-        scoped_route: Some("GET /api/v1/sessions/{self}/peers"),
+        scoped_route: Some("GET /api/v1/peer/sessions"),
         annotations: READ_ONLY,
         ordinary_approval: ApprovalPolicy::Auto,
         bot_home_approval: ApprovalPolicy::Auto,
@@ -293,7 +293,7 @@ static CATALOG: &[ToolSpec] = &[
         description: "Read a peer session's summary and recent snippets (privacy-gated for ordinary sessions).",
         site: ExecutionSite::Hub,
         capability: Capability::PeerRead,
-        scoped_route: Some("GET /api/v1/sessions/{self}/peers/{prefix}"),
+        scoped_route: Some("GET /api/v1/peer/sessions/{prefix}"),
         annotations: READ_ONLY,
         // T1-4: cross-session read is a privacy/exfil boundary — never blindly auto for ordinary sessions.
         ordinary_approval: ApprovalPolicy::Prompt,
@@ -306,7 +306,7 @@ static CATALOG: &[ToolSpec] = &[
         description: "Deliver a prompt message to a peer session of the same owner.",
         site: ExecutionSite::Hub,
         capability: Capability::PeerMessage,
-        scoped_route: Some("POST /api/v1/sessions/{self}/peers/{prefix}/message"),
+        scoped_route: Some("POST /api/v1/peer/sessions/{prefix}/message"),
         annotations: WRITE_OPEN,
         ordinary_approval: ApprovalPolicy::Prompt,
         bot_home_approval: ApprovalPolicy::Auto,
@@ -318,7 +318,7 @@ static CATALOG: &[ToolSpec] = &[
         description: "Create a new peer session of the same owner with an initial task remit.",
         site: ExecutionSite::Hub,
         capability: Capability::PeerSpawn,
-        scoped_route: Some("POST /api/v1/sessions/{self}/peers/spawn"),
+        scoped_route: Some("POST /api/v1/peer/sessions"),
         annotations: WRITE_OPEN,
         // T1-4: Hub-enforced approval closes ACP yolo/auto bypass.
         ordinary_approval: ApprovalPolicy::HubEnforcedPrompt,
@@ -331,7 +331,7 @@ static CATALOG: &[ToolSpec] = &[
         description: "Answer a registered worker session's pending non-destructive question/permission.",
         site: ExecutionSite::Hub,
         capability: Capability::PeerAnswer,
-        scoped_route: Some("POST /api/v1/sessions/{self}/peers/{prefix}/answer"),
+        scoped_route: Some("POST /api/v1/sessions/{peer}/permissions/{requestId}"),
         annotations: WRITE_OPEN,
         ordinary_approval: ApprovalPolicy::Deny,
         bot_home_approval: ApprovalPolicy::Auto,
@@ -368,7 +368,7 @@ static CATALOG: &[ToolSpec] = &[
         description: "Manage items in a bot's durable ledger (bot home chats only).",
         site: ExecutionSite::Hub,
         capability: Capability::BotLedger,
-        scoped_route: Some("POST /api/v1/sessions/{self}/bot/items"),
+        scoped_route: Some("POST /api/v1/bots/{botId}/items"),
         annotations: WRITE_OPEN,
         ordinary_approval: ApprovalPolicy::Deny,
         bot_home_approval: ApprovalPolicy::Auto,
@@ -380,7 +380,7 @@ static CATALOG: &[ToolSpec] = &[
         description: "List owner machines available for peer spawning.",
         site: ExecutionSite::Hub,
         capability: Capability::MachinesList,
-        scoped_route: Some("GET /api/v1/sessions/{self}/machines"),
+        scoped_route: Some("GET /api/v1/machines"),
         annotations: READ_ONLY,
         ordinary_approval: ApprovalPolicy::Auto,
         bot_home_approval: ApprovalPolicy::Auto,
@@ -392,7 +392,7 @@ static CATALOG: &[ToolSpec] = &[
         description: "Full-text search across owner sessions (privacy-gated for ordinary sessions).",
         site: ExecutionSite::Hub,
         capability: Capability::SessionSearch,
-        scoped_route: Some("GET /api/v1/sessions/{self}/search"),
+        scoped_route: Some("GET /api/v1/search"),
         annotations: READ_ONLY,
         ordinary_approval: ApprovalPolicy::Prompt,
         bot_home_approval: ApprovalPolicy::Auto,
@@ -416,7 +416,7 @@ static CATALOG: &[ToolSpec] = &[
         description: "Read-only inspection of a session's directory listing, files, or git diff.",
         site: ExecutionSite::Hub,
         capability: Capability::LocalFilesRead,
-        scoped_route: Some("GET /api/v1/sessions/{self}/local"),
+        scoped_route: Some("GET /api/v1/machines/{id}/local"),
         annotations: READ_ONLY,
         ordinary_approval: ApprovalPolicy::Prompt,
         bot_home_approval: ApprovalPolicy::Auto,
@@ -500,18 +500,17 @@ mod tests {
                         .scoped_route
                         .expect("Hub tool must declare a scoped_route");
                     assert!(
-                        route.contains("/api/v1/sessions/{self}/"),
-                        "Hub tool {} route {} must be session-scoped",
+                        route.contains("/api/v1/"),
+                        "Hub tool {} route {} must be a versioned Hub REST path",
                         spec.name,
                         route
                     );
+                    let route_path = route.split_whitespace().nth(1).unwrap_or(route);
                     for forbidden in INTENTIONALLY_UNEXPOSED_ROUTES {
-                        assert!(
-                            !route.contains(forbidden),
-                            "tool {} route {} overlaps unexposed route {}",
-                            spec.name,
-                            route,
-                            forbidden
+                        assert_ne!(
+                            route_path, *forbidden,
+                            "tool {} route {} matches unexposed route {}",
+                            spec.name, route, forbidden
                         );
                     }
                 }

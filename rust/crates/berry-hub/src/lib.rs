@@ -36,6 +36,7 @@ pub mod queue;
 pub mod receipts;
 pub mod relay;
 pub mod runner_builds;
+pub mod search_usage_http;
 pub mod session_ops;
 pub mod session_restarts;
 pub mod session_tasks;
