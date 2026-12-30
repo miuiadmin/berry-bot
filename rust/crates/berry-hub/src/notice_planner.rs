@@ -18,6 +18,45 @@ use crate::state::{AppState, now_ms};
 const OUTBOX_BATCH: i64 = 20;
 const OUTBOX_MAX_ATTEMPTS: i32 = 5;
 const OUTBOX_RETRY_SECONDS: [i64; 4] = [5, 15, 45, 120];
+/// Any `held` row older than this lease is reclaimed back to `pending` so a
+/// hub crash/swap mid-delivery never strands an outbound notice forever.
+const OUTBOX_HELD_LEASE_MS: i64 = 300_000;
+
+/// HTTP router for human notice acknowledgement (`POST /api/v1/notices/{id}/ack`).
+pub fn router() -> axum::Router<AppState> {
+    axum::Router::new().route("/api/v1/notices/{id}/ack", axum::routing::post(ack_notice))
+}
+
+async fn ack_notice(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    axum::extract::Path(notice_id): axum::extract::Path<String>,
+    headers: axum::http::HeaderMap,
+) -> Result<axum::Json<serde_json::Value>, crate::error::ApiError> {
+    let caller =
+        crate::auth::refuse_tool_tokens(crate::http::require_client(&state, &headers).await?)?;
+    let trimmed = notice_id.trim();
+    if trimmed.is_empty() || trimmed.len() > 191 {
+        return Err(crate::error::ApiError::bad_request(
+            "invalid_request",
+            "notice id must be 1..=191 characters",
+        ));
+    }
+    let user_id = caller
+        .user_id()
+        .or_else(|| caller.namespace())
+        .unwrap_or("admin");
+    let now = now_ms();
+    state
+        .store
+        .ack_notice(user_id, trimmed, now)
+        .await
+        .map_err(crate::error::ApiError::from_store)?;
+    Ok(axum::Json(serde_json::json!({
+        "ok": true,
+        "noticeId": trimmed,
+        "ackedAt": now,
+    })))
+}
 
 /// Derive the notification candidates for one event without carrying any
 /// prior state. Most notification-triggering events are terminal/instant;
@@ -123,6 +162,17 @@ pub async fn enqueue_for_event(state: &AppState, event: &BerryEvent) {
 
 pub fn spawn_worker(state: AppState) {
     tokio::spawn(async move {
+        // On a fresh hub start, any `held` rows left in `notice_outbox` were
+        // claimed by a previous process that exited mid-delivery; reclaim them
+        // immediately so hub swaps never orphan notifications.
+        if let Ok(reclaimed) = state.store.reclaim_stale_held_notice_outbox(now_ms()).await
+            && reclaimed > 0
+        {
+            tracing::info!(
+                reclaimed,
+                "reclaimed orphaned held notice outbox rows on startup"
+            );
+        }
         let mut tick = tokio::time::interval(Duration::from_secs(2));
         loop {
             tick.tick().await;
@@ -135,11 +185,32 @@ pub fn spawn_worker(state: AppState) {
 
 async fn process_due_once(state: &AppState) -> Result<(), berry_store::StoreError> {
     let now = now_ms();
+    let _ = state
+        .store
+        .reclaim_stale_held_notice_outbox(now.saturating_sub(OUTBOX_HELD_LEASE_MS))
+        .await;
     let rows = state
         .store
         .claim_due_notice_outbox(now, OUTBOX_BATCH)
         .await?;
     for row in rows {
+        if row.acked_at.is_some() {
+            let _ = state.store.mark_notice_outbox_sent(row.id, now).await;
+            let _ = state
+                .store
+                .record_notification_delivery(
+                    &row.notice_id,
+                    &row.channel,
+                    &row.target,
+                    "suppressed",
+                    row.attempts,
+                    None,
+                    Some("already acknowledged"),
+                    now,
+                )
+                .await;
+            continue;
+        }
         let record: Option<NoticeRecord> = row
             .payload_json
             .as_deref()

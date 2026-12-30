@@ -131,6 +131,8 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::push::router())
         // What the hub tells a person through, and what became of each channel (`notify`).
         .merge(crate::notify::router())
+        // W5-6 unified notice acknowledgement (`POST /api/v1/notices/{id}/ack`).
+        .merge(crate::notice_planner::router())
         // --- auxiliary routes (G-10..G-15) ---------------------------------
         .route("/api/v1/bootstrap", get(crate::bootstrap::bootstrap))
         .route("/api/v1/features", get(crate::bootstrap::features))

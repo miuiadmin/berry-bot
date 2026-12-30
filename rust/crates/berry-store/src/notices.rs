@@ -20,6 +20,7 @@ pub struct OutboxRow {
     pub payload_json: Option<String>,
     pub attempts: i32,
     pub created_at: i64,
+    pub acked_at: Option<i64>,
 }
 
 impl Store {
@@ -60,7 +61,7 @@ impl Store {
     pub async fn claim_due_notice_outbox(&self, now: i64, limit: i64) -> Result<Vec<OutboxRow>> {
         let limit = limit.clamp(1, 100);
         let rows = sqlx::query(
-            "SELECT id, notice_id, dedupe_key, session_id, code, channel, target, payload_json, attempts, created_at \
+            "SELECT id, notice_id, dedupe_key, session_id, code, channel, target, payload_json, attempts, created_at, acked_at \
              FROM notice_outbox \
              WHERE state = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= ?) \
              ORDER BY id ASC LIMIT ?",
@@ -90,10 +91,25 @@ impl Store {
                     payload_json: row.try_get("payload_json")?,
                     attempts: row.try_get("attempts")?,
                     created_at: row.try_get("created_at")?,
+                    acked_at: row.try_get("acked_at")?,
                 });
             }
         }
         Ok(claimed)
+    }
+
+    /// Reclaim `state = 'held'` outbox rows whose delivery lease expired
+    /// (e.g. a hub process restarted or crashed mid-send), moving them back to
+    /// `state = 'pending'` so the worker retries them instead of leaking them.
+    pub async fn reclaim_stale_held_notice_outbox(&self, stale_before_ms: i64) -> Result<u64> {
+        let result = sqlx::query(
+            "UPDATE notice_outbox SET state = 'pending' \
+             WHERE state = 'held' AND COALESCE(next_attempt_at, created_at) <= ?",
+        )
+        .bind(stale_before_ms)
+        .execute(self.pool())
+        .await?;
+        Ok(result.rows_affected())
     }
 
     pub async fn mark_notice_outbox_sent(&self, id: i64, now: i64) -> Result<()> {

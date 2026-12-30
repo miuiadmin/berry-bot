@@ -31,6 +31,12 @@ pub struct PruneReport {
     pub telemetry_events: u64,
     /// `model_call_audit` rows deleted (Wave 2 capacity governance).
     pub model_call_audit: u64,
+    /// Terminal (`sent`/`dead`) `notice_outbox` rows deleted (W5-6 capacity governance).
+    pub notice_outbox: u64,
+    /// `notification_deliveries` rows deleted (W5-6 capacity governance).
+    pub notification_deliveries: u64,
+    /// `notice_acks` rows deleted (W5-6 capacity governance).
+    pub notice_acks: u64,
 }
 
 impl Store {
@@ -82,6 +88,26 @@ impl Store {
             .await?
             .rows_affected();
 
+        // 7. Terminal W5-6 notice outbox / delivery / ack rows (pending & held stay intact).
+        let notice_outbox = sqlx::query(
+            "DELETE FROM notice_outbox WHERE state IN ('sent', 'dead') AND created_at < ?",
+        )
+        .bind(older_than_ms)
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        let notification_deliveries =
+            sqlx::query("DELETE FROM notification_deliveries WHERE first_try_at < ?")
+                .bind(older_than_ms)
+                .execute(&self.pool)
+                .await?
+                .rows_affected();
+        let notice_acks = sqlx::query("DELETE FROM notice_acks WHERE acked_at < ?")
+            .bind(older_than_ms)
+            .execute(&self.pool)
+            .await?
+            .rows_affected();
+
         Ok(PruneReport {
             events,
             commands,
@@ -89,6 +115,9 @@ impl Store {
             bind_codes,
             telemetry_events,
             model_call_audit,
+            notice_outbox,
+            notification_deliveries,
+            notice_acks,
         })
     }
 

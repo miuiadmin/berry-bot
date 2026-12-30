@@ -1,0 +1,139 @@
+//! MySQL integration tests for W5-6 durable `notice_outbox`, delivery ledger,
+//! stale-`held` crash recovery, human `ack_notice`, and bounded retention
+//! pruning (`0039_notice_outbox.sql`).
+
+mod common;
+
+use common::TempDb;
+
+#[tokio::test]
+async fn outbox_dedupe_claim_reclaim_ack_and_retention() {
+    let Some(db) = TempDb::new().await else {
+        return;
+    };
+    let store = &db.store;
+
+    // 1. Idempotent enqueue by (notice_id, channel, target).
+    let inserted = store
+        .enqueue_notice_outbox(
+            "notice-1",
+            "notice-1:sinks:all",
+            Some("sess-1"),
+            "model.quota_exhausted",
+            "sinks",
+            "all",
+            Some(r#"{"code":"model.quota_exhausted"}"#),
+            1_000,
+        )
+        .await
+        .expect("enqueue first");
+    assert!(inserted);
+
+    let duplicate = store
+        .enqueue_notice_outbox(
+            "notice-1",
+            "notice-1:sinks:all",
+            Some("sess-1"),
+            "model.quota_exhausted",
+            "sinks",
+            "all",
+            Some(r#"{"code":"model.quota_exhausted"}"#),
+            1_001,
+        )
+        .await
+        .expect("enqueue duplicate");
+    assert!(
+        !duplicate,
+        "duplicate (notice_id, channel, target) must be ignored"
+    );
+
+    // 2. Claim transitions pending -> held; a second claim sees nothing.
+    let claimed = store
+        .claim_due_notice_outbox(1_500, 10)
+        .await
+        .expect("claim due");
+    assert_eq!(claimed.len(), 1);
+    assert_eq!(claimed[0].notice_id, "notice-1");
+    assert_eq!(claimed[0].acked_at, None);
+
+    let second_claim = store
+        .claim_due_notice_outbox(1_500, 10)
+        .await
+        .expect("second claim");
+    assert!(
+        second_claim.is_empty(),
+        "held row must not be double-claimed"
+    );
+
+    // 3. Crash recovery: stale held rows reclaim back to pending; fresh ones do not.
+    let none_reclaimed = store
+        .reclaim_stale_held_notice_outbox(500)
+        .await
+        .expect("reclaim before created_at");
+    assert_eq!(none_reclaimed, 0);
+
+    let reclaimed = store
+        .reclaim_stale_held_notice_outbox(1_000)
+        .await
+        .expect("reclaim stale held");
+    assert_eq!(reclaimed, 1);
+
+    // 4. Ack marks both notice_acks and notice_outbox.acked_at; reclaimed claim observes acked_at.
+    store
+        .ack_notice("user-1", "notice-1", 2_000)
+        .await
+        .expect("ack notice");
+    let reclaimed_rows = store
+        .claim_due_notice_outbox(2_500, 10)
+        .await
+        .expect("re-claim after crash recovery");
+    assert_eq!(reclaimed_rows.len(), 1);
+    assert_eq!(reclaimed_rows[0].acked_at, Some(2_000));
+
+    // 5. Mark sent + record delivery ledger; add one still-pending row to verify retention safety.
+    store
+        .mark_notice_outbox_sent(reclaimed_rows[0].id, 2_500)
+        .await
+        .expect("mark sent");
+    store
+        .record_notification_delivery(
+            "notice-1",
+            "sinks",
+            "all",
+            "suppressed",
+            1,
+            None,
+            Some("already acknowledged"),
+            2_500,
+        )
+        .await
+        .expect("record delivery");
+
+    store
+        .enqueue_notice_outbox(
+            "notice-pending-old",
+            "notice-pending-old:webpush:",
+            Some("sess-1"),
+            "model.auth_failed",
+            "webpush",
+            "",
+            Some(r#"{"code":"model.auth_failed"}"#),
+            1_000,
+        )
+        .await
+        .expect("enqueue pending");
+
+    // 6. Retention pruning removes old terminal sent/dead outbox rows, deliveries and acks,
+    //    while preserving unfinished pending rows even when older than the cutoff.
+    let report = store.prune_old_data(5_000).await.expect("prune old data");
+    assert_eq!(report.notice_outbox, 1);
+    assert_eq!(report.notification_deliveries, 1);
+    assert_eq!(report.notice_acks, 1);
+
+    let remaining = store
+        .claim_due_notice_outbox(6_000, 10)
+        .await
+        .expect("pending row survived retention");
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].notice_id, "notice-pending-old");
+}
