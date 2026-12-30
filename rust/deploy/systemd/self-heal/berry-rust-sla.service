@@ -4,4 +4,5 @@ After=berry-rust-hub.service
 
 [Service]
 Type=oneshot
-ExecStart=/bin/bash -c 'TOKEN=$(grep -E "^BERRY_CLIENT_TOKEN=" /etc/berry/hub.env | head -1 | cut -d= -f2- | tr -d "\""); exec /usr/bin/python3 /usr/local/sbin/berry-hub-sla --hub http://127.0.0.1:8787 --token "$TOKEN"'
+EnvironmentFile=/etc/berry/hub.env
+ExecStart=/usr/bin/python3 /usr/local/sbin/berry-hub-sla --hub http://127.0.0.1:8787 --token ${BERRY_CLIENT_TOKEN}
