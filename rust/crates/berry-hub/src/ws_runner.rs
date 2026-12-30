@@ -246,6 +246,12 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
     let mut app_shutdown = state.shutdown.subscribe();
     let mut graceful_shutdown = *app_shutdown.borrow();
 
+    // The whole connection loop runs under catch_unwind: a panic in any
+    // part of it (frame handling, writer select, ping/timers) must still
+    // fall through to the disconnect cleanup below. Without this, a panicked
+    // connection task leaves its machine "online" with a dead reader and a
+    // live writer that keeps accepting cancels (2026-12-30).
+    let loop_outcome = std::panic::AssertUnwindSafe(async {
     while !graceful_shutdown {
         tokio::select! {
             biased;
@@ -330,6 +336,23 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
                 }
             }
         }
+    }
+    })
+    .catch_unwind()
+    .await;
+    if let Err(panic) = loop_outcome {
+        let message = panic
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("unknown panic");
+        tracing::error!(
+            conn_id,
+            machine_id = ?machine_id,
+            panic = %message,
+            "runner connection loop panicked; closing it and cleaning up"
+        );
+        graceful_shutdown = false;
     }
 
     if graceful_shutdown {

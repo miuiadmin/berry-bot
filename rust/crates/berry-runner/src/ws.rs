@@ -1046,6 +1046,22 @@ where
     }
 }
 
+/// Whether an inbound frame proves the hub's connection loop is alive:
+/// its periodic `hub.ping`, an RPC response to something this runner asked,
+/// or a welcome. Hub-initiated commands/requests (`hub.command.*`,
+/// `hub.collect`, `hub.local`, ...) are queued by other hub tasks through the
+/// surviving writer and must not renew liveness — otherwise a hub whose
+/// reader loop died looks healthy forever (2026-12-30).
+fn hub_frame_proves_alive(text: &str) -> bool {
+    let Ok(frame) = serde_json::from_str::<AnyFrame>(text) else {
+        return false;
+    };
+    match frame.method.as_deref() {
+        None => true,
+        Some(method) => method == methods::HUB_PING || method == methods::HUB_WELCOME,
+    }
+}
+
 async fn event_loop<R>(
     shared: &Arc<Shared>,
     stream: &mut R,
@@ -1122,24 +1138,36 @@ where
             incoming = stream.next() => {
                 match incoming {
                     Some(Ok(msg)) => {
+                        let mut proves_hub_alive = false;
                         match msg {
-                            Message::Text(text) => handle_incoming(text.as_str(), shared).await,
+                            Message::Text(text) => {
+                                proves_hub_alive = hub_frame_proves_alive(&text);
+                                handle_incoming(text.as_str(), shared).await;
+                            }
                             Message::Binary(bytes) => {
                                 if let Ok(text) = std::str::from_utf8(&bytes) {
+                                    proves_hub_alive = hub_frame_proves_alive(text);
                                     handle_incoming(text, shared).await;
                                 }
                             }
                             // A ping is answered while it is being read
                             // (tungstenite puts the pong on the wire itself).
-                            Message::Ping(_) => {}
+                            Message::Ping(_) | Message::Pong(_) => proves_hub_alive = true,
                             Message::Close(_) => {
                                 return Err("hub closed connection".into());
                             }
                             _ => {}
                         }
                         // Time this runner spent handling the frame is not the
-                        // hub being silent.
-                        last_rx = Instant::now();
+                        // hub being silent. Only frames the hub's own loop
+                        // emits (hub.ping, RPC responses, control ping/pong)
+                        // renew liveness: commands and hub.collect requests are
+                        // written by other tasks and kept flowing in 2026-12-30
+                        // while the hub's reader loop was dead, masking the
+                        // connection for 11 minutes.
+                        if proves_hub_alive {
+                            last_rx = Instant::now();
+                        }
                     }
                     Some(Err(e)) => return Err(format!("ws read error: {e}")),
                     None => return Err("hub connection ended".into()),
@@ -1181,6 +1209,24 @@ where
 #[cfg(test)]
 mod socket_writer_tests {
     use super::*;
+
+    #[test]
+    fn only_hub_loop_frames_prove_the_hub_is_alive() {
+        // The hub loop's own ping and RPC responses prove its reader is alive.
+        assert!(hub_frame_proves_alive(
+            r#"{"method":"hub.ping","params":{}}"#
+        ));
+        assert!(hub_frame_proves_alive(r#"{"id":"r1","result":{}}"#));
+        // Commands and requests are queued through the surviving writer by
+        // other hub tasks; they kept arriving while the reader was dead.
+        assert!(!hub_frame_proves_alive(
+            r#"{"method":"hub.command.cancel","params":{"sessionId":"s"}}"#
+        ));
+        assert!(!hub_frame_proves_alive(
+            r#"{"id":"c1","method":"hub.collect","params":{}}"#
+        ));
+        assert!(!hub_frame_proves_alive("not json"));
+    }
     use std::pin::Pin;
     use std::task::{Context, Poll};
 
