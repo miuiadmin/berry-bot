@@ -13,7 +13,7 @@ import { resolve } from 'node:path'
  * wiring so the anchor cannot be dropped from the forward path unnoticed.
  */
 describe('forward history load scroll anchoring', () => {
-    const source = readFileSync(resolve(__dirname, 'HappyThread.tsx'), 'utf8')
+    const source = ['HappyThreadHelpers.tsx', 'HappyThread.tsx', 'HappyThreadEffects.tsx', 'HappyThreadView.tsx'].map((f) => readFileSync(resolve(__dirname, f), 'utf8')).join('\n')
 
     it('captures a scroll anchor before requesting a newer page', () => {
         const trigger = source.slice(
@@ -63,7 +63,7 @@ describe('forward history load scroll anchoring', () => {
 })
 
 describe('programmatic jump momentum kill', () => {
-    const source = readFileSync(resolve(__dirname, 'HappyThread.tsx'), 'utf8')
+    const source = ['HappyThreadHelpers.tsx', 'HappyThread.tsx', 'HappyThreadEffects.tsx', 'HappyThreadView.tsx'].map((f) => readFileSync(resolve(__dirname, f), 'utf8')).join('\n')
 
     it('scrollToBottomInstant ends residual scroll momentum', () => {
         const fn = source.slice(
@@ -75,7 +75,7 @@ describe('programmatic jump momentum kill', () => {
 })
 
 describe('older-page load residual momentum kill', () => {
-    const source = readFileSync(resolve(__dirname, 'HappyThread.tsx'), 'utf8')
+    const source = ['HappyThreadHelpers.tsx', 'HappyThread.tsx', 'HappyThreadEffects.tsx', 'HappyThreadView.tsx'].map((f) => readFileSync(resolve(__dirname, f), 'utf8')).join('\n')
 
     it('kills the in-flight fling only for user-intent older pages', () => {
         const apply = source.slice(

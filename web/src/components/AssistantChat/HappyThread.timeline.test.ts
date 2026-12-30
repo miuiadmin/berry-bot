@@ -11,7 +11,7 @@ import { resolve } from 'node:path'
  * as `HappyThread.forward-scroll.test.ts`.
  */
 describe('reading anchor drift compensation wiring', () => {
-    const source = readFileSync(resolve(__dirname, 'HappyThread.tsx'), 'utf8')
+    const source = ['HappyThreadHelpers.tsx', 'HappyThread.tsx', 'HappyThreadEffects.tsx', 'HappyThreadView.tsx'].map((f) => readFileSync(resolve(__dirname, f), 'utf8')).join('\n')
 
     const sliceFrom = (start: string, end: string): string => {
         const startIndex = source.indexOf(start)
@@ -83,7 +83,7 @@ describe('reading anchor drift compensation wiring', () => {
 })
 
 describe('forward-page trigger for non-search trimmed windows', () => {
-    const source = readFileSync(resolve(__dirname, 'HappyThread.tsx'), 'utf8')
+    const source = ['HappyThreadHelpers.tsx', 'HappyThread.tsx', 'HappyThreadEffects.tsx', 'HappyThreadView.tsx'].map((f) => readFileSync(resolve(__dirname, f), 'utf8')).join('\n')
 
     const sliceFrom = (start: string, end: string): string => {
         const startIndex = source.indexOf(start)
@@ -114,7 +114,7 @@ describe('forward-page trigger for non-search trimmed windows', () => {
 })
 
 describe('bounded short-window fill and renewed coverage demand', () => {
-    const source = readFileSync(resolve(__dirname, 'HappyThread.tsx'), 'utf8')
+    const source = ['HappyThreadHelpers.tsx', 'HappyThread.tsx', 'HappyThreadEffects.tsx', 'HappyThreadView.tsx'].map((f) => readFileSync(resolve(__dirname, f), 'utf8')).join('\n')
 
     const sliceFrom = (start: string, end: string): string => {
         const startIndex = source.indexOf(start)
@@ -158,7 +158,7 @@ describe('bounded short-window fill and renewed coverage demand', () => {
 })
 
 describe('one older page per wheel gesture', () => {
-    const source = readFileSync(resolve(__dirname, 'HappyThread.tsx'), 'utf8')
+    const source = ['HappyThreadHelpers.tsx', 'HappyThread.tsx', 'HappyThreadEffects.tsx', 'HappyThreadView.tsx'].map((f) => readFileSync(resolve(__dirname, f), 'utf8')).join('\n')
 
     const sliceFrom = (start: string, end: string): string => {
         const startIndex = source.indexOf(start)
@@ -193,7 +193,7 @@ describe('one older page per wheel gesture', () => {
 })
 
 describe('predictive preloading wiring', () => {
-    const source = readFileSync(resolve(__dirname, 'HappyThread.tsx'), 'utf8')
+    const source = ['HappyThreadHelpers.tsx', 'HappyThread.tsx', 'HappyThreadEffects.tsx', 'HappyThreadView.tsx'].map((f) => readFileSync(resolve(__dirname, f), 'utf8')).join('\n')
 
     it('sizes the preload margin from measured velocity and page latency', () => {
         const coverage = source.slice(
