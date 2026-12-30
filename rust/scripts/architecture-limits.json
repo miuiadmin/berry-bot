@@ -8,9 +8,6 @@
     "web/src/components/NewSession/index.tsx": 3300,
     "web/src/components/SessionChat.tsx": 3450,
     "web/src/components/SessionList.tsx": 4450,
-    "web/src/core-bridge/events.ts": 2650,
-    "web/src/core-bridge/facade.ts": 2100,
-    "web/src/core-bridge/projections.ts": 2500,
     "web/src/lib/message-window-store.ts": 4700
   }
 }

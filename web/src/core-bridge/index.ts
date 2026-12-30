@@ -1452,5 +1452,6 @@ export function createBerryCoreBridge(options: BerryCoreBridgeOptions): BerryCor
 export * from './transport'
 export { DEFAULT_SNAPSHOT_EVENT_LIMIT, MAX_SNAPSHOT_EVENT_LIMIT } from './types'
 export * from './projections'
+export { nonEmptyString } from './types'
 export * from './wasm'
 export * from './terminal'
