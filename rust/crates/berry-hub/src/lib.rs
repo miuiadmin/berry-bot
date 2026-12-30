@@ -9,6 +9,7 @@ pub mod bind;
 pub mod blobs;
 pub mod bootstrap;
 pub mod bots;
+pub mod bots_items;
 pub mod catalog;
 pub mod config;
 pub mod devices_http;
@@ -57,6 +58,7 @@ pub mod turn_notices;
 pub mod workflow;
 pub mod ws_client;
 pub mod ws_runner;
+pub mod ws_runner_state;
 pub mod ws_util;
 
 pub use catalog::{CatalogError, LoadedModelCatalog, filter_models_for_agent, load_model_catalog};

@@ -24,6 +24,7 @@ mod model_usage;
 mod models;
 mod observations;
 mod projection;
+mod projection_types;
 mod push;
 mod queue;
 mod read_state;
