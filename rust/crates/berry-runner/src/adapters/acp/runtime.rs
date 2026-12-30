@@ -167,6 +167,27 @@ impl AcpAdapter {
         for warm in old {
             retire_warm(warm);
         }
+        // Berry 2.1 (`2.1-W1-04`): schedule a background idle reaper so a warm
+        // DSH child process is retired on time even if no new turn ever arrives.
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let warm_map = Arc::clone(&self.warm);
+            handle.spawn(async move {
+                tokio::time::sleep(WARM_IDLE).await;
+                let now = std::time::Instant::now();
+                let expired: Vec<WarmProcess> = {
+                    let mut map = lock_or_recover(&warm_map);
+                    let ids: Vec<String> = map
+                        .iter()
+                        .filter(|(_, w)| now.duration_since(w.last_used) >= WARM_IDLE)
+                        .map(|(id, _)| id.clone())
+                        .collect();
+                    ids.into_iter().filter_map(|id| map.remove(&id)).collect()
+                };
+                for warm in expired {
+                    retire_warm(warm);
+                }
+            });
+        }
     }
 
     /// Continue the session on its warm dsh process: attach this turn's

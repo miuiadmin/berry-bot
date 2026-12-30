@@ -55,6 +55,33 @@ struct ToolCallRequest {
     idempotency_key: Option<String>,
 }
 
+/// Returns `true` when peer tools (`list_peers`, `inspect_peer`, `ping_peer`,
+/// `spawn_peer`) are disabled for this session kind via `BERRY_DISABLE_PEER_TOOLS`
+/// or Hub `hub_settings.disablePeerTools` (`HB-P2`). Bot Home sessions remain
+/// exempt so bots can still manage worker sessions.
+async fn peer_tools_disabled(state: &AppState, kind: SessionKind) -> bool {
+    if kind == SessionKind::BotHome {
+        return false;
+    }
+    if std::env::var("BERRY_DISABLE_PEER_TOOLS")
+        .ok()
+        .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"))
+    {
+        return true;
+    }
+    if let Ok(Some(row)) = state.store.get_hub_setting("disablePeerTools").await {
+        return row.value.as_bool().unwrap_or(false);
+    }
+    false
+}
+
+fn is_peer_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "list_peers" | "inspect_peer" | "ping_peer" | "spawn_peer"
+    )
+}
+
 /// `GET /api/v1/tools/catalog` (Berry 2.1 `2.1-W2-01` CLI-First) — returns the
 /// caller-visible tool catalog dynamically pruned to the authenticated caller's
 /// `SessionKind` and `CapabilitySet` so `berry --help` only shows reachable tools.
@@ -65,8 +92,10 @@ async fn get_tools_catalog(
     let caller = resolve_caller(&state, bearer_from_headers(&headers).as_deref()).await?;
     let (kind, bound_session_id) = resolve_mcp_identity(&caller, &Value::Null);
     let caps = CapabilitySet::for_session_kind(kind);
+    let peers_disabled = peer_tools_disabled(&state, kind).await;
     let tools: Vec<Value> = berry_mcp::tools_for_session(kind, &caps)
         .into_iter()
+        .filter(|spec| !(peers_disabled && is_peer_tool(spec.name)))
         .map(|spec| {
             json!({
                 "name": spec.name,
@@ -127,6 +156,12 @@ async fn handle_tool_call(
             format!("tool {tool_name} is outside caller capability set"),
         ));
     }
+    if is_peer_tool(&tool_name) && peer_tools_disabled(&state, kind).await {
+        return Err(ApiError::forbidden(
+            "permission_denied",
+            "peer tools are disabled by Hub policy (disablePeerTools)",
+        ));
+    }
     if matches!(spec.site, ExecutionSite::Local) {
         return Err(ApiError::bad_request(
             "runner_local_tool",
@@ -144,12 +179,12 @@ async fn handle_tool_call(
         approval,
         ApprovalPolicy::HubEnforcedPrompt | ApprovalPolicy::Prompt
     ) {
-        let approved = bound_session_id
-            .as_deref()
-            .is_some_and(|sid| state.consume_mcp_approval(sid, &tool_name));
+        let canonical_args = serde_json::to_string(&args).unwrap_or_default();
+        let args_sha256 = crate::auth::sha256_hex(&canonical_args);
+        let approved = bound_session_id.as_deref().is_some_and(|sid| {
+            state.consume_mcp_approval_bound(sid, &tool_name, Some(&args_sha256))
+        });
         if !approved {
-            let canonical_args = serde_json::to_string(&args).unwrap_or_default();
-            let args_sha256 = crate::auth::sha256_hex(&canonical_args);
             let approval_id = format!("appr_{}", &crate::auth::generate_token()[..16]);
             return Ok((
                 StatusCode::ACCEPTED,
@@ -217,6 +252,8 @@ struct GrantApprovalRequest {
     tool_name: String,
     #[serde(default)]
     ttl_ms: Option<i64>,
+    #[serde(default)]
+    args_sha256: Option<String>,
 }
 
 /// `POST /api/v1/mcp/approvals` — human-only endpoint (refuses `session-tools`
@@ -246,10 +283,15 @@ async fn grant_mcp_approval(
     // Verify the human caller owns/can access the target session.
     let _ = fetch_session_for_caller(&state, &caller, sid).await?;
     let ttl_ms = req.ttl_ms.unwrap_or(DEFAULT_APPROVAL_TTL_MS);
-    state.grant_mcp_approval(sid, tool, ttl_ms);
+    state.grant_mcp_approval_bound(sid, tool, ttl_ms, req.args_sha256.clone());
     Ok((
         StatusCode::CREATED,
-        Json(json!({ "granted": true, "sessionId": sid, "toolName": tool })),
+        Json(json!({
+            "granted": true,
+            "sessionId": sid,
+            "toolName": tool,
+            "argsSha256": req.args_sha256,
+        })),
     ))
 }
 

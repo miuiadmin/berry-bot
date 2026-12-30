@@ -61,6 +61,8 @@ pub fn reason_of_event(event_type: &str) -> Option<&'static str> {
         || event_type == "usage.rate_limit"
         || event_type == "agent.status.changed"
         || event_type == "session.tasks.changed"
+        || event_type.starts_with("permission.")
+        || event_type.starts_with("question.")
     {
         // W5-6: these change SessionDto.statusSummary shown in list rows.
         Some("status")

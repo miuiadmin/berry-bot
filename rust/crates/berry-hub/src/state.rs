@@ -191,6 +191,8 @@ pub const STREAM_TICKET_TTL_MS: i64 = 30_000;
 const MAX_STREAM_TICKETS: usize = 4_096;
 
 /// Cloneable application state shared by all handlers.
+pub type McpApprovalMap = HashMap<(String, String), (i64, Option<String>)>;
+
 #[derive(Clone)]
 pub struct AppState {
     pub store: Store,
@@ -353,7 +355,7 @@ pub struct AppState {
     pub runner_handshakes: Arc<std::sync::Mutex<HashMap<String, berry_domain::HandshakeState>>>,
     /// Server-side one-shot MCP tool approval grants (`(session_id, tool_name) -> expires_at_ms`),
     /// minted only by authenticated human callers (never by request headers; P0 S-01 / A-01).
-    pub mcp_approvals: Arc<std::sync::Mutex<HashMap<(String, String), i64>>>,
+    pub mcp_approvals: Arc<std::sync::Mutex<McpApprovalMap>>,
     /// One-shot 30s stream tickets keyed by SHA-256 of ticket secret (`2.1-W0-03`).
     pub stream_tickets: Arc<std::sync::Mutex<HashMap<String, StreamTicketEntry>>>,
     /// Sliding 1-hour peer-spawn timestamps per parent session (P0 S-02 / A-02 quota).
@@ -732,29 +734,73 @@ impl AppState {
 
     /// Mint a short-lived server-side one-shot approval grant for `(session_id, tool_name)`.
     pub fn grant_mcp_approval(&self, session_id: &str, tool_name: &str, ttl_ms: i64) {
+        self.grant_mcp_approval_bound(session_id, tool_name, ttl_ms, None);
+    }
+
+    /// Mint a short-lived server-side one-shot approval grant optionally bound
+    /// to the exact `args_sha256` digest of the approved arguments (`2.1-W2-01`
+    /// TOCTOU parameter-swap protection).
+    pub fn grant_mcp_approval_bound(
+        &self,
+        session_id: &str,
+        tool_name: &str,
+        ttl_ms: i64,
+        args_sha256: Option<String>,
+    ) {
         let now = now_ms();
         let mut guard = self
             .mcp_approvals
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.retain(|_, exp| *exp > now);
+        guard.retain(|_, (exp, _)| *exp > now);
         guard.insert(
             (session_id.to_string(), tool_name.to_string()),
-            now.saturating_add(ttl_ms.clamp(1_000, 300_000)),
+            (
+                now.saturating_add(ttl_ms.clamp(1_000, 300_000)),
+                args_sha256
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .filter(|s| !s.is_empty()),
+            ),
         );
     }
 
     /// Verify and atomically consume a server-side approval grant for `(session_id, tool_name)`.
     pub fn consume_mcp_approval(&self, session_id: &str, tool_name: &str) -> bool {
+        self.consume_mcp_approval_bound(session_id, tool_name, None)
+    }
+
+    /// Verify and atomically consume a server-side approval grant. If the grant
+    /// was bound to an `args_sha256`, the caller's actual `actual_args_sha256`
+    /// MUST match; a mismatch leaves the grant unconsumed and returns `false`.
+    pub fn consume_mcp_approval_bound(
+        &self,
+        session_id: &str,
+        tool_name: &str,
+        actual_args_sha256: Option<&str>,
+    ) -> bool {
         let now = now_ms();
         let mut guard = self
             .mcp_approvals
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        match guard.remove(&(session_id.to_string(), tool_name.to_string())) {
-            Some(exp) => exp > now,
-            None => false,
+        let key = (session_id.to_string(), tool_name.to_string());
+        let Some((exp, bound_sha)) = guard.get(&key) else {
+            return false;
+        };
+        if *exp <= now {
+            guard.remove(&key);
+            return false;
         }
+        if let Some(expected) = bound_sha.as_deref() {
+            let matched = actual_args_sha256
+                .map(|s| s.trim().to_ascii_lowercase())
+                .is_some_and(|got| got == expected);
+            if !matched {
+                return false;
+            }
+        }
+        guard.remove(&key);
+        true
     }
 
     /// Per-parent-session sliding 1-hour `spawn_peer` quota (P0 S-02 / A-02).

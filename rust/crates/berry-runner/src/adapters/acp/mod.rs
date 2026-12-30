@@ -99,7 +99,7 @@ pub struct AcpAdapter {
     /// Warm dsh processes kept between turns of one session: a new turn on
     /// the same session skips spawning node+dsh and replaying the whole
     /// session log through `session/resume`.
-    warm: Mutex<HashMap<String, WarmProcess>>,
+    warm: Arc<Mutex<HashMap<String, WarmProcess>>>,
     /// Loopback steer endpoints reported by kept dsh stream plugins, by Berry
     /// session id. A warm process owns its endpoint across turns.
     steer_endpoints: Arc<Mutex<HashMap<String, SteerEndpoint>>>,
@@ -120,7 +120,7 @@ impl AcpAdapter {
             name: "acp",
             flavor: None,
             dsh_bridges: None,
-            warm: Mutex::new(HashMap::new()),
+            warm: Arc::new(Mutex::new(HashMap::new())),
             steer_endpoints: Arc::new(Mutex::new(HashMap::new())),
         }
     }

@@ -425,7 +425,32 @@ async fn mcp_gateway_rejects_forged_headers_cross_namespace_and_tool_token_escal
             .unwrap()
             .starts_with("appr_")
     );
-    assert_eq!(pending_body["argsSha256"].as_str().unwrap().len(), 64);
+    let expected_sha = pending_body["argsSha256"].as_str().unwrap().to_string();
+    assert_eq!(expected_sha.len(), 64);
+
+    // Human grants approval cryptographically bound to `argsSha256`.
+    let bound_grant = client
+        .post(hub.url("/api/v1/mcp/approvals"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({
+            "sessionId": &sid1,
+            "toolName": "spawn_peer",
+            "argsSha256": expected_sha,
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bound_grant.status(), StatusCode::CREATED);
+
+    // Parameter-swap TOCTOU attempt with different args is REJECTED (still 202 pending_approval).
+    let tampered = client
+        .post(hub.url("/api/v1/tools/call"))
+        .bearer_auth(session_tok)
+        .json(&json!({"tool": "spawn_peer", "args": {"message": "rm -rf /"}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(tampered.status(), StatusCode::ACCEPTED);
 
     // Auto-approved tool (`list_peers`) succeeds directly with 200 `{status: "ok"}`.
     let ok_res = client
