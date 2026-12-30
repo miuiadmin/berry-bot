@@ -1,0 +1,428 @@
+//! Pure Rust thin-shell `berry` CLI (`berry-cli`, Berry 2.1 `2.1-W2-01`).
+//!
+//! Single CLI-First control plane over Hub's `POST /api/v1/tools/call` and
+//! `GET /api/v1/tools/catalog` (plus local `berry-plugin` overlay inspection).
+//!
+//! Deterministic exit codes for agent shells & automation:
+//! - `0`: tool call succeeded (`status == "ok"`)
+//! - `2`: human approval required (`status == "pending_approval"` — exits
+//!   immediately with `approvalId` + `argsSha256`, never blocking Bash)
+//! - `3`: permission denied (`403`)
+//! - `1`: transport / usage / execution error
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use berry_plugin::{OverlayDocument, compose_overlays};
+use clap::{Parser, Subcommand};
+use serde_json::{Value, json};
+
+pub const EXIT_OK: u8 = 0;
+pub const EXIT_ERR: u8 = 1;
+pub const EXIT_PENDING_APPROVAL: u8 = 2;
+pub const EXIT_PERMISSION_DENIED: u8 = 3;
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "berry",
+    version,
+    about = "Berry 2.1 thin CLI-First control plane"
+)]
+struct Cli {
+    /// Hub base URL (defaults to `BERRY_HUB_URL`).
+    #[arg(long, global = true)]
+    hub: Option<String>,
+    /// Bearer token (defaults to `BERRY_TOKEN` / `BERRY_CLIENT_TOKEN`).
+    #[arg(long, global = true)]
+    token: Option<String>,
+    /// Optional idempotency key forwarded to mutating tool calls.
+    #[arg(long, global = true)]
+    idempotency_key: Option<String>,
+    /// Print human-readable pretty JSON instead of compact single-line JSON.
+    #[arg(long, global = true)]
+    pretty: bool,
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Debug, Subcommand)]
+enum Commands {
+    /// List tools visible to the current caller (`GET /api/v1/tools/catalog`).
+    Catalog,
+    /// Invoke any registered Berry or plugin tool (`POST /api/v1/tools/call`).
+    Call {
+        tool: String,
+        #[arg(long, default_value = "{}")]
+        args: String,
+        #[arg(long)]
+        session_id: Option<String>,
+    },
+    /// Peer session shortcuts.
+    Peer {
+        #[command(subcommand)]
+        action: PeerCommands,
+    },
+    /// Send a notification to the session owner (`notify`).
+    Notify {
+        message: String,
+        #[arg(long)]
+        title: Option<String>,
+    },
+    /// Session shortcuts.
+    Session {
+        #[command(subcommand)]
+        action: SessionCommands,
+    },
+    /// Inspect and compose Berry 2.1 plugin overlays locally (`PatchIndex` explain).
+    Plugin {
+        #[command(subcommand)]
+        action: PluginCommands,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum PeerCommands {
+    List {
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    Inspect {
+        session_id_prefix: String,
+        #[arg(long)]
+        message_limit: Option<u64>,
+    },
+    Ping {
+        session_id_prefix: String,
+        message: String,
+    },
+    Spawn {
+        message: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        agent: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        cwd: Option<String>,
+        #[arg(long)]
+        machine: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum SessionCommands {
+    /// Rename the bound session (`change_title`).
+    Title { title: String },
+    /// List background jobs of the bound session (`session_job`).
+    Jobs,
+}
+
+#[derive(Debug, Subcommand)]
+enum PluginCommands {
+    /// Compose one or more JSON overlay documents and emit resolved config + provenance.
+    Explain {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+    },
+}
+
+fn emit_json(value: &Value, pretty: bool) {
+    let text = if pretty {
+        serde_json::to_string_pretty(value).unwrap_or_else(|_| "{}".to_string())
+    } else {
+        serde_json::to_string(value).unwrap_or_else(|_| "{}".to_string())
+    };
+    println!("{text}");
+}
+
+fn resolve_hub_and_token(cli: &Cli) -> Result<(String, String), String> {
+    let hub = cli
+        .hub
+        .clone()
+        .or_else(|| std::env::var("BERRY_HUB_URL").ok())
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "missing Hub URL: pass --hub or set BERRY_HUB_URL".to_string())?;
+    let token = cli
+        .token
+        .clone()
+        .or_else(|| std::env::var("BERRY_TOKEN").ok())
+        .or_else(|| std::env::var("BERRY_CLIENT_TOKEN").ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "missing token: pass --token or set BERRY_TOKEN".to_string())?;
+    Ok((hub, token))
+}
+
+fn map_tool_status_to_exit(http_status: u16, body: &Value) -> u8 {
+    if http_status == 202 || body.get("status").and_then(Value::as_str) == Some("pending_approval")
+    {
+        return EXIT_PENDING_APPROVAL;
+    }
+    if http_status == 403 {
+        return EXIT_PERMISSION_DENIED;
+    }
+    if (200..300).contains(&http_status) {
+        return EXIT_OK;
+    }
+    EXIT_ERR
+}
+
+async fn invoke_tool(cli: &Cli, tool: &str, args: Value, session_id: Option<String>) -> u8 {
+    let (hub, token) = match resolve_hub_and_token(cli) {
+        Ok(v) => v,
+        Err(msg) => {
+            emit_json(
+                &json!({"status": "error", "code": "config_error", "message": msg}),
+                cli.pretty,
+            );
+            return EXIT_ERR;
+        }
+    };
+    let client = reqwest::Client::new();
+    let res = client
+        .post(format!("{hub}/api/v1/tools/call"))
+        .bearer_auth(&token)
+        .json(&json!({
+            "tool": tool,
+            "args": args,
+            "sessionId": session_id,
+            "idempotencyKey": cli.idempotency_key,
+        }))
+        .send()
+        .await;
+    match res {
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            let body: Value = resp
+                .json()
+                .await
+                .unwrap_or_else(|_| json!({"status": "error"}));
+            emit_json(&body, cli.pretty);
+            map_tool_status_to_exit(status, &body)
+        }
+        Err(err) => {
+            emit_json(
+                &json!({"status": "error", "code": "transport_error", "message": err.to_string()}),
+                cli.pretty,
+            );
+            EXIT_ERR
+        }
+    }
+}
+
+fn run_plugin_explain(files: &[PathBuf], pretty: bool) -> u8 {
+    let mut docs = Vec::with_capacity(files.len());
+    for path in files {
+        let raw = match std::fs::read_to_string(path) {
+            Ok(s) => s,
+            Err(err) => {
+                emit_json(
+                    &json!({"status": "error", "code": "io_error", "path": path, "message": err.to_string()}),
+                    pretty,
+                );
+                return EXIT_ERR;
+            }
+        };
+        let doc: OverlayDocument = match serde_json::from_str(&raw) {
+            Ok(d) => d,
+            Err(err) => {
+                emit_json(
+                    &json!({"status": "error", "code": "parse_error", "path": path, "message": err.to_string()}),
+                    pretty,
+                );
+                return EXIT_ERR;
+            }
+        };
+        docs.push(doc);
+    }
+    match compose_overlays(docs) {
+        Ok((plugins, provenance)) => {
+            emit_json(
+                &json!({"status": "ok", "plugins": plugins, "provenance": provenance}),
+                pretty,
+            );
+            EXIT_OK
+        }
+        Err(err) => {
+            emit_json(
+                &json!({"status": "error", "code": "overlay_rejected", "message": err.to_string()}),
+                pretty,
+            );
+            EXIT_ERR
+        }
+    }
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let code = match &cli.command {
+        Commands::Catalog => match resolve_hub_and_token(&cli) {
+            Ok((hub, token)) => {
+                let client = reqwest::Client::new();
+                match client
+                    .get(format!("{hub}/api/v1/tools/catalog"))
+                    .bearer_auth(&token)
+                    .send()
+                    .await
+                {
+                    Ok(resp) => {
+                        let status = resp.status().as_u16();
+                        let body: Value = resp
+                            .json()
+                            .await
+                            .unwrap_or_else(|_| json!({"status": "error"}));
+                        emit_json(&body, cli.pretty);
+                        map_tool_status_to_exit(status, &body)
+                    }
+                    Err(err) => {
+                        emit_json(
+                            &json!({"status": "error", "code": "transport_error", "message": err.to_string()}),
+                            cli.pretty,
+                        );
+                        EXIT_ERR
+                    }
+                }
+            }
+            Err(msg) => {
+                emit_json(
+                    &json!({"status": "error", "code": "config_error", "message": msg}),
+                    cli.pretty,
+                );
+                EXIT_ERR
+            }
+        },
+        Commands::Call {
+            tool,
+            args,
+            session_id,
+        } => match serde_json::from_str::<Value>(args) {
+            Ok(parsed) => invoke_tool(&cli, tool, parsed, session_id.clone()).await,
+            Err(err) => {
+                emit_json(
+                    &json!({"status": "error", "code": "invalid_args_json", "message": err.to_string()}),
+                    cli.pretty,
+                );
+                EXIT_ERR
+            }
+        },
+        Commands::Peer { action } => {
+            match action {
+                PeerCommands::List { limit } => {
+                    invoke_tool(&cli, "list_peers", json!({"limit": limit}), None).await
+                }
+                PeerCommands::Inspect {
+                    session_id_prefix,
+                    message_limit,
+                } => invoke_tool(
+                    &cli,
+                    "inspect_peer",
+                    json!({"sessionIdPrefix": session_id_prefix, "messageLimit": message_limit}),
+                    None,
+                )
+                .await,
+                PeerCommands::Ping {
+                    session_id_prefix,
+                    message,
+                } => {
+                    invoke_tool(
+                        &cli,
+                        "ping_peer",
+                        json!({"sessionIdPrefix": session_id_prefix, "message": message}),
+                        None,
+                    )
+                    .await
+                }
+                PeerCommands::Spawn {
+                    message,
+                    name,
+                    agent,
+                    model,
+                    cwd,
+                    machine,
+                } => {
+                    invoke_tool(
+                        &cli,
+                        "spawn_peer",
+                        json!({
+                            "message": message,
+                            "name": name,
+                            "agent": agent,
+                            "model": model,
+                            "cwd": cwd,
+                            "machine": machine,
+                        }),
+                        None,
+                    )
+                    .await
+                }
+            }
+        }
+        Commands::Notify { message, title } => {
+            invoke_tool(
+                &cli,
+                "notify",
+                json!({"message": message, "title": title}),
+                None,
+            )
+            .await
+        }
+        Commands::Session { action } => match action {
+            SessionCommands::Title { title } => {
+                invoke_tool(&cli, "change_title", json!({"title": title}), None).await
+            }
+            SessionCommands::Jobs => invoke_tool(&cli, "session_job", json!({}), None).await,
+        },
+        Commands::Plugin { action } => match action {
+            PluginCommands::Explain { files } => run_plugin_explain(files, cli.pretty),
+        },
+    };
+    ExitCode::from(code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exit_codes_distinguish_ok_pending_approval_and_forbidden() {
+        assert_eq!(
+            map_tool_status_to_exit(200, &json!({"status": "ok"})),
+            EXIT_OK
+        );
+        assert_eq!(
+            map_tool_status_to_exit(202, &json!({"status": "pending_approval"})),
+            EXIT_PENDING_APPROVAL
+        );
+        assert_eq!(
+            map_tool_status_to_exit(403, &json!({"error": {"code": "permission_denied"}})),
+            EXIT_PERMISSION_DENIED
+        );
+        assert_eq!(map_tool_status_to_exit(500, &json!({})), EXIT_ERR);
+    }
+
+    #[test]
+    fn cli_parses_peer_spawn_and_call_subcommands() {
+        let parsed = Cli::try_parse_from([
+            "berry",
+            "--hub",
+            "http://127.0.0.1:8787",
+            "--token",
+            "tok",
+            "peer",
+            "spawn",
+            "run tests",
+            "--agent",
+            "claude",
+        ])
+        .unwrap();
+        assert!(matches!(
+            parsed.command,
+            Commands::Peer {
+                action: PeerCommands::Spawn { .. }
+            }
+        ));
+    }
+}

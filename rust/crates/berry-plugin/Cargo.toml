@@ -1,0 +1,12 @@
+[package]
+name = "berry-plugin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+berry-mcp = { path = "../berry-mcp" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

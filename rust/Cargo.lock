@@ -373,6 +373,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "berry-cli"
+version = "0.2.87"
+dependencies = [
+ "berry-plugin",
+ "clap",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "berry-client-core"
 version = "0.2.87"
 dependencies = [
@@ -500,6 +512,16 @@ version = "0.2.87"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "berry-plugin"
+version = "0.2.87"
+dependencies = [
+ "berry-mcp",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
