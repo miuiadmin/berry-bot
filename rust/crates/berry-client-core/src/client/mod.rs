@@ -1066,7 +1066,7 @@ impl BerryClient {
     /// [`ClientNotification::SessionsChanged`] / `BotsChanged`, acknowledged
     /// by [`ClientNotification::ScopeSubscribed`]. Remembered across reconnects.
     pub async fn subscribe_namespace(&self, namespace: Option<&str>) -> Result<(), ClientError> {
-        let params = serde_json::to_value(ClientSubscribeScopeParams {
+        let params = crate::frame::to_json_value(&ClientSubscribeScopeParams {
             scope: "namespace".to_string(),
             namespace: namespace.filter(|s| !s.is_empty()).map(str::to_string),
         })
@@ -1108,7 +1108,7 @@ impl BerryClient {
             .page_visible
             .lock()
             .unwrap_or_else(|poison| poison.into_inner()) = Some(visible);
-        let params = serde_json::to_value(ClientVisibilityParams { visible })
+        let params = crate::frame::to_json_value(&ClientVisibilityParams { visible })
             .map_err(|err| ClientError::Protocol(format!("failed to encode visibility: {err}")))?;
         self.inner
             .send_notification_if_connected(methods::CLIENT_VISIBILITY, params)

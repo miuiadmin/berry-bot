@@ -82,7 +82,7 @@ impl WsSender {
             method: method.to_string(),
             params: Some(params),
         };
-        let value = serde_json::to_value(&request).map_err(|err| {
+        let value = crate::frame::to_json_value(&request).map_err(|err| {
             ClientError::Protocol(format!("failed to encode request frame: {err}"))
         })?;
         self.send_value(&value).await
@@ -109,7 +109,7 @@ impl WsSender {
             method: method.to_string(),
             params: Some(params),
         };
-        let value = serde_json::to_value(&notification).map_err(|err| {
+        let value = crate::frame::to_json_value(&notification).map_err(|err| {
             ClientError::Protocol(format!("failed to encode notification: {err}"))
         })?;
         self.send_value(&value).await
@@ -324,7 +324,7 @@ impl WsClient {
     }
 
     pub async fn hello(&mut self, hello: &HubHello) -> Result<String, ClientError> {
-        let params = serde_json::to_value(hello)
+        let params = crate::frame::to_json_value(&hello)
             .map_err(|err| ClientError::Protocol(format!("failed to encode hello: {err}")))?;
         self.send_request(methods::CLIENT_HELLO, params).await
     }
@@ -334,7 +334,7 @@ impl WsClient {
         session_id: &str,
         after: Option<EventCursor>,
     ) -> Result<String, ClientError> {
-        let params = serde_json::to_value(ClientSubscribeParams {
+        let params = crate::frame::to_json_value(&ClientSubscribeParams {
             session_id: session_id.to_string(),
             after,
         })

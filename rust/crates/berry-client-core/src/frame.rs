@@ -56,8 +56,27 @@ pub enum HubFrame {
     Other(Value),
 }
 
+/// Deserialize `T` from a [`serde_json::Value`] through `serde_json::from_str`
+/// instead of `serde_json::from_value` so `wasm32` only monomorphizes ONE
+/// `serde_json` deserializer (`StrRead`) instead of duplicating ~500 KB of
+/// `serde_json::value::de` codegen for every protocol type (`2.1-W1-03`).
+pub(crate) fn from_json_value<T: serde::de::DeserializeOwned>(
+    value: &Value,
+) -> Result<T, serde_json::Error> {
+    let text = serde_json::to_string(value)?;
+    serde_json::from_str(&text)
+}
+
+/// Serialize `T` into a [`serde_json::Value`] through `serde_json::to_string`
+/// instead of `serde_json::to_value` so `wasm32` avoids instantiating a second
+/// `serde_json::value::ser::Serializer` monomorphization (`2.1-W1-03`).
+pub(crate) fn to_json_value<T: serde::Serialize>(value: &T) -> Result<Value, serde_json::Error> {
+    let text = serde_json::to_string(value)?;
+    serde_json::from_str(&text)
+}
+
 fn parse_rpc_error(value: &Value) -> RpcError {
-    match serde_json::from_value::<RpcError>(value.clone()) {
+    match from_json_value::<RpcError>(value) {
         Ok(err) => err,
         Err(_) => {
             let code = value
@@ -79,7 +98,7 @@ fn parse_subscribed(params: &Value) -> Option<HubFrame> {
     let session_id = params.get("sessionId")?.as_str()?.to_string();
     let cursor = match params.get("cursor") {
         Some(Value::Null) | None => None,
-        Some(value) => serde_json::from_value::<EventCursor>(value.clone()).ok(),
+        Some(value) => from_json_value::<EventCursor>(value).ok(),
     };
     Some(HubFrame::Subscribed { session_id, cursor })
 }
@@ -94,7 +113,7 @@ pub fn parse_hub_frame(frame: &Value) -> HubFrame {
             return HubFrame::Error(parse_rpc_error(err));
         }
         let result = frame.get("result").cloned().unwrap_or(Value::Null);
-        if let Ok(welcome) = serde_json::from_value::<HubWelcome>(result.clone()) {
+        if let Ok(welcome) = from_json_value::<HubWelcome>(&result) {
             return HubFrame::Welcome(welcome);
         }
         if result.get("sessionId").is_some()
@@ -115,7 +134,7 @@ pub fn parse_hub_frame(frame: &Value) -> HubFrame {
     };
     let params = frame.get("params").cloned().unwrap_or(Value::Null);
     match method {
-        methods::HUB_WELCOME => match serde_json::from_value::<HubWelcome>(params) {
+        methods::HUB_WELCOME => match from_json_value::<HubWelcome>(&params) {
             Ok(welcome) => HubFrame::Welcome(welcome),
             Err(_) => HubFrame::Other(frame.clone()),
         },
@@ -131,25 +150,22 @@ pub fn parse_hub_frame(frame: &Value) -> HubFrame {
                 parse_subscribed(&params).unwrap_or_else(|| HubFrame::Other(frame.clone()))
             }
         }
-        methods::HUB_SESSIONS_CHANGED => match serde_json::from_value::<HubSessionsChanged>(params)
-        {
+        methods::HUB_SESSIONS_CHANGED => match from_json_value::<HubSessionsChanged>(&params) {
             Ok(notice) => HubFrame::SessionsChanged(notice),
             Err(_) => HubFrame::Other(frame.clone()),
         },
-        methods::HUB_BOTS_CHANGED => match serde_json::from_value::<HubBotsChanged>(params) {
+        methods::HUB_BOTS_CHANGED => match from_json_value::<HubBotsChanged>(&params) {
             Ok(notice) => HubFrame::BotsChanged(notice),
             Err(_) => HubFrame::Other(frame.clone()),
         },
-        methods::HUB_EVENT => match serde_json::from_value::<HubEventNotification>(params) {
+        methods::HUB_EVENT => match from_json_value::<HubEventNotification>(&params) {
             Ok(notification) => HubFrame::Event(Box::new(notification)),
             Err(_) => HubFrame::Other(frame.clone()),
         },
-        methods::HUB_SNAPSHOT_REQUIRED => {
-            match serde_json::from_value::<HubSnapshotRequired>(params) {
-                Ok(required) => HubFrame::SnapshotRequired(required),
-                Err(_) => HubFrame::Other(frame.clone()),
-            }
-        }
+        methods::HUB_SNAPSHOT_REQUIRED => match from_json_value::<HubSnapshotRequired>(&params) {
+            Ok(required) => HubFrame::SnapshotRequired(required),
+            Err(_) => HubFrame::Other(frame.clone()),
+        },
         methods::HUB_EVENT_GAP => {
             let session_id = params
                 .get("sessionId")

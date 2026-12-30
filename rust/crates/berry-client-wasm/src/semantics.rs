@@ -36,7 +36,9 @@ pub fn sort_sessions_json(
         serde_json::from_str(sessions_json).map_err(|err| format!("sessions: {err}"))?;
     let mut typed: Vec<(SessionOrderFields, Value)> = Vec::with_capacity(rows.len());
     for row in rows {
-        let fields: SessionOrderFields = serde_json::from_value(row.clone())
+        let row_text = serde_json::to_string(&row)
+            .map_err(|err| format!("session order row encode: {err}"))?;
+        let fields: SessionOrderFields = serde_json::from_str(&row_text)
             .map_err(|err| format!("session order fields: {err}"))?;
         typed.push((fields, row));
     }

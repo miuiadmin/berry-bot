@@ -1148,13 +1148,25 @@ async fn decode_value(resp: HttpResponse) -> Result<Value, ClientError> {
         let body = String::from_utf8_lossy(&bytes);
         return Err(parse_http_error(status, &body));
     }
-    serde_json::from_slice::<Value>(&bytes)
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|err| ClientError::Protocol(format!("non-utf8 response body: {err}")))?;
+    serde_json::from_str::<Value>(text)
         .map_err(|err| ClientError::Protocol(format!("failed to decode response body: {err}")))
 }
 
 async fn decode_json<T: DeserializeOwned>(resp: HttpResponse) -> Result<T, ClientError> {
-    let value = decode_value(resp).await?;
-    serde_json::from_value::<T>(value)
+    let status = resp.status;
+    let bytes = resp.bytes;
+    if !(200..300).contains(&status) {
+        let body = String::from_utf8_lossy(&bytes);
+        return Err(parse_http_error(status, &body));
+    }
+    if bytes.is_empty() {
+        return Err(ClientError::Protocol("empty response body".to_string()));
+    }
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|err| ClientError::Protocol(format!("non-utf8 response body: {err}")))?;
+    serde_json::from_str::<T>(text)
         .map_err(|err| ClientError::Protocol(format!("unexpected response shape: {err}")))
 }
 
@@ -1175,10 +1187,10 @@ fn decode_session_value(value: Value) -> Result<SessionDto, ClientError> {
     if let Some(session) = value.get("session")
         && !session.is_null()
     {
-        return serde_json::from_value::<SessionDto>(session.clone())
+        return crate::frame::from_json_value::<SessionDto>(session)
             .map_err(|err| ClientError::Protocol(format!("unexpected session shape: {err}")));
     }
-    serde_json::from_value::<SessionDto>(value)
+    crate::frame::from_json_value::<SessionDto>(&value)
         .map_err(|err| ClientError::Protocol(format!("unexpected session shape: {err}")))
 }
 
@@ -1225,11 +1237,11 @@ fn fallback_message(status: u16, body: &str) -> String {
 pub(crate) fn decode_event_batch_resilient(
     raw: Value,
 ) -> Result<EventBatchResponse, serde_json::Error> {
-    if let Ok(batch) = serde_json::from_value::<EventBatchResponse>(raw.clone()) {
+    if let Ok(batch) = crate::frame::from_json_value::<EventBatchResponse>(&raw) {
         return Ok(batch);
     }
     let Value::Object(mut obj) = raw else {
-        return serde_json::from_value(raw);
+        return crate::frame::from_json_value(&raw);
     };
     let raw_events = match obj.remove("events") {
         Some(Value::Array(items)) => items,
@@ -1237,13 +1249,13 @@ pub(crate) fn decode_event_batch_resilient(
             if let Some(v) = other {
                 obj.insert("events".to_string(), v);
             }
-            return serde_json::from_value(Value::Object(obj));
+            return crate::frame::from_json_value(&Value::Object(obj));
         }
     };
     let mut kept = Vec::with_capacity(raw_events.len());
     let mut dropped = 0usize;
     for item in raw_events {
-        match serde_json::from_value::<berry_protocol::BerryEvent>(item) {
+        match crate::frame::from_json_value::<berry_protocol::BerryEvent>(&item) {
             Ok(ev) => kept.push(ev),
             Err(_) => dropped += 1,
         }
@@ -1256,7 +1268,7 @@ pub(crate) fn decode_event_batch_resilient(
         );
     }
     obj.insert("events".to_string(), Value::Array(Vec::new()));
-    let mut batch: EventBatchResponse = serde_json::from_value(Value::Object(obj))?;
+    let mut batch: EventBatchResponse = crate::frame::from_json_value(&Value::Object(obj))?;
     batch.events = kept;
     Ok(batch)
 }

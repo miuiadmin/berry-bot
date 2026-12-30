@@ -431,7 +431,7 @@ impl BerryClientInner {
             capabilities: None,
             token: self.config.client_token.clone(),
         };
-        let params = serde_json::to_value(&hello)
+        let params = crate::frame::to_json_value(&hello)
             .map_err(|err| ClientError::Protocol(format!("failed to encode hello: {err}")))?;
         sender.send_request(methods::CLIENT_HELLO, params).await?;
         {
@@ -466,7 +466,7 @@ impl BerryClientInner {
             let mut guard = self.ws_sender.lock().await;
             if let Some(sender) = guard.as_mut() {
                 for (session_id, after) in requests {
-                    let params = match serde_json::to_value(ClientSubscribeParams {
+                    let params = match crate::frame::to_json_value(&ClientSubscribeParams {
                         session_id: session_id.clone(),
                         after,
                     }) {
@@ -779,7 +779,7 @@ impl BerryClientInner {
             let state = self.state.read().await;
             state.sessions.get(session_id).and_then(|s| s.cursor)
         };
-        let params = match serde_json::to_value(ClientSubscribeParams {
+        let params = match crate::frame::to_json_value(&ClientSubscribeParams {
             session_id: session_id.to_string(),
             after,
         }) {
@@ -827,7 +827,7 @@ impl BerryClientInner {
             return;
         };
         if let Some(namespace) = scope
-            && let Ok(params) = serde_json::to_value(ClientSubscribeScopeParams {
+            && let Ok(params) = crate::frame::to_json_value(&ClientSubscribeScopeParams {
                 scope: "namespace".to_string(),
                 namespace,
             })
@@ -837,7 +837,7 @@ impl BerryClientInner {
                 .await;
         }
         if let Some(visible) = visible
-            && let Ok(params) = serde_json::to_value(ClientVisibilityParams { visible })
+            && let Ok(params) = crate::frame::to_json_value(&ClientVisibilityParams { visible })
         {
             let _ = sender
                 .send_notification(methods::CLIENT_VISIBILITY, params)

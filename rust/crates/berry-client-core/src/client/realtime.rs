@@ -207,7 +207,7 @@ impl BerryClient {
         session_id: &str,
         after: Option<EventCursor>,
     ) -> Result<String, ClientError> {
-        let params = serde_json::to_value(ClientSubscribeParams {
+        let params = crate::frame::to_json_value(&ClientSubscribeParams {
             session_id: session_id.to_string(),
             after,
         })
