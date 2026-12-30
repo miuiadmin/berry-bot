@@ -510,6 +510,35 @@ describe('CoreEventHub — session patches (permission/question/tool/turn/title/
         expect(Object.keys(agentState.requests)).toEqual(['q1'])
     })
 
+    it('question.resolved clears the pending agentState even when the hub DTO runs ahead of the local view', () => {
+        // The race of 2026-12-30: a REST session read right after submit saw a
+        // hub DTO with a higher lastSeq than the local core view, so the stale
+        // pending question was stamped with that higher version and the old
+        // web's strictly-greater gate dropped the resolved patch — the card
+        // stayed pending forever. The version must follow the view it projects.
+        const h = createHubHarness()
+        h.setDto(dtoOf({ lastSeq: 900 }))
+        h.setView(rawView({
+            lastSeq: 5,
+            questions: [{ requestId: 'q1', toolCallId: 'call-ask', prompt: 'Which color?', fields: { questions: [{ question: 'color?', options: ['red', 'blue'] }] } }]
+        }))
+        h.hub.handleBerryEvent('s1', berryEvent({ type: 'question.requested', question: { requestId: 'q1' } }, 5, 1_100))
+        const requestedPatch = h.events[0]!.data as Record<string, unknown>
+        expect((requestedPatch.agentState as { version: number }).version).toBe(5)
+        expect(((requestedPatch.agentState as { value: { requests: Record<string, unknown> } }).value.requests)).toHaveProperty('q1')
+
+        // The answer resolved and the core applied it: the view drops the
+        // pending question and moves to seq 6; the DTO is still at 900.
+        h.setView(rawView({ lastSeq: 6 }))
+        h.hub.handleBerryEvent('s1', berryEvent({ type: 'question.resolved', requestId: 'q1', answers: { '0': ['red'] } }, 6, 1_200))
+        expect(h.events).toHaveLength(2)
+        const resolvedPatch = h.events[1]!.data as Record<string, unknown>
+        const resolvedState = resolvedPatch.agentState as { version: number; value: { requests: Record<string, unknown> } }
+        expect(resolvedState.version).toBe(6)
+        expect(resolvedState.version).toBeGreaterThan(5)
+        expect(resolvedState.value.requests).toEqual({})
+    })
+
     it('tool.* emits a derivedToolWork patch and synthesizes legacy tool rows', () => {
         const h = createHubHarness()
         h.setView(rawView({ lastSeq: 2, tools: [{ callId: 'c1', name: 'Bash', status: 'in_progress', input: { command: 'ls' } }] }))

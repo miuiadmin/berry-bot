@@ -562,6 +562,19 @@ export function projectSessionSummary(rawDto: unknown, rawView?: unknown, ctx?: 
     return projectSessionSummaryNormalized(dto, view, ctx)
 }
 
+/**
+ * The seq of the state `agentState` (pending requests / completed answers)
+ * was projected from: the local core view's seq when there is one. The hub
+ * DTO's `lastSeq` can run ahead of the local view — e.g. a REST session read
+ * racing a live `question.resolved` — and stamping the stale pending state
+ * with the higher DTO seq made the old web's strictly-greater version gate
+ * drop the resolved patch that followed, leaving the question card stuck for
+ * good (2026-12-30). Without a view, fall back to the DTO.
+ */
+function agentStateVersionOf(dto: NormalizedSessionDto, view: NormalizedSessionView | null): number {
+    return view?.lastSeq ?? dto.lastSeq
+}
+
 function projectSessionSummaryNormalized(dto: NormalizedSessionDto, view: NormalizedSessionView | null, ctx?: ProjectionContext): LegacySessionSummary {
     const pending = buildPendingProjection(dto, view, ctx)
     const pendingRequestsCount = pending.pendingRequestsCount
@@ -594,7 +607,7 @@ function projectSessionSummaryNormalized(dto: NormalizedSessionDto, view: Normal
         globalPinned: dto.globalPinned === true,
         metadata,
         metadataVersion: dto.updatedAt,
-        agentStateVersion: dto.lastSeq,
+        agentStateVersion: agentStateVersionOf(dto, view),
         todosUpdatedAt: 0,
         todoProgress: computeTodoProgressFromView(view),
         pendingRequestsCount,
@@ -671,7 +684,7 @@ function projectSessionNormalized(dto: NormalizedSessionDto, view: NormalizedSes
         metadata,
         metadataVersion: dto.updatedAt,
         agentState,
-        agentStateVersion: dto.lastSeq,
+        agentStateVersion: agentStateVersionOf(dto, view),
         thinking,
         thinkingAt: activeTurnStartedAt ?? 0,
         activeTurnStartedAt,

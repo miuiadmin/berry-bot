@@ -426,6 +426,16 @@ describe('projectMetadata / projectSession', () => {
         expect(metaPath.flavor).toBe('claude')
     })
 
+    it('stamps agentStateVersion with the view seq it projected, not an ahead-of-view hub DTO seq', () => {
+        const aheadDto = { ...dto, lastSeq: 900 }
+        const session = projectSession(aheadDto, view, ctx)
+        const summary = projectSessionSummary(aheadDto, view, ctx)
+        expect(session.agentStateVersion).toBe(10)
+        expect(summary.agentStateVersion).toBe(10)
+        // No view (DTO fallback) keeps the DTO seq.
+        expect(projectSession(aheadDto, null, ctx).agentStateVersion).toBe(900)
+    })
+
     it('projects Session fields including todos, background tasks, modes and promptWait', () => {
         const session = projectSession(dto, view, ctx)
         expect(session.id).toBe('s1')

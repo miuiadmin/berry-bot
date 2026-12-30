@@ -65,6 +65,12 @@ export function useSession(api: ApiClient | null, sessionId: string | null): {
             return { ...response, session: { ...response.session,
                 ...(current && current.metadataVersion > response.session.metadataVersion
                     ? { metadata: current.metadata, metadataVersion: current.metadataVersion } : {}),
+                // A REST read that began before a live permission/question
+                // change was applied can land with a stale pending agentState;
+                // a newer streamed version already in the cache must win (the
+                // question-card-stuck race of 2026-12-30).
+                ...(current && (current.agentStateVersion ?? 0) > (response.session.agentStateVersion ?? 0)
+                    ? { agentState: current.agentState, agentStateVersion: current.agentStateVersion } : {}),
                 contentRevision: Math.max(current?.contentRevision ?? 0, response.session.contentRevision ?? 0),
                 readState: mergeReadState(current?.readState, response.session.readState)
             } }

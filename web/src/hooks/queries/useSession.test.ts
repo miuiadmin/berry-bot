@@ -70,6 +70,30 @@ it('preserves an archive metadata patch even when its liveness clock is unchange
     client.clear()
 })
 
+it('keeps a streamed resolved agentState when an older REST read lands afterwards', async () => {
+    const client = new QueryClient()
+    const key = queryKeys.session('question-race')
+    const pendingState = { requests: { q1: { tool: 'AskUserQuestion', arguments: { questions: [] }, createdAt: 1 } }, completedRequests: {} }
+    const resolvedState = { requests: {}, completedRequests: { q1: { tool: 'AskUserQuestion', arguments: { questions: [] }, status: 'resolved', toolCallId: 'call-1' } } }
+    const base = { id: 'question-race', active: false, activeAt: 10, metadataVersion: 1, metadata: null, agentState: pendingState, agentStateVersion: 5 } as unknown as Session
+    client.setQueryData(key, { session: base })
+    let resolve!: (value: { session: Session }) => void
+    const api = { getSession: () => new Promise(done => { resolve = done }) } as unknown as ApiClient
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children)
+    const view = renderHook(() => useSession(api, 'question-race'), { wrapper })
+    await act(async () => {
+        // The streamed answer (seq 6) reaches the cache while the REST read is on the wire.
+        client.setQueryData(key, { session: { ...base, agentState: resolvedState, agentStateVersion: 6 } as unknown as Session })
+        // The older read lands with the stale pending question (seq 5).
+        resolve({ session: { ...base, agentState: pendingState, agentStateVersion: 5 } as unknown as Session })
+    })
+    await waitFor(() => expect(view.result.current.isFetching).toBe(false))
+    expect(view.result.current.session).toMatchObject({ agentStateVersion: 6 })
+    expect((view.result.current.session as unknown as { agentState: { requests: Record<string, unknown> } }).agentState.requests).toEqual({})
+    view.unmount()
+    client.clear()
+})
+
 it.each([true, false])('keeps equal-time expiry over a live snapshot (cached active=%s)', async cachedActive => {
     const client = new QueryClient()
     const key = queryKeys.session('expiry')

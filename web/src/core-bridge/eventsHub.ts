@@ -1466,8 +1466,14 @@ export class CoreEventHub {
     }
 
     private agentVersion(vm: CoreSessionViewModel): number {
-        const dto = this.bridge.getSessionDto(vm.sessionId)
-        return Math.max(1, vm.raw.lastSeq || 0, dto?.lastSeq ?? 0, vm.session.agentStateVersion ?? 0)
+        // Version the patch by the seq of the view it projects: the hub DTO's
+        // lastSeq may run ahead of the local core view, and using it let a
+        // stale pending agentState (from a racing REST read) carry a higher
+        // version than the resolved patch that followed — the old web's
+        // strictly-greater gate then dropped the resolution and the question
+        // card stuck. agentStateVersion is itself view-derived (see
+        // projectionSession.ts agentStateVersionOf).
+        return Math.max(1, vm.raw.lastSeq || 0, vm.session.agentStateVersion ?? 0)
     }
 
     private emitSessionPatch(sessionId: string, patch: Record<string, unknown>): void {
