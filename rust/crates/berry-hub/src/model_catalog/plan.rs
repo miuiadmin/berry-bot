@@ -14,8 +14,8 @@ use std::collections::{BTreeMap, HashSet};
 use berry_protocol::{
     ClaudeLaunch, DSH_DEFAULT_PROTOCOL, DSH_OWN_ROUTE, DshFixedModel, DshFixedRoute, DshLaunch,
     DshModelEntry, DshOwnRoute, DshOwnRouteModel, DshOwnRouteRow, DshRoute, ModelCatalogMachine,
-    ModelCatalogModel, ModelCatalogSource, ModelLaunchPlan, catalog_key_env_name,
-    catalog_route_name, dsh_model_value, parse_dsh_model_value, source_id_of_catalog_route,
+    ModelCatalogModel, ModelLaunchPlan, catalog_key_env_name, catalog_route_name, dsh_model_value,
+    parse_dsh_model_value, source_id_of_catalog_route,
 };
 
 use super::{Snapshot, SourceEntry};
