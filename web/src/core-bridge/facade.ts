@@ -223,6 +223,9 @@ export function clampInt(value: number, min: number, max: number): number {
 
 export function parseBodyObject(req: LegacyTransportRequest): Record<string, unknown> {
     if (req.body === null || req.body === undefined || req.body === '') return {}
+    if (typeof req.body !== 'string') {
+        throw new CoreBridgeError('Invalid JSON body', { status: 400, code: 'invalid_json', hubMessage: 'Invalid JSON body' })
+    }
     let parsed: unknown
     try {
         parsed = JSON.parse(req.body)

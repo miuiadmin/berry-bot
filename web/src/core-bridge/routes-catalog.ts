@@ -52,7 +52,7 @@ function write(method: 'POST' | 'PATCH' | 'DELETE', pathOf: (id: string) => stri
     return async (ctx) => {
         const id = ctx.params[0] ?? ''
         const target = id ? pathOf(encodeURIComponent(id)) : pathOf('')
-        const hasBody = ctx.req.body !== null && ctx.req.body !== undefined && ctx.req.body !== ''
+        const hasBody = typeof ctx.req.body === 'string' && ctx.req.body !== ''
         const body = hasBody ? parseBodyObject(ctx.req) : undefined
         return { body: await coreRequest(ctx, method, target, { body }) }
     }

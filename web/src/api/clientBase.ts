@@ -176,6 +176,37 @@ import type { ApiClientOptions, ApiRequestInit, ConditionalRead, PrefetchedPage,
 
 let directoryGeneration = 0
 
+/**
+ * The body a legacy bridge route receives: JSON text stays text; binary upload
+ * chunks (Blob / ArrayBuffer / typed array — including a typed array created in
+ * another JS realm, so `instanceof` is avoided) become bytes. Dropping the body
+ * made chunked attachment uploads send 0 bytes and the hub answer 400
+ * `upload_invalid_chunk`.
+ */
+async function legacyTransportBody(body: unknown): Promise<string | Uint8Array | null> {
+    if (body === undefined || body === null) return null
+    if (typeof body === 'string') return body
+    if (ArrayBuffer.isView(body)) {
+        const view = body as ArrayBufferView
+        return new Uint8Array(view.buffer, view.byteOffset, view.byteLength)
+    }
+    if (Object.prototype.toString.call(body) === '[object ArrayBuffer]') {
+        return new Uint8Array(body as ArrayBuffer)
+    }
+    if (typeof Blob !== 'undefined' && body instanceof Blob) {
+        if (typeof body.arrayBuffer === 'function') {
+            return new Uint8Array(await body.arrayBuffer())
+        }
+        return await new Promise<Uint8Array>((resolve, reject) => {
+            const reader = new FileReader()
+            reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer))
+            reader.onerror = () => reject(reader.error ?? new Error('could not read the upload chunk'))
+            reader.readAsArrayBuffer(body)
+        })
+    }
+    return null
+}
+
 export class ApiClientBase {
     /** Return the current auth token (for WebSocket query-param auth). */
     getAuthToken(): string | null {
@@ -637,10 +668,11 @@ export class ApiClientBase {
                 ? await loadRustLegacyTransport()
                 : immediateTransport
             if (legacyTransport) {
+                const legacyBody = await legacyTransportBody(rest.body)
                 const legacyRes = await legacyTransport.handleLegacy({
                     method,
                     path,
-                    body: typeof rest.body === 'string' ? rest.body : null,
+                    body: legacyBody,
                     token: authToken ?? null,
                     ...(conditional && headers.has('if-none-match')
                         ? { headers: { 'if-none-match': headers.get('if-none-match') ?? '' } }

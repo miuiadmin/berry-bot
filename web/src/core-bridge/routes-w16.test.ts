@@ -99,7 +99,7 @@ async function call(
         method,
         path,
         body: options.rawBody !== undefined
-            ? options.rawBody as unknown as string
+            ? options.rawBody
             : (options.body === undefined ? null : JSON.stringify(options.body)),
         token: token ?? null,
         timeoutMs: null

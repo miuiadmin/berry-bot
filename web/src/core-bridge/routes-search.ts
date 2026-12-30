@@ -178,7 +178,7 @@ async function handleContentSearch(ctx: RouteContext): Promise<HandlerResult> {
 }
 
 function safeBody(ctx: RouteContext): Record<string, unknown> {
-    if (!ctx.req.body) return {}
+    if (!ctx.req.body || typeof ctx.req.body !== 'string') return {}
     try {
         const parsed: unknown = JSON.parse(ctx.req.body)
         return isRecord(parsed) ? parsed : {}

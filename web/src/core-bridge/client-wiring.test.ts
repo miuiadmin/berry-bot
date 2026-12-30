@@ -107,6 +107,28 @@ describe('ApiClient legacyTransport hook — rust transport injected', () => {
         expect(transport.legacyCalls[1]).toMatchObject({ method: 'POST', path: '/api/sessions/s1/abort', timeoutMs: null })
     })
 
+    it('passes a binary chunk body through handleLegacy as bytes (chunked upload)', async () => {
+        const transport = makeTransport()
+        const api = new ApiClient('tok', { baseUrl: OLD, legacyTransport: transport })
+        const chunk = new TextEncoder().encode('world!')
+        await api.uploadFileChunk('s1', 'up1', 0, chunk)
+        expect(transport.legacyCalls[0]).toMatchObject({
+            method: 'POST',
+            path: '/api/sessions/s1/uploads/up1/chunk?index=0'
+        })
+        expect(transport.legacyCalls[0]!.body).toBeInstanceOf(Uint8Array)
+        expect(Array.from(transport.legacyCalls[0]!.body as Uint8Array)).toEqual(Array.from(chunk))
+    })
+
+    it('converts a Blob chunk body to bytes for handleLegacy', async () => {
+        const transport = makeTransport()
+        const api = new ApiClient('tok', { baseUrl: OLD, legacyTransport: transport })
+        const chunk = new Blob([new Uint8Array([1, 2, 3, 4])])
+        await api.uploadFileChunk('s1', 'up1', 1, chunk)
+        expect(transport.legacyCalls[0]!.body).toBeInstanceOf(Uint8Array)
+        expect(Array.from(transport.legacyCalls[0]!.body as Uint8Array)).toEqual([1, 2, 3, 4])
+    })
+
     it('maps non-2xx legacy responses to ApiError with status/code/body (501 unmapped keeps HTTP 501)', async () => {
         const transport = makeTransport({
             handleLegacy: async () => ({

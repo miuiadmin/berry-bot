@@ -22,8 +22,10 @@ export interface LegacyTransportRequest {
     method: string
     /** Path + query as the old ApiClient built it, e.g. `/api/sessions/s1/messages?limit=20`. */
     path: string
-    /** JSON body text (old ApiClient serialises JSON); null/undefined when absent. */
-    body?: string | null
+    /** JSON body text (old ApiClient serialises JSON), or raw bytes for a binary
+     * write such as `uploadFileChunk` (a chunk body is never JSON); null/undefined
+     * when absent. */
+    body?: string | Uint8Array | null
     /** Bearer token the ApiClient resolved for this request (never logged). */
     token?: string | null
     /** Conditional-read validators (e.g. `if-none-match`) the caller presented. */
@@ -152,6 +154,7 @@ export function coreRequest(
 
 export function parseBodyObject(req: LegacyTransportRequest): Record<string, unknown> {
     if (req.body === null || req.body === undefined || req.body === '') return {}
+    if (typeof req.body !== 'string') throw badRequest('invalid_json', 'Request body must be JSON')
     let parsed: unknown
     try {
         parsed = JSON.parse(req.body)

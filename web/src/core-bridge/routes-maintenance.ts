@@ -36,7 +36,11 @@ function strings(value: unknown): string[] {
 
 /** The bytes of a request body, as the hub takes a chunk or a file. */
 async function bodyBytes(ctx: RouteContext): Promise<Uint8Array> {
-    return new Uint8Array(await new Response(ctx.req.body ?? new Uint8Array()).arrayBuffer())
+    const body = ctx.req.body
+    if (body === null || body === undefined) return new Uint8Array()
+    if (body instanceof Uint8Array) return body
+    if (typeof body === 'string') return new TextEncoder().encode(body)
+    return new Uint8Array(await new Response(body as BodyInit).arrayBuffer())
 }
 
 /** The build a machine's runner runs, as the page names it: what its build
