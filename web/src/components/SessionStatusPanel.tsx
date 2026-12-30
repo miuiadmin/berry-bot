@@ -186,11 +186,18 @@ function ActivityRow({ item, now }: { item: SessionStatusActivityItemLike; now: 
     )
 }
 
-export function SessionStatusPanel({ status }: { status?: SessionStatusLike | null }) {
+export function SessionStatusPanel({
+    status,
+    onAckNotice,
+}: {
+    status?: SessionStatusLike | null
+    onAckNotice?: (noticeId: string) => void | Promise<unknown>
+}) {
     const { t } = useTranslation()
     const summary = status?.summary ?? {}
     const hasLive = (status?.items ?? []).some((item) => item.phase === 'active' || item.phase === 'waiting')
     const [now, setNow] = useState(() => Date.now())
+    const [ackedNoticeIds, setAckedNoticeIds] = useState<ReadonlySet<string>>(() => new Set())
 
     useEffect(() => {
         if (!hasLive) return
@@ -218,7 +225,24 @@ export function SessionStatusPanel({ status }: { status?: SessionStatusLike | nu
     const subagents = items.filter((item) => item.kind === 'subagent')
     const workflows = items.filter((item) => item.kind === 'workflow')
     const waiting = status.waiting
-    const activeNotices = status.activeNotices ?? []
+    const activeNotices = (status.activeNotices ?? []).filter(
+        (notice) => !notice.noticeId || !ackedNoticeIds.has(notice.noticeId),
+    )
+    const handleAckNotice = (noticeId: string) => {
+        setAckedNoticeIds((prev) => {
+            const next = new Set(prev)
+            next.add(noticeId)
+            return next
+        })
+        void Promise.resolve(onAckNotice?.(noticeId)).catch(() => {
+            setAckedNoticeIds((prev) => {
+                if (!prev.has(noticeId)) return prev
+                const next = new Set(prev)
+                next.delete(noticeId)
+                return next
+            })
+        })
+    }
     const planEntries = Array.isArray((status.plan as { entries?: unknown } | undefined)?.entries)
         ? ((status.plan as { entries?: Array<{ id?: string; content?: string; status?: string }> }).entries ?? [])
         : []
@@ -259,11 +283,27 @@ export function SessionStatusPanel({ status }: { status?: SessionStatusLike | nu
                             {activeNotices.length > 0 ? (
                                 <div className="mt-1.5 flex flex-col gap-1">
                                     {activeNotices.map((notice, index) => (
-                                        <div key={notice.noticeId ?? `${notice.code ?? 'notice'}-${index}`} className="text-[11px] text-[var(--app-hint)]">
-                                            <span className={notice.severity === 'error' || notice.severity === 'critical' ? 'text-red-600' : 'text-amber-600'}>
-                                                {notice.title ?? notice.code ?? 'notice'}
-                                            </span>
-                                            {notice.message ? ` — ${notice.message}` : ''}
+                                        <div
+                                            key={notice.noticeId ?? `${notice.code ?? 'notice'}-${index}`}
+                                            className="flex items-start gap-2 text-[11px] text-[var(--app-hint)]"
+                                        >
+                                            <div className="min-w-0 flex-1 break-words">
+                                                <span className={notice.severity === 'error' || notice.severity === 'critical' ? 'text-red-600' : 'text-amber-600'}>
+                                                    {notice.title ?? notice.code ?? 'notice'}
+                                                </span>
+                                                {notice.message ? ` — ${notice.message}` : ''}
+                                            </div>
+                                            {onAckNotice && notice.noticeId ? (
+                                                <button
+                                                    type="button"
+                                                    data-testid={`ack-notice-${notice.noticeId}`}
+                                                    aria-label={t('common.dismiss')}
+                                                    onClick={() => handleAckNotice(notice.noticeId!)}
+                                                    className="shrink-0 rounded px-1 py-0.5 text-[10px] text-[var(--app-hint)] hover:bg-[var(--app-hover-bg)] hover:text-[var(--app-fg)]"
+                                                >
+                                                    ×
+                                                </button>
+                                            ) : null}
                                         </div>
                                     ))}
                                 </div>

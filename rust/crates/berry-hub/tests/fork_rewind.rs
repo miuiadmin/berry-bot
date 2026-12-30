@@ -325,11 +325,13 @@ async fn fork_rest_creates_independent_session() {
     assert_eq!(fork["title"], "源会话标题");
     assert_eq!(fork["status"], "active");
     assert_eq!(fork["epoch"], 0);
-    assert_eq!(fork["lastSeq"], 3);
+    // W5-6: PATCH title appends a canonical `session.title.changed` event (seq 1),
+    // followed by evt-1..evt-3 at seq 2..4.
+    assert_eq!(fork["lastSeq"], 4);
     assert_eq!(fork["lastEventAt"], T + 3000);
     assert_eq!(fork["metadata"]["k"], "v");
     assert_eq!(fork["metadata"]["forkedFrom"], "sess-src");
-    assert_eq!(fork["metadata"]["forkedAtSeq"], 3);
+    assert_eq!(fork["metadata"]["forkedAtSeq"], 4);
 
     // Forked events: same ids/seqs under epoch 0, origin replay.
     let (status, events) = get_json(
@@ -341,7 +343,10 @@ async fn fork_rest_creates_independent_session() {
     .await;
     assert_eq!(status, 200, "fork events: {events}");
     assert_eq!(events["kind"], "events");
-    assert_eq!(event_ids(&events), vec!["evt-1", "evt-2", "evt-3"]);
+    let forked_events = events["events"].as_array().unwrap();
+    assert_eq!(forked_events.len(), 4);
+    assert_eq!(forked_events[0]["payload"]["type"], "session.title.changed");
+    assert_eq!(&event_ids(&events)[1..], &["evt-1", "evt-2", "evt-3"]);
     for (index, ev) in events["events"].as_array().unwrap().iter().enumerate() {
         assert_eq!(ev["seq"], (index + 1) as i64);
         assert_eq!(ev["epoch"], 0);
@@ -393,20 +398,20 @@ async fn fork_rest_creates_independent_session() {
     .await;
     assert!(body["messages"].as_array().unwrap().is_empty());
 
-    // Truncated fork at seq 2: events 1..=2 and messages <= T+2000 (only m1).
+    // Truncated fork at seq 3 (title event + evt-1 + evt-2, cutoff T+2000 -> only m1).
     let (status, body) = post_json(
         &client,
         &hub,
         "/api/v1/sessions/sess-src/fork",
-        json!({"newId": "sess-fork-2", "uptoSeq": 2}),
+        json!({"newId": "sess-fork-2", "uptoSeq": 3}),
         Some(CLIENT_TOKEN),
     )
     .await;
-    assert_eq!(status, 200, "fork upto 2: {body}");
-    assert_eq!(body["session"]["lastSeq"], 2);
+    assert_eq!(status, 200, "fork upto 3: {body}");
+    assert_eq!(body["session"]["lastSeq"], 3);
     assert_eq!(body["session"]["lastEventAt"], T + 2000);
     assert_eq!(body["session"]["tag"], "src-tag");
-    assert_eq!(body["session"]["metadata"]["forkedAtSeq"], 2);
+    assert_eq!(body["session"]["metadata"]["forkedAtSeq"], 3);
     let (_, events) = get_json(
         &client,
         &hub,
@@ -414,7 +419,12 @@ async fn fork_rest_creates_independent_session() {
         Some(CLIENT_TOKEN),
     )
     .await;
-    assert_eq!(event_ids(&events), vec!["evt-1", "evt-2"]);
+    assert_eq!(events["events"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        events["events"][0]["payload"]["type"],
+        "session.title.changed"
+    );
+    assert_eq!(&event_ids(&events)[1..], &["evt-1", "evt-2"]);
     let (_, body) = get_json(
         &client,
         &hub,
@@ -469,9 +479,9 @@ async fn fork_rest_creates_independent_session() {
     let auto_id = body["session"]["id"].as_str().unwrap();
     assert!(auto_id.starts_with("sess_"), "auto id: {auto_id}");
     assert_eq!(body["session"]["tag"], "src-tag");
-    assert_eq!(body["session"]["lastSeq"], 3);
+    assert_eq!(body["session"]["lastSeq"], 4);
 
-    // Appending through the runner to the fork starts at seq 4 and does not
+    // Appending through the runner to the fork starts at seq 5 and does not
     // touch the source.
     let resp = send_runner_events(
         &mut runner,
@@ -488,11 +498,11 @@ async fn fork_rest_creates_independent_session() {
     )
     .await;
     assert_eq!(
-        event_ids(&fork_events),
-        vec!["evt-1", "evt-2", "evt-3", "fork-evt-1"]
+        &event_ids(&fork_events)[1..],
+        &["evt-1", "evt-2", "evt-3", "fork-evt-1"]
     );
-    let appended = &fork_events["events"][3];
-    assert_eq!(appended["seq"], 4);
+    let appended = &fork_events["events"][4];
+    assert_eq!(appended["seq"], 5);
     assert_eq!(appended["epoch"], 0);
     assert_eq!(appended["sessionId"], "sess-fork");
     let (_, source_events) = get_json(
@@ -502,7 +512,10 @@ async fn fork_rest_creates_independent_session() {
         Some(CLIENT_TOKEN),
     )
     .await;
-    assert_eq!(event_ids(&source_events), vec!["evt-1", "evt-2", "evt-3"]);
+    assert_eq!(
+        &event_ids(&source_events)[1..],
+        &["evt-1", "evt-2", "evt-3"]
+    );
     let (_, source_messages) = get_json(
         &client,
         &hub,

@@ -699,7 +699,12 @@ export function useSessionChatView(ctx: any) {
                 </>
             ) : null}
 
-            {props.session.status ? <SessionStatusPanel status={props.session.status} /> : null}
+            {props.session.status ? (
+                <SessionStatusPanel
+                    status={props.session.status}
+                    onAckNotice={props.api.ackNotice ? (noticeId) => props.api.ackNotice(noticeId) : undefined}
+                />
+            ) : null}
 
             <ModelErrorBanner
                 metadata={props.session.metadata}
