@@ -41,8 +41,6 @@ pub const MAX_INLINE_IMAGE_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
 const MAX_EVENT_ID_CHARS: usize = 128;
 const MAX_SESSION_ID_CHARS: usize = 64;
 const MAX_TURN_ID_CHARS: usize = 128;
-/// `commands.command_id` column length (L-10).
-const MAX_COMMAND_ID_CHARS: usize = 128;
 
 /// Reply with an RPC error (when `id` is present) or a `hub.error`
 /// notification (when it is not).
