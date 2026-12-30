@@ -235,3 +235,68 @@ async fn rebuild_session_state_atomically_advances_checkpoint_via_fold_delta() {
     assert_eq!(cp.through_seq, trace.len() as i64);
     assert_eq!(cp.content_revision, golden_content_revision());
 }
+
+#[tokio::test]
+async fn oversized_diffs_spill_to_session_state_blobs_and_rehydrate_on_read() {
+    use sqlx::Row;
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skipping checkpoint_test: BERRY_TEST_MYSQL_URL is not set");
+        return;
+    };
+    let store = &db.store;
+    let session = store
+        .create_session(NewSession {
+            id: Some("sess-blob-spill".into()),
+            tag: Some("blob-spill".into()),
+            agent: Some("claude".into()),
+            ..Default::default()
+        })
+        .await
+        .expect("create session");
+
+    let big_diff = format!("+{}", "x".repeat(24 * 1024));
+    let ev = BerryEvent::new(
+        "ev-big-diff",
+        &session.id,
+        berry_protocol::Channel::Transcript,
+        berry_protocol::BerryEventPayload::ArtifactDiff {
+            call_id: Some("call_1".into()),
+            path: Some("src/huge.rs".into()),
+            diff: Some(big_diff.clone()),
+        },
+    );
+    store.append_event(&session.id, ev).await.expect("append");
+
+    // Hot row `session_state.diffs` must be NULL (spilled to vertical table).
+    let hot: Option<String> = sqlx::query("SELECT diffs FROM session_state WHERE session_id = ?")
+        .bind(&session.id)
+        .fetch_one(store.pool())
+        .await
+        .expect("query hot row")
+        .try_get("diffs")
+        .expect("diffs col");
+    assert!(
+        hot.is_none(),
+        "oversized diffs (>16 KiB) must spill out of hot session_state row"
+    );
+
+    let blob_count: i64 = sqlx::query(
+        "SELECT COUNT(*) AS cnt FROM session_state_blobs WHERE session_id = ? AND facet = 'diffs'",
+    )
+    .bind(&session.id)
+    .fetch_one(store.pool())
+    .await
+    .expect("query blob table")
+    .try_get("cnt")
+    .expect("cnt");
+    assert_eq!(blob_count, 1);
+
+    // Reading session state transparently rehydrates the full 24 KiB diff.
+    let loaded = store
+        .get_session_state(&session.id)
+        .await
+        .expect("get_session_state")
+        .expect("state exists");
+    assert_eq!(loaded.diffs.len(), 1);
+    assert_eq!(loaded.diffs[0].diff, Some(big_diff));
+}

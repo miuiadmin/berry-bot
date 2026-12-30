@@ -209,6 +209,10 @@ pub struct NotifyConfig {
     /// `BERRY_SERVERCHAN_DAILY_CAP`: pushes the hub may send to ServerChan per
     /// day; 0 (the default) is no cap.
     pub serverchan_daily_cap: u32,
+    /// `BERRY_SERVERCHAN_BACKGROUND_ONLY` (`PS-P4`): when `true`, suppress
+    /// ServerChan pushes while a foreground client page is actively viewing the
+    /// namespace (`crate::push::namespace_visible`), preserving the 5/day quota.
+    pub serverchan_background_only: bool,
     /// `BERRY_NOTIFY_TIMEOUT_MS` (default 5000).
     pub timeout_ms: u64,
     /// `BERRY_NOTIFY_TURN_END` (`failed` | `all` | `off`, default `failed`).
@@ -225,6 +229,7 @@ impl Default for NotifyConfig {
             serverchan_sendkey: None,
             serverchan_api_base: DEFAULT_SERVERCHAN_API_BASE.to_string(),
             serverchan_daily_cap: 0,
+            serverchan_background_only: false,
             timeout_ms: DEFAULT_NOTIFY_TIMEOUT_MS,
             turn_end: TurnEndMode::Failed,
         }
@@ -242,6 +247,10 @@ impl std::fmt::Debug for NotifyConfig {
             .field("serverchan_sendkey", &redacted(&self.serverchan_sendkey))
             .field("serverchan_api_base", &self.serverchan_api_base)
             .field("serverchan_daily_cap", &self.serverchan_daily_cap)
+            .field(
+                "serverchan_background_only",
+                &self.serverchan_background_only,
+            )
             .field("timeout_ms", &self.timeout_ms)
             .field("turn_end", &self.turn_end)
             .finish()
@@ -261,6 +270,8 @@ impl NotifyConfig {
             env_non_empty("BERRY_SERVERCHAN_DAILY_CAP"),
             serverchan_sendkey.is_some(),
         );
+        let serverchan_background_only = env_non_empty("BERRY_SERVERCHAN_BACKGROUND_ONLY")
+            .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"));
         Self {
             webhook_url: env_non_empty("BERRY_NOTIFY_WEBHOOK_URL"),
             telegram_bot_token: env_non_empty("BERRY_TELEGRAM_BOT_TOKEN"),
@@ -269,6 +280,7 @@ impl NotifyConfig {
             serverchan_sendkey,
             serverchan_api_base,
             serverchan_daily_cap,
+            serverchan_background_only,
             timeout_ms: parse_timeout_ms(env_non_empty("BERRY_NOTIFY_TIMEOUT_MS")),
             turn_end: TurnEndMode::parse(env_non_empty("BERRY_NOTIFY_TURN_END").as_deref()),
         }
@@ -728,7 +740,23 @@ async fn send_notification_message(
         send_webhook(client, config, message),
         send_telegram(client, config, hub, message),
         async {
-            if serverchan {
+            let suppressed_by_visibility = if config.serverchan_background_only {
+                let ns = match hub {
+                    Some(h) => h
+                        .store
+                        .get_session(&message.session_id)
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(|s| s.namespace)
+                        .unwrap_or_else(|| "default".to_string()),
+                    None => "default".to_string(),
+                };
+                crate::push::namespace_visible(&ns)
+            } else {
+                false
+            };
+            if serverchan && !suppressed_by_visibility {
                 let outcome = send_serverchan(client, config, serverchan_budget, message).await;
                 // The day's count changed (or a refusal ended the day): write
                 // it down, so that the next hub process starts from it.
@@ -1431,6 +1459,7 @@ mod tests {
             serverchan_sendkey: Some("SCKEY".into()),
             serverchan_api_base: shared_base.to_string(),
             serverchan_daily_cap: 0,
+            serverchan_background_only: false,
             timeout_ms: 2000,
             turn_end: TurnEndMode::Failed,
         }

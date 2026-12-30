@@ -1158,11 +1158,20 @@ async fn handle_mcp_rpc(
                         .search_messages(query, None, caller.namespace(), limit)
                         .await
                         .map_err(ApiError::from_store)?;
+                    let dtos: Vec<_> = hits.iter().map(|h| h.to_dto()).collect();
+                    let summary = if dtos.is_empty() {
+                        "No matching messages found.".to_string()
+                    } else {
+                        dtos.iter()
+                            .map(|h| format!("[{} #{}] {}", h.session_id, h.seq, h.snippet))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    };
                     Ok(rpc_ok(
                         req.id,
                         json!({
-                            "content": [{ "type": "text", "text": format!("Found {} matching messages.", hits.len()) }],
-                            "structuredContent": { "count": hits.len() },
+                            "content": [{ "type": "text", "text": summary }],
+                            "structuredContent": { "count": dtos.len(), "hits": dtos },
                         }),
                     ))
                 }

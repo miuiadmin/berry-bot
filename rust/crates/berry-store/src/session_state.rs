@@ -29,32 +29,95 @@ const STATE_COLUMNS: &str = "`goal`, `plan`, `background`, `subagents`, `usage`,
     `mode`, `turns`, `active_turn`, `usage_round_summaries`, `rate_limit`, `state`, `images`, `diffs`,     `config`, `catalog`, `commands`";
 
 /// Berry 2.1 (`2.1-W1-02`): vertical split spill threshold for oversized `diffs`
-/// payloads so the hot `session_state` row stays compact (< 16 KiB).
+/// / `images` / `subagents` payloads so the hot `session_state` row stays compact (< 16 KiB).
 const STATE_BLOB_SPILL_BYTES: usize = 16 * 1024;
 const BLOB_FACET_DIFFS: &str = "diffs";
+const BLOB_FACET_IMAGES: &str = "images";
+const BLOB_FACET_SUBAGENTS: &str = "subagents";
 const BLOB_KEY_ALL: &str = "all";
 
-async fn rehydrate_spilled_diffs(
+fn split_for_blob(encoded: Option<String>) -> (Option<String>, Option<String>) {
+    match encoded {
+        Some(raw) if raw.len() > STATE_BLOB_SPILL_BYTES => (None, Some(raw)),
+        other => (other, None),
+    }
+}
+
+async fn upsert_or_clear_blob(
+    tx: &mut Transaction<'_, MySql>,
+    session_id: &str,
+    facet: &str,
+    spilled: Option<String>,
+    updated_at: i64,
+) -> Result<()> {
+    if let Some(blob_json) = spilled {
+        sqlx::query(
+            "INSERT INTO session_state_blobs (session_id, facet, item_key, payload_json, updated_at) \
+             VALUES (?, ?, ?, ?, ?) \
+             ON DUPLICATE KEY UPDATE payload_json = VALUES(payload_json), updated_at = VALUES(updated_at)",
+        )
+        .bind(session_id)
+        .bind(facet)
+        .bind(BLOB_KEY_ALL)
+        .bind(blob_json)
+        .bind(updated_at)
+        .execute(&mut **tx)
+        .await?;
+    } else {
+        sqlx::query(
+            "DELETE FROM session_state_blobs WHERE session_id = ? AND facet = ? AND item_key = ?",
+        )
+        .bind(session_id)
+        .bind(facet)
+        .bind(BLOB_KEY_ALL)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
+async fn rehydrate_spilled_facets(
     tx: &mut Transaction<'_, MySql>,
     session_id: &str,
     projection: &mut SessionStateProjection,
 ) -> Result<()> {
-    if !projection.diffs.is_empty() {
+    if !projection.diffs.is_empty()
+        && !projection.images.is_empty()
+        && !projection.subagents.is_empty()
+    {
         return Ok(());
     }
-    let row = sqlx::query(
-        "SELECT payload_json FROM session_state_blobs \
-         WHERE session_id = ? AND facet = ? AND item_key = ?",
+    let rows = sqlx::query(
+        "SELECT facet, payload_json FROM session_state_blobs \
+         WHERE session_id = ? AND item_key = ? AND facet IN (?, ?, ?)",
     )
     .bind(session_id)
-    .bind(BLOB_FACET_DIFFS)
     .bind(BLOB_KEY_ALL)
-    .fetch_optional(&mut **tx)
+    .bind(BLOB_FACET_DIFFS)
+    .bind(BLOB_FACET_IMAGES)
+    .bind(BLOB_FACET_SUBAGENTS)
+    .fetch_all(&mut **tx)
     .await?;
-    if let Some(row) = row {
+    for row in rows {
+        let facet: String = row.try_get("facet")?;
         let raw: String = row.try_get("payload_json")?;
-        if let Ok(spilled) = serde_json::from_str(&raw) {
-            projection.diffs = spilled;
+        match facet.as_str() {
+            BLOB_FACET_DIFFS if projection.diffs.is_empty() => {
+                if let Ok(spilled) = serde_json::from_str(&raw) {
+                    projection.diffs = spilled;
+                }
+            }
+            BLOB_FACET_IMAGES if projection.images.is_empty() => {
+                if let Ok(spilled) = serde_json::from_str(&raw) {
+                    projection.images = spilled;
+                }
+            }
+            BLOB_FACET_SUBAGENTS if projection.subagents.is_empty() => {
+                if let Ok(spilled) = serde_json::from_str(&raw) {
+                    projection.subagents = spilled;
+                }
+            }
+            _ => {}
         }
     }
     Ok(())
@@ -145,7 +208,7 @@ pub(crate) async fn save_projection_in_tx(
     let goal = opt_json(&projection.goal)?;
     let plan = opt_json(&projection.plan)?;
     let background = vec_json(&projection.background)?;
-    let subagents = vec_json(&projection.subagents)?;
+    let (subagents, spilled_subagents) = split_for_blob(vec_json(&projection.subagents)?);
     let usage = opt_json(&projection.usage)?;
     let pending_permissions = vec_json(&projection.pending_permissions)?;
     let workflows = vec_json(&projection.workflows)?;
@@ -162,12 +225,8 @@ pub(crate) async fn save_projection_in_tx(
     let usage_round_summaries = vec_json(&projection.usage_round_summaries)?;
     let rate_limit = opt_json(&projection.rate_limit)?;
     let state = opt_json(&projection.state)?;
-    let images = vec_json(&projection.images)?;
-    let full_diffs = vec_json(&projection.diffs)?;
-    let (diffs, spilled_diffs) = match full_diffs {
-        Some(raw) if raw.len() > STATE_BLOB_SPILL_BYTES => (None, Some(raw)),
-        other => (other, None),
-    };
+    let (images, spilled_images) = split_for_blob(vec_json(&projection.images)?);
+    let (diffs, spilled_diffs) = split_for_blob(vec_json(&projection.diffs)?);
     let config = opt_json(&projection.config)?;
     let catalog = opt_json(&projection.catalog)?;
     let commands = vec_json(&projection.commands)?;
@@ -222,29 +281,23 @@ pub(crate) async fn save_projection_in_tx(
     .bind(updated_at)
     .execute(&mut **tx)
     .await?;
-    if let Some(blob_json) = spilled_diffs {
-        sqlx::query(
-            "INSERT INTO session_state_blobs (session_id, facet, item_key, payload_json, updated_at) \
-             VALUES (?, ?, ?, ?, ?) \
-             ON DUPLICATE KEY UPDATE payload_json = VALUES(payload_json), updated_at = VALUES(updated_at)",
-        )
-        .bind(session_id)
-        .bind(BLOB_FACET_DIFFS)
-        .bind(BLOB_KEY_ALL)
-        .bind(blob_json)
-        .bind(updated_at)
-        .execute(&mut **tx)
-        .await?;
-    } else {
-        sqlx::query(
-            "DELETE FROM session_state_blobs WHERE session_id = ? AND facet = ? AND item_key = ?",
-        )
-        .bind(session_id)
-        .bind(BLOB_FACET_DIFFS)
-        .bind(BLOB_KEY_ALL)
-        .execute(&mut **tx)
-        .await?;
-    }
+    upsert_or_clear_blob(tx, session_id, BLOB_FACET_DIFFS, spilled_diffs, updated_at).await?;
+    upsert_or_clear_blob(
+        tx,
+        session_id,
+        BLOB_FACET_IMAGES,
+        spilled_images,
+        updated_at,
+    )
+    .await?;
+    upsert_or_clear_blob(
+        tx,
+        session_id,
+        BLOB_FACET_SUBAGENTS,
+        spilled_subagents,
+        updated_at,
+    )
+    .await?;
     Ok(())
 }
 
@@ -502,7 +555,7 @@ impl Store {
             Some(row) => {
                 let mut proj = row_to_projection(&row)?;
                 proj.tools = tool_records(&mut tx, session_id).await?;
-                rehydrate_spilled_diffs(&mut tx, session_id, &mut proj).await?;
+                rehydrate_spilled_facets(&mut tx, session_id, &mut proj).await?;
                 proj
             }
             None => SessionStateProjection::default(),
@@ -555,7 +608,7 @@ impl Store {
         };
         let mut projection = row_to_projection(&row)?;
         projection.tools = tool_records(&mut tx, session_id).await?;
-        rehydrate_spilled_diffs(&mut tx, session_id, &mut projection).await?;
+        rehydrate_spilled_facets(&mut tx, session_id, &mut projection).await?;
         tx.commit().await?;
         Ok(Some(SessionStateRow {
             session_id: row.try_get("session_id")?,
