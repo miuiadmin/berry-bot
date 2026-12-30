@@ -29,11 +29,15 @@ const STATE_COLUMNS: &str = "`goal`, `plan`, `background`, `subagents`, `usage`,
     `mode`, `turns`, `active_turn`, `usage_round_summaries`, `rate_limit`, `state`, `images`, `diffs`,     `config`, `catalog`, `commands`";
 
 /// Berry 2.1 (`2.1-W1-02`): vertical split spill threshold for oversized `diffs`
-/// / `images` / `subagents` payloads so the hot `session_state` row stays compact (< 16 KiB).
+/// / `images` / `subagents` / `background` / `compactions` / `usage_round_summaries`
+/// payloads so the hot `session_state` row stays compact (< 16 KiB).
 const STATE_BLOB_SPILL_BYTES: usize = 16 * 1024;
 const BLOB_FACET_DIFFS: &str = "diffs";
 const BLOB_FACET_IMAGES: &str = "images";
 const BLOB_FACET_SUBAGENTS: &str = "subagents";
+const BLOB_FACET_BACKGROUND: &str = "background";
+const BLOB_FACET_COMPACTIONS: &str = "compactions";
+const BLOB_FACET_USAGE_SUMMARIES: &str = "usage_round_summaries";
 const BLOB_KEY_ALL: &str = "all";
 
 fn split_for_blob(encoded: Option<String>) -> (Option<String>, Option<String>) {
@@ -84,18 +88,24 @@ async fn rehydrate_spilled_facets(
     if !projection.diffs.is_empty()
         && !projection.images.is_empty()
         && !projection.subagents.is_empty()
+        && !projection.background.is_empty()
+        && !projection.compactions.is_empty()
+        && !projection.usage_round_summaries.is_empty()
     {
         return Ok(());
     }
     let rows = sqlx::query(
         "SELECT facet, payload_json FROM session_state_blobs \
-         WHERE session_id = ? AND item_key = ? AND facet IN (?, ?, ?)",
+         WHERE session_id = ? AND item_key = ? AND facet IN (?, ?, ?, ?, ?, ?)",
     )
     .bind(session_id)
     .bind(BLOB_KEY_ALL)
     .bind(BLOB_FACET_DIFFS)
     .bind(BLOB_FACET_IMAGES)
     .bind(BLOB_FACET_SUBAGENTS)
+    .bind(BLOB_FACET_BACKGROUND)
+    .bind(BLOB_FACET_COMPACTIONS)
+    .bind(BLOB_FACET_USAGE_SUMMARIES)
     .fetch_all(&mut **tx)
     .await?;
     for row in rows {
@@ -115,6 +125,21 @@ async fn rehydrate_spilled_facets(
             BLOB_FACET_SUBAGENTS if projection.subagents.is_empty() => {
                 if let Ok(spilled) = serde_json::from_str(&raw) {
                     projection.subagents = spilled;
+                }
+            }
+            BLOB_FACET_BACKGROUND if projection.background.is_empty() => {
+                if let Ok(spilled) = serde_json::from_str(&raw) {
+                    projection.background = spilled;
+                }
+            }
+            BLOB_FACET_COMPACTIONS if projection.compactions.is_empty() => {
+                if let Ok(spilled) = serde_json::from_str(&raw) {
+                    projection.compactions = spilled;
+                }
+            }
+            BLOB_FACET_USAGE_SUMMARIES if projection.usage_round_summaries.is_empty() => {
+                if let Ok(spilled) = serde_json::from_str(&raw) {
+                    projection.usage_round_summaries = spilled;
                 }
             }
             _ => {}
@@ -207,7 +232,7 @@ pub(crate) async fn save_projection_in_tx(
 ) -> Result<()> {
     let goal = opt_json(&projection.goal)?;
     let plan = opt_json(&projection.plan)?;
-    let background = vec_json(&projection.background)?;
+    let (background, spilled_background) = split_for_blob(vec_json(&projection.background)?);
     let (subagents, spilled_subagents) = split_for_blob(vec_json(&projection.subagents)?);
     let usage = opt_json(&projection.usage)?;
     let pending_permissions = vec_json(&projection.pending_permissions)?;
@@ -216,13 +241,14 @@ pub(crate) async fn save_projection_in_tx(
     let goal_commands = vec_json(&projection.goal_commands)?;
     let errors = vec_json(&projection.errors)?;
     let notices = vec_json(&projection.notices)?;
-    let compactions = vec_json(&projection.compactions)?;
+    let (compactions, spilled_compactions) = split_for_blob(vec_json(&projection.compactions)?);
     let prompts = vec_json(&projection.prompts)?;
     let waiting = opt_json(&projection.waiting)?;
     let mode = opt_json(&projection.mode)?;
     let turns = vec_json(&projection.turns)?;
     let active_turn = opt_json(&projection.active_turn)?;
-    let usage_round_summaries = vec_json(&projection.usage_round_summaries)?;
+    let (usage_round_summaries, spilled_usage_summaries) =
+        split_for_blob(vec_json(&projection.usage_round_summaries)?);
     let rate_limit = opt_json(&projection.rate_limit)?;
     let state = opt_json(&projection.state)?;
     let (images, spilled_images) = split_for_blob(vec_json(&projection.images)?);
@@ -295,6 +321,30 @@ pub(crate) async fn save_projection_in_tx(
         session_id,
         BLOB_FACET_SUBAGENTS,
         spilled_subagents,
+        updated_at,
+    )
+    .await?;
+    upsert_or_clear_blob(
+        tx,
+        session_id,
+        BLOB_FACET_BACKGROUND,
+        spilled_background,
+        updated_at,
+    )
+    .await?;
+    upsert_or_clear_blob(
+        tx,
+        session_id,
+        BLOB_FACET_COMPACTIONS,
+        spilled_compactions,
+        updated_at,
+    )
+    .await?;
+    upsert_or_clear_blob(
+        tx,
+        session_id,
+        BLOB_FACET_USAGE_SUMMARIES,
+        spilled_usage_summaries,
         updated_at,
     )
     .await?;
