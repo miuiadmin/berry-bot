@@ -2,38 +2,17 @@
 
 > 术语：本文 `hub` / `runner` 指 Berry Core / Berry Agent；本 crate 是 Berry Core client core（`berry-client-core`）的 Web 绑定。术语与总览见 [`../../docs/architecture.md`](../../docs/architecture.md)。
 
-Web (wasm-bindgen) 绑定：把 `berry-client-core` 的**纯状态机**（`ClientState`、
-`apply_event`、`handle_snapshot_required`、`apply_snapshot`、`reset_session_for_resync`、
-`ClientSnapshot` / `SessionView`、`parse_hub_frame`）暴露给浏览器 JS/TS。
+Web (wasm-bindgen) 绑定：把 `berry-client-core` 的完整客户端（**`BerryClientWasm`**，含 REST/WebSocket 传输、重连心跳、订阅与游标、快照自愈、outbox 持久化）以及共享纯语义（`semantics`、`read_state`）以单一入口暴露给浏览器 JS/TS。
 
-## 本阶段职责边界（M2）
+## 职责边界（Wave 5 单一入口）
 
-- **Rust 侧只做纯逻辑**：事件消费、状态归并、快照/视图派生、hub 帧分类。
-  网络传输（REST `fetch` / WebSocket）由 **JS host 负责**：浏览器建连后把每个
-  hub 文本帧（`hub.event` / `hub.snapshot-required` / `hub.event-gap` …）
-  原样 JSON 字符串喂给 `ingestHubFrameJson(frameJson)`；REST 命令
-  （`list_sessions` / `send_prompt` / `cancel`）由 JS 侧 `fetch` 发起。
-- `berry-client-core` 在 `wasm32` 下不编译 `reqwest` / `tokio-tungstenite`
-  网络模块（`rest` / `ws` 仅 native）；`frame` 模块的帧解析与状态机共用。
-- 本 crate 的 `core` 模块（`BerryCore`）不依赖 wasm-bindgen，可在 native 上
-  `cargo test -p berry-client-wasm` 直接测；`#[wasm_bindgen]` 导出只在
-  `target_arch = "wasm32"` 编译。
+- **唯一浏览器入口为 `BerryClientWasm`**（见 `src/client.rs`）：旧 `BerryCoreWasm` 双入口绑定已于 `da81944f` 移除，浏览器不再维护 JS 侧手工帧解析/状态机副本。
+- `src/semantics.rs` 与 `src/read_state.rs` 向 Web 暴露列表排序、注意力、进行中判定与已读状态转移的单一真源函数。
+- 原生测试目标（`#[cfg(not(target_arch = "wasm32"))]`）仍保留 `core::BerryCore`，供 `cargo test -p berry-client-wasm` 快速离线验证纯状态机与 golden trace。
 
-## 持久化（IndexedDB）
+## 持久化
 
-`berry-client-core` 的 `ClientStorage` trait 已扩展 outbox 持久化方法
-（`load_outbox` / `save_outbox`，带默认实现，wasm 侧不受影响），native 侧由
-`SqliteStorage` 的 `outbox` 表实现。Web 端 IndexedDB 后端仍是**设计稿**
-（见 [`INDEXEDDB.md`](./INDEXEDDB.md)）：该持久化改动未动 `BerryCoreWasm` 导出面；
-下文 W1.5 的新导出已另按「构建」重建 `pkg/`。
-
-> B6f（snapshot `state` 投影消费）新增了 `applySnapshotStateJson` 导出，`pkg/` 已按下方「构建」步骤重建并同步
-> （`berry_client_wasm.js` / `.d.ts` / `_bg.wasm` / `_bg.wasm.d.ts`）；`web-next/src/core-client.js` 在 `_loadSnapshot` 里调用它。
->
-> W1.5（W0 差距表 W-1/W-2/W-3）新增三个导出：`applyRemoteSnapshotJson`（REST `/snapshot` 一次原子落座，含 title/cursor/state/事件）、
-> `appendLocalUserMessage`（乐观本地用户消息，按 localId 去重/替换）、`setConnectionJson`（连接状态写入 + `"connection"` 通知）。
-> `pkg/` 已用 wasm-bindgen `0.2.131` 重建；`RemoteSnapshot` 与共享纯函数 `apply_remote_snapshot` 现在位于
-> `berry-client-core::snapshot_state`（native `sync_from_snapshot` 与 wasm 导出共用同一实现）。
+`berry-client-core` 的 `ClientStorage` trait 在浏览器侧由 `src/storage.rs`（`LocalStorage` 实现）承接，native 侧由 `SqliteStorage` 实现。IndexedDB 扩展设计见 [`INDEXEDDB.md`](./INDEXEDDB.md)。
 
 ## 构建
 

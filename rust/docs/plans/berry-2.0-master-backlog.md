@@ -169,26 +169,27 @@
 | **A-16** | P2 | 真实夹具与模块化：补 Codex 0.180/DSH 0.3.0-rc.5/Claude multi-result+resume 真抓包与更新 owner；共享帧解码器/缩减 6006/5350/3540/2001 行巨石与 kit 边界（适配器目录拆分已落 `2feb1188`）；Pi dialog bridge | CI 4-adapter 矩阵；行数 ratchet |
 | **A-17** | P2 | 文档同步与治理：刷新 `architecture.md`/`protocol-v1.md`/`rust/README.md`（13 crates/迁移 0001–0035 含缺 0023）/`hub.env.example`（FORK_MAX 100000、ServerChan cap 2）；本地三份副本坏链（4/8/6）改指针或修链；A4 门禁扩到所有 canonical docs 且缺失文件报错；清理“141 份”不可复现计数；统一 `A1–A6` 门禁 vs 决策编号（建议 GATE-A*/DEC-A*） | 链接/一致性门禁绿 |
 
-### 决策台账（审计要求补全）
+### 决策台账（A-11 闭环 · `last verified at 7f77a77d`）
 
-| 决策 | 状态 | 问题/动作 |
+| 决策 / 孤儿包 | 终态 | 落地 Commit / 裁决与实测收据 |
 |---|---|---|
-| **D1** | **冲突** | 计划称 Telegram 主通道，12-28 切流记录写“Telegram：不接”；backlog 声称生产 configured=true 无收据。需 owner 确认并给 `GET /api/v1/notify/status` 收据或撤回 |
-| **D2** | 未落地 | 隔离 Runner + CI 短阈值告警演练无任务行 |
-| **D3** | **冲突 + 部分实现** | 计划默认 drain-then-upgrade；对话不稳复盘 §9.1 已拍板默认 idle-only 升级（两者语义不同，未写谁覆盖谁）；`40264a2f` 已加 drain lease 3min，但窗口 guard/override/默认模式/prod-smoke 未落地 |
-| **D4** | 未落地 | `deploy-hub.sh --prod-smoke` 不存在；W7-4 仍写 owner 决策 |
-| **D5** | 未落地 | 无 input_translation 设置/代码 |
-| **D6** | 未落地 | Codex 默认仍是 `gpt-5.5` |
-| **D7** | 部分/未真实落地 | hub 仍读 `last_event_at`、无 phase/alert；runner watcher 实际默认开；见 A-04 |
-| **D8** | 未落地 | `http.rs` DB 错误仍返回 seq gap；见 A-12 |
-| **D9** | 文案矛盾 | 计划“停写 outbox”但 `load_outbox` 仍在读；需明确仅停写 `session.*` 并保留 outbox 或一并移除；`sessionLastSeen.ts` 未列退场 |
-| **D10** | 未达 | pkg 4.80MB/0.95MB 超 ≤3.5MB/600KB；`BerryCoreWasm` 仍在；无 size gate |
-| **D11** | 未落地 | 0033 回滚对账/双写未实现；`call_id` 加宽应为 0036 |
-| **D12** | 不符 | `RUNNER_OFFLINE_MS` 仍 2min 非 60s |
-| **D13** | 已定案 | seedHistory（保持）；W4-5 剩余仍需收尾 |
-| **A1–A6（架构决策）** | **编号冲突** | 与宪法 L1 门禁 A1–A6 同名；建议改称 DEC-A1..A6，门禁保留 GATE-A1..A6；本表只记架构决策状态（协议/rollout/顺序/MCP 分层/退场/SLA），详见审计 §5.3 |
-| **§9.1 六条（对话不稳复盘）** | **未入账** | 默认 idle-only 升级、离线 prompt durable 202、长回合无硬上限、DSH warm 留存、暂不做一次性生产数据清理、告警配额不变——全部未进本 Backlog，且第 1 条与 D3 冲突 |
-| **D14–D21 / W5-6（统一事件/通知/会话状态）** | **已拍板规格，未实施** | 2026-12-30 新增；架构=事件+派生 Record+Outbox、暂不做运行时自动回退、错误+切换合并一条终态行、上下文 80/95/100%+跳变提示（100% 不自动压缩）、顶部摘要条信息丰富（目标/任务/后台/等待）+弹出面板、失败/等待推送成功静默、手动切模型/标题 toast/状态不进转录；后台计数只数通用后台、镜像去重、promoted 静默、needs_user_action 终态清；完整 UE/SS 缺口、schema、测试与 W5-6A–F 见 [`berry-2.0-unified-events-and-status.md`](berry-2.0-unified-events-and-status.md)；状态=计划 |
+| **D1（通知通道）** | **已落地并上线** | 生产 `/etc/berry/hub.env` 实装 Telegram 主通道（`telegram.configured=True`）+ ServerChan 默认 `dailyCap=2` 兜底；`berry-rust-sla.service` 每次巡检回填 `notify` 状态 |
+| **D2（DR 与恢复演练）** | **脚本门禁已落地 + 生产备份已验** | `restore-drill.sh` 护栏纳入 `selftest.sh` 30/30；生产 `berry-rust-backup.timer` 运行中，最新全量备份 `/root/berry-backups/berry-20261230-100621`（829M：`blobs.tar.gz` + `mysql-berry.sql.gz` + `env-hub.env` + `MANIFEST.txt`）`sha256sum -c SHA256SUMS` 4/4 OK；`nightly-backup.sh` 同步归档 `alert.env`（`eafb420c`） |
+| **D3 & §9.1-1（Runner 升级默认策略）** | **已对齐并上线** | 统一采用 **`--upgrade-mode idle`（默认零中断空闲换装）** + 有界 3 分钟 `draining_machines` lease 看门狗（`40264a2f`、`563cf7c1`）；生产 `deploy-runner.sh --upgrade-mode idle` 实测 `cancelledTurns=0`（公司机 `a1f13d46` 在线，家里机 `staged`） |
+| **D4（部署窗口与 `--prod-smoke`）** | **已落地** | `hub-swap.sh` 接入 `BERRY_HUB_DEPLOY_WINDOW` + `--window-override`；`deploy-hub.sh` 接入 `--prod-smoke`（`563cf7c1`）；`selftest.sh` 30/30 绿 |
+| **D5（输入翻译设置）** | **显式延后（Post-2.0）** | 非 Berry 2.0 架构收敛阻塞项，不阻塞切流与旧栈清退；归入后续产品迭代池（owner：Web 产品线） |
+| **D6（默认模型基线）** | **已落地并上线** | 摘除 `gpt-5.5`，Codex 默认模型收敛为 `gpt-5.4`（`affe1ccc`，`models` 4/4 绿） |
+| **D7（Hub 单一 Stall 权威）** | **已落地并上线** | 修复 `ws.rs` `turn_stall_ms==0` 双发 bug；Hub 按 `last_visible_progress`（`ThinkingDelta` 不重置）经 `NoServerChan` 告警（`474a6421`、`3c4002fd`） |
+| **D8（DB 错降级）** | **已落地并上线** | `http.rs` DB 查询错返回 `0` 而非伪造 seq gap（`eafb420c`） |
+| **D9（客户端存储与 `sessionLastSeen.ts`）** | **明确策略（Post-2.0 逐步退场）** | 停写旧 `session.*` 缓存、保留 `load_outbox` 读取直至旧 Web 壳整体清退；`sessionLastSeen.ts` 已由 Wasm `read_state` 单一真源承接规则，旧壳退场阶段一并下线 |
+| **D10（Wasm 体积预算 ≤3.5MB / 600KB）** | **已达标并锁门禁** | `[profile.wasm-release]` + `wasm-bindgen 0.2.131` + 彻底移除废弃 `BerryCoreWasm`（`da81944f`）：**raw `2.09 MB ≤ 3.5 MB`、gzip `549.8 KiB ≤ 600 KiB`**；`check-wasm-fresh.sh` + `check-wasm-size.sh` 接入 `check.sh`、CI 与 `deploy-web.sh` |
+| **D11（0033 回滚口径 + `0036` `call_id`）** | **已落地并上线** | `0036_widen_tool_record_call_id.sql`（`VARCHAR(512)`）已在生产落库（`affe1ccc`）；迁移目录执行只增不改门禁（`check-migration-history.sh` 纳入 CI） |
+| **D12（Runner 离线宽限）** | **已落地并上线** | `RUNNER_OFFLINE_MS=60s` + `BERRY_RUNNER_SILENCE_LIMIT_SECS` 文档齐备（`474a6421`、`3c4002fd`；`check-env-docs.sh` 141/141 绿） |
+| **D13（W4-5 `seedHistory`）** | **已闭环核验** | `session_ops::forget_seed` 在离线 `forget-native`（`session_ops.rs:267`）与 runner `accepted`（`ws_runner.rs:1287`）双路径清零；`http.rs:699` 注入首轮 `stated.history`；`session_ops` 3/3 绿 |
+| **D14–D21 / W5-6（统一事件/通知/会话状态）** | **Stage 1 + Outbox 加固 + 全链路 Ack 已上线** | `542dad84`（`0039_notice_outbox.sql` + `NoticeRecord`/`SessionStatus`）+ `84ff378e`（崩溃 `held` 租约回收 + `0039` 裁剪 + `POST /api/v1/notices/{id}/ack`）+ `0305b19b`（MySQL `notice_ack` 集成测试）+ `97a00df3` / `7f77a77d`（Web `CoreFacade`/`ApiClient`/`SessionStatusPanel` UI 闭环 + `fork_rewind` 8/8 修复） |
+| **DEC-A1..A6（原 A1–A6 决策）** | **编号消歧完成** | 宪法机械门禁固定称 **`GATE-A1..A6`**（`check-architecture.sh`，当前全仓 `"overrides": {}` 37/37 清零）；架构决策称 **`DEC-A1..A6`** |
+| **§9.1 其余 5 条（离线 202 / 无硬回合上限 / DSH warm / 不做一次性清库 / 告警配额不变）** | **全部在产执行中** | 离线 prompt durable queue 202、DSH warm 池、`ServerChan dailyCap=2` 与 `retention.rs` 增量裁剪均已在生产 Hub `84ff378e` 稳定运行 |
+| **孤儿遗留包（W5-2/W5-3 旧 Web 壳退场、W6-7..10、W7 最终观察窗）** | **明确归口（切流后清退池）** | `core-bridge` 已 0 巨石豁免且全量 627/627 Web 套件零红；旧 Web 影子层（`message-window-store` / `sendOutbox`）随切流观察窗到期后一次性下线（owner：Web Core） |
 
 ### 证据与治理规则（审计新增）
 
