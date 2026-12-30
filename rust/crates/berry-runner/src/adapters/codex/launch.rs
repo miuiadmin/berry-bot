@@ -65,6 +65,24 @@ pub fn build_codex_injection(
     })
 }
 
+/// The model id Codex must send in `thread/start` and `turn/start`: the real
+/// upstream model from a relay injection, never the picker's
+/// `src_xxx:model` catalog value that names the gateway. Falls back to the
+/// session's own model when the session runs on local Codex config.
+pub fn effective_model<'a>(
+    injection: Option<&'a CodexRelayInjection>,
+    session_model: Option<&'a str>,
+) -> Option<&'a str> {
+    injection
+        .map(|inj| inj.model.trim())
+        .filter(|model| !model.is_empty())
+        .or_else(|| {
+            session_model
+                .map(str::trim)
+                .filter(|model| !model.is_empty())
+        })
+}
+
 /// Apply a [`CodexRelayInjection`] onto `thread/start` or `thread/resume` params.
 pub fn apply_to_thread_params(thread_params: &mut Value, injection: &CodexRelayInjection) {
     thread_params["modelProvider"] = json!(injection.model_provider);
@@ -127,6 +145,23 @@ mod tests {
         assert_eq!(prov["env_key"], "BERRY_CODEX_KEY_12345678");
         assert_eq!(prov["requires_openai_auth"], false);
         assert_eq!(prov["supports_websockets"], false);
+    }
+
+    #[test]
+    fn effective_model_strips_the_catalog_gateway_prefix_when_relayed() {
+        let plan = sample_plan(false);
+        let grant = sample_grant();
+        let inj = build_codex_injection(Some(&plan), Some(&grant)).expect("injection");
+        assert_eq!(
+            effective_model(Some(&inj), Some("src_12345678:gpt-6.3-astra")),
+            Some("gpt-6.3-astra"),
+            "Codex must send the upstream model, not the picker's src:model value"
+        );
+        assert_eq!(
+            effective_model(None, Some("gpt-6.3-astra")),
+            Some("gpt-6.3-astra")
+        );
+        assert_eq!(effective_model(None, Some("  ")), None);
     }
 
     #[test]

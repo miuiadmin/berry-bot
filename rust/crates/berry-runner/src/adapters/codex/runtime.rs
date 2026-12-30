@@ -194,6 +194,11 @@ impl AgentAdapter for CodexAdapter {
             ctx.model_launch.as_ref(),
             ctx.relay.as_ref(),
         );
+        // On a managed gateway the session's model is the picker value
+        // `src_xxx:model`; Codex must send the real upstream model, not that.
+        let relay_turn_model =
+            crate::codex_launch::effective_model(codex_relay.as_ref(), ctx.model.as_deref())
+                .map(str::to_string);
         let mut cmd = Command::new(&argv[0]);
         cmd.args(&argv[1..])
             .stdin(Stdio::piped())
@@ -274,7 +279,7 @@ impl AgentAdapter for CodexAdapter {
             state.session_id = Some(ctx.session_id.clone());
             // H-12: seed the effective model so collaborationMode mapping works
             // even when thread/start does not echo it back.
-            state.model = ctx.model.clone();
+            state.model = relay_turn_model.clone();
             state
         }));
         let (signal_tx, mut signal_rx) = mpsc::unbounded_channel::<TurnSignal>();
@@ -356,12 +361,7 @@ impl AgentAdapter for CodexAdapter {
             &cwd,
             ctx.session_config.permission_mode.as_deref(),
         );
-        if let Some(model) = ctx
-            .model
-            .as_deref()
-            .map(str::trim)
-            .filter(|m| !m.is_empty())
-        {
+        if let Some(model) = relay_turn_model.as_deref() {
             thread_params["model"] = json!(model);
         }
         if let Some(inj) = &codex_relay {
@@ -501,12 +501,7 @@ impl AgentAdapter for CodexAdapter {
             "cwd": cwd,
             "input": [{"type": "text", "text": prompt}],
         });
-        if let Some(model) = ctx
-            .model
-            .as_deref()
-            .map(str::trim)
-            .filter(|m| !m.is_empty())
-        {
+        if let Some(model) = relay_turn_model.as_deref() {
             turn_params["model"] = json!(model);
         }
         if let Some(effort) = ctx
