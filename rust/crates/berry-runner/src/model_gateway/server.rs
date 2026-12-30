@@ -392,16 +392,71 @@ async fn handle(
         .json(&upstream_body);
     builder = with_upstream_auth(builder, upstream_protocol, &upstream_key, &headers);
     if wants_stream {
-        let future = async move {
-            match builder.send().await {
-                Ok(response) => Ok(response),
-                Err(err) => Err(format!("the upstream gateway could not be reached: {err}")),
+        // Anthropic callers get headers (and a ping) at once because a long
+        // answer can take minutes. The other protocols wait for the upstream
+        // answer (the conversion calls upstream non-streaming anyway), so an
+        // upstream error keeps its real HTTP status and native JSON error
+        // envelope instead of turning into a 200 SSE error event.
+        if protocol == Protocol::Anthropic {
+            let future = async move {
+                match builder.send().await {
+                    Ok(response) => Ok(response),
+                    Err(err) => Err(format!("the upstream gateway could not be reached: {err}")),
+                }
+            };
+            let future: Pin<Box<dyn Future<Output = Result<reqwest::Response, String>> + Send>> =
+                Box::pin(future);
+            let stream = gateway_stream(future, protocol, upstream_protocol, upstream_model);
+            return sse_response(Body::from_stream(stream));
+        }
+        let response = match builder.send().await {
+            Ok(response) => response,
+            Err(err) => {
+                return error_response(
+                    protocol,
+                    StatusCode::BAD_GATEWAY,
+                    &format!("the upstream gateway could not be reached: {err}"),
+                    "gateway-unreachable",
+                );
             }
         };
-        let future: Pin<Box<dyn Future<Output = Result<reqwest::Response, String>> + Send>> =
-            Box::pin(future);
-        let stream = gateway_stream(future, protocol, upstream_protocol, upstream_model);
-        return sse_response(Body::from_stream(stream));
+        let status =
+            StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+        let bytes = response.bytes().await.unwrap_or_default();
+        if !status.is_success() {
+            let message = upstream_error_message(status, &bytes);
+            return error_response(protocol, status, &message, "upstream-error");
+        }
+        let value: Value = match serde_json::from_slice(&bytes) {
+            Ok(value) => value,
+            Err(_) => {
+                return error_response(
+                    protocol,
+                    StatusCode::BAD_GATEWAY,
+                    "the upstream gateway answered something that is not JSON",
+                    "gateway-bad-response",
+                );
+            }
+        };
+        let mut converted = match parse_upstream_response(upstream_protocol, &value) {
+            Ok(response) => response,
+            Err(message) => {
+                return error_response(
+                    protocol,
+                    StatusCode::BAD_GATEWAY,
+                    &message,
+                    "gateway-bad-response",
+                );
+            }
+        };
+        if converted.model.is_empty() {
+            converted.model = model_name.clone();
+        }
+        let mut out = Vec::new();
+        for chunk in response_sse_events(protocol, &converted, &model_name) {
+            out.extend_from_slice(&chunk);
+        }
+        return sse_response(Body::from(out));
     }
     let response = match builder.send().await {
         Ok(response) => response,

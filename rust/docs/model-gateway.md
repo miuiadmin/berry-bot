@@ -103,6 +103,8 @@ curl -sS -X POST "$HUB/api/v1/model-catalog/sources" \
 
 - **模型与路由是每台机器各自的**：hub 里的源/模型列表是全局的，但路由文件与上游 key 是各机本地的。想让所有机器都能用某个模型，所有目标机器都必须有同一模型的路由且能连到上游；某台缺路由时会从 hub 中继拿到引擎的 404 `model-route-not-found`。没有按机器分别展示可用模型的机制（值得下一轮做：engine `/v1/models` 上报或每机 facet）。
 - **跨协议不是逐 token 实时**：协议需要转换时，引擎先以 `stream=false` 调上游，拿到完整答案后按调用方协议发 SSE（Anthropic 先发一条 `ping` 保活）；同协议是字节透传的真流式。长生成在跨协议路径上要等完整响应才出字。
+  - Anthropic 入站的转换路径先回 200 SSE + `ping`，上游错误是 SSE `error` 事件（保活与长回答优先）；**Responses / Gemini / Chat 入站的转换路径等上游结果后再回**，上游 4xx/5xx 保留真实 HTTP 状态与调用方原生 JSON 错误信封（不是 200 SSE 错误事件）。
+  - 入站 Gemini 工具 schema 的 `OBJECT`/`STRING` 等大写类型会在转给 Anthropic/OpenAI 上游前递归归一成小写 JSON Schema（Gemini 出站仍按 Gemini 要求转大写并裁剪 OpenAPI 子集）。
 - **无法保真的内容**：thinking 签名/`encrypted_content` 不跨协议回环；图片占位成 `[image]` 文本；Gemini `functionCall` 没有 id 时合成 `gemini_<n>_<name>` 并与 `functionResponse` 配对（仅在单次请求内自洽）；内置/服务端工具（web_search 等）不转换。
 - **请求体上限**：引擎与 hub 中继直连都是 32 MiB；但 hub 经机器代发的单帧请求体上限是 **6 MiB**（`MAX_VIA_BODY_BYTES`），超过 6 MiB 的请求对“hub 连不上、只能机器代发”的源（包括本引擎的回环源）无法送达。常规对话几 MB 以内正常，超大上下文/附件会 413/失败。
 - **token 与 TLS**：默认只循环回环；非回环必须配 token，但引擎自身不终结 TLS——要跨机暴露必须放在 TLS 反代/隧道后面。

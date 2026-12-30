@@ -272,6 +272,40 @@ fn parse_responses_request(body: &Value) -> Result<GatewayRequest, String> {
     Ok(request)
 }
 
+/// Gemini declarations spell schema types in caps (`OBJECT`, `STRING`).
+/// Anthropic / OpenAI upstreams expect ordinary JSON Schema: lower-case the
+/// type keywords recursively before handing the IR to an encoder.
+fn gemini_schema_to_json_schema(schema: &Value) -> Value {
+    match schema {
+        Value::Object(map) => {
+            let mut out = serde_json::Map::new();
+            for (key, value) in map {
+                let converted = match (key.as_str(), value) {
+                    ("type", Value::String(kind)) => Value::String(kind.to_ascii_lowercase()),
+                    ("properties", Value::Object(props)) => Value::Object(
+                        props
+                            .iter()
+                            .map(|(name, schema)| {
+                                (name.clone(), gemini_schema_to_json_schema(schema))
+                            })
+                            .collect(),
+                    ),
+                    ("items", _) | ("anyOf", _) | ("oneOf", _) | ("allOf", _) => {
+                        gemini_schema_to_json_schema(value)
+                    }
+                    _ => value.clone(),
+                };
+                out.insert(key.clone(), converted);
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => {
+            Value::Array(items.iter().map(gemini_schema_to_json_schema).collect())
+        }
+        other => other.clone(),
+    }
+}
+
 fn parse_gemini_request(body: &Value, path_model: Option<&str>) -> Result<GatewayRequest, String> {
     let mut request = GatewayRequest {
         model: path_model.unwrap_or("").to_string(),
@@ -357,14 +391,15 @@ fn parse_gemini_request(body: &Value, path_model: Option<&str>) -> Result<Gatewa
                     let Some(name) = str_at(declaration, "name") else {
                         continue;
                     };
+                    let raw_schema = declaration
+                        .get("parameters")
+                        .or_else(|| declaration.get("parametersJsonSchema"))
+                        .cloned()
+                        .unwrap_or_else(|| json!({"type": "object"}));
                     request.tools.push(Tool {
                         name: name.to_string(),
                         description: str_at(declaration, "description").unwrap_or("").to_string(),
-                        input_schema: declaration
-                            .get("parameters")
-                            .or_else(|| declaration.get("parametersJsonSchema"))
-                            .cloned()
-                            .unwrap_or_else(|| json!({"type": "object"})),
+                        input_schema: gemini_schema_to_json_schema(&raw_schema),
                     });
                 }
             }
@@ -922,7 +957,11 @@ mod tests {
                 {"role": "model", "parts": [{"functionCall": {"name": "f", "args": {"a": 1}}}]},
                 {"role": "user", "parts": [{"functionResponse": {"name": "f", "response": {"ok": true}}}]}
             ],
-            "tools": [{"functionDeclarations": [{"name": "f", "description": "d", "parameters": {"type": "object"}}]}]
+            "tools": [{"functionDeclarations": [{"name": "f", "description": "d", "parameters": {
+                "type": "OBJECT",
+                "properties": {"city": {"type": "STRING"}},
+                "required": ["city"]
+            }}]}]
         });
         let request = parse_inbound(Protocol::Gemini, &gemini, Some("gem-x"), false).unwrap();
         assert_eq!(request.model, "gem-x");
@@ -932,6 +971,11 @@ mod tests {
             request.messages[2].parts[0],
             Part::ToolResult { .. }
         ));
+        assert_eq!(request.tools[0].input_schema["type"], "object");
+        assert_eq!(
+            request.tools[0].input_schema["properties"]["city"]["type"],
+            "string"
+        );
     }
 
     #[test]

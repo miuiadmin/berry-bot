@@ -575,3 +575,108 @@ async fn a_large_request_body_is_not_cut_at_axums_two_mib_default() {
         "the whole body reached the upstream"
     );
 }
+
+#[tokio::test]
+async fn streaming_conversion_errors_keep_status_and_gemini_schemas_are_lowercased() {
+    let log: Log = Arc::new(Mutex::new(Vec::new()));
+    let upstream = spawn_upstream(log.clone(), |seen| {
+        if seen.body["model"] == "missing-model" {
+            (
+                StatusCode::NOT_FOUND,
+                json!({"error": {"message": "no such model"}}),
+            )
+        } else {
+            (
+                StatusCode::OK,
+                json!({
+                    "id": "msg_up",
+                    "type": "message",
+                    "role": "assistant",
+                    "model": "claude-x",
+                    "content": [{"type": "text", "text": "OK"}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 2, "output_tokens": 1}
+                }),
+            )
+        }
+    })
+    .await;
+    let env_name = "BERRY_TEST_GW_KEY_G";
+    unsafe { std::env::set_var(env_name, "upstream-secret-g") };
+    let gateway = spawn_gateway(
+        json!({
+            "token": "gateway-token",
+            "routes": [
+                {"model": "claude-x", "upstream_protocol": "anthropic-messages", "base_url": format!("{upstream}/v1"), "api_key_env": env_name},
+                {"model": "*", "upstream_protocol": "anthropic-messages", "base_url": format!("{upstream}/v1"), "api_key_env": env_name}
+            ]
+        }),
+        "gateway-token",
+    )
+    .await;
+    let client = reqwest::Client::new();
+
+    // Gemini's uppercase tool schema is normalized before going to Anthropic.
+    let response = client
+        .post(format!(
+            "{gateway}/v1beta/models/claude-x:streamGenerateContent?alt=sse"
+        ))
+        .header("x-goog-api-key", "gateway-token")
+        .json(&json!({
+            "contents": [{"role": "user", "parts": [{"text": "Weather in Paris?"}]}],
+            "tools": [{"functionDeclarations": [{
+                "name": "get_weather",
+                "description": "weather",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {"city": {"type": "STRING"}},
+                    "required": ["city"]
+                }
+            }]}]
+        }))
+        .send()
+        .await
+        .expect("gemini streaming call");
+    assert_eq!(response.status(), 200);
+    let text = response.text().await.unwrap();
+    assert!(text.contains("\"text\":\"OK\""), "{text}");
+    {
+        let requests = log.lock().unwrap();
+        let seen = &requests[0];
+        assert_eq!(seen.body["tools"][0]["input_schema"]["type"], "object");
+        assert_eq!(
+            seen.body["tools"][0]["input_schema"]["properties"]["city"]["type"],
+            "string"
+        );
+    }
+
+    // Upstream 4xx on a streaming conversion stays a real HTTP error with the
+    // caller's native JSON envelope (no 200 SSE error event).
+    let response = client
+        .post(format!("{gateway}/v1/responses"))
+        .header("authorization", "Bearer gateway-token")
+        .json(&json!({
+            "model": "missing-model",
+            "stream": true,
+            "input": "hi"
+        }))
+        .send()
+        .await
+        .expect("responses streaming error call");
+    assert_eq!(response.status(), 404);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["error"]["message"], "no such model");
+
+    let response = client
+        .post(format!(
+            "{gateway}/v1beta/models/missing-model:streamGenerateContent?alt=sse"
+        ))
+        .header("x-goog-api-key", "gateway-token")
+        .json(&json!({"contents": [{"role": "user", "parts": [{"text": "hi"}]}]}))
+        .send()
+        .await
+        .expect("gemini streaming error call");
+    assert_eq!(response.status(), 404);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["error"]["message"], "no such model");
+}
