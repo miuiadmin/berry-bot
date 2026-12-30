@@ -24,12 +24,10 @@ fn hub_url(explicit: Option<&str>, state_dir: Option<&std::path::Path>) -> Resul
     if let Some(url) = explicit.map(str::trim).filter(|url| !url.is_empty()) {
         return Ok(url.trim_end_matches('/').to_string());
     }
-    for name in ["BERRY_API_URL"] {
-        if let Ok(url) = std::env::var(name)
-            && !url.trim().is_empty()
-        {
-            return Ok(url.trim().trim_end_matches('/').to_string());
-        }
+    if let Ok(url) = std::env::var("BERRY_API_URL")
+        && !url.trim().is_empty()
+    {
+        return Ok(url.trim().trim_end_matches('/').to_string());
     }
     if let Ok(url) = std::env::var("BERRY_HUB_URL")
         && !url.trim().is_empty()

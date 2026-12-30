@@ -58,6 +58,7 @@ mod imp {
     }
 
     /// Run `future`, giving up after `duration` (`Err(())` on timeout).
+    #[allow(clippy::result_unit_err)]
     pub async fn timeout<F: Future>(duration: Duration, future: F) -> Result<F::Output, ()> {
         tokio::time::timeout(duration, future).await.map_err(|_| ())
     }
@@ -144,6 +145,7 @@ mod imp {
     }
 
     /// Run `future`, giving up after `duration` (`Err(())` on timeout).
+    #[allow(clippy::result_unit_err)]
     pub async fn timeout<F: Future>(duration: Duration, future: F) -> Result<F::Output, ()> {
         let mut future = std::pin::pin!(future);
         let mut timer = std::pin::pin!(sleep(duration));
