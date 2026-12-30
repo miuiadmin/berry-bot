@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use berry_protocol::BerryEventPayload;
+use berry_protocol::{BerryEventPayload, ToolKind};
 use serde::{Deserialize, Serialize};
 
 /// Fine-grained phase while a turn is actively running.
@@ -278,71 +278,148 @@ impl TurnActivityAxes {
     }
 }
 
-/// Order-independent (commutative) turn-end classifier (G7, W5-3).
+/// Order-independent (commutative) turn-end classifier (G7, W5-3): what one
+/// turn's events say its last output was.
 ///
-/// Unlike an order-sensitive state variable where a trailing `ThinkingSettled`
-/// overwrote `Text` and falsely reported "ended without a text reply"
-/// (`f7547f83`), this classifier remembers whether the turn ever produced
-/// non-empty text or an explicit user-facing message.
+/// An ordered reading is erased by a trailing event: a `ThinkingSettled` after
+/// the reply once overwrote `Text` and falsely reported "ended without a text
+/// reply" (`f7547f83`). This is the one type that reads a turn's events for
+/// its end — the runner says the end with it (`turn_end_notice`), the hub
+/// judges a silent turn with it: once a non-empty text/image reply was
+/// produced it stays, and once the runner itself spoke nothing later makes
+/// the turn look silent.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CommutativeTurnEndReading {
-    pub saw_non_empty_text: bool,
-    pub runner_spoke: bool,
-    pub last_thinking_chars: usize,
-    pub last_tool: Option<(String, bool, Option<String>)>,
+pub enum CommutativeTurnEndReading {
+    /// The agent produced nothing that could be a turn's last output.
+    #[default]
+    Nothing,
+    /// The runner itself spoke after the agent's last output — a notice, an
+    /// error, a permission or a question card: the end needs no saying.
+    Spoke,
+    /// A text reply (an image artifact counts as one too).
+    Text,
+    /// A thinking block of `characters` characters.
+    Thinking { characters: usize },
+    /// A tool call, failed or not; `kind` tells a call that waits for the
+    /// person (a question, a plan to approve) from any other.
+    Tool {
+        name: String,
+        failed: bool,
+        kind: ToolKind,
+    },
 }
 
 impl CommutativeTurnEndReading {
+    /// Fold one event of the turn into the reading, oldest first. Only what
+    /// the agent produced and what the runner itself said move it; streaming
+    /// bookkeeping (usage, plans, subagents) does not.
+    ///
+    /// Order-independent (Constitution G7): once a non-empty text/image reply
+    /// was produced, no later thinking or tool event can erase it; once the
+    /// runner spoke, no later agent event makes the turn look silent.
     pub fn observe(&mut self, payload: &BerryEventPayload) {
         match payload {
-            BerryEventPayload::MessageDelta { delta, .. } if !delta.trim().is_empty() => {
-                self.saw_non_empty_text = true;
+            BerryEventPayload::MessageDelta { delta, .. } => {
+                if !delta.trim().is_empty() {
+                    *self = Self::Text;
+                }
             }
             BerryEventPayload::MessageSnapshot { text, .. }
             | BerryEventPayload::MessageSettled {
                 final_text: text, ..
-            } if !text.trim().is_empty() => {
-                self.saw_non_empty_text = true;
+            } => {
+                if !text.trim().is_empty() {
+                    *self = Self::Text;
+                }
             }
+            // An image is a visible reply.
             BerryEventPayload::ArtifactImage { .. } => {
-                self.saw_non_empty_text = true;
+                *self = Self::Text;
             }
             BerryEventPayload::ThinkingDelta { delta, .. } => {
-                self.last_thinking_chars += delta.chars().count();
+                let added = delta.chars().count();
+                *self = match self {
+                    Self::Thinking { characters } => Self::Thinking {
+                        characters: *characters + added,
+                    },
+                    // A text reply or a word from the runner is never erased
+                    // by reasoning that arrives afterwards.
+                    Self::Text | Self::Spoke => (*self).clone(),
+                    _ => Self::Thinking { characters: added },
+                };
             }
-            BerryEventPayload::ThinkingSnapshot { text, .. }
-            | BerryEventPayload::ThinkingSettled {
+            BerryEventPayload::ThinkingSnapshot { text, .. } => {
+                if !matches!(self, Self::Text | Self::Spoke) {
+                    *self = Self::Thinking {
+                        characters: text.chars().count(),
+                    };
+                }
+            }
+            BerryEventPayload::ThinkingSettled {
                 final_text: text, ..
             } => {
-                self.last_thinking_chars = text.chars().count();
+                // Closing an open thinking stream at turn end never erases a
+                // text reply already produced in this turn (Constitution G7).
+                if !matches!(self, Self::Text | Self::Spoke) {
+                    *self = Self::Thinking {
+                        characters: text.chars().count(),
+                    };
+                }
             }
-            BerryEventPayload::ToolStarted { tool } => {
-                self.last_tool = Some((tool.name.clone().unwrap_or_default(), false, None));
+            BerryEventPayload::ToolStarted { tool }
+            | BerryEventPayload::ToolUpdated { tool }
+            | BerryEventPayload::ToolOutput { tool }
+            | BerryEventPayload::ToolDiff { tool }
+            | BerryEventPayload::ToolCompleted { tool }
+            | BerryEventPayload::ToolFailed { tool } => {
+                if !matches!(self, Self::Text | Self::Spoke) {
+                    *self = Self::Tool {
+                        name: tool.name.clone().unwrap_or_default(),
+                        failed: matches!(payload, BerryEventPayload::ToolFailed { .. }),
+                        kind: tool.kind,
+                    };
+                }
             }
-            BerryEventPayload::ToolCompleted { tool } => {
-                self.last_tool = Some((tool.name.clone().unwrap_or_default(), false, None));
-            }
-            BerryEventPayload::ToolFailed { tool } => {
-                self.last_tool = Some((
-                    tool.name.clone().unwrap_or_default(),
-                    true,
-                    tool.error.clone(),
-                ));
-            }
+            BerryEventPayload::ErrorOccurred { .. }
+            | BerryEventPayload::ErrorRetry { .. }
+            | BerryEventPayload::ErrorResolved { .. }
+            | BerryEventPayload::Notice { .. }
+            | BerryEventPayload::PermissionRequested { .. }
+            | BerryEventPayload::PermissionResolved { .. }
+            | BerryEventPayload::PermissionCancelled { .. }
+            | BerryEventPayload::QuestionRequested { .. }
+            | BerryEventPayload::QuestionResolved { .. }
+            | BerryEventPayload::QuestionCancelled { .. } => *self = Self::Spoke,
             _ => {}
         }
     }
 
+    /// The runner itself spoke (a line of its own, a stall notice): the turn
+    /// has something to read after the agent's output.
     pub fn mark_runner_spoke(&mut self) {
-        self.runner_spoke = true;
+        *self = Self::Spoke;
+    }
+
+    /// A tool call a turn may end on because it waits for the person: a
+    /// question, or a plan to approve.
+    pub fn ends_on_a_wait(&self) -> bool {
+        matches!(
+            self,
+            Self::Tool {
+                kind: ToolKind::Question | ToolKind::SwitchMode,
+                ..
+            }
+        )
     }
 
     /// True when the turn ended silently without any visible text/image reply
     /// and without the runner already posting a turn-level notice.
     pub fn needs_silent_end_notice(&self) -> bool {
-        !self.saw_non_empty_text
-            && !self.runner_spoke
-            && (self.last_thinking_chars > 0 || self.last_tool.is_some())
+        match self {
+            Self::Thinking { .. } => true,
+            Self::Tool { .. } => !self.ends_on_a_wait(),
+            Self::Nothing | Self::Spoke | Self::Text => false,
+        }
     }
 }
 

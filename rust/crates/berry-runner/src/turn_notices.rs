@@ -8,8 +8,6 @@
 //! — is said by the watch in `turn.rs`, in the words the hub shares
 //! (`berry_protocol::turn_notices`, re-exported here).
 
-use berry_protocol::{BerryEventPayload, ToolKind};
-
 pub use berry_protocol::turn_notices::{
     STALL_CODE, STALL_FIRST, STALL_MAX_NOTICES, STALL_RECHECK, STALL_REPEAT, agent_label,
     stall_due, stall_notice, stall_wait,
@@ -18,126 +16,10 @@ pub use berry_protocol::turn_notices::{
 /// The `code` of the notice that says how a turn ended without a text reply.
 pub const TURN_END_CODE: &str = "turn.ended_without_reply";
 
-/// What one turn's events say its last output was.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum TurnEndReading {
-    /// The agent produced nothing that could be a turn's last output.
-    #[default]
-    Nothing,
-    /// The runner itself spoke after the agent's last output — a notice, an
-    /// error, a permission or a question card: the end needs no saying.
-    Spoke,
-    /// A text reply.
-    Text,
-    /// A thinking block of `characters` characters.
-    Thinking { characters: usize },
-    /// A tool call, failed or not; `kind` tells a call that waits for the
-    /// person (a question, a plan to approve) from any other.
-    Tool {
-        name: String,
-        failed: bool,
-        kind: ToolKind,
-    },
-}
-
-impl TurnEndReading {
-    /// Fold one event of the turn into the reading, oldest first. Only what
-    /// the agent produced and what the runner itself said move it; streaming
-    /// bookkeeping (usage, plans, subagents) does not.
-    ///
-    /// Order-independent (Constitution G7, parity with
-    /// `berry_domain::CommutativeTurnEndReading`): once a non-empty text/image
-    /// reply was produced, no later thinking or tool event can erase it; once
-    /// the runner spoke, no later agent event makes the turn look silent.
-    pub fn observe(&mut self, payload: &BerryEventPayload) {
-        match payload {
-            BerryEventPayload::MessageDelta { delta, .. } => {
-                if !delta.trim().is_empty() {
-                    *self = Self::Text;
-                }
-            }
-            BerryEventPayload::MessageSnapshot { text, .. }
-            | BerryEventPayload::MessageSettled {
-                final_text: text, ..
-            } => {
-                if !text.trim().is_empty() {
-                    *self = Self::Text;
-                }
-            }
-            // An image is a visible reply (matches the domain classifier).
-            BerryEventPayload::ArtifactImage { .. } => {
-                *self = Self::Text;
-            }
-            BerryEventPayload::ThinkingDelta { delta, .. } => {
-                let added = delta.chars().count();
-                *self = match self {
-                    Self::Thinking { characters } => Self::Thinking {
-                        characters: *characters + added,
-                    },
-                    // A text reply or a word from the runner is never erased
-                    // by reasoning that arrives afterwards.
-                    Self::Text | Self::Spoke => (*self).clone(),
-                    _ => Self::Thinking { characters: added },
-                };
-            }
-            BerryEventPayload::ThinkingSnapshot { text, .. } => {
-                if !matches!(self, Self::Text | Self::Spoke) {
-                    *self = Self::Thinking {
-                        characters: text.chars().count(),
-                    };
-                }
-            }
-            BerryEventPayload::ThinkingSettled {
-                final_text: text, ..
-            } => {
-                // Closing an open thinking stream at turn end never erases a
-                // text reply already produced in this turn (Constitution G7).
-                if !matches!(self, Self::Text | Self::Spoke) {
-                    *self = Self::Thinking {
-                        characters: text.chars().count(),
-                    };
-                }
-            }
-            BerryEventPayload::ToolStarted { tool }
-            | BerryEventPayload::ToolUpdated { tool }
-            | BerryEventPayload::ToolOutput { tool }
-            | BerryEventPayload::ToolDiff { tool }
-            | BerryEventPayload::ToolCompleted { tool }
-            | BerryEventPayload::ToolFailed { tool } => {
-                if !matches!(self, Self::Text | Self::Spoke) {
-                    *self = Self::Tool {
-                        name: tool.name.clone().unwrap_or_default(),
-                        failed: matches!(payload, BerryEventPayload::ToolFailed { .. }),
-                        kind: tool.kind,
-                    };
-                }
-            }
-            BerryEventPayload::ErrorOccurred { .. }
-            | BerryEventPayload::ErrorRetry { .. }
-            | BerryEventPayload::ErrorResolved { .. }
-            | BerryEventPayload::Notice { .. }
-            | BerryEventPayload::PermissionRequested { .. }
-            | BerryEventPayload::PermissionResolved { .. }
-            | BerryEventPayload::PermissionCancelled { .. }
-            | BerryEventPayload::QuestionRequested { .. }
-            | BerryEventPayload::QuestionResolved { .. }
-            | BerryEventPayload::QuestionCancelled { .. } => *self = Self::Spoke,
-            _ => {}
-        }
-    }
-
-    /// A tool call a turn may end on because it waits for the person: a
-    /// question, or a plan to approve.
-    fn ends_on_a_wait(&self) -> bool {
-        matches!(
-            self,
-            Self::Tool {
-                kind: ToolKind::Question | ToolKind::SwitchMode,
-                ..
-            }
-        )
-    }
-}
+/// What one turn's events say its last output was: `berry-domain`'s
+/// order-independent classifier (Constitution G7), the one type the runner
+/// and the hub both read a turn's end with.
+pub use berry_domain::CommutativeTurnEndReading as TurnEndReading;
 
 /// The line that says a turn ended without a text reply and what its last
 /// output was; `None` when the end needs no saying — a text reply ended it,
@@ -171,7 +53,7 @@ pub fn turn_end_notice(agent: &str, reading: &TurnEndReading) -> Option<String> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use berry_protocol::{StreamRef, ToolCallRecord, ToolStatus};
+    use berry_protocol::{BerryEventPayload, StreamRef, ToolCallRecord, ToolKind, ToolStatus};
 
     fn text(delta: &str) -> BerryEventPayload {
         BerryEventPayload::MessageDelta {
@@ -359,9 +241,9 @@ mod tests {
     }
 
     #[test]
-    fn runner_reading_agrees_with_the_domain_commutative_classifier() {
-        use berry_domain::CommutativeTurnEndReading;
-
+    fn the_shared_reading_is_order_independent_and_the_notice_follows_it() {
+        // The runner's `TurnEndReading` is `berry_domain::CommutativeTurnEndReading`
+        // itself — one classifier, no second one to drift from (Wave 5).
         let payloads: Vec<BerryEventPayload> = vec![
             thought("thinking a bit"),
             text("Final answer."),
@@ -379,26 +261,22 @@ mod tests {
         for order in permutations {
             let seq: Vec<BerryEventPayload> = order.iter().map(|&i| payloads[i].clone()).collect();
             let reading = apply_sequence(&seq);
-            let mut domain = CommutativeTurnEndReading::default();
-            for payload in &seq {
-                domain.observe(payload);
-            }
-            let runner_wants_notice = turn_end_notice("Claude", &reading).is_some();
             assert_eq!(
-                runner_wants_notice,
-                domain.needs_silent_end_notice(),
-                "order {order:?} disagrees: runner={reading:?} domain={domain:?}"
+                turn_end_notice("Claude", &reading).is_some(),
+                reading.needs_silent_end_notice(),
+                "order {order:?}: {reading:?}"
             );
         }
 
-        // A thinking-only turn still ends with a notice in both.
-        let silent = vec![thought("only thinking")];
-        let reading = apply_sequence(&silent);
-        let mut domain = CommutativeTurnEndReading::default();
-        for payload in &silent {
-            domain.observe(payload);
-        }
+        // A thinking-only turn ends with a notice; a tool that waits for the
+        // person (a question, a plan to approve) does not.
+        let reading = apply_sequence(&[thought("only thinking")]);
         assert!(turn_end_notice("Claude", &reading).is_some());
-        assert!(domain.needs_silent_end_notice());
+        assert!(reading.needs_silent_end_notice());
+        for kind in [ToolKind::Question, ToolKind::SwitchMode] {
+            let reading = apply_sequence(&[tool(kind)]);
+            assert_eq!(turn_end_notice("Claude", &reading), None);
+            assert!(!reading.needs_silent_end_notice());
+        }
     }
 }
