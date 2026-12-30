@@ -6,6 +6,7 @@
 > - **适用范围**：全仓 Rust Core（`rust/`）、Web 壳（`web/`）、移动端（`android/`、`ios/`）、CI/CD（`.github/workflows/`）与生产运维基线
 > - **方法**：两轮多代理 `workflow` 实证研究——① 六域源码/CI/线上字节剖析 + 首席架构师综合；② 12-27~12-30 三天 577 次提交法医复盘 + 本机 `dsh@0.3.0-rc.5`（Cordis）插件源码级解剖 + 8 项代码级对抗压测与盲区修补
 > - **上游真源**：架构宪法 [`../architecture-constitution.md`](../architecture-constitution.md) · 避坑手册 [`../pitfalls.md`](../pitfalls.md) · 2.0 结项总账 [`berry-2.0-master-backlog.md`](berry-2.0-master-backlog.md) · W5-6 统一事件与状态 [`berry-2.0-unified-events-and-status.md`](berry-2.0-unified-events-and-status.md) · 内置模型网关 [`../model-gateway.md`](../model-gateway.md)
+> - **Parity 归并（2026-12-31）**：[`berry-2.1-parity-addendum.md`](berry-2.1-parity-addendum.md)——旧 TS 栈 93 项 Parity 缺口的逐项去向、新增任务 `2.1-W0-06` / `W1-05` / `W1-06` / `W2-05` / `W3-05` 与 Web Parity 100% 门禁；本文件 §4–§6 已同步增补
 
 ---
 
@@ -256,40 +257,48 @@
 2. **不上 K8s / Kafka / Redis 集群 / MySQL 分库分表**（榨干单机 MySQL 8.4 + 预留外置 trait 边界）；
 3. **2.1 主线不维护 MCP 注入泥潭**（纯 CLI-First；底层 `berry-tools` 保留未来 ~150 行按需挂薄 MCP 桥的能力）；
 4. **不做进程内动态 `.so` / JS 插件运行时 / `!!js` 配置求值**（坚持进程外 3 层运行时 + `CapabilitySet` 单调收紧 + 纯数据 YAML 1.2）；
-5. **不保留旧 TS 协议与 Socket.IO 兼容回退**（物理删旧，仅按时序保护移动端只读测试夹具至 Wave 3 收口）。
+5. **不保留旧 TS 协议与 Socket.IO 兼容回退**（物理删旧，仅按时序保护移动端只读测试夹具至 Wave 3 收口）；
+6. **不把 Parity 缺口修回旧 Web `core-bridge`**：旧 Web 可见缺口只在原生 v1 Web（`2.1-W2-04`）与 Rust 协议/中枢/CLI-First 收口，桥接层只做 Wave 2 前必要止损；
+7. **不迁移已拍板的旧能力**：Passkey、Telegram 入站、语音、WorkGraph、附着式 session jobs、输入翻译（D5 Post-2.0）、PR awareness、Codex Desktop 侧车、旧 TUI/UsageQuery/旧诊断端点（清单见 addendum §3），新 Web 删除对应入口；
+8. **Android/iOS 解锁前置**：原生推送整链（APNs/FCM/每设备密钥）与设备注册契约未就绪前不恢复移动端（`2.1-W3-05`）。
 
 ---
 
-## 5. 四波段实施计划（18 项编号任务与硬门禁）
+## 5. 四波段实施计划（23 项编号任务与硬门禁；含 Parity 增补 5 项）
 
 ### Wave 0（W1 · P0 止血 + 安全删死仓）
-- `2.1-W0-01`：`http.rs` 收口 `require_human` / `require_bot_scoped` 封死 `bot-tools` 进 PTY 与 120+ 人类路由；补 `worker-tools` scope、`OnceLock` 缓存 `legacy_jwt_secret`、废 `BERRY_HUB_TOKEN` 混用。
-- `2.1-W0-02`：迁移 `0040`（仅 `≤75 MB` 表，`<3s`）补 `sessions(dispatched_command_id)` 等 12 索引、修 `0038` collation、补 7 表级联删、分批防饥饿 Retention、拆 `write_pool(10)`/`read_pool(22 RO)` 与 `timeline` 并发限流。
+- `2.1-W0-01`：`http.rs` 收口 `require_human` / `require_bot_scoped` 封死 `bot-tools` 进 PTY 与 120+ 人类路由；补 `worker-tools` scope、`OnceLock` 缓存 `legacy_jwt_secret`、废 `BERRY_HUB_TOKEN` 混用；Web Terminal PTY 剥离敏感环境变量并设 `BERRY_USER_TERMINAL=1`（`RC-P5`）；`disablePeerTools` 在 Hub 工具门禁有执行点（`HB-P2`）。
+- `2.1-W0-02`：迁移 `0040`（仅 `≤75 MB` 表，`<3s`）补 `sessions(dispatched_command_id)` 等 12 索引、修 `0038` collation、补 7 表级联删、分批防饥饿 Retention、拆 `write_pool(10)`/`read_pool(22 RO)` 与 `timeline` 并发限流；Retention 尊重 `historyRetention=pinned` 并补按条数/大小上限（或明示不裁当前 epoch，`HB-P1`/`HB-S2`）。
 - `2.1-W0-03`：SSE 放弃原生 `EventSource` 切 `fetch()+ReadableStream` Bearer 头；WS 3 入口上线 30s `stream-ticket` 且 `ws_browser.rs`/`terminal.ts` 每次重连前自动 `mintTicketUrl()`（专用 `401 ticket_expired`）。
 - `2.1-W0-04`：**前置**将 `typescript` 迁至根 `package.json`、修 `scripts/architecture/graph.ts:4`、版本源迁至 `rust/Cargo.toml`；打归档 tag 后物理删 `cli/`/`hub/`/`relay/`/`web-next/`/`deploy/` 与 8 个纯旧 TS workflow（明确保留 `rust-check`/`architecture`/`berry-bot-android`/`ios`/`webapp`/`fixtures`），原子更新 `workspaces`/`bun.lock`/`check.ts`/`architecture.yml`；`berry-client-uniffi` 移出默认成员（清 `basic-toml`）；`cargo-audit` 取消 `continue-on-error`。
 - `2.1-W0-05`：生产宿主机停删 3 个 `berry.db` timer、归档清理 `/root/.berry-bot` 与过期 nginx/`.bak`；修 `DR-RUNBOOK.md` `--backup`、`nightly-backup.sh` 校验及 `berry-rust-sla.service` `--mysql-cmd` + `OnFailure=`。
-- **Wave 0 门禁**：越权全 `403` · `EXPLAIN` 0 全表锁 · SSE/WS 重连 100 轮 0 401 死循环 · 仓库 -565.7K LOC / -119 CVE / -336 违规 · 宿主机 0 死 timer · `Rust stack` + `Architecture` + `Android` 全绿。
+- `2.1-W0-06`（**必须先于 W0-04**）：**Parity 基线冻结与旧能力打捞**——把 `berry-2.1-parity-addendum.md`（93 项去向表）与旧 Web 功能清单（core-bridge RouteDef + 事件面）纳入仓库作为 Wave 2 门禁基线；删除旧 TS 前打捞仍要用的契约/夹具：`deploy/rescue/`（→ `rust/deploy/rescue/`）、`ota-public.pem`（Ed25519 验签公钥）、`flavors.ts` 能力表、`queuedWait.ts` 6 种原因与载荷字段、`worktreeEnv` 的 `BERRY_WORKTREE_*` 名、`cursor-chat-store` 布局、`agentDirectory`/模型目录契约到 Rust protocol/tests/`contracts/`；逐项标注「已打捞 / 已弃用」。
+- **Wave 0 门禁**：越权全 `403` · `EXPLAIN` 0 全表锁 · SSE/WS 重连 100 轮 0 401 死循环 · 仓库 -565.7K LOC / -119 CVE / -336 违规 · 宿主机 0 死 timer · `Rust stack` + `Architecture` + `Android` 全绿 · **Parity 去向表 93 项入库且 W0-04 删除清单 0 未打捞契约（`W0-06` 先行）**。
 
 ### Wave 1（W2–W3 · 强大 `BerryEvent` + Feature 单核 + 垂直拆表 + Wasm `≤480KB` + 极稳对话）
-- `2.1-W1-01`：`berry-protocol` 四层拆分（`event-ser` feature）+ `BerryEvent` 能力轴与 `extension.*` 命名空间。
+- `2.1-W1-01`：`berry-protocol` 四层拆分（`event-ser` feature）+ `BerryEvent` 能力轴与 `extension.*` 命名空间；每会话运行时能力对象；**全事件类型消费者契约测试**（含 `session.model.changed`/`agent.status.changed`/`session.commands.changed`/`command.started|completed`/`usage.thinking`，0 未映射 `default`，`WB-P9`/`PR-P2`）。
 - `2.1-W1-02`：`berry-domain` 按 `hub-projection`/`notice-copy` feature 收敛 3→1 唯一 Reducer；垂直拆表 `session_state`（热行 `<16 KB`）+ 扩列 `session_checkpoints.projection_json` + `fold_delta` 增量落盘 + `append_events` 批写（涉及 `session_events` 3.38 GB 的索引独立在线预执行）。
-- `2.1-W1-03`：Wasm 2.1 瘦身（关 `event-ser` + 去 `tokio`/`tracing` + IndexedDB 替代 `localStorage`）压至 `gzip-9 ≤ 480 KB` + `twiggy` CI 门禁。
+- `2.1-W1-03`：Wasm 2.1 瘦身（关 `event-ser` + 去 `tokio`/`tracing` + IndexedDB 替代 `localStorage`）压至 `gzip-9 ≤ 480 KB` + `twiggy` CI 门禁；同时落 IndexedDB 游标缓存、wasm persisted state 导出、outbox 与多标签 leader（`WB-P7`）。
 - `2.1-W1-04`：做厚 `berry-runner/src/kit/`（`stdio-jsonl-kit` + 全 Adapter `TurnActivityAxes` + 全 PGID 铁血强停 + `ETXTBSY` 退避 + `spawn_prompt` Drop 守卫 + `WarmProcess` 定时回收 + 持久化 Receipt + 异步 Spool + 补齐 Pi）。
-- **Wave 1 门禁**：Wasm `≤ 480 KB` · 黄金 trace 0 分叉 · `session_state` 热行 `< 16 KB` · 4 端强停 0 孤儿孙进程 · 断连 0 丢消息/回执 · MySQL 全集测绿。
+- `2.1-W1-05`：**Runner 全 Adapter 能力补齐**（addendum §1.2）：全 flavor steer（Claude/Codex/Pi/ACP/agy，DSH 已通；不支持者诚实降级为「取消并重发」，`RC-P1`/`RC-P3`）；原生转录删除并入统一删/叉/退写栅栏（`RC-M2`）；`berry` flavor 去留产品决策（`RC-M1`）；Cursor ACP 扩展 `create_plan`/`update_todos`/`generate_image`、ACP `authenticate`、Cursor 磁盘状态/重试；Codex `serviceTier`/personality/instructions/collaborationMode；Pi 对话框桥；Claude `ai-title`；DSH 热升级指纹 + 有界重试；worktree 创建；本机导入 OpenCode/Cursor；hub `kill-turn`（force-stop）；斜杠命令统一翻译；Copilot/Cursor mode。
+- `2.1-W1-06`：**协议/状态/身份/机器元数据补全**（addendum §1.3）：`prompt.wait_changed` 生产者与完整载荷（`PR-P1`）；`agent-profile`/运行时能力协商（`PR-P2`）；`metadata.capabilities`（conversationHistory、concurrentClients，`WB-P3`/`WB-P6`）；`claudeSessionIdHistory`（`HB-M3`）；机器健康、workspaceRoots、升级进度/lastSpawnError、`hub.machines.changed`、Hub 时钟 `X-Berry-Server-Time`、`importedAt` 对齐（`RC-M8`/`WB-P5`/`WB-P10`/`WB-P13`/`WB-P14`/`WB-P15`）；列表 `list_changes` 计入 permission/question（`WB-P4`）。
+- **Wave 1 门禁**：Wasm `≤ 480 KB` · 黄金 trace 0 分叉 · `session_state` 热行 `< 16 KB` · 4 端强停 0 孤儿孙进程 · 断连 0 丢消息/回执 · MySQL 全集测绿 · **后端/runner 4 条 P1 闭环（steer/原生删/berry flavor/prompt.wait_changed）· 每个 BerryEvent 有消费者契约测试 · 运行时能力与机器元数据齐备**。
 
 ### Wave 2（W4–W6 · 纯 CLI-First + 真流式模型网 + 统一底座/插件 + 原生 v1 Web）
-- `2.1-W2-01`：**纯 CLI-First**：`berry-tools` + Hub `/api/v1/tools/call`（补全 6 桩与路由）+ `<1K` 行 Rust `berry` CLI + 跨平台/跨沙箱 `ToolTransport`（`local/*` + `hub/*`）+ 两阶段 `args_sha256` 异步人类审批 + 删除 4 家 Adapter 全部 MCP 胶水 + 前端美化 `berry` 命令卡片。
+- `2.1-W2-01`：**纯 CLI-First**：`berry-tools` + Hub `/api/v1/tools/call`（补全 6 桩与路由）+ `<1K` 行 Rust `berry` CLI + 跨平台/跨沙箱 `ToolTransport`（`local/*` + `hub/*`）+ 两阶段 `args_sha256` 异步人类审批 + 删除 4 家 Adapter 全部 MCP 胶水 + 前端美化 `berry` 命令卡片；**吸收旧 MCP 能力**：`ask_user_question`→`berry-tools` + `berry ask`（复用 QuestionBroker）、`spawn_peer` 投递首条消息 + Parent 印章 + `peerSpawnDefaults`、每 Adapter 注入 `berry` CLI 使用引导（替代 Cursor MCP overlay）、`local/*` 覆盖旧机器 RPC（含**有界内容搜索**）、会话环境安全子集注入、citation 常驻规则、`BERRY_DISABLE_PEER_TOOLS`/hub 设置生效、可配置系统提示附加块。
 - `2.1-W2-02`：**跨 Runtime 真流式模型网**：先验上游状态头再发 `200 OK` + 周期 keepalive + 修 `note_breaker` 计入 `429` + 无损 IR（多图/Gemini 工具名/Anthropic thinking 签名）+ 独立数据面 `/ws/v1/runner-relay` + `hub.relay_req_chunk` 分块突破 6 MiB + 流式 `UsageTap` & `in-flight` 预算预占 + 热重载。
-- `2.1-W2-03`：**统一通知/任务/附件/删叉退/DSH 风格插件**：`Arc<BroadcastEnvelope>` 零重复解析 + 真 Outbox 单轨通知 + `session_tasks` 增强 + 多附件分块传图 + 统一写栅栏/乐观锁/`epoch_cuts` 删叉退 + `berry-plugin`（5 层 Overlay / RFC 7396 Merge Patch / Tier 0·1·2 / 2+ 个官方样例插件）。
-- `2.1-W2-04`：**原生 v1 Web（保留移动端契约）**：Schema 生成 `web/src/protocol-v1/`、抽 `contracts/` 保护 Android/iOS 测试；按域删 178 `RouteDef`；Wasm 轻 selector 直读 `SessionView` 退场 `events`/`projection`/`message-window` & `socket.io-client`；清 Web 剩余 42 条环（`web/` RFC-001 归零）。
-- **Wave 2 门禁**：0 MCP 胶水 & `berry` CLI + 异步审批全绿 · 网关 TTFT `≤ 2s` & 多图/429 切源全绿 · `web/` RFC-001 **0 违规** & 翻译壳 `≤ 2K LOC` · 删/叉/退 0 裂脑 0 事件复制 · 插件隔离绿 · Android/iOS 测试保持 100% 绿。
+- `2.1-W2-03`：**统一通知/任务/附件/删叉退/DSH 风格插件**：`Arc<BroadcastEnvelope>` 零重复解析 + 真 Outbox 单轨通知 + `session_tasks` 增强 + 多附件分块传图 + 统一写栅栏/乐观锁/`epoch_cuts` 删叉退 + `berry-plugin`（5 层 Overlay / RFC 7396 Merge Patch / Tier 0·1·2 / 2+ 个官方样例插件）；通知码补 ready/completed（可配开关，覆盖 Telegram/ServerChan/webhook，`PS-P3`）与 ServerChan 可选 `backgroundOnly` 可见性抑制（`PS-P4`）。
+- `2.1-W2-04`：**原生 v1 Web（保留移动端契约）**：Schema 生成 `web/src/protocol-v1/`、抽 `contracts/` 保护 Android/iOS 测试；按域删 178 `RouteDef`；Wasm 轻 selector 直读 `SessionView` 退场 `events`/`projection`/`message-window` & `socket.io-client`；清 Web 剩余 42 条环（`web/` RFC-001 归零）；**Web Parity 100% 门禁清单**（addendum §6）全部落地后才允许删 core-bridge：账号密码登录/注册、全 flavor 模型/effort/variant 选择器、Fork/Rewind 菜单、列表待批准徽标、机器健康/升级进度、worktree、force-stop、`light=1` 首屏、IndexedDB/outbox/多标签、全部新事件、0 假开关/死 UI。
+- `2.1-W2-05`：**Hub/Store 语义补齐**（addendum §1.4）：机器恢复账本（或 fail-closed 404，`HB-M1`）、AgentQuotas（`HB-M2`）、hub-settings 全量落库含 `disablePeerTools` 执行（`HB-P2`）、模型错误会话面（`HB-P4`）、标题建议/自动标题（`HB-P5`）、usage 日/agent 聚合（`HB-P6`）、定时消息列表指示（`WB-P11`）、`previewMode`/`minConversation`（`WB-P12`）、搜索/上下文窗口（`WB-P16`）、`historyRetention=pinned` 与按条数策略（`HB-P1`）。
+- **Wave 2 门禁**：0 MCP 胶水 & `berry` CLI + 异步审批全绿 · 网关 TTFT `≤ 2s` & 多图/429 切源全绿 · `web/` RFC-001 **0 违规** & 翻译壳 `≤ 2K LOC` · 删/叉/退 0 裂脑 0 事件复制 · 插件隔离绿 · Android/iOS 测试保持 100% 绿 · **Web Parity 100% 清单全绿（旧 Web 功能在原生 v1 Web 全可用，core-bridge 退场）· CLI-First 覆盖旧 MCP 能力 · 0 静默 no-op 开关/路由 · 7 条 P1 全闭环**。
 
 ### Wave 3（W7–W9 · 跨平台发布 + 可观测/DR + 5 分钟 CI + 移动端换核 & `shared/` 退场）
-- `2.1-W3-01`：macOS `codesign`/TCC 自升级与早期崩溃回滚 + Windows 编译/Named Pipe 恢复 + 多架构签名 `rust-release.yml`（Ed25519 + SBOM，`UPGRADE_MODE=idle`）。
-- `2.1-W3-02`：Hub `/metrics` + SQL 慢查询日志 + `AppState` 25+ Map 有界 LRU + 异地加密备份 + 周度 `berry-rust-restore-drill.timer`。
+- `2.1-W3-01`：macOS `codesign`/TCC 自升级与早期崩溃回滚 + Windows 编译/Named Pipe 恢复 + 多架构签名 `rust-release.yml`（Ed25519 + SBOM，`UPGRADE_MODE=idle`）；runner OTA 验签（内嵌公钥）+ `upgrade --rollback` + attended-upgrade 清单（`RC-P4`/`HB-P9`）。
+- `2.1-W3-02`：Hub `/metrics` + SQL 慢查询日志 + `AppState` 25+ Map 有界 LRU + 异地加密备份 + 周度 `berry-rust-restore-drill.timer` + 最小结构化遥测/性能契约（`PR-P4`）与 MySQL 存储指标替代 SQLite 卡（`HB-S3`）。
 - `2.1-W3-03`：`rust-toolchain.toml` + `cargo-nextest` CI 压至 `≤ 5m` + 全部保留 Action 升 Node 24 与 40 位 SHA 锁 + `bun audit`/`vite` bundle 硬阻断 + 全量 `rust/docs/**/*.md` A4 链接门禁。
-- `2.1-W3-04`（Web 达标解冻后）：独立门控对齐 `berry-client-uniffi` 核心 API 与 `SqliteStorage` + `check-uniffi-fresh.sh` → 启动 Android/iOS 数据层「换核不换 UI」，收口后物理删除 `shared/` 与 `*-next/` 原型，达成全仓 **0 遗留 TS**。
-- **Wave 3 门禁**：CI `≤ 5m` & 100% SHA 锁 · `/metrics` + SLA + 周度 DR 闭环 · macOS 0 TCC 失权 · Windows 绿 · UniFFI 对齐 ≥ 90% & `shared/` 干净退场。
+- `2.1-W3-04`（Web 达标解冻后，且 `2.1-W3-05` 推送整链/设备注册就绪后）：独立门控对齐 `berry-client-uniffi` 核心 API 与 `SqliteStorage` + `check-uniffi-fresh.sh` → 启动 Android/iOS 数据层「换核不换 UI」，收口后物理删除 `shared/` 与 `*-next/` 原型，达成全仓 **0 遗留 TS**。
+- `2.1-W3-05`：**运维/跨平台/移动端前置**（addendum §1.5）：runner 多 hub 入口 `hub_urls` failover（`RC-M10`）、带外救援通道接入（`W0-06` 打捞的 `rust/deploy/rescue`，`HB-L1`）、原生推送整链 APNs/FCM/每设备 `pushKey`/relay 或直连 + 设备注册契约 + 旧 push 数据迁移（`PS-X1`/`PS-P1`/`PS-P2`，移动端解锁硬前置）。
+- **Wave 3 门禁**：CI `≤ 5m` & 100% SHA 锁 · `/metrics` + SLA + 周度 DR 闭环 · macOS 0 TCC 失权 · Windows 绿 · UniFFI 对齐 ≥ 90% & `shared/` 干净退场 · **主备 hub failover 通过 · 带外 rescue 可用 · OTA 验签/回滚演练通过 · 移动端解锁前推送整链与设备注册就绪**。
 
 ---
 
@@ -307,3 +316,4 @@
 | **遗留 TS / Web 壳 / RFC-001** | `565.7K` 死 TS / `50.8K` Web 壳 / `383` 违规 / `bun` 267 CVE | **`0 LOC` 遗留 TS（按序保护移动夹具）/ `≤ 2K` Web 薄核 / `0` 违规 / `0` critical·high CVE** |
 | **CI 耗时与供应链锁定** | `11–12m`（Node 20）；0% SHA 锁；`cargo-audit` 不阻断 | **`≤ 5m`（`nextest` + Node 24）；100% 40 位 SHA 锁；双 audit + bundle 硬阻断** |
 | **可观测、SLA 与容灾** | 0 `/metrics`；SLA 漏 lag/告警；同机 RPO≥24h；0 DR 演练 | **`/metrics` + 慢日志 + SLA 告警 + 异地加密备份 + 周度自动 DR 绿** |
+| **Legacy Parity（旧栈 93 项）** | 真缺失 25 / 部分 46 / 已替代 9 / 旧独有 10 / 暂停 3；**P1=7** | **7 条 P1 在 Wave 1–2 全闭环；93 项逐项有去向（吸收 18 / 新增 43 / 替代 10 / 不做 16 / 延后 3 / 暂停 3）；Web Parity 100% 门禁通过（`berry-2.1-parity-addendum.md`）** |
