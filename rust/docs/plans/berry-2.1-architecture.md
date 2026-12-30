@@ -317,3 +317,17 @@
 | **CI 耗时与供应链锁定** | `11–12m`（Node 20）；0% SHA 锁；`cargo-audit` 不阻断 | **`≤ 5m`（`nextest` + Node 24）；100% 40 位 SHA 锁；双 audit + bundle 硬阻断** |
 | **可观测、SLA 与容灾** | 0 `/metrics`；SLA 漏 lag/告警；同机 RPO≥24h；0 DR 演练 | **`/metrics` + 慢日志 + SLA 告警 + 异地加密备份 + 周度自动 DR 绿** |
 | **Legacy Parity（旧栈 93 项）** | 真缺失 25 / 部分 46 / 已替代 9 / 旧独有 10 / 暂停 3；**P1=7** | **7 条 P1 在 Wave 1–2 全闭环；93 项逐项有去向（吸收 18 / 新增 43 / 替代 10 / 不做 16 / 延后 3 / 暂停 3）；Web Parity 100% 门禁通过（`berry-2.1-parity-addendum.md`）** |
+
+---
+
+## 7. 实施验收实测台账（2026-12-30 · 生产三端已全量上线）
+
+| 领域 | 验收基线（2.0） | 实测结果（2.1 · 生产 & CI） |
+|---|---|---|
+| **安全与隔离（W0-01/03）** | `bot-tools` 可碰 PTY/人类路由；SSE/WS URL 带长效 token | 全域默认拒绝工具令牌；PTY 剥离 8 项敏感 env + `BERRY_USER_TERMINAL=1`；30s 一次性 `stream-ticket` 双端重连自动换领；`disablePeerTools` + `argsSha256` TOCTOU 绑定生效 |
+| **MySQL 存储与读写隔离（W0-02/W1-02）** | `session_state = 46.15 MB`（死列 `tools = 33.1 MB`）；无索引全表锁；1h 均延迟 `176 ms` | 迁移 `0040`–`0042` 上线：`EXPLAIN` `type=ref, rows=1`；`session_state` 实降 **`5.52 MB`（`-88.0%`）**；6 大重型 facet `>16 KiB` 自动溢表 `session_state_blobs`；`Store::read_pool()` 隔离搜索/用量/遥测/`/metrics`；`timeline` 信号量限流；1h 均延迟 **`42–56 ms`** |
+| **浏览器 Wasm 与 RFC-001（W1-03/W2-04）** | Wasm `605.3 KB` gzip-9；全仓 RFC-001 `388` 违规；死 TS `565.7K LOC` | 归档 tag `archive/legacy-ts-2026-12` 并物理删 `cli/`/`hub/`/`relay/`/`web-next/`/`deploy/` + 8 个旧 workflow；Wasm 去三重 `serde_json` 单态化降至 **`560.1 KB`**（CI 棘轮永久锁死 `≤ 570 KiB`）；**全仓 RFC-001 归零（`0 / 0 / 0`）** |
+| **对话稳态与强停（W1-04/W3-01/05）** | 仅 Claude PGID 强杀；回执仅内存；无多 Hub failover / 回滚 CLI | Claude/Codex/ACP(DSH)/Pi 全 4 端 `process_group(0)` + 负 PGID 强停 + `ETXTBSY` 重试；`ActiveTurnDropGuard` + `WarmProcess` 后台定时清扫；`0600` 持久化 `pending-receipts.json`；`BERRY_HUB_URLS` 故障轮转 + `berry-runner rollback` |
+| **CLI-First / 模型网关 / 插件（W2-01/02/03）** | MCP 胶水 + `429` 算成功 + 6 MiB 限 + 无插件 SPI | `berry-cli`（含 `berry plugin explain/validate`）+ Hub `/api/v1/tools/{call,catalog}` + Runner `0600` `/tmp/br/<tag>.sock` `ToolTransport`；模型网关修 `429` 熔断 + 先验上游状态头再发 `200 SSE` + 端到端 32 MiB `hub.relay_req_chunk` 分块重组；`berry-plugin` 5 层 RFC 7396 Overlay + Tier 1 Stdio JSON-RPC 隔离宿主机 + Tier 2 HMAC-SHA256 Signed Webhook + 2 份参考清单 |
+| **可观测、容灾与 CI（W0-05/W3-02/03）** | 无 `/metrics`；3 个旧 SQLite timer；0 DR 演练；0% Action SHA 锁 | Hub `/metrics` 全套 Prometheus（连接/订阅/丢帧/Outbox/读写池/MySQL 表体量）+ `X-Berry-Server-Time`；停 3 个死 timer + 上线周日 04:30 `berry-rust-restore-drill.timer`；`cargo-audit` 硬阻断 + `151/151` env-docs + 全量 A4 + `rust-check.yml`/`architecture.yml` **100% 40 位 SHA 锁** |
+| **显式延后至移动端窗口（W3-04）** | 冻结 `berry-client-uniffi` 与 `shared/` | 保留 `shared/` 保护 Android 6,396 条 / iOS 黄金测试，待原生推送整链与移动端真机窗口就绪后执行 UniFFI 换核并最终物理退役 `shared/` |
