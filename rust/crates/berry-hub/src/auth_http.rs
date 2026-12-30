@@ -24,6 +24,80 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/auth/me", axum::routing::get(me))
         .route("/api/v1/auth/logout", axum::routing::post(logout))
         .route("/api/v1/auth/logout-all", axum::routing::post(logout_all))
+        .route(
+            "/api/v1/auth/stream-ticket",
+            axum::routing::post(mint_stream_ticket),
+        )
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StreamTicketRequest {
+    path: String,
+    #[serde(default)]
+    session_id: Option<String>,
+}
+
+/// `POST /api/v1/auth/stream-ticket` (Berry 2.1 `2.1-W0-03` / A-07) — mints a
+/// 30s single-use ticket bound to `(caller, path, sessionId?)` so WebSocket
+/// and SSE handshakes never need long-lived bearer tokens in URL query strings.
+/// Header Bearer auth only; refuses all agent tool tokens.
+async fn mint_stream_ticket(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Result<Json<StreamTicketRequest>, JsonRejection>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let caller = refuse_tool_tokens(require_client(&state, &headers).await?)?;
+    let req = parse_json(body)?;
+    let raw_path = req.path.trim();
+    let (canonical_path, session_id) = match raw_path {
+        "/ws/v1/client" => ("/ws/v1/client".to_string(), None),
+        "/ws/v1/terminal" => ("/ws/v1/terminal".to_string(), None),
+        "/api/v1/sessions/events/stream" => {
+            let sid = req
+                .session_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    ApiError::bad_request(
+                        "invalid_request",
+                        "sessionId is required for SSE stream tickets",
+                    )
+                })?
+                .to_string();
+            ("/api/v1/sessions/events/stream".to_string(), Some(sid))
+        }
+        other => {
+            if let Some(rest) = other.strip_prefix("/api/v1/sessions/")
+                && let Some(sid) = rest.strip_suffix("/events/stream")
+                && !sid.is_empty()
+                && !sid.contains('/')
+            {
+                (
+                    "/api/v1/sessions/events/stream".to_string(),
+                    Some(sid.to_string()),
+                )
+            } else {
+                return Err(ApiError::bad_request(
+                    "invalid_stream_path",
+                    "path must be /ws/v1/client, /ws/v1/terminal, or /api/v1/sessions/{id}/events/stream",
+                ));
+            }
+        }
+    };
+    let (ticket, expires_at) =
+        state.mint_stream_ticket(caller, canonical_path.clone(), session_id.clone());
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "ticket": ticket,
+            "expiresAt": expires_at,
+            "ttlSeconds": crate::state::STREAM_TICKET_TTL_MS / 1000,
+            "path": canonical_path,
+            "sessionId": session_id,
+        })),
+    ))
 }
 
 /// `POST /api/v1/auth/logout-all` (L-01 / P1 A-07) — revokes every active user

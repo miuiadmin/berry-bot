@@ -177,6 +177,19 @@ pub struct HandedOut {
 type PendingRunnerRequests =
     Arc<std::sync::Mutex<HashMap<String, oneshot::Sender<Result<Value, RpcError>>>>>;
 
+/// One-shot 30s stream ticket bound to `(caller, path, session_id?)`
+/// (Berry 2.1 `2.1-W0-03` / A-07).
+#[derive(Debug, Clone)]
+pub struct StreamTicketEntry {
+    pub caller: crate::auth::Caller,
+    pub path: String,
+    pub session_id: Option<String>,
+    pub expires_at: i64,
+}
+
+pub const STREAM_TICKET_TTL_MS: i64 = 30_000;
+const MAX_STREAM_TICKETS: usize = 4_096;
+
 /// Cloneable application state shared by all handlers.
 #[derive(Clone)]
 pub struct AppState {
@@ -341,6 +354,8 @@ pub struct AppState {
     /// Server-side one-shot MCP tool approval grants (`(session_id, tool_name) -> expires_at_ms`),
     /// minted only by authenticated human callers (never by request headers; P0 S-01 / A-01).
     pub mcp_approvals: Arc<std::sync::Mutex<HashMap<(String, String), i64>>>,
+    /// One-shot 30s stream tickets keyed by SHA-256 of ticket secret (`2.1-W0-03`).
+    pub stream_tickets: Arc<std::sync::Mutex<HashMap<String, StreamTicketEntry>>>,
     /// Sliding 1-hour peer-spawn timestamps per parent session (P0 S-02 / A-02 quota).
     pub peer_spawn_history: Arc<std::sync::Mutex<HashMap<String, Vec<i64>>>>,
     /// Per-session last visible turn progress timestamp (ms, D7 / S-06 / A-04).
@@ -469,6 +484,7 @@ impl AppState {
             draining_machines: Arc::new(std::sync::Mutex::new(HashMap::new())),
             runner_handshakes: Arc::new(std::sync::Mutex::new(HashMap::new())),
             mcp_approvals: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            stream_tickets: Arc::new(std::sync::Mutex::new(HashMap::new())),
             peer_spawn_history: Arc::new(std::sync::Mutex::new(HashMap::new())),
             last_visible_progress: Arc::new(std::sync::Mutex::new(HashMap::new())),
             session_namespaces: Arc::new(RwLock::new(HashMap::new())),
@@ -515,6 +531,86 @@ impl AppState {
 
     pub fn next_sub_id(&self) -> u64 {
         self.next_sub_id.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Mint a 30s single-use stream ticket bound to `(caller, path, session_id)`.
+    pub fn mint_stream_ticket(
+        &self,
+        caller: crate::auth::Caller,
+        path: String,
+        session_id: Option<String>,
+    ) -> (String, i64) {
+        let ticket = crate::auth::generate_token();
+        let hash = crate::auth::sha256_hex(&ticket);
+        let now = now_ms();
+        let expires_at = now.saturating_add(STREAM_TICKET_TTL_MS);
+        let mut guard = self
+            .stream_tickets
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        guard.retain(|_, entry| entry.expires_at > now);
+        if guard.len() >= MAX_STREAM_TICKETS
+            && let Some(oldest_key) = guard
+                .iter()
+                .min_by_key(|(_, entry)| entry.expires_at)
+                .map(|(k, _)| k.clone())
+        {
+            guard.remove(&oldest_key);
+        }
+        guard.insert(
+            hash,
+            StreamTicketEntry {
+                caller,
+                path,
+                session_id,
+                expires_at,
+            },
+        );
+        (ticket, expires_at)
+    }
+
+    /// Atomically consume a one-shot stream ticket. Returns `401 ticket_expired`
+    /// when missing/expired/reused (allowing clients to distinguish ticket
+    /// re-minting from full logout) and `403 ticket_scope_mismatch` on path or
+    /// session mismatch.
+    pub fn consume_stream_ticket(
+        &self,
+        ticket: &str,
+        expected_path: &str,
+        expected_session_id: Option<&str>,
+    ) -> Result<crate::auth::Caller, crate::error::ApiError> {
+        let hash = crate::auth::sha256_hex(ticket.trim());
+        let now = now_ms();
+        let entry = {
+            let mut guard = self
+                .stream_tickets
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            guard.remove(&hash)
+        };
+        let Some(entry) = entry else {
+            return Err(crate::error::ApiError::new(
+                axum::http::StatusCode::UNAUTHORIZED,
+                "ticket_expired",
+                "stream ticket is missing, expired, or already consumed",
+            ));
+        };
+        if entry.expires_at <= now {
+            return Err(crate::error::ApiError::new(
+                axum::http::StatusCode::UNAUTHORIZED,
+                "ticket_expired",
+                "stream ticket has expired",
+            ));
+        }
+        if entry.path != expected_path
+            || (expected_session_id.is_some() && entry.session_id.as_deref() != expected_session_id)
+        {
+            return Err(crate::error::ApiError::forbidden(
+                "ticket_scope_mismatch",
+                "stream ticket is not valid for this endpoint or session",
+            ));
+        }
+        Ok(entry.caller)
     }
 
     pub fn next_conn_id(&self) -> u64 {

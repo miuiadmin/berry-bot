@@ -50,19 +50,30 @@ pub async fn client_ws_handler(
     Query(query): Query<HashMap<String, String>>,
     ws: WebSocketUpgrade,
 ) -> Response {
-    let token = bearer_from_headers(&headers).or_else(|| {
-        query
-            .get("token")
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-    });
-    // No agent tool token (`session-tools`, `bot-tools`, `worker-tools`) may open a client WS.
-    let caller = match resolve_caller(&state, token.as_deref()).await {
-        Ok(caller) => match crate::auth::refuse_tool_tokens(caller) {
+    let caller = if let Some(ticket) = query
+        .get("ticket")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        match state.consume_stream_ticket(ticket, "/ws/v1/client", None) {
             Ok(caller) => caller,
             Err(err) => return err.into_response(),
-        },
-        Err(err) => return err.into_response(),
+        }
+    } else {
+        let token = bearer_from_headers(&headers).or_else(|| {
+            query
+                .get("token")
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        });
+        // No agent tool token (`session-tools`, `bot-tools`, `worker-tools`) may open a client WS.
+        match resolve_caller(&state, token.as_deref()).await {
+            Ok(caller) => match crate::auth::refuse_tool_tokens(caller) {
+                Ok(caller) => caller,
+                Err(err) => return err.into_response(),
+            },
+            Err(err) => return err.into_response(),
+        }
     };
     with_ws_limits(ws).on_upgrade(move |socket| handle_client_socket(state, caller, socket))
 }

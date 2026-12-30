@@ -334,6 +334,61 @@ async fn mcp_gateway_rejects_forged_headers_cross_namespace_and_tool_token_escal
         "worker-tools must resolve to SessionKind::Worker (got {worker_tools:?})"
     );
 
+    // 5c. Berry 2.1 `2.1-W0-03`: 30s single-use stream-ticket exchange.
+    //     - Tool tokens cannot mint tickets (403).
+    let tool_mint = client
+        .post(hub.url("/api/v1/auth/stream-ticket"))
+        .bearer_auth(bot_tok)
+        .json(&json!({"path": "/ws/v1/client"}))
+        .send()
+        .await
+        .unwrap()
+        .status();
+    assert_eq!(tool_mint, StatusCode::FORBIDDEN);
+
+    //     - Human mints a ticket scoped to /ws/v1/client.
+    let mint_res = client
+        .post(hub.url("/api/v1/auth/stream-ticket"))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"path": "/ws/v1/client"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(mint_res.status(), StatusCode::CREATED);
+    let minted: serde_json::Value = mint_res.json().await.unwrap();
+    let ticket = minted["ticket"].as_str().unwrap().to_string();
+    assert_eq!(minted["ttlSeconds"], 30);
+
+    //     - Misusing a /ws/v1/client ticket on /ws/v1/terminal is 403 ticket_scope_mismatch
+    //       AND consumes the ticket so replay is dead.
+    let wrong_path = client
+        .get(hub.url(&format!("/ws/v1/terminal?ticket={ticket}")))
+        .header("connection", "Upgrade")
+        .header("upgrade", "websocket")
+        .header("sec-websocket-version", "13")
+        .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong_path.status(), StatusCode::FORBIDDEN);
+    let wrong_body: serde_json::Value = wrong_path.json().await.unwrap();
+    assert_eq!(wrong_body["error"]["code"], "ticket_scope_mismatch");
+
+    //     - Replaying the already-consumed ticket returns 401 ticket_expired
+    //       (distinct from unauthorized so clients know to re-mint, not log out).
+    let replay = client
+        .get(hub.url(&format!("/ws/v1/client?ticket={ticket}")))
+        .header("connection", "Upgrade")
+        .header("upgrade", "websocket")
+        .header("sec-websocket-version", "13")
+        .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(replay.status(), StatusCode::UNAUTHORIZED);
+    let replay_body: serde_json::Value = replay.json().await.unwrap();
+    assert_eq!(replay_body["error"]["code"], "ticket_expired");
+
     // 6. Real server-side approval granted by human allows inspect_peer ONCE, then consumes grant,
     //    AND ns-one session token still CANNOT inspect ns-two session (namespace isolation).
     let grant_res = client

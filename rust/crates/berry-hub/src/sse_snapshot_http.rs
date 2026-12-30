@@ -94,7 +94,15 @@ async fn stream_events(
     Path(id): Path<String>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let caller = require_client_or_query(&state, &headers, &query).await?;
+    let caller = if let Some(ticket) = query
+        .get("ticket")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        state.consume_stream_ticket(ticket, "/api/v1/sessions/events/stream", Some(&id))?
+    } else {
+        require_client_or_query(&state, &headers, &query).await?
+    };
     let session = fetch_session_for_caller(&state, &caller, &id).await?;
     let after = parse_sse_after(&headers, &query)?;
 
