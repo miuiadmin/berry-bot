@@ -14,7 +14,10 @@ use common::*;
 use reqwest::Client;
 use serde_json::{Value, json};
 
-const WAIT: Duration = Duration::from_secs(2);
+/// How long a round trip through the hub may take. Ten seconds, not two: under the whole
+/// workspace's tests (and whatever else the machine builds) six of these waits exceeded two
+/// seconds on 2026-12-30 and the suite passed alone — a slow machine is not a wrong hub.
+const WAIT: Duration = Duration::from_secs(10);
 const T1: i64 = 1_700_000_000_000;
 const T2: i64 = 1_700_000_000_500;
 
