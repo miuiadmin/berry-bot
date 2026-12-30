@@ -552,6 +552,135 @@ async fn handle_mcp_rpc(
                         }),
                     ))
                 }
+                "spawn_peer" => {
+                    let Some(own_id) = session_id else {
+                        return Ok(rpc_err(
+                            req.id,
+                            -32602,
+                            "missing_session",
+                            "bound session identity is required for spawn_peer",
+                        ));
+                    };
+                    let message = args
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .unwrap_or_default();
+                    if message.is_empty() {
+                        return Ok(rpc_err(
+                            req.id,
+                            -32602,
+                            "invalid_message",
+                            "message must not be empty",
+                        ));
+                    }
+                    if !state.try_record_peer_spawn(own_id) {
+                        return Ok(rpc_err(
+                            req.id,
+                            -32005,
+                            "spawn_quota_exceeded",
+                            "session exceeded maximum peer spawns per hour",
+                        ));
+                    }
+                    let own = match fetch_session_for_caller(&state, &caller, own_id).await {
+                        Ok(s) => s,
+                        Err(_) => {
+                            return Ok(rpc_err(
+                                req.id,
+                                -32004,
+                                "session_not_found",
+                                "parent session not found or outside caller scope",
+                            ));
+                        }
+                    };
+                    let created = state
+                        .store
+                        .create_session(berry_store::NewSession {
+                            id: None,
+                            namespace: Some(own.namespace),
+                            machine_id: args
+                                .get("machine")
+                                .and_then(Value::as_str)
+                                .map(str::to_string)
+                                .or(own.machine_id),
+                            tag: None,
+                            agent: args
+                                .get("agent")
+                                .and_then(Value::as_str)
+                                .map(str::to_string)
+                                .or(own.agent),
+                            model: args
+                                .get("model")
+                                .and_then(Value::as_str)
+                                .map(str::to_string),
+                            cwd: args
+                                .get("cwd")
+                                .and_then(Value::as_str)
+                                .map(str::to_string)
+                                .or(own.cwd),
+                            metadata: None,
+                        })
+                        .await
+                        .map_err(ApiError::from_store)?;
+                    if let Some(name) = args
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        let _ = state.store.set_session_title(&created.id, name).await;
+                    }
+                    Ok(rpc_ok(
+                        req.id,
+                        json!({
+                            "content": [{ "type": "text", "text": format!("Spawned peer session {}", created.id) }],
+                            "structuredContent": { "sessionId": created.id },
+                        }),
+                    ))
+                }
+                "session_task" => {
+                    let Some(sid) = session_id else {
+                        return Ok(rpc_err(
+                            req.id,
+                            -32602,
+                            "missing_session",
+                            "bound session identity is required for session_task",
+                        ));
+                    };
+                    if fetch_session_for_caller(&state, &caller, sid)
+                        .await
+                        .is_err()
+                    {
+                        return Ok(rpc_err(
+                            req.id,
+                            -32004,
+                            "session_not_found",
+                            "session not found or outside caller scope",
+                        ));
+                    }
+                    let tasks: Vec<Value> = state
+                        .store
+                        .list_session_tasks(sid)
+                        .await
+                        .map_err(ApiError::from_store)?
+                        .into_iter()
+                        .map(|t| {
+                            json!({
+                                "id": t.id,
+                                "kind": t.kind,
+                                "state": t.state,
+                                "runCount": t.run_count,
+                            })
+                        })
+                        .collect();
+                    Ok(rpc_ok(
+                        req.id,
+                        json!({
+                            "content": [{ "type": "text", "text": serde_json::to_string(&tasks).unwrap_or_default() }],
+                            "structuredContent": { "tasks": tasks },
+                        }),
+                    ))
+                }
                 "session_search" => {
                     let query = args
                         .get("query")
