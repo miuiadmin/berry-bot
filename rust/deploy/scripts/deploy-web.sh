@@ -58,6 +58,7 @@ echo "== tip：$TIP（$LABEL）；线上入口：${EXPECT_ENTRY:-<读不到>}"
 
 echo "== 构建 web（工作树 $WT）"
 git -C "$REPO_DIR" worktree add --detach "$WT" "$TIP" >/dev/null 2>&1 || die "开工作树失败：$WT"
+bash "$WT/rust/scripts/check-wasm-size.sh" || die "browser wasm 产物未通过 D10 体积门禁（见 rust/scripts/check-wasm-size.sh）"
 ln -s "$REPO_DIR/web/node_modules" "$WT/web/node_modules"
 build() { ( cd "$WT/web" && { [ "$SKIP_TYPECHECK" = 1 ] || ./node_modules/.bin/tsc --noEmit; } && VITE_BERRY_CORE_MODE=rust ./node_modules/.bin/vite build ); }
 if ! build > "$OUT/build.log" 2>&1; then tail -40 "$OUT/build.log"; die "构建失败（完整日志 $OUT/build.log）"; fi

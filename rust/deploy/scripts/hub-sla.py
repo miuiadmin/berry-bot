@@ -34,6 +34,7 @@ def main() -> int:
     ap.add_argument("--hub", default="http://127.0.0.1:8787", help="Hub base URL")
     ap.add_argument("--token", default="", help="Client bearer token")
     ap.add_argument("--max-light-snapshot-kb", type=int, default=50)
+    ap.add_argument("--max-live-avg-lag-ms", type=int, default=2000)
     ap.add_argument("--mysql-cmd", default="", help="Optional mysql CLI command for lag queries")
     args = ap.parse_args()
 
@@ -58,7 +59,12 @@ def main() -> int:
                 failures.append(f"machine {m.get('name')} offline")
 
         notify, _ = get_json(f"{hub}/api/v1/notify/status", args.token)
-        print(f"[notify] turnEnd={notify.get('turnEnd')} serverChan={notify.get('serverChan')}")
+        tg = notify.get("telegram") or {}
+        print(
+            f"[notify] turnEnd={notify.get('turnEnd')} "
+            f"telegram.configured={tg.get('configured')} "
+            f"serverChan={notify.get('serverChan')}"
+        )
 
         sessions, _ = get_json(f"{hub}/api/v1/sessions?limit=5", args.token)
         rows = sessions.get("sessions", [])
@@ -81,6 +87,14 @@ def main() -> int:
         )
         out = subprocess.check_output(f"{args.mysql_cmd} -e \"{sql}\"", shell=True, text=True)
         print("[lag last 1h by origin]\n" + out.strip())
+        for line in out.strip().splitlines()[1:]:
+            parts = line.split("\t")
+            if len(parts) >= 4 and parts[0] == "live":
+                avg_lag = int(float(parts[3]))
+                if avg_lag > args.max_live_avg_lag_ms:
+                    failures.append(
+                        f"live avg ingest lag {avg_lag}ms > {args.max_live_avg_lag_ms}ms"
+                    )
 
     if failures:
         print("FAIL:", "; ".join(failures), file=sys.stderr)

@@ -9,7 +9,13 @@ use crate::{Result, Store};
 const REBUILD_BATCH_LIMIT: i64 = 500;
 
 impl Store {
-    /// Persist (upsert) a session's [`SessionCheckpoint`] baseline.
+    /// Persist (upsert) a session's [`SessionCheckpoint`] baseline with a
+    /// monotonic CAS guard (A-14): an older `(epoch, through_seq)` write from
+    /// a racing background task can never regress a newer checkpoint.
+    ///
+    /// Note: MySQL evaluates `ON DUPLICATE KEY UPDATE` assignments left-to-right,
+    /// so `content_revision`, `turn_json`, and `updated_at` check the existing
+    /// `(epoch, through_seq)` BEFORE `through_seq` and `epoch` are updated.
     pub async fn upsert_session_checkpoint(&self, cp: &SessionCheckpoint) -> Result<()> {
         let turn_json = serde_json::to_string(&cp.turn)?;
         sqlx::query(
@@ -17,11 +23,11 @@ impl Store {
              (session_id, epoch, through_seq, content_revision, turn_json, updated_at) \
              VALUES (?, ?, ?, ?, CAST(? AS JSON), ?) \
              ON DUPLICATE KEY UPDATE \
-               epoch = VALUES(epoch), \
-               through_seq = VALUES(through_seq), \
-               content_revision = VALUES(content_revision), \
-               turn_json = VALUES(turn_json), \
-               updated_at = VALUES(updated_at)",
+               content_revision = IF(VALUES(epoch) > epoch OR (VALUES(epoch) = epoch AND VALUES(through_seq) >= through_seq), VALUES(content_revision), content_revision), \
+               turn_json = IF(VALUES(epoch) > epoch OR (VALUES(epoch) = epoch AND VALUES(through_seq) >= through_seq), VALUES(turn_json), turn_json), \
+               updated_at = IF(VALUES(epoch) > epoch OR (VALUES(epoch) = epoch AND VALUES(through_seq) >= through_seq), VALUES(updated_at), updated_at), \
+               through_seq = IF(VALUES(epoch) > epoch OR (VALUES(epoch) = epoch AND VALUES(through_seq) >= through_seq), VALUES(through_seq), through_seq), \
+               epoch = IF(VALUES(epoch) > epoch, VALUES(epoch), epoch)",
         )
         .bind(&cp.session_id)
         .bind(cp.epoch)

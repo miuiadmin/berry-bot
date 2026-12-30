@@ -106,3 +106,79 @@ async fn checkpoint_rebuild_is_incremental_and_converges_to_the_golden_summary()
     assert_eq!(domain_cp.content_revision, cp.content_revision);
     assert_eq!(domain_cp.through_seq, cp.through_seq);
 }
+
+#[tokio::test]
+async fn checkpoint_upsert_is_monotonic_and_never_regresses_on_stale_write() {
+    let Some(db) = common::TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let store = &db.store;
+    let session = store
+        .create_session(NewSession {
+            id: None,
+            namespace: Some("default".into()),
+            machine_id: None,
+            tag: None,
+            agent: Some("claude".into()),
+            model: None,
+            cwd: None,
+            metadata: None,
+        })
+        .await
+        .expect("create session");
+
+    let newer = berry_domain::SessionCheckpoint {
+        session_id: session.id.clone(),
+        epoch: 1,
+        through_seq: 20,
+        content_revision: 10,
+        turn: berry_domain::TurnLifecycle::Idle,
+        updated_at_ms: 2_000,
+    };
+    store.upsert_session_checkpoint(&newer).await.unwrap();
+
+    // Racing stale write (same epoch, lower through_seq) MUST be ignored.
+    let stale = berry_domain::SessionCheckpoint {
+        session_id: session.id.clone(),
+        epoch: 1,
+        through_seq: 5,
+        content_revision: 2,
+        turn: berry_domain::TurnLifecycle::Idle,
+        updated_at_ms: 1_000,
+    };
+    store.upsert_session_checkpoint(&stale).await.unwrap();
+    let got = store
+        .get_session_checkpoint(&session.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(got.epoch, 1);
+    assert_eq!(
+        got.through_seq, 20,
+        "stale write must not regress through_seq"
+    );
+    assert_eq!(
+        got.content_revision, 10,
+        "stale write must not regress content_revision"
+    );
+
+    // Newer epoch advances cleanly even with a lower seq.
+    let next_epoch = berry_domain::SessionCheckpoint {
+        session_id: session.id.clone(),
+        epoch: 2,
+        through_seq: 1,
+        content_revision: 1,
+        turn: berry_domain::TurnLifecycle::Idle,
+        updated_at_ms: 3_000,
+    };
+    store.upsert_session_checkpoint(&next_epoch).await.unwrap();
+    let got2 = store
+        .get_session_checkpoint(&session.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(got2.epoch, 2);
+    assert_eq!(got2.through_seq, 1);
+    assert_eq!(got2.content_revision, 1);
+}

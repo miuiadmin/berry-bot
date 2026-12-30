@@ -43,7 +43,7 @@ REPO_DIR="$(cd "$RUST_DIR/.." && pwd)"
 # shellcheck source=lib/deploy-guard.sh
 . "$SCRIPT_DIR/lib/deploy-guard.sh"
 
-LABEL=; CHECK_ONLY=0; BUILD_ONLY=0; BACKUP=1; SMOKE=1; ALLOW_STALE=0
+LABEL=; CHECK_ONLY=0; BUILD_ONLY=0; BACKUP=1; SMOKE=1; ALLOW_STALE=0; PROD_SMOKE=0
 ROLLBACK=0; TO=""; LIST=0; DRY_RUN=0; NOTE=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -52,6 +52,7 @@ while [ $# -gt 0 ]; do
     --build-only) BUILD_ONLY=1; shift ;;
     --no-backup) BACKUP=0; shift ;;
     --no-smoke) SMOKE=0; shift ;;
+    --prod-smoke) PROD_SMOKE=1; shift ;;
     --allow-stale) ALLOW_STALE=1; shift ;;
     --rollback) ROLLBACK=1; shift ;;
     --to) TO="${2:?}"; shift 2 ;;
@@ -189,7 +190,22 @@ rc=$?
 set -e
 "${HUB_SSH[@]}" "rm -rf '$STAGE'" >/dev/null 2>&1 || true
 case "$rc" in
-  0) echo "✔ 中枢已是 $LABEL（$TIP）。回滚件 berry-hub.prev-$LABEL，台账 /opt/berry-rust/deploys.log"; rm -rf "$OUT" ;;
+  0)
+    echo "✔ 中枢已是 $LABEL（$TIP）。回滚件 berry-hub.prev-$LABEL，台账 /opt/berry-rust/deploys.log"
+    rm -rf "$OUT"
+    if [ "$PROD_SMOKE" = 1 ] && [ -f "$SCRIPT_DIR/prod-smoke.py" ]; then
+      echo "== 运行生产端到端探针（prod-smoke.py，D4 / A-03）"
+      set +e
+      python3 "$SCRIPT_DIR/prod-smoke.py"
+      prc=$?
+      set -e
+      case "$prc" in
+        0) echo "✔ prod-smoke 通过" ;;
+        2) echo "⚠ prod-smoke 跳过（exit 2：目标机离线或忙碌 409）" ;;
+        *) echo "✗ prod-smoke 失败（exit $prc）" >&2; exit "$prc" ;;
+      esac
+    fi
+    ;;
   1) echo "✗ 新构建没有过门禁，已回滚；中枢日志见上。修好后重新运行。" ;;
   3) echo "✗ 主机侧拒绝换装、没有换：迁移预检不过（迁移只增不改：不改内容、不换编号、不删文件），或上传期间线上构建被别人换了（重新运行，从新的 tip 构建）。原因见上面那一行。" ;;
   4) echo "✗ 另一个换装正在进行，稍后再试。" ;;
