@@ -333,6 +333,8 @@ async fn delete_session_in_tx(
     // deleted sessions never leave orphan rows behind.
     for sql in [
         "DELETE FROM session_checkpoints WHERE session_id = ?",
+        "DELETE FROM session_epoch_cuts WHERE session_id = ?",
+        "DELETE FROM session_state_blobs WHERE session_id = ?",
         "DELETE FROM session_turn_counters WHERE session_id = ?",
         "DELETE FROM session_task_runs WHERE session_id = ?",
         "DELETE FROM session_tasks WHERE session_id = ?",

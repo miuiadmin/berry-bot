@@ -523,16 +523,33 @@ impl Store {
         let permission_mode: Option<String> = session.try_get("permission_mode")?;
         let interaction_mode: Option<String> = session.try_get("interaction_mode")?;
 
-        let mut projection = SessionStateProjection::default();
-        let mode = projection.mode.get_or_insert_default();
-        mode.permission_mode = permission_mode;
-        mode.interaction_mode = interaction_mode;
-        let mut cp = berry_domain::SessionCheckpoint {
-            session_id: session_id.to_string(),
-            epoch,
-            ..Default::default()
-        };
-        let mut last_seq: i64 = 0;
+        // Berry 2.1 `2.1-W1-02`: start from the version-checked checkpoint
+        // `projection_json` baseline when available so rebuild runs in O(Delta-seq)
+        // instead of rescanning the entire event journal.
+        let (mut cp, mut projection, mut last_seq) =
+            match crate::checkpoints::get_checkpoint_projection_in_tx(&mut tx, session_id, epoch)
+                .await?
+            {
+                Some((existing_cp, mut existing_proj)) => {
+                    let mode = existing_proj.mode.get_or_insert_default();
+                    mode.permission_mode = permission_mode;
+                    mode.interaction_mode = interaction_mode;
+                    let start_seq = existing_cp.through_seq;
+                    (existing_cp, existing_proj, start_seq)
+                }
+                None => {
+                    let mut proj = SessionStateProjection::default();
+                    let mode = proj.mode.get_or_insert_default();
+                    mode.permission_mode = permission_mode;
+                    mode.interaction_mode = interaction_mode;
+                    let fresh_cp = berry_domain::SessionCheckpoint {
+                        session_id: session_id.to_string(),
+                        epoch,
+                        ..Default::default()
+                    };
+                    (fresh_cp, proj, 0)
+                }
+            };
         loop {
             let rows = sqlx::query(
                 "SELECT event_id, schema_version, session_id, turn_id, epoch, seq, `timestamp`, source_seq, ingested_at, \
@@ -564,7 +581,12 @@ impl Store {
         let now = now_ms();
         save_projection_in_tx(&mut tx, session_id, &projection, now).await?;
         replace_tool_records_in_tx(&mut tx, session_id, &projection.tools).await?;
-        crate::checkpoints::upsert_session_checkpoint_in_tx(&mut tx, &cp).await?;
+        crate::checkpoints::upsert_session_checkpoint_with_projection_in_tx(
+            &mut tx,
+            &cp,
+            Some(&projection),
+        )
+        .await?;
         tx.commit().await?;
         Ok(projection)
     }

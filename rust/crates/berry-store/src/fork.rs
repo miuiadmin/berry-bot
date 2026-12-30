@@ -533,6 +533,19 @@ impl Store {
             &projection.tools,
         )
         .await?;
+        crate::checkpoints::record_epoch_cut_in_tx(
+            &mut tx,
+            &crate::checkpoints::EpochCutRow {
+                session_id: new_session_id.clone(),
+                epoch: 0,
+                parent_session_id: source.id.clone(),
+                parent_epoch: source.epoch,
+                cutoff_seq: upto,
+                operation: "fork".to_string(),
+                created_at: now,
+            },
+        )
+        .await?;
 
         tx.commit().await?;
 
@@ -665,9 +678,23 @@ impl Store {
         .execute(&mut *tx)
         .await?;
         crate::session_state::delete_projection_in_tx(&mut tx, session_id).await?;
+        crate::checkpoints::delete_session_checkpoint_in_tx(&mut tx, session_id).await?;
         crate::session_state::save_projection_in_tx(&mut tx, session_id, &projection, now).await?;
         crate::session_state::replace_tool_records_in_tx(&mut tx, session_id, &projection.tools)
             .await?;
+        crate::checkpoints::record_epoch_cut_in_tx(
+            &mut tx,
+            &crate::checkpoints::EpochCutRow {
+                session_id: session_id.to_string(),
+                epoch: new_epoch,
+                parent_session_id: session_id.to_string(),
+                parent_epoch: session.epoch,
+                cutoff_seq: to_seq,
+                operation: "rewind".to_string(),
+                created_at: now,
+            },
+        )
+        .await?;
         tx.commit().await?;
 
         session.epoch = new_epoch;

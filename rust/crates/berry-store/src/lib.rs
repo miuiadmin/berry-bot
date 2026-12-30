@@ -51,6 +51,7 @@ pub use bots::{
 pub use catalog::{
     CatalogData, CatalogMachineRow, CatalogModelRow, CatalogSourceRow, CatalogState,
 };
+pub use checkpoints::{EpochCutRow, PROJECTION_CHECKPOINT_VERSION, SessionStateBlobRow};
 pub use devices::token_hash;
 pub use drafts::{DraftRow, NewDraft};
 pub use error::{Result, StoreError};
