@@ -7,6 +7,5 @@ publish.workspace = true
 description = "Single authoritative Berry MCP tool registry, fine-grained session capability model, approval policy, and tool->route->capability enforcement matrix (zero SQL)."
 
 [dependencies]
-berry-protocol = { path = "../berry-protocol" }
 serde.workspace = true
 serde_json.workspace = true

@@ -511,7 +511,6 @@ dependencies = [
 name = "berry-mcp"
 version = "0.2.87"
 dependencies = [
- "berry-protocol",
  "serde",
  "serde_json",
 ]
