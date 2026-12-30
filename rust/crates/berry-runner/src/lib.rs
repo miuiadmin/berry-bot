@@ -23,6 +23,7 @@ pub mod auth;
 pub mod background;
 pub mod bot_launch;
 pub mod bot_tools;
+pub mod bot_tools_peers;
 pub mod cli;
 pub mod collect;
 pub mod commands;
@@ -31,6 +32,7 @@ pub mod config;
 pub mod diag;
 pub mod doctor;
 pub mod dsh_bridges;
+pub mod dsh_notices;
 pub mod flavors;
 pub mod goal;
 pub mod history;
@@ -64,6 +66,7 @@ pub mod usage;
 pub mod util;
 pub mod workflow;
 pub mod ws;
+pub mod ws_commands;
 
 pub use config::{Cli, Command, DEFAULT_HEARTBEAT_MS, PermissionMode, RunArgs, RunnerConfig};
 pub use flavors::{
