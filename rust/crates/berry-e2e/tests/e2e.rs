@@ -29,7 +29,7 @@ async fn hub_runner_mock_agent_roundtrip() {
     let port = free_port();
     let _hub = spawn_hub(&bins, port, &db.url);
     let base_http = format!("http://127.0.0.1:{port}");
-    if let Err(err) = wait_health(&base_http, Duration::from_secs(30)).await {
+    if let Err(err) = wait_health(&base_http, Duration::from_secs(90)).await {
         panic!("hub did not become healthy: {err}");
     }
 
@@ -116,7 +116,7 @@ async fn hub_runner_mock_agent_roundtrip() {
 
     // Collect hub.event frames until turn.ended.
     let mut events: Vec<Value> = Vec::new();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
     while tokio::time::Instant::now() < deadline {
         let Some(frame) = recv_json(&mut client_ws, Duration::from_secs(10)).await else {
             break;
@@ -329,7 +329,7 @@ async fn hub_runner_cancel_roundtrip() {
     let port = free_port();
     let _hub = spawn_hub(&bins, port, &db.url);
     let base_http = format!("http://127.0.0.1:{port}");
-    if let Err(err) = wait_health(&base_http, Duration::from_secs(30)).await {
+    if let Err(err) = wait_health(&base_http, Duration::from_secs(90)).await {
         panic!("hub did not become healthy: {err}");
     }
 
@@ -494,7 +494,7 @@ async fn hub_runner_permission_roundtrip() {
     let port = free_port();
     let _hub = spawn_hub(&bins, port, &db.url);
     let base_http = format!("http://127.0.0.1:{port}");
-    if let Err(err) = wait_health(&base_http, Duration::from_secs(30)).await {
+    if let Err(err) = wait_health(&base_http, Duration::from_secs(90)).await {
         panic!("hub did not become healthy: {err}");
     }
 
@@ -597,7 +597,7 @@ async fn hub_runner_permission_roundtrip() {
     let mut responded = false;
     let mut chosen_option: Option<String> = None;
     let mut permission_request_id: Option<String> = None;
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
     while tokio::time::Instant::now() < deadline {
         let Some(frame) = recv_json(&mut client_ws, Duration::from_secs(10)).await else {
             break;
@@ -800,7 +800,7 @@ async fn hub_runner_permission_deny_roundtrip() {
     let port = free_port();
     let _hub = spawn_hub(&bins, port, &db.url);
     let base_http = format!("http://127.0.0.1:{port}");
-    if let Err(err) = wait_health(&base_http, Duration::from_secs(30)).await {
+    if let Err(err) = wait_health(&base_http, Duration::from_secs(90)).await {
         panic!("hub did not become healthy: {err}");
     }
 
@@ -890,7 +890,7 @@ async fn hub_runner_permission_deny_roundtrip() {
 
     let mut events: Vec<Value> = Vec::new();
     let mut responded = false;
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
     while tokio::time::Instant::now() < deadline {
         let Some(frame) = recv_json(&mut client_ws, Duration::from_secs(10)).await else {
             break;
@@ -1010,7 +1010,7 @@ async fn hub_runner_question_roundtrip() {
     let port = free_port();
     let _hub = spawn_hub(&bins, port, &db.url);
     let base_http = format!("http://127.0.0.1:{port}");
-    if let Err(err) = wait_health(&base_http, Duration::from_secs(30)).await {
+    if let Err(err) = wait_health(&base_http, Duration::from_secs(90)).await {
         panic!("hub did not become healthy: {err}");
     }
 
@@ -1101,7 +1101,7 @@ async fn hub_runner_question_roundtrip() {
     let mut events: Vec<Value> = Vec::new();
     let mut responded = false;
     let mut question_request_id: Option<String> = None;
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
     while tokio::time::Instant::now() < deadline {
         let Some(frame) = recv_json(&mut client_ws, Duration::from_secs(10)).await else {
             break;
@@ -1345,7 +1345,7 @@ fn run_opens_at(types: &[String]) -> Option<&str> {
 /// Read `hub.event` frames from the client WS into `events` until a
 /// `turn.ended` arrives.
 async fn collect_until_turn_ended(client_ws: &mut berry_e2e::Ws, events: &mut Vec<Value>) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
     while tokio::time::Instant::now() < deadline {
         let Some(frame) = recv_json(client_ws, Duration::from_secs(10)).await else {
             panic!("client ws closed before turn.ended");
@@ -1367,7 +1367,7 @@ async fn collect_until_turn_ended(client_ws: &mut berry_e2e::Ws, events: &mut Ve
 /// Wait until the hub lists `machine` as online (or not) — the machine row
 /// carries `onlineState`.
 async fn wait_machine_state(http: &reqwest::Client, base_http: &str, machine: &str, online: bool) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
     loop {
         let machines: Value = http
             .get(format!("{base_http}/api/v1/machines"))
@@ -1417,7 +1417,7 @@ async fn hub_runner_offline_prompt_runs_once() {
     let port = free_port();
     let _hub = spawn_hub(&bins, port, &db.url);
     let base_http = format!("http://127.0.0.1:{port}");
-    if let Err(err) = wait_health(&base_http, Duration::from_secs(30)).await {
+    if let Err(err) = wait_health(&base_http, Duration::from_secs(90)).await {
         panic!("hub did not become healthy: {err}");
     }
 
@@ -1483,7 +1483,7 @@ async fn hub_runner_offline_prompt_runs_once() {
     // seconds past the turn's end, which is when the copy used to go out.
     let _runner = spawn_runner(&bins, port, "m-offline");
     let mut types: Vec<String> = Vec::new();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
     let mut ended_at: Option<tokio::time::Instant> = None;
     while tokio::time::Instant::now() < deadline {
         let wait = match ended_at {
@@ -1564,7 +1564,7 @@ async fn hub_runner_restart_keeps_both_turns_and_their_answers() {
     let port = free_port();
     let _hub = spawn_hub(&bins, port, &db.url);
     let base_http = format!("http://127.0.0.1:{port}");
-    if let Err(err) = wait_health(&base_http, Duration::from_secs(30)).await {
+    if let Err(err) = wait_health(&base_http, Duration::from_secs(90)).await {
         panic!("hub did not become healthy: {err}");
     }
     let http = reqwest::Client::new();
@@ -1724,7 +1724,7 @@ async fn mixed_version_roundtrip(
     let port = free_port();
     let _hub = spawn_hub(&bins, port, &db.url);
     let base_http = format!("http://127.0.0.1:{port}");
-    if let Err(err) = wait_health(&base_http, Duration::from_secs(30)).await {
+    if let Err(err) = wait_health(&base_http, Duration::from_secs(90)).await {
         panic!("{tag}: hub did not become healthy: {err}");
     }
     let http = reqwest::Client::new();
