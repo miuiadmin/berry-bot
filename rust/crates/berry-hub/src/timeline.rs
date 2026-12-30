@@ -284,12 +284,12 @@ pub async fn read(
     let row_fetch = limit + fetch_margin;
     let null_rows = store.list_messages_without_event_seq(&session.id).await?;
     let mut fallback_seqs: HashMap<i64, i64> = HashMap::new();
-    let mut persisted_null_ids: HashSet<String> = HashSet::new();
+    let mut backfill: Vec<(String, i64)> = Vec::new();
     if !null_rows.is_empty() {
-        // Rows projected before the column existed (legacy import, or a
-        // previous hub after a rollback) take the latest timeline event at
-        // or before their timestamp — computed once here and written back,
-        // so a long imported history costs this only on its first read.
+        // A-14: keep `GET /timeline` free of synchronous read-path DB writes.
+        // Rows projected before `event_seq` existed take the latest timeline
+        // event at or before their timestamp in memory for this response, while
+        // persistence runs asynchronously off the request path.
         let positions = store.visible_event_positions(&session.id, epoch).await?;
         for row in &null_rows {
             let seq = match fallback_seqs.get(&row.created_at) {
@@ -301,17 +301,7 @@ pub async fn read(
                     seq
                 }
             };
-            match store.set_message_event_seq(&session.id, &row.id, seq).await {
-                Ok(()) => {
-                    persisted_null_ids.insert(row.id.clone());
-                }
-                Err(err) => tracing::warn!(
-                    error = %err,
-                    session_id = %session.id,
-                    message_id = %row.id,
-                    "failed to persist a legacy message's timeline position"
-                ),
-            }
+            backfill.push((row.id.clone(), seq));
         }
     }
 
@@ -348,25 +338,54 @@ pub async fn read(
             row_fetch,
         )
     )?;
-    let head = head.map(|(at, seq)| TimelineHead { seq, at });
+    let mut head = head.map(|(at, seq)| TimelineHead { seq, at });
     let message_truncated = message_rows.len() as i64 >= row_fetch;
     let reasoning_truncated = reasoning_events.len() as i64 >= row_fetch;
     let notices_truncated = notice_events.len() as i64 >= row_fetch;
 
+    let mut seen_message_ids: HashSet<String> = HashSet::with_capacity(message_rows.len());
     let mut candidates: Vec<TimelineRow> = Vec::new();
     for row in message_rows {
+        seen_message_ids.insert(row.id.clone());
         candidates.push(message_row_to_timeline(row));
     }
     for row in null_rows {
-        // Rows whose position was just written are read back below through
-        // `list_messages_by_event_seq`; adding them here too would double them.
-        if persisted_null_ids.contains(&row.id) {
+        if seen_message_ids.contains(&row.id) {
             continue;
         }
         let seq = fallback_seqs.get(&row.created_at).copied().unwrap_or(0);
+        let candidate_head = TimelineHead {
+            seq,
+            at: row.created_at,
+        };
+        if head
+            .as_ref()
+            .is_none_or(|cur| (candidate_head.seq, candidate_head.at) > (cur.seq, cur.at))
+        {
+            head = Some(candidate_head);
+        }
         if in_bounds(seq, after_seq, before_seq) {
             candidates.push(message_row_to_timeline_at(row, seq));
         }
+    }
+    if !backfill.is_empty() {
+        let bg_store = store.clone();
+        let bg_sid = session.id.clone();
+        tokio::spawn(async move {
+            for (message_id, seq) in backfill {
+                if let Err(err) = bg_store
+                    .set_message_event_seq(&bg_sid, &message_id, seq)
+                    .await
+                {
+                    tracing::warn!(
+                        error = %err,
+                        session_id = %bg_sid,
+                        message_id = %message_id,
+                        "failed to backfill a legacy message's timeline position"
+                    );
+                }
+            }
+        });
     }
     candidates.extend(reasoning_rows(state, &reasoning_events, &session.id, epoch).await?);
     candidates.extend(notice_rows(&notice_events, epoch));
