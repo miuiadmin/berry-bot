@@ -419,6 +419,30 @@ impl RestClient {
         decode_session_value(value)
     }
 
+    /// `POST /api/v1/auth/stream-ticket` (Berry 2.1 `2.1-W0-03`) — exchange
+    /// Header Bearer auth for a 30s single-use ticket scoped to `(path, sessionId?)`.
+    pub async fn mint_stream_ticket(
+        &self,
+        path: &str,
+        session_id: Option<&str>,
+    ) -> Result<String, ClientError> {
+        let url = self.url("/api/v1/auth/stream-ticket", &[]);
+        let body = serde_json::json!({
+            "path": path,
+            "sessionId": session_id,
+        });
+        let resp = self
+            .send(self.request(Method::POST, &url).json(&body))
+            .await?;
+        let value = decode_value(resp).await?;
+        value
+            .get("ticket")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| ClientError::Protocol("stream-ticket response missing ticket".into()))
+    }
+
     /// `PATCH /api/v1/sessions/:id`
     pub async fn patch_session(
         &self,

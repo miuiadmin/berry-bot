@@ -15,12 +15,12 @@ berry-protocol = { path = "../berry-protocol" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tracing.workspace = true
 
 # Native transports (REST over reqwest, WS over tokio-tungstenite) are
 # compiled on native targets only; wasm32 keeps the pure state machine,
 # views, storage trait, SSE decoder and wire-frame classifier (`frame`).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tracing.workspace = true
 tokio.workspace = true
 tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
 futures-util = { workspace = true, features = ["sink"] }
@@ -32,6 +32,7 @@ rusqlite = { version = "0.41", features = ["bundled"] }
 # reqwest's fetch backend; WebSocket / timers / storage use the browser APIs
 # through web-sys / js-sys (see `ws.rs` wasm half, `runtime.rs`).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+tracing = { version = "0.1", default-features = false, features = ["release_max_level_off"] }
 tokio = { version = "1", default-features = false, features = ["sync", "macros"] }
 futures-util = { workspace = true }
 wasm-bindgen = "=0.2.131"

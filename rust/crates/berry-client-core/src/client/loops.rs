@@ -403,7 +403,25 @@ impl BerryClientInner {
     /// sender in `ws_sender`). Connection status bookkeeping is left to the
     /// caller.
     pub(super) async fn open_ws_socket(&self) -> Result<WsReceiver, ClientError> {
-        let url = ws_url_with_token(&self.config.ws_url, self.config.client_token.as_deref());
+        // Berry 2.1 `2.1-W0-03`: mint a fresh 30s single-use stream ticket on
+        // EVERY connect & reconnect so long-lived bearer tokens stay out of WS
+        // URLs and reconnects never hit 401 replay loops. Falls back to
+        // `?token=` cleanly when connecting to a pre-2.1 hub without the route.
+        let url = if self
+            .config
+            .client_token
+            .as_deref()
+            .is_some_and(|t| !t.is_empty())
+        {
+            match self.rest.mint_stream_ticket("/ws/v1/client", None).await {
+                Ok(ticket) => crate::frame::ws_url_with_ticket(&self.config.ws_url, &ticket),
+                Err(_) => {
+                    ws_url_with_token(&self.config.ws_url, self.config.client_token.as_deref())
+                }
+            }
+        } else {
+            ws_url_with_token(&self.config.ws_url, None)
+        };
         let (mut sender, receiver) = connect_split(&url).await?;
         let hello = HubHello {
             protocol_version: PROTOCOL_VERSION,

@@ -202,6 +202,17 @@ pub fn ws_url_with_token(ws_url: &str, token: Option<&str>) -> String {
     format!("{ws_url}{separator}token={}", encode_component(token))
 }
 
+/// Append `?ticket=` / `&ticket=` to a WS URL using a freshly minted 30s
+/// single-use stream ticket (Berry 2.1 `2.1-W0-03`, avoiding long-lived
+/// `?token=` in URLs and access logs).
+pub fn ws_url_with_ticket(ws_url: &str, ticket: &str) -> String {
+    if ticket.is_empty() || ws_url.contains("ticket=") {
+        return ws_url.to_string();
+    }
+    let separator = if ws_url.contains('?') { '&' } else { '?' };
+    format!("{ws_url}{separator}ticket={}", encode_component(ticket))
+}
+
 // ---------------------------------------------------------------------------
 // Reconnect backoff policy (exposed as constants + pure function; no loop)
 // ---------------------------------------------------------------------------

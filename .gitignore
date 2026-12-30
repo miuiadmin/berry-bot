@@ -90,3 +90,6 @@ android/app/google-services.json
 
 # Release staging (assembled APKs live in the GitHub release, not the tree)
 .release-stage/
+# Python bytecode
+__pycache__/
+*.pyc
