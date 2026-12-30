@@ -148,9 +148,24 @@ pub(crate) async fn handle_incoming(text: &str, shared: &Arc<Shared>) {
                 }
             }
         }
+        methods::HUB_RELAY_REQ_CHUNK => {
+            match serde_json::from_value::<berry_protocol::RunnerRelayReqChunkParams>(
+                frame.params.clone().unwrap_or(Value::Null),
+            ) {
+                Ok(params) => {
+                    if let Err(err) = shared.relay_calls.push_req_chunk(params) {
+                        tracing::warn!(error = %err, "rejected hub.relay_req_chunk frame");
+                    }
+                }
+                Err(err) => tracing::warn!(error = %err, "invalid hub.relay_req_chunk params"),
+            }
+        }
         methods::HUB_RELAY_ABORT => {
             match crate::relay_calls::abort_params(frame.params.clone().unwrap_or(Value::Null)) {
-                Ok(params) => shared.relay_calls.abort(&params.call_id),
+                Ok(params) => {
+                    shared.relay_calls.discard_req_chunks(&params.call_id);
+                    shared.relay_calls.abort(&params.call_id);
+                }
                 Err(err) => tracing::warn!(error = %err, "invalid hub.relay_abort params"),
             }
         }

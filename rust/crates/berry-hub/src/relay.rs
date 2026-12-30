@@ -1309,7 +1309,7 @@ async fn relay_inner(
     // and a machine takes over only when that call cannot even connect.
     let source_id = entry.source.id.clone();
     let holder = relay_holder(&state, &snap, &source_id, &token_row.machine_id).await;
-    let machine_possible = body_bytes.len() <= MAX_VIA_BODY_BYTES;
+    let machine_possible = body_bytes.len() <= berry_protocol::MAX_RELAY_REASSEMBLED_BYTES;
     let machine_first =
         machine_possible && holder.is_some() && state.relay_routes.is_unreachable(&source_id, now);
     let direct = if machine_first {
@@ -1615,8 +1615,41 @@ async fn open_via_machine(
     // body of a model call is megabytes of text, and this hop is the slow one.
     let body_zstd_b64 = (handle.relay_zstd && body.len() >= RELAY_COMPRESS_ABOVE_BYTES)
         .then(|| pack_body(body))
-        .flatten();
-    let plain = body_zstd_b64.is_none();
+        .flatten()
+        .filter(|packed| packed.len() <= MAX_VIA_BODY_BYTES);
+    // Berry 2.1 (`2.1-W2-02`): if the payload still exceeds the single-frame
+    // 6 MiB WS threshold (e.g. multiple uncompressed multimodal images), ship it
+    // via ordered 2 MiB `hub.relay_req_chunk` frames before `hub.relay_open`.
+    let chunked = body_zstd_b64.is_none() && body.len() > MAX_VIA_BODY_BYTES;
+    if chunked {
+        let chunks: Vec<&[u8]> = body.chunks(berry_protocol::RELAY_REQ_CHUNK_BYTES).collect();
+        let last_idx = chunks.len().saturating_sub(1);
+        for (seq, slice) in chunks.into_iter().enumerate() {
+            let chunk_params = berry_protocol::RunnerRelayReqChunkParams {
+                call_id: call_id.clone(),
+                seq: seq as u32,
+                data_b64: base64::engine::general_purpose::STANDARD.encode(slice),
+                last: seq == last_idx,
+            };
+            if let Ok(val) = serde_json::to_value(&chunk_params) {
+                let frame = crate::ws_util::notification(methods::HUB_RELAY_REQ_CHUNK, val);
+                if handle.tx.send(frame.to_string()).await.is_err() {
+                    record.finish(
+                        "error",
+                        Some("runner disconnected while sending relay request chunks".to_string()),
+                        Some("machine-disconnected".to_string()),
+                    );
+                    return Err(error_response(
+                        StatusCode::BAD_GATEWAY,
+                        "api_error",
+                        "the machine disconnected while receiving request chunks",
+                        "machine-disconnected",
+                    ));
+                }
+            }
+        }
+    }
+    let plain = body_zstd_b64.is_none() && !chunked;
     let params = RunnerRelayOpenParams {
         call_id,
         method: method.as_str().to_string(),

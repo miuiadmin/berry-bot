@@ -10,3 +10,4 @@ berry-mcp = { path = "../berry-mcp" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "time"] }

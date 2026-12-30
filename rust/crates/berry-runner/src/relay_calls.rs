@@ -145,7 +145,8 @@ impl RelayCallManager {
             return;
         };
         let call_id = params.call_id.clone();
-        let request = match build(&params) {
+        let preassembled = self.take_reassembled_req_body(&call_id);
+        let request = match build(&params, preassembled) {
             Ok(request) => request,
             Err(message) => {
                 let outbox = self.outbox.clone();
@@ -207,12 +208,18 @@ impl RelayCallManager {
     }
 }
 
-fn build(params: &RunnerRelayOpenParams) -> Result<reqwest::RequestBuilder, String> {
+fn build(
+    params: &RunnerRelayOpenParams,
+    preassembled: Option<Vec<u8>>,
+) -> Result<reqwest::RequestBuilder, String> {
     let method = reqwest::Method::from_bytes(params.method.as_bytes())
         .map_err(|_| format!("{} is not a method", params.method))?;
     let url = reqwest::Url::parse(&params.url)
         .map_err(|err| format!("the gateway's address is not a URL: {err}"))?;
-    let body = body_of(params)?;
+    let body = match preassembled {
+        Some(bytes) => bytes,
+        None => body_of(params)?,
+    };
     let mut request = http().request(method, url).body(body);
     for (name, value) in &params.headers {
         let name = reqwest::header::HeaderName::from_bytes(name.as_bytes())

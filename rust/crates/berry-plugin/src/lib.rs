@@ -20,6 +20,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use thiserror::Error;
 
+pub mod runtime;
+pub use runtime::{RuntimeError, Tier1ProcessPlugin};
+
 pub const PLUGIN_API_VERSION: &str = "berry.plugin/v1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
