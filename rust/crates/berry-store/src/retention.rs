@@ -206,7 +206,7 @@ impl Store {
     pub async fn prune_settled_deltas(&self, older_than_ms: i64) -> Result<u64> {
         const OLD_DELTA_BATCH: i64 = 100_000;
         const DELETE_CHUNK: usize = 500;
-        let hard_orphan_cutoff = crate::store::now_ms().saturating_sub(UNSETTLED_DELTA_HARD_TTL_MS);
+        let hard_orphan_cutoff = older_than_ms.saturating_sub(UNSETTLED_DELTA_HARD_TTL_MS);
         let rows = sqlx::query(
             "SELECT session_id, epoch, CAST(seq AS SIGNED) AS seq, \
                     `timestamp`, \
