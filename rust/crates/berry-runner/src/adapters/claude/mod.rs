@@ -616,7 +616,20 @@ impl ClaudeAdapter {
         // together; a grandchild holding stdout cannot keep the turn open.
         #[cfg(unix)]
         cmd.process_group(0);
-        let mut child = match cmd.spawn() {
+        // Retry transient Linux `ETXTBSY` (os error 26) when spawning a freshly
+        // written/replaced executable while a sibling thread briefly holds a
+        // forked fd open before exec.
+        let mut child_res = cmd.spawn();
+        for _ in 0..5 {
+            match &child_res {
+                Err(err) if err.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    child_res = cmd.spawn();
+                }
+                _ => break,
+            }
+        }
+        let mut child = match child_res {
             Ok(child) => child,
             Err(err) => {
                 return ClaudeAttempt {
