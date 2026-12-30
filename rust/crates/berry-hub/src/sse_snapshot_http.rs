@@ -368,50 +368,36 @@ async fn get_snapshot(
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<Json<SnapshotResponse>, ApiError> {
     let caller = require_client(&state, &headers).await?;
-    let session = fetch_session_for_caller(&state, &caller, &id).await?;
+    let light = query
+        .get("light")
+        .is_some_and(|v| matches!(v.trim(), "1" | "true" | "yes"));
+    let limit = parse_limit(&query, 200);
+    // A-14: read session, recent events tail, persisted state+tools, and active
+    // streams inside one InnoDB REPEATABLE READ snapshot transaction so a
+    // concurrent runner append or rewind can never return a torn snapshot.
+    let snap = state
+        .store
+        .read_consistent_snapshot(&id, light, limit)
+        .await
+        .map_err(ApiError::from_store)?
+        .ok_or_else(|| {
+            ApiError::not_found("session_not_found", format!("session {id} not found"))
+        })?;
+    if !caller.can_access_session(&snap.session) {
+        return Err(ApiError::not_found(
+            "session_not_found",
+            format!("session {id} not found"),
+        ));
+    }
+    let session = snap.session;
     // The snapshot's session is the caller's decorated DTO: read state with
     // its authoritative version, manual unread, availability, active turn and
     // tasks. Sending the bare row made the browser rebuild those fields from
     // epoch/seq and lose the caller's state.
     let session_dto = decorate_session_dto_for_caller(&state, &caller, &session).await?;
-    let light = query
-        .get("light")
-        .is_some_and(|v| matches!(v.trim(), "1" | "true" | "yes"));
-    let (recent_events, cursor) = if light {
-        // Wave 2 light `/snapshot` (< 50 KB): skip historical event tail;
-        // clients load transcript pages independently via `/timeline`.
-        (
-            Vec::new(),
-            EventCursor::new(session.epoch, session.last_seq),
-        )
-    } else {
-        let limit = parse_limit(&query, 200);
-        let start_seq = (session.last_seq - limit).max(0);
-        let page = state
-            .store
-            .list_events(&id, Some(EventCursor::new(session.epoch, start_seq)), limit)
-            .await
-            .map_err(ApiError::from_store)?;
-        if page.kind == EventBatchKind::SnapshotRequired {
-            (Vec::new(), EventCursor::new(session.epoch, 0))
-        } else {
-            let cursor = page
-                .events
-                .last()
-                .and_then(|event| match (event.epoch, event.seq) {
-                    (Some(epoch), Some(seq)) => Some(EventCursor::new(epoch, seq)),
-                    _ => None,
-                })
-                .unwrap_or_else(|| EventCursor::new(session.epoch, start_seq));
-            (page.events, cursor)
-        }
-    };
-    let mut projection = state
-        .store
-        .get_session_state(&id)
-        .await
-        .map_err(ApiError::from_store)?
-        .unwrap_or_default();
+    let recent_events = snap.recent_events;
+    let cursor = snap.cursor;
+    let mut projection = snap.state;
     if light {
         // Keep only non-terminal in-flight state & recent tail summaries in
         // the light state header (< 50 KB budget); completed historical tools,
@@ -442,11 +428,8 @@ async fn get_snapshot(
             mode.interaction_mode = session.interaction_mode.clone();
         }
     }
-    let active_streams: Vec<ActiveStreamDto> = state
-        .store
-        .active_streams(&id, session.epoch)
-        .await
-        .map_err(ApiError::from_store)?
+    let active_streams: Vec<ActiveStreamDto> = snap
+        .active_streams
         .into_iter()
         .map(|stream| ActiveStreamDto {
             stream_id: stream.stream_id,

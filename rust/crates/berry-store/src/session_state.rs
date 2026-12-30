@@ -367,7 +367,100 @@ pub(crate) async fn delete_projection_in_tx(
     Ok(())
 }
 
+/// Atomic point-in-time snapshot of a session read inside a single InnoDB
+/// `REPEATABLE READ` transaction (A-14): `session`, `cursor`, `recent_events`,
+/// `state` (with `tools`), and `active_streams` are guaranteed to reflect the
+/// exact same committed MVCC instant.
+#[derive(Debug, Clone)]
+pub struct ConsistentSessionSnapshot {
+    pub session: SessionRow,
+    pub cursor: berry_protocol::EventCursor,
+    pub recent_events: Vec<berry_protocol::BerryEvent>,
+    pub state: SessionStateProjection,
+    pub active_streams: Vec<crate::events::ActiveStream>,
+}
+
 impl Store {
+    /// Read a session's snapshot (`sessions`, `session_events` tail,
+    /// `session_state` + `session_tool_records`, and `active_streams`) inside a
+    /// single InnoDB `REPEATABLE READ` transaction so concurrent runner appends
+    /// or rewinds can never produce a torn snapshot (A-14).
+    pub async fn read_consistent_snapshot(
+        &self,
+        session_id: &str,
+        light: bool,
+        limit: i64,
+    ) -> Result<Option<ConsistentSessionSnapshot>> {
+        let mut tx = self.pool.begin().await?;
+        let Some(session) = crate::sessions::get_session_in_tx(&mut tx, session_id).await? else {
+            tx.commit().await?;
+            return Ok(None);
+        };
+        let (recent_events, cursor) = if light {
+            (
+                Vec::new(),
+                berry_protocol::EventCursor::new(session.epoch, session.last_seq),
+            )
+        } else {
+            let clamped = limit.clamp(1, 500);
+            let start_seq = (session.last_seq - clamped).max(0);
+            let rows = sqlx::query(
+                "SELECT event_id, schema_version, session_id, turn_id, epoch, seq, `timestamp`, \
+                        source_seq, ingested_at, source_json, channel, origin, parent_event_id, \
+                        correlation_id, payload \
+                 FROM session_events \
+                 WHERE session_id = ? AND epoch = ? AND seq > ? \
+                 ORDER BY seq ASC LIMIT ?",
+            )
+            .bind(session_id)
+            .bind(session.epoch)
+            .bind(start_seq)
+            .bind(clamped)
+            .fetch_all(&mut *tx)
+            .await?;
+            let mut events = Vec::with_capacity(rows.len());
+            for row in &rows {
+                events.push(crate::events::row_to_event(row)?);
+            }
+            let cursor = events
+                .last()
+                .and_then(|event| match (event.epoch, event.seq) {
+                    (Some(epoch), Some(seq)) => Some(berry_protocol::EventCursor::new(epoch, seq)),
+                    _ => None,
+                })
+                .unwrap_or_else(|| berry_protocol::EventCursor::new(session.epoch, start_seq));
+            (events, cursor)
+        };
+
+        let sql = format!(
+            "SELECT `session_id`, {STATE_COLUMNS}, `updated_at` FROM session_state WHERE session_id = ?"
+        );
+        let state = match sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(session_id)
+            .fetch_optional(&mut *tx)
+            .await?
+        {
+            Some(row) => {
+                let mut proj = row_to_projection(&row)?;
+                proj.tools = tool_records(&mut tx, session_id).await?;
+                proj
+            }
+            None => SessionStateProjection::default(),
+        };
+
+        let active_streams =
+            crate::events::active_streams_in_tx(&mut tx, session_id, session.epoch).await?;
+        tx.commit().await?;
+
+        Ok(Some(ConsistentSessionSnapshot {
+            session,
+            cursor,
+            recent_events,
+            state,
+            active_streams,
+        }))
+    }
+
     /// Read a session's persisted projection (`None` before its first event).
     /// Its tool records, kept as rows of their own, are part of it.
     pub async fn get_session_state(

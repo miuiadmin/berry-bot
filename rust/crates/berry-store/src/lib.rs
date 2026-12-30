@@ -73,6 +73,7 @@ pub use relay::{NewRelayToken, RelayTokenRow};
 pub use retention::PruneReport;
 pub use runner_builds::{NewRunnerBuild, RunnerBuildRow};
 pub use runner_resumes::RunnerResumeRow;
+pub use session_state::ConsistentSessionSnapshot;
 pub use session_tasks::{
     KIND_QUEUE, KIND_REPEAT, MAX_ACTIVE_PER_SESSION, MAX_INTERVAL_MS, MAX_ITEM_CHARS,
     MAX_QUEUE_ITEMS, MIN_INTERVAL_MS, NewSessionTask, NewSessionTaskRun, RUN_PREVIEW_CHARS,

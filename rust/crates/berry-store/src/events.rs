@@ -1042,125 +1042,135 @@ impl Store {
     /// the last turn boundary is a `turn.ended`, or when the log holds no
     /// turn boundary at all (imported history).
     pub async fn active_streams(&self, session_id: &str, epoch: i64) -> Result<Vec<ActiveStream>> {
-        /// Above this many characters a baseline is not worth returning: the
-        /// client falls back to seeding from the recent-events window.
-        const MAX_ACTIVE_BASELINE_CHARS: usize = 2_000_000;
-        let boundary = sqlx::query(
-            "SELECT seq, event_type FROM session_events \
-             WHERE session_id = ? AND epoch = ? AND event_type IN ('turn.started','turn.ended') \
-             ORDER BY seq DESC LIMIT 1",
-        )
-        .bind(session_id)
-        .bind(epoch)
-        .fetch_optional(&self.pool)
-        .await?;
-        let Some(boundary) = boundary else {
-            return Ok(Vec::new());
-        };
-        let boundary_type: Option<String> = boundary.try_get("event_type")?;
-        if boundary_type.as_deref() != Some("turn.started") {
-            return Ok(Vec::new());
-        }
-        let start_seq: i64 = boundary.try_get("seq")?;
-        let rows = sqlx::query(
-            "SELECT seq, turn_id, payload FROM session_events \
-             WHERE session_id = ? AND epoch = ? AND seq > ? AND event_type IN ( \
-               'message.delta','thinking.delta','message.snapshot','thinking.snapshot', \
-               'message.settled','thinking.settled') \
-             ORDER BY seq ASC",
-        )
-        .bind(session_id)
-        .bind(epoch)
-        .bind(start_seq)
-        .fetch_all(&self.pool)
-        .await?;
-        let mut streams: Vec<ActiveStream> = Vec::new();
-        let mut positions: std::collections::HashMap<String, usize> =
-            std::collections::HashMap::new();
-        for row in &rows {
-            let seq: i64 = row.try_get("seq")?;
-            let turn_id: Option<String> = row.try_get("turn_id")?;
-            let raw: String = row.try_get("payload")?;
-            let payload: BerryEventPayload = match serde_json::from_str(&raw) {
-                Ok(payload) => payload,
-                Err(_) => continue,
-            };
-            match payload {
-                BerryEventPayload::MessageDelta { stream, delta, .. }
-                | BerryEventPayload::ThinkingDelta { stream, delta, .. } => {
-                    let index = match positions.get(&stream.stream_id) {
-                        Some(index) => *index,
-                        None => {
-                            positions.insert(stream.stream_id.clone(), streams.len());
-                            streams.push(ActiveStream {
-                                stream_id: stream.stream_id.clone(),
-                                kind: stream.kind,
-                                text: String::new(),
-                                offset: 0,
-                                turn_id: turn_id.clone(),
-                                seq,
-                            });
-                            streams.len() - 1
-                        }
-                    };
-                    let entry = &mut streams[index];
-                    entry.kind = stream.kind;
-                    entry.text.push_str(&delta);
-                    entry.seq = seq;
-                    if entry.turn_id.is_none() {
-                        entry.turn_id = turn_id.clone();
-                    }
-                }
-                BerryEventPayload::MessageSnapshot { stream, text, .. }
-                | BerryEventPayload::ThinkingSnapshot { stream, text, .. } => {
-                    let index = match positions.get(&stream.stream_id) {
-                        Some(index) => *index,
-                        None => {
-                            positions.insert(stream.stream_id.clone(), streams.len());
-                            streams.push(ActiveStream {
-                                stream_id: stream.stream_id.clone(),
-                                kind: stream.kind,
-                                text: String::new(),
-                                offset: 0,
-                                turn_id: turn_id.clone(),
-                                seq,
-                            });
-                            streams.len() - 1
-                        }
-                    };
-                    let entry = &mut streams[index];
-                    entry.kind = stream.kind;
-                    entry.text = text;
-                    entry.seq = seq;
-                    if entry.turn_id.is_none() {
-                        entry.turn_id = turn_id.clone();
-                    }
-                }
-                BerryEventPayload::MessageSettled { stream, .. }
-                | BerryEventPayload::ThinkingSettled { stream, .. } => {
-                    if let Some(index) = positions.remove(&stream.stream_id) {
-                        streams[index].seq = -1;
-                    }
-                }
-                _ => {}
-            }
-        }
-        let mut active: Vec<ActiveStream> = streams
-            .into_iter()
-            .filter(|stream| stream.seq >= 0)
-            .filter_map(|mut stream| {
-                let chars = stream.text.chars().count();
-                if chars > MAX_ACTIVE_BASELINE_CHARS {
-                    return None;
-                }
-                stream.offset = chars as u64;
-                // Drop the empty stream an initial empty delta left behind.
-                (!stream.text.is_empty()).then_some(stream)
-            })
-            .collect();
-        active.sort_by_key(|stream| stream.seq);
+        let mut tx = self.pool.begin().await?;
+        let active = active_streams_in_tx(&mut tx, session_id, epoch).await?;
+        tx.commit().await?;
         Ok(active)
     }
+}
+
+pub(crate) async fn active_streams_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::MySql>,
+    session_id: &str,
+    epoch: i64,
+) -> Result<Vec<ActiveStream>> {
+    /// Above this many characters a baseline is not worth returning: the
+    /// client falls back to seeding from the recent-events window.
+    const MAX_ACTIVE_BASELINE_CHARS: usize = 2_000_000;
+    let boundary = sqlx::query(
+        "SELECT seq, event_type FROM session_events \
+         WHERE session_id = ? AND epoch = ? AND event_type IN ('turn.started','turn.ended') \
+         ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(session_id)
+    .bind(epoch)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some(boundary) = boundary else {
+        return Ok(Vec::new());
+    };
+    let boundary_type: Option<String> = boundary.try_get("event_type")?;
+    if boundary_type.as_deref() != Some("turn.started") {
+        return Ok(Vec::new());
+    }
+    let start_seq: i64 = boundary.try_get("seq")?;
+    let rows = sqlx::query(
+        "SELECT seq, turn_id, payload FROM session_events \
+         WHERE session_id = ? AND epoch = ? AND seq > ? AND event_type IN ( \
+           'message.delta','thinking.delta','message.snapshot','thinking.snapshot', \
+           'message.settled','thinking.settled') \
+         ORDER BY seq ASC",
+    )
+    .bind(session_id)
+    .bind(epoch)
+    .bind(start_seq)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut streams: Vec<ActiveStream> = Vec::new();
+    let mut positions: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for row in &rows {
+        let seq: i64 = row.try_get("seq")?;
+        let turn_id: Option<String> = row.try_get("turn_id")?;
+        let raw: String = row.try_get("payload")?;
+        let payload: BerryEventPayload = match serde_json::from_str(&raw) {
+            Ok(payload) => payload,
+            Err(_) => continue,
+        };
+        match payload {
+            BerryEventPayload::MessageDelta { stream, delta, .. }
+            | BerryEventPayload::ThinkingDelta { stream, delta, .. } => {
+                let index = match positions.get(&stream.stream_id) {
+                    Some(index) => *index,
+                    None => {
+                        positions.insert(stream.stream_id.clone(), streams.len());
+                        streams.push(ActiveStream {
+                            stream_id: stream.stream_id.clone(),
+                            kind: stream.kind,
+                            text: String::new(),
+                            offset: 0,
+                            turn_id: turn_id.clone(),
+                            seq,
+                        });
+                        streams.len() - 1
+                    }
+                };
+                let entry = &mut streams[index];
+                entry.kind = stream.kind;
+                entry.text.push_str(&delta);
+                entry.seq = seq;
+                if entry.turn_id.is_none() {
+                    entry.turn_id = turn_id.clone();
+                }
+            }
+            BerryEventPayload::MessageSnapshot { stream, text, .. }
+            | BerryEventPayload::ThinkingSnapshot { stream, text, .. } => {
+                let index = match positions.get(&stream.stream_id) {
+                    Some(index) => *index,
+                    None => {
+                        positions.insert(stream.stream_id.clone(), streams.len());
+                        streams.push(ActiveStream {
+                            stream_id: stream.stream_id.clone(),
+                            kind: stream.kind,
+                            text: String::new(),
+                            offset: 0,
+                            turn_id: turn_id.clone(),
+                            seq,
+                        });
+                        streams.len() - 1
+                    }
+                };
+                let entry = &mut streams[index];
+                entry.kind = stream.kind;
+                entry.text = text;
+                entry.seq = seq;
+                if entry.turn_id.is_none() {
+                    entry.turn_id = turn_id.clone();
+                }
+            }
+            BerryEventPayload::MessageSettled { stream, .. }
+            | BerryEventPayload::ThinkingSettled { stream, .. } => {
+                if let Some(index) = positions.remove(&stream.stream_id) {
+                    streams[index].seq = -1;
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut active: Vec<ActiveStream> = streams
+        .into_iter()
+        .filter(|stream| stream.seq >= 0)
+        .filter_map(|mut stream| {
+            let chars = stream.text.chars().count();
+            if chars > MAX_ACTIVE_BASELINE_CHARS {
+                return None;
+            }
+            stream.offset = chars as u64;
+            // Drop the empty stream an initial empty delta left behind.
+            (!stream.text.is_empty()).then_some(stream)
+        })
+        .collect();
+    active.sort_by_key(|stream| stream.seq);
+    Ok(active)
 }
 
 impl Store {

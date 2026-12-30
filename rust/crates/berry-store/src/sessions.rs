@@ -257,7 +257,24 @@ impl Store {
             })
             .collect()
     }
+}
 
+pub(crate) async fn get_session_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::MySql>,
+    id: &str,
+) -> Result<Option<SessionRow>> {
+    let sql = format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE id = ?");
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    match row {
+        Some(row) => Ok(Some(row_to_session(&row)?)),
+        None => Ok(None),
+    }
+}
+
+impl Store {
     pub async fn get_session(&self, id: &str) -> Result<Option<SessionRow>> {
         let sql = format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE id = ?");
         let row = sqlx::query(sqlx::AssertSqlSafe(sql))
