@@ -1215,7 +1215,6 @@ pub(super) fn dsh_plan(snap: &Snapshot, input: &PlanInput) -> CatalogPlan {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use berry_protocol::ModelCatalogSource;
     use berry_protocol::{
         CatalogSourceClaude, CatalogSourceDsh, MachineClaude, MachineDsh, MachineDshRoute,
     };
