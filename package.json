@@ -2,42 +2,22 @@
     "name": "berry-bot",
     "private": true,
     "workspaces": [
-        "cli",
         "shared",
-        "hub",
         "web",
         "website",
-        "docs",
-        "relay"
+        "docs"
     ],
     "packageManager": "bun@1.4.4",
     "scripts": {
         "build:passkey-site": "bun web/scripts/build-passkey-site.ts",
         "build:site": "bun run --cwd website build && bun run --cwd docs docs:build && cp -r docs/.vitepress/dist website/dist/public/docs && bun website/scripts/generate-llms.ts && bun run build:passkey-site",
-        "dev": "bun run --parallel dev:hub dev:web",
-        "build": "bun run build:cli && bun run build:web && (cd hub && bun run generate:embedded-web-assets) && bun run build:hub",
-        "build:cli": "bun run typecheck:cli",
-        "build:single-exe": "bun run build:web && (cd hub && bun run generate:embedded-web-assets) && (cd cli && bun run build:exe:allinone)",
-        "build:single-exe:all": "bun run build:web && (cd hub && bun run generate:embedded-web-assets) && (cd cli && bun run build:exe:allinone:all)",
-        "build:hub": "cd hub && bun run build",
         "build:web": "cd web && bun run build",
-        "dev:hub": "cd hub && bun run dev",
         "dev:web": "cd web && bun run dev",
-        "typecheck": "bun run --parallel typecheck:cli typecheck:web typecheck:hub typecheck:relay",
-        "typecheck:cli": "cd cli && bun run typecheck",
-        "typecheck:hub": "cd hub && bun run typecheck",
-        "typecheck:relay": "cd relay && bun run typecheck",
+        "typecheck": "bun run typecheck:web",
         "typecheck:web": "cd web && bun run typecheck",
-        "test": "bun run test:cli && bun run test:hub && bun run test:web && bun run test:shared && bun run test:relay",
-        "test:cli": "cd cli && bun run test",
-        "test:cli:integration": "cd cli && bun run test:integration",
-        "test:parity": "cd cli && bun x --no-install vitest run --config vitest.parity.config.ts",
-        "parity:record": "bun cli/src/parity/record.ts",
-        "test:hub": "cd hub && bun run test",
-        "test:relay": "cd relay && bun run test",
+        "test": "bun run test:web && bun run test:shared",
         "test:web": "cd web && bun run test",
         "test:shared": "cd shared && bun run test",
-        "test:passkey:browser": "bun run build:passkey-site && bun hub/scripts/test-passkey-browser.ts",
         "test:e2e": "playwright test",
         "test:e2e:ui": "playwright test --ui",
         "test:mermaid-lightbox:playwright": "timeout 600 node scripts/dev/mermaid-lightbox-playwright.mjs",
@@ -49,10 +29,7 @@
         "gen:icons": "cd web && bun scripts/generate-icons.ts",
         "gen:contracts": "bun scripts/generate-contracts.ts",
         "check:pitfalls": "bun scripts/check-pitfalls.ts",
-        "gen:contracts:check": "bun scripts/generate-contracts.ts --check",
-        "clean-session": "bun run hub/scripts/cleanup-sessions.ts",
-        "release-all": "cd cli && bun run release-all",
-        "check:versions": "bun cli/scripts/release-version.ts --check"
+        "gen:contracts:check": "bun scripts/generate-contracts.ts --check"
     },
     "overrides": {
         "ws": "8.21.0",
@@ -62,6 +39,7 @@
         "@playwright/test": "^1.61.0",
         "playwright": "1.61.0",
         "react-devtools-core": "^7.0.1",
+        "typescript": "^5.9.3",
         "vite-plugin-pwa": "^1.2.0"
     }
 }

@@ -1,7 +1,7 @@
 import { posix as path } from 'node:path'
 import { isBuiltin } from 'node:module'
-// Bun's isolated linker installs the compiler in the CLI workspace, not at root.
-import ts from '../../cli/node_modules/typescript/lib/typescript.js'
+// Berry 2.1 (`2.1-W0-04`): TypeScript is hoisted at root so retiring `cli/` never breaks RFC-001.
+import ts from 'typescript'
 
 export type Workspace = {
     dir: string

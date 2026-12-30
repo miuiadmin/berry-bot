@@ -31,7 +31,8 @@ function scan(ref?: string) {
         && (ref || (existsSync(file) && lstatSync(file).isFile())))
     const texts = ref ? blobs(ref, paths) : paths.map(file => readFileSync(file, 'utf8'))
     const result = analyze(new Map(paths.map((file, i) => [file, texts[i]])), packages)
-    for (const required of ['cli', 'hub', 'shared', 'web', 'relay']) {
+    const requiredRoots = roots.filter(dir => ['cli', 'hub', 'shared', 'web', 'relay'].includes(dir))
+    for (const required of requiredRoots) {
         if (!paths.some(file => file.startsWith(required + '/src/'))) throw new Error(`No sources: ${required}`)
     }
     if (!result.edges) throw new Error('Empty import graph')
