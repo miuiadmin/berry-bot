@@ -71,7 +71,8 @@ function dtoFingerprint(dto: NormalizedSessionDto): string {
         dto.readStateVersion ?? null, dto.permissionMode,
         dto.interactionMode, dto.lastEventAt, dto.lastUserMessageAt ?? null, dto.model, dto.agent,
         dto.availability?.state, dto.availability?.reason, dto.transcriptSeq ?? null,
-        dto.thinking ?? null, dto.activeTurnId ?? null, dto.activeTurnStatus ?? null
+        dto.thinking ?? null, dto.activeTurnId ?? null, dto.activeTurnStatus ?? null,
+        dto.statusSummary ?? null
     ])
 }
 

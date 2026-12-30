@@ -1164,7 +1164,13 @@ async fn handle_events(
     } else {
         false
     };
-    if replaying_spool {
+    // Only a batch actually sent by the runner's spool replay loop is
+    // replay; a live batch that arrives while the spool is still draining
+    // must stay live so alerts/notifications are not suppressed.
+    let replay_batch = id
+        .as_deref()
+        .is_some_and(|request_id| request_id.starts_with("spool-replay-"));
+    if replaying_spool && replay_batch {
         for (_, event) in valid.iter_mut() {
             if matches!(event.origin, None | Some(berry_protocol::Origin::Live)) {
                 event.origin = Some(berry_protocol::Origin::Replay);
@@ -1221,6 +1227,7 @@ async fn handle_events(
     }
 
     let mut outcomes: Vec<Option<AppendOutcome>> = (0..total_events).map(|_| None).collect();
+    let mut notify_events: Vec<BerryEvent> = Vec::new();
     for group in groups {
         let error_indices = group.original_indices.clone();
         match state
@@ -1262,7 +1269,6 @@ async fn handle_events(
             accepted += 1;
             broadcast_event(state, &session_id, &outcome.event).await;
             project_event(state, &session_id, &outcome.event).await;
-            crate::notice_planner::enqueue_for_event(state, &outcome.event).await;
             // Outbound notifications are best-effort and detached:
             // never block persistence, the runner response or the
             // active-turn transition below. Only newly accepted runner
@@ -1271,7 +1277,16 @@ async fn handle_events(
             // sink — one decision for them all.
             let stopped_by_client =
                 crate::queue::turn_stopped_by_client(state, &session_id, &outcome.event).await;
-            if !stopped_by_client {
+            let planner_owned =
+                !stopped_by_client && crate::notice_planner::owns_event(state, &outcome.event);
+            if !stopped_by_client && state.config.notice_planner {
+                // Outbound planning is detached from the runner RPC response:
+                // one batch of many events must not hold the response behind
+                // hydration/outbox/dedupe writes (original legacy path was
+                // detached too).
+                notify_events.push(outcome.event.clone());
+            }
+            if !stopped_by_client && !planner_owned {
                 if let Some(notifier) = &state.notifier {
                     notifier.notify_event_detached(&outcome.event);
                 }
@@ -1361,6 +1376,14 @@ async fn handle_events(
         Some(id) => send_value(out_tx, &rpc_result(&id, result)).await,
         None => true,
     };
+    if !notify_events.is_empty() {
+        let state = state.clone();
+        tokio::spawn(async move {
+            for event in notify_events {
+                crate::notice_planner::enqueue_for_event(&state, &event).await;
+            }
+        });
+    }
     if keep {
         crate::queue::handle_turn_end_transitions(state, &turn_events).await;
     }

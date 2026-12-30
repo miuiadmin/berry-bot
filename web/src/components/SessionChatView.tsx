@@ -8,6 +8,7 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { useIsMutating, useQueryClient } from '@tanstack/react-query'
 import { isCoreModeEnabled } from '@/core-bridge/config'
 import { PRESERVE_SESSION_SIDEBAR_SCROLL } from '@/lib/sessionNavigation'
+import { resolveSessionStatus } from '@/lib/legacySessionStatus'
 import { AssistantRuntimeProvider, useAui, useAuiState } from '@assistant-ui/react'
 import { DragDropZone } from '@/components/AssistantChat/DragDropZone'
 import { ApiError, type ApiClient } from '@/api/client'
@@ -699,9 +700,9 @@ export function useSessionChatView(ctx: any) {
                 </>
             ) : null}
 
-            {props.session.status ? (
+            {resolveSessionStatus(props.session) ? (
                 <SessionStatusPanel
-                    status={props.session.status}
+                    status={resolveSessionStatus(props.session)}
                     onAckNotice={props.api.ackNotice ? (noticeId) => props.api.ackNotice(noticeId) : undefined}
                 />
             ) : null}

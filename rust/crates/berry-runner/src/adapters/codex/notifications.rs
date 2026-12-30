@@ -312,7 +312,9 @@ pub(super) fn handle_error_notification(
     // dropped); the turn keeps running until a terminal failure arrives.
     if will_retry == Some(true) {
         let turn_id = state.turn_id.clone();
-        return state.diag.codex_error_retry(params, &turn_id, None);
+        return state
+            .diag
+            .codex_error_retry(params, &turn_id, None, state.model.as_deref());
     }
     let message = get_str(params, &["message", "reason"])
         .or_else(|| error_obj.and_then(|e| get_str(e, &["message", "reason"])));
@@ -482,25 +484,28 @@ pub(super) fn codex_rate_limit_info(params: &Value) -> berry_protocol::RateLimit
             extra.insert(key.clone(), value.clone());
         }
     }
+    let spend_control_reached =
+        get_bool(snapshot, &["spendControlReached", "spend_control_reached"]);
+    let exhausted =
+        spend_control_reached == Some(true) || used_percent.is_some_and(|percent| percent >= 100.0);
+    let status = if exhausted { "rejected" } else { "allowed" };
     berry_protocol::RateLimitRecord {
-        status: None,
+        status: Some(status.into()),
         limit_type: get_str(snapshot, &["limitId", "limit_id"]),
         utilization: used_percent.map(|percent| percent / 100.0),
         resets_at,
-        allowed: None,
+        allowed: Some(!exhausted),
+        at_limit: Some(exhausted),
         account_key: None,
         overage_status: None,
         overage_resets_at: None,
         is_using_overage: None,
-        surpassed_threshold: None,
+        surpassed_threshold: used_percent.map(|percent| percent >= 90.0),
         plan_type: get_str(snapshot, &["planType", "plan_type"]),
         primary,
         secondary,
         credits: snapshot.get("credits").filter(|v| !v.is_null()).cloned(),
-        spend_control_reached: get_bool(
-            snapshot,
-            &["spendControlReached", "spend_control_reached"],
-        ),
+        spend_control_reached,
         extra,
         ..Default::default()
     }
@@ -1202,9 +1207,12 @@ pub(super) fn parse_wrapped_codex_event(
                 .or_else(|| error_obj.and_then(|e| get_bool(e, &["will_retry", "willRetry"])));
             if will_retry == Some(true) {
                 let turn_id = state.turn_id.clone();
-                return state
-                    .diag
-                    .codex_error_retry(&synthesize(msg.clone()), &turn_id, None);
+                return state.diag.codex_error_retry(
+                    &synthesize(msg.clone()),
+                    &turn_id,
+                    None,
+                    state.model.as_deref(),
+                );
             }
             let message = get_str(msg, &["message", "reason"])
                 .or_else(|| error_obj.and_then(|e| get_str(e, &["message", "reason"])));

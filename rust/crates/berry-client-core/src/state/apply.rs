@@ -50,33 +50,39 @@ impl SessionState {
                 });
             }
             SessionModelChanged { transition } => {
-                let snapshot = self.config.get_or_insert_default();
-                if let Some(to) = transition.to.as_ref() {
+                if !matches!(transition.phase.as_str(), "rejected" | "requested")
+                    && let Some(to) = transition.to.as_ref()
+                {
+                    let snapshot = self.config.get_or_insert_default();
                     snapshot.previous_model = transition
                         .from
                         .as_ref()
                         .map(|from| from.model.clone())
                         .or_else(|| snapshot.model.clone());
+                    snapshot.previous_model_source_id = transition
+                        .from
+                        .as_ref()
+                        .and_then(|from| from.source_id.clone())
+                        .or_else(|| snapshot.model_source_id.clone());
                     snapshot.model = Some(to.model.clone());
-                    if let Some(provider) = to.provider.as_ref() {
-                        snapshot.provider = Some(provider.clone());
-                    }
-                    if let Some(source_id) = to.source_id.as_ref() {
-                        snapshot.model_source_id = Some(source_id.clone());
-                    }
-                }
-                snapshot.model_change_reason = Some(
-                    transition
+                    snapshot.provider = to.provider.clone();
+                    snapshot.model_source_id = to.source_id.clone();
+                    snapshot.model_change_reason = transition
                         .reason
                         .as_ref()
                         .map(|reason| reason.code.clone())
-                        .unwrap_or_else(|| transition.cause.clone()),
-                );
-                snapshot.switch_id = Some(transition.switch_id.clone());
-                changes.push(StateChange::SessionConfigChanged {
-                    session_id: self.session_id.clone(),
-                    config: snapshot.clone(),
-                });
+                        .or_else(|| Some(transition.cause.clone()));
+                    snapshot.cause_error_id = transition
+                        .reason
+                        .as_ref()
+                        .and_then(|reason| reason.trigger_error_id.clone());
+                    snapshot.switch_id = Some(transition.switch_id.clone());
+                    snapshot.applies_to = transition.applies_to.clone();
+                    changes.push(StateChange::SessionConfigChanged {
+                        session_id: self.session_id.clone(),
+                        config: snapshot.clone(),
+                    });
+                }
             }
             AgentStatusChanged { .. } => {}
             SessionCommandsChanged { catalog } => {
@@ -480,7 +486,16 @@ impl SessionState {
                 });
             }
             BackgroundLost { task_id, reason } => {
-                self.background.remove(task_id);
+                let promoted = reason
+                    .as_deref()
+                    .is_some_and(|reason| reason.starts_with("promoted"));
+                if promoted {
+                    self.background.remove(task_id);
+                } else if let Some(task) = self.background.get_mut(task_id) {
+                    task.status = "lost".into();
+                    task.settled_at = ts_opt(event.timestamp);
+                    task.needs_user_action = Some(false);
+                }
                 changes.push(StateChange::BackgroundLost {
                     session_id: self.session_id.clone(),
                     task_id: task_id.clone(),

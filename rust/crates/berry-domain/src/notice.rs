@@ -32,6 +32,10 @@ pub struct NoticeState {
     overflow_emitted: HashMap<String, u8>,
     /// Previous context reading per session for explosion detection.
     last_context: HashMap<String, ContextReading>,
+    /// Applied error-driven switches waiting for the linked error notice
+    /// (`{session}:{errorId}` -> `(from, to, transition)`), so switch-first,
+    /// retry→switch→terminal and error-first orders all merge consistently.
+    pending_switches: HashMap<String, (String, String, ModelTransitionRecord)>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -603,6 +607,38 @@ impl NoticeState {
         status: &berry_protocol::AgentStatusRecord,
     ) -> Vec<NoticeRecord> {
         let is_exit = matches!(status.status.as_str(), "exited" | "crashed");
+        let is_abnormal = matches!(
+            status.status.as_str(),
+            "blocked" | "unavailable" | "abnormal" | "error" | "failed" | "timeout"
+        );
+        if !is_exit && !is_abnormal {
+            // recovered / running / restarting / idle are health updates, not
+            // alerts. A recovered agent resolves any open abnormal notice for
+            // the session instead of raising a false one.
+            let prefix = format!("agent-abnormal:{}:", event.session_id);
+            let ids: Vec<String> = self
+                .records
+                .iter()
+                .filter(|(id, record)| {
+                    id.starts_with(&prefix)
+                        && record.code == "agent.abnormal"
+                        && record.lifecycle != NoticeLifecycle::Resolved
+                })
+                .map(|(id, _)| id.clone())
+                .collect();
+            let mut out = Vec::new();
+            for id in ids {
+                if let Some(mut record) = self.records.get(&id).cloned() {
+                    record.lifecycle = NoticeLifecycle::Resolved;
+                    record.in_transcript = false;
+                    record.counts_as_unread = false;
+                    record.updated_at = event.timestamp.max(record.updated_at);
+                    record.source_event_id = Some(event.event_id.clone());
+                    out.push(self.upsert(record));
+                }
+            }
+            return out;
+        }
         let code = if is_exit {
             "agent.exited"
         } else {
@@ -1438,8 +1474,13 @@ mod tests {
             },
             30,
         ));
-        // Terminal outranks resolved: the terminal row is preserved.
-        assert_eq!(resolved[0].lifecycle, NoticeLifecycle::Terminal);
+        // Terminal outranks resolved: the weaker update is ignored and no
+        // changed record is returned (so consumers do not re-notify it).
+        assert!(resolved.is_empty());
+        assert_eq!(
+            state.records.get("model-error:s1:err-1").unwrap().lifecycle,
+            NoticeLifecycle::Terminal
+        );
     }
 
     #[test]
@@ -1938,5 +1979,142 @@ mod tests {
                 .unwrap()
                 .contains("Subagent failed: Review")
         );
+    }
+
+    #[test]
+    fn switch_first_retry_switch_and_error_first_all_merge_terminal_copy() {
+        let transition = |switch_id: &str, trigger: &str| ModelTransitionRecord {
+            switch_id: switch_id.into(),
+            phase: "applied".into(),
+            from: Some(ModelRefRecord {
+                model: "model-a".into(),
+                ..Default::default()
+            }),
+            to: Some(ModelRefRecord {
+                model: "model-b".into(),
+                ..Default::default()
+            }),
+            cause: "error_fallback".into(),
+            reason: Some(ModelSwitchReasonRecord {
+                code: "gateway_timeout".into(),
+                trigger_error_id: Some(trigger.into()),
+                ..Default::default()
+            }),
+            trigger: "hub".into(),
+            at: 20,
+            ..Default::default()
+        };
+
+        // switch-first: the error arrives after the applied fallback switch.
+        let mut state = NoticeState::new();
+        state.apply_event(&ev(
+            BerryEventPayload::SessionModelChanged {
+                transition: transition("ms-first", "err-first"),
+            },
+            20,
+        ));
+        let error = ErrorRecord {
+            id: "err-first".into(),
+            kind: "gateway_timeout".into(),
+            model: Some("model-a".into()),
+            http_status_code: Some(504),
+            ..Default::default()
+        };
+        let out = state.apply_event(&ev(BerryEventPayload::ErrorOccurred { error }, 21));
+        let notice = out
+            .iter()
+            .find(|record| record.code == "model.error")
+            .expect("error notice");
+        assert!(
+            notice
+                .message
+                .as_deref()
+                .unwrap()
+                .contains("switched from model-a to model-b")
+        );
+        assert_eq!(
+            notice.data.as_ref().unwrap().to_model.as_deref(),
+            Some("model-b")
+        );
+
+        // retry -> switch -> terminal: terminal keeps the merged line after the
+        // switch was applied while the retry record was still open.
+        let mut state = NoticeState::new();
+        let retry_error = ErrorRecord {
+            id: "err-retry".into(),
+            kind: "gateway_timeout".into(),
+            model: Some("model-a".into()),
+            http_status_code: Some(504),
+            ..Default::default()
+        };
+        state.apply_event(&ev(
+            BerryEventPayload::ErrorRetry {
+                error: Some(retry_error.clone()),
+                attempt: Some(1),
+                max_attempts: Some(3),
+                retry_after_ms: Some(500),
+            },
+            10,
+        ));
+        state.apply_event(&ev(
+            BerryEventPayload::SessionModelChanged {
+                transition: transition("ms-retry", "err-retry"),
+            },
+            11,
+        ));
+        let out = state.apply_event(&ev(
+            BerryEventPayload::ErrorOccurred { error: retry_error },
+            12,
+        ));
+        let terminal = out
+            .iter()
+            .find(|record| record.lifecycle == NoticeLifecycle::Terminal)
+            .expect("terminal error notice");
+        assert!(
+            terminal
+                .message
+                .as_deref()
+                .unwrap()
+                .contains("switched from model-a to model-b")
+        );
+        assert_eq!(
+            terminal.data.as_ref().unwrap().to_model.as_deref(),
+            Some("model-b")
+        );
+    }
+
+    #[test]
+    fn per_code_error_notice_ids_follow_registry_templates() {
+        let mut state = NoticeState::new();
+        let mut event = ev(
+            BerryEventPayload::ErrorOccurred {
+                error: ErrorRecord {
+                    id: "e-context".into(),
+                    kind: "context_length".into(),
+                    model: Some("m1".into()),
+                    ..Default::default()
+                },
+            },
+            10,
+        );
+        event.turn_id = Some("turn-1".into());
+        let out = state.apply_event(&event);
+        assert_eq!(out[0].code, "context.too_long");
+        assert_eq!(out[0].notice_id, "context-too-long:s1:turn-1:m1");
+
+        let auth = state.apply_event(&ev(
+            BerryEventPayload::ErrorOccurred {
+                error: ErrorRecord {
+                    id: "e-auth".into(),
+                    kind: "auth".into(),
+                    model: Some("m1".into()),
+                    code: Some("invalid_api_key".into()),
+                    ..Default::default()
+                },
+            },
+            11,
+        ));
+        assert_eq!(auth[0].code, "model.auth_failed");
+        assert_eq!(auth[0].notice_id, "model-auth:s1:m1:invalid_api_key");
     }
 }

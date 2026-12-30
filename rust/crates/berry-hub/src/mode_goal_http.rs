@@ -261,8 +261,10 @@ async fn set_session_mode(
         permission_mode: row.permission_mode.clone(),
         interaction_mode: row.interaction_mode.clone(),
     };
+    let mut session = crate::session_view::session_dto(&row, false);
+    crate::sessions_http::fill_status_summary(&state, &row, &mut session).await;
     Ok(Json(SetSessionModeResponse {
-        session: crate::session_view::session_dto(&row, false),
+        session,
         mode,
         dispatched,
         command_id,

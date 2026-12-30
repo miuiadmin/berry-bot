@@ -2477,6 +2477,7 @@ export default {
   'session.status.line.notice': '需要关注',
   'session.status.waiting': '等待处理',
   'session.status.workflows': '工作流',
+  'session.status.finished': '已结束',
   'session.status.completed': '最近完成',
   'session.status.promptWait.reason': '等待输入：{reason}',
   'session.status.scheduled': '定时任务',

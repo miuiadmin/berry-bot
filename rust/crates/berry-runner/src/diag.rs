@@ -583,8 +583,10 @@ impl DiagState {
             .or_else(|| info.get("atLimit"))
             .and_then(Value::as_bool)
             .unwrap_or(false)
-            || status == "rejected"
-            || status == "exhausted"
+            || matches!(
+                status.as_str(),
+                "rejected" | "exhausted" | "allowed_warning"
+            )
             || info
                 .get("utilization")
                 .and_then(Value::as_f64)
@@ -614,8 +616,42 @@ impl DiagState {
         }
         self.last_rate_limit_key = Some(key);
         self.last_notice_key = None;
+        // Normalize the real Claude frame shape before typed decoding:
+        // `allowed_warning`, numeric `surpassedThreshold`, `rateLimitType`,
+        // and `resetsAt` in seconds otherwise fall back to an all-extra record.
+        let mut normalized = info;
+        if let Some(map) = normalized.as_object_mut() {
+            let allowed = !matches!(
+                status.as_str(),
+                "rejected" | "exhausted" | "blocked" | "error"
+            );
+            map.insert("allowed".into(), Value::Bool(allowed));
+            // Remove snake_case aliases before inserting camelCase fields:
+            // serde sees both as the same field and rejects duplicates.
+            map.remove("at_limit");
+            map.insert("atLimit".into(), Value::Bool(at_limit));
+            map.remove("surpassed_threshold");
+            if map.get("surpassedThreshold").is_some_and(Value::is_number) {
+                map.insert("surpassedThreshold".into(), Value::Bool(true));
+            }
+            if let Some(resets) = map.get("resetsAt").and_then(Value::as_i64)
+                && resets > 1_000_000_000
+                && resets < 10_000_000_000
+            {
+                map.remove("resets_at");
+                map.insert("resetsAt".into(), Value::from(resets * 1000));
+            }
+            if let Some(limit_type) = map
+                .get("rateLimitType")
+                .or_else(|| map.get("limit_type"))
+                .cloned()
+            {
+                map.remove("limit_type");
+                map.insert("limitType".into(), limit_type);
+            }
+        }
         vec![AdapterEvent::new(BerryEventPayload::UsageRateLimit {
-            info: berry_protocol::RateLimitRecord::from_json(info),
+            info: berry_protocol::RateLimitRecord::from_json(normalized),
         })]
     }
 
@@ -626,6 +662,7 @@ impl DiagState {
         params: &Value,
         turn_id: &str,
         attempt_hint: Option<u32>,
+        model: Option<&str>,
     ) -> Vec<AdapterEvent> {
         let error_obj = params.get("error").filter(|v| v.is_object());
         let message = get_str(params, &["message", "reason"])
@@ -648,16 +685,31 @@ impl DiagState {
             .or_else(|| error_obj.and_then(|obj| get_i64(obj, &["retryAfterMs", "retry_after_ms"])))
             .or_else(|| get_i64(params, &["delayMs", "delay_ms"]));
         let code = codex_error_info(params, error_obj);
-        let kind = classify_error_kind(&message, code.as_deref());
+        let raw_info = crate::adapters::codex::parse::codex_error_raw_info(params, error_obj);
+        let http_status = crate::adapters::codex::parse::codex_error_http_status(raw_info);
+        let kind = classify_error_kind_v2(
+            &message,
+            code.as_deref(),
+            http_status,
+            code.as_deref(),
+            Some("provider"),
+        );
         let error = ErrorRecord {
             id: format!("codex-error-{turn_id}"),
             kind: kind.to_string(),
             message: message.clone(),
-            code,
+            code: code.clone(),
             retryable: Some(true),
             attempt,
             max_attempts,
             source: Some("codex".to_string()),
+            model: model.map(str::to_string),
+            http_status_code: http_status,
+            native_code: code.clone(),
+            native_origin: code.clone(),
+            origin: code,
+            phase: Some("generating_text".into()),
+            scope: Some("turn".into()),
             ..Default::default()
         };
         let key = format!("{kind}|{:?}|{:?}|{message}", attempt, max_attempts);
@@ -675,22 +727,43 @@ impl DiagState {
     }
 
     /// Pi `auto_retry_start` → `error.retry`.
-    pub fn pi_auto_retry_start(&mut self, event: &Value, turn_id: &str) -> Vec<AdapterEvent> {
+    pub fn pi_auto_retry_start(
+        &mut self,
+        event: &Value,
+        turn_id: &str,
+        model: Option<&str>,
+    ) -> Vec<AdapterEvent> {
         let message = get_str(event, &["errorMessage", "error_message", "message"])
             .unwrap_or_else(|| "Pi agent error".to_string());
         let attempt = get_u32(event, &["attempt"]).unwrap_or(1);
         let max_attempts = get_u32(event, &["maxAttempts", "max_attempts"]);
         let delay_ms = get_i64(event, &["delayMs", "delay_ms"]);
-        let kind = classify_error_kind(&message, None);
+        let status = get_i64(
+            event,
+            &["statusCode", "status_code", "httpStatus", "http_status"],
+        );
+        let code = get_str(event, &["code", "errorCode", "error_code"]);
+        let kind = classify_error_kind_v2(
+            &message,
+            code.as_deref(),
+            status,
+            code.as_deref(),
+            Some("provider"),
+        );
         let error = ErrorRecord {
             id: format!("pi-error-{turn_id}"),
             kind: kind.to_string(),
             message: message.clone(),
-            code: None,
+            code: code.clone(),
             retryable: Some(true),
             attempt: Some(attempt),
             max_attempts,
             source: Some("pi".to_string()),
+            model: model.map(str::to_string),
+            http_status_code: status,
+            native_code: code.clone(),
+            native_origin: code,
+            scope: Some("turn".into()),
             ..Default::default()
         };
         let key = format!("{kind}|{attempt}|{max_attempts:?}|{message}");
@@ -708,7 +781,12 @@ impl DiagState {
     }
 
     /// Pi `auto_retry_end` → `error.resolved` on success, notice on failure.
-    pub fn pi_auto_retry_end(&mut self, event: &Value, turn_id: &str) -> Vec<AdapterEvent> {
+    pub fn pi_auto_retry_end(
+        &mut self,
+        event: &Value,
+        turn_id: &str,
+        model: Option<&str>,
+    ) -> Vec<AdapterEvent> {
         let success = get_bool(event, &["success"]).unwrap_or(false);
         let attempt = get_u32(event, &["attempt"]).unwrap_or(0);
         if success {
@@ -723,14 +801,33 @@ impl DiagState {
             })];
         }
         let final_error = get_str(event, &["finalError", "final_error"]);
-        let message = match final_error {
-            Some(error) if !error.trim().is_empty() => {
-                format!("Retry failed (attempt {attempt}): {error}")
-            }
-            _ => format!("Retry failed (attempt {attempt})"),
-        };
+        let message = final_error
+            .filter(|error| !error.trim().is_empty())
+            .unwrap_or_else(|| format!("Retry failed (attempt {attempt})"));
+        let status = get_i64(
+            event,
+            &["statusCode", "status_code", "httpStatus", "http_status"],
+        );
+        let kind = classify_error_kind_v2(&message, None, status, None, Some("provider"));
+        let error_id = self
+            .active_error_id
+            .take()
+            .unwrap_or_else(|| format!("pi-error-{turn_id}"));
         self.last_retry_key = None;
-        self.notice_message("error", message)
+        self.last_notice_key = None;
+        vec![AdapterEvent::new(BerryEventPayload::ErrorOccurred {
+            error: ErrorRecord {
+                id: error_id,
+                kind: kind.to_string(),
+                message,
+                retryable: Some(false),
+                source: Some("pi".to_string()),
+                model: model.map(str::to_string),
+                http_status_code: status,
+                scope: Some("turn".into()),
+                ..Default::default()
+            },
+        })]
     }
 
     /// Pi `summarization_retry_*` lifecycle → notices.
@@ -1145,6 +1242,7 @@ mod tests {
             }),
             "turn_1",
             None,
+            None,
         );
         assert_eq!(events.len(), 1);
         match &events[0].payload {
@@ -1174,6 +1272,7 @@ mod tests {
                 }),
                 "turn_1",
                 None,
+                None,
             )
             .is_empty()
         );
@@ -1188,6 +1287,7 @@ mod tests {
                 "delayMs": 1000, "errorMessage": "429 Too Many Requests"
             }),
             "turn_2",
+            None,
         );
         assert_eq!(started.len(), 1);
         match &started[0].payload {
@@ -1213,12 +1313,14 @@ mod tests {
                     "delayMs": 1000, "errorMessage": "429 Too Many Requests"
                 }),
                 "turn_2",
+                None,
             )
             .is_empty()
         );
         let ended = diag.pi_auto_retry_end(
             &json!({"type": "auto_retry_end", "success": true, "attempt": 1}),
             "turn_2",
+            None,
         );
         assert!(matches!(
             &ended[0].payload,
@@ -1230,11 +1332,12 @@ mod tests {
                 "finalError": "still failing"
             }),
             "turn_2",
+            None,
         );
         assert!(matches!(
             &failed[0].payload,
-            BerryEventPayload::Notice { severity: Some(s), message: Some(m), .. }
-                if s == "error" && m == "Retry failed (attempt 2): still failing"
+            BerryEventPayload::ErrorOccurred { error }
+                if error.kind == "provider_error" && error.message == "still failing"
         ));
     }
 

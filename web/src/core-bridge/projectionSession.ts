@@ -588,6 +588,7 @@ function projectSessionSummaryNormalized(dto: NormalizedSessionDto, view: Normal
     const active = legacyActive(dto, thinking, view?.waiting?.waiting === true, pendingRequestsCount, ctx)
     const updatedAt = dto.lastEventAt ?? dto.updatedAt
     const metadata = projectSummaryMetadata(dto, view)
+    const statusSummary = dto.statusSummary ?? view?.status?.summary ?? null
     const promptWait = computePromptWait(dto, view)
     const readState = readStateOf(dto)
     const metadataRecord = dto.metadata ?? {}
@@ -613,7 +614,7 @@ function projectSessionSummaryNormalized(dto: NormalizedSessionDto, view: Normal
         pendingRequestsCount,
         pendingRequestKinds: pending.pendingRequestKinds,
         pendingRequests: pending.pendingRequests,
-        backgroundTaskCount: activeBackgroundCount(view),
+        backgroundTaskCount: statusSummary?.backgroundRunning ?? activeBackgroundCount(view),
         derivedToolWork: derivedToolWork(view),
         futureScheduledMessageCount: 0,
         nextScheduledAt: null,
@@ -625,7 +626,7 @@ function projectSessionSummaryNormalized(dto: NormalizedSessionDto, view: Normal
         attachedJobUpdatedAt: 0,
         model: resolvedModel(dto, view),
         ...sessionEfforts(metadataRecord),
-        statusSummary: dto.statusSummary ?? view?.status?.summary ?? null
+        statusSummary
     }
 }
 
@@ -659,6 +660,7 @@ function projectSessionNormalized(dto: NormalizedSessionDto, view: NormalizedSes
     const active = legacyActive(dto, thinking, view?.waiting?.waiting === true, pendingRequestsCount, ctx)
     const updatedAt = dto.lastEventAt ?? dto.updatedAt
     const metadata = projectMetadataNormalized(dto, view)
+    const statusSummary = dto.statusSummary ?? view?.status?.summary ?? null
     const metadataRecord = dto.metadata ?? {}
     const agentState = projectAgentStateNormalized(dto, view, ctx)
 
@@ -688,7 +690,7 @@ function projectSessionNormalized(dto: NormalizedSessionDto, view: NormalizedSes
         thinking,
         thinkingAt: activeTurnStartedAt ?? 0,
         activeTurnStartedAt,
-        backgroundTaskCount: activeBackgroundCount(view),
+        backgroundTaskCount: statusSummary?.backgroundRunning ?? activeBackgroundCount(view),
         backgroundTasks: projectBackgroundTasks(view),
         derivedToolWork: derivedToolWork(view),
         promptWait: computePromptWait(dto, view),
@@ -699,7 +701,14 @@ function projectSessionNormalized(dto: NormalizedSessionDto, view: NormalizedSes
     }
     if (permissionMode) session.permissionMode = permissionMode
     if (collaborationMode) session.collaborationMode = collaborationMode
-    const status = view?.status ?? (dto.statusSummary ? { summary: dto.statusSummary } : null)
+    // Prefer the derived view status, but keep the hub summary fallback when
+    // the view carries no summary (e.g. wasm notice/status shell variants).
+    const viewHasSummary = Boolean(view?.status?.summary && Object.keys(view.status.summary as object).length > 0)
+    const status = viewHasSummary
+        ? view?.status
+        : statusSummary
+            ? { ...(view?.status ?? {}), summary: statusSummary }
+            : view?.status ?? null
     if (status) session.status = status
     const todos = projectTodos(view)
     if (todos) session.todos = todos

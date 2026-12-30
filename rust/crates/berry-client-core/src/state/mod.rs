@@ -160,7 +160,11 @@ impl ClientState {
     /// from storage (`status_state` is derived, not serialized).
     pub fn rebuild_derived_status(&mut self) {
         for session in self.sessions.values_mut() {
-            session.rebuild_status_state();
+            // Native persisted state already carries the serialized sidecar;
+            // only rebuild entries that were not persisted (wasm skips it).
+            if session.status_state.session_id.is_none() {
+                session.rebuild_status_state();
+            }
         }
     }
 }

@@ -56,6 +56,42 @@ impl Store {
         Ok(result.rows_affected() > 0)
     }
 
+    /// Insert an outbox intent, or refresh the payload of an existing still
+    /// pending row when a higher-rank lifecycle/merged notice arrives for the
+    /// same `(noticeId, channel, target)`.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn upsert_notice_outbox(
+        &self,
+        notice_id: &str,
+        dedupe_key: &str,
+        session_id: Option<&str>,
+        code: &str,
+        channel: &str,
+        target: &str,
+        payload_json: Option<&str>,
+        now: i64,
+    ) -> Result<bool> {
+        let result = sqlx::query(
+            "INSERT INTO notice_outbox \
+             (notice_id, dedupe_key, session_id, code, channel, target, payload_json, state, attempts, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?) \
+             ON DUPLICATE KEY UPDATE \
+               payload_json = IF(state = 'pending' AND NOT (payload_json <=> VALUES(payload_json)), \
+                                 VALUES(payload_json), payload_json)",
+        )
+        .bind(notice_id)
+        .bind(dedupe_key)
+        .bind(session_id)
+        .bind(code)
+        .bind(channel)
+        .bind(target)
+        .bind(payload_json)
+        .bind(now)
+        .execute(self.pool())
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
     /// Claim due outbox rows (state pending + next_attempt_at due). Claiming is
     /// a conditional UPDATE to `held` so two workers cannot send the same row.
     pub async fn claim_due_notice_outbox(&self, now: i64, limit: i64) -> Result<Vec<OutboxRow>> {
@@ -74,8 +110,10 @@ impl Store {
         for row in rows {
             let id: i64 = row.try_get("id")?;
             let updated = sqlx::query(
-                "UPDATE notice_outbox SET state = 'held' WHERE id = ? AND state = 'pending'",
+                "UPDATE notice_outbox SET state = 'held', next_attempt_at = ? \
+                 WHERE id = ? AND state = 'pending'",
             )
+            .bind(now)
             .bind(id)
             .execute(self.pool())
             .await?;
@@ -194,6 +232,9 @@ impl Store {
         Ok(())
     }
 
+    /// Record one user's acknowledgement of a notice. Per-caller only: never
+    /// touches the shared outbox rows, so one user cannot silence another
+    /// user's or namespace's notifications.
     pub async fn ack_notice(&self, user_id: &str, notice_id: &str, now: i64) -> Result<()> {
         sqlx::query(
             "INSERT INTO notice_acks (user_id, notice_id, acked_at) VALUES (?, ?, ?) \
@@ -204,12 +245,103 @@ impl Store {
         .bind(now)
         .execute(self.pool())
         .await?;
-        sqlx::query("UPDATE notice_outbox SET acked_at = ? WHERE notice_id = ?")
+        Ok(())
+    }
+
+    /// Mark every pending outbox row for `notice_id` acknowledged. Intended
+    /// only for an administrator (or a caller who already passed the session
+    /// ownership check in the hub).
+    pub async fn ack_notice_outbox(&self, notice_id: &str, now: i64) -> Result<u64> {
+        let result = sqlx::query("UPDATE notice_outbox SET acked_at = ? WHERE notice_id = ?")
             .bind(now)
             .bind(notice_id)
             .execute(self.pool())
             .await?;
-        Ok(())
+        Ok(result.rows_affected())
+    }
+
+    /// Claim a dedupe window for `dedupe_key` (registry `DedupeSpec`): returns
+    /// `true` when this occurrence is allowed, `false` when the window already
+    /// reached `max_occurrences`. Atomic via the unique key upsert.
+    pub async fn notification_state_claim(
+        &self,
+        dedupe_key: &str,
+        window_ms: i64,
+        max_occurrences: u32,
+        now: i64,
+    ) -> Result<bool> {
+        if window_ms <= 0 {
+            return Ok(true);
+        }
+        let threshold = now.saturating_sub(window_ms);
+        let max = max_occurrences.max(1) as i32;
+        let row =
+            sqlx::query("SELECT last_sent_at, count FROM notification_state WHERE dedupe_key = ?")
+                .bind(dedupe_key)
+                .fetch_optional(self.pool())
+                .await?;
+        match row {
+            None => {
+                let inserted = sqlx::query(
+                    "INSERT IGNORE INTO notification_state \
+                     (dedupe_key, last_sent_at, count, cooldown_until) VALUES (?, ?, 1, ?)",
+                )
+                .bind(dedupe_key)
+                .bind(now)
+                .bind(now + window_ms)
+                .execute(self.pool())
+                .await?;
+                Ok(inserted.rows_affected() > 0)
+            }
+            Some(row) => {
+                let last_sent_at: i64 = row.try_get("last_sent_at")?;
+                let count: i32 = row.try_get("count")?;
+                if last_sent_at > threshold {
+                    if count >= max {
+                        return Ok(false);
+                    }
+                    sqlx::query(
+                        "UPDATE notification_state SET count = count + 1 WHERE dedupe_key = ?",
+                    )
+                    .bind(dedupe_key)
+                    .execute(self.pool())
+                    .await?;
+                    Ok(true)
+                } else {
+                    sqlx::query(
+                        "UPDATE notification_state SET last_sent_at = ?, count = 1, \
+                         cooldown_until = ? WHERE dedupe_key = ?",
+                    )
+                    .bind(now)
+                    .bind(now + window_ms)
+                    .bind(dedupe_key)
+                    .execute(self.pool())
+                    .await?;
+                    Ok(true)
+                }
+            }
+        }
+    }
+
+    /// Look up the session/code an outbox notice belongs to, if the notice
+    /// exists in `notice_outbox`. `None` when no row exists for the id.
+    pub async fn notice_outbox_summary(
+        &self,
+        notice_id: &str,
+    ) -> Result<Option<(String, Option<String>)>> {
+        let row =
+            sqlx::query("SELECT code, session_id FROM notice_outbox WHERE notice_id = ? LIMIT 1")
+                .bind(notice_id)
+                .fetch_optional(self.pool())
+                .await?;
+        match row {
+            Some(row) => {
+                let code: String = row.try_get("code")?;
+                let session_id: Option<String> = row.try_get("session_id")?;
+                Ok(Some((code, session_id)))
+            }
+            None => Ok(None),
+        }
     }
 
     /// Durable notification cooldown gate backed by `notification_state`

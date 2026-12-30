@@ -2354,6 +2354,7 @@ export default {
   'session.status.line.notice': '確認が必要',
   'session.status.waiting': '待機中',
   'session.status.workflows': 'ワークフロー',
+  'session.status.finished': '終了',
   'session.status.completed': '最近の完了',
   'session.status.promptWait.reason': '入力待ち: {reason}',
   'session.status.scheduled': '予定タスク',

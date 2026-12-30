@@ -115,3 +115,127 @@ async fn notice_ack_requires_human_and_propagates_to_outbox() {
             .expect("query notice_acks");
     assert_eq!(ack_table_ts, acked_at);
 }
+
+#[tokio::test]
+async fn notice_ack_is_scoped_to_the_notice_session_and_only_admin_marks_shared_outbox() {
+    let Some(db) = TempDb::new().await else {
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+
+    db.store
+        .create_session(berry_store::NewSession {
+            id: Some("sess-ack-ns-a".into()),
+            namespace: Some("ns-a".into()),
+            ..Default::default()
+        })
+        .await
+        .expect("create session");
+    db.store
+        .enqueue_notice_outbox(
+            "notice-scoped-1",
+            "notice-scoped-1:webpush:",
+            Some("sess-ack-ns-a"),
+            "model.error",
+            "webpush",
+            "",
+            Some(r#"{"code":"model.error"}"#),
+            1_000,
+        )
+        .await
+        .expect("enqueue outbox");
+
+    // A valid user token in another namespace cannot acknowledge a notice
+    // belonging to ns-a, by either route.
+    let foreign_user = db
+        .store
+        .create_user("ns-b", "foreign-ack-user", "x")
+        .await
+        .expect("create foreign user");
+    let foreign = "tok-foreign-user";
+    db.store
+        .create_auth_token(
+            "user",
+            &foreign_user.id,
+            Some("ns-b"),
+            &sha256_hex(foreign),
+            "user",
+            None,
+        )
+        .await
+        .expect("mint foreign user token");
+    for path in [
+        "/api/v1/notices/notice-scoped-1/ack",
+        "/api/v1/sessions/sess-ack-ns-a/notices/notice-scoped-1/ack",
+    ] {
+        let resp = client
+            .post(hub.url(path))
+            .bearer_auth(foreign)
+            .send()
+            .await
+            .expect("foreign ack request");
+        assert_eq!(resp.status().as_u16(), 404, "path {path}");
+    }
+
+    // A same-namespace user records their own ack but does not globally
+    // silence the shared outbox row; an admin ack does.
+    let owner_user = db
+        .store
+        .create_user("ns-a", "owner-ack-user", "x")
+        .await
+        .expect("create owner user");
+    let owner = "tok-owner-user";
+    db.store
+        .create_auth_token(
+            "user",
+            &owner_user.id,
+            Some("ns-a"),
+            &sha256_hex(owner),
+            "user",
+            None,
+        )
+        .await
+        .expect("mint owner token");
+    let resp = client
+        .post(hub.url("/api/v1/notices/notice-scoped-1/ack"))
+        .bearer_auth(owner)
+        .send()
+        .await
+        .expect("owner ack request");
+    assert_eq!(resp.status().as_u16(), 200);
+    let outbox_acked: Option<i64> = sqlx::query_scalar(
+        "SELECT acked_at FROM notice_outbox WHERE notice_id = 'notice-scoped-1' LIMIT 1",
+    )
+    .fetch_one(db.store.pool())
+    .await
+    .expect("query outbox acked_at");
+    assert_eq!(
+        outbox_acked, None,
+        "a user ack must not touch shared outbox"
+    );
+
+    // Unknown notice IDs are refused even for admin.
+    let resp = client
+        .post(hub.url("/api/v1/notices/notice-scoped-missing/ack"))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .expect("unknown ack request");
+    assert_eq!(resp.status().as_u16(), 404);
+
+    let resp = client
+        .post(hub.url("/api/v1/sessions/sess-ack-ns-a/notices/notice-scoped-1/ack"))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .expect("admin session ack request");
+    assert_eq!(resp.status().as_u16(), 200);
+    let outbox_acked: Option<i64> = sqlx::query_scalar(
+        "SELECT acked_at FROM notice_outbox WHERE notice_id = 'notice-scoped-1' LIMIT 1",
+    )
+    .fetch_one(db.store.pool())
+    .await
+    .expect("query outbox acked_at after admin");
+    assert!(outbox_acked.is_some());
+}

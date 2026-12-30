@@ -326,6 +326,10 @@ pub struct Config {
     pub notify: NotifyConfig,
     /// Web Push (`BERRY_VAPID_*`): off without a private key.
     pub push: PushConfig,
+    /// `BERRY_NOTICE_PLANNER` (default true): the unified W5-6 notification
+    /// planner/outbox owns notify-worthy NoticeRecords. Set to `0`/`off` to
+    /// fall back to the legacy notify/push fan-out as an incident kill switch.
+    pub notice_planner: bool,
     /// `BERRY_BLOB_DIR` (default `./data/blobs`, relative to the hub process
     /// cwd): root directory for content-addressed file blobs (F-04).
     pub blob_dir: PathBuf,
@@ -447,6 +451,7 @@ impl fmt::Debug for Config {
             .field("model_catalog_file", &self.model_catalog_file)
             .field("notify", &self.notify)
             .field("push", &self.push)
+            .field("notice_planner", &self.notice_planner)
             .field("blob_dir", &self.blob_dir)
             .field("max_upload_bytes", &self.max_upload_bytes)
             .field("upload_chunk_bytes", &self.upload_chunk_bytes)
@@ -605,6 +610,7 @@ impl Config {
         let model_catalog_file = parse_catalog_file(env::var("BERRY_MODEL_CATALOG_FILE").ok());
         let notify = NotifyConfig::from_env();
         let push = PushConfig::from_env();
+        let notice_planner = parse_on_off(env_non_empty("BERRY_NOTICE_PLANNER"), true);
         let blob_dir = env_non_empty("BERRY_BLOB_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(DEFAULT_BLOB_DIR));
@@ -725,6 +731,7 @@ impl Config {
             model_catalog_file,
             notify,
             push,
+            notice_planner,
             blob_dir,
             max_upload_bytes,
             upload_chunk_bytes,
@@ -964,6 +971,7 @@ mod tests {
             model_catalog_file: None,
             notify: NotifyConfig::default(),
             push: PushConfig::default(),
+            notice_planner: true,
             blob_dir: PathBuf::from(DEFAULT_BLOB_DIR),
             max_upload_bytes: DEFAULT_MAX_UPLOAD_BYTES,
             upload_chunk_bytes: DEFAULT_UPLOAD_CHUNK_BYTES,

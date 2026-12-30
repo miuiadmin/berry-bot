@@ -350,6 +350,14 @@ pub struct AppState {
     /// Each session's namespace as the hub last saw it (in memory): a journal
     /// event knows its session, not its namespace.
     pub session_namespaces: Arc<RwLock<HashMap<String, String>>>,
+    /// Per-session unified notice derivation state (W5-6 E3): keeps error↔switch
+    /// merges, compaction duration, rate-limit windows and overflow thresholds
+    /// stateful across events. Hydrated lazily from recent events on first use.
+    /// A short synchronous `std::sync::Mutex`; never held across an `.await`.
+    pub notice_states: Arc<std::sync::Mutex<HashMap<String, berry_domain::NoticeState>>>,
+    /// Wakes the notice-outbox worker when a newly enqueued notice should be
+    /// delivered immediately instead of waiting for the next 2 s tick.
+    pub notice_wake: Arc<Notify>,
     next_sub_id: Arc<AtomicU64>,
     next_conn_id: Arc<AtomicU64>,
     id_counter: Arc<AtomicU64>,
@@ -464,6 +472,8 @@ impl AppState {
             peer_spawn_history: Arc::new(std::sync::Mutex::new(HashMap::new())),
             last_visible_progress: Arc::new(std::sync::Mutex::new(HashMap::new())),
             session_namespaces: Arc::new(RwLock::new(HashMap::new())),
+            notice_states: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            notice_wake: Arc::new(Notify::new()),
             next_sub_id: Arc::new(AtomicU64::new(1)),
             next_conn_id: Arc::new(AtomicU64::new(1)),
             id_counter: Arc::new(AtomicU64::new(0)),

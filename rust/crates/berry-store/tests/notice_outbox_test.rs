@@ -65,30 +65,53 @@ async fn outbox_dedupe_claim_reclaim_ack_and_retention() {
         "held row must not be double-claimed"
     );
 
-    // 3. Crash recovery: stale held rows reclaim back to pending; fresh ones do not.
+    // 3. Crash recovery: a held row is reclaimed only after its claim lease
+    // (next_attempt_at, set by claim_due_notice_outbox) expires. The old
+    // created_at is not a lease.
     let none_reclaimed = store
         .reclaim_stale_held_notice_outbox(500)
         .await
-        .expect("reclaim before created_at");
+        .expect("reclaim before claim timestamp");
     assert_eq!(none_reclaimed, 0);
 
-    let reclaimed = store
+    let still_fresh = store
         .reclaim_stale_held_notice_outbox(1_000)
         .await
-        .expect("reclaim stale held");
+        .expect("created_at must not reclaim a freshly claimed row");
+    assert_eq!(still_fresh, 0);
+
+    let reclaimed = store
+        .reclaim_stale_held_notice_outbox(1_500)
+        .await
+        .expect("reclaim at claim lease boundary");
     assert_eq!(reclaimed, 1);
 
-    // 4. Ack marks both notice_acks and notice_outbox.acked_at; reclaimed claim observes acked_at.
+    // 4. Per-user ack does not silence the shared outbox; an admin/global ack
+    // marks outbox acked_at, and the re-claimed row observes it.
     store
         .ack_notice("user-1", "notice-1", 2_000)
         .await
         .expect("ack notice");
+    let outbox_acked: Option<i64> = sqlx::query_scalar(
+        "SELECT acked_at FROM notice_outbox WHERE notice_id = 'notice-1' LIMIT 1",
+    )
+    .fetch_one(store.pool())
+    .await
+    .expect("query outbox acked_at");
+    assert_eq!(
+        outbox_acked, None,
+        "per-user ack must not update the shared outbox row"
+    );
+    store
+        .ack_notice_outbox("notice-1", 2_100)
+        .await
+        .expect("global ack notice");
     let reclaimed_rows = store
         .claim_due_notice_outbox(2_500, 10)
         .await
         .expect("re-claim after crash recovery");
     assert_eq!(reclaimed_rows.len(), 1);
-    assert_eq!(reclaimed_rows[0].acked_at, Some(2_000));
+    assert_eq!(reclaimed_rows[0].acked_at, Some(2_100));
 
     // 5. Mark sent + record delivery ledger; add one still-pending row to verify retention safety.
     store
@@ -168,4 +191,27 @@ async fn outbox_dedupe_claim_reclaim_ack_and_retention() {
         .await
         .expect("prune expired cooldown");
     assert_eq!(pruned.notification_state, 1);
+
+    // 8. Persistent dedupe windows (notification_state) allow max_occurrences
+    // within the window and reset after it expires.
+    // 7. Persistent dedupe windows (notification_state) allow max_occurrences
+    // within the window and reset after it expires.
+    assert!(
+        store
+            .notification_state_claim("dedupe-key", 60_000, 1, 10_000)
+            .await
+            .expect("first claim")
+    );
+    assert!(
+        !store
+            .notification_state_claim("dedupe-key", 60_000, 1, 20_000)
+            .await
+            .expect("suppressed within window")
+    );
+    assert!(
+        store
+            .notification_state_claim("dedupe-key", 60_000, 1, 70_001)
+            .await
+            .expect("claim after window")
+    );
 }

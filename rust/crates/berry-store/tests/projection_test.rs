@@ -855,7 +855,10 @@ async fn background_snapshot_attention_and_lost_projection() {
     )
     .await;
     let state = store.get_session_state(&sid).await.unwrap().unwrap();
-    assert!(state.background.is_empty());
+    // A real loss is kept as a terminal/lost task for the status/panel; only
+    // `promoted` placeholder hand-offs are removed.
+    assert_eq!(state.background.len(), 1);
+    assert_eq!(state.background[0].status, "lost");
     db.cleanup().await;
 }
 

@@ -707,6 +707,12 @@ impl SessionConfigRecord {
             sandbox_mode,
             approval_policy,
             reason,
+            model_source_id,
+            previous_model_source_id,
+            model_change_reason,
+            cause_error_id,
+            switch_id,
+            applies_to,
         );
         for (key, value) in &other.extra {
             self.extra.insert(key.clone(), value.clone());

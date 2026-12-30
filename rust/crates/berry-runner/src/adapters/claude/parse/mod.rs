@@ -590,7 +590,20 @@ pub(crate) fn classify_claude_result_error(
         Some("error_max_turns") | Some("max_turns") => "max_turns",
         Some("error_max_budget_usd") | Some("max_budget") => "max_budget",
         Some("error_max_structured_output_retries") => "structured_output",
-        Some("error_during_execution") => "execution_error",
+        Some("error_during_execution") => {
+            let classified = crate::diag::classify_error_kind_v2(
+                message,
+                None,
+                http_status,
+                None,
+                Some("provider"),
+            );
+            if classified == "provider_error" {
+                "execution_error"
+            } else {
+                classified
+            }
+        }
         Some("prompt_too_long") => "context_length",
         other => crate::diag::classify_error_kind_v2(
             message,

@@ -68,10 +68,15 @@ impl SessionStatusState {
             self.session_id = Some(event.session_id.clone());
         }
         if let Some(epoch) = event.epoch {
-            if let Some(current) = self.epoch
-                && epoch > current
-            {
-                self.reset();
+            if let Some(current) = self.epoch {
+                if epoch < current {
+                    // Stale event from an older epoch must not regress state.
+                    return;
+                }
+                if epoch > current {
+                    self.reset();
+                    self.session_id = Some(event.session_id.clone());
+                }
             }
             self.epoch = Some(epoch);
         }
@@ -107,9 +112,18 @@ impl SessionStatusState {
             P::BackgroundLost { task_id, reason } => {
                 // `promoted` is an internal placeholder hand-off (the native
                 // job id replaced the tool-call placeholder): no lost state
-                // and no notification.
-                self.background.remove(task_id);
-                let _ = reason;
+                // and no notification. Other reasons mark the task lost for
+                // the status panel instead of silently deleting it.
+                let promoted = reason
+                    .as_deref()
+                    .is_some_and(|reason| reason.starts_with("promoted"));
+                if promoted {
+                    self.background.remove(task_id);
+                } else if let Some(task) = self.background.get_mut(task_id) {
+                    task.status = "lost".into();
+                    task.settled_at = Some(event.timestamp);
+                    task.needs_user_action = Some(false);
+                }
             }
             P::SubagentStarted { subagent } => {
                 self.apply_subagent(subagent, Some("running"));
@@ -208,15 +222,23 @@ impl SessionStatusState {
                 reason,
                 ..
             } => {
-                let entry =
-                    self.scheduled_tasks
-                        .entry(id.clone())
-                        .or_insert_with(|| ScheduledTaskView {
+                if reason.as_deref() == Some("deleted") {
+                    self.scheduled_tasks.remove(id);
+                } else {
+                    let entry = self.scheduled_tasks.entry(id.clone()).or_insert_with(|| {
+                        ScheduledTaskView {
                             task_id: id.clone(),
                             ..Default::default()
-                        });
-                if reason.is_some() {
-                    entry.status = reason.clone();
+                        }
+                    });
+                    if let Some(reason) = reason.as_deref()
+                        && matches!(
+                            reason,
+                            "active" | "paused" | "completed" | "cancelled" | "failed" | "stopped"
+                        )
+                    {
+                        entry.status = Some(reason.to_string());
+                    }
                 }
             }
             // Direct notice events are classified by the notice registry;
@@ -225,11 +247,6 @@ impl SessionStatusState {
         }
         // Derive NoticeRecords alongside status; active notices feed the
         // summary line and inline status without a second event source.
-        // The full notice registry/derivation stays native-side for now: the
-        // browser wasm artifact (D10) has a fixed gzip budget and cannot carry
-        // it yet. Wasm still derives turn/goal/background/subagent/workflow/
-        // waiting/context status; the hub fills `statusSummary` on DTOs.
-        #[cfg(not(target_arch = "wasm32"))]
         for record in self.notices.apply_event(event) {
             if record.is_active() {
                 self.active_notices.insert(record.notice_id.clone(), record);
@@ -327,7 +344,11 @@ impl SessionStatusState {
         background.sort_by(|a, b| a.task_id.cmp(&b.task_id));
         let mut subagents: Vec<SubagentRecord> = self.subagents.values().cloned().collect();
         subagents.sort_by(|a, b| a.agent_id.cmp(&b.agent_id));
-        let mut workflows: Vec<WorkflowRecord> = self.workflows.values().cloned().collect();
+        let mut workflows: Vec<WorkflowRecord> = self
+            .workflows
+            .values()
+            .map(|workflow| normalize_workflow_view(workflow, &subagents))
+            .collect();
         workflows.sort_by(|a, b| a.workflow_id.cmp(&b.workflow_id));
 
         let mut background_running = 0u32;
@@ -811,6 +832,48 @@ fn workflow_phase(workflow: &WorkflowRecord) -> &'static str {
     }
 }
 
+/// A backgrounded workflow is represented by its job id, which is also the
+/// agent id of the subagent that cancelled/completed the job. When the
+/// terminal subagent event arrives without a matching terminal workflow
+/// event (older sessions and cancelled jobs), keep the workflow view
+/// terminal instead of counting it as running forever.
+fn normalize_workflow_view(
+    workflow: &WorkflowRecord,
+    subagents: &[SubagentRecord],
+) -> WorkflowRecord {
+    if workflow.status != "backgrounded" {
+        return workflow.clone();
+    }
+    let Some(job_id) = workflow.job_id.as_deref() else {
+        return workflow.clone();
+    };
+    let linked = subagents.iter().find(|subagent| {
+        subagent.agent_id == job_id
+            || subagent.tool_call_id.as_deref() == Some(job_id)
+            || subagent.native_task_ref.as_deref() == Some(job_id)
+            || subagent.child_thread_id.as_deref() == Some(job_id)
+            || subagent
+                .tool_call_id
+                .as_deref()
+                .is_some_and(|call| workflow.workflow_id == format!("wf-{call}"))
+    });
+    let Some(subagent) = linked else {
+        return workflow.clone();
+    };
+    let terminal_status = match subagent.status.as_str() {
+        "completed" => "completed",
+        "cancelled" => "cancelled",
+        "failed" | "error" | "lost" | "interrupted" => "failed",
+        _ => return workflow.clone(),
+    };
+    let mut normalized = workflow.clone();
+    normalized.status = terminal_status.to_string();
+    if normalized.completed_at.is_none() {
+        normalized.completed_at = subagent.completed_at;
+    }
+    normalized
+}
+
 fn activity_item_from_background(task: &BackgroundTaskRecord, phase: &str) -> SessionActivityItem {
     let title = task
         .label
@@ -1238,5 +1301,49 @@ mod tests {
                 |seg| seg.kind == "notice" && seg.code.as_deref() == Some("model.rate_limited")
             )
         );
+    }
+    #[test]
+    fn backgrounded_workflow_with_terminal_subagent_is_not_counted_running() {
+        let mut state = SessionStatusState::new();
+        state.apply_event(&ev(
+            BerryEventPayload::WorkflowBackgrounded {
+                workflow: WorkflowRecord {
+                    workflow_id: "wf-waualn37i".into(),
+                    job_id: Some("waualn37i".into()),
+                    status: "backgrounded".into(),
+                    started_at: Some(1000),
+                    ..Default::default()
+                },
+            },
+            1000,
+        ));
+        assert_eq!(state.snapshot().summary.workflows_running, 1);
+
+        state.apply_event(&ev(
+            BerryEventPayload::SubagentStarted {
+                subagent: subagent("waualn37i", "running"),
+            },
+            1001,
+        ));
+        let mut cancelled = subagent("waualn37i", "cancelled");
+        cancelled.completed_at = Some(2000);
+        state.apply_event(&ev(
+            BerryEventPayload::SubagentCancelled {
+                subagent: cancelled,
+            },
+            2000,
+        ));
+
+        let status = state.snapshot();
+        assert_eq!(status.summary.workflows_running, 0);
+        assert_eq!(status.summary.subagents_running, 0);
+        let workflow = status
+            .items
+            .iter()
+            .find(|item| item.kind == "workflow")
+            .expect("workflow item");
+        assert_eq!(workflow.phase, "terminal");
+        assert_eq!(workflow.status, "cancelled");
+        assert_eq!(workflow.settled_at, Some(2000));
     }
 }

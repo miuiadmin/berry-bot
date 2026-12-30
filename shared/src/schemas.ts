@@ -805,7 +805,9 @@ export const SessionSchema = z.object({
     collaborationMode: CodexCollaborationModeSchema.optional(),
     copilotAgentMode: CopilotAgentModeSchema.optional(),
     /** Unified derived session status (W5-6); opaque to the legacy schema. */
-    status: z.any().optional()
+    status: z.any().optional(),
+    /** Hub-derived status summary (W5-6) for legacy/cold-start fallbacks. */
+    statusSummary: z.any().optional()
 })
 
 export type Session = z.infer<typeof SessionSchema>

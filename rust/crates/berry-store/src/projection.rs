@@ -157,24 +157,36 @@ impl SessionStateProjection {
             SessionModelChanged { transition } => {
                 // The session status and notice projections derive the full
                 // model-route record; keep the hot config mirror in step for
-                // old readers.
-                if let Some(to) = transition.to.as_ref() {
+                // old readers. Rejected/requested attempts did not change the
+                // active model.
+                if !matches!(transition.phase.as_str(), "rejected" | "requested")
+                    && let Some(to) = transition.to.as_ref()
+                {
                     let snapshot = self.config.get_or_insert_default();
                     snapshot.previous_model = transition
                         .from
                         .as_ref()
                         .map(|from| from.model.clone())
                         .or_else(|| snapshot.model.clone());
+                    snapshot.previous_model_source_id = transition
+                        .from
+                        .as_ref()
+                        .and_then(|from| from.source_id.clone())
+                        .or_else(|| snapshot.model_source_id.clone());
                     snapshot.model = Some(to.model.clone());
-                    if let Some(provider) = to.provider.as_ref() {
-                        snapshot.provider = Some(provider.clone());
-                    }
+                    snapshot.provider = to.provider.clone();
+                    snapshot.model_source_id = to.source_id.clone();
                     snapshot.model_change_reason = transition
                         .reason
                         .as_ref()
                         .map(|reason| reason.code.clone())
                         .or_else(|| Some(transition.cause.clone()));
+                    snapshot.cause_error_id = transition
+                        .reason
+                        .as_ref()
+                        .and_then(|reason| reason.trigger_error_id.clone());
                     snapshot.switch_id = Some(transition.switch_id.clone());
+                    snapshot.applies_to = transition.applies_to.clone();
                 }
             }
             AgentStatusChanged { .. } => {}
@@ -444,8 +456,21 @@ impl SessionStateProjection {
                 }
                 self.sort_background();
             }
-            BackgroundLost { task_id, .. } => {
-                self.background.retain(|task| task.task_id != *task_id);
+            BackgroundLost { task_id, reason } => {
+                let promoted = reason
+                    .as_deref()
+                    .is_some_and(|reason| reason.starts_with("promoted"));
+                if promoted {
+                    self.background.retain(|task| task.task_id != *task_id);
+                } else if let Some(task) = self
+                    .background
+                    .iter_mut()
+                    .find(|task| task.task_id == *task_id)
+                {
+                    task.status = "lost".into();
+                    task.settled_at = ts_opt(event.timestamp);
+                    task.needs_user_action = Some(false);
+                }
             }
 
             // ---- subagents -----------------------------------------------

@@ -96,9 +96,9 @@ async fn fork_session(
     crate::session_ops::seed_history(&state, &row.id).await?;
     crate::list_changes::note(&state, &row.namespace, &row.id, "session").await;
     let fresh = fetch_session_for_caller(&state, &caller, &row.id).await?;
-    Ok(Json(ForkSessionResponse {
-        session: crate::session_view::session_dto(&fresh, false),
-    }))
+    let mut session = crate::session_view::session_dto(&fresh, false);
+    crate::sessions_http::fill_status_summary(&state, &fresh, &mut session).await;
+    Ok(Json(ForkSessionResponse { session }))
 }
 
 /// `POST /api/v1/sessions/{id}/rewind` -> 200 `{session: SessionDto}`.

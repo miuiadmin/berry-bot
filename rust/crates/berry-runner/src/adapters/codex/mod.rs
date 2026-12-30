@@ -295,14 +295,26 @@ fn provider_error_record(
     retryable: Option<bool>,
 ) -> ErrorRecord {
     let message = message.into();
-    let kind = crate::diag::classify_error_kind(&message, code.as_deref()).to_string();
+    let kind = crate::diag::classify_error_kind_v2(
+        &message,
+        code.as_deref(),
+        None,
+        code.as_deref(),
+        Some("provider"),
+    )
+    .to_string();
     ErrorRecord {
         id: format!("err-{}", state.turn_id),
         kind,
         message,
-        code,
+        code: code.clone(),
         retryable,
         source: Some("codex".to_string()),
+        model: state.model.clone(),
+        native_code: code.clone(),
+        native_origin: code,
+        phase: Some("generating_text".into()),
+        scope: Some("turn".into()),
         ..Default::default()
     }
 }

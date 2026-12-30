@@ -1146,7 +1146,9 @@ fn handle_error_event(event: &Value, state: &mut PiTurnState) -> Vec<AdapterEven
                 .entry("errorMessage")
                 .or_insert_with(|| Value::String(message));
         }
-        return state.diag.pi_auto_retry_start(&retry_event, &turn_id);
+        return state
+            .diag
+            .pi_auto_retry_start(&retry_event, &turn_id, state.model.as_deref());
     }
     let message = extract_error_message(event).unwrap_or_else(|| "Pi agent error".into());
     fail_pi_turn(state, &message)
@@ -1194,11 +1196,15 @@ pub fn parse_pi_event(event: &Value, state: &mut PiTurnState) -> Vec<AdapterEven
         "error" => handle_error_event(event, state),
         "auto_retry_start" => {
             let turn_id = state.turn_id.clone();
-            state.diag.pi_auto_retry_start(event, &turn_id)
+            state
+                .diag
+                .pi_auto_retry_start(event, &turn_id, state.model.as_deref())
         }
         "auto_retry_end" => {
             let turn_id = state.turn_id.clone();
-            state.diag.pi_auto_retry_end(event, &turn_id)
+            state
+                .diag
+                .pi_auto_retry_end(event, &turn_id, state.model.as_deref())
         }
         "summarization_retry_scheduled"
         | "summarization_retry_attempt_start"

@@ -140,9 +140,9 @@ async fn create_session(
     )
     .await;
     crate::list_changes::note(&state, &row.namespace, &row.id, "session").await;
-    Ok(Json(CreateSessionResponse {
-        session: crate::session_view::session_dto(&row, false),
-    }))
+    let mut dto = crate::session_view::session_dto(&row, false);
+    fill_status_summary(&state, &row, &mut dto).await;
+    Ok(Json(CreateSessionResponse { session: dto }))
 }
 
 async fn list_sessions(
@@ -362,6 +362,27 @@ fn apply_active_turn(dto: &mut SessionDto, active: Option<&crate::state::ActiveT
             dto.active_turn_started_at = None;
         }
     }
+}
+
+/// Fill `statusSummary` on a session DTO built outside the normal list/detail
+/// decorator (create, fork, set-mode). Falls back to the empty projection
+/// summary for a brand-new session row.
+pub(crate) async fn fill_status_summary(state: &AppState, row: &SessionRow, dto: &mut SessionDto) {
+    if dto.status_summary.is_some() {
+        return;
+    }
+    dto.status_summary = state
+        .store
+        .get_session_state(&row.id)
+        .await
+        .ok()
+        .flatten()
+        .map(|projection| berry_store::status_summary(&projection))
+        .or_else(|| {
+            Some(berry_store::status_summary(
+                &berry_store::SessionStateProjection::default(),
+            ))
+        });
 }
 
 pub(crate) async fn decorate_session_dto_for_caller(

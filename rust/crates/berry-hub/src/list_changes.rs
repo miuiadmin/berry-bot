@@ -52,6 +52,18 @@ pub fn reason_of_event(event_type: &str) -> Option<&'static str> {
         Some("answer")
     } else if event_type.starts_with("prompt.") {
         Some("prompt")
+    } else if event_type.starts_with("error.")
+        || event_type.starts_with("background.")
+        || event_type.starts_with("subagent.")
+        || event_type.starts_with("workflow.")
+        || event_type.starts_with("context.compaction.")
+        || event_type == "usage.updated"
+        || event_type == "usage.rate_limit"
+        || event_type == "agent.status.changed"
+        || event_type == "session.tasks.changed"
+    {
+        // W5-6: these change SessionDto.statusSummary shown in list rows.
+        Some("status")
     } else {
         None
     }

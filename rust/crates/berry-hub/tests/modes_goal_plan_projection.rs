@@ -1490,10 +1490,12 @@ async fn runner_disconnect_marks_running_background_tasks_lost() {
 
     let snap = snapshot(&client, &hub, &sid).await;
     let background = snap["state"]["background"].as_array().unwrap();
-    assert!(
-        !background.iter().any(|t| t["taskId"] == "bt-running"),
-        "running task removed by background.lost: {background:?}"
-    );
+    let lost_task = background
+        .iter()
+        .find(|t| t["taskId"] == "bt-running")
+        .unwrap_or_else(|| panic!("real loss kept as a terminal task: {background:?}"));
+    assert_eq!(lost_task["status"], "lost");
+    assert_eq!(lost_task["needsUserAction"], false);
     assert!(
         background.iter().any(|t| t["taskId"] == "bt-done"),
         "finished task stays projected: {background:?}"

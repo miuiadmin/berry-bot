@@ -11,6 +11,7 @@ impl SessionState {
     /// (used after applying a snapshot projection).
     pub(crate) fn rebuild_status_state(&mut self) {
         use berry_protocol::PromptWaitView;
+        let previous = std::mem::take(&mut self.status_state);
         let mut status = SessionStatusState::new();
         status.session_id = Some(self.session_id.clone());
         status.epoch = Some(self.epoch);
@@ -67,6 +68,26 @@ impl SessionState {
                     last_visible_progress_ms: turn.started_at.unwrap_or(0),
                 },
             };
+        } else if let Some(turn) = self.turns.last()
+            && let Some(outcome) = turn.outcome.as_deref()
+        {
+            status.turn = berry_domain::TurnLifecycle::Terminal {
+                turn_id: turn.turn_id.clone(),
+                outcome: berry_domain::TurnOutcome::from_wire(outcome, turn.error.clone()),
+                ended_at_ms: turn.ended_at.unwrap_or(status.updated_at),
+            };
+        }
+        // Preserve derived notice state and scheduled tasks across a rebuild:
+        // snapshot/projection payloads do not carry NoticeState, and wiping
+        // them here would hide active notices from the panel.
+        if previous.session_id.as_deref() == Some(self.session_id.as_str()) {
+            status.notices = previous.notices;
+            status.active_notices = previous.active_notices;
+            status.scheduled_tasks = previous.scheduled_tasks;
+            if !matches!(previous.turn, berry_domain::TurnLifecycle::Idle) {
+                status.turn = previous.turn;
+            }
+            status.last_visible_progress_at = previous.last_visible_progress_at;
         }
         self.status_state = status;
     }

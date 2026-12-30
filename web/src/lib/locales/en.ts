@@ -2473,6 +2473,7 @@ export default {
   'session.status.line.notice': 'Needs attention',
   'session.status.waiting': 'Waiting',
   'session.status.workflows': 'Workflows',
+  'session.status.finished': 'Finished',
   'session.status.completed': 'Recently finished',
   'session.status.promptWait.reason': 'Waiting for input: {reason}',
   'session.status.scheduled': 'Scheduled tasks',

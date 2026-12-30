@@ -234,7 +234,11 @@ struct AcpTurnState {
     dsh_compaction: Option<String>,
     dsh_compaction_started_at: Option<std::time::Instant>,
     dsh_compaction_tokens_before: Option<i64>,
+    dsh_compaction_tokens_after: Option<i64>,
     dsh_compaction_trigger: Option<String>,
+    dsh_compaction_model: Option<String>,
+    dsh_compaction_provider: Option<String>,
+    dsh_compaction_usage: Option<Value>,
     /// The error id of the retry currently in flight (resolved when an
     /// answer or tool actually arrives, never merely because a retry began).
     dsh_retry_error_id: Option<String>,
@@ -279,7 +283,11 @@ impl AcpTurnState {
             dsh_compaction: None,
             dsh_compaction_started_at: None,
             dsh_compaction_tokens_before: None,
+            dsh_compaction_tokens_after: None,
             dsh_compaction_trigger: None,
+            dsh_compaction_model: None,
+            dsh_compaction_provider: None,
+            dsh_compaction_usage: None,
             dsh_retry_error_id: None,
             config_options: None,
             turn_end_kind: None,
@@ -533,7 +541,9 @@ impl AcpTurnState {
                             max_attempts: Some(*max_retries as u32),
                             retry_after_ms: provider_retry_after_ms.or(Some(*delay_ms as i64)),
                         }));
-                        Some(notice_message(&notice))
+                        // error.retry is canonical; do not also emit a legacy
+                        // text Notice for the same retry.
+                        None
                     }
                     crate::dsh_bridges::Notice::CompactionStart {
                         compaction_id,
@@ -553,6 +563,10 @@ impl AcpTurnState {
                         self.dsh_compaction = Some(id.clone());
                         self.dsh_compaction_started_at = Some(std::time::Instant::now());
                         self.dsh_compaction_tokens_before = None;
+                        self.dsh_compaction_tokens_after = None;
+                        self.dsh_compaction_model = None;
+                        self.dsh_compaction_provider = None;
+                        self.dsh_compaction_usage = None;
                         let trigger = match native_trigger.as_deref() {
                             Some("pressure") => "auto_pressure".to_string(),
                             Some("context-overflow") => "auto_overflow".to_string(),
@@ -589,7 +603,11 @@ impl AcpTurnState {
                             self.dsh_compaction = None;
                         }
                         let tokens_before = self.dsh_compaction_tokens_before.take();
+                        let tokens_after = self.dsh_compaction_tokens_after.take();
                         let trigger = self.dsh_compaction_trigger.take();
+                        let model = self.dsh_compaction_model.take();
+                        let provider = self.dsh_compaction_provider.take();
+                        let usage = self.dsh_compaction_usage.take();
                         let duration_ms = self
                             .dsh_compaction_started_at
                             .take()
@@ -598,16 +616,15 @@ impl AcpTurnState {
                             BerryEventPayload::CompactionCompleted {
                                 compaction_id: id.clone(),
                                 tokens_before,
-                                tokens_after: None,
+                                tokens_after,
                                 trigger,
                                 duration_ms,
-
-                                context_window: None,
-                                model: None,
-                                provider: None,
-                                summary_model: None,
-                                summary_provider: None,
-                                usage: None,
+                                context_window: self.context_window,
+                                model: model.clone(),
+                                provider: provider.clone(),
+                                summary_model: model,
+                                summary_provider: provider,
+                                usage,
                                 source_command_id: source_command_id.clone(),
                             }
                         } else {
@@ -615,11 +632,11 @@ impl AcpTurnState {
                                 compaction_id: id.clone(),
                                 error: error.clone(),
                                 trigger: trigger.clone(),
-                                error_kind: Some("context_length".into()),
+                                error_kind: None,
                                 error_id: None,
                                 tokens_before,
-                                model: None,
-                                provider: None,
+                                model,
+                                provider,
                                 retryable: None,
                                 source_command_id: source_command_id.clone(),
                             }
@@ -651,6 +668,16 @@ impl AcpTurnState {
                         if tokens_before.is_some() {
                             self.dsh_compaction_tokens_before = *tokens_before;
                         }
+                        self.dsh_compaction_model = model.clone();
+                        self.dsh_compaction_provider = provider.clone();
+                        self.dsh_compaction_usage = usage.clone();
+                        self.dsh_compaction_tokens_after = usage.as_ref().and_then(|value| {
+                            value
+                                .get("totalTokens")
+                                .or_else(|| value.get("total_tokens"))
+                                .or_else(|| value.get("outputTokens"))
+                                .and_then(Value::as_i64)
+                        });
                         let summary_event = BerryEventPayload::CompactionSummary {
                             compaction_id: Some(id.clone()),
                             summary: summary.clone(),

@@ -981,8 +981,10 @@ fn plan_goal_workflow_background_subagent_lifecycles() {
     ));
     {
         let bg = &session(&state, sid).background;
-        assert_eq!(bg.len(), 1);
+        assert_eq!(bg.len(), 2);
         assert!(bg.contains_key("bt2"));
+        assert_eq!(bg["bt3"].status, "lost");
+        assert_eq!(bg["bt3"].needs_user_action, Some(false));
     }
 
     // subagent.started -> completed

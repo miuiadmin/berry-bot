@@ -466,7 +466,9 @@ async fn a_hidden_page_is_pushed_what_a_runner_event_calls_for_and_a_visible_one
     assert_eq!(status, 200);
     assert_eq!(body["subscriptions"], 2);
     assert_eq!(body["sent"], 1, "{body}");
-    assert_eq!(body["failed"], 1, "{body}");
+    // A 410 says the subscription is gone (it is removed); it is not a
+    // failed delivery per PushSendResult's contract.
+    assert_eq!(body["failed"], 0, "{body}");
     let pushes = service.wait_for_count(6, WAIT).await;
     // The two are sent at once: each is found by where it went.
     let to_browser = pushes

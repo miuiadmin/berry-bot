@@ -23,9 +23,7 @@ use serde_json::{Value, json};
 
 use crate::auth::{Caller, bearer_from_headers, refuse_tool_tokens, resolve_caller};
 use crate::error::ApiError;
-use crate::http::{
-    append_title_changed_event, fetch_session_for_caller, parse_json, require_client,
-};
+use crate::http::{fetch_session_for_caller, parse_json, require_client};
 use crate::state::AppState;
 
 const DEFAULT_APPROVAL_TTL_MS: i64 = 60_000;
@@ -324,7 +322,14 @@ async fn handle_mcp_rpc(
                         .set_session_title(sid, &title)
                         .await
                         .map_err(ApiError::from_store)?;
-                    let _ = append_title_changed_event(&state, sid, &title).await;
+                    let _ = crate::session_events::emit_title_changed(
+                        &state,
+                        sid,
+                        &title,
+                        session.title.as_deref(),
+                        "agent",
+                    )
+                    .await;
                     Ok(rpc_ok(
                         req.id,
                         json!({

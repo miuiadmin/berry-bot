@@ -236,6 +236,7 @@ async fn append_events_in_tx(
             actor,
             applied,
             locked,
+            cleared,
             ..
         } = &mut event.payload
         {
@@ -244,6 +245,7 @@ async fn append_events_in_tx(
                 *new_title = session_title.clone().unwrap_or_default();
                 *applied = Some(false);
                 *locked = Some(true);
+                *cleared = Some(false);
             } else if applied.is_none() {
                 *applied = Some(true);
                 if locked.is_none() {
@@ -389,12 +391,20 @@ async fn append_events_in_tx(
             }
         }
         if let BerryEventPayload::SessionTitleChanged {
-            title: new_title, ..
+            title: new_title,
+            applied,
+            cleared,
+            ..
         } = &event.payload
         {
             let trimmed = new_title.trim();
-            if title_locked == 0 && !trimmed.is_empty() {
-                title = Some(trimmed.to_string());
+            let effective = applied != &Some(false);
+            if title_locked == 0 && effective {
+                if cleared == &Some(true) || trimmed.is_empty() {
+                    title = None;
+                } else {
+                    title = Some(trimmed.to_string());
+                }
             }
         }
         if let Some((reading, implied)) = crate::projection::tool_reading(&event.payload) {
@@ -618,6 +628,40 @@ impl Store {
             has_more,
             reason: None,
         })
+    }
+
+    /// Recent events of the session's current epoch, in chronological order.
+    /// Used by the notification planner to seed its bounded derivation state
+    /// after a hub restart (most recent first in SQL, reversed in Rust).
+    pub async fn list_recent_events(
+        &self,
+        session_id: &str,
+        limit: i64,
+    ) -> Result<Vec<BerryEvent>> {
+        let limit = limit.clamp(1, 2000);
+        let session = sqlx::query("SELECT epoch FROM sessions WHERE id = ?")
+            .bind(session_id)
+            .fetch_optional(&self.pool)
+            .await?;
+        let Some(session) = session else {
+            return Ok(Vec::new());
+        };
+        let epoch: i64 = session.try_get("epoch")?;
+        let sql = format!(
+            "SELECT {EVENT_COLUMNS} FROM session_events WHERE session_id = ? AND epoch = ? ORDER BY seq DESC LIMIT ?"
+        );
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(session_id)
+            .bind(epoch)
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await?;
+        let mut events = Vec::with_capacity(rows.len());
+        for row in &rows {
+            events.push(row_to_event(row)?);
+        }
+        events.reverse();
+        Ok(events)
     }
 
     /// Raw count of events in a session (diagnostics/tests).

@@ -2471,6 +2471,7 @@ export default {
   'session.status.line.notice': 'Требует внимания',
   'session.status.waiting': 'Ожидание',
   'session.status.workflows': 'Рабочие процессы',
+  'session.status.finished': 'Завершено',
   'session.status.completed': 'Недавно завершены',
   'session.status.promptWait.reason': 'Ожидание ввода: {reason}',
   'session.status.scheduled': 'Запланированные задачи',

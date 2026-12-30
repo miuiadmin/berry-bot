@@ -8,6 +8,7 @@ import type {
     SessionStatusLineSegmentLike,
     SessionStatusSummaryLike,
 } from '@/core-bridge/projections'
+import { activityElapsedText, splitActivityByTerminal } from '@/lib/sessionStatusView'
 import { useTranslation } from '@/lib/use-translation'
 
 const STATUS_PANEL_TICK_MS = 1000
@@ -21,11 +22,6 @@ function Section(props: { title: string; children: ReactNode }) {
             {props.children}
         </section>
     )
-}
-
-function elapsedSince(startedAt: number | null | undefined, now: number): string | null {
-    if (startedAt === null || startedAt === undefined || startedAt <= 0) return null
-    return formatDuration(Math.max(0, now - startedAt))
 }
 
 function activityKey(activity: string | undefined): string {
@@ -150,7 +146,7 @@ function toneForStatus(status: string | undefined): string {
 
 function ActivityRow({ item, now }: { item: SessionStatusActivityItemLike; now: number }) {
     const { t } = useTranslation()
-    const elapsed = elapsedSince(item.startedAt, now)
+    const elapsed = activityElapsedText(item, now)
     const progressText =
         item.progress && typeof item.progress === 'object' && 'message' in item.progress
             ? String((item.progress as { message?: unknown }).message ?? '')
@@ -222,8 +218,12 @@ export function SessionStatusPanel({
     const backgroundItems = items.filter((item) => item.kind !== 'subagent' && item.kind !== 'workflow')
     const liveBackground = backgroundItems.filter((item) => item.phase !== 'terminal')
     const terminalBackground = backgroundItems.filter((item) => item.phase === 'terminal')
-    const subagents = items.filter((item) => item.kind === 'subagent')
-    const workflows = items.filter((item) => item.kind === 'workflow')
+    const { live: liveSubagents, terminal: terminalSubagents } = splitActivityByTerminal(
+        items.filter((item) => item.kind === 'subagent')
+    )
+    const { live: liveWorkflows, terminal: terminalWorkflows } = splitActivityByTerminal(
+        items.filter((item) => item.kind === 'workflow')
+    )
     const waiting = status.waiting
     const activeNotices = (status.activeNotices ?? []).filter(
         (notice) => !notice.noticeId || !ackedNoticeIds.has(notice.noticeId),
@@ -334,13 +334,25 @@ export function SessionStatusPanel({
                             </Section>
                         ) : null}
 
-                        {subagents.length > 0 ? (
+                        {liveSubagents.length > 0 || terminalSubagents.length > 0 ? (
                             <Section title={t('session.status.subagents')}>
                                 <div className="flex flex-col gap-1.5">
-                                    {subagents.map((item) => (
+                                    {liveSubagents.map((item) => (
                                         <ActivityRow key={`subagent-${item.id}`} item={item} now={now} />
                                     ))}
                                 </div>
+                                {terminalSubagents.length > 0 ? (
+                                    <details className="mt-1.5">
+                                        <summary className="cursor-pointer text-[11px] text-[var(--app-hint)]">
+                                            {t('session.status.finished')} ({terminalSubagents.length})
+                                        </summary>
+                                        <div className="mt-1 flex flex-col gap-1.5 opacity-70">
+                                            {terminalSubagents.slice(0, 8).map((item) => (
+                                                <ActivityRow key={`subagent-done-${item.id}`} item={item} now={now} />
+                                            ))}
+                                        </div>
+                                    </details>
+                                ) : null}
                             </Section>
                         ) : null}
 
@@ -366,13 +378,25 @@ export function SessionStatusPanel({
                             </Section>
                         ) : null}
 
-                        {workflows.length > 0 ? (
+                        {liveWorkflows.length > 0 || terminalWorkflows.length > 0 ? (
                             <Section title={t('session.status.workflows')}>
                                 <div className="flex flex-col gap-1.5">
-                                    {workflows.map((item) => (
+                                    {liveWorkflows.map((item) => (
                                         <ActivityRow key={`wf-${item.id}`} item={item} now={now} />
                                     ))}
                                 </div>
+                                {terminalWorkflows.length > 0 ? (
+                                    <details className="mt-1.5">
+                                        <summary className="cursor-pointer text-[11px] text-[var(--app-hint)]">
+                                            {t('session.status.finished')} ({terminalWorkflows.length})
+                                        </summary>
+                                        <div className="mt-1 flex flex-col gap-1.5 opacity-70">
+                                            {terminalWorkflows.slice(0, 8).map((item) => (
+                                                <ActivityRow key={`wf-done-${item.id}`} item={item} now={now} />
+                                            ))}
+                                        </div>
+                                    </details>
+                                ) : null}
                             </Section>
                         ) : null}
 

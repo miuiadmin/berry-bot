@@ -109,8 +109,12 @@ pub async fn emit_title_changed(
             actor: Some(actor.to_string()),
             reason: Some(if cleared {
                 "cleared".into()
-            } else {
+            } else if actor == "user" {
                 "user_manual".into()
+            } else if actor == "agent" {
+                "agent_tool".into()
+            } else {
+                "auto_title".into()
             }),
             cleared: Some(cleared),
             applied: Some(true),

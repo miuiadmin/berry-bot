@@ -723,16 +723,31 @@ pub async fn send_to_namespace(
     namespace: Option<&str>,
     payload: &PushPayload,
 ) -> PushSendResult {
-    let Some(vapid) = vapid_key(&state.config.push) else {
-        return PushSendResult::default();
-    };
-    let subscriptions = match state.store.list_push_subscriptions(namespace).await {
-        Ok(rows) => rows,
+    match send_to_namespace_checked(state, namespace, payload).await {
+        Ok(result) => result,
         Err(err) => {
             tracing::warn!(error = %err, "push subscriptions could not be read");
-            return PushSendResult::default();
+            PushSendResult::default()
         }
+    }
+}
+
+/// Like [`send_to_namespace`] but surfaces a subscription-store read failure
+/// instead of turning it into a silent zero-subscriber result (the durable
+/// outbox must retry transient DB failures rather than mark the row sent).
+pub(crate) async fn send_to_namespace_checked(
+    state: &AppState,
+    namespace: Option<&str>,
+    payload: &PushPayload,
+) -> Result<PushSendResult, String> {
+    let Some(vapid) = vapid_key(&state.config.push) else {
+        return Ok(PushSendResult::default());
     };
+    let subscriptions = state
+        .store
+        .list_push_subscriptions(namespace)
+        .await
+        .map_err(|err| format!("push subscriptions could not be read: {err}"))?;
     let total = subscriptions.len() as u32;
     let sends = futures_util::future::join_all(
         subscriptions
@@ -747,13 +762,15 @@ pub async fn send_to_namespace(
     for outcome in sends {
         match outcome {
             Outcome::Sent => result.sent += 1,
-            Outcome::Failed | Outcome::Gone => result.failed += 1,
+            Outcome::Failed => result.failed += 1,
+            // A gone subscription is removed; it is not a failed delivery.
+            Outcome::Gone => {}
         }
     }
     state
         .push_tally
         .note(payload.data.kind, result.sent, result.failed);
-    result
+    Ok(result)
 }
 
 /// A runner event came in: push what it calls for, unless a page of the
@@ -770,7 +787,7 @@ pub async fn send_notice_push(
     state: &AppState,
     record: &berry_protocol::NoticeRecord,
     session: &SessionRow,
-) -> PushSendResult {
+) -> Result<PushSendResult, String> {
     let name = brief(Some(&session_name(session)), NAME_MAX_CHARS);
     let agent = agent_label(session.agent.as_deref());
     let (kind, always) = match record.code.as_str() {
@@ -788,7 +805,7 @@ pub async fn send_notice_push(
         ),
     };
     if !always && namespace_visible(&session.namespace) {
-        return PushSendResult::default();
+        return Ok(PushSendResult::default());
     }
     let title = record
         .title
@@ -800,6 +817,8 @@ pub async fn send_notice_push(
         .clone()
         .filter(|t| !t.trim().is_empty())
         .unwrap_or_else(|| format!("{agent} — {name}"));
+    let title = berry_protocol::bots::redact_secrets(&title);
+    let text = berry_protocol::bots::redact_secrets(&text);
     let payload = PushPayload {
         title: brief(Some(&title), NAME_MAX_CHARS),
         body: brief(Some(&text), BODY_MAX_CHARS),
@@ -811,7 +830,7 @@ pub async fn send_notice_push(
             request_id: None,
         },
     };
-    send_to_namespace(state, Some(&session.namespace), &payload).await
+    send_to_namespace_checked(state, Some(&session.namespace), &payload).await
 }
 
 fn notice_push_title(code: &str) -> String {
@@ -839,6 +858,9 @@ fn notice_push_title(code: &str) -> String {
 
 pub fn event_arrived(state: &AppState, event: &BerryEvent) {
     if !state.config.push.enabled() {
+        return;
+    }
+    if crate::notice_planner::owns_event(state, event) {
         return;
     }
     if PushForm::of(event).is_none() {

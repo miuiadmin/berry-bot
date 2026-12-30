@@ -22,9 +22,70 @@ const OUTBOX_RETRY_SECONDS: [i64; 4] = [5, 15, 45, 120];
 /// hub crash/swap mid-delivery never strands an outbound notice forever.
 const OUTBOX_HELD_LEASE_MS: i64 = 300_000;
 
-/// HTTP router for human notice acknowledgement (`POST /api/v1/notices/{id}/ack`).
+/// HTTP routes for human notice acknowledgement.
 pub fn router() -> axum::Router<AppState> {
-    axum::Router::new().route("/api/v1/notices/{id}/ack", axum::routing::post(ack_notice))
+    use axum::routing::post;
+    axum::Router::new()
+        .route("/api/v1/notices/{id}/ack", post(ack_notice))
+        .route(
+            "/api/v1/sessions/{session_id}/notices/{notice_id}/ack",
+            post(ack_notice_in_session),
+        )
+}
+
+fn validate_notice_id(notice_id: &str) -> Result<&str, crate::error::ApiError> {
+    let trimmed = notice_id.trim();
+    if trimmed.is_empty() || trimmed.len() > 191 {
+        return Err(crate::error::ApiError::bad_request(
+            "invalid_request",
+            "notice id must be 1..=191 characters",
+        ));
+    }
+    Ok(trimmed)
+}
+
+async fn ack_notice_in_session(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    axum::extract::Path((session_id, notice_id)): axum::extract::Path<(String, String)>,
+    headers: axum::http::HeaderMap,
+) -> Result<axum::Json<serde_json::Value>, crate::error::ApiError> {
+    let caller =
+        crate::auth::refuse_tool_tokens(crate::http::require_client(&state, &headers).await?)?;
+    let notice_id = validate_notice_id(&notice_id)?;
+    let session = state
+        .store
+        .get_session(&session_id)
+        .await
+        .map_err(crate::error::ApiError::from_store)?
+        .ok_or_else(|| {
+            crate::error::ApiError::not_found("session_not_found", "session not found")
+        })?;
+    if !caller.can_access_session(&session) {
+        return Err(crate::error::ApiError::not_found(
+            "session_not_found",
+            "session not found",
+        ));
+    }
+    if let Some((_code, outbox_session)) = state
+        .store
+        .notice_outbox_summary(notice_id)
+        .await
+        .map_err(crate::error::ApiError::from_store)?
+        && let Some(outbox_session) = outbox_session
+        && outbox_session != session_id
+    {
+        return Err(crate::error::ApiError::not_found(
+            "notice_not_found",
+            "notice not found",
+        ));
+    }
+    let acked_at = record_ack(&state, &caller, notice_id).await?;
+    Ok(axum::Json(serde_json::json!({
+        "ok": true,
+        "noticeId": notice_id,
+        "sessionId": session_id,
+        "ackedAt": acked_at,
+    })))
 }
 
 async fn ack_notice(
@@ -34,28 +95,72 @@ async fn ack_notice(
 ) -> Result<axum::Json<serde_json::Value>, crate::error::ApiError> {
     let caller =
         crate::auth::refuse_tool_tokens(crate::http::require_client(&state, &headers).await?)?;
-    let trimmed = notice_id.trim();
-    if trimmed.is_empty() || trimmed.len() > 191 {
-        return Err(crate::error::ApiError::bad_request(
-            "invalid_request",
-            "notice id must be 1..=191 characters",
-        ));
-    }
-    let user_id = caller
-        .user_id()
-        .or_else(|| caller.namespace())
-        .unwrap_or("admin");
-    let now = now_ms();
-    state
+    let notice_id = validate_notice_id(&notice_id)?;
+    let summary = state
         .store
-        .ack_notice(user_id, trimmed, now)
+        .notice_outbox_summary(notice_id)
         .await
-        .map_err(crate::error::ApiError::from_store)?;
+        .map_err(crate::error::ApiError::from_store)?
+        .ok_or_else(|| crate::error::ApiError::not_found("notice_not_found", "notice not found"))?;
+    let session_id = match summary.1 {
+        Some(session_id) => {
+            let session = state
+                .store
+                .get_session(&session_id)
+                .await
+                .map_err(crate::error::ApiError::from_store)?
+                .ok_or_else(|| {
+                    crate::error::ApiError::not_found("notice_not_found", "notice not found")
+                })?;
+            if !caller.can_access_session(&session) {
+                return Err(crate::error::ApiError::not_found(
+                    "notice_not_found",
+                    "notice not found",
+                ));
+            }
+            Some(session_id)
+        }
+        // Session-less outbox rows are legacy/global notices: only an admin
+        // may acknowledge them globally.
+        None if caller.is_admin() => None,
+        None => {
+            return Err(crate::error::ApiError::not_found(
+                "notice_not_found",
+                "notice not found",
+            ));
+        }
+    };
+    let acked_at = record_ack(&state, &caller, notice_id).await?;
     Ok(axum::Json(serde_json::json!({
         "ok": true,
-        "noticeId": trimmed,
-        "ackedAt": now,
+        "noticeId": notice_id,
+        "sessionId": session_id,
+        "ackedAt": acked_at,
     })))
+}
+
+async fn record_ack(
+    state: &AppState,
+    caller: &crate::auth::Caller,
+    notice_id: &str,
+) -> Result<i64, crate::error::ApiError> {
+    let now = now_ms();
+    let user_id = caller.user_id().unwrap_or("admin");
+    state
+        .store
+        .ack_notice(user_id, notice_id, now)
+        .await
+        .map_err(crate::error::ApiError::from_store)?;
+    // Shared outbox acks suppress delivery for every subscriber; only an
+    // admin may do that. Ordinary users get their own notice_acks row.
+    if caller.is_admin() {
+        state
+            .store
+            .ack_notice_outbox(notice_id, now)
+            .await
+            .map_err(crate::error::ApiError::from_store)?;
+    }
+    Ok(now)
 }
 
 /// Derive the notification candidates for one event without carrying any
@@ -69,20 +174,25 @@ pub fn notices_for_event(event: &BerryEvent) -> Vec<NoticeRecord> {
 /// The policy gate for which derived records should notify outbound. Inline /
 /// transcript delivery still happens through the event stream / snapshots.
 pub fn should_notify(record: &NoticeRecord) -> bool {
+    let terminal = matches!(
+        record.lifecycle,
+        NoticeLifecycle::Terminal | NoticeLifecycle::Instant
+    );
     match record.code.as_str() {
-        "model.error" => record.lifecycle == NoticeLifecycle::Terminal,
-        "model.rate_limited" => record.lifecycle == NoticeLifecycle::Terminal,
-        "context.overflow" => record.severity == Severity::Critical,
-        "context.compaction" => record.severity == Severity::Error,
+        "model.error" | "model.rate_limited" => record.lifecycle == NoticeLifecycle::Terminal,
+        "context.overflow" => terminal && record.severity == Severity::Critical,
+        "context.compaction" => terminal && record.severity == Severity::Error,
         // Fallback / provider reroute rows are warnings with in_transcript;
         // manual user switches are Info and never pushed.
-        "model.route.changed" => record.in_transcript,
-        "model.switch_refused" => true,
-        "model.quota_exhausted" | "model.auth_failed" | "context.too_long" => true,
-        "agent.exited" => record.severity >= Severity::Error,
-        "agent.abnormal" => true,
-        "background.task.attention" | "background.task.failed" | "background.task.lost" => true,
-        "subagent.failed" | "workflow.failed" => true,
+        "model.route.changed" => terminal && record.in_transcript,
+        "model.switch_refused"
+        | "model.quota_exhausted"
+        | "model.auth_failed"
+        | "context.too_long"
+        | "agent.abnormal" => terminal,
+        "agent.exited" => terminal && record.severity >= Severity::Error,
+        "background.task.attention" | "background.task.failed" | "background.task.lost" => terminal,
+        "subagent.failed" | "workflow.failed" => terminal,
         // The legacy pipeline still handles these during the transition.
         "permission.requested"
         | "question.requested"
@@ -92,6 +202,37 @@ pub fn should_notify(record: &NoticeRecord) -> bool {
         | "agent.notify"
         | "session.title.changed" => false,
         _ => false,
+    }
+}
+
+/// Whether the planner owns outbound delivery for this event. Used by the
+/// legacy notify/push fan-out to avoid duplicate delivery while the planner
+/// is enabled.
+pub fn owns_event(state: &AppState, event: &BerryEvent) -> bool {
+    if !state.config.notice_planner {
+        return false;
+    }
+    notices_for_event(event).iter().any(should_notify)
+}
+
+/// Sanitize a record before it enters the durable outbox or an outbound
+/// channel: redact credentials/tokens and cap user-visible text.
+fn sanitize_text(raw: &str, max_chars: usize) -> String {
+    let redacted = berry_protocol::bots::redact_secrets(raw);
+    if redacted.chars().count() <= max_chars {
+        return redacted;
+    }
+    let mut out: String = redacted.chars().take(max_chars.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+fn sanitize_record(record: &mut NoticeRecord) {
+    if let Some(title) = record.title.as_mut() {
+        *title = sanitize_text(title, 200);
+    }
+    if let Some(message) = record.message.as_mut() {
+        *message = sanitize_text(message, 2000);
     }
 }
 
@@ -122,22 +263,90 @@ pub fn channels_for(record: &NoticeRecord) -> Vec<(&'static str, &'static str)> 
     out
 }
 
+const NOTICE_STATE_HYDRATE_EVENTS: i64 = 300;
+const MAX_OUTBOX_PAYLOAD_BYTES: usize = 64 * 1024;
+
+fn lock_notice_states(
+    state: &AppState,
+) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, NoticeState>> {
+    state
+        .notice_states
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Seed the per-session notice derivation state from the last bounded event
+/// window when the hub has not seen this session yet (fresh process/restart).
+async fn ensure_notice_state(state: &AppState, session_id: &str, exclude_event_id: &str) {
+    if lock_notice_states(state).contains_key(session_id) {
+        return;
+    }
+    let events = state
+        .store
+        .list_recent_events(session_id, NOTICE_STATE_HYDRATE_EVENTS)
+        .await
+        .unwrap_or_default();
+    let mut derived = NoticeState::new();
+    for event in events {
+        if event.event_id == exclude_event_id {
+            continue;
+        }
+        derived.apply_event(&event);
+    }
+    lock_notice_states(state)
+        .entry(session_id.to_string())
+        .or_insert(derived);
+}
+
 /// Enqueue outbox intents for one committed event. Called off the event's
 /// persistence path; errors are logged, never propagated to ingest.
 pub async fn enqueue_for_event(state: &AppState, event: &BerryEvent) {
-    if matches!(event.origin, Some(Origin::Replay)) {
+    if !state.config.notice_planner || matches!(event.origin, Some(Origin::Replay)) {
         return;
     }
-    let records = notices_for_event(event);
-    for record in records.into_iter().filter(should_notify) {
-        let Ok(payload) = serde_json::to_string(&record) else {
+    ensure_notice_state(state, &event.session_id, &event.event_id).await;
+    let records = {
+        let mut states = lock_notice_states(state);
+        let derived = states.entry(event.session_id.clone()).or_default();
+        derived.apply_event(event)
+    };
+    let mut enqueued_any = false;
+    for mut record in records.into_iter().filter(should_notify) {
+        let dedupe_spec = berry_protocol::notice_codes::spec(&record.code).dedupe;
+        match state
+            .store
+            .notification_state_claim(
+                &record.notice_id,
+                dedupe_spec.window_ms,
+                dedupe_spec.max_occurrences,
+                now_ms(),
+            )
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(err) => tracing::warn!(
+                error = %err,
+                notice_id = %record.notice_id,
+                "notice dedupe state read failed; allowing notice"
+            ),
+        }
+        sanitize_record(&mut record);
+        let mut payload = serde_json::to_string(&record).unwrap_or_default();
+        if payload.len() > MAX_OUTBOX_PAYLOAD_BYTES {
+            let mut trimmed = record.clone();
+            trimmed.data = None;
+            trimmed.params = None;
+            payload = serde_json::to_string(&trimmed).unwrap_or_default();
+        }
+        if payload.is_empty() {
             continue;
-        };
+        }
         for (channel, target) in channels_for(&record) {
             let dedupe = format!("{}:{}:{}", record.notice_id, channel, target);
             if let Err(err) = state
                 .store
-                .enqueue_notice_outbox(
+                .upsert_notice_outbox(
                     &record.notice_id,
                     &dedupe,
                     Some(&event.session_id),
@@ -155,17 +364,31 @@ pub async fn enqueue_for_event(state: &AppState, event: &BerryEvent) {
                     channel,
                     "failed to enqueue notice outbox"
                 );
+            } else {
+                enqueued_any = true;
             }
         }
+    }
+    if enqueued_any {
+        state.notice_wake.notify_one();
     }
 }
 
 pub fn spawn_worker(state: AppState) {
+    if !state.config.notice_planner {
+        tracing::info!(
+            "notice planner disabled by BERRY_NOTICE_PLANNER; outbox worker not started"
+        );
+        return;
+    }
     tokio::spawn(async move {
-        // On a fresh hub start, any `held` rows left in `notice_outbox` were
-        // claimed by a previous process that exited mid-delivery; reclaim them
-        // immediately so hub swaps never orphan notifications.
-        if let Ok(reclaimed) = state.store.reclaim_stale_held_notice_outbox(now_ms()).await
+        // On a fresh hub start, any `held` row whose delivery lease expired was
+        // claimed by a previous process that exited mid-delivery; reclaim only
+        // aged rows so an overlapping hub swap does not steal in-flight sends.
+        if let Ok(reclaimed) = state
+            .store
+            .reclaim_stale_held_notice_outbox(now_ms().saturating_sub(OUTBOX_HELD_LEASE_MS))
+            .await
             && reclaimed > 0
         {
             tracing::info!(
@@ -175,7 +398,10 @@ pub fn spawn_worker(state: AppState) {
         }
         let mut tick = tokio::time::interval(Duration::from_secs(2));
         loop {
-            tick.tick().await;
+            tokio::select! {
+                _ = tick.tick() => {}
+                _ = state.notice_wake.notified() => {}
+            }
             if let Err(err) = process_due_once(&state).await {
                 tracing::warn!(error = %err, "notice outbox worker pass failed");
             }
@@ -183,32 +409,87 @@ pub fn spawn_worker(state: AppState) {
     });
 }
 
+async fn mark_sent_outbox(state: &AppState, row: &berry_store::OutboxRow, attempts: i32, now: i64) {
+    if let Err(err) = state.store.mark_notice_outbox_sent(row.id, now).await {
+        tracing::warn!(error = %err, outbox_id = row.id, "failed to mark notice outbox row sent");
+    }
+    if let Err(err) = state
+        .store
+        .record_notification_delivery(
+            &row.notice_id,
+            &row.channel,
+            &row.target,
+            "sent",
+            attempts,
+            None,
+            None,
+            now,
+        )
+        .await
+    {
+        tracing::warn!(error = %err, notice_id = %row.notice_id, "failed to record sent delivery");
+    }
+}
+
+async fn mark_suppressed_outbox(
+    state: &AppState,
+    row: &berry_store::OutboxRow,
+    attempts: i32,
+    reason: &str,
+    now: i64,
+) {
+    if let Err(err) = state.store.mark_notice_outbox_sent(row.id, now).await {
+        tracing::warn!(error = %err, outbox_id = row.id, "failed to mark suppressed row sent");
+    }
+    if let Err(err) = state
+        .store
+        .record_notification_delivery(
+            &row.notice_id,
+            &row.channel,
+            &row.target,
+            "suppressed",
+            attempts,
+            None,
+            Some(reason),
+            now,
+        )
+        .await
+    {
+        tracing::warn!(error = %err, notice_id = %row.notice_id, "failed to record suppressed delivery");
+    }
+}
+
+async fn mark_dead_outbox(
+    state: &AppState,
+    row: &berry_store::OutboxRow,
+    attempts: i32,
+    error: &str,
+) {
+    if let Err(err) = state
+        .store
+        .mark_notice_outbox_dead(row.id, attempts, Some(error))
+        .await
+    {
+        tracing::warn!(error = %err, outbox_id = row.id, "failed to mark notice outbox row dead");
+    }
+}
+
 async fn process_due_once(state: &AppState) -> Result<(), berry_store::StoreError> {
     let now = now_ms();
-    let _ = state
+    if let Err(err) = state
         .store
         .reclaim_stale_held_notice_outbox(now.saturating_sub(OUTBOX_HELD_LEASE_MS))
-        .await;
+        .await
+    {
+        tracing::warn!(error = %err, "failed to reclaim stale held notice outbox rows");
+    }
     let rows = state
         .store
         .claim_due_notice_outbox(now, OUTBOX_BATCH)
         .await?;
     for row in rows {
         if row.acked_at.is_some() {
-            let _ = state.store.mark_notice_outbox_sent(row.id, now).await;
-            let _ = state
-                .store
-                .record_notification_delivery(
-                    &row.notice_id,
-                    &row.channel,
-                    &row.target,
-                    "suppressed",
-                    row.attempts,
-                    None,
-                    Some("already acknowledged"),
-                    now,
-                )
-                .await;
+            mark_suppressed_outbox(state, &row, row.attempts, "already acknowledged", now).await;
             continue;
         }
         let record: Option<NoticeRecord> = row
@@ -216,10 +497,7 @@ async fn process_due_once(state: &AppState) -> Result<(), berry_store::StoreErro
             .as_deref()
             .and_then(|payload| serde_json::from_str(payload).ok());
         let Some(record) = record else {
-            let _ = state
-                .store
-                .mark_notice_outbox_dead(row.id, row.attempts + 1, Some("invalid payload"))
-                .await;
+            mark_dead_outbox(state, &row, row.attempts + 1, "invalid payload").await;
             continue;
         };
         let window_ms = berry_protocol::notice_codes::spec(&record.code)
@@ -260,40 +538,12 @@ async fn process_due_once(state: &AppState) -> Result<(), berry_store::StoreErro
         let attempts = row.attempts + 1;
         let outcome = deliver_one(state, &row, &record).await;
         match outcome {
-            Ok(DeliveryResult::Sent) => {
-                let _ = state.store.mark_notice_outbox_sent(row.id, now).await;
-                let _ = state
-                    .store
-                    .record_notification_delivery(
-                        &row.notice_id,
-                        &row.channel,
-                        &row.target,
-                        "sent",
-                        attempts,
-                        None,
-                        None,
-                        now,
-                    )
-                    .await;
-            }
+            Ok(DeliveryResult::Sent) => mark_sent_outbox(state, &row, attempts, now).await,
             Ok(DeliveryResult::NoReceiver) => {
-                let _ = state.store.mark_notice_outbox_sent(row.id, now).await;
-                let _ = state
-                    .store
-                    .record_notification_delivery(
-                        &row.notice_id,
-                        &row.channel,
-                        &row.target,
-                        "suppressed",
-                        attempts,
-                        None,
-                        Some("no receiver configured"),
-                        now,
-                    )
-                    .await;
+                mark_suppressed_outbox(state, &row, attempts, "no receiver configured", now).await;
             }
             Err(error) => {
-                let _ = state
+                if let Err(err) = state
                     .store
                     .record_notification_delivery(
                         &row.notice_id,
@@ -305,12 +555,12 @@ async fn process_due_once(state: &AppState) -> Result<(), berry_store::StoreErro
                         Some(&error),
                         now,
                     )
-                    .await;
+                    .await
+                {
+                    tracing::warn!(error = %err, notice_id = %row.notice_id, "failed to record failed delivery");
+                }
                 if attempts >= OUTBOX_MAX_ATTEMPTS {
-                    let _ = state
-                        .store
-                        .mark_notice_outbox_dead(row.id, attempts, Some(&error))
-                        .await;
+                    mark_dead_outbox(state, &row, attempts, &error).await;
                     tracing::warn!(
                         notice_id = %row.notice_id,
                         channel = %row.channel,
@@ -321,10 +571,13 @@ async fn process_due_once(state: &AppState) -> Result<(), berry_store::StoreErro
                 } else {
                     let seconds = OUTBOX_RETRY_SECONDS
                         [(attempts - 1).clamp(0, OUTBOX_RETRY_SECONDS.len() as i32 - 1) as usize];
-                    let _ = state
+                    if let Err(err) = state
                         .store
                         .retry_notice_outbox(row.id, attempts, now + seconds * 1000, Some(&error))
-                        .await;
+                        .await
+                    {
+                        tracing::warn!(error = %err, outbox_id = row.id, "failed to schedule notice retry");
+                    }
                 }
             }
         }
@@ -342,12 +595,15 @@ async fn deliver_one(
     row: &berry_store::OutboxRow,
     record: &NoticeRecord,
 ) -> Result<DeliveryResult, String> {
-    let title = record
-        .title
-        .clone()
-        .filter(|title| !title.trim().is_empty())
-        .unwrap_or_else(|| notice_title(&record.code));
-    let text = record.message.clone().unwrap_or_default();
+    let title = sanitize_text(
+        &record
+            .title
+            .clone()
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or_else(|| notice_title(&record.code)),
+        200,
+    );
+    let text = sanitize_text(&record.message.clone().unwrap_or_default(), 2000);
     match row.channel.as_str() {
         "webpush" => {
             let Some(session_id) = row.session_id.as_deref() else {
@@ -359,15 +615,29 @@ async fn deliver_one(
                 .await
                 .map_err(|err| err.to_string())?
                 .ok_or_else(|| "session not found".to_string())?;
-            let result = crate::push::send_notice_push(state, record, &session).await;
+            let result = crate::push::send_notice_push(state, record, &session).await?;
             if result.subscriptions == 0 {
                 return Ok(DeliveryResult::NoReceiver);
             }
-            if result.failed > 0 {
+            if result.sent == 0 && result.failed == 0 {
+                return Ok(DeliveryResult::NoReceiver);
+            }
+            if result.sent == 0 {
                 return Err(format!(
-                    "web push failed for {} of {} subscriptions",
-                    result.failed, result.subscriptions
+                    "web push failed for all {} subscriptions",
+                    result.subscriptions
                 ));
+            }
+            if result.failed > 0 {
+                // At least one subscription accepted the push: do not retry the
+                // whole row (that would re-push healthy subscriptions).
+                tracing::warn!(
+                    notice_id = %row.notice_id,
+                    sent = result.sent,
+                    failed = result.failed,
+                    subscriptions = result.subscriptions,
+                    "web push partially failed; not retrying already-delivered subscriptions"
+                );
             }
             Ok(DeliveryResult::Sent)
         }
@@ -628,5 +898,51 @@ mod tests {
         );
         replay.origin = Some(Origin::Replay);
         assert!(matches!(replay.origin, Some(Origin::Replay)));
+    }
+
+    #[test]
+    fn terminal_only_codes_never_notify_from_retry_or_resolved_records() {
+        let mut state = NoticeState::new();
+        let retry = ErrorRecord {
+            id: "retry-auth".into(),
+            kind: "auth".into(),
+            message: "invalid api key".into(),
+            model: Some("glm-5.4".into()),
+            ..Default::default()
+        };
+        let records = state.apply_event(&ev(
+            BerryEventPayload::ErrorRetry {
+                error: Some(retry.clone()),
+                attempt: Some(1),
+                max_attempts: Some(5),
+                retry_after_ms: Some(1000),
+            },
+            1,
+        ));
+        assert!(!records.iter().any(should_notify));
+        let terminal = state.apply_event(&ev(BerryEventPayload::ErrorOccurred { error: retry }, 2));
+        assert!(terminal.iter().any(should_notify));
+        let resolved = state.apply_event(&ev(
+            BerryEventPayload::ErrorResolved {
+                error_id: Some("retry-auth".into()),
+            },
+            3,
+        ));
+        assert!(!resolved.iter().any(should_notify));
+    }
+
+    #[test]
+    fn allowed_rate_limit_without_prior_warning_is_not_a_notice() {
+        let mut state = NoticeState::new();
+        let allowed = berry_protocol::RateLimitRecord {
+            status: Some("allowed".into()),
+            allowed: Some(true),
+            at_limit: Some(false),
+            limit_type: Some("five_hour".into()),
+            model: Some("glm-5.4".into()),
+            ..Default::default()
+        };
+        let out = state.apply_event(&ev(BerryEventPayload::UsageRateLimit { info: allowed }, 1));
+        assert!(out.is_empty());
     }
 }

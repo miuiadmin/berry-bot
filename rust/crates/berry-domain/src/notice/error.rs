@@ -5,6 +5,41 @@
 use super::*;
 
 impl NoticeState {
+    fn find_error_notice_id(&self, session_id: &str, error_id: &str) -> Option<String> {
+        let direct = format!("model-error:{session_id}:{error_id}");
+        if self.records.contains_key(&direct) {
+            return Some(direct);
+        }
+        self.records
+            .values()
+            .find(|record| {
+                record.code != "model.route.changed"
+                    && record
+                        .links
+                        .as_ref()
+                        .and_then(|links| links.error_id.as_deref())
+                        == Some(error_id)
+            })
+            .map(|record| record.notice_id.clone())
+    }
+
+    fn take_pending_switch(
+        &mut self,
+        session_id: &str,
+        error: &ErrorRecord,
+    ) -> Option<(String, String, ModelTransitionRecord)> {
+        for id in [error.error_chain_id.as_deref(), Some(error.id.as_str())]
+            .into_iter()
+            .flatten()
+            .filter(|id| !id.is_empty())
+        {
+            if let Some(pending) = self.pending_switches.remove(&format!("{session_id}:{id}")) {
+                return Some(pending);
+            }
+        }
+        None
+    }
+
     pub(super) fn on_model_changed(
         &mut self,
         event: &BerryEvent,
@@ -86,19 +121,30 @@ impl NoticeState {
                 .and_then(|reason| reason.trigger_error_id.clone()),
             ..Default::default()
         };
+        let mut updated_error: Option<NoticeRecord> = None;
         if let Some(error_id) = links.caused_by_error_id.clone() {
+            let applied = !rejected && transition.phase != "requested";
+            if applied {
+                self.pending_switches.insert(
+                    format!("{}:{error_id}", event.session_id),
+                    (from_name.clone(), to_name.clone(), transition.clone()),
+                );
+            }
             // The error record absorbs the switch (merged terminal line):
             // update the linked notice when it already exists so its message
             // says `failed ... — switched from A to B`.
-            let error_notice_id = format!("model-error:{}:{}", event.session_id, error_id);
-            if let Some(existing) = self.records.get(&error_notice_id).cloned() {
+            if applied
+                && let Some(error_notice_id) =
+                    self.find_error_notice_id(&event.session_id, &error_id)
+                && let Some(existing) = self.records.get(&error_notice_id).cloned()
+            {
                 let updated = render_error_with_switch(
                     existing,
                     from_name.as_str(),
                     to_name.as_str(),
                     transition,
                 );
-                self.upsert(updated);
+                updated_error = Some(self.upsert(updated));
             }
             links.route_event_id = Some(event.event_id.clone());
         }
@@ -175,7 +221,12 @@ impl NoticeState {
             source_event_id: Some(event.event_id.clone()),
             raw_code: None,
         };
-        vec![self.upsert(record)]
+        let route = self.upsert(record);
+        let mut out = vec![route];
+        if let Some(error) = updated_error {
+            out.push(error);
+        }
+        out
     }
 
     pub(super) fn on_error_retry(
@@ -206,7 +257,7 @@ impl NoticeState {
             actor: NoticeActor::Agent,
             model: model.clone(),
             links: Some(NoticeLinks {
-                error_id: Some(chain_id(error)),
+                error_id: Some(chain_id_for(event, error)),
                 turn_id: event.turn_id.clone(),
                 switch_id: error.switch_id.clone(),
                 caused_by_error_id: error.cause_error_id.clone(),
@@ -248,7 +299,7 @@ impl NoticeState {
             _ => true,
         };
         let message = error_terminal_message(&model, &data);
-        let record = NoticeRecord {
+        let mut record = NoticeRecord {
             notice_id,
             code: code.clone(),
             category: spec.family,
@@ -271,7 +322,7 @@ impl NoticeState {
             actor: NoticeActor::Agent,
             model: model.clone(),
             links: Some(NoticeLinks {
-                error_id: Some(chain_id(error)),
+                error_id: Some(chain_id_for(event, error)),
                 turn_id: event.turn_id.clone(),
                 switch_id: error.switch_id.clone(),
                 caused_by_error_id: error.cause_error_id.clone(),
@@ -290,6 +341,11 @@ impl NoticeState {
             source_event_id: Some(event.event_id.clone()),
             raw_code: None,
         };
+        if let Some((from_name, to_name, transition)) =
+            self.take_pending_switch(&event.session_id, error)
+        {
+            record = render_error_with_switch(record, &from_name, &to_name, &transition);
+        }
         vec![self.upsert(record)]
     }
 
@@ -299,8 +355,44 @@ impl NoticeState {
         error: &ErrorRecord,
     ) -> (String, String, Option<NoticeModel>, NoticeData) {
         let code = error_code_for_kind(&error.kind);
-        let notice_id = format!("model-error:{}:{}", event.session_id, chain_id(error));
+        let chain = chain_id_for(event, error);
         let model_name = error.model.clone().or_else(|| event.source.model.clone());
+        let model_key = model_name.clone().unwrap_or_else(|| "model".into());
+        let turn_key = event.turn_id.clone().unwrap_or_else(|| "current".into());
+        let reason_key = match error
+            .code
+            .clone()
+            .or_else(|| error.native_code.clone())
+            .map(|code| code.to_ascii_lowercase())
+            .unwrap_or_else(|| error.kind.clone())
+        {
+            kind if kind == "agent_blocked" => "blocked".to_string(),
+            kind if kind == "agent_unavailable" => "unavailable".to_string(),
+            kind if kind == "agent_exited" => "exited".to_string(),
+            kind => kind,
+        };
+        let notice_id = match code {
+            "context.too_long" => {
+                format!(
+                    "context-too-long:{}:{turn_key}:{model_key}",
+                    event.session_id
+                )
+            }
+            "model.auth_failed" => {
+                format!("model-auth:{}:{model_key}:{reason_key}", event.session_id)
+            }
+            "model.quota_exhausted" => format!(
+                "quota:{}:{model_key}:{}",
+                event.session_id,
+                error.scope.as_deref().unwrap_or("turn")
+            ),
+            "agent.exited" => format!("agent-exit:{}:{turn_key}", event.session_id),
+            "agent.abnormal" => format!(
+                "agent-abnormal:{}:{turn_key}:{reason_key}",
+                event.session_id
+            ),
+            _ => format!("model-error:{}:{chain}", event.session_id),
+        };
         let model = model_name.clone().map(|name| NoticeModel {
             model: name.clone(),
             display_name: Some(name.clone()),
@@ -317,8 +409,16 @@ impl NoticeState {
             exit_code: error.exit_code,
             signal: error.signal.clone(),
             reason: error.code.clone(),
-            provider: None,
+            provider: error.provider.clone(),
             scope: error.scope.clone(),
+            tokens: error
+                .context
+                .as_ref()
+                .and_then(|context| context.tokens_used),
+            context_window: error
+                .context
+                .as_ref()
+                .and_then(|context| context.context_window),
             ..Default::default()
         };
         (code.into(), notice_id, model, data)
@@ -332,19 +432,36 @@ impl NoticeState {
         let Some(error_id) = error_id else {
             return Vec::new();
         };
-        let notice_id = format!("model-error:{}:{}", event.session_id, error_id);
-        let Some(existing) = self.records.get(&notice_id).cloned() else {
-            return Vec::new();
-        };
-        let mut resolved = existing;
-        if resolved.lifecycle.rank() <= NoticeLifecycle::Resolved.rank() {
-            resolved.lifecycle = NoticeLifecycle::Resolved;
-            resolved.in_transcript = false;
-            resolved.counts_as_unread = false;
-            resolved.updated_at = event.timestamp;
-            resolved.source_event_id = Some(event.event_id.clone());
+        let matching: Vec<String> = self
+            .records
+            .values()
+            .filter(|record| {
+                record
+                    .links
+                    .as_ref()
+                    .and_then(|links| links.error_id.as_deref())
+                    == Some(error_id)
+                    || record.notice_id == format!("model-error:{}:{error_id}", event.session_id)
+                    || record.notice_id.ends_with(&format!(":{error_id}"))
+            })
+            .map(|record| record.notice_id.clone())
+            .collect();
+        let mut out = Vec::new();
+        for notice_id in matching {
+            let Some(existing) = self.records.get(&notice_id).cloned() else {
+                continue;
+            };
+            let mut resolved = existing;
+            if resolved.lifecycle.rank() <= NoticeLifecycle::Resolved.rank() {
+                resolved.lifecycle = NoticeLifecycle::Resolved;
+                resolved.in_transcript = false;
+                resolved.counts_as_unread = false;
+                resolved.updated_at = event.timestamp;
+                resolved.source_event_id = Some(event.event_id.clone());
+                out.push(self.upsert(resolved));
+            }
         }
-        vec![self.upsert(resolved)]
+        out
     }
 
     pub(super) fn on_rate_limit(
@@ -380,13 +497,18 @@ impl NoticeState {
         let resolved = limit.allowed == Some(true)
             && limit.at_limit != Some(true)
             && limit.status.as_deref() != Some("rejected");
-        if resolved && let Some(existing) = self.records.get(&notice_id).cloned() {
-            let mut next = existing;
-            next.lifecycle = NoticeLifecycle::Resolved;
-            next.in_transcript = false;
-            next.counts_as_unread = false;
-            next.updated_at = event.timestamp;
-            return vec![self.upsert(next)];
+        if resolved {
+            if let Some(existing) = self.records.get(&notice_id).cloned() {
+                let mut next = existing;
+                next.lifecycle = NoticeLifecycle::Resolved;
+                next.in_transcript = false;
+                next.counts_as_unread = false;
+                next.updated_at = event.timestamp;
+                return vec![self.upsert(next)];
+            }
+            // An allowed snapshot with no prior warning is a no-op, not a
+            // brand-new warning notice.
+            return Vec::new();
         }
         let retry_after_sec = limit.retry_after_ms.map(|ms| (ms / 1000).max(0));
         let data = NoticeData {
@@ -479,6 +601,23 @@ pub fn chain_id(error: &ErrorRecord) -> String {
     format!("modelerr:{}:{}", error.kind, error.kind)
 }
 
+fn chain_id_for(event: &BerryEvent, error: &ErrorRecord) -> String {
+    if error
+        .error_chain_id
+        .as_ref()
+        .is_some_and(|id| !id.is_empty())
+        || !error.id.is_empty()
+    {
+        return chain_id(error);
+    }
+    format!(
+        "modelerr:{}:{}:{}",
+        event.turn_id.as_deref().unwrap_or("turn"),
+        error.source.as_deref().unwrap_or("unknown"),
+        error.kind
+    )
+}
+
 fn error_code_for_kind(kind: &str) -> &'static str {
     match kind {
         "context_length" => "context.too_long",
@@ -544,6 +683,11 @@ fn error_terminal_message(model: &Option<NoticeModel>, data: &NoticeData) -> Str
                 .map(|v| v.to_string())
                 .unwrap_or_else(|| "?".into())
         ),
+        "auth" => format!("Model {model} authentication failed"),
+        "usage_limit" => format!("Usage limit reached on {model}"),
+        "agent_blocked" | "agent_abnormal" | "agent_unavailable" | "agent_exited" => {
+            format!("Agent abnormal: {kind}")
+        }
         _ => format!("Model {model} failed: {kind}"),
     };
     if kind != "context_length" {

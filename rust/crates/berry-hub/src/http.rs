@@ -25,9 +25,8 @@ use crate::error::ApiError;
 pub(crate) use crate::machines_http::MachineResponse;
 pub(crate) use crate::messages_http::next_turn_identity;
 pub(crate) use crate::sessions_http::{
-    MAX_SESSION_TITLE_CHARS, append_title_changed_event, decorate_session_dto_for_caller,
-    fetch_session_for_caller, initial_read_version, maybe_auto_title, reader_key,
-    unread_content_count,
+    MAX_SESSION_TITLE_CHARS, decorate_session_dto_for_caller, fetch_session_for_caller,
+    initial_read_version, maybe_auto_title, reader_key, unread_content_count,
 };
 use crate::state::{ActiveTurn, AppState, CommandMeta, RunnerHandle, now_ms};
 use crate::ws_util::notification;
@@ -960,17 +959,31 @@ pub(crate) async fn dispatch_prompt_in(
         .as_deref()
         .map(str::trim)
         .filter(|m| !m.is_empty());
-    let machine_online = match machine_id {
-        Some(machine_id) => state.runners.read().await.contains_key(machine_id),
-        None => false,
-    };
-    let online_runner = if machine_id.is_some() && !machine_online {
-        // Offline: durable queue, handed over on the machine's next hello.
-        None
-    } else {
-        // Online (or no machine): namespace and agent checks still apply and
-        // a mismatch stays 409 runner_unavailable / agent_unsupported.
-        Some(runner_for_session(state, &session).await?.1)
+    let online_runner = match machine_id {
+        // No machine assigned: there is nowhere for this prompt to run or
+        // wait — refuse it the same way runner_for_session always has.
+        None => {
+            return Err(ApiError::conflict(
+                "runner_unavailable",
+                "session has no machine assigned",
+            ));
+        }
+        Some(machine_id) if !state.runners.read().await.contains_key(machine_id) => {
+            // Offline: durable queue, handed over on the machine's next hello.
+            None
+        }
+        Some(machine_id) => {
+            // Online: namespace and agent checks still apply and a mismatch
+            // stays 409 runner_unavailable / agent_unsupported. If the runner
+            // disappears while we resolve its handle (disconnect cleanup in
+            // flight), this prompt takes the offline queue path instead of
+            // surfacing a spurious 409.
+            match runner_for_session(state, &session).await {
+                Ok((_, runner)) => Some(runner),
+                Err(_) if !state.runners.read().await.contains_key(machine_id) => None,
+                Err(err) => return Err(err),
+            }
+        }
     };
     // A runner that came back but has not said yet that its offline spool
     // is drained takes no prompt now either: what it did while apart is still
