@@ -1300,4 +1300,19 @@ describe('core facade singleton helpers', () => {
         }
         expect(getDefaultCoreFacade()).toBeNull() // jsdom default URL has no ?core=rust
     })
+
+    it('routes POST /api/notices/:id/ack to POST /api/v1/notices/:id/ack', async () => {
+        const base = sessionHandler()
+        const h = createHarness((req) => {
+            if (req.method === 'POST' && req.path === '/api/v1/notices/n-42/ack') {
+                return { status: 200, body: { ok: true, noticeId: 'n-42', ackedAt: 1_798_610_000_000 } }
+            }
+            return base(req)
+        })
+        const res = await call(h.facade, 'POST', '/api/notices/n-42/ack')
+        expect(res.status).toBe(200)
+        expect(res.json).toEqual({ ok: true, noticeId: 'n-42', ackedAt: 1_798_610_000_000 })
+        const hit = h.requests.find((r) => r.path === '/api/v1/notices/n-42/ack')
+        expect(hit?.method).toBe('POST')
+    })
 })

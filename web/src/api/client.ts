@@ -1324,6 +1324,13 @@ export class ApiClient extends ApiClientActions {
         })
     }
 
+    async ackNotice(noticeId: string): Promise<{ ok: boolean; noticeId: string; ackedAt: number }> {
+        return await this.request(`/api/notices/${encodeURIComponent(noticeId)}/ack`, {
+            method: 'POST',
+            body: JSON.stringify({})
+        })
+    }
+
     async fetchGeminiToken(): Promise<{
         allowed: boolean
         apiKey?: string

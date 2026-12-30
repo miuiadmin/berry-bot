@@ -667,6 +667,20 @@ export const routes: RouteDef[] = [
             return { body: { ok: true } }
         }
     },
+    {
+        method: 'POST',
+        pattern: /^\/api\/notices\/([^/]+)\/ack$/,
+        name: 'ackNotice',
+        handler: async (ctx) => {
+            const noticeId = decodeSegment(ctx.params[0])
+            const body = await coreRequest(
+                ctx,
+                'POST',
+                `/api/v1/notices/${encodeURIComponent(noticeId)}/ack`,
+            )
+            return { body }
+        }
+    },
     // W1.6 session creation / model discovery / session setters.
     ...sessionRoutes,
     // Session tasks (C-06, H-14): the hub's scheduler behind the old routes.

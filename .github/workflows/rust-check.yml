@@ -43,6 +43,7 @@ jobs:
                     --health-retries=30
         env:
             BERRY_TEST_MYSQL_URL: mysql://root:root@127.0.0.1:33307/berry_test
+            BERRY_CHECK_STRICT_CLIPPY: "1"
         steps:
             - uses: actions/checkout@v4
               with:
