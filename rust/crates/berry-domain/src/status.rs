@@ -68,10 +68,10 @@ impl SessionStatusState {
             self.session_id = Some(event.session_id.clone());
         }
         if let Some(epoch) = event.epoch {
-            if let Some(current) = self.epoch {
-                if epoch > current {
-                    self.reset();
-                }
+            if let Some(current) = self.epoch
+                && epoch > current
+            {
+                self.reset();
             }
             self.epoch = Some(epoch);
         }
@@ -204,18 +204,19 @@ impl SessionStatusState {
                 self.usage = Some(merged);
             }
             P::SessionTasksChanged {
-                task_id, reason, ..
+                task_id: Some(id),
+                reason,
+                ..
             } => {
-                if let Some(id) = task_id {
-                    let entry = self.scheduled_tasks.entry(id.clone()).or_insert_with(|| {
-                        ScheduledTaskView {
+                let entry =
+                    self.scheduled_tasks
+                        .entry(id.clone())
+                        .or_insert_with(|| ScheduledTaskView {
                             task_id: id.clone(),
                             ..Default::default()
-                        }
-                    });
-                    if reason.is_some() {
-                        entry.status = reason.clone();
-                    }
+                        });
+                if reason.is_some() {
+                    entry.status = reason.clone();
                 }
             }
             // Direct notice events are classified by the notice registry;
@@ -279,15 +280,14 @@ impl SessionStatusState {
                 // A finished task never remains "needs user action".
                 merged.needs_user_action = Some(false);
             }
-            "background.updated" => {
+            "background.updated"
                 // A later active update resolves an earlier attention flag
                 // unless the update explicitly keeps it.
                 if incoming.needs_user_action != Some(true)
                     && matches!(merged.status.as_str(), "running" | "monitoring")
-                {
+                => {
                     merged.needs_user_action = Some(false);
                 }
-            }
             _ => {}
         }
         self.background.insert(task_id, merged);
@@ -494,16 +494,15 @@ fn build_status_line(
         params: Some(json!({ "activity": activity })),
         ..Default::default()
     });
-    if let Some(phase) = summary.phase.as_deref() {
-        if activity != "awaiting_human"
-            || phase != "awaiting_approval" && phase != "awaiting_answer"
-        {
-            line.push(StatusLineSegment {
-                kind: "phase".into(),
-                params: Some(json!({ "phase": phase })),
-                ..Default::default()
-            });
-        }
+    if let Some(phase) = summary.phase.as_deref()
+        && (activity != "awaiting_human"
+            || phase != "awaiting_approval" && phase != "awaiting_answer")
+    {
+        line.push(StatusLineSegment {
+            kind: "phase".into(),
+            params: Some(json!({ "phase": phase })),
+            ..Default::default()
+        });
     }
     if let Some(progress) = &summary.goal_progress {
         line.push(StatusLineSegment {
@@ -587,16 +586,16 @@ fn build_status_line(
             ..Default::default()
         });
     }
-    if let Some(wait) = prompt_wait {
-        if wait.waiting {
-            line.push(StatusLineSegment {
-                kind: "wait".into(),
-                count: Some(1),
-                code: Some("prompt".into()),
-                params: Some(json!({ "reason": wait.reason })),
-                ..Default::default()
-            });
-        }
+    if let Some(wait) = prompt_wait
+        && wait.waiting
+    {
+        line.push(StatusLineSegment {
+            kind: "wait".into(),
+            count: Some(1),
+            code: Some("prompt".into()),
+            params: Some(json!({ "reason": wait.reason })),
+            ..Default::default()
+        });
     }
     if let Some(percent) = summary.context_percent {
         let severity = if percent >= 100 {
@@ -903,14 +902,14 @@ fn goal_progress(goal: &GoalRecord) -> Option<berry_protocol::GoalProgress> {
     if !matches!(goal.status, GoalStatus::Active) {
         return None;
     }
-    if let (Some(current), Some(total)) = (goal.rounds_started, goal.max_rounds) {
-        if total > 0 {
-            return Some(berry_protocol::GoalProgress {
-                current: current.clamp(0, total),
-                total,
-                unit: "rounds".into(),
-            });
-        }
+    if let (Some(current), Some(total)) = (goal.rounds_started, goal.max_rounds)
+        && total > 0
+    {
+        return Some(berry_protocol::GoalProgress {
+            current: current.clamp(0, total),
+            total,
+            unit: "rounds".into(),
+        });
     }
     None
 }

@@ -144,12 +144,11 @@ impl SessionStateProjection {
                 if let Some(interaction) = config.interaction_mode.as_ref() {
                     info.interaction_mode = Some(interaction.clone());
                 }
-                if let Some(model) = config.model.as_ref() {
-                    if let Some(turn) = self.active_turn.as_mut() {
-                        if turn.model.is_none() {
-                            turn.model = Some(model.clone());
-                        }
-                    }
+                if let Some(model) = config.model.as_ref()
+                    && let Some(turn) = self.active_turn.as_mut()
+                    && turn.model.is_none()
+                {
+                    turn.model = Some(model.clone());
                 }
             }
             SessionCommandsChanged { catalog } => {
@@ -1335,34 +1334,36 @@ mod status_summary_tests {
 
     #[test]
     fn status_summary_counts_running_and_waiting_and_dedupes_subagent_mirror() {
-        let mut projection = SessionStateProjection::default();
-        projection.background = vec![
-            BackgroundTaskRecord {
-                task_id: "bg-1".into(),
-                kind: "command".into(),
+        let projection = SessionStateProjection {
+            background: vec![
+                BackgroundTaskRecord {
+                    task_id: "bg-1".into(),
+                    kind: "command".into(),
+                    status: "running".into(),
+                    ..Default::default()
+                },
+                BackgroundTaskRecord {
+                    task_id: "bg-2".into(),
+                    kind: "monitor".into(),
+                    status: "running".into(),
+                    needs_user_action: Some(true),
+                    ..Default::default()
+                },
+                BackgroundTaskRecord {
+                    task_id: "sub-1".into(),
+                    kind: "subagent".into(),
+                    status: "running".into(),
+                    ..Default::default()
+                },
+            ],
+            subagents: vec![SubagentRecord {
+                agent_id: "sub-1".into(),
                 status: "running".into(),
+                title: Some("Review".into()),
                 ..Default::default()
-            },
-            BackgroundTaskRecord {
-                task_id: "bg-2".into(),
-                kind: "monitor".into(),
-                status: "running".into(),
-                needs_user_action: Some(true),
-                ..Default::default()
-            },
-            BackgroundTaskRecord {
-                task_id: "sub-1".into(),
-                kind: "subagent".into(),
-                status: "running".into(),
-                ..Default::default()
-            },
-        ];
-        projection.subagents = vec![SubagentRecord {
-            agent_id: "sub-1".into(),
-            status: "running".into(),
-            title: Some("Review".into()),
+            }],
             ..Default::default()
-        }];
+        };
         let summary = status_summary(&projection);
         assert_eq!(summary.background_running, 1);
         assert_eq!(summary.background_waiting, 1);

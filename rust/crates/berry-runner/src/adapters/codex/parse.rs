@@ -78,8 +78,6 @@ pub(crate) fn extract_thread_id(params: &Value) -> Option<String> {
     })
 }
 
-/// Record thread/turn scope carried by a notification.
-
 pub(crate) fn normalize_item_type(raw: &str) -> String {
     raw.chars()
         .filter(|c| !c.is_whitespace() && *c != '_' && *c != '-')

@@ -2403,7 +2403,7 @@ async fn the_runner_answers_a_collect_and_takes_the_launch_with_the_prompt() {
     // The machine says it can hand its setup up, and the answer is shaped as
     // the hub reads it: a status, and only the keys it was asked for (a
     // variable nobody sets is left out, not sent blank).
-    assert_eq!(
+    assert!(
         result
             .hello
             .as_ref()
@@ -2411,8 +2411,7 @@ async fn the_runner_answers_a_collect_and_takes_the_launch_with_the_prompt() {
             .capabilities
             .as_ref()
             .unwrap()
-            .model_setup,
-        true
+            .model_setup
     );
     assert!(answer["claude"]["status"].is_string(), "{answer}");
     assert!(

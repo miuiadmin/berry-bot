@@ -107,9 +107,7 @@ impl NoticeState {
             code: code.into(),
             category: spec.family,
             topic: spec.topic,
-            severity: if rejected {
-                Severity::Warning
-            } else if in_transcript {
+            severity: if rejected || in_transcript {
                 Severity::Warning
             } else {
                 Severity::Info
@@ -382,15 +380,13 @@ impl NoticeState {
         let resolved = limit.allowed == Some(true)
             && limit.at_limit != Some(true)
             && limit.status.as_deref() != Some("rejected");
-        if resolved {
-            if let Some(existing) = self.records.get(&notice_id).cloned() {
-                let mut next = existing;
-                next.lifecycle = NoticeLifecycle::Resolved;
-                next.in_transcript = false;
-                next.counts_as_unread = false;
-                next.updated_at = event.timestamp;
-                return vec![self.upsert(next)];
-            }
+        if resolved && let Some(existing) = self.records.get(&notice_id).cloned() {
+            let mut next = existing;
+            next.lifecycle = NoticeLifecycle::Resolved;
+            next.in_transcript = false;
+            next.counts_as_unread = false;
+            next.updated_at = event.timestamp;
+            return vec![self.upsert(next)];
         }
         let retry_after_sec = limit.retry_after_ms.map(|ms| (ms / 1000).max(0));
         let data = NoticeData {

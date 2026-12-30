@@ -115,6 +115,7 @@ impl Store {
     /// version the caller observed — a read that never saw a newer manual
     /// choice cannot erase it. `version` is an opaque counter, one step per
     /// change, so a hub answer always tells the client the exact next version.
+    #[allow(clippy::too_many_arguments)]
     pub async fn ack_read_state(
         &self,
         session_id: &str,

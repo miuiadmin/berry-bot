@@ -124,83 +124,6 @@ pub fn session_in_progress_json(summary_json: &str, now: i64) -> Result<String, 
     serde_json::to_string(&flags).map_err(|err| err.to_string())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sort_sessions_json_orders_like_the_golden() {
-        let rows = json!([
-            {"id": "new", "createdAt": 500, "lastUserMessageAt": 500},
-            {"id": "project", "createdAt": 200, "pinned": true},
-            {"id": "global", "createdAt": 100, "globalPinned": true}
-        ]);
-        let sorted: Value =
-            serde_json::from_str(&sort_sessions_json(&rows.to_string(), "summary", false).unwrap())
-                .unwrap();
-        let ids: Vec<&str> = sorted
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|row| row["id"].as_str().unwrap())
-            .collect();
-        assert_eq!(ids, vec!["global", "project", "new"]);
-
-        let rows = json!([
-            {"id": "live", "active": true, "lastUserMessageAt": 100},
-            {"id": "stopped", "active": false, "lastUserMessageAt": 500}
-        ]);
-        let sorted: Value = serde_json::from_str(
-            &sort_sessions_json(&rows.to_string(), "last-message", true).unwrap(),
-        )
-        .unwrap();
-        let ids: Vec<&str> = sorted
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|row| row["id"].as_str().unwrap())
-            .collect();
-        assert_eq!(ids, vec!["live", "stopped"]);
-    }
-
-    #[test]
-    fn attention_and_progress_json_match_the_predicates() {
-        let summary = json!({
-            "id": "s", "active": true, "contentRevision": 5000,
-            "readState": {"readRevision": 0, "manualUnread": false},
-            "pendingRequestKinds": ["permission"], "pendingRequestsCount": 1
-        })
-        .to_string();
-        let out: Value = serde_json::from_str(
-            &session_attention_json(&summary, 1000, false, None, false).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(out["unread"], true);
-        assert_eq!(out["attention"], "permission");
-
-        let flags: Value =
-            serde_json::from_str(&session_in_progress_json(&summary, 10_000).unwrap()).unwrap();
-        assert_eq!(flags["foregroundThinking"], false);
-        assert_eq!(flags["pinnedAll"], true);
-        assert_eq!(flags["pinnedJobs"], false);
-
-        assert_eq!(session_job_state_json(&summary, None).unwrap(), None);
-        let with_job = json!({
-            "id": "j", "attachedJob": {"status": "running", "heartbeatAt": 10_000 - 60_000}
-        })
-        .to_string();
-        assert_eq!(
-            session_job_state_json(&with_job, Some(10_000)).unwrap(),
-            Some("live")
-        );
-        assert_eq!(
-            attached_job_claim_json("null", Some(10_000)).unwrap(),
-            Some("none")
-        );
-        assert_eq!(attached_job_claim_json("", None).unwrap(), None);
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Sidebar list rules (K1-2: session_list)
 // ---------------------------------------------------------------------------
@@ -355,4 +278,81 @@ pub fn group_session_machines_json(groups_json: &str) -> Result<String, String> 
         serde_json::from_str(groups_json).map_err(|err| format!("session groups: {err}"))?;
     let machines = group_session_machines(&groups);
     serde_json::to_string(&machines).map_err(|err| err.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sort_sessions_json_orders_like_the_golden() {
+        let rows = json!([
+            {"id": "new", "createdAt": 500, "lastUserMessageAt": 500},
+            {"id": "project", "createdAt": 200, "pinned": true},
+            {"id": "global", "createdAt": 100, "globalPinned": true}
+        ]);
+        let sorted: Value =
+            serde_json::from_str(&sort_sessions_json(&rows.to_string(), "summary", false).unwrap())
+                .unwrap();
+        let ids: Vec<&str> = sorted
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, vec!["global", "project", "new"]);
+
+        let rows = json!([
+            {"id": "live", "active": true, "lastUserMessageAt": 100},
+            {"id": "stopped", "active": false, "lastUserMessageAt": 500}
+        ]);
+        let sorted: Value = serde_json::from_str(
+            &sort_sessions_json(&rows.to_string(), "last-message", true).unwrap(),
+        )
+        .unwrap();
+        let ids: Vec<&str> = sorted
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, vec!["live", "stopped"]);
+    }
+
+    #[test]
+    fn attention_and_progress_json_match_the_predicates() {
+        let summary = json!({
+            "id": "s", "active": true, "contentRevision": 5000,
+            "readState": {"readRevision": 0, "manualUnread": false},
+            "pendingRequestKinds": ["permission"], "pendingRequestsCount": 1
+        })
+        .to_string();
+        let out: Value = serde_json::from_str(
+            &session_attention_json(&summary, 1000, false, None, false).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(out["unread"], true);
+        assert_eq!(out["attention"], "permission");
+
+        let flags: Value =
+            serde_json::from_str(&session_in_progress_json(&summary, 10_000).unwrap()).unwrap();
+        assert_eq!(flags["foregroundThinking"], false);
+        assert_eq!(flags["pinnedAll"], true);
+        assert_eq!(flags["pinnedJobs"], false);
+
+        assert_eq!(session_job_state_json(&summary, None).unwrap(), None);
+        let with_job = json!({
+            "id": "j", "attachedJob": {"status": "running", "heartbeatAt": 10_000 - 60_000}
+        })
+        .to_string();
+        assert_eq!(
+            session_job_state_json(&with_job, Some(10_000)).unwrap(),
+            Some("live")
+        );
+        assert_eq!(
+            attached_job_claim_json("null", Some(10_000)).unwrap(),
+            Some("none")
+        );
+        assert_eq!(attached_job_claim_json("", None).unwrap(), None);
+    }
 }

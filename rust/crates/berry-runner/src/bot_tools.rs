@@ -973,13 +973,13 @@ fn format_ask(ask: &Value) -> String {
             })
             .collect();
         out.push_str(&format!("\n  options: {}", labels.join("  ")));
-        if let Some(recommended) = ask.get("recommended").and_then(Value::as_i64) {
-            if let Some(option) = options.get(recommended as usize) {
-                out.push_str(&format!(
-                    "\n  recommended: ({recommended}) {}",
-                    option.get("label").and_then(Value::as_str).unwrap_or("")
-                ));
-            }
+        if let Some(recommended) = ask.get("recommended").and_then(Value::as_i64)
+            && let Some(option) = options.get(recommended as usize)
+        {
+            out.push_str(&format!(
+                "\n  recommended: ({recommended}) {}",
+                option.get("label").and_then(Value::as_str).unwrap_or("")
+            ));
         }
     }
     out
@@ -1105,7 +1105,7 @@ async fn bot_item(bridge: &BotBridge, arguments: &Value) -> Result<String, Strin
             }
             if action == "done" {
                 body.insert("status".into(), json!("done"));
-            } else if body.len() == 0 {
+            } else if body.is_empty() {
                 return Err(
                     "action=set needs at least one of title, detail, status, workerSessionId, snoozeUntil".into(),
                 );
@@ -1289,7 +1289,7 @@ async fn bot_item(bridge: &BotBridge, arguments: &Value) -> Result<String, Strin
             }
             for event in &events {
                 let when = number_of(event, "createdAt")
-                    .map(|at| iso_utc(at))
+                    .map(iso_utc)
                     .unwrap_or_default();
                 out.push_str(&format!(
                     "\n    {when} {} by {}: {}",

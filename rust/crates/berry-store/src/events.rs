@@ -296,7 +296,7 @@ async fn append_events_in_tx(
                 let turn_id = event
                     .turn_id
                     .as_deref()
-                    .or_else(|| event.source.native_turn_id.as_deref())
+                    .or(event.source.native_turn_id.as_deref())
                     .map(str::trim)
                     .filter(|id| !id.is_empty());
                 if let Some(turn_id) = turn_id {
@@ -316,7 +316,7 @@ async fn append_events_in_tx(
                 let ended = event
                     .turn_id
                     .as_deref()
-                    .or_else(|| event.source.native_turn_id.as_deref())
+                    .or(event.source.native_turn_id.as_deref())
                     .map(str::trim)
                     .filter(|id| !id.is_empty());
                 // A superseded turn's late end must not clear the newer one:
@@ -704,6 +704,7 @@ impl Store {
         Ok(count)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn list_transcript_events_by_seq(
         &self,
         session_id: &str,

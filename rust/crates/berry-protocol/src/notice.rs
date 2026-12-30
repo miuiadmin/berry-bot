@@ -282,9 +282,9 @@ impl NoticeRecord {
         if incoming.model.is_some() {
             self.model = incoming.model.clone();
         }
-        if incoming.links.is_some() {
+        if let Some(incoming_links) = &incoming.links {
             let mut links = self.links.take().unwrap_or_default();
-            merge_links(&mut links, incoming.links.as_ref().unwrap());
+            merge_links(&mut links, incoming_links);
             self.links = Some(links);
         }
         if incoming.data.is_some() {

@@ -560,12 +560,11 @@ impl ReceiptTracker {
                                     })
                                 }
                             }
-                        } else if matches!(found, Some(SessionReceiptOutcome::Canceled)) {
-                            found
                         } else if matches!(
                             found,
                             Some(
-                                SessionReceiptOutcome::Replied { .. }
+                                SessionReceiptOutcome::Canceled
+                                    | SessionReceiptOutcome::Replied { .. }
                                     | SessionReceiptOutcome::NoReply
                             )
                         ) && self.idle_after_reading(
@@ -667,15 +666,14 @@ impl ReceiptTracker {
             .set_session_receipt_state(receipt_id, state_name, None, delivered_at)
             .await
             .map_err(ApiError::from_store)?;
-        if done {
-            if let Some(receipt) = state
+        if done
+            && let Some(receipt) = state
                 .store
                 .get_session_receipt(receipt_id)
                 .await
                 .map_err(ApiError::from_store)?
-            {
-                self.untrack(&receipt.child_session_id, receipt_id);
-            }
+        {
+            self.untrack(&receipt.child_session_id, receipt_id);
         }
         Ok(())
     }

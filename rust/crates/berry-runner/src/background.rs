@@ -696,18 +696,16 @@ impl BackgroundState {
             task.confidence = Some("strong".to_string());
             let out = self.updated(task);
             // Drop the placeholder entry if it was tracked under the call id.
-            if native_id != call_id {
-                if self.tasks.remove(call_id).is_some() {
-                    let mut out = out;
-                    out.push(
-                        AdapterEvent::new(BerryEventPayload::BackgroundLost {
-                            task_id: call_id.to_string(),
-                            reason: Some("promoted".to_string()),
-                        })
-                        .with_item(call_id.to_string()),
-                    );
-                    return out;
-                }
+            if native_id != call_id && self.tasks.remove(call_id).is_some() {
+                let mut out = out;
+                out.push(
+                    AdapterEvent::new(BerryEventPayload::BackgroundLost {
+                        task_id: call_id.to_string(),
+                        reason: Some("promoted".to_string()),
+                    })
+                    .with_item(call_id.to_string()),
+                );
+                return out;
             }
             return out;
         }

@@ -88,7 +88,7 @@ impl Store {
         let mut cursor = EventCursor::new(session.epoch, cp.through_seq);
         loop {
             let page = self
-                .list_events(session_id, Some(cursor.clone()), REBUILD_BATCH_LIMIT)
+                .list_events(session_id, Some(cursor), REBUILD_BATCH_LIMIT)
                 .await?;
             if page.events.is_empty() {
                 break;

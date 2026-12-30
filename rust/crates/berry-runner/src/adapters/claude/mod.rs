@@ -183,6 +183,7 @@ pub use crate::claude_interactions::{
 
 /// Every ending without picks: drop the waiter, say the question cancelled,
 /// and deny the call so the CLI reports it unanswered instead of hanging.
+#[allow(clippy::too_many_arguments)]
 async fn deny_claude_question(
     broker: &crate::question::QuestionBroker,
     session_id: &str,
@@ -843,7 +844,7 @@ impl ClaudeAdapter {
                                             );
                                             let handle = spawn_claude_permission(
                                                 permission,
-                                                &ctx,
+                                                ctx,
                                                 events.clone(),
                                                 stdin,
                                                 request_cancel,
@@ -898,13 +899,12 @@ impl ClaudeAdapter {
                                 }
                                 if state.usage_baseline_dirty {
                                     state.usage_baseline_dirty = false;
-                                    if let Some(scratch) = &ctx.scratch {
-                                        if let Ok(value) =
+                                    if let Some(scratch) = &ctx.scratch
+                                        && let Ok(value) =
                                             serde_json::to_value(&state.usage_baseline)
                                         {
                                             scratch.set(CLAUDE_USAGE_BASELINE_KEY, value);
                                         }
-                                    }
                                 }
                             }
                             // The reply is in. On an input that stays open the CLI

@@ -1061,8 +1061,10 @@ impl NoticeState {
         let cleared_now = cleared.unwrap_or(title.is_empty());
         let applied_now = applied.unwrap_or(true);
         let locked_now = locked.unwrap_or(false);
-        let mut links = NoticeLinks::default();
-        links.request_id = rename_id.map(str::to_string);
+        let links = NoticeLinks {
+            request_id: rename_id.map(str::to_string),
+            ..Default::default()
+        };
         let record = NoticeRecord {
             notice_id,
             code: "session.title.changed".into(),
@@ -1591,17 +1593,14 @@ mod tests {
     #[test]
     fn rate_limit_allowed_at_limit_stays_warning_and_later_allowed_resolves() {
         let mut state = NoticeState::new();
-        let make = |allowed: bool, at_limit: bool, status: &str| {
-            let record = RateLimitRecord {
-                status: Some(status.into()),
-                limit_type: Some("five_hour".into()),
-                resets_at: Some(1000),
-                allowed: Some(allowed),
-                at_limit: Some(at_limit),
-                model: Some("glm-5.4".into()),
-                ..Default::default()
-            };
-            record
+        let make = |allowed: bool, at_limit: bool, status: &str| RateLimitRecord {
+            status: Some(status.into()),
+            limit_type: Some("five_hour".into()),
+            resets_at: Some(1000),
+            allowed: Some(allowed),
+            at_limit: Some(at_limit),
+            model: Some("glm-5.4".into()),
+            ..Default::default()
         };
         let warning = state.apply_event(&ev(
             BerryEventPayload::UsageRateLimit {

@@ -243,9 +243,8 @@ pub(crate) async fn update_item(
         }
     }
     if let Some(worker) = &req.worker_session_id {
-        match worker.as_deref() {
-            Some(worker) => require_worker(&state, &bot, worker).await?,
-            None => {}
+        if let Some(worker) = worker.as_deref() {
+            require_worker(&state, &bot, worker).await?
         }
         patch.worker_session_id = Some(worker.clone());
     }
@@ -460,13 +459,15 @@ pub(crate) async fn comment_item(
         .map(str::to_string);
     let patch = BotItemPatch {
         status: reopened.then(|| "working".to_string()),
-        ask: (answered || reopened).then(|| None),
+        ask: (answered || reopened).then_some(None),
         snoozed_until: reopened.then_some(None),
         event: Some(NewBotItemEvent {
-            kind: (answered || reopened)
-                .then_some("answered")
-                .unwrap_or("comment")
-                .to_string(),
+            kind: if answered || reopened {
+                "answered"
+            } else {
+                "comment"
+            }
+            .to_string(),
             actor: actor.to_string(),
             text: text.to_string(),
             created_at: None,

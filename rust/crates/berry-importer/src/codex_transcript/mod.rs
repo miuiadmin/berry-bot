@@ -818,6 +818,7 @@ enum EntrySource {
 }
 
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 enum Entry {
     UserMessage {
         source: EntrySource,

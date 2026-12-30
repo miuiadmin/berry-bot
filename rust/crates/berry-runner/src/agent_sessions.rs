@@ -62,7 +62,7 @@ pub fn list(
         "pi" => pi_logs(config),
         other => return Err(unsupported(other)),
     };
-    logs.sort_by(|a, b| b.modified_at.cmp(&a.modified_at));
+    logs.sort_by_key(|log| std::cmp::Reverse(log.modified_at));
     logs.truncate(MAX_SESSIONS);
     let wanted = cwd.map(str::trim).filter(|cwd| !cwd.is_empty());
     let mut out = Vec::new();
@@ -290,7 +290,7 @@ fn pi_logs(config: &Path) -> Vec<Log> {
 /// The log whose first line names session `id` (Codex's and Pi's files are
 /// found by what they say, not by where they are).
 fn find_by_header(mut logs: Vec<Log>, id: &str) -> Option<Log> {
-    logs.sort_by(|a, b| b.modified_at.cmp(&a.modified_at));
+    logs.sort_by_key(|log| std::cmp::Reverse(log.modified_at));
     logs.into_iter().find(|log| {
         let mut found = false;
         let _ = read(log, HEAD_BYTES, &mut |line| {

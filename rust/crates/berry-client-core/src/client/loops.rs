@@ -808,15 +808,15 @@ impl BerryClientInner {
         let Some(sender) = guard.as_mut() else {
             return;
         };
-        if let Some(namespace) = scope {
-            if let Ok(params) = serde_json::to_value(ClientSubscribeScopeParams {
+        if let Some(namespace) = scope
+            && let Ok(params) = serde_json::to_value(ClientSubscribeScopeParams {
                 scope: "namespace".to_string(),
                 namespace,
-            }) {
-                let _ = sender
-                    .send_notification(methods::CLIENT_SUBSCRIBE, params)
-                    .await;
-            }
+            })
+        {
+            let _ = sender
+                .send_notification(methods::CLIENT_SUBSCRIBE, params)
+                .await;
         }
         if let Some(visible) = visible
             && let Ok(params) = serde_json::to_value(ClientVisibilityParams { visible })

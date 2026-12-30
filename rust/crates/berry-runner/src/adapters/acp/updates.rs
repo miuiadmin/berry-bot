@@ -284,23 +284,23 @@ pub(super) fn handle_session_update(params: &Value, ctx: &ReaderCtx) {
                 .or_else(|| update.get("delta"))
                 .and_then(Value::as_str)
                 .map(String::from);
-            if let (Some(id), Some(summary)) = (id, summary) {
-                if !summary.is_empty() {
-                    let _ = ctx.events.send(
-                        AdapterEvent::new(BerryEventPayload::CompactionSummary {
-                            compaction_id: Some(id.clone()),
-                            summary,
-                            model: None,
-                            provider: None,
-                            usage: None,
-                            max_tokens: None,
-                            shadowed_range: None,
-                            shadowed_seqs: None,
-                            source_command_id: None,
-                        })
-                        .with_item(id),
-                    );
-                }
+            if let (Some(id), Some(summary)) = (id, summary)
+                && !summary.is_empty()
+            {
+                let _ = ctx.events.send(
+                    AdapterEvent::new(BerryEventPayload::CompactionSummary {
+                        compaction_id: Some(id.clone()),
+                        summary,
+                        model: None,
+                        provider: None,
+                        usage: None,
+                        max_tokens: None,
+                        shadowed_range: None,
+                        shadowed_seqs: None,
+                        source_command_id: None,
+                    })
+                    .with_item(id),
+                );
             }
         }
         "session_info_update" => {

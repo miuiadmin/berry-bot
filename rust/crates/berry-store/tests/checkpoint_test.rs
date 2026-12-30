@@ -49,7 +49,7 @@ async fn checkpoint_rebuild_is_incremental_and_converges_to_the_golden_summary()
     let trace = for_ingest(&golden_trace());
 
     // First half: 13 events appended one by one (replay-style backlog).
-    for event in trace[..13].to_vec() {
+    for event in trace[..13].iter().cloned() {
         store
             .append_event(&session.id, event)
             .await

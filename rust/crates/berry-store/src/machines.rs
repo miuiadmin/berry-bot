@@ -115,7 +115,7 @@ impl Store {
         .bind(id)
         .execute(&self.pool)
         .await?;
-        Ok(self.get_machine(id).await?)
+        self.get_machine(id).await
     }
 
     /// Register a machine that has no live runner (the machines of an old

@@ -277,7 +277,6 @@ pub(super) fn handle_turn_completed(
             out.extend(state.diag.resolve());
         }
     }
-    let mut out = out;
     // Adapter handoff: command executions still open when the turn reaches a
     // terminal state become background tasks (Codex has no background terminal
     // inventory in this adapter yet).

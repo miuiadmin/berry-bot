@@ -967,6 +967,7 @@ impl TurnRunner {
     ///   ([`crate::turn_notices`]); a turn waiting on the person is not
     ///   silent, and it never cancels the turn. A turn that ends on anything
     ///   but a text reply is said to have ended, and on what.
+    #[allow(clippy::too_many_arguments)]
     pub async fn run_prompt_with_emitter<F, Fut>(
         &self,
         turn_id: String,

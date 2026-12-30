@@ -528,7 +528,7 @@ async fn next_frame_within(ws: &mut support::Ws) -> AnyFrame {
 /// when the frame is one.
 fn ask_id(frame: &AnyFrame) -> Option<&str> {
     (frame.method.as_deref() == Some("runner.session.state"))
-        .then(|| frame.id.as_deref())
+        .then_some(frame.id.as_deref())
         .flatten()
 }
 

@@ -298,8 +298,10 @@ mod tests {
 
     #[test]
     fn a_hub_held_codex_gateway_plans_a_relay_launch() {
-        let mut snap = Snapshot::default();
-        snap.revision = 4;
+        let mut snap = Snapshot {
+            revision: 4,
+            ..Default::default()
+        };
         snap.sources.push(source("src_a1b2c3d4", true, false));
         snap.models
             .push(model("src_a1b2c3d4", "gpt-6.3-astra", true));

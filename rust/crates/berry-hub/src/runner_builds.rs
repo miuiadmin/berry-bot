@@ -107,7 +107,7 @@ fn looks_executable(bytes: &[u8]) -> bool {
     const MACHO64_BE: [u8; 4] = [0xfe, 0xed, 0xfa, 0xcf];
     const MACHO_FAT: [u8; 4] = [0xca, 0xfe, 0xba, 0xbe];
     const ELF: [u8; 4] = [0x7f, b'E', b'L', b'F'];
-    const WINDOWS: [u8; 2] = [b'M', b'Z'];
+    const WINDOWS: [u8; 2] = *b"MZ";
     if bytes.len() < 4 {
         return false;
     }

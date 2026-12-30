@@ -218,7 +218,7 @@ impl ModelCatalog {
             store,
             cipher,
             public_url: public_url.map(|url| url.trim().trim_end_matches('/').to_string()),
-            token_idle_ms: i64::try_from(RELAY_TOKEN_IDLE_MS).unwrap_or(43_200_000),
+            token_idle_ms: RELAY_TOKEN_IDLE_MS,
             inner: RwLock::new(Arc::new(Snapshot::default())),
             minted: Mutex::new(HashMap::new()),
             reachability: Mutex::new(Reachability::default()),

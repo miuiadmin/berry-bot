@@ -220,6 +220,7 @@ pub struct AppState {
     /// For each session's active turn: the turn id and when its prompt was
     /// sent (the prompt row's `created_at`, read at `turn.started`) — the
     /// prompt start of the hub-side first-live metric (`residual-latency-9`).
+    #[allow(clippy::type_complexity)]
     pub turn_prompt_at: Arc<std::sync::Mutex<HashMap<String, (Option<String>, i64)>>>,
     /// The turn whose first live delta was already noted, by session: the
     /// `turn.first_live` observation is written once per turn, never per delta.
@@ -229,6 +230,7 @@ pub struct AppState {
     /// the request came. The ending of such a turn is told of nowhere —
     /// whoever asked is in the session and knows
     /// ([`crate::queue::turn_stopped_by_client`]).
+    #[allow(clippy::type_complexity)]
     pub client_stopped_turns: Arc<std::sync::Mutex<HashMap<String, (Option<String>, i64)>>>,
     /// Grants with which runners fetch the attachments of the prompts they
     /// were sent, by the hash of the token (in memory; they live minutes).

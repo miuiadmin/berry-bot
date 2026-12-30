@@ -130,9 +130,7 @@ impl AcpAdapter {
             retire_warm(warm);
         }
         let mut map = lock_or_recover(&self.warm);
-        let Some(mut warm) = map.remove(&ctx.session_id) else {
-            return None;
-        };
+        let mut warm = map.remove(&ctx.session_id)?;
         drop(map);
         if warm.fingerprint != fingerprint
             || ctx.native_session_id.as_deref() != Some(warm.native_session_id.as_str())
@@ -946,6 +944,7 @@ pub(super) async fn start_request(
 /// Apply the prompt's model/effort/mode configuration on an open ACP
 /// session and drive the prompt to its outcome. Shared by a fresh process
 /// and a warm dsh process reused from the previous turn.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn drive_acp_prompt(
     flavor: Option<&'static str>,
     ctx: &TurnContext,

@@ -52,7 +52,7 @@ pub(crate) async fn take_back_untaken_prompts(
         if message_id.starts_with(TASK_PROMPT_PREFIX) {
             if let Err(err) = record_prompt_cancelled_as(
                 state,
-                &session_id,
+                session_id,
                 &message_id,
                 local_id.as_deref(),
                 reason,
@@ -63,7 +63,7 @@ pub(crate) async fn take_back_untaken_prompts(
             }
             continue;
         }
-        match take_back_untaken_prompt(state, &session_id, &message_id, local_id.as_deref(), reason)
+        match take_back_untaken_prompt(state, session_id, &message_id, local_id.as_deref(), reason)
             .await
         {
             Ok(true) => {
@@ -84,7 +84,7 @@ pub(crate) async fn take_back_untaken_prompts(
         }
     }
     if handed_back {
-        dispatch_next_queued(state, &session_id).await;
+        dispatch_next_queued(state, session_id).await;
     }
 }
 

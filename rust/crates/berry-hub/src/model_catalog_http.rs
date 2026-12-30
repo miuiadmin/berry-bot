@@ -1096,37 +1096,36 @@ async fn set_session_model(
     // (spawn-per-turn adapters apply it to the next turn either way). Offline
     // runners learn it with the next prompt. Best effort: a send failure never
     // fails the model change that is already persisted.
-    if picked.is_some() || request.effort.is_some() {
-        if let Ok((_, handle)) = crate::http::runner_for_session(&state, &row).await {
-            let command_id = state.gen_id("cmd");
-            let params = SessionConfigCommandParams {
-                command_id: command_id.clone(),
-                session_id: id.clone(),
-                permission_mode: None,
-                interaction_mode: None,
-                model: row
-                    .model
-                    .clone()
-                    .map(|m| m.trim().to_string())
-                    .filter(|m| !m.is_empty()),
-                reasoning_effort: row
-                    .reasoning_effort
-                    .clone()
-                    .or_else(|| crate::http::session_effort_from_metadata(row.metadata.as_ref())),
-            };
-            if let Ok(value) = serde_json::to_value(&params) {
-                let frame =
-                    crate::ws_util::notification(methods::HUB_COMMAND_SESSION_CONFIG, value);
-                match crate::http::send_command_frame(&handle.tx, &frame).await {
-                    Ok(()) => {
-                        crate::http::record_command(&state, &command_id, &id, "session_model").await
-                    }
-                    Err(err) => tracing::warn!(
-                        error = ?err,
-                        session_id = %id,
-                        "failed to push model/effort change to runner"
-                    ),
+    if (picked.is_some() || request.effort.is_some())
+        && let Ok((_, handle)) = crate::http::runner_for_session(&state, &row).await
+    {
+        let command_id = state.gen_id("cmd");
+        let params = SessionConfigCommandParams {
+            command_id: command_id.clone(),
+            session_id: id.clone(),
+            permission_mode: None,
+            interaction_mode: None,
+            model: row
+                .model
+                .clone()
+                .map(|m| m.trim().to_string())
+                .filter(|m| !m.is_empty()),
+            reasoning_effort: row
+                .reasoning_effort
+                .clone()
+                .or_else(|| crate::http::session_effort_from_metadata(row.metadata.as_ref())),
+        };
+        if let Ok(value) = serde_json::to_value(&params) {
+            let frame = crate::ws_util::notification(methods::HUB_COMMAND_SESSION_CONFIG, value);
+            match crate::http::send_command_frame(&handle.tx, &frame).await {
+                Ok(()) => {
+                    crate::http::record_command(&state, &command_id, &id, "session_model").await
                 }
+                Err(err) => tracing::warn!(
+                    error = ?err,
+                    session_id = %id,
+                    "failed to push model/effort change to runner"
+                ),
             }
         }
     }

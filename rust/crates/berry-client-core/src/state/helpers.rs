@@ -699,6 +699,7 @@ pub(super) fn upsert_command_run(commands: &mut Vec<CommandRunRecord>, record: C
     rename_all = "snake_case",
     rename_all_fields = "camelCase"
 )]
+#[allow(clippy::large_enum_variant)]
 pub enum StateChange {
     SessionReset {
         session_id: String,

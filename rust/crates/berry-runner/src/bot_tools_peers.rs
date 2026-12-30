@@ -347,14 +347,14 @@ async fn resolve_peer(bridge: &BotBridge, reference: &str) -> Result<Peer, Strin
         return Err("session id prefix is required".into());
     }
     // A full id is asked of the hub directly.
-    if reference.len() >= 20 && !reference.contains(char::is_whitespace) {
-        if let Ok(found) = bridge
+    if reference.len() >= 20
+        && !reference.contains(char::is_whitespace)
+        && let Ok(found) = bridge
             .get(&format!("/api/v1/sessions/{}", enc(reference)))
             .await
-            && let Some(dto) = found.get("session")
-        {
-            return Ok(peer_of(dto));
-        }
+        && let Some(dto) = found.get("session")
+    {
+        return Ok(peer_of(dto));
     }
     let list = bridge
         .get("/api/v1/sessions?limit=500&archived=all")
@@ -902,16 +902,15 @@ pub(crate) async fn spawn_peer(bridge: &BotBridge, arguments: &Value) -> Result<
     // A worker runs unattended unless the bot said how it should run.
     let mode = arg_text(arguments, "permissionMode")
         .or_else(|| unattended_mode(&agent).map(str::to_string));
-    if let Some(mode) = mode {
-        if let Err(err) = bridge
+    if let Some(mode) = mode
+        && let Err(err) = bridge
             .post(
                 &format!("/api/v1/sessions/{}/mode", enc(&session_id)),
                 json!({"permissionMode": mode}),
             )
             .await
-        {
-            tracing::warn!(error = %err, session_id, "a worker could not be given its permission mode; the machine's default stands");
-        }
+    {
+        tracing::warn!(error = %err, session_id, "a worker could not be given its permission mode; the machine's default stands");
     }
     if let Some(name) = &name
         && let Err(err) = bridge

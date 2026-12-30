@@ -278,7 +278,7 @@ fn read_peer_spawn_defaults(value: &Value) -> Option<PeerSpawnDefaults> {
 /// `peerSpawnDefaults` as put: an agent, a permission mode and a model per
 /// agent, each named shortly, the map not larger than there are flavors.
 fn validate_peer_spawn_defaults(value: &Value) -> Result<Value, ApiError> {
-    let invalid = |what: &str| invalid_setting(&format!("peerSpawnDefaults: {what}"));
+    let invalid = |what: &str| invalid_setting(format!("peerSpawnDefaults: {what}"));
     let Some(obj) = value.as_object() else {
         return Err(invalid("must be an object {agent, permissionMode, models}"));
     };
@@ -325,7 +325,7 @@ fn validate_peer_spawn_defaults(value: &Value) -> Result<Value, ApiError> {
         permission_mode,
         models,
     })
-    .map_err(|err| ApiError::internal(&format!("peerSpawnDefaults could not be written: {err}")))
+    .map_err(|err| ApiError::internal(format!("peerSpawnDefaults could not be written: {err}")))
 }
 
 fn validate_feature_flags(value: &Value) -> Result<Value, ApiError> {

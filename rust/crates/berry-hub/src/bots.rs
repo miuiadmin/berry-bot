@@ -1170,7 +1170,7 @@ pub fn event_arrived(state: &AppState, session_id: &str, event: &BerryEvent) {
         });
         // The projection is written before this runs; what is still open
         // decides whether the session is held up.
-        let blocked = pending_requests(&state, &session_id).await.len() > 0;
+        let blocked = !pending_requests(&state, &session_id).await.is_empty();
         state.receipts.blocked_changed(&session_id, blocked);
         requests_changed(&state, &session_id, raised).await;
     });

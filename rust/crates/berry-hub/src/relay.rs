@@ -292,6 +292,7 @@ pub(crate) fn validate_relay_tail(raw: &str) -> Result<String, &'static str> {
         ["v1" | "v1beta", rest @ ..] => rest,
         other => other,
     };
+    #[allow(clippy::match_like_matches_macro)]
     let allowed = match api_segments {
         ["messages"]
         | ["messages", "count_tokens"]

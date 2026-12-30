@@ -89,7 +89,7 @@ fn expand_home(path: &Path) -> PathBuf {
     if let Some(rest) = text.strip_prefix("~/")
         && let Some(home) = home()
     {
-        return PathBuf::from(home).join(rest);
+        return home.join(rest);
     }
     path.to_path_buf()
 }
@@ -1196,6 +1196,7 @@ enum Want {
 /// `git status --porcelain=v2 --branch`: the branch, every changed file with
 /// its two-letter state (`??` for one Git does not track), and the text as
 /// Git printed it.
+#[allow(clippy::type_complexity)]
 fn git_status(cwd: &Path) -> Result<(Option<String>, Vec<(String, String)>, String), RpcError> {
     let text = run_git(cwd, &["status", "--porcelain=v2", "--branch"])?;
     let mut branch = None;
@@ -1244,6 +1245,7 @@ fn parse_count(raw: &str) -> Option<i64> {
 
 /// `git diff --numstat`: the text Git printed, and by path the lines added
 /// and removed (`None` where Git writes `-`: a binary file).
+#[allow(clippy::type_complexity)]
 fn git_numstat(
     cwd: &Path,
     staged: bool,
@@ -1289,6 +1291,7 @@ fn run_git_no_index(cwd: &Path, path: &str) -> Result<String, RpcError> {
 
 /// Lines added and removed per path against the last commit — or, in a
 /// repository that has none, against the index.
+#[allow(clippy::type_complexity)]
 fn git_numstat_head(cwd: &Path) -> Result<HashMap<String, (Option<i64>, Option<i64>)>, RpcError> {
     run_git(cwd, &["diff", "--numstat", "HEAD"])
         .or_else(|_| run_git(cwd, &["diff", "--numstat"]))

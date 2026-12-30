@@ -134,10 +134,7 @@ impl UsageTap {
             self.line_buf.clear();
             return;
         }
-        loop {
-            let Some(pos) = self.line_buf.iter().position(|byte| *byte == b'\n') else {
-                break;
-            };
+        while let Some(pos) = self.line_buf.iter().position(|byte| *byte == b'\n') {
             let line: Vec<u8> = self.line_buf.drain(..=pos).collect();
             self.process_line(&line);
             if self.overflow {

@@ -221,18 +221,18 @@ async fn list_sessions(
     if let Some(if_none_match) = headers.get("if-none-match").and_then(|v| v.to_str().ok())
         && etag_matches(if_none_match, &etag)
     {
-        return Ok(axum::response::Response::builder()
+        return axum::response::Response::builder()
             .status(StatusCode::NOT_MODIFIED)
             .header("etag", etag)
             .body(axum::body::Body::empty())
-            .map_err(|_| ApiError::internal("failed to build 304 response"))?);
+            .map_err(|_| ApiError::internal("failed to build 304 response"));
     }
-    Ok(axum::response::Response::builder()
+    axum::response::Response::builder()
         .status(StatusCode::OK)
         .header("content-type", "application/json")
         .header("etag", etag)
         .body(axum::body::Body::from(body))
-        .map_err(|_| ApiError::internal("failed to build sessions response"))?)
+        .map_err(|_| ApiError::internal("failed to build sessions response"))
 }
 
 /// Whether an `If-None-Match` header names `etag` (weak validators compare
@@ -740,8 +740,7 @@ async fn patch_session(
     let row = fetch_session_for_caller(&state, &caller, &id).await?;
     if let Some(new_title) = manual_title_event
         && previous_title.as_deref().unwrap_or("") != new_title
-    {
-        if let Err(err) = crate::session_events::emit_title_changed(
+        && let Err(err) = crate::session_events::emit_title_changed(
             &state,
             &id,
             &new_title,
@@ -749,9 +748,8 @@ async fn patch_session(
             "user",
         )
         .await
-        {
-            tracing::warn!(error = ?err, session_id = %id, "failed to append manual title event");
-        }
+    {
+        tracing::warn!(error = ?err, session_id = %id, "failed to append manual title event");
     }
     if let Some(new_model) = manual_model_event
         && previous_model.as_deref().unwrap_or("default") != new_model

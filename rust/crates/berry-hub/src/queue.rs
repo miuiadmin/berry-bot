@@ -1238,13 +1238,13 @@ pub(crate) async fn finish_command_locally(
     }
 }
 
-/// A turn whose runner's connection went away is not ended by a timer:/// A turn whose runner's connection went away is not ended by a timer: a
-/// real long turn (a workflow running for hours) can outlive any fixed
-/// silence. It stays suspended until the runner comes back and reports
-/// whether it still runs it ([`end_turns_the_runner_no_longer_runs`]) — or
-/// until the person stops it or deletes the session. This used to cut turns
-/// after [`SUSPENDED_TURN_MAX_MS`] and is deliberately gone; the state stays
-/// for the hello reconciliation to consume.
+// A turn whose runner's connection went away is not ended by a timer:/// A turn whose runner's connection went away is not ended by a timer: a
+// real long turn (a workflow running for hours) can outlive any fixed
+// silence. It stays suspended until the runner comes back and reports
+// whether it still runs it ([`end_turns_the_runner_no_longer_runs`]) — or
+// until the person stops it or deletes the session. This used to cut turns
+// after [`SUSPENDED_TURN_MAX_MS`] and is deliberately gone; the state stays
+// for the hello reconciliation to consume.
 
 /// Mark every non-terminal background task of `machine_id`'s sessions as lost
 /// (the legacy session cache cleared `backgroundTasks` on process death /

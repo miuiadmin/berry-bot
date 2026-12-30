@@ -38,9 +38,7 @@ const METADATA_PAGE_ONLY_KEYS: [&str; 3] = ["conversationHistoryPoints", "tools"
 /// for a row of the list, without the page-only keys. Anything that is not an
 /// object is left as it is.
 pub fn client_metadata(metadata: Option<&Value>, list_row: bool) -> Option<Value> {
-    let Some(metadata) = metadata else {
-        return None;
-    };
+    let metadata = metadata?;
     let Value::Object(map) = metadata else {
         return Some(metadata.clone());
     };

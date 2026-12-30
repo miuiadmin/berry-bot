@@ -78,7 +78,7 @@ pub(super) fn mcp_bridge_config_args(
         }
     }
     if let Some(hub) = crate::bot_launch::hub_url().filter(|hub| !hub.is_empty()) {
-        let hub: &str = &hub;
+        let hub: &str = hub;
         let mut env: Vec<(&str, &str)> =
             vec![("BERRY_API_URL", hub), ("BERRY_SESSION_ID", session_id)];
         let mut has_secret_token = false;

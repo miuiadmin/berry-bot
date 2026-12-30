@@ -1171,9 +1171,10 @@ impl AcpTurnState {
                         && let Some(snapshot) = reasoning.as_deref()
                     {
                         let settled = &self.live.settled_thinking;
-                        if snapshot == settled || snapshot.starts_with(settled) {
-                            thinking_shown = settled.clone();
-                        } else if settled.starts_with(snapshot) {
+                        if snapshot == settled
+                            || snapshot.starts_with(settled)
+                            || settled.starts_with(snapshot)
+                        {
                             thinking_shown = settled.clone();
                         }
                     }

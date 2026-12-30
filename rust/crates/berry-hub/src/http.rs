@@ -310,8 +310,6 @@ fn validate_json_payload_size(
 }
 /// Maximum client-chosen session id (`newId` / `sessionId`) length.
 const CLIENT_SESSION_ID_MAX_CHARS: usize = 64;
-/// Allowed status values for `PATCH /api/v1/sessions/{id}`.
-
 /// Namespace names accepted for admin registration: `[A-Za-z0-9_.-]{1,64}`.
 pub(crate) fn is_valid_namespace(namespace: &str) -> bool {
     let len = namespace.chars().count();
@@ -1012,7 +1010,7 @@ pub(crate) async fn dispatch_prompt_in(
             prompt: prompt.to_string(),
             client_message_id: client_message_id.map(str::to_string),
             cwd,
-            attachments: crate::files::with_download_grants(&state, &resolved_attachments),
+            attachments: crate::files::with_download_grants(state, &resolved_attachments),
             session: Some(prompt_session_info(state, &session, &command_id).await?),
             turn_number: Some(turn_number),
             turn_id: Some(turn_id.clone()),
@@ -1051,7 +1049,7 @@ pub(crate) async fn dispatch_prompt_in(
         }
         // The session row holds the live turn (migration 0022): a hub that
         // starts again sees it busy before any runner hello.
-        crate::queue::sync_active_turn(&state, session_id).await;
+        crate::queue::sync_active_turn(state, session_id).await;
         // Project the user message BEFORE handing the prompt to the runner:
         // `insert_message_next_seq` assigns the session's next monotonic seq,
         // and committing the row first guarantees a fast response's assistant
@@ -1103,7 +1101,7 @@ pub(crate) async fn dispatch_prompt_in(
                     guard.remove(session_id);
                 }
             }
-            crate::queue::sync_active_turn(&state, session_id).await;
+            crate::queue::sync_active_turn(state, session_id).await;
             // Roll back the projection so a rejected prompt leaves no message
             // row behind (matching the pre-projection failure behavior).
             if projected

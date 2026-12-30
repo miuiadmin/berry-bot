@@ -778,8 +778,7 @@ fn take_backward(sorted_asc: Vec<TimelineRow>, limit: usize) -> (Vec<TimelineRow
     let len = sorted_asc.len();
     let mut start = len;
     let mut boundary: Option<i64> = None;
-    let mut count = 0usize;
-    for index in (0..len).rev() {
+    for (count, index) in (0..len).rev().enumerate() {
         let row = &sorted_asc[index];
         if count >= limit {
             let Some(seq) = boundary else { break };
@@ -789,7 +788,6 @@ fn take_backward(sorted_asc: Vec<TimelineRow>, limit: usize) -> (Vec<TimelineRow
         } else if count + 1 == limit {
             boundary = Some(row.seq());
         }
-        count += 1;
         start = index;
     }
     let more = start > 0;

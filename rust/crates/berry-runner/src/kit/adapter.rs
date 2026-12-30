@@ -101,10 +101,13 @@ pub struct TurnContext {
 /// Adapter-owned scratch the runner keeps in the session's persisted state
 /// (`TurnRunner::persist_state`). A cheap cloneable view over the runner's
 /// map: `get` reads, `set` writes (the runner persists at turn end).
+type ScratchGetter = Arc<dyn Fn(&str) -> Option<serde_json::Value> + Send + Sync>;
+type ScratchSetter = Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>;
+
 #[derive(Clone)]
 pub struct AdapterScratch {
-    get_fn: Arc<dyn Fn(&str) -> Option<serde_json::Value> + Send + Sync>,
-    set_fn: Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>,
+    get_fn: ScratchGetter,
+    set_fn: ScratchSetter,
 }
 
 impl std::fmt::Debug for AdapterScratch {

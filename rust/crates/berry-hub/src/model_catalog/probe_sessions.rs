@@ -849,7 +849,7 @@ impl ProbeAgent {
         }
     }
 
-    fn slot_mut<'a>(self, view: &'a mut ReachabilityView) -> &'a mut ProbeResult {
+    fn slot_mut(self, view: &mut ReachabilityView) -> &mut ProbeResult {
         match self {
             Self::Claude => &mut view.claude,
             Self::Dsh => &mut view.dsh,

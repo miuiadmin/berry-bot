@@ -183,7 +183,7 @@ async fn scope(
             continue;
         }
         if let Some(ids) = body.session_ids.as_deref()
-            && !ids.iter().any(|id| *id == row.id)
+            && !ids.contains(&row.id)
         {
             continue;
         }
