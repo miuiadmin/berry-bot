@@ -355,6 +355,9 @@ CLI 参数（`--hub` / `--token` / `--machine-id` / `--agent` / `--cwd` / `--hea
 | `BERRY_RELAY_BREAKER_FAILURES` | `5` | 单源熔断：连续 provider 失败多少次后开路（`0` 关闭熔断）。 |
 | `BERRY_RELAY_BREAKER_COOLDOWN_MS` | `30000` | 单源熔断开路后的冷却时间（1s–1h 夹取；之后半开探一次）。 |
 | `BERRY_RELAY_MODEL_PRICES_JSON` | 未设 | 模型单价 JSON（按模型名 → `{inputUsdPerMillion, outputUsdPerMillion, cacheReadUsdPerMillion, cacheWriteUsdPerMillion}`），用于 relay 调用成本估算（微美元整数）；未设则只记 usage 不记成本。 |
+| `BERRY_RUNNER_MODEL_GATEWAY_BIND` | `127.0.0.1:18790` | Agent Runtime 内置模型网关监听地址（随 `berry-runner run` 自启；`off`/`0` 关闭；非回环绑定必须配 token）。 |
+| `BERRY_RUNNER_MODEL_GATEWAY_ROUTES` | `<state_dir>/model-gateway.json` 或 `~/.berry/model-gateway.json` | 内置模型网关路由文件（JSON：`routes:[{model,upstreamProtocol|upstream_protocol,baseUrl|base_url,upstreamModel?,apiKeyEnv?,apiKeyFile?}]`；上游 key 只从 env/0600 文件读）。 |
+| `BERRY_RUNNER_MODEL_GATEWAY_TOKEN` | 路由文件 `token` | 内置模型网关要求的调用方令牌（缺省只允许回环；hub source key 用它）。 |
 | `BERRY_RUNNER_OUTBOUND_QUEUE` | `1024` | runner→hub WS 有界出站队列容量（帧）；非法/`0` 回退默认。 |
 | `BERRY_RUNNER_PERMISSION_TIMEOUT_MS` | `300000`（300s） | 权限/审批等待客户端决定的超时（独立于提问超时；`0`/非法回退默认）。 |
 | `BERRY_TITLE_TOOL` | `1` | 是否给 agent 暴露 `change_title` 工具（`0` 关闭，如 Codex 子进程）。 |

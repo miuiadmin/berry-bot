@@ -1,0 +1,750 @@
+//! HTTP side of the embedded model gateway: one loopback listener that
+//! accepts Anthropic Messages, OpenAI Responses, Google Gemini and OpenAI
+//! Chat requests, converts them to the route's upstream protocol and streams
+//! the answer back in the caller's protocol.
+
+use std::collections::VecDeque;
+use std::convert::Infallible;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::extract::State;
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{any, get};
+use axum::{Json, Router};
+use bytes::Bytes;
+use futures_util::StreamExt;
+use serde_json::{Value, json};
+
+use super::ir::{Protocol, error_envelope, estimate_tokens};
+use super::requests::{encode_request, parse_inbound, upstream_url};
+use super::responses::{
+    content_type_for, error_sse_events, keepalive_event, parse_upstream_response,
+    response_sse_events,
+};
+use super::{RouteConfig, RoutesConfig};
+
+/// Shared state of one gateway listener.
+#[derive(Debug, Clone)]
+pub struct GatewayState {
+    pub config: RoutesConfig,
+    pub token: Option<String>,
+    pub client: reqwest::Client,
+}
+
+impl GatewayState {
+    pub fn new(config: RoutesConfig, token: Option<String>) -> Result<Self, String> {
+        let token = token
+            .or_else(|| config.token.clone())
+            .map(|token| token.trim().to_string())
+            .filter(|token| !token.is_empty());
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|err| format!("model gateway http client: {err}"))?;
+        Ok(Self {
+            config,
+            token,
+            client,
+        })
+    }
+
+    fn route_for(&self, model: &str) -> Option<&RouteConfig> {
+        self.config.route_for(model)
+    }
+}
+
+pub fn router(state: Arc<GatewayState>) -> Router {
+    Router::new()
+        .route("/health", get(health))
+        .route("/v1/models", get(list_models))
+        .route("/models", get(list_models))
+        .fallback(any(handle))
+        .with_state(state)
+}
+
+/// Bind and serve until the process exits. Returns an error only when the
+/// listener cannot be bound (the caller logs it as a warning).
+pub async fn serve(bind: &str, state: Arc<GatewayState>) -> Result<(), String> {
+    let listener = tokio::net::TcpListener::bind(bind)
+        .await
+        .map_err(|err| format!("bind {bind}: {err}"))?;
+    let addr = listener
+        .local_addr()
+        .map(|addr| addr.to_string())
+        .unwrap_or_else(|_| bind.to_string());
+    tracing::info!(
+        bind = %addr,
+        routes = state.config.routes.len(),
+        "embedded model gateway listening"
+    );
+    axum::serve(listener, router(state))
+        .await
+        .map_err(|err| err.to_string())
+}
+
+async fn health(State(state): State<Arc<GatewayState>>) -> Response {
+    Json(json!({
+        "status": "ok",
+        "service": "berry-model-gateway",
+        "runtime": "berry-agent-runtime",
+        "routes": state.config.routes.len()
+    }))
+    .into_response()
+}
+
+async fn list_models(State(state): State<Arc<GatewayState>>) -> Response {
+    let data: Vec<Value> = state
+        .config
+        .routes
+        .iter()
+        .map(|route| {
+            json!({
+                "id": route.model,
+                "object": "model",
+                "created": 0,
+                "owned_by": "berry-agent-runtime"
+            })
+        })
+        .collect();
+    Json(json!({"object": "list", "data": data})).into_response()
+}
+
+/// What an inbound request path says: protocol, model (Gemini path) and
+/// whether it asks for a stream.
+struct Inbound {
+    protocol: Protocol,
+    path_model: Option<String>,
+    stream_hint: bool,
+}
+
+fn classify(path: &str) -> Option<Inbound> {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.ends_with("/messages/count_tokens") {
+        return None; // handled before classify
+    }
+    if trimmed == "/v1/messages" || trimmed == "/messages" {
+        return Some(Inbound {
+            protocol: Protocol::Anthropic,
+            path_model: None,
+            stream_hint: false,
+        });
+    }
+    if trimmed == "/v1/responses" || trimmed == "/responses" {
+        return Some(Inbound {
+            protocol: Protocol::Responses,
+            path_model: None,
+            stream_hint: false,
+        });
+    }
+    if trimmed == "/v1/chat/completions"
+        || trimmed == "/chat/completions"
+        || trimmed == "/v1/completions"
+    {
+        return Some(Inbound {
+            protocol: Protocol::Chat,
+            path_model: None,
+            stream_hint: false,
+        });
+    }
+    if let Some((prefix, rest)) = trimmed
+        .rsplit_once("/models/")
+        .map(|(prefix, rest)| (prefix, rest))
+        && (prefix.ends_with("/v1beta")
+            || prefix.ends_with("/v1")
+            || prefix.ends_with("/v1beta/".trim_end_matches('/'))
+            || prefix == ""
+            || prefix.ends_with("genai"))
+        && let Some((model, method)) = rest.split_once(':')
+        && matches!(method, "generateContent" | "streamGenerateContent")
+    {
+        return Some(Inbound {
+            protocol: Protocol::Gemini,
+            path_model: Some(model.to_string()),
+            stream_hint: method == "streamGenerateContent",
+        });
+    }
+    None
+}
+
+fn candidate_tokens(headers: &HeaderMap, uri: &Uri) -> Vec<String> {
+    let mut tokens = Vec::new();
+    if let Some(value) = headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        && let Some(token) = value.strip_prefix("Bearer ").map(str::trim)
+        && !token.is_empty()
+    {
+        tokens.push(token.to_string());
+    }
+    for name in ["x-api-key", "x-goog-api-key"] {
+        if let Some(value) = headers.get(name).and_then(|value| value.to_str().ok())
+            && !value.trim().is_empty()
+        {
+            tokens.push(value.trim().to_string());
+        }
+    }
+    if let Some(query) = uri.query() {
+        for pair in query.split('&') {
+            if let Some(value) = pair.strip_prefix("key=")
+                && !value.is_empty()
+            {
+                tokens.push(value.to_string());
+            }
+        }
+    }
+    tokens
+}
+
+fn authorized(state: &GatewayState, headers: &HeaderMap, uri: &Uri) -> bool {
+    let Some(expected) = state.token.as_deref() else {
+        return true;
+    };
+    candidate_tokens(headers, uri)
+        .iter()
+        .any(|token| token.as_str() == expected)
+}
+
+fn kind_for(status: StatusCode) -> &'static str {
+    match status.as_u16() {
+        400 => "invalid_request_error",
+        401 => "authentication_error",
+        403 => "permission_error",
+        404 => "not_found_error",
+        429 => "rate_limit_error",
+        529 => "overloaded_error",
+        code if code >= 500 => "api_error",
+        _ => "invalid_request_error",
+    }
+}
+
+fn error_response(protocol: Protocol, status: StatusCode, message: &str, code: &str) -> Response {
+    let mut body = error_envelope(protocol, kind_for(status), message, Some(code));
+    if protocol == Protocol::Gemini
+        && let Some(error) = body.get_mut("error").and_then(Value::as_object_mut)
+    {
+        error.insert("code".to_string(), json!(status.as_u16()));
+    }
+    (status, Json(body)).into_response()
+}
+
+async fn handle(
+    State(state): State<Arc<GatewayState>>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let path = uri.path().to_string();
+    if method != Method::POST {
+        return error_response(
+            Protocol::Responses,
+            StatusCode::METHOD_NOT_ALLOWED,
+            "method not allowed",
+            "method-not-allowed",
+        );
+    }
+    let parsed_body: Result<Value, _> = serde_json::from_slice(&body);
+    if path
+        .trim_end_matches('/')
+        .ends_with("/messages/count_tokens")
+    {
+        if !authorized(&state, &headers, &uri) {
+            return error_response(
+                Protocol::Anthropic,
+                StatusCode::UNAUTHORIZED,
+                "the model gateway token is not accepted",
+                "gateway-unauthorized",
+            );
+        }
+        let value = parsed_body.unwrap_or(Value::Null);
+        return Json(json!({"input_tokens": estimate_tokens(&value)})).into_response();
+    }
+    let Some(inbound) = classify(&path) else {
+        return error_response(
+            Protocol::Anthropic,
+            StatusCode::NOT_FOUND,
+            "no such model gateway endpoint",
+            "gateway-not-found",
+        );
+    };
+    let protocol = inbound.protocol;
+    if !authorized(&state, &headers, &uri) {
+        return error_response(
+            protocol,
+            StatusCode::UNAUTHORIZED,
+            "the model gateway token is not accepted",
+            "gateway-unauthorized",
+        );
+    }
+    let Ok(body_json) = parsed_body else {
+        return error_response(
+            protocol,
+            StatusCode::BAD_REQUEST,
+            "the request body is not JSON",
+            "invalid-json",
+        );
+    };
+    let model_for_route = inbound.path_model.clone().or_else(|| {
+        body_json
+            .get("model")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    });
+    let Some(model_name) = model_for_route.filter(|model| !model.trim().is_empty()) else {
+        return error_response(
+            protocol,
+            StatusCode::BAD_REQUEST,
+            "the request names no model",
+            "model-required",
+        );
+    };
+    let Some(route) = state.route_for(&model_name) else {
+        return error_response(
+            protocol,
+            StatusCode::NOT_FOUND,
+            &format!("no gateway route for model {model_name}"),
+            "model-route-not-found",
+        );
+    };
+    let Some(upstream_protocol) = Protocol::parse(&route.upstream_protocol) else {
+        return error_response(
+            protocol,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "the route names an unknown upstream protocol",
+            "route-misconfigured",
+        );
+    };
+    let upstream_model = route
+        .upstream_model
+        .clone()
+        .filter(|model| !model.trim().is_empty())
+        .unwrap_or_else(|| model_name.clone());
+    let Ok(upstream_key) = resolve_key(route) else {
+        return error_response(
+            protocol,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "the gateway route has no usable upstream api key",
+            "route-key-missing",
+        );
+    };
+    let mut request = match parse_inbound(
+        protocol,
+        &body_json,
+        inbound.path_model.as_deref(),
+        inbound.stream_hint,
+    ) {
+        Ok(request) => request,
+        Err(err) => {
+            return error_response(protocol, StatusCode::BAD_REQUEST, &err, "invalid-request");
+        }
+    };
+    request.model = upstream_model.clone();
+    let wants_stream = request.stream || inbound.stream_hint;
+
+    if upstream_protocol == protocol {
+        return passthrough(
+            &state,
+            &method,
+            &path,
+            &headers,
+            &body,
+            protocol,
+            &upstream_model,
+            &upstream_key,
+            route,
+            wants_stream,
+        )
+        .await;
+    }
+
+    let upstream_body = encode_request(upstream_protocol, &request);
+    let url = match upstream_url(upstream_protocol, &route.base_url, &upstream_model, false) {
+        Ok(url) => url,
+        Err(err) => {
+            return error_response(
+                protocol,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &err,
+                "route-misconfigured",
+            );
+        }
+    };
+    let mut builder = state
+        .client
+        .post(&url)
+        .header("content-type", "application/json")
+        .json(&upstream_body);
+    builder = with_upstream_auth(builder, upstream_protocol, &upstream_key, &headers);
+    if wants_stream {
+        let future = async move {
+            match builder.send().await {
+                Ok(response) => Ok(response),
+                Err(err) => Err(format!("the upstream gateway could not be reached: {err}")),
+            }
+        };
+        let future: Pin<Box<dyn Future<Output = Result<reqwest::Response, String>> + Send>> =
+            Box::pin(future);
+        let stream = gateway_stream(future, protocol, upstream_protocol, upstream_model);
+        return sse_response(Body::from_stream(stream));
+    }
+    let response = match builder.send().await {
+        Ok(response) => response,
+        Err(err) => {
+            return error_response(
+                protocol,
+                StatusCode::BAD_GATEWAY,
+                &format!("the upstream gateway could not be reached: {err}"),
+                "gateway-unreachable",
+            );
+        }
+    };
+    let status =
+        StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let bytes = response.bytes().await.unwrap_or_default();
+    if !status.is_success() {
+        let message = upstream_error_message(status, &bytes);
+        return error_response(protocol, status, &message, "upstream-error");
+    }
+    let value: Value = match serde_json::from_slice(&bytes) {
+        Ok(value) => value,
+        Err(_) => {
+            return error_response(
+                protocol,
+                StatusCode::BAD_GATEWAY,
+                "the upstream gateway answered something that is not JSON",
+                "gateway-bad-response",
+            );
+        }
+    };
+    let mut converted = match parse_upstream_response(upstream_protocol, &value) {
+        Ok(response) => response,
+        Err(message) => {
+            return error_response(
+                protocol,
+                StatusCode::BAD_GATEWAY,
+                &message,
+                "gateway-bad-response",
+            );
+        }
+    };
+    if converted.model.is_empty() {
+        converted.model = model_name.clone();
+    }
+    Json(super::responses::encode_response_json(
+        protocol,
+        &converted,
+        &model_name,
+    ))
+    .into_response()
+}
+
+fn resolve_key(route: &RouteConfig) -> Result<String, String> {
+    if let Some(name) = route
+        .api_key_env
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
+        if let Ok(value) = std::env::var(name)
+            && !value.trim().is_empty()
+        {
+            return Ok(value.trim().to_string());
+        }
+    }
+    if let Some(path) = route
+        .api_key_file
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+    {
+        let value = std::fs::read_to_string(path).map_err(|err| format!("{path}: {err}"))?;
+        let value = value.trim();
+        if !value.is_empty() {
+            return Ok(value.to_string());
+        }
+    }
+    Err("route has no api_key_env/api_key_file".to_string())
+}
+
+fn with_upstream_auth(
+    builder: reqwest::RequestBuilder,
+    protocol: Protocol,
+    key: &str,
+    inbound_headers: &HeaderMap,
+) -> reqwest::RequestBuilder {
+    match protocol {
+        Protocol::Anthropic => {
+            let version = inbound_headers
+                .get("anthropic-version")
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or("2023-06-01");
+            builder
+                .header("x-api-key", key)
+                .header("anthropic-version", version)
+        }
+        Protocol::Responses | Protocol::Chat => {
+            builder.header("authorization", format!("Bearer {key}"))
+        }
+        Protocol::Gemini => builder.header("x-goog-api-key", key),
+    }
+}
+
+fn upstream_error_message(status: StatusCode, bytes: &[u8]) -> String {
+    if let Ok(value) = serde_json::from_slice::<Value>(bytes) {
+        if let Some(message) = value
+            .pointer("/error/message")
+            .and_then(Value::as_str)
+            .or_else(|| value.get("message").and_then(Value::as_str))
+        {
+            return message.to_string();
+        }
+    }
+    let text = String::from_utf8_lossy(bytes);
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        format!("the upstream gateway answered {status}")
+    } else {
+        trimmed.chars().take(240).collect()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn passthrough(
+    state: &GatewayState,
+    _method: &Method,
+    _path: &str,
+    headers: &HeaderMap,
+    body: &Bytes,
+    protocol: Protocol,
+    upstream_model: &str,
+    upstream_key: &str,
+    route: &RouteConfig,
+    stream: bool,
+) -> Response {
+    // For Gemini the upstream path carries the model and stream mode; the
+    // other protocols forward the body exactly as it came.
+    let mut forward_body = body.clone();
+    if protocol == Protocol::Gemini {
+        // Rewrite the model in the path (upstream_url builds the path) and
+        // leave the JSON body untouched.
+    } else if let Ok(mut value) = serde_json::from_slice::<Value>(body)
+        && value.get("model").and_then(Value::as_str) != Some(upstream_model)
+    {
+        value["model"] = json!(upstream_model);
+        forward_body = Bytes::from(serde_json::to_vec(&value).unwrap_or_default());
+    }
+    let url = match upstream_url(protocol, &route.base_url, upstream_model, stream) {
+        Ok(url) => url,
+        Err(err) => {
+            return error_response(
+                protocol,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &err,
+                "route-misconfigured",
+            );
+        }
+    };
+    let mut builder = state
+        .client
+        .post(&url)
+        .header("content-type", "application/json")
+        .body(forward_body);
+    builder = with_upstream_auth(builder, protocol, upstream_key, headers);
+    if protocol == Protocol::Anthropic
+        && let Some(version) = headers
+            .get("anthropic-version")
+            .and_then(|value| value.to_str().ok())
+    {
+        builder = builder.header("anthropic-version", version);
+    }
+    if protocol != Protocol::Gemini
+        && let Some(accept) = headers.get("accept")
+    {
+        builder = builder.header("accept", accept);
+    }
+    let response = match builder.send().await {
+        Ok(response) => response,
+        Err(err) => {
+            return error_response(
+                protocol,
+                StatusCode::BAD_GATEWAY,
+                &format!("the upstream gateway could not be reached: {err}"),
+                "gateway-unreachable",
+            );
+        }
+    };
+    let status =
+        StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    if !status.is_success() {
+        let bytes = response.bytes().await.unwrap_or_default();
+        let message = upstream_error_message(status, &bytes);
+        return error_response(protocol, status, &message, "upstream-error");
+    }
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_else(|| content_type_for(protocol, stream))
+        .to_string();
+    let stream_body = response
+        .bytes_stream()
+        .map(|item| item.map_err(|err| std::io::Error::other(err.to_string())));
+    Response::builder()
+        .status(status)
+        .header("content-type", content_type)
+        .header("cache-control", "no-cache")
+        .body(Body::from_stream(stream_body))
+        .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
+}
+
+fn sse_response(body: Body) -> Response {
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "text/event-stream")
+        .header("cache-control", "no-cache")
+        .header("x-accel-buffering", "no")
+        .body(body)
+        .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
+}
+
+enum StreamPhase {
+    Start {
+        future: Pin<Box<dyn Future<Output = Result<reqwest::Response, String>> + Send>>,
+        ping: Option<Bytes>,
+        inbound: Protocol,
+        upstream: Protocol,
+        model: String,
+    },
+    Emit(VecDeque<Bytes>),
+}
+
+fn gateway_stream(
+    future: Pin<Box<dyn Future<Output = Result<reqwest::Response, String>> + Send>>,
+    inbound: Protocol,
+    upstream: Protocol,
+    model: String,
+) -> impl futures_util::Stream<Item = Result<Bytes, Infallible>> + Send {
+    let ping = keepalive_event(inbound).into_iter().next();
+    let state = StreamPhase::Start {
+        future,
+        ping,
+        inbound,
+        upstream,
+        model,
+    };
+    futures_util::stream::unfold(Some(state), |state| async move {
+        let mut phase = state?;
+        loop {
+            match phase {
+                StreamPhase::Start {
+                    future,
+                    ping,
+                    inbound,
+                    upstream,
+                    model,
+                } => {
+                    if let Some(ping) = ping {
+                        return Some((
+                            Ok(ping),
+                            Some(StreamPhase::Start {
+                                future,
+                                ping: None,
+                                inbound,
+                                upstream,
+                                model,
+                            }),
+                        ));
+                    }
+                    let events: VecDeque<Bytes> = match future.await {
+                        Err(message) => error_sse_events(inbound, &message).into_iter().collect(),
+                        Ok(response) => {
+                            let status = StatusCode::from_u16(response.status().as_u16())
+                                .unwrap_or(StatusCode::BAD_GATEWAY);
+                            let bytes = response.bytes().await.unwrap_or_default();
+                            if !status.is_success() {
+                                let message = upstream_error_message(status, &bytes);
+                                error_sse_events(inbound, &message).into_iter().collect()
+                            } else {
+                                match serde_json::from_slice::<Value>(&bytes) {
+                                    Ok(value) => match parse_upstream_response(upstream, &value) {
+                                        Ok(parsed) => response_sse_events(inbound, &parsed, &model)
+                                            .into_iter()
+                                            .collect(),
+                                        Err(message) => error_sse_events(inbound, &message)
+                                            .into_iter()
+                                            .collect(),
+                                    },
+                                    Err(_) => error_sse_events(
+                                        inbound,
+                                        "the upstream gateway answered something that is not JSON",
+                                    )
+                                    .into_iter()
+                                    .collect(),
+                                }
+                            }
+                        }
+                    };
+                    phase = StreamPhase::Emit(events);
+                }
+                StreamPhase::Emit(mut events) => match events.pop_front() {
+                    Some(event) => {
+                        return Some((Ok(event), Some(StreamPhase::Emit(events))));
+                    }
+                    None => return None,
+                },
+            }
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn classify_recognises_the_four_inbound_protocols() {
+        assert_eq!(
+            classify("/v1/messages").map(|i| i.protocol),
+            Some(Protocol::Anthropic)
+        );
+        assert_eq!(
+            classify("/v1/responses").map(|i| i.protocol),
+            Some(Protocol::Responses)
+        );
+        assert_eq!(
+            classify("/v1/chat/completions").map(|i| i.protocol),
+            Some(Protocol::Chat)
+        );
+        let gemini = classify("/v1beta/models/gemini-4-hydrogen:streamGenerateContent").unwrap();
+        assert_eq!(gemini.protocol, Protocol::Gemini);
+        assert_eq!(gemini.path_model.as_deref(), Some("gemini-4-hydrogen"));
+        assert!(gemini.stream_hint);
+        assert!(classify("/v1/messages/count_tokens").is_none());
+    }
+
+    #[test]
+    fn routes_match_exact_then_prefix_then_wildcard() {
+        let config: RoutesConfig = serde_json::from_value(json!({
+            "routes": [
+                {"model": "gpt-*", "upstream_protocol": "openai-responses", "base_url": "https://a", "api_key_env": "A"},
+                {"model": "gemini-4-hydrogen", "upstream_protocol": "google-generative-ai", "base_url": "https://b", "api_key_env": "B"},
+                {"model": "*", "upstream_protocol": "anthropic-messages", "base_url": "https://c", "api_key_env": "C"}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(
+            config.route_for("gemini-4-hydrogen").unwrap().base_url,
+            "https://b"
+        );
+        assert_eq!(
+            config.route_for("gpt-6.3-astra").unwrap().base_url,
+            "https://a"
+        );
+        assert_eq!(config.route_for("anything").unwrap().base_url, "https://c");
+    }
+}

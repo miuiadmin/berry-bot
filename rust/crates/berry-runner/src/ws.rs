@@ -567,6 +567,9 @@ const CLOSE_WAIT: Duration = Duration::from_millis(300);
 pub async fn run_forever(config: RunnerConfig, shutdown: CancellationToken) -> Result<(), String> {
     crate::machine_id::check_no_legacy_runner(&config.machine_id)?;
     startup_cleanup(&config);
+    // Track 3-B: the shared model gateway rides with the Agent Runtime — any
+    // host that runs a runner has this loopback engine (unless turned off).
+    crate::model_gateway::spawn_in_background(config.state_dir.as_deref());
     // A build put beside the executable while something was running is put in
     // place now that nothing is; this process ends, and whatever runs the
     // runner starts the new one.

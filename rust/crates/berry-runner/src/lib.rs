@@ -4,6 +4,7 @@
 //! back to the hub.
 
 pub mod adapters;
+pub mod model_gateway;
 pub use adapters::acp;
 pub use adapters::acp::options as acp_options;
 pub use adapters::acp::parse as acp_parse;
