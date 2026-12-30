@@ -166,21 +166,19 @@ fn is_loopback_bind(bind: &str) -> bool {
 /// Whether a route's upstream API key is present (env var set or file
 /// readable and non-empty) — for startup diagnostics only; never logs a key.
 fn route_key_present(route: &RouteConfig) -> bool {
-    if let Some(name) = route.api_key_env.as_deref() {
-        if std::env::var(name)
+    if let Some(name) = route.api_key_env.as_deref()
+        && std::env::var(name)
             .map(|value| !value.trim().is_empty())
             .unwrap_or(false)
-        {
-            return true;
-        }
+    {
+        return true;
     }
-    if let Some(path) = route.api_key_file.as_deref() {
-        if std::fs::read_to_string(path)
+    if let Some(path) = route.api_key_file.as_deref()
+        && std::fs::read_to_string(path)
             .map(|value| !value.trim().is_empty())
             .unwrap_or(false)
-        {
-            return true;
-        }
+    {
+        return true;
     }
     false
 }
@@ -263,6 +261,12 @@ pub fn spawn_in_background(state_dir: Option<&Path>) {
         routes_from = %origin,
         "embedded model gateway starting (Berry Agent Runtime)"
     );
+    if route_count == 0 {
+        tracing::warn!(
+            routes_from = %origin,
+            "embedded model gateway has no routes; every model call will return 404"
+        );
+    }
     tokio::spawn(async move {
         match serve(&bind, state).await {
             Ok(()) => tracing::info!(bind = %bind, "embedded model gateway stopped"),

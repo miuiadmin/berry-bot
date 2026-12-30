@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::IntoResponse;
 use axum::{Json, Router};
@@ -20,18 +20,16 @@ struct Seen {
 }
 
 type Log = Arc<Mutex<Vec<Seen>>>;
+type Responder = Arc<dyn Fn(&Seen) -> (StatusCode, Value) + Send + Sync>;
 
 async fn spawn_upstream(
     log: Log,
     responder: impl Fn(&Seen) -> (StatusCode, Value) + Send + Sync + 'static,
 ) -> String {
-    let responder = Arc::new(responder);
+    let responder: Responder = Arc::new(responder);
     let app = Router::new()
         .fallback(
-            move |State((log, responder)): State<(
-                Log,
-                Arc<dyn Fn(&Seen) -> (StatusCode, Value) + Send + Sync>,
-            )>,
+            move |State((log, responder)): State<(Log, Responder)>,
                   uri: Uri,
                   headers: HeaderMap,
                   body: Bytes| async move {
@@ -54,6 +52,7 @@ async fn spawn_upstream(
                 (response.0, Json(response.1)).into_response()
             },
         )
+        .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state((log, responder));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -359,6 +358,23 @@ async fn auth_routes_and_native_error_envelopes() {
     assert_eq!(health["service"], "berry-model-gateway");
     assert_eq!(health["routes"], 1);
 
+    let models = client
+        .get(format!("{gateway}/v1/models"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(models.status(), 401, "the model list needs the token too");
+    let models: Value = client
+        .get(format!("{gateway}/v1/models"))
+        .header("authorization", "Bearer gateway-token")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(models["data"][0]["id"], "m");
+
     let unauthorized = client
         .post(format!("{gateway}/v1/responses"))
         .json(&json!({"model": "m", "input": "hi"}))
@@ -386,5 +402,164 @@ async fn auth_routes_and_native_error_envelopes() {
     assert!(
         log.lock().unwrap().is_empty(),
         "no upstream call for refused requests"
+    );
+}
+
+#[tokio::test]
+async fn codex_relay_shape_and_chat_inbound_convert_through_anthropic_upstream() {
+    let log: Log = Arc::new(Mutex::new(Vec::new()));
+    let upstream = spawn_upstream(log.clone(), |_seen| {
+        (
+            StatusCode::OK,
+            json!({
+                "id": "msg_up",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-x",
+                "content": [{"type": "text", "text": "FROM_ANTHROPIC"}],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 7, "output_tokens": 3}
+            }),
+        )
+    })
+    .await;
+    let env_name = "BERRY_TEST_GW_KEY_E";
+    unsafe { std::env::set_var(env_name, "upstream-secret-e") };
+    let gateway = spawn_gateway(
+        json!({
+            "token": "gateway-token",
+            "routes": [{
+                "model": "claude-x",
+                "upstream_protocol": "anthropic-messages",
+                "base_url": format!("{upstream}/v1"),
+                "api_key_env": env_name
+            }]
+        }),
+        "gateway-token",
+    )
+    .await;
+    let client = reqwest::Client::new();
+
+    // Codex talks to its hub relay, which ends in `/responses` with Bearer.
+    let response = client
+        .post(format!("{gateway}/responses?beta=true"))
+        .header("authorization", "Bearer gateway-token")
+        .json(&json!({
+            "model": "claude-x",
+            "stream": true,
+            "input": [{"role": "user", "content": [{"type": "input_text", "text": "from codex"}]}],
+            "tools": [{
+                "type": "function",
+                "name": "get_weather",
+                "description": "weather",
+                "parameters": {"type": "object"}
+            }]
+        }))
+        .send()
+        .await
+        .expect("codex-shaped call");
+    assert_eq!(response.status(), 200);
+    let text = response.text().await.unwrap();
+    assert!(text.contains("event: response.created"), "{text}");
+    assert!(text.contains("response.output_text.delta"), "{text}");
+    assert!(text.contains("FROM_ANTHROPIC"), "{text}");
+    assert!(text.contains("event: response.completed"), "{text}");
+    {
+        let requests = log.lock().unwrap();
+        let seen = &requests[0];
+        assert_eq!(seen.path, "/v1/messages");
+        assert_eq!(header(seen, "x-api-key"), Some("upstream-secret-e"));
+        assert_eq!(seen.body["messages"][0]["content"][0]["text"], "from codex");
+        assert_eq!(seen.body["tools"][0]["name"], "get_weather");
+        assert_eq!(seen.body["stream"], false);
+    }
+
+    // OpenAI Chat Completions inbound, non-stream, same upstream.
+    let response = client
+        .post(format!("{gateway}/v1/chat/completions"))
+        .header("authorization", "Bearer gateway-token")
+        .json(&json!({
+            "model": "claude-x",
+            "messages": [
+                {"role": "system", "content": "be brief"},
+                {"role": "user", "content": "from chat"}
+            ]
+        }))
+        .send()
+        .await
+        .expect("chat-shaped call");
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["choices"][0]["message"]["content"], "FROM_ANTHROPIC");
+    assert_eq!(body["usage"]["prompt_tokens"], 7);
+    assert_eq!(body["usage"]["completion_tokens"], 3);
+    {
+        let requests = log.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        let seen = &requests[1];
+        assert_eq!(seen.path, "/v1/messages");
+        assert_eq!(seen.body["system"], "be brief");
+        assert_eq!(seen.body["messages"][0]["content"][0]["text"], "from chat");
+    }
+}
+
+#[tokio::test]
+async fn a_large_request_body_is_not_cut_at_axums_two_mib_default() {
+    let log: Log = Arc::new(Mutex::new(Vec::new()));
+    let upstream = spawn_upstream(log.clone(), |_seen| {
+        (
+            StatusCode::OK,
+            json!({
+                "id": "msg_big",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-x",
+                "content": [{"type": "text", "text": "OK"}],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 1, "output_tokens": 1}
+            }),
+        )
+    })
+    .await;
+    let env_name = "BERRY_TEST_GW_KEY_F";
+    unsafe { std::env::set_var(env_name, "upstream-secret-f") };
+    let gateway = spawn_gateway(
+        json!({
+            "token": "gateway-token",
+            "routes": [{
+                "model": "claude-x",
+                "upstream_protocol": "anthropic-messages",
+                "base_url": format!("{upstream}/v1"),
+                "api_key_env": env_name
+            }]
+        }),
+        "gateway-token",
+    )
+    .await;
+    let big = "x".repeat(2_500_000);
+    let response = reqwest::Client::new()
+        .post(format!("{gateway}/v1/messages"))
+        .header("x-api-key", "gateway-token")
+        .json(&json!({
+            "model": "claude-x",
+            "max_tokens": 8,
+            "messages": [{"role": "user", "content": [{"type": "text", "text": big}]}]
+        }))
+        .send()
+        .await
+        .expect("large call");
+    assert_eq!(
+        response.status(),
+        200,
+        "not 413 from the default body limit"
+    );
+    let requests = log.lock().unwrap();
+    let seen = &requests[0];
+    assert_eq!(
+        seen.body["messages"][0]["content"][0]["text"]
+            .as_str()
+            .map(str::len),
+        Some(2_500_000),
+        "the whole body reached the upstream"
     );
 }

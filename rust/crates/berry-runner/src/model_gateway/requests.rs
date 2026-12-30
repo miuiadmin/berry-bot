@@ -283,9 +283,11 @@ fn parse_gemini_request(body: &Value, path_model: Option<&str>) -> Result<Gatewa
         temperature: body
             .pointer("/generationConfig/temperature")
             .and_then(Value::as_f64),
-        stream: path_model.is_some_and(|m| m.is_empty()),
+        stream: false,
         ..Default::default()
     };
+    let mut call_ids: Vec<(String, String)> = Vec::new();
+    let mut call_count = 0usize;
     if let Some(contents) = body.get("contents").and_then(Value::as_array) {
         for content in contents {
             let role = match str_at(content, "role") {
@@ -311,7 +313,10 @@ fn parse_gemini_request(body: &Value, path_model: Option<&str>) -> Result<Gatewa
                     } else if let Some(call) = part.get("functionCall") {
                         let name = str_at(call, "name").unwrap_or("tool").to_string();
                         let args = call.get("args").cloned().unwrap_or_else(|| json!({}));
-                        pending_calls.push((name, String::new(), args));
+                        let id = format!("gemini_{call_count}_{name}");
+                        call_count += 1;
+                        call_ids.push((name.clone(), id.clone()));
+                        pending_calls.push((name, id, args));
                     } else if let Some(response) = part.get("functionResponse") {
                         let name = str_at(response, "name").unwrap_or("tool").to_string();
                         let content_value = response
@@ -321,17 +326,23 @@ fn parse_gemini_request(body: &Value, path_model: Option<&str>) -> Result<Gatewa
                                 other => other.to_string(),
                             })
                             .unwrap_or_default();
+                        let tool_use_id = call_ids
+                            .iter()
+                            .rev()
+                            .find(|(called, _)| called == &name)
+                            .map(|(_, id)| id.clone())
+                            .unwrap_or_else(|| format!("gemini:{name}"));
                         parts.push(Part::ToolResult {
-                            tool_use_id: format!("gemini:{name}"),
+                            tool_use_id,
                             content: content_value,
                             is_error: false,
                         });
                     }
                 }
             }
-            for (index, (name, _, args)) in pending_calls.into_iter().enumerate() {
+            for (name, id, args) in pending_calls {
                 parts.push(Part::ToolUse {
-                    id: format!("gemini_{index}_{name}"),
+                    id,
                     name,
                     input: args,
                 });

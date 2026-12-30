@@ -1,0 +1,109 @@
+# 内置模型网关（Berry Agent Runtime 随行引擎）
+
+> 最后核对：2026-12-30 · 快照 `272269d8`（`rust-rewrite`）。
+> 实现：`rust/crates/berry-runner/src/model_gateway/`（`mod.rs` / `server.rs` / `requests.rs` / `responses.rs` / `ir.rs`）。
+> 相关：`architecture.md` §3.1（目录、中继与机器代发）、`protocol-v1.md`（hub 侧 `/api/v1/relay/*` 与目录 REST）。
+
+## 1. 它是什么
+
+一个**随 Agent Runtime 走的小型 Rust 协议转换引擎**：任何跑 `berry-runner` 的主机都有它（除非显式关掉），不另起容器、不另加 crate、不依赖外部网关软件。默认只监听回环 `127.0.0.1:18790`，随 runner 进程启动与退出。
+
+它做四件事：
+
+- **入站**：Anthropic Messages（`/v1/messages`、`/messages`，含 `/v1/messages/count_tokens` 本地估算）、OpenAI Responses（`/v1/responses`、`/responses`）、Google Gemini（`/v1beta/models/{model}:generateContent` / `:streamGenerateContent`）、OpenAI Chat Completions（`/v1/chat/completions`、`/chat/completions`、`/v1/completions`）。
+- **转换**：统一到规范 IR，再按路由的上游协议编码成 Anthropic / Responses / Gemini / Chat 的请求；**同协议 = 字节透传**（只改 `model` 字段若路由配了 `upstreamModel`）。
+- **回写**：上游响应转回调用方的协议；流式请求在下游以调用方的原生 SSE 事件形状输出（Anthropic `message_start`/`content_block_*`/`message_stop`、Responses `response.created`/`output_text.delta`/`response.completed`、Chat chunks + `[DONE]`、Gemini 单帧 `data:`；非流式则原生 JSON）。
+- **路由与密钥**：按模型名把请求送到配置的上游；上游 key 只从本机 env 或 0600 文件读取，**不写进路由文件、不出运行主机**。
+
+## 2. 启动与配置
+
+`berry-runner` 的 `run_forever` 在 `startup_cleanup` 之后调用 `model_gateway::spawn_in_background`：默认启，监听失败/路由无效只告警，不影响 runner 主流程。
+
+| 环境变量 | 默认 | 含义 |
+|---|---|---|
+| `BERRY_RUNNER_MODEL_GATEWAY_BIND` | `127.0.0.1:18790` | 监听地址；`off`/`0`/`false`/`no` 关闭；非回环绑定**必须**同时有调用方 token，否则拒启。 |
+| `BERRY_RUNNER_MODEL_GATEWAY_ROUTES` | `<state_dir>/model-gateway.json`，否则 `~/.berry/model-gateway.json` | 路由文件路径。文件缺失或无效时以**零路由**启动并打 WARN（模型调用返回 404 `model-route-not-found`）。改文件后需重启 runner 生效。 |
+| `BERRY_RUNNER_MODEL_GATEWAY_TOKEN` | 路由文件的 `token` | 调用方令牌；优先于文件。`/health` 不鉴权，其余接口（含 `/v1/models`、`count_tokens`、全部推理路由）在配置了 token 时要求 `Authorization: Bearer <token>`、`x-api-key`、`x-goog-api-key` 或 Gemini 的 `?key=` 之一；未配置 token 时只在回环上工作。 |
+
+### 2.1 路由文件
+
+示例见 `rust/deploy/env/model-gateway.routes.example.json`。字段（JSON camelCase 或 snake_case 都接受）：
+
+```json
+{
+  "token": "调用方令牌（可与 hub source key 相同；也可改用环境变量）",
+  "routes": [
+    {
+      "model": "gemini-*",
+      "upstream_protocol": "google-generative-ai",
+      "base_url": "https://llm-gateway.example.com/v1beta",
+      "upstream_model": "gemini-4-hydrogen",
+      "api_key_env": "BERRY_UPSTREAM_KEY"
+    },
+    {
+      "model": "claude-*",
+      "upstream_protocol": "anthropic-messages",
+      "base_url": "https://llm-gateway.example.com/v1",
+      "api_key_file": "/etc/berry/upstream.key"
+    },
+    {
+      "model": "*",
+      "upstream_protocol": "openai-responses",
+      "base_url": "https://llm-gateway.example.com/v1",
+      "api_key_env": "BERRY_UPSTREAM_KEY"
+    }
+  ]
+}
+```
+
+- `model`：精确 id、以 `*` 结尾的前缀（如 `gemini-4-*`），或通配 `*`。匹配顺序：精确 → 最长前缀 → `*`。
+- `upstream_protocol`（别名 `upstreamProtocol`）：`anthropic-messages`（`anthropic`）、`openai-responses`（`responses`）、`google-generative-ai`（`gemini`/`google`）、`openai-completions`（`openai-chat`/`chat`/`chat-completions`）。
+- `base_url`（别名 `baseUrl`）：上游网关根，可带/不带 `/v1`（Gemini 可带/不带 `/v1beta`）；不要在根里混入其他版本路径（`/api/paas/v4` 之类不会被识别）。
+- `upstream_model`（别名 `upstreamModel`，可选）：发给上游的模型名，缺省用入站模型名。
+- `api_key_env` / `api_key_file`（别名 `apiKeyEnv` / `apiKeyFile`）：上游 key 来源，先 env 后文件（trim 后非空才用）；两者都没有时该路由调用返回 500 `route-key-missing`，启动时打 WARN。文件建议 `chmod 600`。
+- 上游鉴权头按协议标准：Anthropic 用 `x-api-key` + `anthropic-version`（沿用入站头或 `2023-06-01`），Responses/Chat 用 `Authorization: Bearer`，Gemini 用 `x-goog-api-key`。
+
+## 3. 接入 hub 目录（共享模型网关）
+
+hub 里把它登记成一个普通目录源，`baseUrl` 写回环地址，`key` 写引擎的调用方令牌（hub 封存、只写不读）：
+
+```bash
+curl -sS -X POST "$HUB/api/v1/model-catalog/sources" \
+  -H "Authorization: Bearer $OWNER_TOKEN" \
+  -H "content-type: application/json" \
+  -d '{
+    "name": "agent-runtime-engine",
+    "baseUrl": "http://127.0.0.1:18790",
+    "claude": {"authEnvName": "ANTHROPIC_AUTH_TOKEN"},
+    "dsh": {"protocol": "anthropic-messages"},
+    "codex": {"protocol": "openai-responses"},
+    "models": ["gemini-4-hydrogen", "claude-sonnet-5-5"],
+    "key": "<与引擎 token 相同的值>"
+  }'
+```
+
+要点：
+
+- 三个 facet 至少给一个；`codex.protocol` 只能是 `openai-responses`；`dsh.protocol` 缺省 `anthropic-messages`（可选四个 dsh 协议）。`models` 填**具体模型 id**（picker/目录按这些名字展示；引擎里 `prefix*` 是路由匹配，不是目录里的模型名）。
+- 手工建的源 `machineId` 为空：目录的 `reach` 对任何会话机器都算 `Relay`（因为 hub 持有封存 key），Claude / dsh / Codex 的计划都会把调用指向 hub 中继。
+- hub 先试自己直连 `http://127.0.0.1:18790`（hub 主机通常没有 runner，连接被拒）→ 记为该源不可直连，改交**发调用的会话所在机器**的 runner 代调（`hub.relay_open`，runner 必须声明 `relaysModelCalls`，现代 runner 默认 `Some(true)`）。该机器的 runner 把同一 URL 原样调到**这台机器自己的**回环引擎，所以每个部署了 Agent Runtime 的主机都自然拥有这个引擎，上游 key 与路由也只在本机。
+- 源 key 与各机路由文件的 `token`（或 `BERRY_RUNNER_MODEL_GATEWAY_TOKEN`）必须一致，否则引擎回 401 `gateway-unauthorized`。
+- 路径拼接约定（hub 中继 → 引擎）：`claude` 尾段是 `v1/messages?beta=true` → 引擎 `/v1/messages`；`codex` 尾段是 `responses` → 引擎 `/responses`；`dsh` 的 Anthropic 尾段去掉 `baseUrl` 尾部 `/v1` 后拼 `v1/messages`，其余协议尾段自带 `v1/...`/`v1beta/models/...`；因此 `baseUrl` 写 `http://127.0.0.1:18790` 对三种 agent 都成立。
+
+### 3.1 上线顺序（每台要参与的主机）
+
+1. 升级 runner 到含 `model_gateway` 的构建（`deploy/scripts/deploy-runner.sh` 发布到 hub `runner_builds` 后由 runner 自动升级；需要先跑完金丝雀与 soak）。
+2. 在目标机器放路由文件（建议 `<state_dir>/model-gateway.json`，权限 600），或用 `BERRY_RUNNER_MODEL_GATEWAY_ROUTES` 指向它；确保对应上游 key 的 env / 文件在本机可用；重启 runner。看日志 `embedded model gateway listening`（有路由）或 `has no routes`（警告）。
+3. 本机自检：`curl -s http://127.0.0.1:18790/health`；带 token 调 `GET /v1/models`；用 `model-gateway-probe.py` 或真实 CLI 打一发。
+4. 在 hub 注册上面的源；用 `GET /api/v1/model-catalog` 确认源与模型进了 picker；`GET /api/v1/model-catalog/health` 看源状态。
+5. 用一台会话实跑 Claude Code / dsh / Codex，确认 `GET /api/v1/model-catalog/calls` 的审计行 `provider` 是会话机器、状态 200、usage/cost 被旁路计入。
+
+## 4. 已知边界（v1，写下来防止误以为全能）
+
+- **模型与路由是每台机器各自的**：hub 里的源/模型列表是全局的，但路由文件与上游 key 是各机本地的。想让所有机器都能用某个模型，所有目标机器都必须有同一模型的路由且能连到上游；某台缺路由时会从 hub 中继拿到引擎的 404 `model-route-not-found`。没有按机器分别展示可用模型的机制（值得下一轮做：engine `/v1/models` 上报或每机 facet）。
+- **跨协议不是逐 token 实时**：协议需要转换时，引擎先以 `stream=false` 调上游，拿到完整答案后按调用方协议发 SSE（Anthropic 先发一条 `ping` 保活）；同协议是字节透传的真流式。长生成在跨协议路径上要等完整响应才出字。
+- **无法保真的内容**：thinking 签名/`encrypted_content` 不跨协议回环；图片占位成 `[image]` 文本；Gemini `functionCall` 没有 id 时合成 `gemini_<n>_<name>` 并与 `functionResponse` 配对（仅在单次请求内自洽）；内置/服务端工具（web_search 等）不转换。
+- **请求体上限**：引擎与 hub 中继直连都是 32 MiB；但 hub 经机器代发的单帧请求体上限是 **6 MiB**（`MAX_VIA_BODY_BYTES`），超过 6 MiB 的请求对“hub 连不上、只能机器代发”的源（包括本引擎的回环源）无法送达。常规对话几 MB 以内正常，超大上下文/附件会 413/失败。
+- **token 与 TLS**：默认只循环回环；非回环必须配 token，但引擎自身不终结 TLS——要跨机暴露必须放在 TLS 反代/隧道后面。
+- **路由热更新**：路由文件只在 runner 启动时读一次，改完重启 runner。
+- **审计/治理仍走 hub**：engine 自己不记审计、不做预算/熔断；这些在 hub 中继层（T3-C/T3-D）统一做。hub 探测器不会去探回环源（`probe_sessions` 跳过 loopback），健康看 `/api/v1/model-catalog/health` 的熔断快照与调用审计。

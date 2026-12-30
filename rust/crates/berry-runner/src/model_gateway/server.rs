@@ -10,7 +10,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
@@ -26,6 +26,11 @@ use super::responses::{
     response_sse_events,
 };
 use super::{RouteConfig, RoutesConfig};
+
+/// Largest request body accepted from a caller. Matches the hub relay's own
+/// cap (`berry_hub::relay::MAX_BODY_BYTES`) so a large Claude Code / Codex
+/// turn is not cut at axum's 2 MiB default before the engine sees it.
+pub const MAX_REQUEST_BODY_BYTES: usize = 32 * 1024 * 1024;
 
 /// Shared state of one gateway listener.
 #[derive(Debug, Clone)]
@@ -63,6 +68,7 @@ pub fn router(state: Arc<GatewayState>) -> Router {
         .route("/v1/models", get(list_models))
         .route("/models", get(list_models))
         .fallback(any(handle))
+        .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
         .with_state(state)
 }
 
@@ -96,7 +102,19 @@ async fn health(State(state): State<Arc<GatewayState>>) -> Response {
     .into_response()
 }
 
-async fn list_models(State(state): State<Arc<GatewayState>>) -> Response {
+async fn list_models(
+    State(state): State<Arc<GatewayState>>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
+    if !authorized(&state, &headers, &uri) {
+        return error_response(
+            Protocol::Responses,
+            StatusCode::UNAUTHORIZED,
+            "the model gateway token is not accepted",
+            "gateway-unauthorized",
+        );
+    }
     let data: Vec<Value> = state
         .config
         .routes
@@ -150,14 +168,11 @@ fn classify(path: &str) -> Option<Inbound> {
             stream_hint: false,
         });
     }
-    if let Some((prefix, rest)) = trimmed
-        .rsplit_once("/models/")
-        .map(|(prefix, rest)| (prefix, rest))
-        && (prefix.ends_with("/v1beta")
+    if let Some((prefix, rest)) = trimmed.rsplit_once("/models/")
+        && (prefix.is_empty()
+            || prefix.ends_with("/v1beta")
             || prefix.ends_with("/v1")
-            || prefix.ends_with("/v1beta/".trim_end_matches('/'))
-            || prefix == ""
-            || prefix.ends_with("genai"))
+            || prefix.ends_with("/genai"))
         && let Some((model, method)) = rest.split_once(':')
         && matches!(method, "generateContent" | "streamGenerateContent")
     {
@@ -247,7 +262,6 @@ async fn handle(
             "method-not-allowed",
         );
     }
-    let parsed_body: Result<Value, _> = serde_json::from_slice(&body);
     if path
         .trim_end_matches('/')
         .ends_with("/messages/count_tokens")
@@ -260,7 +274,7 @@ async fn handle(
                 "gateway-unauthorized",
             );
         }
-        let value = parsed_body.unwrap_or(Value::Null);
+        let value: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
         return Json(json!({"input_tokens": estimate_tokens(&value)})).into_response();
     }
     let Some(inbound) = classify(&path) else {
@@ -280,7 +294,7 @@ async fn handle(
             "gateway-unauthorized",
         );
     }
-    let Ok(body_json) = parsed_body else {
+    let Ok(body_json) = serde_json::from_slice::<Value>(&body) else {
         return error_response(
             protocol,
             StatusCode::BAD_REQUEST,
@@ -448,12 +462,10 @@ fn resolve_key(route: &RouteConfig) -> Result<String, String> {
         .as_deref()
         .map(str::trim)
         .filter(|name| !name.is_empty())
+        && let Ok(value) = std::env::var(name)
+        && !value.trim().is_empty()
     {
-        if let Ok(value) = std::env::var(name)
-            && !value.trim().is_empty()
-        {
-            return Ok(value.trim().to_string());
-        }
+        return Ok(value.trim().to_string());
     }
     if let Some(path) = route
         .api_key_file
@@ -494,14 +506,13 @@ fn with_upstream_auth(
 }
 
 fn upstream_error_message(status: StatusCode, bytes: &[u8]) -> String {
-    if let Ok(value) = serde_json::from_slice::<Value>(bytes) {
-        if let Some(message) = value
+    if let Ok(value) = serde_json::from_slice::<Value>(bytes)
+        && let Some(message) = value
             .pointer("/error/message")
             .and_then(Value::as_str)
             .or_else(|| value.get("message").and_then(Value::as_str))
-        {
-            return message.to_string();
-        }
+    {
+        return message.to_string();
     }
     let text = String::from_utf8_lossy(bytes);
     let trimmed = text.trim();

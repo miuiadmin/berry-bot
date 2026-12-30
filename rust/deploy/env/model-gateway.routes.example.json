@@ -1,0 +1,23 @@
+{
+  "token": "replace-with-a-long-random-caller-token",
+  "routes": [
+    {
+      "model": "gemini-*",
+      "upstream_protocol": "google-generative-ai",
+      "base_url": "https://llm-gateway.example.com/v1beta",
+      "api_key_env": "BERRY_UPSTREAM_KEY"
+    },
+    {
+      "model": "claude-*",
+      "upstream_protocol": "anthropic-messages",
+      "base_url": "https://llm-gateway.example.com/v1",
+      "api_key_file": "/etc/berry/upstream.key"
+    },
+    {
+      "model": "*",
+      "upstream_protocol": "openai-responses",
+      "base_url": "https://llm-gateway.example.com/v1",
+      "api_key_env": "BERRY_UPSTREAM_KEY"
+    }
+  ]
+}
