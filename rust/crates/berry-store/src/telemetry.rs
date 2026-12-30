@@ -170,7 +170,7 @@ impl Store {
                 BindVal::Int(v) => count_query.bind(*v),
             };
         }
-        let total_row = count_query.fetch_one(&self.pool).await?;
+        let total_row = count_query.fetch_one(&self.read_pool).await?;
         let total: i64 = total_row.try_get("cnt")?;
 
         let by_type = self.telemetry_buckets("event_type", &base, &binds).await?;
@@ -201,7 +201,7 @@ impl Store {
                 BindVal::Int(v) => query.bind(*v),
             };
         }
-        let rows = query.fetch_all(&self.pool).await?;
+        let rows = query.fetch_all(&self.read_pool).await?;
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
             out.push(TelemetryBucket {
@@ -254,7 +254,7 @@ impl Store {
             };
         }
         query = query.bind(limit);
-        let rows = query.fetch_all(&self.pool).await?;
+        let rows = query.fetch_all(&self.read_pool).await?;
         rows.iter().map(row_to_telemetry).collect()
     }
 }

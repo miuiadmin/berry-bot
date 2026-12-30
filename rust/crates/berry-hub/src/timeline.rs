@@ -41,6 +41,24 @@ use crate::http::{fetch_session_for_caller, parse_limit, require_client};
 use crate::state::AppState;
 use crate::transcript::{self, ToolFold};
 
+use std::sync::{Arc, OnceLock};
+use tokio::sync::Semaphore;
+
+/// Berry 2.1 (`2.1-W0-02`): bounded concurrency limiter for heavy timeline
+/// reads (`BERRY_TIMELINE_MAX_CONCURRENCY`, default `8`, clamped `1..=64`) so
+/// concurrent reload bursts queue smoothly without saturating MySQL.
+fn timeline_read_semaphore() -> &'static Arc<Semaphore> {
+    static SEM: OnceLock<Arc<Semaphore>> = OnceLock::new();
+    SEM.get_or_init(|| {
+        let limit = std::env::var("BERRY_TIMELINE_MAX_CONCURRENCY")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .unwrap_or(8)
+            .clamp(1, 64);
+        Arc::new(Semaphore::new(limit))
+    })
+}
+
 /// `GET /api/v1/sessions/{id}/timeline?limit=&before=epoch:seq&after=epoch:seq`.
 pub async fn handler(
     State(state): State<AppState>,
@@ -65,6 +83,10 @@ pub async fn handler(
     let before = cursor("before")?;
     let after = cursor("after")?;
     let limit = parse_limit(&query, 50);
+    let _permit = timeline_read_semaphore()
+        .acquire()
+        .await
+        .map_err(|_| ApiError::internal("timeline concurrency limiter closed"))?;
     let page = read(&state, &session, before, after, limit)
         .await
         .map_err(ApiError::from_store)?;

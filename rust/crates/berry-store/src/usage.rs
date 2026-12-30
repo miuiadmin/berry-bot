@@ -268,7 +268,7 @@ impl Store {
         model_sql.push_str(&model);
         model_sql.push_str(" USING utf8mb4) COLLATE utf8mb4_bin ASC");
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.read_pool.begin().await?;
 
         let totals_rows = bind_usage!(sqlx::query(sqlx::AssertSqlSafe(totals_sql)), &binds)
             .fetch_all(&mut *tx)
