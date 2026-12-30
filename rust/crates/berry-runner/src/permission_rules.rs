@@ -46,6 +46,12 @@ use crate::sensitive_paths::{
 pub const MAX_RULES_PER_SESSION: usize = 300;
 
 const RULES_FILE: &str = "permission-rules.json";
+
+/// Kill switch for remembered "always allow" rules (A-10 / D1 follow-up):
+/// `BERRY_PERMISSION_RULES=off|0|false|no` makes the runner neither load nor
+/// remember rules — every request is asked again. The file on disk is left
+/// untouched, so turning the switch back on restores the remembered rules.
+pub const RULES_ENV: &str = "BERRY_PERMISSION_RULES";
 const RULES_VERSION: u32 = 2;
 
 /// Input keys that name a file, a directory grant, or a shell command across agents.
@@ -377,6 +383,7 @@ struct FileBody {
 pub struct PermissionRules {
     path: Option<PathBuf>,
     sessions: Mutex<HashMap<String, Vec<Rule>>>,
+    enabled: bool,
 }
 
 impl Default for PermissionRules {
@@ -389,18 +396,34 @@ impl PermissionRules {
     /// Open the store over `state_dir` (nothing is kept across restarts without one).
     /// Files written by the old over-broad rule engine (version < 2) are not loaded.
     pub fn open(state_dir: Option<PathBuf>) -> Self {
+        Self::open_with_enabled(state_dir, rules_enabled_from_env())
+    }
+
+    /// [`Self::open`] with the kill switch given explicitly (tests, embedding).
+    /// A disabled store neither loads the file nor records new rules; a
+    /// stored file is left as it is so re-enabling brings the rules back.
+    pub fn open_with_enabled(state_dir: Option<PathBuf>, enabled: bool) -> Self {
         let path = state_dir.map(|dir| dir.join(RULES_FILE));
-        let sessions = path
-            .as_ref()
-            .and_then(|path| std::fs::read(path).ok())
-            .and_then(|bytes| serde_json::from_slice::<FileBody>(&bytes).ok())
-            .filter(|body| body.version == RULES_VERSION)
-            .map(|body| body.sessions)
-            .unwrap_or_default();
+        let sessions = if enabled {
+            path.as_ref()
+                .and_then(|path| std::fs::read(path).ok())
+                .and_then(|bytes| serde_json::from_slice::<FileBody>(&bytes).ok())
+                .filter(|body| body.version == RULES_VERSION)
+                .map(|body| body.sessions)
+                .unwrap_or_default()
+        } else {
+            HashMap::new()
+        };
         Self {
             path,
             sessions: Mutex::new(sessions),
+            enabled,
         }
+    }
+
+    /// Whether remembered rules are in effect (the kill switch is on).
+    pub fn enabled(&self) -> bool {
+        self.enabled
     }
 
     /// The file the rules are kept in, when they are.
@@ -409,6 +432,9 @@ impl PermissionRules {
     }
 
     pub fn rules_of(&self, session_id: &str) -> Vec<Rule> {
+        if !self.enabled {
+            return Vec::new();
+        }
         self.sessions
             .lock()
             .map(|sessions| sessions.get(session_id).cloned().unwrap_or_default())
@@ -442,6 +468,9 @@ impl PermissionRules {
         ctx: &PermissionRuleContext<'_>,
         subject: &Subject<'_>,
     ) -> bool {
+        if !self.enabled {
+            return false;
+        }
         let rules = subject.rules_with(ctx);
         if rules.is_empty() {
             return false;
@@ -492,6 +521,18 @@ impl PermissionRules {
         if let Err(error) = crate::state::atomic_write_json(path, &body) {
             tracing::warn!(path = %path.display(), %error, "permission rules not written down; kept for this process only");
         }
+    }
+}
+
+/// Read the kill switch: `off` / `0` / `false` / `no` disables remembered
+/// rules; anything else (or unset) keeps them in effect.
+fn rules_enabled_from_env() -> bool {
+    match std::env::var(RULES_ENV) {
+        Ok(raw) => !matches!(
+            raw.trim().to_ascii_lowercase().as_str(),
+            "0" | "off" | "false" | "no"
+        ),
+        Err(_) => true,
     }
 }
 
@@ -810,5 +851,119 @@ mod tests {
         assert!(!rules.record_with("s1", &c, &Subject::Tool("")));
         assert!(!rules.record_with("s1", &c, &Subject::Command("   ")));
         assert!(!rules.allows_with("s1", &c, &Subject::Command("   ")));
+    }
+    #[test]
+    fn disabled_rule_store_neither_remembers_nor_matches() {
+        let dir = std::env::temp_dir().join(format!("berry-rules-off-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cwd = Path::new("/Users/x/proj");
+        let c = ctx(cwd, Some("default"));
+        let subject = Subject::Command("git commit -m \"a\"");
+
+        let rules = PermissionRules::open_with_enabled(Some(dir.clone()), false);
+        assert!(!rules.enabled());
+        assert!(!rules.record_with("s1", &c, &subject));
+        assert!(rules.rules_of("s1").is_empty());
+        assert!(!rules.allows_with("s1", &c, &subject));
+        assert!(
+            !dir.join(RULES_FILE).exists(),
+            "a disabled store writes nothing to disk"
+        );
+
+        // Re-enabled later: a store that could record works as before.
+        let enabled = PermissionRules::open_with_enabled(Some(dir.clone()), true);
+        assert!(enabled.record_with("s1", &c, &subject));
+        assert!(enabled.allows_with("s1", &c, &subject));
+        // A store opened disabled does not apply the rules stored on disk...
+        let disabled = PermissionRules::open_with_enabled(Some(dir.clone()), false);
+        assert!(!disabled.allows_with("s1", &c, &subject));
+        // ...and leaves the file untouched, so re-enabling brings them back.
+        let reenabled = PermissionRules::open_with_enabled(Some(dir.clone()), true);
+        assert!(reenabled.allows_with("s1", &c, &subject));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_records_and_forgets_keep_the_store_consistent() {
+        use std::sync::{Arc, Barrier};
+
+        let dir = std::env::temp_dir().join(format!("berry-rules-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cwd = Path::new("/Users/x/proj");
+        let rules = Arc::new(PermissionRules::open(Some(dir.clone())));
+        let barrier = Arc::new(Barrier::new(6));
+
+        // Five sessions record distinct commands concurrently.
+        let mut handles = Vec::new();
+        for t in 0..5 {
+            let rules = Arc::clone(&rules);
+            let barrier = Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                for i in 0..25 {
+                    let sid = format!("s{t}");
+                    let c = PermissionRuleContext {
+                        cwd: Some(cwd),
+                        mode: Some("default"),
+                    };
+                    let cmd = format!("echo {t}-{i}");
+                    let subject = Subject::Command(cmd.as_str());
+                    assert!(rules.record_with(&sid, &c, &subject));
+                }
+            }));
+        }
+        // A sixth thread hammers forget on a session it also re-records: the
+        // file must stay valid and the process must never poison the mutex.
+        {
+            let rules = Arc::clone(&rules);
+            let barrier = Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                let c = PermissionRuleContext {
+                    cwd: Some(cwd),
+                    mode: Some("default"),
+                };
+                for _ in 0..50 {
+                    rules.forget("s-race");
+                    let _ = rules.record_with("s-race", &c, &Subject::Command("echo race"));
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().expect("worker thread must not panic");
+        }
+
+        // Every session's rules survive a reopen; nothing was lost to a race.
+        let reopened = PermissionRules::open(Some(dir.clone()));
+        let c = ctx(cwd, Some("default"));
+        for t in 0..5 {
+            assert_eq!(
+                reopened.rules_of(&format!("s{t}")).len(),
+                25,
+                "s{t} lost rules"
+            );
+            let cmd = format!("echo {t}-0");
+            assert!(reopened.allows_with(&format!("s{t}"), &c, &Subject::Command(cmd.as_str())));
+        }
+        // The file is a valid version-2 body.
+        let body: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join(RULES_FILE)).unwrap()).unwrap();
+        assert_eq!(body["version"], 2);
+
+        // Concurrent forgets of the recorded sessions all take effect.
+        let forget_handles: Vec<_> = (0..5)
+            .map(|t| {
+                let rules = Arc::clone(&rules);
+                std::thread::spawn(move || assert!(rules.forget(&format!("s{t}"))))
+            })
+            .collect();
+        for handle in forget_handles {
+            handle.join().expect("forget thread must not panic");
+        }
+        let reopened = PermissionRules::open(Some(dir.clone()));
+        for t in 0..5 {
+            assert!(reopened.rules_of(&format!("s{t}")).is_empty());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

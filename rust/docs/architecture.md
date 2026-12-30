@@ -231,7 +231,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 ### 3.15 权限、提问与敏感路径（现状）
 
 - **Claude 控制通道**：`can_use_tool`→权限卡→`control_response`；`AskUserQuestion` 走 question broker（`23fabbc2`）；`control_cancel_request`/客户端 abort 会取消挂起请求（`738cca96`）；`control_cancel_request` 已有 per-request 取消。
-- **权限规则（风险）**：`permission_rules.rs`/`sensitive_paths.rs`（`2ecbe28b`/`d6c954b7`）实现跨轮 always-allow 与敏感路径阀，但当前形状存在首词扩权、`Subject::Tool` 通用规则、shell `&`/`$(...)`/转义绕过、路径未规范化/symlink/相对路径、规则不分权限模式、`forget` 无调用、忽略 state-dir 等问题——**P0，尚未重写，不得依赖**；详见 2.0 架构计划 W1/R-01。
+- **权限规则（W1 重写后）**：`permission_rules.rs`（`c4170cda`，规则文件 `version: 2`）只记用户精确批准过的请求：精确 argv（普通命令，单段、无操作符、不经解释器 `bash/sh/python/node/rm/mv/cp/chmod/find/xargs/env/npx/cat` 等）、精确规范路径或显式目录、同权限模式 + 同 cwd 作用域；`Subject::Tool` / Codex amendment / 复合或不可解析 shell 一律不记规则；敏感路径（`sensitive_paths.rs`，词法规范化 + symlink + `~` 展开 + 组件边界）fail-closed。规则持久化在 runner `state_dir`（原子写），`session.drop` 调 `forget_rules` 撤销；`BERRY_PERMISSION_RULES=off|0|false|no` 为 kill switch（不读不记、文件不动，切回即恢复）。**回滚影响**：降级到 W1 之前的二进制不加载 v2 规则文件（不会误放宽，退化为逐次询问）；恢复新版本后原规则自动生效，无需删文件。并发/撤销边界见 `permission_rules` 单测（12 条）。
 - **Codex/DSH**：审批/问题/elicit 桥接已有；amendment 选项顺序与规则记录仍是 P1（W3-4）；`ExitPlanMode` 2.1.358 计划文件流程未接线（W2-3）。
 
 ### 3.16 通知、告警、升级与部署（S-09/S-11 现状）
@@ -302,6 +302,7 @@ CLI 参数（`--hub` / `--token` / `--machine-id` / `--agent` / `--cwd` / `--hea
 | `BERRY_AGENT_CWD` | 进程 cwd | turn 默认工作目录。 |
 | `BERRY_RUNNER_HEARTBEAT_MS` | `15000` | 心跳间隔。 |
 | `BERRY_RUNNER_PERMISSIONS` | `defer` | ACP 权限模式：`auto`（自动选中 allow）/ `defer`（等客户端决定）。 |
+| `BERRY_PERMISSION_RULES` | 开 | always-allow 规则 kill switch：`off`/`0`/`false`/`no` 时不读也不记规则（每次请求都问），磁盘上已有规则文件保持不动；其他值/未设照常。 |
 | `BERRY_RUNNER_NAMESPACE` | hub 侧 `default` | `runner.hello` 上报的 namespace。 |
 | `BERRY_RUNNER_QUESTION_TIMEOUT_MS` | `300000`（300s） | ACP 提问等待客户端回答的超时。 |
 | `BERRY_CLAUDE_PATH` | `claude` | Claude CLI 二进制路径。 |
