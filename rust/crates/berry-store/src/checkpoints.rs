@@ -8,6 +8,35 @@ use crate::{Result, Store};
 
 const REBUILD_BATCH_LIMIT: i64 = 500;
 
+/// Persist (upsert) a session's [`SessionCheckpoint`] baseline inside an
+/// existing transaction with the A-14 monotonic `(epoch, through_seq)` CAS guard.
+pub(crate) async fn upsert_session_checkpoint_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::MySql>,
+    cp: &SessionCheckpoint,
+) -> Result<()> {
+    let turn_json = serde_json::to_string(&cp.turn)?;
+    sqlx::query(
+        "INSERT INTO session_checkpoints \
+         (session_id, epoch, through_seq, content_revision, turn_json, updated_at) \
+         VALUES (?, ?, ?, ?, CAST(? AS JSON), ?) \
+         ON DUPLICATE KEY UPDATE \
+           content_revision = IF(VALUES(epoch) > epoch OR (VALUES(epoch) = epoch AND VALUES(through_seq) >= through_seq), VALUES(content_revision), content_revision), \
+           turn_json = IF(VALUES(epoch) > epoch OR (VALUES(epoch) = epoch AND VALUES(through_seq) >= through_seq), VALUES(turn_json), turn_json), \
+           updated_at = IF(VALUES(epoch) > epoch OR (VALUES(epoch) = epoch AND VALUES(through_seq) >= through_seq), VALUES(updated_at), updated_at), \
+           through_seq = IF(VALUES(epoch) > epoch OR (VALUES(epoch) = epoch AND VALUES(through_seq) >= through_seq), VALUES(through_seq), through_seq), \
+           epoch = IF(VALUES(epoch) > epoch, VALUES(epoch), epoch)",
+    )
+    .bind(&cp.session_id)
+    .bind(cp.epoch)
+    .bind(cp.through_seq)
+    .bind(cp.content_revision)
+    .bind(turn_json)
+    .bind(cp.updated_at_ms)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 impl Store {
     /// Persist (upsert) a session's [`SessionCheckpoint`] baseline with a
     /// monotonic CAS guard (A-14): an older `(epoch, through_seq)` write from
@@ -17,26 +46,9 @@ impl Store {
     /// so `content_revision`, `turn_json`, and `updated_at` check the existing
     /// `(epoch, through_seq)` BEFORE `through_seq` and `epoch` are updated.
     pub async fn upsert_session_checkpoint(&self, cp: &SessionCheckpoint) -> Result<()> {
-        let turn_json = serde_json::to_string(&cp.turn)?;
-        sqlx::query(
-            "INSERT INTO session_checkpoints \
-             (session_id, epoch, through_seq, content_revision, turn_json, updated_at) \
-             VALUES (?, ?, ?, ?, CAST(? AS JSON), ?) \
-             ON DUPLICATE KEY UPDATE \
-               content_revision = IF(VALUES(epoch) > epoch OR (VALUES(epoch) = epoch AND VALUES(through_seq) >= through_seq), VALUES(content_revision), content_revision), \
-               turn_json = IF(VALUES(epoch) > epoch OR (VALUES(epoch) = epoch AND VALUES(through_seq) >= through_seq), VALUES(turn_json), turn_json), \
-               updated_at = IF(VALUES(epoch) > epoch OR (VALUES(epoch) = epoch AND VALUES(through_seq) >= through_seq), VALUES(updated_at), updated_at), \
-               through_seq = IF(VALUES(epoch) > epoch OR (VALUES(epoch) = epoch AND VALUES(through_seq) >= through_seq), VALUES(through_seq), through_seq), \
-               epoch = IF(VALUES(epoch) > epoch, VALUES(epoch), epoch)",
-        )
-        .bind(&cp.session_id)
-        .bind(cp.epoch)
-        .bind(cp.through_seq)
-        .bind(cp.content_revision)
-        .bind(turn_json)
-        .bind(cp.updated_at_ms)
-        .execute(&self.pool)
-        .await?;
+        let mut tx = self.pool.begin().await?;
+        upsert_session_checkpoint_in_tx(&mut tx, cp).await?;
+        tx.commit().await?;
         Ok(())
     }
 

@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use axum::extract::{Request, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header::ORIGIN};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header::ORIGIN};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use std::time::Instant;
@@ -124,6 +124,36 @@ fn query_token(uri: &Uri) -> Option<String> {
     None
 }
 
+/// L-09 per-category route classes so read polling never starves interactive
+/// write mutations and file uploads stay isolated in their own bucket.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RouteClass {
+    Read,
+    Write,
+    Upload,
+}
+
+impl RouteClass {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+            Self::Upload => "upload",
+        }
+    }
+}
+
+/// Classify a request into its independent rate-limit bucket class (L-09).
+pub fn route_class(method: &Method, path: &str) -> RouteClass {
+    if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+        return RouteClass::Read;
+    }
+    if path.starts_with("/api/v1/files") {
+        return RouteClass::Upload;
+    }
+    RouteClass::Write
+}
+
 /// Derive the rate-limit bucket key for a request (see module docs).
 pub fn caller_key(headers: &HeaderMap, uri: &Uri) -> String {
     if let Some(token) = bearer_from_headers(headers).or_else(|| query_token(uri)) {
@@ -198,7 +228,12 @@ async fn guard_request(state: &AppState, request: Request, next: Next) -> Respon
     // The model relay brings its own limits (per session, per address and
     // for callers without a token); an agent's calls are not page requests.
     if !state.http_rate_limit.disabled() && !request.uri().path().starts_with("/api/v1/relay/") {
-        let key = caller_key(request.headers(), request.uri());
+        let class = route_class(request.method(), request.uri().path());
+        let key = format!(
+            "{}:{}",
+            class.as_str(),
+            caller_key(request.headers(), request.uri())
+        );
         if let Err(retry_after) = state.http_rate_limit.check(&key) {
             return ApiError::new(
                 StatusCode::TOO_MANY_REQUESTS,
@@ -326,5 +361,38 @@ mod tests {
         let big = serde_json::json!({ "text": "x".repeat(MAX_ANSWER_PAYLOAD_BYTES + 64) });
         let err = validate_answer_payload_size(Some(&big)).unwrap_err();
         assert_eq!(err.code, "answer_payload_too_large");
+    }
+
+    #[test]
+    fn route_class_isolates_read_write_and_upload_buckets() {
+        assert_eq!(
+            route_class(&Method::GET, "/api/v1/sessions"),
+            RouteClass::Read
+        );
+        assert_eq!(
+            route_class(&Method::HEAD, "/api/v1/files/f1"),
+            RouteClass::Read
+        );
+        assert_eq!(
+            route_class(&Method::POST, "/api/v1/sessions/s1/prompt"),
+            RouteClass::Write
+        );
+        assert_eq!(
+            route_class(&Method::POST, "/api/v1/files/uploads"),
+            RouteClass::Upload
+        );
+        assert_eq!(
+            route_class(&Method::PUT, "/api/v1/files/uploads/u1/0"),
+            RouteClass::Upload
+        );
+
+        let limiter = HttpRateLimiter::new(2, 10);
+        let t0 = 1_000_000;
+        assert!(limiter.check_at("read:tok:abc", t0).is_ok());
+        assert!(limiter.check_at("read:tok:abc", t0 + 1).is_ok());
+        assert!(limiter.check_at("read:tok:abc", t0 + 2).is_err());
+        // Exhausting the read bucket must not starve writes or uploads.
+        assert!(limiter.check_at("write:tok:abc", t0 + 2).is_ok());
+        assert!(limiter.check_at("upload:tok:abc", t0 + 2).is_ok());
     }
 }

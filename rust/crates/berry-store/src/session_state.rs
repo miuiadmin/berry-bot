@@ -410,10 +410,12 @@ impl Store {
         }))
     }
 
-    /// Recompute a session's projection from its current-epoch event log and
-    /// persist it. Used by fork (via the in-transaction variant) and as a
-    /// repair/test helper.
+    /// Recompute a session's projection from its current-epoch event log in
+    /// bounded 500-row batches and persist `session_state`, `session_tool_records`,
+    /// and the `berry_domain::SessionCheckpoint` baseline (via `fold_delta`)
+    /// atomically in one transaction. Used by fork/repair/tests.
     pub async fn rebuild_session_state(&self, session_id: &str) -> Result<SessionStateProjection> {
+        const REBUILD_BATCH_LIMIT: i64 = 500;
         let mut tx = self.pool.begin().await?;
         let session = sqlx::query(
             "SELECT epoch, permission_mode, interaction_mode FROM sessions WHERE id = ?",
@@ -428,26 +430,48 @@ impl Store {
         let permission_mode: Option<String> = session.try_get("permission_mode")?;
         let interaction_mode: Option<String> = session.try_get("interaction_mode")?;
 
-        let rows = sqlx::query(
-            "SELECT event_id, schema_version, session_id, turn_id, epoch, seq, `timestamp`, source_seq, ingested_at, \
-             source_json, channel, origin, parent_event_id, correlation_id, payload \
-             FROM session_events WHERE session_id = ? AND epoch = ? ORDER BY seq ASC",
-        )
-        .bind(session_id)
-        .bind(epoch)
-        .fetch_all(&mut *tx)
-        .await?;
         let mut projection = SessionStateProjection::default();
         let mode = projection.mode.get_or_insert_default();
         mode.permission_mode = permission_mode;
         mode.interaction_mode = interaction_mode;
-        for row in &rows {
-            let event = crate::events::row_to_event(row)?;
-            projection.apply(&event);
+        let mut cp = berry_domain::SessionCheckpoint {
+            session_id: session_id.to_string(),
+            epoch,
+            ..Default::default()
+        };
+        let mut last_seq: i64 = 0;
+        loop {
+            let rows = sqlx::query(
+                "SELECT event_id, schema_version, session_id, turn_id, epoch, seq, `timestamp`, source_seq, ingested_at, \
+                 source_json, channel, origin, parent_event_id, correlation_id, payload \
+                 FROM session_events WHERE session_id = ? AND epoch = ? AND seq > ? ORDER BY seq ASC LIMIT ?",
+            )
+            .bind(session_id)
+            .bind(epoch)
+            .bind(last_seq)
+            .bind(REBUILD_BATCH_LIMIT)
+            .fetch_all(&mut *tx)
+            .await?;
+            let batch_len = rows.len() as i64;
+            if batch_len == 0 {
+                break;
+            }
+            for row in &rows {
+                let event = crate::events::row_to_event(row)?;
+                if let Some(seq) = event.seq {
+                    last_seq = last_seq.max(seq);
+                }
+                projection.apply(&event);
+                cp.apply(&event);
+            }
+            if batch_len < REBUILD_BATCH_LIMIT {
+                break;
+            }
         }
         let now = now_ms();
         save_projection_in_tx(&mut tx, session_id, &projection, now).await?;
         replace_tool_records_in_tx(&mut tx, session_id, &projection.tools).await?;
+        crate::checkpoints::upsert_session_checkpoint_in_tx(&mut tx, &cp).await?;
         tx.commit().await?;
         Ok(projection)
     }

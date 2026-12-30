@@ -182,3 +182,56 @@ async fn checkpoint_upsert_is_monotonic_and_never_regresses_on_stale_write() {
     assert_eq!(got2.through_seq, 1);
     assert_eq!(got2.content_revision, 1);
 }
+
+#[tokio::test]
+async fn rebuild_session_state_atomically_advances_checkpoint_via_fold_delta() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skipping checkpoint_test: BERRY_TEST_MYSQL_URL is not set");
+        return;
+    };
+    let store = &db.store;
+    let session = store
+        .create_session(NewSession {
+            id: Some(GOLDEN_SESSION_ID.to_string()),
+            tag: Some("rebuild-checkpoint".into()),
+            agent: Some("claude".into()),
+            ..Default::default()
+        })
+        .await
+        .expect("create session");
+
+    let trace = for_ingest(&golden_trace());
+    for event in &trace {
+        store
+            .append_event(&session.id, event.clone())
+            .await
+            .expect("append");
+    }
+
+    assert!(
+        store
+            .get_session_checkpoint(&session.id)
+            .await
+            .unwrap()
+            .is_none(),
+        "no checkpoint persisted before rebuild"
+    );
+
+    let projection = store
+        .rebuild_session_state(&session.id)
+        .await
+        .expect("rebuild_session_state");
+    assert!(
+        !projection.tools.is_empty(),
+        "rebuilt projection preserves golden tools"
+    );
+
+    let cp = store
+        .get_session_checkpoint(&session.id)
+        .await
+        .expect("get checkpoint")
+        .expect("rebuild_session_state must persist checkpoint atomically");
+    assert_eq!(cp.epoch, 0);
+    assert_eq!(cp.through_seq, trace.len() as i64);
+    assert_eq!(cp.content_revision, golden_content_revision());
+}
