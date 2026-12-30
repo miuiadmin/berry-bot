@@ -19,6 +19,8 @@ import {
     sendOrderRank,
     subscribeSendOutbox,
 } from './sendOutbox'
+// Registers what can give room when the store is full (see the test that asks for it).
+import '@/core-bridge/clientStorage'
 
 const input = (localId: string, sessionId = 'session-1'): SendMessageInput => ({
     sessionId, text: `text of ${localId}`, localId, createdAt: 1_000,
@@ -277,6 +279,27 @@ describe('send outbox', () => {
         setItemSpy.mockRestore()
         // Storage that takes it again says so.
         expect(rememberSend(input('quota-2'))).toBe(true)
+    })
+
+    it('asks what can give room before it says storage will not take a send', () => {
+        // What an earlier client core left in the store and nothing reads any more (core-bridge/clientStorage,
+        // which registers itself as the one to ask).
+        const dead = 'berry_client_v1:aaa.session.big'
+        localStorage.setItem(dead, '[a whole session]')
+        const setItem = Storage.prototype.setItem
+        const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+            // Full for as long as the dead row lies there.
+            if (localStorage.getItem(dead) !== null) throw new DOMException('Quota exceeded', 'QuotaExceededError')
+            setItem.call(this, key, value)
+        })
+        try {
+            expect(rememberSend(input('after-room'))).toBe(true)
+            expect(localStorage.getItem(dead)).toBeNull()
+            const stored = JSON.parse(localStorage.getItem('berry:send-outbox:v1') ?? '[]') as { input: { localId: string } }[]
+            expect(stored.map((entry) => entry.input.localId)).toEqual(['after-room'])
+        } finally {
+            setItemSpy.mockRestore()
+        }
     })
 
     it('keeps each account\'s sends in its own store, and gives another account\'s page none of them', () => {

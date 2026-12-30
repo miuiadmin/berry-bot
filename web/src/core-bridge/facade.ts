@@ -25,6 +25,7 @@ import type {
     SyncEvent
 } from '@/types/api'
 import { CoreAuth, parseLegacyAccessToken } from './auth'
+import { reclaimDeadClientStorage } from './clientStorage'
 import { isCoreModeEnabled, resolveCoreConfig } from './config'
 import type { CoreConfig, CoreConfigInput } from './config'
 import { publishBridgeEvent } from './events'
@@ -1979,6 +1980,7 @@ export function isRustCoreEnabled(input?: CoreConfigInput): boolean {
 export function getDefaultCoreFacade(): CoreFacade | null {
     if (!isCoreModeEnabled()) return null
     if (defaultFacade === undefined) {
+        reclaimDeadClientStorage()
         resetStaleWindowCachesOnce()
         try {
             defaultFacade = createCoreFacade()

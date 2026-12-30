@@ -1,4 +1,5 @@
 import type { SendMessageInput } from '@/hooks/mutations/useSendMessage'
+import { relieveStoragePressure } from './storagePressure'
 
 /**
  * Sends that left the composer and are not the hub's yet.
@@ -41,7 +42,10 @@ import type { SendMessageInput } from '@/hooks/mutations/useSendMessage'
  * arrive via the `storage` event, of this account's key only. At most SEND_OUTBOX_CAPACITY
  * are kept. One more is not carried by dropping the oldest — that may be a message the user
  * has no other copy of: a send is refused before it leaves the composer instead (see
- * useSendMessage), which keeps it. Storage that will not take a send says so — the write
+ * useSendMessage), which keeps it. A store that will not take the write is first asked to give
+ * room (lib/storagePressure: what an earlier build left there and nothing reads any more is
+ * dropped — on 2026-12-30 a stale client filled a phone's store with whole sessions, and sends
+ * were refused for as long as that lay there); a store that still will not says so — the write
  * returns false — and the sender keeps the message home rather than sending what no crash or
  * reload could recover.
  */
@@ -195,6 +199,19 @@ function persistEntriesToStorage(entries: readonly OutboxedSend[], key: string):
     const store = localStore()
     if (!store) return false
     const strippedLarge = sanitizeEntriesForPersistence(entries, MAX_PERSISTED_PREVIEW_URL_CHARS)
+    try {
+        store.setItem(key, JSON.stringify(strippedLarge))
+        return true
+    } catch {
+        // Full or blocked: what fills the store may be dead (an earlier build's caches — see
+        // lib/storagePressure). It is asked to give room, and the same write is tried once more
+        // before anything of the send itself is given up.
+        try {
+            relieveStoragePressure()
+        } catch {
+            // Nothing gave room.
+        }
+    }
     try {
         store.setItem(key, JSON.stringify(strippedLarge))
         return true
