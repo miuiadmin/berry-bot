@@ -267,6 +267,26 @@ pub struct ImportArgs {
 }
 
 /// Resolved runner configuration.
+/// Resolve the ordered, deduplicated list of Hub URLs for multi-hub failover
+/// (`BERRY_HUB_URLS`, Berry 2.1 `2.1-W3-05` / `RC-M10`). Always begins with
+/// `primary` so explicit `--hub` / `BERRY_HUB_URL` remains the preferred route.
+pub fn resolve_hub_urls(primary: &str, raw_fallbacks: Option<&str>) -> Vec<String> {
+    let mut out = Vec::new();
+    let p = primary.trim();
+    if !p.is_empty() {
+        out.push(p.to_string());
+    }
+    if let Some(raw) = raw_fallbacks {
+        for part in raw.split([',', ';', '\n']) {
+            let u = part.trim();
+            if !u.is_empty() && !out.iter().any(|existing| existing == u) {
+                out.push(u.to_string());
+            }
+        }
+    }
+    out
+}
+
 #[derive(Debug, Clone)]
 pub struct RunnerConfig {
     pub hub_url: String,
@@ -605,5 +625,26 @@ mod tests {
             PermissionMode::Auto
         );
         assert!(resolve_permissions(None, Some("nope")).is_err());
+    }
+
+    #[test]
+    fn resolve_hub_urls_preserves_primary_and_deduplicates_fallbacks() {
+        assert_eq!(
+            resolve_hub_urls(
+                "https://primary.example",
+                Some(
+                    " https://backup1.example , https://primary.example ; https://backup2.example "
+                )
+            ),
+            vec![
+                "https://primary.example".to_string(),
+                "https://backup1.example".to_string(),
+                "https://backup2.example".to_string(),
+            ]
+        );
+        assert_eq!(
+            resolve_hub_urls("https://only.example", None),
+            vec!["https://only.example".to_string()]
+        );
     }
 }

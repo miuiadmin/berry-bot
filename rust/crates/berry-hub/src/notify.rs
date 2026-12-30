@@ -63,6 +63,8 @@ pub enum TurnEndMode {
     /// Notify unless `outcome == "completed"` (the default).
     #[default]
     Failed,
+    /// Notify only when `outcome == "completed"` (turn ready for user input, `PS-P3`).
+    Completed,
     /// Notify for every `turn.ended` outcome.
     All,
     /// Never notify for `turn.ended`.
@@ -74,6 +76,7 @@ impl TurnEndMode {
     /// [`TurnEndMode::Failed`]. Matching is case-insensitive.
     pub fn parse(raw: Option<&str>) -> Self {
         match raw.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            Some("completed") | Some("ready") => Self::Completed,
             Some("all") => Self::All,
             Some("off") => Self::Off,
             _ => Self::Failed,
@@ -83,6 +86,7 @@ impl TurnEndMode {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Failed => "failed",
+            Self::Completed => "completed",
             Self::All => "all",
             Self::Off => "off",
         }
@@ -444,6 +448,7 @@ pub fn build_messages_for(event: &BerryEvent, turn_end: TurnEndMode) -> Vec<Noti
                 TurnEndMode::Off => false,
                 TurnEndMode::All => true,
                 TurnEndMode::Failed => outcome != "completed",
+                TurnEndMode::Completed => outcome == "completed",
             };
             if !should_notify {
                 return Vec::new();
@@ -2227,9 +2232,15 @@ mod tests {
         assert_eq!(TurnEndMode::parse(Some("FAILED")), TurnEndMode::Failed);
         assert_eq!(TurnEndMode::parse(Some("all")), TurnEndMode::All);
         assert_eq!(TurnEndMode::parse(Some(" ALL ")), TurnEndMode::All);
+        assert_eq!(
+            TurnEndMode::parse(Some("completed")),
+            TurnEndMode::Completed
+        );
+        assert_eq!(TurnEndMode::parse(Some("ready")), TurnEndMode::Completed);
         assert_eq!(TurnEndMode::parse(Some("off")), TurnEndMode::Off);
         assert_eq!(TurnEndMode::parse(Some("bogus")), TurnEndMode::Failed);
         assert_eq!(TurnEndMode::Failed.as_str(), "failed");
+        assert_eq!(TurnEndMode::Completed.as_str(), "completed");
         assert_eq!(TurnEndMode::All.as_str(), "all");
         assert_eq!(TurnEndMode::Off.as_str(), "off");
     }

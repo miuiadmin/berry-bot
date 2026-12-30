@@ -272,6 +272,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 | `BERRY_USER_TERMINAL` | `1`（由 Runner 注入） | 标记交互式 Web Terminal PTY 子 shell（同时剥离 `BERRY_*TOKEN`/`MYSQL_URL`/`TOOL_SOCK` 敏感凭据，`2.1-W0-01`/`RC-P5`）。 |
 | `BERRY_DISABLE_PEER_TOOLS` | `0` | 设为 `1`/`true` 时在 Hub 工具网关强制禁用普通会话的 peer 协同工具（`list_peers`/`inspect_peer`/`ping_peer`/`spawn_peer`，Bot Home 豁免，`HB-P2`）。 |
 | `BERRY_SERVERCHAN_BACKGROUND_ONLY` | `0` | 设为 `1`/`true` 时，若当前 namespace 有前台可见网页客户端在线，则跳过 ServerChan 推送以节省每日 5 条免费额度（`2.1-W2-03`/`PS-P4`）。 |
+| `BERRY_HUB_URLS` | （空） | 逗号分隔的 Runner 多 Hub 备选入口列表（如 `https://berry.ucyy.cn,https://agent.supertoken.lol:8443`）；主入口建连失败时自动轮转故障切换（`2.1-W3-05`/`RC-M10`）。 |
 | `BERRY_HUB_TOKEN` | — | 共用回退 token；下列具体 token 未设时使用。 |
 | `BERRY_RUNNER_TOKEN` | 回退 `BERRY_HUB_TOKEN` | runner 端点 Bearer token（缺省则一律 401）。 |
 | `BERRY_CLIENT_TOKEN` | 回退 `BERRY_HUB_TOKEN` | 静态管理员（Admin）token。 |

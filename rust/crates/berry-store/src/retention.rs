@@ -75,10 +75,11 @@ impl Store {
     /// are judged against the store's current clock.
     pub async fn prune_old_data(&self, older_than_ms: i64) -> Result<PruneReport> {
         // 1. Superseded-epoch events older than the cutoff. The current epoch
-        //    (`e.epoch = s.epoch`) is never deleted.
+        //    (`e.epoch = s.epoch`) and pinned sessions (`s.pinned = 1` or
+        //    `s.global_pinned = 1`, Berry 2.1 `HB-P1`) are never deleted.
         let events = sqlx::query(
             "DELETE e FROM session_events e JOIN sessions s ON s.id = e.session_id \
-             WHERE e.epoch < s.epoch AND e.`timestamp` < ?",
+             WHERE e.epoch < s.epoch AND e.`timestamp` < ? AND s.pinned = 0 AND s.global_pinned = 0",
         )
         .bind(older_than_ms)
         .execute(&self.pool)

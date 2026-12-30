@@ -579,20 +579,29 @@ pub async fn run_forever(config: RunnerConfig, shutdown: CancellationToken) -> R
     }
     let outbox = Outbox::new(open_spool(&config));
     let shared = Shared::build(&config, outbox.clone(), shutdown.clone())?;
+    let hub_urls = crate::config::resolve_hub_urls(
+        &config.hub_url,
+        std::env::var("BERRY_HUB_URLS").ok().as_deref(),
+    );
+    let mut url_idx: usize = 0;
     let mut wait = INITIAL_BACKOFF;
     loop {
         if shutdown.is_cancelled() {
             break;
         }
+        let mut attempt_config = config.clone();
+        if let Some(active_url) = hub_urls.get(url_idx) {
+            attempt_config.hub_url = active_url.clone();
+        }
         let started = std::time::Instant::now();
-        let result = run_once_inner(&config, Some(&shutdown), &shared).await;
+        let result = run_once_inner(&attempt_config, Some(&shutdown), &shared).await;
         if !shutdown.is_cancelled() {
             match &result {
                 Ok(()) => {
-                    tracing::warn!(hub = %config.hub_url, "hub connection closed; reconnecting");
+                    tracing::warn!(hub = %attempt_config.hub_url, "hub connection closed; reconnecting");
                 }
                 Err(err) => {
-                    tracing::warn!(hub = %config.hub_url, error = %err, "hub connection failed; reconnecting");
+                    tracing::warn!(hub = %attempt_config.hub_url, error = %err, "hub connection failed; reconnecting");
                 }
             }
             let hub_closed =
@@ -604,6 +613,16 @@ pub async fn run_forever(config: RunnerConfig, shutdown: CancellationToken) -> R
                 wait = CLEAN_CLOSE_BACKOFF;
             } else if started.elapsed() >= STABLE_CONNECTION {
                 wait = INITIAL_BACKOFF;
+            } else if hub_urls.len() > 1 {
+                // Berry 2.1 (`RC-M10`): rotate to the next configured Hub URL
+                // when the current endpoint fails to establish a stable link.
+                url_idx = (url_idx + 1) % hub_urls.len();
+                tracing::info!(
+                    next_hub = %hub_urls[url_idx],
+                    candidate_index = url_idx,
+                    total_hubs = hub_urls.len(),
+                    "failing over to next configured Hub URL"
+                );
             }
             tokio::select! {
                 _ = shutdown.cancelled() => break,
