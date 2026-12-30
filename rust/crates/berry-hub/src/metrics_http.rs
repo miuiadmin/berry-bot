@@ -7,6 +7,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header::CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
 use axum::{Router, routing::get};
+use sqlx::Row;
 
 use crate::error::ApiError;
 use crate::http::require_client;
@@ -44,6 +45,42 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
     let (http_window_requests, http_window_5xx) = state.http_metrics.window(now_ms() / 1000);
     let db_pool_size = state.store.pool().size();
     let db_pool_idle = state.store.pool().num_idle();
+    let relay_calls_active = state
+        .relay_calls
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .len();
+
+    // Berry 2.1 (`2.1-W3-02` / `HB-S3`): MySQL catalog-only storage telemetry
+    // (reads `information_schema.tables` metadata, zero full-table scans).
+    let mut table_bytes_lines = String::new();
+    let mut table_rows_lines = String::new();
+    if let Ok(rows) = sqlx::query(
+        "SELECT TABLE_NAME, CAST(COALESCE(DATA_LENGTH, 0) + COALESCE(INDEX_LENGTH, 0) AS SIGNED) AS total_bytes, \
+                CAST(COALESCE(TABLE_ROWS, 0) AS SIGNED) AS est_rows \
+         FROM information_schema.tables \
+        WHERE TABLE_SCHEMA = DATABASE() \
+          AND TABLE_NAME IN ('sessions', 'session_events', 'session_state', 'session_state_blobs', 'session_checkpoints', 'session_tool_records', 'commands', 'model_call_audit') \
+        ORDER BY TABLE_NAME ASC",
+    )
+    .fetch_all(state.store.pool())
+    .await
+    {
+        for row in rows {
+            if let (Ok(name), Ok(bytes), Ok(est_rows)) = (
+                row.try_get::<String, _>("TABLE_NAME"),
+                row.try_get::<i64, _>("total_bytes"),
+                row.try_get::<i64, _>("est_rows"),
+            ) {
+                table_bytes_lines.push_str(&format!(
+                    "berry_hub_mysql_table_bytes{{table=\"{name}\"}} {bytes}\n"
+                ));
+                table_rows_lines.push_str(&format!(
+                    "berry_hub_mysql_table_rows{{table=\"{name}\"}} {est_rows}\n"
+                ));
+            }
+        }
+    }
 
     let body = format!(
         "# HELP berry_hub_runners_connected Number of online runner WebSocket connections.\n\
@@ -75,7 +112,16 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
          berry_hub_db_pool_connections {db_pool_size}\n\
          # HELP berry_hub_db_pool_idle Idle MySQL pool connections currently available.\n\
          # TYPE berry_hub_db_pool_idle gauge\n\
-         berry_hub_db_pool_idle {db_pool_idle}\n"
+         berry_hub_db_pool_idle {db_pool_idle}\n\
+         # HELP berry_hub_relay_calls_active Number of in-flight cross-machine model relay calls.\n\
+         # TYPE berry_hub_relay_calls_active gauge\n\
+         berry_hub_relay_calls_active {relay_calls_active}\n\
+         # HELP berry_hub_mysql_table_bytes Total data+index bytes per core MySQL table (information_schema).\n\
+         # TYPE berry_hub_mysql_table_bytes gauge\n\
+         {table_bytes_lines}\
+         # HELP berry_hub_mysql_table_rows Estimated row count per core MySQL table (information_schema).\n\
+         # TYPE berry_hub_mysql_table_rows gauge\n\
+         {table_rows_lines}"
     );
 
     Ok((

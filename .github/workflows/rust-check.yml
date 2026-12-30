@@ -94,6 +94,7 @@ jobs:
               run: bun install --frozen-lockfile
             - name: web typecheck, production bundle & unit tests
               run: |
+                  bun run --cwd shared test
                   bun run --cwd web typecheck
                   bun run --cwd web build
                   bun run --cwd web test

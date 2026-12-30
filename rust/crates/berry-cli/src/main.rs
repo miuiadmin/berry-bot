@@ -13,7 +13,9 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use berry_plugin::{OverlayDocument, compose_overlays};
+use berry_plugin::{
+    OverlayDocument, PluginRuntime, compose_overlays, refuse_secrets, validate_webhook_plugin,
+};
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
 
@@ -122,6 +124,11 @@ enum SessionCommands {
 enum PluginCommands {
     /// Compose one or more JSON overlay documents and emit resolved config + provenance.
     Explain {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+    },
+    /// Validate one or more JSON overlay documents (composition, secrets, webhook netEgress).
+    Validate {
         #[arg(required = true)]
         files: Vec<PathBuf>,
     },
@@ -317,6 +324,58 @@ fn run_plugin_explain(files: &[PathBuf], pretty: bool) -> u8 {
     }
 }
 
+fn run_plugin_validate(files: &[PathBuf], pretty: bool) -> u8 {
+    let mut docs = Vec::with_capacity(files.len());
+    for path in files {
+        let raw = match std::fs::read_to_string(path) {
+            Ok(raw) => raw,
+            Err(err) => {
+                emit_json(
+                    &json!({"valid": false, "error": format!("read {}: {err}", path.display())}),
+                    pretty,
+                );
+                return EXIT_ERR;
+            }
+        };
+        let doc: OverlayDocument = match serde_json::from_str(&raw) {
+            Ok(doc) => doc,
+            Err(err) => {
+                emit_json(
+                    &json!({"valid": false, "error": format!("parse {}: {err}", path.display())}),
+                    pretty,
+                );
+                return EXIT_ERR;
+            }
+        };
+        docs.push(doc);
+    }
+    let (plugins, _) = match compose_overlays(docs) {
+        Ok(res) => res,
+        Err(err) => {
+            emit_json(&json!({"valid": false, "error": err.to_string()}), pretty);
+            return EXIT_ERR;
+        }
+    };
+    for plugin in &plugins {
+        if let Err(err) = refuse_secrets(&plugin.id, &plugin.config) {
+            emit_json(&json!({"valid": false, "error": err.to_string()}), pretty);
+            return EXIT_ERR;
+        }
+        if plugin.runtime == PluginRuntime::Tier2SignedWebhook
+            && let Err(err) = validate_webhook_plugin(plugin)
+        {
+            emit_json(&json!({"valid": false, "error": err.to_string()}), pretty);
+            return EXIT_ERR;
+        }
+    }
+    let ids: Vec<&str> = plugins.iter().map(|p| p.id.as_str()).collect();
+    emit_json(
+        &json!({"valid": true, "plugins": plugins.len(), "ids": ids}),
+        pretty,
+    );
+    EXIT_OK
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -450,6 +509,7 @@ async fn main() -> ExitCode {
         },
         Commands::Plugin { action } => match action {
             PluginCommands::Explain { files } => run_plugin_explain(files, cli.pretty),
+            PluginCommands::Validate { files } => run_plugin_validate(files, cli.pretty),
         },
     };
     ExitCode::from(code)
