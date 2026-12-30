@@ -3,7 +3,6 @@
   "note": "Ratchet baseline for existing monolith files (non-test production lines; Rust counts before #[cfg(test)]). Never raise caps without an ADR; tighten caps whenever a file is split.",
   "overrides": {
     "web/src/api/client.ts": 5300,
-    "web/src/chat/normalizeAgent.ts": 1600,
     "web/src/components/AssistantChat/HappyComposer.tsx": 3050,
     "web/src/components/AssistantChat/HappyThread.tsx": 4250,
     "web/src/components/NewSession/index.tsx": 3300,
@@ -11,10 +10,7 @@
     "web/src/components/SessionList.tsx": 4450,
     "web/src/core-bridge/events.ts": 2650,
     "web/src/core-bridge/facade.ts": 2100,
-    "web/src/core-bridge/index.ts": 1900,
     "web/src/core-bridge/projections.ts": 2500,
-    "web/src/hooks/mutations/useSendMessage.ts": 1800,
-    "web/src/hooks/useSSE.ts": 1850,
     "web/src/lib/message-window-store.ts": 4700
   }
 }
