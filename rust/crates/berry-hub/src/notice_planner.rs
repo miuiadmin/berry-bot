@@ -222,6 +222,41 @@ async fn process_due_once(state: &AppState) -> Result<(), berry_store::StoreErro
                 .await;
             continue;
         };
+        let window_ms = berry_protocol::notice_codes::spec(&record.code)
+            .dedupe
+            .window_ms;
+        if window_ms > 0 {
+            let mut cooldown_key = format!(
+                "{}:{}:{}",
+                row.session_id.as_deref().unwrap_or("global"),
+                record.code,
+                row.channel
+            );
+            cooldown_key.truncate(191);
+            if matches!(
+                state
+                    .store
+                    .check_and_record_notice_cooldown(&cooldown_key, now, window_ms)
+                    .await,
+                Ok(false)
+            ) {
+                let _ = state.store.mark_notice_outbox_sent(row.id, now).await;
+                let _ = state
+                    .store
+                    .record_notification_delivery(
+                        &row.notice_id,
+                        &row.channel,
+                        &row.target,
+                        "suppressed",
+                        row.attempts,
+                        None,
+                        Some("cooldown active"),
+                        now,
+                    )
+                    .await;
+                continue;
+            }
+        }
         let attempts = row.attempts + 1;
         let outcome = deliver_one(state, &row, &record).await;
         match outcome {

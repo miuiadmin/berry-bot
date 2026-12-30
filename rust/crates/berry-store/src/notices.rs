@@ -211,4 +211,48 @@ impl Store {
             .await?;
         Ok(())
     }
+
+    /// Durable notification cooldown gate backed by `notification_state`
+    /// (W5-6 §4.6). Returns `true` and advances `(last_sent_at, count,
+    /// cooldown_until)` when delivery is allowed; returns `false` when an
+    /// existing row's `cooldown_until > now`.
+    pub async fn check_and_record_notice_cooldown(
+        &self,
+        dedupe_key: &str,
+        now: i64,
+        window_ms: i64,
+    ) -> Result<bool> {
+        if window_ms <= 0 {
+            return Ok(true);
+        }
+        let mut tx = self.pool().begin().await?;
+        let existing: Option<Option<i64>> = sqlx::query_scalar(
+            "SELECT cooldown_until FROM notification_state WHERE dedupe_key = ? FOR UPDATE",
+        )
+        .bind(dedupe_key)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(Some(until)) = existing
+            && until > now
+        {
+            tx.commit().await?;
+            return Ok(false);
+        }
+        let next_until = now.saturating_add(window_ms);
+        sqlx::query(
+            "INSERT INTO notification_state (dedupe_key, last_sent_at, count, cooldown_until) \
+             VALUES (?, ?, 1, ?) \
+             ON DUPLICATE KEY UPDATE \
+               last_sent_at = VALUES(last_sent_at), \
+               count = count + 1, \
+               cooldown_until = VALUES(cooldown_until)",
+        )
+        .bind(dedupe_key)
+        .bind(now)
+        .bind(next_until)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(true)
+    }
 }

@@ -80,7 +80,7 @@ jobs:
               continue-on-error: true
               with:
                   token: ${{ secrets.GITHUB_TOKEN }}
-                  cargo-lock-path: rust/Cargo.lock
+                  working-directory: rust
 
     web-check:
         runs-on: ubuntu-latest

@@ -37,6 +37,8 @@ pub struct PruneReport {
     pub notification_deliveries: u64,
     /// `notice_acks` rows deleted (W5-6 capacity governance).
     pub notice_acks: u64,
+    /// Expired `notification_state` cooldown rows deleted (W5-6 capacity governance).
+    pub notification_state: u64,
 }
 
 impl Store {
@@ -107,6 +109,15 @@ impl Store {
             .execute(&self.pool)
             .await?
             .rows_affected();
+        let notification_state = sqlx::query(
+            "DELETE FROM notification_state \
+             WHERE last_sent_at < ? AND (cooldown_until IS NULL OR cooldown_until < ?)",
+        )
+        .bind(older_than_ms)
+        .bind(older_than_ms)
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
 
         Ok(PruneReport {
             events,
@@ -118,6 +129,7 @@ impl Store {
             notice_outbox,
             notification_deliveries,
             notice_acks,
+            notification_state,
         })
     }
 

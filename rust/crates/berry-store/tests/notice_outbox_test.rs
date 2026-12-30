@@ -136,4 +136,36 @@ async fn outbox_dedupe_claim_reclaim_ack_and_retention() {
         .expect("pending row survived retention");
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].notice_id, "notice-pending-old");
+
+    // 7. Durable notification_state cooldown: allow -> suppress within window -> allow on expiry -> prune.
+    let key = "sess-1:model.rate_limited:sinks";
+    assert!(
+        store
+            .check_and_record_notice_cooldown(key, 10_000, 60_000)
+            .await
+            .expect("first send allowed")
+    );
+    assert!(
+        !store
+            .check_and_record_notice_cooldown(key, 40_000, 60_000)
+            .await
+            .expect("suppressed within cooldown window")
+    );
+    assert!(
+        store
+            .check_and_record_notice_cooldown(key, 70_000, 60_000)
+            .await
+            .expect("allowed once cooldown expires")
+    );
+    // Pruning before cooldown_until (130_000) keeps active cooldown; pruning after deletes it.
+    let kept = store
+        .prune_old_data(100_000)
+        .await
+        .expect("prune mid-cooldown");
+    assert_eq!(kept.notification_state, 0);
+    let pruned = store
+        .prune_old_data(200_000)
+        .await
+        .expect("prune expired cooldown");
+    assert_eq!(pruned.notification_state, 1);
 }
