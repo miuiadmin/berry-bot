@@ -393,7 +393,7 @@ pub fn redact_secrets(text: &str) -> String {
     // `NAME=value`.
     let text = redact_after(&text, b";&|<>", false, |text, at| {
         let word_end = text[at..]
-            .find(|ch: char| !is_name(ch as u8))
+            .find(|ch: char| !(ch.is_ascii() && is_name(ch as u8)))
             .map_or(text.len(), |n| at + n);
         (name_holds_secret(&text[at..word_end]) && text.as_bytes().get(word_end) == Some(&b'='))
             .then_some(word_end + 1)
@@ -404,7 +404,7 @@ pub fn redact_secrets(text: &str) -> String {
             return None;
         }
         let word_end = text[at..]
-            .find(|ch: char| !is_name(ch as u8))
+            .find(|ch: char| !(ch.is_ascii() && is_name(ch as u8)))
             .map_or(text.len(), |n| at + n);
         if !name_holds_secret(&text[at..word_end]) {
             return None;
@@ -423,11 +423,13 @@ pub fn redact_secrets(text: &str) -> String {
             return None;
         }
         let word_end = text[at..]
-            .find(|ch: char| !is_header_name(ch as u8))
+            .find(|ch: char| !(ch.is_ascii() && is_header_name(ch as u8)))
             .map_or(text.len(), |n| at + n);
         let name = &text[at..word_end];
         // A bare `authorization:` is the next rule's (what follows it is a scheme).
-        let named = (1..name.len()).any(|cut| {
+        // `name` is ASCII after the header-name check above; walk character
+        // boundaries anyway so a non-ASCII name can never slice mid-character.
+        let named = name.char_indices().skip(1).any(|(cut, _)| {
             name_holds_secret(&name[cut..])
                 && !name[..cut].contains(|ch: char| name_holds_secret(&ch.to_string()))
         });
@@ -466,7 +468,7 @@ pub fn redact_secrets(text: &str) -> String {
     // `aws configure set aws_secret_access_key <value>`: the key is the argument, not a flag.
     let text = redact_after(&text, b";&|<>", false, |text, at| {
         let word_end = text[at..]
-            .find(|ch: char| !is_word(ch as u8))
+            .find(|ch: char| !(ch.is_ascii() && is_word(ch as u8)))
             .map_or(text.len(), |n| at + n);
         let named = matches!(
             &text[at..word_end],
@@ -884,6 +886,27 @@ mod tests {
         assert!(!summary.contains("accessToken\":\"t\""), "{summary}");
         assert!(summary.contains("\"api_key\":\"[redacted]\""), "{summary}");
         assert!(summary.contains("\"port\":8080"), "{summary}");
+    }
+
+    #[test]
+    fn redaction_does_not_slice_a_header_name_inside_a_multibyte_character() {
+        // 2026-12-30 17:18: `is_header_name(ch as u8)` cast '并' (U+5E76,
+        // low byte 0x76 = 'v') into a header-name character, so the name ran
+        // into Chinese text and `name[7..]` sliced inside '并' — a panic in
+        // the hub's runner-frame loop (notify_event_detached redacting on
+        // that path), which killed a machine's connection for ~11 minutes.
+        for text in [
+            "Header并: value",
+            "并Header: value",
+            "header并andmore: abc",
+            "Auth并: Bearer secret-token",
+        ] {
+            let _ = redact_secrets(text);
+        }
+        assert_eq!(
+            redact_secrets("Header并: password=hunter2"),
+            "Header并: password=[redacted]"
+        );
     }
 
     #[test]

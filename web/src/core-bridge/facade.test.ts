@@ -972,7 +972,10 @@ describe('legacy route table — writes and permissions', () => {
         expect(abortReq.body).toEqual({ reason: 'user' })
 
         const forced = await call(h.facade, 'POST', '/api/sessions/s1/force-stop', { body: { kill: true } })
-        expect(forced.json).toEqual({ ok: true, outcome: 'aborted', pausedTasks: 0 })
+        // No per-session kill endpoint exists: never report stopped over a
+        // turn that is still running — fail honestly after asking to cancel.
+        expect(forced.status).toBe(501)
+        expect(forced.json.code).toBe('force_stop_unsupported')
 
         const resumed = await call(h.facade, 'POST', '/api/sessions/s1/resume')
         expect(resumed.json).toEqual({ sessionId: 's1' })

@@ -15,7 +15,7 @@ use berry_protocol::{
     PROTOCOL_VERSION, RunnerEventBatch, RunnerHello, methods,
 };
 use berry_store::{AppendOutcome, NewMachine};
-use futures_util::StreamExt;
+use futures_util::{FutureExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
 use tokio::time::{Duration, Instant, MissedTickBehavior, interval_at};
@@ -279,7 +279,15 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
                 last_rx = Instant::now();
                 match msg {
                     Message::Text(text) => {
-                        let keep = handle_frame(
+                        // A panic anywhere in handling one frame (a malformed
+                        // message, a redactor edge case) must end this
+                        // connection through the normal cleanup below, never
+                        // leave a dead reader with an "online" machine and a
+                        // live writer that still swallows cancels (2026-12-30:
+                        // one Chinese notification panicked the frame loop;
+                        // the machine stayed online for 11 minutes while its
+                        // runner events and receipts went unread).
+                        let handled = std::panic::AssertUnwindSafe(handle_frame(
                             &state,
                             conn_id,
                             &mut machine_id,
@@ -287,8 +295,26 @@ async fn handle_runner_socket(state: AppState, socket: WebSocket) {
                             &shutdown,
                             &out_tx,
                             text.as_str(),
-                        )
+                        ))
+                        .catch_unwind()
                         .await;
+                        let keep = match handled {
+                            Ok(keep) => keep,
+                            Err(panic) => {
+                                let message = panic
+                                    .downcast_ref::<&str>()
+                                    .copied()
+                                    .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+                                    .unwrap_or("unknown panic");
+                                tracing::error!(
+                                    conn_id,
+                                    machine_id = ?machine_id,
+                                    panic = %message,
+                                    "runner frame handler panicked; closing the connection and cleaning up"
+                                );
+                                break;
+                            }
+                        };
                         if !keep {
                             break;
                         }

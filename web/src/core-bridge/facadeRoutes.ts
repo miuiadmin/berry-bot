@@ -568,10 +568,19 @@ export const routes: RouteDef[] = [
         handler: async (ctx) => {
             const sessionId = ctx.params[0]!
             const bridge = ctx.facade.ensureBridge(ctx.token)
+            // The Rust hub has no per-session kill-process endpoint. Sending a
+            // plain cancel and answering `aborted` made the UI print 已停止
+            // over a turn that was still running (2026-12-30). Ask once more
+            // for the stop, then fail honestly so the notice offers Retry.
             await bridge.cancel(sessionId, 'user')
-            // The new hub has no kill-process force-stop; an accepted cancel is
-            // reported as `aborted` (process still alive) so old UI settles.
-            return { body: { ok: true, outcome: 'aborted', pausedTasks: 0 } }
+            const view = bridge.view(sessionId)
+            if (view && !view.session.thinking) {
+                return { body: { ok: true, outcome: 'already-idle', pausedTasks: 0 } }
+            }
+            throw new CoreBridgeError(
+                'The hub cannot force-stop a single session; the stop request was sent — try again if the turn does not end.',
+                { status: 501, code: 'force_stop_unsupported' }
+            )
         }
     },
     {
