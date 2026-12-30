@@ -17,9 +17,7 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use sqlx::{MySqlConnection, Row};
 
-use berry_protocol::{
-    BERRY_EVENT_SCHEMA_VERSION, BerryEvent, BerryEventPayload, Channel, EventSource, Origin,
-};
+use berry_protocol::{BerryEvent, BerryEventPayload, Channel, EventSource, Origin};
 
 use crate::messages::{extract_searchable_text, write_search_row};
 use crate::models::SessionRow;
@@ -783,7 +781,7 @@ async fn replay_events(
     now: i64,
 ) -> Result<Option<i64>> {
     let event_rows = sqlx::query(
-        "SELECT seq, event_id, event_type, turn_id, channel, source_seq, `timestamp`, source_json, parent_event_id, correlation_id, payload \
+        "SELECT seq, event_id, schema_version, event_type, turn_id, channel, source_seq, `timestamp`, source_json, parent_event_id, correlation_id, payload \
          FROM session_events WHERE session_id = ? AND epoch = ? AND seq <= ? ORDER BY seq ASC",
     )
     .bind(from.0)
@@ -796,6 +794,7 @@ async fn replay_events(
     struct Copied {
         seq: i64,
         event_id: String,
+        schema_version: u16,
         event_type: String,
         turn_id: Option<String>,
         channel: String,
@@ -810,12 +809,14 @@ async fn replay_events(
     let mut copied: Vec<Copied> = Vec::with_capacity(event_rows.len());
     for row in &event_rows {
         let event_id: String = row.try_get("event_id")?;
+        let schema_version: u16 = row.try_get("schema_version")?;
         copied.push(Copied {
             seq: row.try_get("seq")?,
             event_id: match rekey {
                 Some(epoch) => replayed_id(&event_id, epoch),
                 None => event_id,
             },
+            schema_version,
             event_type: row.try_get("event_type")?,
             turn_id: row.try_get("turn_id")?,
             channel: row.try_get("channel")?,
@@ -846,7 +847,7 @@ async fn replay_events(
         }
         let mut insert = sqlx::QueryBuilder::<sqlx::MySql>::new(
             "INSERT INTO session_events \
-             (session_id, epoch, seq, event_id, event_type, turn_id, channel, origin, source_seq, `timestamp`, \
+             (session_id, epoch, seq, event_id, schema_version, event_type, turn_id, channel, origin, source_seq, `timestamp`, \
               ingested_at, source_json, parent_event_id, correlation_id, payload) ",
         );
         insert.push_values(&copied[at..end], |mut b, event| {
@@ -854,6 +855,7 @@ async fn replay_events(
                 .push_bind(to.1)
                 .push_bind(event.seq)
                 .push_bind(&event.event_id)
+                .push_bind(event.schema_version)
                 .push_bind(&event.event_type)
                 .push_bind(&event.turn_id)
                 .push_bind(&event.channel)
@@ -885,7 +887,7 @@ async fn replay_events(
             .transpose()?
             .unwrap_or_default();
         let copied_event = BerryEvent {
-            schema_version: BERRY_EVENT_SCHEMA_VERSION,
+            schema_version: event.schema_version,
             event_id: event.event_id.clone(),
             session_id: to.0.to_string(),
             turn_id: event.turn_id.clone(),

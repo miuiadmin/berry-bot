@@ -984,17 +984,45 @@ async fn handle_events(
     id: Option<String>,
     params: Value,
 ) -> bool {
-    let mut batch: RunnerEventBatch = match serde_json::from_value(params) {
-        Ok(b) => b,
-        Err(err) => {
-            return match id {
-                Some(id) => {
-                    send_value(out_tx, &rpc_error(&id, "invalid_params", &err.to_string())).await
-                }
-                None => true,
-            };
-        }
+    // S-17 / A-13: decode events one by one. A single structurally malformed
+    // event (unknown shape, missing required field) is skipped and logged
+    // instead of costing the whole batch; semantic validation below still
+    // rejects a batch whose decoded events violate the M-11 rules.
+    let Some(raw_events) = params.get("events").and_then(Value::as_array).cloned() else {
+        let err = serde_json::from_value::<RunnerEventBatch>(params)
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_else(|| "invalid params: expected an `events` array".to_string());
+        return match id {
+            Some(id) => send_value(out_tx, &rpc_error(&id, "invalid_params", &err)).await,
+            None => true,
+        };
     };
+    let mut decoded: Vec<BerryEvent> = Vec::with_capacity(raw_events.len());
+    let mut skipped = 0usize;
+    for (index, raw) in raw_events.into_iter().enumerate() {
+        match serde_json::from_value::<BerryEvent>(raw) {
+            Ok(event) => decoded.push(event),
+            Err(err) => {
+                skipped += 1;
+                tracing::warn!(
+                    event_index = index,
+                    error = %err,
+                    machine_id = machine_id.unwrap_or("-"),
+                    "skipped malformed runner event in batch"
+                );
+            }
+        }
+    }
+    if skipped > 0 {
+        tracing::warn!(
+            skipped,
+            kept = decoded.len(),
+            machine_id = machine_id.unwrap_or("-"),
+            "runner.event batch contained malformed events (skipped per-event)"
+        );
+    }
+    let mut batch = RunnerEventBatch { events: decoded };
 
     // M-11: batch-size and per-event validation before any DB access. The
     // whole batch is rejected (RPC error `too_large` / `invalid_params`) and

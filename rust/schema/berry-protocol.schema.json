@@ -2552,13 +2552,17 @@
           ]
         },
         "Channel": {
-          "enum": [
-            "transcript",
-            "state",
-            "control",
-            "diagnostic"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "transcript",
+                "state",
+                "control",
+                "diagnostic"
+              ],
+              "type": "string"
+            }
+          ]
         },
         "ErrorRecord": {
           "properties": {
@@ -2976,15 +2980,19 @@
           "type": "object"
         },
         "GoalStatus": {
-          "enum": [
-            "active",
-            "paused",
-            "blocked",
-            "usage_limited",
-            "budget_limited",
-            "complete"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "active",
+                "paused",
+                "blocked",
+                "usage_limited",
+                "budget_limited",
+                "complete"
+              ],
+              "type": "string"
+            }
+          ]
         },
         "ModelUsageRecord": {
           "description": "One model's slice of a turn's usage.",
@@ -3072,11 +3080,15 @@
           "type": "object"
         },
         "Origin": {
-          "enum": [
-            "live",
-            "replay"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "live",
+                "replay"
+              ],
+              "type": "string"
+            }
+          ]
         },
         "PermissionOption": {
           "properties": {
@@ -4167,17 +4179,21 @@
           "type": "object"
         },
         "ToolStatus": {
-          "enum": [
-            "pending",
-            "in_progress",
-            "awaiting_approval",
-            "completed",
-            "failed",
-            "cancelled",
-            "interrupted",
-            "unverifiable"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "pending",
+                "in_progress",
+                "awaiting_approval",
+                "completed",
+                "failed",
+                "cancelled",
+                "interrupted",
+                "unverifiable"
+              ],
+              "type": "string"
+            }
+          ]
         },
         "UsageBreakdownRecord": {
           "description": "A cumulative usage breakdown (Codex `TokenUsage.total`, Claude\n`result.usage`).",
@@ -5271,15 +5287,19 @@
           "type": "object"
         },
         "GoalStatus": {
-          "enum": [
-            "active",
-            "paused",
-            "blocked",
-            "usage_limited",
-            "budget_limited",
-            "complete"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "active",
+                "paused",
+                "blocked",
+                "usage_limited",
+                "budget_limited",
+                "complete"
+              ],
+              "type": "string"
+            }
+          ]
         },
         "ModelUsageRecord": {
           "description": "One model's slice of a turn's usage.",
@@ -6441,17 +6461,21 @@
           "type": "object"
         },
         "ToolStatus": {
-          "enum": [
-            "pending",
-            "in_progress",
-            "awaiting_approval",
-            "completed",
-            "failed",
-            "cancelled",
-            "interrupted",
-            "unverifiable"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "pending",
+                "in_progress",
+                "awaiting_approval",
+                "completed",
+                "failed",
+                "cancelled",
+                "interrupted",
+                "unverifiable"
+              ],
+              "type": "string"
+            }
+          ]
         },
         "UsageBreakdownRecord": {
           "description": "A cumulative usage breakdown (Codex `TokenUsage.total`, Claude\n`result.usage`).",
@@ -10307,14 +10331,18 @@
     },
     "Channel": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "enum": [
-        "transcript",
-        "state",
-        "control",
-        "diagnostic"
+      "oneOf": [
+        {
+          "enum": [
+            "transcript",
+            "state",
+            "control",
+            "diagnostic"
+          ],
+          "type": "string"
+        }
       ],
-      "title": "Channel",
-      "type": "string"
+      "title": "Channel"
     },
     "ClientSubscribeParams": {
       "$defs": {
@@ -13978,13 +14006,17 @@
           ]
         },
         "Channel": {
-          "enum": [
-            "transcript",
-            "state",
-            "control",
-            "diagnostic"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "transcript",
+                "state",
+                "control",
+                "diagnostic"
+              ],
+              "type": "string"
+            }
+          ]
         },
         "ErrorRecord": {
           "properties": {
@@ -14427,15 +14459,19 @@
           "type": "object"
         },
         "GoalStatus": {
-          "enum": [
-            "active",
-            "paused",
-            "blocked",
-            "usage_limited",
-            "budget_limited",
-            "complete"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "active",
+                "paused",
+                "blocked",
+                "usage_limited",
+                "budget_limited",
+                "complete"
+              ],
+              "type": "string"
+            }
+          ]
         },
         "ModelUsageRecord": {
           "description": "One model's slice of a turn's usage.",
@@ -14523,11 +14559,15 @@
           "type": "object"
         },
         "Origin": {
-          "enum": [
-            "live",
-            "replay"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "live",
+                "replay"
+              ],
+              "type": "string"
+            }
+          ]
         },
         "PermissionOption": {
           "properties": {
@@ -15618,17 +15658,21 @@
           "type": "object"
         },
         "ToolStatus": {
-          "enum": [
-            "pending",
-            "in_progress",
-            "awaiting_approval",
-            "completed",
-            "failed",
-            "cancelled",
-            "interrupted",
-            "unverifiable"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "pending",
+                "in_progress",
+                "awaiting_approval",
+                "completed",
+                "failed",
+                "cancelled",
+                "interrupted",
+                "unverifiable"
+              ],
+              "type": "string"
+            }
+          ]
         },
         "UsageBreakdownRecord": {
           "description": "A cumulative usage breakdown (Codex `TokenUsage.total`, Claude\n`result.usage`).",
@@ -17079,15 +17123,19 @@
           "type": "object"
         },
         "GoalStatus": {
-          "enum": [
-            "active",
-            "paused",
-            "blocked",
-            "usage_limited",
-            "budget_limited",
-            "complete"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "active",
+                "paused",
+                "blocked",
+                "usage_limited",
+                "budget_limited",
+                "complete"
+              ],
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -17133,15 +17181,19 @@
     "GoalRecord": {
       "$defs": {
         "GoalStatus": {
-          "enum": [
-            "active",
-            "paused",
-            "blocked",
-            "usage_limited",
-            "budget_limited",
-            "complete"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "active",
+                "paused",
+                "blocked",
+                "usage_limited",
+                "budget_limited",
+                "complete"
+              ],
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -17298,16 +17350,20 @@
     },
     "GoalStatus": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "enum": [
-        "active",
-        "paused",
-        "blocked",
-        "usage_limited",
-        "budget_limited",
-        "complete"
+      "oneOf": [
+        {
+          "enum": [
+            "active",
+            "paused",
+            "blocked",
+            "usage_limited",
+            "budget_limited",
+            "complete"
+          ],
+          "type": "string"
+        }
       ],
-      "title": "GoalStatus",
-      "type": "string"
+      "title": "GoalStatus"
     },
     "HealthResponse": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -19670,13 +19726,17 @@
           ]
         },
         "Channel": {
-          "enum": [
-            "transcript",
-            "state",
-            "control",
-            "diagnostic"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "transcript",
+                "state",
+                "control",
+                "diagnostic"
+              ],
+              "type": "string"
+            }
+          ]
         },
         "ErrorRecord": {
           "properties": {
@@ -20094,15 +20154,19 @@
           "type": "object"
         },
         "GoalStatus": {
-          "enum": [
-            "active",
-            "paused",
-            "blocked",
-            "usage_limited",
-            "budget_limited",
-            "complete"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "active",
+                "paused",
+                "blocked",
+                "usage_limited",
+                "budget_limited",
+                "complete"
+              ],
+              "type": "string"
+            }
+          ]
         },
         "ModelUsageRecord": {
           "description": "One model's slice of a turn's usage.",
@@ -20190,11 +20254,15 @@
           "type": "object"
         },
         "Origin": {
-          "enum": [
-            "live",
-            "replay"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "live",
+                "replay"
+              ],
+              "type": "string"
+            }
+          ]
         },
         "PermissionOption": {
           "properties": {
@@ -21285,17 +21353,21 @@
           "type": "object"
         },
         "ToolStatus": {
-          "enum": [
-            "pending",
-            "in_progress",
-            "awaiting_approval",
-            "completed",
-            "failed",
-            "cancelled",
-            "interrupted",
-            "unverifiable"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "pending",
+                "in_progress",
+                "awaiting_approval",
+                "completed",
+                "failed",
+                "cancelled",
+                "interrupted",
+                "unverifiable"
+              ],
+              "type": "string"
+            }
+          ]
         },
         "UsageBreakdownRecord": {
           "description": "A cumulative usage breakdown (Codex `TokenUsage.total`, Claude\n`result.usage`).",
@@ -24310,12 +24382,16 @@
     },
     "Origin": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "enum": [
-        "live",
-        "replay"
+      "oneOf": [
+        {
+          "enum": [
+            "live",
+            "replay"
+          ],
+          "type": "string"
+        }
       ],
-      "title": "Origin",
-      "type": "string"
+      "title": "Origin"
     },
     "PatchDraftRequest": {
       "$defs": {
@@ -29090,13 +29166,17 @@
           ]
         },
         "Channel": {
-          "enum": [
-            "transcript",
-            "state",
-            "control",
-            "diagnostic"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "transcript",
+                "state",
+                "control",
+                "diagnostic"
+              ],
+              "type": "string"
+            }
+          ]
         },
         "ErrorRecord": {
           "properties": {
@@ -29514,15 +29594,19 @@
           "type": "object"
         },
         "GoalStatus": {
-          "enum": [
-            "active",
-            "paused",
-            "blocked",
-            "usage_limited",
-            "budget_limited",
-            "complete"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "active",
+                "paused",
+                "blocked",
+                "usage_limited",
+                "budget_limited",
+                "complete"
+              ],
+              "type": "string"
+            }
+          ]
         },
         "ModelUsageRecord": {
           "description": "One model's slice of a turn's usage.",
@@ -29610,11 +29694,15 @@
           "type": "object"
         },
         "Origin": {
-          "enum": [
-            "live",
-            "replay"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "live",
+                "replay"
+              ],
+              "type": "string"
+            }
+          ]
         },
         "PermissionOption": {
           "properties": {
@@ -30705,17 +30793,21 @@
           "type": "object"
         },
         "ToolStatus": {
-          "enum": [
-            "pending",
-            "in_progress",
-            "awaiting_approval",
-            "completed",
-            "failed",
-            "cancelled",
-            "interrupted",
-            "unverifiable"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "pending",
+                "in_progress",
+                "awaiting_approval",
+                "completed",
+                "failed",
+                "cancelled",
+                "interrupted",
+                "unverifiable"
+              ],
+              "type": "string"
+            }
+          ]
         },
         "UsageBreakdownRecord": {
           "description": "A cumulative usage breakdown (Codex `TokenUsage.total`, Claude\n`result.usage`).",
@@ -34779,17 +34871,21 @@
           "type": "object"
         },
         "ToolStatus": {
-          "enum": [
-            "pending",
-            "in_progress",
-            "awaiting_approval",
-            "completed",
-            "failed",
-            "cancelled",
-            "interrupted",
-            "unverifiable"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "pending",
+                "in_progress",
+                "awaiting_approval",
+                "completed",
+                "failed",
+                "cancelled",
+                "interrupted",
+                "unverifiable"
+              ],
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -35086,18 +35182,22 @@
     },
     "ToolStatus": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "enum": [
-        "pending",
-        "in_progress",
-        "awaiting_approval",
-        "completed",
-        "failed",
-        "cancelled",
-        "interrupted",
-        "unverifiable"
+      "oneOf": [
+        {
+          "enum": [
+            "pending",
+            "in_progress",
+            "awaiting_approval",
+            "completed",
+            "failed",
+            "cancelled",
+            "interrupted",
+            "unverifiable"
+          ],
+          "type": "string"
+        }
       ],
-      "title": "ToolStatus",
-      "type": "string"
+      "title": "ToolStatus"
     },
     "TruncateMessagesRequest": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",

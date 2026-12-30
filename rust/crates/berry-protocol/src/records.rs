@@ -105,6 +105,10 @@ pub enum ToolStatus {
     Cancelled,
     Interrupted,
     Unverifiable,
+    /// Catch-all for unknown wire values (A1 / G8); never produced on the wire.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 impl ToolStatus {
@@ -315,6 +319,7 @@ impl ToolCallRecord {
         } else {
             status_rank(&incoming.status) >= status_rank(&self.status)
                 && incoming.status != ToolStatus::Pending
+                && incoming.status != ToolStatus::Unknown
         };
         if allow_status {
             self.status = incoming.status;
@@ -333,6 +338,8 @@ fn status_rank(status: &ToolStatus) -> u8 {
         | ToolStatus::Cancelled
         | ToolStatus::Interrupted
         | ToolStatus::Unverifiable => 2,
+        // An unknown future status never replaces what is already known.
+        ToolStatus::Unknown => 0,
     }
 }
 
@@ -396,6 +403,10 @@ pub enum GoalStatus {
     UsageLimited,
     BudgetLimited,
     Complete,
+    /// Catch-all for unknown wire values (A1 / G8); never produced on the wire.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]

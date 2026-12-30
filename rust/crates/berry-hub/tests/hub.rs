@@ -2506,6 +2506,45 @@ async fn runner_event_validation_rejects_invalid_batches() {
 }
 
 #[tokio::test]
+async fn runner_event_batch_skips_a_structurally_malformed_event() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!(
+            "skipping runner_event_batch_skips_a_structurally_malformed_event: BERRY_TEST_MYSQL_URL is not set"
+        );
+        return;
+    };
+    let hub = Hub::start(db.store.clone(), Some(RUNNER_TOKEN), Some(CLIENT_TOKEN)).await;
+    let client = Client::new();
+    let session = create_session(&client, &hub, json!({"machineId": "m-malformed"})).await;
+    let sid = session["id"].as_str().unwrap().to_string();
+    let mut runner = connect_runner(&hub, "m-malformed").await;
+
+    // One valid event plus one structurally invalid event (missing eventId and
+    // payload) in the same batch: per-event decode keeps the valid event and
+    // persists it instead of rejecting the whole batch (S-17 / A-13).
+    let good = serde_json::to_value(delta_event("evt-kept", &sid, "kept")).unwrap();
+    let bad = json!({"sessionId": sid});
+    let params = json!({"events": [good, bad]});
+    send_json(
+        &mut runner,
+        &json!({"id": "mixed-malformed", "method": "runner.event", "params": params}),
+    )
+    .await;
+    let resp = recv_response(&mut runner, "mixed-malformed", WAIT)
+        .await
+        .expect("mixed-malformed response");
+    assert!(
+        resp.get("error").is_none(),
+        "a structurally malformed event must not reject the whole batch: {resp}"
+    );
+    assert_eq!(resp["result"]["accepted"], 1);
+    assert_eq!(db.store.count_events(&sid).await.unwrap(), 1);
+
+    hub.abort();
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn runner_event_batch_groups_events_per_session_transaction() {
     let Some(db) = TempDb::new().await else {
         eprintln!(

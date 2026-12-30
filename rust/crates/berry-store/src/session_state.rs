@@ -429,7 +429,7 @@ impl Store {
         let interaction_mode: Option<String> = session.try_get("interaction_mode")?;
 
         let rows = sqlx::query(
-            "SELECT event_id, session_id, turn_id, epoch, seq, `timestamp`, source_seq, ingested_at, \
+            "SELECT event_id, schema_version, session_id, turn_id, epoch, seq, `timestamp`, source_seq, ingested_at, \
              source_json, channel, origin, parent_event_id, correlation_id, payload \
              FROM session_events WHERE session_id = ? AND epoch = ? ORDER BY seq ASC",
         )

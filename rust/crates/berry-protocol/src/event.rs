@@ -22,6 +22,11 @@ pub enum Channel {
     State,
     Control,
     Diagnostic,
+    /// Catch-all for unknown wire values (A1 / G8); never produced on the wire,
+    /// so it is skipped in the JSON Schema.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 impl Channel {
@@ -31,6 +36,7 @@ impl Channel {
             Channel::State => "state",
             Channel::Control => "control",
             Channel::Diagnostic => "diagnostic",
+            Channel::Unknown => "unknown",
         }
     }
 }
@@ -40,6 +46,10 @@ impl Channel {
 pub enum Origin {
     Live,
     Replay,
+    /// Catch-all for unknown wire values (A1 / G8); never produced on the wire.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 impl Origin {
@@ -47,6 +57,7 @@ impl Origin {
         match self {
             Origin::Live => "live",
             Origin::Replay => "replay",
+            Origin::Unknown => "unknown",
         }
     }
 }

@@ -1,8 +1,8 @@
 //! Event log: append with idempotency + authoritative (epoch, seq), cursor pages.
 
 use berry_protocol::{
-    BERRY_EVENT_SCHEMA_VERSION, BerryEvent, BerryEventPayload, Channel, EventBatchKind,
-    EventCursor, EventSource, Origin, StreamKind,
+    BerryEvent, BerryEventPayload, Channel, EventBatchKind, EventCursor, EventSource, Origin,
+    StreamKind,
 };
 use sqlx::mysql::{MySql, MySqlRow};
 use sqlx::{Row, Transaction};
@@ -12,7 +12,7 @@ use crate::store::now_ms;
 use crate::{Result, Store, StoreError};
 use tracing::warn;
 
-const EVENT_COLUMNS: &str = "event_id, session_id, turn_id, epoch, seq, `timestamp`, source_seq, ingested_at, source_json, channel, origin, parent_event_id, correlation_id, payload";
+const EVENT_COLUMNS: &str = "event_id, schema_version, session_id, turn_id, epoch, seq, `timestamp`, source_seq, ingested_at, source_json, channel, origin, parent_event_id, correlation_id, payload";
 
 fn parse_channel(raw: &str) -> Channel {
     match raw {
@@ -33,6 +33,7 @@ fn parse_origin(raw: &str) -> Option<Origin> {
 
 pub(crate) fn row_to_event(row: &MySqlRow) -> Result<BerryEvent> {
     let event_id: String = row.try_get("event_id")?;
+    let schema_version: u16 = row.try_get("schema_version")?;
     let session_id: String = row.try_get("session_id")?;
     let turn_id: Option<String> = row.try_get("turn_id")?;
     let epoch: i64 = row.try_get("epoch")?;
@@ -54,7 +55,7 @@ pub(crate) fn row_to_event(row: &MySqlRow) -> Result<BerryEvent> {
     let payload: BerryEventPayload = serde_json::from_str(&payload_json)?;
 
     Ok(BerryEvent {
-        schema_version: BERRY_EVENT_SCHEMA_VERSION,
+        schema_version,
         event_id,
         session_id,
         turn_id,
@@ -221,7 +222,8 @@ async fn append_events_in_tx(
         if event.timestamp == 0 {
             event.timestamp = now;
         }
-        event.schema_version = BERRY_EVENT_SCHEMA_VERSION;
+        // Keep the producer's schema_version (defaults to 1 on the wire); the
+        // hub validates the accepted range before an event gets here (A-13).
         event.session_id = session_id.to_string();
         event.epoch = Some(epoch);
         event.seq = Some(seq);
@@ -238,13 +240,14 @@ async fn append_events_in_tx(
 
         sqlx::query(
             "INSERT INTO session_events \
-             (session_id, epoch, seq, event_id, event_type, turn_id, channel, origin, source_seq, `timestamp`, ingested_at, source_json, parent_event_id, correlation_id, payload) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             (session_id, epoch, seq, event_id, schema_version, event_type, turn_id, channel, origin, source_seq, `timestamp`, ingested_at, source_json, parent_event_id, correlation_id, payload) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(session_id)
         .bind(epoch)
         .bind(seq)
         .bind(&event.event_id)
+        .bind(event.schema_version)
         .bind(&event_type)
         .bind(&event.turn_id)
         .bind(&channel)
