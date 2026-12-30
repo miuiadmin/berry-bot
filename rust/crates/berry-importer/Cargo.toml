@@ -20,7 +20,7 @@ thiserror.workspace = true
 tokio.workspace = true
 sqlx.workspace = true
 clap = { workspace = true, features = ["env"] }
-rusqlite = { version = "0.32.1", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 zstd = "0.13"
 
 [dev-dependencies]
