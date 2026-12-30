@@ -56,9 +56,9 @@ pub async fn client_ws_handler(
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
     });
-    // The token of a session's tools opens no socket.
+    // No agent tool token (`session-tools`, `bot-tools`, `worker-tools`) may open a client WS.
     let caller = match resolve_caller(&state, token.as_deref()).await {
-        Ok(caller) => match crate::auth::refuse_session_tools(caller) {
+        Ok(caller) => match crate::auth::refuse_tool_tokens(caller) {
             Ok(caller) => caller,
             Err(err) => return err.into_response(),
         },

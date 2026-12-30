@@ -20,7 +20,9 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::sync::mpsc;
 
-use crate::auth::{Caller, bearer_from_headers, refuse_session_tools, resolve_caller};
+use crate::auth::{
+    Caller, bearer_from_headers, refuse_non_bot_tools, refuse_tool_tokens, resolve_caller,
+};
 use crate::error::ApiError;
 pub(crate) use crate::machines_http::MachineResponse;
 pub(crate) use crate::messages_http::next_turn_identity;
@@ -220,17 +222,30 @@ fn files_router() -> Router<AppState> {
 }
 
 /// Resolve the request's client credentials to a [`Caller`]. Accepts the
-/// static admin token or a valid user token from `auth_tokens` — not the
-/// token of a session's tools, which opens only its own route.
+/// static admin token or a valid human user token from `auth_tokens` —
+/// default-denying ALL agent tool tokens (`session-tools`, `bot-tools`,
+/// `worker-tools`) under Berry 2.1 P1 (`2.1-W0-01`).
 pub(crate) async fn require_client(
     state: &AppState,
     headers: &HeaderMap,
 ) -> Result<Caller, ApiError> {
-    refuse_session_tools(resolve_caller(state, bearer_from_headers(headers).as_deref()).await?)
+    refuse_tool_tokens(resolve_caller(state, bearer_from_headers(headers).as_deref()).await?)
+}
+
+/// Explicit allowlist auth for routes that Bot Home (`bot-tools`) legitimately
+/// calls alongside human clients (bot ledger items, session tasks, peer
+/// spawn/prompt/snapshot/permissions). Still refuses `session-tools` and
+/// `worker-tools`.
+pub(crate) async fn require_bot_or_human(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<Caller, ApiError> {
+    refuse_non_bot_tools(resolve_caller(state, bearer_from_headers(headers).as_deref()).await?)
 }
 
 /// Client auth for transports that cannot set an `Authorization` header on
 /// their own (SSE `EventSource`): Bearer header first, then `?token=`.
+/// Default-denies all agent tool tokens.
 pub(crate) async fn require_client_or_query(
     state: &AppState,
     headers: &HeaderMap,
@@ -242,7 +257,7 @@ pub(crate) async fn require_client_or_query(
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
     });
-    refuse_session_tools(resolve_caller(state, token.as_deref()).await?)
+    refuse_tool_tokens(resolve_caller(state, token.as_deref()).await?)
 }
 
 /// List filters: users are pinned to their own namespace; admins use the
@@ -451,7 +466,7 @@ async fn prompt_session(
     Path(id): Path<String>,
     body: Result<Json<PromptBody>, JsonRejection>,
 ) -> Result<(StatusCode, Json<CommandResponse>), ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = require_bot_or_human(&state, &headers).await?;
     let body = parse_json(body)?;
     let resp = dispatch_prompt(
         &state,
@@ -557,7 +572,7 @@ async fn steer_queued_session_prompt(
     headers: HeaderMap,
     Path((id, client_message_id)): Path<(String, String)>,
 ) -> Result<Json<QueuedPromptActionResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = require_bot_or_human(&state, &headers).await?;
     let session = fetch_session_for_caller(&state, &caller, &id).await?;
     let resp = crate::queue::steer_queued_prompt(&state, &session, &client_message_id).await?;
     Ok(Json(resp))
@@ -571,7 +586,7 @@ async fn respond_permission(
     Path((id, request_id)): Path<(String, String)>,
     body: Result<Json<RespondPermissionBody>, JsonRejection>,
 ) -> Result<(StatusCode, Json<CommandResponse>), ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = require_bot_or_human(&state, &headers).await?;
     let body = parse_json(body)?;
     crate::http_guard::validate_answer_payload_size(body.payload.as_ref())?;
     let resp = dispatch_respond_permission(
@@ -596,7 +611,7 @@ async fn respond_question(
     Path((id, request_id)): Path<(String, String)>,
     body: Result<Json<RespondQuestionBody>, JsonRejection>,
 ) -> Result<(StatusCode, Json<CommandResponse>), ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = require_bot_or_human(&state, &headers).await?;
     let body = parse_json(body)?;
     crate::http_guard::validate_answer_payload_size(body.answers.as_ref())?;
     if request_id.trim().is_empty() {

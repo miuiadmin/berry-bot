@@ -52,7 +52,7 @@ async fn create_session(
     headers: HeaderMap,
     body: Result<Json<CreateSessionRequest>, JsonRejection>,
 ) -> Result<Json<CreateSessionResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = crate::http::require_bot_or_human(&state, &headers).await?;
     let req = parse_json(body)?;
     // Users are pinned to their own namespace; an explicit different
     // namespace in the body is rejected (403 namespace_forbidden). Admins keep
@@ -150,7 +150,7 @@ async fn list_sessions(
     headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<axum::response::Response, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = crate::http::require_bot_or_human(&state, &headers).await?;
     let requested = query
         .get("namespace")
         .map(|s| s.trim())
@@ -459,7 +459,7 @@ async fn get_session(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = crate::http::require_bot_or_human(&state, &headers).await?;
     let row = fetch_session_for_caller(&state, &caller, &id).await?;
     let dto = decorate_session_dto_for_caller(&state, &caller, &row).await?;
     Ok(Json(json!({"session": dto})))
@@ -554,7 +554,7 @@ async fn patch_session(
     Path(id): Path<String>,
     body: Result<Json<PatchSessionRequest>, JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = crate::http::require_bot_or_human(&state, &headers).await?;
     let req = parse_json(body)?;
     let existing = fetch_session_for_caller(&state, &caller, &id).await?;
     if let Some(status) = req.status.as_deref()

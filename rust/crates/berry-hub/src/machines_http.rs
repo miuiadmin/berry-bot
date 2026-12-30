@@ -139,7 +139,7 @@ async fn list_machines(
     headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<Json<MachineListResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = crate::http::require_bot_or_human(&state, &headers).await?;
     let requested = query
         .get("namespace")
         .map(|s| s.trim())

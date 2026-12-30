@@ -585,16 +585,22 @@ async fn reasoning_rows(
         }
     }
     if !missing.is_empty() {
-        let lookups = missing
-            .iter()
-            .map(|(_, stream_id, settled_seq)| async move {
-                store
-                    .thinking_stream_started_at(session_id, epoch, stream_id, *settled_seq)
-                    .await
-                    .ok()
-                    .flatten()
-            });
-        let found = futures_util::future::join_all(lookups).await;
+        // Bound per-request concurrency (chunks of 4) so cold-cache thinking
+        // pages cannot saturate the shared MySQL pool (Berry 2.1 `2.1-W0-02`).
+        let mut found: Vec<Option<i64>> = Vec::with_capacity(missing.len());
+        for chunk in missing.chunks(4) {
+            let batch = futures_util::future::join_all(chunk.iter().map(
+                |(_, stream_id, settled_seq)| async move {
+                    store
+                        .thinking_stream_started_at(session_id, epoch, stream_id, *settled_seq)
+                        .await
+                        .ok()
+                        .flatten()
+                },
+            ))
+            .await;
+            found.extend(batch);
+        }
         for ((index, stream_id, settled_seq), found_at) in missing.into_iter().zip(found) {
             let fallback = settled.get(index).map(|row| row.timestamp).unwrap_or(0);
             let resolved = found_at.unwrap_or(fallback);

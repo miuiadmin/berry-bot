@@ -139,7 +139,7 @@ async fn set_session_mode(
     Path(id): Path<String>,
     body: Result<Json<SetSessionModeRequest>, JsonRejection>,
 ) -> Result<Json<SetSessionModeResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = crate::http::require_bot_or_human(&state, &headers).await?;
     let req = parse_json(body)?;
     if req.permission_mode.is_none() && req.interaction_mode.is_none() {
         return Err(ApiError::bad_request(

@@ -207,7 +207,132 @@ async fn mcp_gateway_rejects_forged_headers_cross_namespace_and_tool_token_escal
             StatusCode::FORBIDDEN,
             "tool token must not access /api/v1/auth/logout-all"
         );
+
+        // Berry 2.1 `2.1-W0-01`: NO agent tool token (including `bot-tools`)
+        // may open host PTY `/ws/v1/terminal`, client WS `/ws/v1/client`,
+        // delete sessions, create bots, upload files, or read notify status.
+        let pty_status = client
+            .get(hub.url("/ws/v1/terminal"))
+            .bearer_auth(tok)
+            .header("connection", "Upgrade")
+            .header("upgrade", "websocket")
+            .header("sec-websocket-version", "13")
+            .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(
+            pty_status,
+            StatusCode::FORBIDDEN,
+            "tool token must NEVER open host PTY /ws/v1/terminal"
+        );
+
+        let ws_client_status = client
+            .get(hub.url("/ws/v1/client"))
+            .bearer_auth(tok)
+            .header("connection", "Upgrade")
+            .header("upgrade", "websocket")
+            .header("sec-websocket-version", "13")
+            .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(
+            ws_client_status,
+            StatusCode::FORBIDDEN,
+            "tool token must NEVER open /ws/v1/client"
+        );
+
+        let del_session_status = client
+            .delete(hub.url(&format!("/api/v1/sessions/{sid1}")))
+            .bearer_auth(tok)
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(
+            del_session_status,
+            StatusCode::FORBIDDEN,
+            "tool token must NOT delete sessions"
+        );
+
+        let create_bot_status = client
+            .post(hub.url("/api/v1/bots"))
+            .bearer_auth(tok)
+            .json(&json!({"name":"rogue","purpose":"nope","machineId":"m1"}))
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(
+            create_bot_status,
+            StatusCode::FORBIDDEN,
+            "tool token must NOT create bots"
+        );
+
+        let upload_status = client
+            .post(hub.url("/api/v1/files/uploads"))
+            .bearer_auth(tok)
+            .json(&json!({"fileName":"a.txt","size":1}))
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(
+            upload_status,
+            StatusCode::FORBIDDEN,
+            "tool token must NOT initiate file uploads"
+        );
     }
+
+    // 5b. `worker-tools` token resolves to SessionKind::Worker (cannot spawn peers
+    //     or access bot ledger or host PTY).
+    let worker_tok = "berry_test_worker_tools_tok_1";
+    db.store
+        .create_auth_token(
+            "session",
+            &sid1,
+            Some("ns-one"),
+            &berry_hub::auth::sha256_hex(worker_tok),
+            berry_hub::auth::WORKER_TOOLS_SCOPES,
+            None,
+        )
+        .await
+        .unwrap();
+    let worker_pty = client
+        .get(hub.url("/ws/v1/terminal"))
+        .bearer_auth(worker_tok)
+        .header("connection", "Upgrade")
+        .header("upgrade", "websocket")
+        .header("sec-websocket-version", "13")
+        .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+        .send()
+        .await
+        .unwrap()
+        .status();
+    assert_eq!(worker_pty, StatusCode::FORBIDDEN);
+    let worker_list: serde_json::Value = client
+        .post(hub.url("/api/v1/mcp"))
+        .bearer_auth(worker_tok)
+        .json(&json!({"jsonrpc":"2.0","id":55,"method":"tools/list","params":{}}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let worker_tools: Vec<&str> = worker_list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert!(
+        !worker_tools.contains(&"spawn_peer") && !worker_tools.contains(&"bot_item"),
+        "worker-tools must resolve to SessionKind::Worker (got {worker_tools:?})"
+    );
 
     // 6. Real server-side approval granted by human allows inspect_peer ONCE, then consumes grant,
     //    AND ns-one session token still CANNOT inspect ns-two session (namespace isolation).

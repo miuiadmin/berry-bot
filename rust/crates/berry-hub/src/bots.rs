@@ -39,7 +39,7 @@ use crate::bots_items::{
     ask_item, comment_item, create_item, item_events, list_items, needs_you, update_item, workers,
 };
 use crate::error::ApiError;
-use crate::http::{dispatch_prompt, require_client};
+use crate::http::{dispatch_prompt, require_bot_or_human, require_client};
 use crate::queue::pending_requests;
 use crate::state::{AppState, RunnerHandle};
 
@@ -474,7 +474,7 @@ async fn get_bot(
     headers: HeaderMap,
     Path(bot_id): Path<String>,
 ) -> Result<Json<BotResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = require_bot_or_human(&state, &headers).await?;
     let bot = require_bot(&state, &caller, &bot_id).await?;
     Ok(Json(BotResponse {
         bot: summary(&state, &bot).await?,

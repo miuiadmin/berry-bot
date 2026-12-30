@@ -22,7 +22,7 @@ use crate::bots::{
     note_changed, require_bot, require_item, worker_sessions,
 };
 use crate::error::ApiError;
-use crate::http::{dispatch_prompt, require_client};
+use crate::http::{dispatch_prompt, require_bot_or_human};
 use crate::queue::pending_requests;
 use crate::state::AppState;
 
@@ -36,7 +36,7 @@ pub(crate) async fn list_items(
     headers: HeaderMap,
     Path(bot_id): Path<String>,
 ) -> Result<Json<BotItemListResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = require_bot_or_human(&state, &headers).await?;
     let bot = require_bot(&state, &caller, &bot_id).await?;
     let items = state
         .store
@@ -114,7 +114,7 @@ pub(crate) async fn create_item(
     Path(bot_id): Path<String>,
     body: Result<Json<CreateBotItemRequest>, JsonRejection>,
 ) -> Result<Json<BotItemResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = require_bot_or_human(&state, &headers).await?;
     let req = crate::http::parse_json(body)?;
     let bot = require_bot(&state, &caller, &bot_id).await?;
     let actor = actor_of(&caller, &bot, req.from_session_id.as_deref())?;
@@ -199,7 +199,7 @@ pub(crate) async fn update_item(
     Path((bot_id, item_id)): Path<(String, String)>,
     body: Result<Json<UpdateBotItemRequest>, JsonRejection>,
 ) -> Result<Json<BotItemResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = require_bot_or_human(&state, &headers).await?;
     let req = crate::http::parse_json(body)?;
     let (bot, item, actor) = write_target(
         &state,
@@ -332,7 +332,7 @@ pub(crate) async fn ask_item(
     Path((bot_id, item_id)): Path<(String, String)>,
     body: Result<Json<BotItemAskRequest>, JsonRejection>,
 ) -> Result<Json<BotItemResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = require_bot_or_human(&state, &headers).await?;
     let req = crate::http::parse_json(body)?;
     let bot = require_bot(&state, &caller, &bot_id).await?;
     let item = require_item(&state, &bot, &item_id).await?;
@@ -431,7 +431,7 @@ pub(crate) async fn comment_item(
     Path((bot_id, item_id)): Path<(String, String)>,
     body: Result<Json<BotItemCommentRequest>, JsonRejection>,
 ) -> Result<Json<BotItemResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = require_bot_or_human(&state, &headers).await?;
     let req = crate::http::parse_json(body)?;
     let bot = require_bot(&state, &caller, &bot_id).await?;
     let item = require_item(&state, &bot, &item_id).await?;
@@ -531,7 +531,7 @@ pub(crate) async fn item_events(
     headers: HeaderMap,
     Path((bot_id, item_id)): Path<(String, String)>,
 ) -> Result<Json<BotItemEventsResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = require_bot_or_human(&state, &headers).await?;
     let bot = require_bot(&state, &caller, &bot_id).await?;
     let item = require_item(&state, &bot, &item_id).await?;
     let events = state
@@ -552,7 +552,7 @@ pub(crate) async fn needs_you(
     headers: HeaderMap,
     Path(bot_id): Path<String>,
 ) -> Result<Json<NeedsYouResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = require_bot_or_human(&state, &headers).await?;
     let bot = require_bot(&state, &caller, &bot_id).await?;
     let now = crate::state::now_ms();
     let mut entries: Vec<NeedsYouEntryDto> = Vec::new();
@@ -604,7 +604,7 @@ pub(crate) async fn workers(
     headers: HeaderMap,
     Path(bot_id): Path<String>,
 ) -> Result<Json<BotWorkersResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = require_bot_or_human(&state, &headers).await?;
     let bot = require_bot(&state, &caller, &bot_id).await?;
     let items = state
         .store

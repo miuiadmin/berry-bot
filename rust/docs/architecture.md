@@ -266,6 +266,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 |---|---|---|
 | `BERRY_HUB_BIND` | `127.0.0.1:8787` | 监听地址。 |
 | `BERRY_HUB_MYSQL_URL` | （必填） | MySQL DSN；启动时自动跑 migrations。 |
+| `BERRY_DB_MAX_CONNECTIONS` | `24` | `berry-store` MySQL 连接池最大连接数（范围 `4..=128`；同时开启 `>200ms` 慢查询 WARN 日志）。 |
 | `BERRY_HUB_TOKEN` | — | 共用回退 token；下列具体 token 未设时使用。 |
 | `BERRY_RUNNER_TOKEN` | 回退 `BERRY_HUB_TOKEN` | runner 端点 Bearer token（缺省则一律 401）。 |
 | `BERRY_CLIENT_TOKEN` | 回退 `BERRY_HUB_TOKEN` | 静态管理员（Admin）token。 |

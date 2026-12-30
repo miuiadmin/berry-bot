@@ -21,8 +21,7 @@ use tokio::sync::mpsc;
 
 use crate::error::ApiError;
 use crate::http::{
-    decorate_session_dto_for_caller, fetch_session_for_caller, parse_limit, require_client,
-    require_client_or_query,
+    decorate_session_dto_for_caller, fetch_session_for_caller, parse_limit, require_client_or_query,
 };
 use crate::state::{
     AppState, CONNECTION_BUFFER, SUBSCRIBER_BUFFER, Subscriber, remove_subscription,
@@ -367,7 +366,7 @@ async fn get_snapshot(
     Path(id): Path<String>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<Json<SnapshotResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = crate::http::require_bot_or_human(&state, &headers).await?;
     let light = query
         .get("light")
         .is_some_and(|v| matches!(v.trim(), "1" | "true" | "yes"));

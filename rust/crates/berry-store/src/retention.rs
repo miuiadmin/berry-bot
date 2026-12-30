@@ -41,6 +41,32 @@ pub struct PruneReport {
     pub notification_state: u64,
 }
 
+const RETENTION_DELETE_BATCH: i64 = 5_000;
+/// Hard TTL for orphaned/unsettled streaming deltas (crashed turns that never
+/// emitted `*.settled`) so they never permanently starve `prune_settled_deltas`.
+const UNSETTLED_DELTA_HARD_TTL_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+async fn delete_batched_one_arg(
+    pool: &sqlx::MySqlPool,
+    sql_with_limit: &'static str,
+    cutoff: i64,
+) -> Result<u64> {
+    let mut total = 0u64;
+    loop {
+        let n = sqlx::query(sql_with_limit)
+            .bind(cutoff)
+            .bind(RETENTION_DELETE_BATCH)
+            .execute(pool)
+            .await?
+            .rows_affected();
+        total = total.saturating_add(n);
+        if (n as i64) < RETENTION_DELETE_BATCH {
+            break;
+        }
+    }
+    Ok(total)
+}
+
 impl Store {
     /// Delete stale rows older than `older_than_ms` (epoch milliseconds).
     ///
@@ -59,65 +85,78 @@ impl Store {
         .await?
         .rows_affected();
 
-        // 2. Old command receipts / dispatches.
-        let commands = sqlx::query("DELETE FROM commands WHERE updated_at < ?")
-            .bind(older_than_ms)
-            .execute(&self.pool)
-            .await?
-            .rows_affected();
+        // 2. Old command receipts / dispatches (batched by idx_commands_updated_at).
+        let commands = delete_batched_one_arg(
+            &self.pool,
+            "DELETE FROM commands WHERE updated_at < ? LIMIT ?",
+            older_than_ms,
+        )
+        .await?;
 
         // 3. Expired auth tokens (revoked or not).
         let auth_tokens = self.delete_expired_tokens(crate::store::now_ms()).await?;
 
         // 4. Expired one-time bind codes.
-        let bind_codes = sqlx::query("DELETE FROM bind_codes WHERE expires_at < ?")
-            .bind(older_than_ms)
-            .execute(&self.pool)
-            .await?
-            .rows_affected();
+        let bind_codes = delete_batched_one_arg(
+            &self.pool,
+            "DELETE FROM bind_codes WHERE expires_at < ? LIMIT ?",
+            older_than_ms,
+        )
+        .await?;
 
         // 5. Old telemetry events.
-        let telemetry_events = sqlx::query("DELETE FROM telemetry_events WHERE received_at < ?")
-            .bind(older_than_ms)
-            .execute(&self.pool)
-            .await?
-            .rows_affected();
+        let telemetry_events = delete_batched_one_arg(
+            &self.pool,
+            "DELETE FROM telemetry_events WHERE received_at < ? LIMIT ?",
+            older_than_ms,
+        )
+        .await?;
 
         // 6. Old model relay call audit rows (Wave 2 capacity governance).
-        let model_call_audit = sqlx::query("DELETE FROM model_call_audit WHERE at_ms < ?")
-            .bind(older_than_ms)
-            .execute(&self.pool)
-            .await?
-            .rows_affected();
+        let model_call_audit = delete_batched_one_arg(
+            &self.pool,
+            "DELETE FROM model_call_audit WHERE at_ms < ? LIMIT ?",
+            older_than_ms,
+        )
+        .await?;
 
         // 7. Terminal W5-6 notice outbox / delivery / ack rows (pending & held stay intact).
-        let notice_outbox = sqlx::query(
-            "DELETE FROM notice_outbox WHERE state IN ('sent', 'dead') AND created_at < ?",
+        let notice_outbox = delete_batched_one_arg(
+            &self.pool,
+            "DELETE FROM notice_outbox WHERE state IN ('sent', 'dead') AND created_at < ? LIMIT ?",
+            older_than_ms,
         )
-        .bind(older_than_ms)
-        .execute(&self.pool)
-        .await?
-        .rows_affected();
-        let notification_deliveries =
-            sqlx::query("DELETE FROM notification_deliveries WHERE first_try_at < ?")
-                .bind(older_than_ms)
-                .execute(&self.pool)
-                .await?
-                .rows_affected();
-        let notice_acks = sqlx::query("DELETE FROM notice_acks WHERE acked_at < ?")
+        .await?;
+        let notification_deliveries = delete_batched_one_arg(
+            &self.pool,
+            "DELETE FROM notification_deliveries WHERE first_try_at < ? LIMIT ?",
+            older_than_ms,
+        )
+        .await?;
+        let notice_acks = delete_batched_one_arg(
+            &self.pool,
+            "DELETE FROM notice_acks WHERE acked_at < ? LIMIT ?",
+            older_than_ms,
+        )
+        .await?;
+        let mut notification_state = 0u64;
+        loop {
+            let n = sqlx::query(
+                "DELETE FROM notification_state \
+                 WHERE last_sent_at < ? AND (cooldown_until IS NULL OR cooldown_until < ?) \
+                 LIMIT ?",
+            )
             .bind(older_than_ms)
+            .bind(older_than_ms)
+            .bind(RETENTION_DELETE_BATCH)
             .execute(&self.pool)
             .await?
             .rows_affected();
-        let notification_state = sqlx::query(
-            "DELETE FROM notification_state \
-             WHERE last_sent_at < ? AND (cooldown_until IS NULL OR cooldown_until < ?)",
-        )
-        .bind(older_than_ms)
-        .bind(older_than_ms)
-        .execute(&self.pool)
-        .await?
-        .rows_affected();
+            notification_state = notification_state.saturating_add(n);
+            if (n as i64) < RETENTION_DELETE_BATCH {
+                break;
+            }
+        }
 
         Ok(PruneReport {
             events,
@@ -138,14 +177,12 @@ impl Store {
     /// are swept on their own schedule so they stay bounded even when the
     /// general retention window is off.
     pub async fn prune_web_telemetry(&self, older_than_ms: i64) -> Result<u64> {
-        let deleted = sqlx::query(
-            "DELETE FROM telemetry_events WHERE event_type = 'web' AND received_at < ?",
+        delete_batched_one_arg(
+            &self.pool,
+            "DELETE FROM telemetry_events WHERE event_type = 'web' AND received_at < ? LIMIT ?",
+            older_than_ms,
         )
-        .bind(older_than_ms)
-        .execute(&self.pool)
-        .await?
-        .rows_affected();
-        Ok(deleted)
+        .await
     }
 
     /// Delete streaming delta rows (`message.delta`, `thinking.delta`) of
@@ -169,8 +206,10 @@ impl Store {
     pub async fn prune_settled_deltas(&self, older_than_ms: i64) -> Result<u64> {
         const OLD_DELTA_BATCH: i64 = 100_000;
         const DELETE_CHUNK: usize = 500;
+        let hard_orphan_cutoff = crate::store::now_ms().saturating_sub(UNSETTLED_DELTA_HARD_TTL_MS);
         let rows = sqlx::query(
             "SELECT session_id, epoch, CAST(seq AS SIGNED) AS seq, \
+                    `timestamp`, \
                     JSON_UNQUOTE(JSON_EXTRACT(payload, '$.stream.streamId')) AS stream_id \
              FROM session_events \
              WHERE event_type IN ('message.delta', 'thinking.delta') AND `timestamp` < ? \
@@ -183,7 +222,7 @@ impl Store {
 
         struct Group {
             min_seq: i64,
-            streams: std::collections::HashMap<String, Vec<i64>>,
+            streams: std::collections::HashMap<String, Vec<(i64, i64)>>,
         }
         // (session, epoch) → old delta rows still keyed by stream id.
         let mut groups: std::collections::BTreeMap<(String, i64), Group> =
@@ -192,6 +231,7 @@ impl Store {
             let session_id: String = row.try_get("session_id")?;
             let epoch: i64 = row.try_get("epoch")?;
             let seq: i64 = row.try_get("seq")?;
+            let ts: i64 = row.try_get("timestamp")?;
             let stream_id: Option<String> = row.try_get("stream_id")?;
             let Some(stream_id) = stream_id.filter(|id| !id.is_empty()) else {
                 continue;
@@ -201,7 +241,7 @@ impl Store {
                 streams: std::collections::HashMap::new(),
             });
             group.min_seq = group.min_seq.min(seq);
-            group.streams.entry(stream_id).or_default().push(seq);
+            group.streams.entry(stream_id).or_default().push((seq, ts));
         }
         if groups.is_empty() {
             return Ok(0);
@@ -234,17 +274,21 @@ impl Store {
                     settled_seq.insert(stream_id, seq);
                 }
             }
-            if settled_seq.is_empty() {
-                continue;
-            }
             let mut doomed: Vec<i64> = Vec::new();
             for (stream_id, seqs) in &group.streams {
-                let Some(&settled) = settled_seq.get(stream_id) else {
-                    continue;
-                };
-                for &seq in seqs {
-                    if seq < settled {
-                        doomed.push(seq);
+                if let Some(&settled) = settled_seq.get(stream_id) {
+                    for &(seq, _) in seqs {
+                        if seq < settled {
+                            doomed.push(seq);
+                        }
+                    }
+                } else {
+                    // Orphaned deltas from crashed turns past the 7-day hard TTL
+                    // are reclaimed so they cannot permanently starve newer sweeps.
+                    for &(seq, ts) in seqs {
+                        if ts < hard_orphan_cutoff {
+                            doomed.push(seq);
+                        }
                     }
                 }
             }

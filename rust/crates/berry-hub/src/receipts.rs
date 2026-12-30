@@ -32,7 +32,6 @@ use berry_store::{NewSessionReceipt, SessionReceiptRow, SessionRow};
 
 use crate::auth::Caller;
 use crate::error::ApiError;
-use crate::http::require_client;
 use crate::state::{AppState, now_ms};
 
 /// How long a child that merely stopped being heard from is given to come
@@ -813,7 +812,7 @@ async fn register(
     Path(child_id): Path<String>,
     body: Result<Json<RegisterSessionReceiptRequest>, JsonRejection>,
 ) -> Result<Json<RegisterSessionReceiptResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = crate::http::require_bot_or_human(&state, &headers).await?;
     let req = crate::http::parse_json(body)?;
     let kind = req.kind.trim().to_string();
     if kind != "turn_end" {

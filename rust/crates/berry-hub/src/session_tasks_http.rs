@@ -16,7 +16,9 @@ use serde_json::{Value, json};
 
 use crate::auth::Caller;
 use crate::error::ApiError;
-use crate::http::{effective_namespace, fetch_session_for_caller, parse_json, require_client};
+use crate::http::{
+    effective_namespace, fetch_session_for_caller, parse_json, require_bot_or_human,
+};
 use crate::session_tasks::{
     self as tasks, resume_run_at, run_dto, task_dto, validate_client_local_id, validate_task_input,
     waiting_under_client_id,
@@ -51,7 +53,7 @@ pub async fn list(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = require_bot_or_human(&state, &headers).await?;
     let session = fetch_session_for_caller(&state, &caller, &id).await?;
     let rows = state
         .store
@@ -79,7 +81,7 @@ pub async fn create(
     Path(id): Path<String>,
     body: Result<Json<CreateSessionTaskBody>, JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = require_bot_or_human(&state, &headers).await?;
     let session = fetch_session_for_caller(&state, &caller, &id).await?;
     if session.status == "archived" {
         return Err(ApiError::conflict(
@@ -162,7 +164,7 @@ pub async fn history(
     Path(id): Path<String>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<Json<Value>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = require_bot_or_human(&state, &headers).await?;
     let session = fetch_session_for_caller(&state, &caller, &id).await?;
     let limit = query
         .get("limit")
@@ -314,7 +316,7 @@ pub async fn update(
     Path((id, task_id)): Path<(String, String)>,
     body: Result<Json<UpdateSessionTaskBody>, JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = require_bot_or_human(&state, &headers).await?;
     let session = fetch_session_for_caller(&state, &caller, &id).await?;
     let task = task_of(&state, &session.id, &task_id).await?;
     let body = parse_json(body)?;
@@ -331,7 +333,7 @@ pub async fn update_any(
     Path(task_id): Path<String>,
     body: Result<Json<UpdateSessionTaskBody>, JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = require_bot_or_human(&state, &headers).await?;
     let task = task_for_caller(&state, &caller, &task_id).await?;
     let session = fetch_session_for_caller(&state, &caller, &task.session_id).await?;
     let body = parse_json(body)?;
@@ -363,7 +365,7 @@ pub async fn run_now(
     headers: HeaderMap,
     Path((id, task_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = require_bot_or_human(&state, &headers).await?;
     let session = fetch_session_for_caller(&state, &caller, &id).await?;
     let task = task_of(&state, &session.id, &task_id).await?;
     if task.pending_local_id.is_some() {
@@ -420,7 +422,7 @@ pub async fn delete(
     headers: HeaderMap,
     Path((id, task_id)): Path<(String, String)>,
 ) -> Result<Json<SessionTaskDeleteResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = require_bot_or_human(&state, &headers).await?;
     let session = fetch_session_for_caller(&state, &caller, &id).await?;
     let task = task_of(&state, &session.id, &task_id).await?;
     let prompt = delete_task(&state, &task).await?;
@@ -436,7 +438,7 @@ pub async fn delete_any(
     headers: HeaderMap,
     Path(task_id): Path<String>,
 ) -> Result<Json<SessionTaskDeleteResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = require_bot_or_human(&state, &headers).await?;
     let task = task_for_caller(&state, &caller, &task_id).await?;
     let prompt = delete_task(&state, &task).await?;
     Ok(Json(SessionTaskDeleteResponse {
@@ -471,7 +473,7 @@ pub async fn list_all(
     headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<Json<Value>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = require_bot_or_human(&state, &headers).await?;
     let namespace = effective_namespace(&caller, query.get("namespace").map(|s| s.trim()));
     let session_filter = query.get("session").map(|s| s.trim());
     let state_filter = query.get("state").map(|s| s.trim());

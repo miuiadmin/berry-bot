@@ -152,6 +152,9 @@ fn resolve_mcp_identity(caller: &Caller, params: &Value) -> (SessionKind, Option
             caller.session_id().map(str::to_string),
         );
     }
+    if caller.is_worker_tools() {
+        return (SessionKind::Worker, caller.session_id().map(str::to_string));
+    }
     if caller.is_session_tools() {
         return (
             SessionKind::Ordinary,

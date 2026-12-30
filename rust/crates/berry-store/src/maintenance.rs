@@ -329,6 +329,19 @@ async fn delete_session_in_tx(
     .bind(session_id)
     .execute(&mut **tx)
     .await?;
+    // Berry 2.1 `2.1-W0-02`: cascade-delete the 7 auxiliary session tables so
+    // deleted sessions never leave orphan rows behind.
+    for sql in [
+        "DELETE FROM session_checkpoints WHERE session_id = ?",
+        "DELETE FROM session_turn_counters WHERE session_id = ?",
+        "DELETE FROM session_task_runs WHERE session_id = ?",
+        "DELETE FROM session_tasks WHERE session_id = ?",
+        "DELETE FROM runner_resume_prompts WHERE session_id = ?",
+        "DELETE FROM notice_outbox WHERE session_id = ?",
+        "DELETE FROM relay_tokens WHERE session_id = ?",
+    ] {
+        let _ = delete_where_in_tx(tx, sql, session_id).await?;
+    }
     let sessions = delete_where_in_tx(tx, "DELETE FROM sessions WHERE id = ?", session_id).await?;
     if sessions > 0 {
         // It stays deleted: an import of the old installation, which still

@@ -1,9 +1,11 @@
 //! `Store`: connection pool + migration entry + shared helpers.
 
+use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use sqlx::mysql::{MySqlPool, MySqlPoolOptions};
+use sqlx::ConnectOptions;
+use sqlx::mysql::{MySqlConnectOptions, MySqlPool, MySqlPoolOptions};
 
 use crate::Result;
 
@@ -17,10 +19,17 @@ pub struct Store {
 impl Store {
     /// Connect to MySQL only (no schema work).
     pub async fn connect(url: &str) -> Result<Self> {
+        let max_connections = std::env::var("BERRY_DB_MAX_CONNECTIONS")
+            .ok()
+            .and_then(|raw| raw.trim().parse::<u32>().ok())
+            .unwrap_or(24)
+            .clamp(4, 128);
+        let opts = MySqlConnectOptions::from_str(url)?
+            .log_slow_statements(tracing::log::LevelFilter::Warn, Duration::from_millis(200));
         let pool = MySqlPoolOptions::new()
-            .max_connections(16)
+            .max_connections(max_connections)
             .acquire_timeout(Duration::from_secs(10))
-            .connect(url)
+            .connect_with(opts)
             .await?;
         Ok(Self { pool })
     }

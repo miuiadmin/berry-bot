@@ -209,11 +209,16 @@ pub const SESSION_TOKEN_SCOPES: &str = "bot-tools";
 /// the session it is, on the one route that serves it (`session_tools`) —
 /// every other way in refuses it ([`refuse_session_tools`]).
 pub const SESSION_TOOLS_SCOPES: &str = "session-tools";
+/// What a worker session's token may be taken for: strictly scoped to
+/// `SessionKind::Worker` capabilities (Berry 2.1 P1 / `2.1-W0-01`).
+pub const WORKER_TOOLS_SCOPES: &str = "worker-tools";
 
 /// Whether a caller's scopes are those of a session calling for itself, with
-/// either kind of token.
+/// any agent tool token kind.
 fn is_session_scopes(scopes: &str) -> bool {
-    scopes == SESSION_TOKEN_SCOPES || scopes == SESSION_TOOLS_SCOPES
+    scopes == SESSION_TOKEN_SCOPES
+        || scopes == SESSION_TOOLS_SCOPES
+        || scopes == WORKER_TOOLS_SCOPES
 }
 
 /// Refuse the token of a session's tools everywhere but its own route: it is
@@ -229,13 +234,26 @@ pub fn refuse_session_tools(caller: Caller) -> Result<Caller, ApiError> {
     }
 }
 
-/// Refuse both `session-tools` and `bot-tools` agent tokens on human/account
-/// management routes (P0 S-01 / A-01 containment).
+/// Refuse ALL agent tool tokens (`session-tools`, `bot-tools`, `worker-tools`)
+/// on human-only routes, WS sockets, and host PTY terminal (Berry 2.1 P1 / `2.1-W0-01`).
 pub fn refuse_tool_tokens(caller: Caller) -> Result<Caller, ApiError> {
-    if caller.is_session_tools() || caller.is_bot_tools() {
+    if caller.is_session_tools() || caller.is_bot_tools() || caller.is_worker_tools() {
         Err(ApiError::forbidden(
             "tool_token_forbidden",
             "agent tool tokens cannot access this route",
+        ))
+    } else {
+        Ok(caller)
+    }
+}
+
+/// Allow human callers and `bot-tools` tokens on the explicit Bot Home
+/// allowlist, while still refusing `session-tools` and `worker-tools`.
+pub fn refuse_non_bot_tools(caller: Caller) -> Result<Caller, ApiError> {
+    if caller.is_session_tools() || caller.is_worker_tools() {
+        Err(ApiError::forbidden(
+            "session_tools_only",
+            "this token is not permitted on bot-scoped routes",
         ))
     } else {
         Ok(caller)
@@ -324,6 +342,11 @@ impl Caller {
         self.scopes() == SESSION_TOKEN_SCOPES
     }
 
+    /// A caller with a worker session's token (`SessionKind::Worker`).
+    pub fn is_worker_tools(&self) -> bool {
+        self.scopes() == WORKER_TOOLS_SCOPES
+    }
+
     pub fn can_access_session(&self, session: &SessionRow) -> bool {
         self.can_access_namespace(&session.namespace)
     }
@@ -380,10 +403,27 @@ fn legacy_jwt_secret() -> Option<Vec<u8>> {
     if path.is_empty() {
         return None;
     }
-    let raw = std::fs::read_to_string(path).ok()?;
-    let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
-    let b64 = value.get("secretBase64")?.as_str()?;
-    STANDARD.decode(b64).ok()
+    // Cache parsed secret by configured file path to avoid synchronous disk
+    // reads on every incoming JWT request (Berry 2.1 `2.1-W0-01`).
+    type CachedLegacySecret = Option<(String, Option<Vec<u8>>)>;
+    static CACHE: OnceLock<Mutex<CachedLegacySecret>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock()
+        && let Some((cached_path, cached_secret)) = guard.as_ref()
+        && cached_path == path
+    {
+        return cached_secret.clone();
+    }
+    let loaded = (|| {
+        let raw = std::fs::read_to_string(path).ok()?;
+        let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+        let b64 = value.get("secretBase64")?.as_str()?;
+        STANDARD.decode(b64).ok()
+    })();
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((path.to_string(), loaded.clone()));
+    }
+    loaded
 }
 
 /// Pure helper for tests: verify a legacy HS256 JWT against raw secret bytes.
@@ -478,6 +518,8 @@ pub async fn resolve_caller(state: &AppState, token: Option<&str>) -> Result<Cal
         // a bot's, as every such row was made one.
         let scopes = if row.scopes == SESSION_TOOLS_SCOPES {
             SESSION_TOOLS_SCOPES
+        } else if row.scopes == WORKER_TOOLS_SCOPES {
+            WORKER_TOOLS_SCOPES
         } else {
             SESSION_TOKEN_SCOPES
         };

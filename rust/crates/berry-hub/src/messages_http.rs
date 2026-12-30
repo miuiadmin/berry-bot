@@ -261,7 +261,7 @@ async fn list_messages(
     Path(id): Path<String>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<Json<MessageListResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
+    let caller = crate::http::require_bot_or_human(&state, &headers).await?;
     let _existing = fetch_session_for_caller(&state, &caller, &id).await?;
     let limit = parse_limit(&query, 50);
     let before = parse_opt_i64_query(&query, "before", "invalid_before")?;
