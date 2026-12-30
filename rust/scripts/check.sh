@@ -140,6 +140,22 @@ if ! bash "$SCRIPT_DIR/check-env-docs.sh"; then
 fi
 
 # ---------------------------------------------------------------------------
+# 4c. 浏览器 wasm 产物新鲜度（pkg/ 是提交在仓库里的构建产物，部署不会重建它）
+# ---------------------------------------------------------------------------
+step "4c/7 browser wasm 产物（源码指纹 + D10 体积）"
+if ! bash "$SCRIPT_DIR/check-wasm-fresh.sh"; then
+    echo "" >&2
+    echo "FAIL: 旧 Web 壳加载的 wasm 产物与它的源码不同步。重建：" >&2
+    echo "  bash rust/scripts/build-wasm-pkg.sh   # 然后把 pkg/ 与 pkg.source-hash 一起提交" >&2
+    exit 1
+fi
+if ! bash "$SCRIPT_DIR/check-wasm-size.sh"; then
+    echo "" >&2
+    echo "FAIL: browser wasm 产物超过 D10 体积预算（见 rust/scripts/check-wasm-size.sh）。" >&2
+    exit 1
+fi
+
+# ---------------------------------------------------------------------------
 # 5. clippy
 # ---------------------------------------------------------------------------
 step "5/7 cargo clippy --workspace --all-targets"

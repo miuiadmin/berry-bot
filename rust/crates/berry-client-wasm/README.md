@@ -37,26 +37,41 @@ Web (wasm-bindgen) 绑定：把 `berry-client-core` 的**纯状态机**（`Clien
 
 ## 构建
 
-工具链：`wasm32-unknown-unknown` target + `wasm-bindgen` CLI **0.2.131**
-（与 Cargo.toml pin 的 `wasm-bindgen = "=0.2.131"` 必须一致）。
+`pkg/` 是**提交在仓库里的构建产物**：旧 `web/` 壳经 `web/src/core-bridge/` 加载它，Web 部署
+（`deploy-web.sh`）不会重建它。所以进了 wasm 的源码一变——本 crate、`berry-client-core`、
+`berry-protocol`、`berry-domain` 的 `src/` 与 `Cargo.toml`，工作区 `Cargo.toml`、`Cargo.lock`——
+就必须重建并一起提交；`scripts/check-wasm-fresh.sh` 比对产物记下的源码指纹
+（`pkg.source-hash`），`check.sh` 与 `deploy-web.sh` 都过这一道。2026-12-30 的事故就是产物落后了源码
+一天（存储层 D9 的修复在源码里、不在发出的 wasm 里），每次 Web 部署都把旧 wasm 发了出去。
+
+```sh
+bash rust/scripts/build-wasm-pkg.sh            # 重建 pkg/，写 pkg.source-hash，过体积门禁；然后把两者一起提交
+bash rust/scripts/build-wasm-pkg.sh --verify   # 不动 pkg/：按当前源码重建到临时目录，与 pkg/ 逐字节比对
+bash rust/scripts/check-wasm-fresh.sh          # 只核对：pkg/ 与源码同步（check.sh / deploy-web.sh 跑的就是它）
+```
+
+工具链：`wasm32-unknown-unknown` target + `wasm-bindgen` CLI **0.2.131**（脚本核对它与 Cargo.toml 的
+pin `wasm-bindgen = "=0.2.131"` 一致）。脚本做的就是下面三步（`CARGO_TARGET_DIR` 照常生效）：
 
 ```sh
 cd rust
 cargo build -p berry-client-wasm --target wasm32-unknown-unknown --profile wasm-release
 wasm-bindgen --target web --remove-name-section --remove-producers-section \
   --out-dir crates/berry-client-wasm/pkg \
-  /Users/murongcheng/.cargo-target/wasm32-unknown-unknown/wasm-release/berry_client_wasm.wasm
-bash scripts/check-wasm-size.sh
+  <target-dir>/wasm32-unknown-unknown/wasm-release/berry_client_wasm.wasm
+bash scripts/check-wasm-size.sh && bash scripts/check-wasm-fresh.sh --print > crates/berry-client-wasm/pkg.source-hash
 ```
 
-（若 `CARGO_TARGET_DIR` 不同，把路径换成实际 target-dir。）
+同一台机器上同一份源码的两次重建逐字节一致，所以 `--verify` 不一致就是 `pkg/` 不是从这份源码干净
+重建出来的（另一台机器上 registry 路径不同，不做这个比对）。
 
-产物在 `crates/berry-client-wasm/pkg/`：
+产物在 `crates/berry-client-wasm/`：
 
-- `berry_client_wasm.js`（ES module glue，`--target web`）
-- `berry_client_wasm_bg.wasm`
-- `berry_client_wasm.d.ts`
-- `berry_client_wasm_bg.wasm.d.ts`
+- `pkg/berry_client_wasm.js`（ES module glue，`--target web`）
+- `pkg/berry_client_wasm_bg.wasm`
+- `pkg/berry_client_wasm.d.ts`
+- `pkg/berry_client_wasm_bg.wasm.d.ts`
+- `pkg.source-hash`（产物的源码指纹，脚本写下；不手改）
 
 native 单测（纯 `BerryCore`）：
 

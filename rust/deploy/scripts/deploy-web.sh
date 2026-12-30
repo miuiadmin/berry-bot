@@ -5,7 +5,9 @@
 #      （线上只能来自提交过的 tip；shared/ 经 node_modules 里的 workspace 链接取自主工作树）；
 #   2. 记下构建前线上的入口文件名（assets/index-<hash>.js），主机侧换装时线上入口必须还是它，否则不换——
 #      这中间有人部署过，再换就是把别人的上线顶掉（2026-12-28 03:40 这样丢过一次修复）；
-#   3. 主机侧 host/web-swap.sh：换目录 → 经 nginx 核对（首页引用新入口、入口文件 200、404.html）→ 不过就回滚 → 台账。
+#   3. 主机侧 host/web-swap.sh：换目录 → 经 nginx 核对（首页引用新入口、入口文件 200、404.html）→ 不过就回滚 → 台账；
+#   4. wasm 产物（crates/berry-client-wasm/pkg/，提交在仓库里、部署不重建）须与提交的源码同步（check-wasm-fresh.sh）：
+#      不过就先 bash rust/scripts/build-wasm-pkg.sh 重建，把 pkg/ 与 pkg.source-hash 一起提交，再部署。
 #
 # 用法：
 #   bash rust/deploy/scripts/deploy-web.sh [选项]
@@ -58,6 +60,7 @@ echo "== tip：$TIP（$LABEL）；线上入口：${EXPECT_ENTRY:-<读不到>}"
 
 echo "== 构建 web（工作树 $WT）"
 git -C "$REPO_DIR" worktree add --detach "$WT" "$TIP" >/dev/null 2>&1 || die "开工作树失败：$WT"
+bash "$WT/rust/scripts/check-wasm-fresh.sh" || die "browser wasm 产物与它的源码不同步（pkg/ 落后或超前于提交的源码）：bash rust/scripts/build-wasm-pkg.sh 重建，把 pkg/ 与 pkg.source-hash 一起提交，再部署——2026-12-30 手机 localStorage 被旧 wasm 写满、消息发不出去，就是从这里发出去的"
 bash "$WT/rust/scripts/check-wasm-size.sh" || die "browser wasm 产物未通过 D10 体积门禁（见 rust/scripts/check-wasm-size.sh）"
 ln -s "$REPO_DIR/web/node_modules" "$WT/web/node_modules"
 build() { ( cd "$WT/web" && { [ "$SKIP_TYPECHECK" = 1 ] || ./node_modules/.bin/tsc --noEmit; } && VITE_BERRY_CORE_MODE=rust ./node_modules/.bin/vite build ); }
