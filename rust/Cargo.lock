@@ -519,8 +519,10 @@ name = "berry-plugin"
 version = "0.2.87"
 dependencies = [
  "berry-mcp",
+ "hex",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.27",
  "tokio",
 ]

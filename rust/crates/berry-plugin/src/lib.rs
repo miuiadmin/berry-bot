@@ -21,7 +21,12 @@ use serde_json::{Map, Value};
 use thiserror::Error;
 
 pub mod runtime;
+pub mod webhook;
 pub use runtime::{RuntimeError, Tier1ProcessPlugin};
+pub use webhook::{
+    DEFAULT_REPLAY_WINDOW_MS, HEADER_DELIVERY_ID, HEADER_SIGNATURE, HEADER_TIMESTAMP, WebhookError,
+    hmac_sha256, sign_webhook_payload, validate_webhook_plugin, verify_webhook_signature,
+};
 
 pub const PLUGIN_API_VERSION: &str = "berry.plugin/v1";
 

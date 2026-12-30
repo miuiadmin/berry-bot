@@ -1157,6 +1157,30 @@ fn fail_prompt(shared: Arc<Shared>, params: PromptCommandParams, reason: String)
     });
 }
 
+/// RAII cleanup guard ensuring `running` and `active` entries for a turn are
+/// ALWAYS released even if an adapter task panics or is aborted mid-flight
+/// (Berry 2.1 `2.1-W1-04`).
+struct ActiveTurnDropGuard {
+    shared: Arc<Shared>,
+    session_id: String,
+    turn_id: String,
+    cancel: CancellationToken,
+}
+
+impl Drop for ActiveTurnDropGuard {
+    fn drop(&mut self) {
+        self.shared.forget_running(&self.session_id, &self.turn_id);
+        let mut active = lock_or_recover(&self.shared.active);
+        let same = active
+            .get(&self.session_id)
+            .map(|current| current.token == self.cancel)
+            .unwrap_or(false);
+        if same {
+            active.remove(&self.session_id);
+        }
+    }
+}
+
 fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<TurnRunner>) {
     let cancel = CancellationToken::new();
     let turn_id = runner.turn_id_for_params(params.turn_id.as_deref(), params.turn_number);
@@ -1221,6 +1245,12 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
 
     let task_shared = shared.clone();
     let handle = tokio::spawn(async move {
+        let _active_guard = ActiveTurnDropGuard {
+            shared: task_shared.clone(),
+            session_id: session_id.clone(),
+            turn_id: turn_id.clone(),
+            cancel: cancel.clone(),
+        };
         // H-16 per-session serialization: at most one turn per session runs
         // at a time. A superseding prompt cancelled the previous token above,
         // so this wait is short; a cancel while waiting skips the adapter.
@@ -1322,19 +1352,8 @@ fn run_prompt(shared: Arc<Shared>, params: PromptCommandParams, runner: Arc<Turn
             lock_or_recover(&task_shared.prompt_dedup).record(&session_id, cmid);
         }
         send_receipt(&outbox, &command_id, state, error).await;
-        // Only now is the turn over for an upgrade: its events and receipt
-        // are queued to the hub and the session is free again.
-        task_shared.forget_running(&session_id, &turn_id);
-        {
-            let mut active = lock_or_recover(&task_shared.active);
-            let same = active
-                .get(&session_id)
-                .map(|current| current.token == cancel)
-                .unwrap_or(false);
-            if same {
-                active.remove(&session_id);
-            }
-        }
+        // `_active_guard` drops here (and on any panic/abort) releasing
+        // `running` and `active` atomically.
     });
     let mut tasks = lock_or_recover(&shared.tasks);
     tasks.retain(|h| !h.is_finished());

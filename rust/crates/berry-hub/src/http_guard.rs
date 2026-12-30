@@ -205,6 +205,11 @@ pub async fn guard_middleware(
     if let Ok(value) = HeaderValue::from_str(&format!("app;dur={elapsed_ms:.1}")) {
         response.headers_mut().insert("server-timing", value);
     }
+    // Berry 2.1 `2.1-W1-06` (`WB-P15`): expose authoritative Hub clock on
+    // every HTTP response so clients can compute skew-free liveness/countdowns.
+    if let Ok(ts) = HeaderValue::from_str(&now_ms().to_string()) {
+        response.headers_mut().insert("x-berry-server-time", ts);
+    }
     response
 }
 
