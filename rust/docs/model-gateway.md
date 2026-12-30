@@ -108,5 +108,6 @@ curl -sS -X POST "$HUB/api/v1/model-catalog/sources" \
 - **无法保真的内容**：thinking 签名/`encrypted_content` 不跨协议回环；图片占位成 `[image]` 文本；Gemini `functionCall` 没有 id 时合成 `gemini_<n>_<name>` 并与 `functionResponse` 配对（仅在单次请求内自洽）；内置/服务端工具（web_search 等）不转换。
 - **请求体上限**：引擎与 hub 中继直连都是 32 MiB；但 hub 经机器代发的单帧请求体上限是 **6 MiB**（`MAX_VIA_BODY_BYTES`），超过 6 MiB 的请求对“hub 连不上、只能机器代发”的源（包括本引擎的回环源）无法送达。常规对话几 MB 以内正常，超大上下文/附件会 413/失败。
 - **token 与 TLS**：默认只循环回环；非回环必须配 token，但引擎自身不终结 TLS——要跨机暴露必须放在 TLS 反代/隧道后面。
+- **端口占用重试**：`127.0.0.1:18790` 被占（例如 runner 交接瞬间旧进程尚未放端口）时，引擎每 2 秒重试 bind 并在日志说明，端口释放后自动接上，不会整段进程生命周期放弃（`serve_waits_for_a_busy_port_to_free` 测试）。
 - **路由热更新**：路由文件只在 runner 启动时读一次，改完重启 runner。
 - **审计/治理仍走 hub**：engine 自己不记审计、不做预算/熔断；这些在 hub 中继层（T3-C/T3-D）统一做。hub 探测器不会去探回环源（`probe_sessions` 跳过 loopback），健康看 `/api/v1/model-catalog/health` 的熔断快照与调用审计。

@@ -76,9 +76,28 @@ pub fn router(state: Arc<GatewayState>) -> Router {
 /// Bind and serve until the process exits. Returns an error only when the
 /// listener cannot be bound (the caller logs it as a warning).
 pub async fn serve(bind: &str, state: Arc<GatewayState>) -> Result<(), String> {
-    let listener = tokio::net::TcpListener::bind(bind)
-        .await
-        .map_err(|err| format!("bind {bind}: {err}"))?;
+    // A previous engine may still be letting go of the port for a moment
+    // (a runner swap while a bridge helped out), so an address-in-use bind
+    // is retried instead of giving up for the rest of the process life.
+    let mut waits = 0u32;
+    let listener = loop {
+        match tokio::net::TcpListener::bind(bind).await {
+            Ok(listener) => break listener,
+            Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
+                if waits == 0 || waits % 15 == 0 {
+                    tracing::warn!(
+                        bind = %bind,
+                        error = %err,
+                        waited_secs = waits * 2,
+                        "embedded model gateway port is in use; retrying"
+                    );
+                }
+                waits += 1;
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            }
+            Err(err) => return Err(format!("bind {bind}: {err}")),
+        }
+    };
     let addr = listener
         .local_addr()
         .map(|addr| addr.to_string())
@@ -816,5 +835,32 @@ mod tests {
             "https://a"
         );
         assert_eq!(config.route_for("anything").unwrap().base_url, "https://c");
+    }
+
+    #[tokio::test]
+    async fn serve_waits_for_a_busy_port_to_free() {
+        let blocker = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind blocker");
+        let addr = blocker.local_addr().unwrap().to_string();
+        let state = Arc::new(GatewayState::new(RoutesConfig::default(), None).unwrap());
+        let bind = addr.clone();
+        let server = tokio::spawn(async move { serve(&bind, state).await });
+        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+        assert!(
+            !server.is_finished(),
+            "a busy port is waited on, not given up"
+        );
+        drop(blocker);
+        let mut bound = false;
+        for _ in 0..30 {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            if tokio::net::TcpStream::connect(&addr).await.is_ok() {
+                bound = true;
+                break;
+            }
+        }
+        assert!(bound, "the gateway binds once the port is free");
+        server.abort();
     }
 }
