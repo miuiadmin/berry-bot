@@ -97,31 +97,44 @@ pub struct RoutesConfig {
 }
 
 impl RoutesConfig {
+    /// Check every route before the gateway starts serving it.
+    pub fn validate(&self) -> Result<(), String> {
+        for route in &self.routes {
+            if route.model.trim().is_empty() {
+                return Err("a route has an empty model".to_string());
+            }
+            if ir::Protocol::parse(&route.upstream_protocol).is_none() {
+                return Err(format!(
+                    "route {} names unknown upstream_protocol {}",
+                    route.model, route.upstream_protocol
+                ));
+            }
+            let url = reqwest::Url::parse(route.base_url.trim())
+                .map_err(|_| format!("route {} has an invalid base_url", route.model))?;
+            if !matches!(url.scheme(), "http" | "https") {
+                return Err(format!(
+                    "route {} base_url must be an http(s) URL",
+                    route.model
+                ));
+            }
+            if !url.username().is_empty() || url.password().is_some() {
+                return Err(format!(
+                    "route {} base_url must not carry credentials",
+                    route.model
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub fn load(path: &Path) -> Result<Self, String> {
         let raw =
             std::fs::read_to_string(path).map_err(|err| format!("{}: {err}", path.display()))?;
         let config: Self =
             serde_json::from_str(&raw).map_err(|err| format!("{}: {err}", path.display()))?;
-        for route in &config.routes {
-            if route.model.trim().is_empty() {
-                return Err(format!("{}: a route has an empty model", path.display()));
-            }
-            if ir::Protocol::parse(&route.upstream_protocol).is_none() {
-                return Err(format!(
-                    "{}: route {} names unknown upstream_protocol {}",
-                    path.display(),
-                    route.model,
-                    route.upstream_protocol
-                ));
-            }
-            if reqwest::Url::parse(route.base_url.trim()).is_err() {
-                return Err(format!(
-                    "{}: route {} has an invalid base_url",
-                    path.display(),
-                    route.model
-                ));
-            }
-        }
+        config
+            .validate()
+            .map_err(|err| format!("{}: {err}", path.display()))?;
         Ok(config)
     }
 
@@ -279,7 +292,9 @@ pub fn spawn_in_background(state_dir: Option<&Path>) {
 
 /// Parse a JSON value as `RoutesConfig` (tests/CLI).
 pub fn routes_from_value(value: Value) -> Result<RoutesConfig, String> {
-    serde_json::from_value(value).map_err(|err| err.to_string())
+    let config: RoutesConfig = serde_json::from_value(value).map_err(|err| err.to_string())?;
+    config.validate()?;
+    Ok(config)
 }
 
 #[cfg(test)]
@@ -325,6 +340,24 @@ mod tests {
         )
         .unwrap();
         assert!(RoutesConfig::load(&path).is_err());
+        std::fs::write(
+            &path,
+            r#"{"routes":[{"model":"m","upstream_protocol":"responses","base_url":"file:///etc/passwd"}]}"#,
+        )
+        .unwrap();
+        assert!(
+            RoutesConfig::load(&path).is_err(),
+            "only http(s) upstreams are allowed"
+        );
+        std::fs::write(
+            &path,
+            r#"{"routes":[{"model":"m","upstream_protocol":"responses","base_url":"https://user:pass@x/v1"}]}"#,
+        )
+        .unwrap();
+        assert!(
+            RoutesConfig::load(&path).is_err(),
+            "credentials must not be embedded in base_url"
+        );
         std::fs::write(
             &path,
             r#"{"routes":[{"model":"m","upstream_protocol":"responses","base_url":"https://x/v1","api_key_env":"K"}]}"#,

@@ -61,7 +61,8 @@
 - `base_url`（别名 `baseUrl`）：上游网关根，可带/不带 `/v1`（Gemini 可带/不带 `/v1beta`）；不要在根里混入其他版本路径（`/api/paas/v4` 之类不会被识别）。
 - `upstream_model`（别名 `upstreamModel`，可选）：发给上游的模型名，缺省用入站模型名。
 - `api_key_env` / `api_key_file`（别名 `apiKeyEnv` / `apiKeyFile`）：上游 key 来源，先 env 后文件（trim 后非空才用）；两者都没有时该路由调用返回 500 `route-key-missing`，启动时打 WARN。文件建议 `chmod 600`。
-- 上游鉴权头按协议标准：Anthropic 用 `x-api-key` + `anthropic-version`（沿用入站头或 `2023-06-01`），Responses/Chat 用 `Authorization: Bearer`，Gemini 用 `x-goog-api-key`。
+- 上游鉴权头按协议标准：Anthropic 用 `x-api-key` + `anthropic-version`（沿用入站头或 `2023-06-01`），并透传入站的 `anthropic-beta` 头（Claude Code 的 1M 上下文、交错思考、缓存等 beta 开关靠它）；Responses/Chat 用 `Authorization: Bearer`，Gemini 用 `x-goog-api-key`。
+- `base_url` 启动/加载时校验只接受 `http(s)` 且不得内嵌用户名密码；非 http(s) 或带凭据的 URL 会被拒绝。`/v1/completions`（旧文本补全，不是 Chat Completions）不提供，返回 404。
 
 ## 3. 接入 hub 目录（共享模型网关）
 

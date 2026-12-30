@@ -42,6 +42,7 @@ pub struct GatewayState {
 
 impl GatewayState {
     pub fn new(config: RoutesConfig, token: Option<String>) -> Result<Self, String> {
+        config.validate()?;
         let token = token
             .or_else(|| config.token.clone())
             .map(|token| token.trim().to_string())
@@ -158,10 +159,7 @@ fn classify(path: &str) -> Option<Inbound> {
             stream_hint: false,
         });
     }
-    if trimmed == "/v1/chat/completions"
-        || trimmed == "/chat/completions"
-        || trimmed == "/v1/completions"
-    {
+    if trimmed == "/v1/chat/completions" || trimmed == "/chat/completions" {
         return Some(Inbound {
             protocol: Protocol::Chat,
             path_model: None,
@@ -494,9 +492,18 @@ fn with_upstream_auth(
                 .get("anthropic-version")
                 .and_then(|value| value.to_str().ok())
                 .unwrap_or("2023-06-01");
-            builder
+            let mut builder = builder
                 .header("x-api-key", key)
-                .header("anthropic-version", version)
+                .header("anthropic-version", version);
+            // Claude Code turns 1M context, interleaved thinking, prompt
+            // caching etc. on through anthropic-beta; dropping the header
+            // would make those features silently disappear at the gateway.
+            for value in inbound_headers.get_all("anthropic-beta") {
+                if let Ok(beta) = value.to_str() {
+                    builder = builder.header("anthropic-beta", beta);
+                }
+            }
+            builder
         }
         Protocol::Responses | Protocol::Chat => {
             builder.header("authorization", format!("Bearer {key}"))
@@ -565,13 +572,6 @@ async fn passthrough(
         .header("content-type", "application/json")
         .body(forward_body);
     builder = with_upstream_auth(builder, protocol, upstream_key, headers);
-    if protocol == Protocol::Anthropic
-        && let Some(version) = headers
-            .get("anthropic-version")
-            .and_then(|value| value.to_str().ok())
-    {
-        builder = builder.header("anthropic-version", version);
-    }
     if protocol != Protocol::Gemini
         && let Some(accept) = headers.get("accept")
     {
@@ -730,6 +730,10 @@ mod tests {
         assert_eq!(
             classify("/v1/chat/completions").map(|i| i.protocol),
             Some(Protocol::Chat)
+        );
+        assert!(
+            classify("/v1/completions").is_none(),
+            "legacy text completions are not Chat Completions"
         );
         let gemini = classify("/v1beta/models/gemini-4-hydrogen:streamGenerateContent").unwrap();
         assert_eq!(gemini.protocol, Protocol::Gemini);

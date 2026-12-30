@@ -303,6 +303,7 @@ async fn gemini_request_converts_to_anthropic_and_passthrough_is_byte_exact() {
     let response = client
         .post(format!("{gateway}/v1/messages"))
         .header("x-api-key", "gateway-token")
+        .header("anthropic-beta", "context-1m-2025-08-07")
         .json(&json!({
             "model": "claude-x",
             "max_tokens": 8,
@@ -318,6 +319,11 @@ async fn gemini_request_converts_to_anthropic_and_passthrough_is_byte_exact() {
         let requests = log.lock().unwrap();
         assert_eq!(requests.len(), 2);
         assert_eq!(requests[1].body["messages"][0]["content"], "same protocol");
+        assert_eq!(
+            header(&requests[1], "anthropic-beta"),
+            Some("context-1m-2025-08-07"),
+            "the beta header is passed through on the byte-transparent path too"
+        );
     }
     // count_tokens estimates locally (200 with input_tokens).
     let count: Value = client
@@ -444,6 +450,7 @@ async fn codex_relay_shape_and_chat_inbound_convert_through_anthropic_upstream()
     let response = client
         .post(format!("{gateway}/responses?beta=true"))
         .header("authorization", "Bearer gateway-token")
+        .header("anthropic-beta", "interleaved-thinking-2025-05-14")
         .json(&json!({
             "model": "claude-x",
             "stream": true,
@@ -469,6 +476,11 @@ async fn codex_relay_shape_and_chat_inbound_convert_through_anthropic_upstream()
         let seen = &requests[0];
         assert_eq!(seen.path, "/v1/messages");
         assert_eq!(header(seen, "x-api-key"), Some("upstream-secret-e"));
+        assert_eq!(
+            header(seen, "anthropic-beta"),
+            Some("interleaved-thinking-2025-05-14"),
+            "Claude Code beta features survive the conversion path"
+        );
         assert_eq!(seen.body["messages"][0]["content"][0]["text"], "from codex");
         assert_eq!(seen.body["tools"][0]["name"], "get_weather");
         assert_eq!(seen.body["stream"], false);
