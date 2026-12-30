@@ -7,6 +7,8 @@
 
 > 命名约定：对外产品/架构名称 **Berry Agent Runtime**；代码内部符号、协议前缀（`runner.*`、`/ws/v1/runner`、`BERRY_RUNNER_*`、`deploy-runner.sh`）保持稳定不强推全栈改名，避免双别名噪音。
 >
+> **★2026-12-30 统一事件/通知/会话状态计划（W5-6 / Wave 2.5）**：本次新增独立核心计划 [`berry-2.0-unified-events-and-status.md`](berry-2.0-unified-events-and-status.md)，把「统一事件事实 → `berry-domain` 派生 `NoticeRecord` + `SessionStatus` → `notice_codes` 注册表 → `NotificationPlanner` + 事务性 outbox/投递账本」全部写全；覆盖模型报错/504/限流、模型切换 from→to、压缩/上下文过长/爆炸、title、智能体异常/退出、后台任务/子代理/工作流/目标/任务与顶部会话状态面板。已拍板：事件+派生 Record+Outbox；暂不做 Berry 运行时自动回退；错误+切换合并一条终态行；上下文 80/95/100%+跳变提示（100% 不自动压缩）；顶部为信息丰富一行摘要（目标/任务/后台/等待等）+弹出面板；失败/等待推送、成功静默；手动切模型/标题 toast/状态不进转录。本文 W5 行与 D7/D8/D14–D21 已同步修订；**执行状态以 Master Backlog 与最新代码为准**。
+>
 > **★2026-12-30 审计修订（完整报告：[`berry-2.0-plan-audit-2026-12-30.md`](berry-2.0-plan-audit-2026-12-30.md)）**：
 > - 本文是 12-29 23:00 前的历史快照（锚点 `c2666813`/`5aea96e7` 已过期，现状看 Master Backlog 与代码）。W5-1/4/5/W6-1..9 已按双轨原则并入 redesign（合并范围以 Master Backlog 的 W6-1..9 为准；本文 §3 仍写 W6-1..6，保留为历史）。
 > - 更正：W1 权限规则已由 `c4170cda` 落地；`ws.rs:192` 已传 `with_state_dir(config.rules_dir())`（旧注“传 None”作废）；但缺两台生产机部署收据与撤销/并发边界测试。计划 `:202` 的迁移 `0035` 槽已被 `0035_session_checkpoints.sql` 占用，`session_tool_records.call_id` 加宽改为 **0036**。验收环境变量为 `BERRY_TEST_REQUIRE_DB`（不是 `BERRY_TEST_REQUIRED_DB`）。本地知识库副本里的 `../architecture-constitution.md` 等相对链接失效，权威副本在 `rust/docs/`。
@@ -82,7 +84,7 @@
 | **W2 Claude 生命周期与保真** | 复核 10db730d 后的 post-result；错误分类清理；ExitPlanMode/AskUserQuestion 真探针；task/subagent 镜像；900000 窗口；事件遗留 | R-02、R-03、R-13、R-14、R-24、R-26 | 假 CLI + 真 2.1.358 夹具覆盖 result 后后台/权限/空 result/多 result/resume；结构化错误分类词边界测试；ExitPlanMode 流程明确并接线；无 120s 尾巴回归 | 2–3d |
 | **W3 Codex P1 批** | 子线程过滤、compact outcome、approvalsReviewer/read-only/settings、amendment 顺序/校验/不记规则 | R-06、R-07、R-08、R-09（+R-20 部分） | 两线程、compact、schema-valid approvals/settings、amendment option 测试全绿 | 1.5–2d |
 | **W4 DSH P1 + seedHistory** | warm config_options、subagent 生命周期、idle/自主顺序、字段路径；**seedHistory 生命周期**；warm retirement/后台 job/寻址 | R-10、R-11、R-12、R-15；W4-5（dsh-2..6）；W4-6（dsh-11/13/14） | clear/delete/truncate 清 seed；rewind/clear 清 runner native id；两轮 warm 配置；真实 DSH 事件对象；字段路径按 0.3.0-rc.5 | 2–3d |
-| **W5 记录/图片/提示/时间线/内核** | merge 剩余缺陷、图片剥离/上限、turn-notice/stall；工具记录与时间线全批；K2/K3 内核性能健壮性；stream_hold 取消安全；post-snapshot web 复核 | W5-1（R-04 + C-02/03/08/09）、W5-2（R-05）、W5-3（R-22）、W5-4（tools_timeline-2..19）、W5-5（k2k3-1..15 + missed-1/2） | 全字段 fold 测试；all tool status 状态机一致；图片不绕过上限；TurnEndReading 顺序无关；timeline agentId/重复 terminal 修复；wasm 无整会话克隆/有超时/resync 脱离读循环；stream_hold cancel flush | 3–4d |
+| **W5 记录/图片/提示/时间线/内核** | merge 剩余缺陷、图片剥离/上限、turn-notice/stall；工具记录与时间线全批；K2/K3 内核性能健壮性；stream_hold 取消安全；post-snapshot web 复核；**W5-6 统一事件/通知/会话状态（独立细节见统一事件计划）** | W5-1（R-04 + C-02/03/08/09）、W5-2（R-05）、W5-3（R-22）、W5-4（tools_timeline-2..19）、W5-5（k2k3-1..15 + missed-1/2）、**W5-6（UE-01..UE-20 + SS-01..SS-12）** | 全字段 fold 测试；all tool status 状态机一致；图片不绕过上限；TurnEndReading 顺序无关；timeline agentId/重复 terminal 修复；wasm 无整会话克隆/有超时/resync 脱离读循环；stream_hold cancel flush；**W5-6：9+ 场景端到端、NoticeRecord/SessionStatus 四端 golden、outbox 故障注入/去重/回滚** | 3–4d（+ W5-6 约 8–13 人日） |
 | **W6 模型/兼容/测试/文档-gates** | 枚举/批拒绝、分类表、身份/provenance、typed usage、old-web、MCP bridge（鉴权/敏感路径/flavor）、Codex 剩余、测试夹具、cleanup、wasm32/node/env 文档门禁 | R-16..R-21、R-23、R-25、R-27；W6-10 | 新枚举带 `serde(other)`；单事件坏不整批拒；old-web 不漏关键事件；MCP HTTP 鉴权 + display_image 策略；真实夹具 + parity；wasm32 编译/测试 CI；node 测试不静默跳过；`hub.env.example` 修正 | 2–3d |
 | **W7 验证/上线/运维收口** | 冻结 SHA 全量门禁、混合版本矩阵、schema/wasm 重建、部署窗口 guard/override、prod-smoke opt-in、演练与 tracker 对账、收据/观察期 | W7-1..5、owner-3/8/9/10/14、dsh-15 | 全量门禁绿；混合版本测试过；按 hub→web/wasm→runner 演练；窗口审计脚本；收据与回滚命令；tracker 与真相一致 | 1–2d |
 
@@ -221,6 +223,14 @@
   - **missed-1 `stream_hold`**：cancel/drop 时 flush；drain 分支更新 `first_live_ms`/`last_activity`；stall notice 前释放 held 保序；补集成/e2e（非零 hold）与取消测试；上线后量 delta 数与延迟。
   - **missed-2 最后 3 个 web 提交复核**：joined-card 尾部 16 parts 渲染/展开/搜索/分享；`berry-expand-all-parts` 非冒泡路径单测真实路径；reasoning/tool/streaming re-expansion 测试；核对 `nodes`/`thread_render` 线上样本；K2-1 验收项（core-bridge 传输代码 −50%、`?core=old` 复查、K2-4 冷离线行为）补记录或明确接受残余。
 
+- **W5-6 统一事件、通知与会话状态（2026-12-30 新增；完整方案见 [`berry-2.0-unified-events-and-status.md`](berry-2.0-unified-events-and-status.md)）**
+  - 目标：类型化 `BerryEvent` 唯一持久事实；`berry-domain` 纯派生 `NoticeRecord`（通知/时间线/未读/外发）与 `SessionStatus`（顶部/列表/移动端状态）；`notice_codes` 注册表；`NotificationPlanner` + `notice_outbox/notification_deliveries/notification_state/notice_acks`（0038+）；公开投影/脱敏/i18n；replay 精确抑制（非 `Origin::Replay` 一刀切）。
+  - 事件补齐：`session.model.changed`（from/to、switchId、phase、cause、reason、triggerErrorId；手动/PATCH/spawn fallback/Codex reroute/Claude fallback/DSH selection/拒绝全发）；`agent.status.changed`（exitCode/signal/blocked/unavailable/runner 断线）；`ErrorRecord` 扩展 + `errorChainId` + 分类器 v2（504→`gateway_timeout`、429/402/503/529/404/413、context 全文案、DSH `failure.status`、relay reasonCode、Pi）；compaction 字段/trigger 归一；typed `RateLimitRecord` + Claude `allowed+at_limit`；title 所有路径+锁；turn.ended error/exit；background 记录补 cwd/attention 清除/promoted 静默/镜像去重。
+  - 场景与文案：`Model switched from {from} to {to} ({reason})`；**错误驱动切换合并一条终态行 `Model {from} failed: {errorKind} (HTTP {status}) — switched from {from} to {to}`**；`context.too_long`、`context.overflow`（80/95/100% + 跳变，可配，100% 不自动压缩）、`model.rate_limited`、`agent.exited/abnormal`、`background.task.attention/failed/lost`、`context.compaction`、`session.title.changed`。
+  - 会话状态：顶部摘要条必须信息丰富（活动/阶段 · 目标 x/y · 任务 x/y · 后台任务/等待 · 子代理/工作流 · 待确认/待回答 · 上下文 % · 活跃通知）+ 弹出 Popover/Sheet 全部分区；**底部 StatusBar 删除后台任务文案**；后台计数只数通用 `command/monitor/background_task/heartbeat` 且 active，waiting 单列，subagent/workflow 镜像去重；goal/tasks/subagents/workflows/waiting 只来自事件记录（不再扫工具块/聊天归约）；`SessionView.status` + `SessionDto.statusSummary` + `session-status-golden.json`；stall/phase 接 `TurnLifecycle`。
+  - 任务包：**W5-6A** 协议与兼容地基（E0）；**W5-6B** 生产者修复（E1）；**W5-6C** Domain/读模型 + SessionStatus（E2）；**W5-6D** 通知管道 planner/outbox（E3）；**W5-6E** UI/客户端（E4）；**W5-6F** 测试/灰度/文档（E5）。DoD/边界/测试矩阵见统一事件计划 §6/§9。
+  - 决策：D14–D21（见 §7 修订）；U-D1..U-D25 与开放问题见统一事件计划 §8。
+
 ### W6 — 模型、兼容、测试、文档门禁
 
 - **W6-1 R-16 枚举增长/批拒绝**：`Channel`/`Origin`/`ToolKind`/`ToolStatus`/`GoalStatus` 加 `#[serde(other)] Unknown/Other`；未知 payload 原样保留不丢；`ws_runner.rs` 批解码失败逐事件跳过/报错；文档写 hub-first/capability gate。
@@ -292,13 +302,21 @@
 | D4 | `prod-smoke.py` 接入方式 | owner-8 | **`deploy-hub.sh --prod-smoke` 显式 opt-in**（常规/canary 跑，不因上游模型慢误触发紧急热修回滚；离线/409 exit 2 skip） |
 | D5 | 输入翻译模型 | owner-12 | **Hub 显式可配（默认 `off`）**，开启时选用 model catalog 低延迟 flash 模型 |
 | D6 | `gpt-5.5` 污染渠道 | owner-14 | **直接从默认 Codex 模型/上游目录禁用或摘除该异常渠道**，不写内容过滤补丁 |
-| D7 | stuck-turn 告警 + stall-watch 权威 | owner-6 + R-22 | **Hub 单一权威**（按每 turn `last_visible_progress_at` 计算，等待权限/提问时暂停，默认 6min / 重复 5min × 6）；**取消 Runner 侧平行 stall 计时器**，Runner 只上报显式 `phase`，根除双发 |
-| D8 | unread 粒度 | tools_timeline-10、owner-15 | **严格以 `berry_protocol::event_class::CONTENT_EVENT_TYPES` 为唯一口径**（排除权限回执/取消、非 transcript notice、workflow/subagent/background 进度）；DB 异常时保持上次值/0，绝不退回 `seq` 差值 |
+| D7 | stuck-turn 告警 + stall-watch 权威 | owner-6 + R-22 | **Hub 单一权威**（按每 turn `last_visible_progress_at` 计算，等待权限/提问时暂停，默认 6min / 重复 5min × 6）；**取消 Runner 侧平行 stall 计时器**，Runner 只上报显式 `phase`，根除双发。**2026-12-30 修订（W5-6）**：phase/可见进展统一接 `berry-domain::TurnLifecycle`/`SessionStatus`；`awaiting_human`/`retrying`/`compacting`/`background_working` 不算沉默；可见进展=message/tool/permission/question/plan/goal/compaction completed/error terminal（不含 thinking delta、usage tick、background churn）；stall 告警走 planner（push+NoServerChan）；与对话不稳 §9.1「idle-only 升级」是不同维度，不冲突 |
+| D8 | unread 粒度 | tools_timeline-10、owner-15 | **唯一口径改为 payload-aware：`NoticeRecord.in_transcript && lifecycle terminal/instant` 才计内容/未读**（`CONTENT_EVENT_TYPES` 仅保留一版给旧客户端/SQL 派生）；旧规则「notice 一律、compaction 全部、permission/question resolved/cancelled」废止；DB 异常时保持上次值/0，绝不退回 `seq` 差值；不变量测试：content 计数 == timeline 行数 |
 | D9 | K2-3 Wasm 持久化 | k2k3-3 | **立即停写无读路径的 `localStorage` session/outbox 影子副本并清旧前缀**；在 Wave 5 由 `BerryClient` 完整接管 IndexedDB 游标缓存后统一读写 |
 | D10 | Wasm 体积预算 | k2k3-10 | **删除无消费者死导出（`BerryCoreWasm` 等）后以实测值定新基线**（目标 ≤ 3.5 MB raw / ≤ 600 KB gzip），纳入 CI 监控 |
 | D11 | Migration 0033 回滚策略 | tools_timeline-9 | **保留启动/迁移无损回填对账**；待 Wave 6 全面稳定后发 Contract 迁移回收旧 `session_state.tools` 列 |
 | D12 | Hub 启动机器在线态对账 | owner-2 | **Hub 启动时统一置所有机器为 `offline`**（配 60s hello grace 抑制重启期误告警），Runner 重连 hello 立即翻 `online` |
 | D13 | DSH 原生 fork/rewind | dsh-1、owner-11 | **定案采用 `seedHistory`**（已关闭原生 fork/rewind 追踪，只收尾生命周期与转义测试） |
+| **D14** | **统一事件/通知架构（W5-6，2026-12-30 已拍板）** | 统一事件计划 §4/§8 | **类型化 BerryEvent 唯一事实；`berry-domain` 派生 `NoticeRecord` + `SessionStatus`；`notice_codes` 注册表唯一元数据源；单一 `NotificationPlanner` + 事务性 outbox/delivery/ack（0038+）；不用单一 notice 事件替代 typed 事件；replay 按显式标记/水位抑制，不按 `Origin::Replay` 一刀切** |
+| **D15** | **模型切换事件与错误联动** | UE-01/02/03/04 | 新增 `session.model.changed{ModelTransitionRecord}`（from/to ModelRef、switchId、phase、cause、reason、triggerErrorId）；手动/PATCH/spawn fallback/Codex reroute/Claude fallback/DSH selection/拒绝全发射；`ErrorRecord` 增 model/provider/chain/status 分类；**错误驱动切换合并一条终态行 `Model {from} failed: {kind} (HTTP {status}) — switched from {from} to {to}`** |
+| **D16** | **运行时自动回退范围（已拍板）** | U-D5 | **暂不做 Berry 自控运行时自动回退**（504/429/context 自动切模型不在此期）；只记录手动/Provider 原生 reroute/计划期 fallback；预留 `error_fallback` cause 与 `triggerErrorId`，未来启用单独立项（上限/恢复/成本护栏/不静默） |
+| **D17** | **错误分类与 504/限流（已拍板）** | UE-04/07 | 结构化优先 `classify_error_kind_v2`：504/relay timeout→`gateway_timeout`；429→`rate_limit`；402/spend→`usage_limit`；503/529→`overloaded`；500/502→`provider_unavailable`；404/UNKNOWN_MODEL→`model_unavailable`；context 全文案→`context_length`；各 adapter 喂 status/code；relay reasonCode 透传；**限流 warning 仅 inline，exhausted 每窗口推送一次** |
+| **D18** | **上下文阈值与动作（已拍板）** | U-D7 | **80% info / 95% warning / 100% critical + 爆炸跳变（单次 >40pp 或 token 增量 >50%）**，由 `usage.updated` 派生 `context.overflow`（阈值 env 可配并登记文档）；**100% 不自动压缩只提示**；实际 `context_length` 报错出 `context.too_long` 终态行；`CompactionTrigger` 归一（manual/auto_pressure/auto_overflow/model_switch/micro/unknown） |
+| **D19** | **后台任务/会话状态统一（已拍板规格）** | SS-01..SS-12 | 聚合不是事件：`SessionStatus` 纯派生（turn phase/活动/goal 进度/任务 x-y/后台运行+等待/子代理/工作流/等待/活跃通知/摘要行）；**顶部摘要条必须信息丰富（如 `运行中 · 工具执行 · 目标 3/5 · 任务 2/7 · 后台任务 1 · 等待处理 1`）+ 弹出 Popover/Sheet，底部 StatusBar 去掉后台任务文案**；计数只数通用后台且 active，waiting/blocked 单列；subagent/workflow 镜像去重；`promoted` lost 静默；`needs_user_action` 终态清；goal/tasks/subagents/workflows/waiting 只来自事件记录；`SessionView.status`+`SessionDto.statusSummary` 四端 golden |
+| **D20** | **手动切换/标题展示与默认通知（已拍板）** | U-D6/U-D20 | **手动切模型/标题：toast/状态更新，不进转录**；标题变化只更新侧栏/状态（agent/auto 不转录）；**后台/子代理/工作流：失败/等待推送（toast+push/webhook/TG），成功完成静默只更新状态；进度事件永不 toast/push/转录**；手动切模型在会话不可见时可按策略推送 |
+| **D21** | **对外文案与公开投影（铁律）** | P6 / U-D15/U-D22 | NoticeRecord/外发只带模型显示名/错误类/HTTP 状态/attempt/from→to 等公开字段；**绝不暴露 source_id/gateway/provider 内部源、号池/渠道信息或原始 provider body**；敏感字段仅审计；脱敏在构建与 planner 双点 |
 
 ---
 
@@ -314,6 +332,7 @@
 | 第二轮 `dsh-1..15` | dsh-1 settled；dsh-2..6 → W4-5；dsh-7..10 → W4-1..4；dsh-11/13/14 → W4-6；dsh-12 → W6-9；dsh-15 → W7-5 |
 | Critic C-01..C-10 | C-01 已由 `e6bc6839` 复核；C-02/03/08/09 → W5-1；C-04 → W0-1/W7-1；C-05 → W2-2；C-06 → W6-6；C-07 → W6-4；C-10 → 信息/回归测试 |
 | Critic missed-1..8 | missed-1/2 → W5-5；missed-3 → W5-5 验收记录；missed-4 → W1/tracker 警告；missed-5 → W7-4（升级默认 resume 窗口范围）；missed-6 → W6/W7（K3-2 残留核对）；missed-7 → W6-8 uniffi 通知测试；missed-8 → W7-5 tracker 清理 |
+| 统一事件/状态（2026-12-30） | UE-01..UE-20 → W5-6B/C/D/E；SS-01..SS-12 → W5-6C/E；U-D1..U-D25 → D14–D21 + 统一事件计划 §8；E0–E5 → W5-6A–F |
 
 ---
 
@@ -332,8 +351,9 @@
 
 1. 先看 `Berry-近两日提交复盘与避坑-2026-12-29.md`（两天改了什么/坑）
 2. 本计划（Berry 2.0 架构计划）
-3. `Berry-对话不稳全面复盘-2026-12-29.md`（线上症状/根因）
-4. 研究细节：
+3. **统一事件/通知/会话状态（W5-6）**：[`berry-2.0-unified-events-and-status.md`](berry-2.0-unified-events-and-status.md)（研究结论、缺口 UE/SS、schema/注册表/planner/outbox/SessionStatus、场景验收、决策台账）
+4. `Berry-对话不稳全面复盘-2026-12-29.md`（线上症状/根因）
+5. 研究细节：
    - BerryEvent 深挖复盘（REANALYSIS / completeness-critique / claude / codex_dsh / model_pipeline / new_commits）
    - 第二轮四域研究（SYNTHESIS / completeness-critique / k2k3 / tools_timeline / owner_items / dsh_fork）
    - 原研究 SYNTHESIS

@@ -136,6 +136,19 @@ BerryEvent {
 - golden trace：同一串真实录制事件序列（含重复/乱序/迟到/重连/epoch reset/升级）在 hub projection、client-core、wasm 得到相同终态/phase/未读/时间线行。
 - store 提供基于 **最近 Checkpoint 基线 + 增量 replay** 的 `rebuild` 对账校验（兼容流裁剪与百万 seq 大会话）。
 
+### 3.3 统一 Notice / 状态变化模型（2026-12-30 新增，W5-6）
+
+> 完整设计、缺口证据、schema、注册表、场景验收与实施任务见 [`berry-2.0-unified-events-and-status.md`](berry-2.0-unified-events-and-status.md)。本节只钉总纲不变量。
+
+- **三块合一**：类型化 `BerryEvent` 是唯一持久事实；`berry-domain` 从任意来源事件纯派生：
+  1. **`NoticeRecord`**：统一通知/时间线/未读/外发记录（稳定 `noticeId`、registry `code`、lifecycle、model/links/data/i18n/公开投影）；
+  2. **`SessionStatus`**：统一会话状态读模型（活动/phase、目标进度、任务完成数、后台任务/等待、子代理/工作流、等待处理、活跃通知与摘要行 `summary.line`）——**聚合状态是纯派生，不新增持久事件**；顶部摘要条+弹出面板、会话列表 spinner/tooltip、移动端共用。
+- **一个注册表**：`berry-protocol::notice_codes` 是 code 的 family/topic/severity/lifecycle/inTranscript/通道/去重/i18n/敏感级/来源事件的唯一元数据源；`event_class` 只管内容/工具/思考分类（D8 改为 payload-aware）。
+- **一个 planner**：`NotificationPlanner` 是唯一路由策略；transcript/inline/toast/Web Push/Webhook/Telegram/ServerChan/Bot/audit 全走它；事件事务内写 outbox（`notice_outbox/notification_deliveries/notification_state/notice_acks`，迁移 0038+），worker 异步重试；持久去重/冷却；`spool replay` 不外发、live 事件照常一次（不能按 `Origin::Replay` 一刀切）。
+- **状态变化必须有事件**：新增 `session.model.changed`（`ModelTransitionRecord`: from/to `ModelRefRecord`、switchId、phase、cause、reason、triggerErrorId，错误驱动切换文案 `Model {from} failed: {kind} (HTTP {status}) — switched from {from} to {to}` 与错误终态合并为一条行）、`agent.status.changed`、typed `ErrorRecord`/分类器 v2（504→`gateway_timeout` 等）、compaction/rate-limit/title/turn-end 扩展；手动切模型/PATCH/标题、spawn fallback、Codex reroute、Claude fallback、DSH selection、智能体退出全部落事件；错误链/切换/压缩互链由 `errorChainId`/`switchId`/`noticeId` 保证。
+- **对外文案铁律**：NoticeRecord/外发只暴露模型显示名/错误类/HTTP 状态等公开字段，不含 `source_id/gateway/provider` 内部源、原始 provider body 或号池/渠道信息；脱敏在构建与 planner 双点。
+- **已拍板**：事件+派生Record+Outbox；暂不做 Berry 运行时自动回退；错误+切换合并一条终态行；上下文 80/95/100% + 跳变提示（100% 不自动压缩）；顶部为信息丰富的一行摘要（目标 x/y、任务 x/y、后台/等待/子代理/工作流等）+ 弹出面板；失败/等待推送、成功静默；手动切模型/标题 toast/状态不进转录；后台计数只数通用任务并与 subagent/workflow 镜像去重。
+
 ---
 
 ## 4. 对话稳定：Prompt / Turn / Queue 单一状态机
@@ -176,7 +189,7 @@ BerryEvent {
 2. adapter 产出的规范化事件先写入本地**零 C 依赖出站 durable spool（`events.jsonl`）**，按事件生成序以有界小批（20–50ms / 最多 64 条 / 字节上限保护）随 ack 上送 hub；
 3. hub ingest：校验信封/权限/大小 → 去重（event_id/`source_seq`）→ 单事务 [分配 `(epoch,seq)`、追加事件、按 `berry-domain` 增量 patch 更新投影与热列、写 outbox、审计] → commit 后才回 ack；**热路径读循环零业务副作用、零阻塞 await**；
 4. hub 广播：先落库再通知；WS 订阅从游标 `(epoch,seq)` 从日志重放再转实时；SSE 同契约；内存 ring 只是优化，慢消费者丢包发 `snapshot_required`/resync；所有缓存/查询层收同一 gap 信号；
-5. outbox 异步发通知/推送/bot 摘要/任务调度/排队派发/Web Push，按 outbox id 幂等、退避重试、状态可查，单条异常/panic 物理隔离绝不打断主连接；
+5. outbox 异步发通知/推送/bot 摘要/任务调度/排队派发/Web Push，按 outbox id 幂等、退避重试、状态可查，单条异常/panic 物理隔离绝不打断主连接；**通知投递具体表/重试/去重/公开投影见 [`berry-2.0-unified-events-and-status.md`](berry-2.0-unified-events-and-status.md) §4.6**（`notice_outbox/notification_deliveries/notification_state/notice_acks`，0038+）；`NoticeRecord`/`SessionStatus` 派生与 `session.model.changed`/`agent.status.changed` 等事件由同一事务内 domain fold 产生；
 6. Runner 只删被 ack 的出站 spool 行；断连按连接交接状态机（`Connecting → HelloAcked → ReconcilingTurns → DrainingSpool → Ready`）重放；终态事件永不淘汰。
 
 **单事务/一致快照**：一个 HTTP 响应不等于一致快照；snapshot/timeline 读在**同一短读事务**里物化（或等价的一致性读），不在事务里 await 网络/Agent Runtime；跨表权限在出口复核。事件批次一事务完成，避免逐事件提交。
@@ -278,6 +291,7 @@ BerryEvent {
 | **Wave 0 宪法与测试基座** | 冻结基线；落地 [`architecture-constitution.md`](../architecture-constitution.md) + `check-architecture.sh` 棘轮门禁（已完成）；搭 `berry-testkit` 真实抓包夹具库（Claude/Codex/DSH）与确定性假时钟/假传输 | `check.sh` 含架构核验全绿；真实夹具入库；不空写冗长纸面 ADR | 1d |
 | **Wave 1 `berry-domain` 增量纯核 + 协议收口** | 新建零 I/O `berry-domain`：代数类型 `TurnLifecycle` / `HandshakeState`、增量 `DomainEffects` / `StatePatch`、全字段 `merge_from`、顺序无关 `TurnEndReading`；`berry-protocol` 补 `serde(other)`、typed usage/error、唯一 `event_class` 导出（吸收原 W5-1、W6-1..4） | 同一真实 trace 在 hub/store/client-core/wasm 得到一致增量结果；非法组合态无法编译 | 3–4d |
 | **Wave 2 事件管线 + Checkpoint + DB 单一真相** | 单事务（事件 + 增量投影 + 热列 + outbox）；`commands` 账本/幂等与队列 lease/reconciler；Connection Handshake 状态机；Checkpoint 基线 + 增量 rebuild；轻 `/snapshot`（<50KB）与单读事务 `/timeline`；Bot/Task/Workflow 接入同一 Prompt 账本（吸收原 W5-4） | 故障注入（崩溃/重连/乱序/重复/租约过期/双写回滚窗口）全绿；百万 seq 增量重建达标；手机 `/snapshot` < 50KB | 4–6d |
+| **Wave 2.5 统一事件 / 通知 / 会话状态（W5-6）** | 新增 [`berry-2.0-unified-events-and-status.md`](berry-2.0-unified-events-and-status.md)：`session.model.changed`/`agent.status.changed`/typed error/compaction/rate-limit/title + 分类器 v2；`notice_codes` 注册表 + `NoticeRecord` + `SessionStatus`（含后台任务/子代理/工作流/目标/任务摘要）；`NotificationPlanner` + outbox/delivery/state/ack（0038+）；顶部摘要条+弹出面板、底部去背景文案、timeline Notice 行、i18n/脱敏/公开投影、replay 精确抑制 | 9+ 场景端到端（报错/504/限流/切换 from→to/压缩/过长/溢出/标题/智能体退出/后台状态）；四端 NoticeRecord+SessionStatus golden；outbox 故障注入；混版矩阵；回滚演练 | E0–E5（约 8–13 人日，按 §9 拆分） |
 | **Wave 3 Runner 模块化基座 + `drain-then-upgrade`** | 在 `berry-runner` 内拆出 `src/kit/`（SessionDriver/有界传输/出站 jsonl spool + 已执行去重表/进程监管/Drop-flush 流合并）与 `src/adapters/{claude,codex,acp,pi}/`；按一致性套件统一四适配器；抽共享原生帧解码供 `berry-importer` 复用；落地 **`drain-then-upgrade`** 升级模式 | 6000 行巨石文件拆解达标（棘轮收紧）；四适配器过真实夹具一致性矩阵；并发宿主机可优雅 drain 换盘 | 4–6d |
 | **Wave 4 `berry-mcp` 统一网关** | 新建 `berry-mcp` 注册表/能力模型/审批注解/JSON-RPC 网关；统一 Hub/Local 工具执行位点，与 Interaction Protocol 分层；全 flavor 同装配同 per-turn bearer；解决 Hub 强制审批与 CLI 工具超时的异步挂起机制（吸收原 W6-6） | 同一工具在 4 flavor 同 schema 同鉴权同参数名；越权/审批超时矩阵全 fail-closed | 3–4d |
 | **Wave 5 `BerryClient` + Web 四层影子状态退场** | 完善 Wasm `BerryClient`（增量视图不深克隆整会话、超时/独立 resync、多标签存储协调）；下线 `reducerTimeline.ts` 与 `message-window-store.ts` 二次归约与 pinned 缓存；桥业务规则清零、状态灯遥测对比权威源（吸收原 W5-5、W6-5） | 前端无影子状态脑裂；首屏与滚动帧率达预算；Web 全量 vitest + 真机验收绿 | 4–6d |
@@ -319,11 +333,13 @@ BerryEvent {
 - `BerryClient` 单一内核驱动 Web；轻 `/snapshot` (<50KB) + 单游标 `/timeline`；`message-window-store` / `reducerTimeline` 影子归约退场。
 - 性能预算达标并有 `hub-sla.py` + `web-ux.py` 可复算读数；CI 覆盖 Rust 带库测试 + `check-architecture.sh` + `wasm32` + Web `tsc/vitest`；DR 备份还原演练通过。
 - 旧栈按 §12.5 清单删除，`architecture-limits.json` 巨石棘轮全面收紧，文档与代码同批收口。
+- **统一事件/通知/状态（W5-6）**：所有用户可见状态变化（模型报错/切换、压缩、限流、上下文、标题、智能体异常/退出、后台/子代理/工作流）均可从事件重建；`NoticeRecord` 与 `SessionStatus` 在 domain/store/client-core/wasm 四端一致；通知全经 planner/outbox（故障注入/重发去重/公开投影/脱敏/i18n 测试绿）；顶部摘要+面板以 `SessionStatus` 为唯一数据源、底部不再出现后台任务文案。
 
 ---
 
 ## 14. 参考与边界
 
+- **统一事件/通知/会话状态（2026-12-30 追加）**：[`berry-2.0-unified-events-and-status.md`](berry-2.0-unified-events-and-status.md)（W5-6 / Wave 2.5：结论、schema、注册表、planner/outbox、SessionStatus、场景验收、决策台账）。
 - Berry 2.0 架构计划 · 缺口/修复清单：[`berry-2.0-architecture-plan.md`](berry-2.0-architecture-plan.md)（W0–W7、D1–D13、ID 映射）。
 - 对话不稳与状态机：`Berry-对话不稳全面复盘-2026-12-29.md` §4/§6/§9。
 - MCP：`Berry-MCP统一强工具面设计-2026-12-29.md`（35 工具/能力/审批）、`Berry-MCP地基与工具面方案-2026-12-29.md`。

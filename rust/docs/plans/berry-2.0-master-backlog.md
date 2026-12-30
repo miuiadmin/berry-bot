@@ -56,6 +56,7 @@
 | **Wave 0** | 架构宪法（G1–G12）+ `check-architecture.sh` L1 机械门禁（A1–A5）+ CI `wasm32` + `web-check` + **`berry-testkit`**（`FakeClock` / `FaultControl` 故障注入 / 唯一 golden trace 夹具） | **已完成**（`5aea96e7`、`2da70774` + `ac6b8198`） |
 | **Wave 1** | *(审计修订：实现为部分，见文末)* 新建零 I/O **`berry-domain`**：代数类型 `TurnLifecycle` / `HandshakeState`、增量 `fold_delta -> DomainEffects`（**覆盖全事件类**：turn / tool（含 output/diff/cancelled）/ subagent / workflow（含 removed）/ goal / plan / background（含 snapshot/lost）/ error / notice / usage / outbox）、`SessionCheckpoint`、顺序无关 `CommutativeTurnEndReading`；`berry-protocol` `ToolKind::Other` `#[serde(other)]`、`ToolStatus::is_terminal()` 单真源、**`tool_semantics.rs`（`tool_reading`/`merge_tool_record`/`close_tool_record` 唯一一份）**；`SessionCheckpoint` DB 重建集成测试；**golden trace 在 domain / store / client-core / wasm 四端同一终态** | **已落地**（`d9853410` + `ac6b8198`；四端 golden + 故障注入 + checkpoint 带库测试绿）|
 | **Wave 2** | *(审计修订：部分)* 轻 **`/snapshot?light=1`（实测 28.8 KB < 50 KB）** + **`rust/deploy/DR-RUNBOOK.md`** + **迁移 `0035_session_checkpoints.sql`** + **`berry-store/src/checkpoints.rs`**（+ `checkpoint_test.rs` 增量重建/幂等重放/与 golden 对账带库测试）+ **`ws_runner` 每次 `TurnEnded` 后台自动推进 checkpoint** + `retention.rs` 覆盖 `model_call_audit` + `usage.rs` 排除历史 `basis='last_call'` 全部落地 | **已落地并上线** (`e0978a24`, `86a2cbc9`、`2feb1188`) |
+| **Wave 2.5 · 统一事件/通知/会话状态（W5-6）** | **计划（2026-12-30 新增，未实施）**：见 [`berry-2.0-unified-events-and-status.md`](berry-2.0-unified-events-and-status.md)。类型化事件补齐（`session.model.changed`/`agent.status.changed`/ErrorRecord+分类器 v2/compaction/rate-limit/title）、`notice_codes` 注册表 + `NoticeRecord` + `SessionStatus`（顶部摘要条含目标/任务/后台/等待 + 弹出面板）、`NotificationPlanner` + outbox/delivery/state/ack（0038+）、公开投影/脱敏/i18n、replay 精确抑制。任务包 W5-6A–F（E0–E5） | **未开始**；退出：9+ 场景端到端（模型错误/504/限流/切换 from→to/压缩/过长/溢出/标题/智能体退出/后台状态）、四端 NoticeRecord+SessionStatus golden、outbox 故障注入/去重/回滚、混版矩阵、切流收据 |
 | **Wave 3** | *(审计修订：部分；`40264a2f` 加 drain lease)* **`drain-then-upgrade`** 全链上线实测（`cancelledTurns=0`）、**`PromptDedup`** 接入 `ws.rs` 运行时、**D7 Hub 单一 Stall 权威**（`DEFAULT_TURN_STALL_MS=0`）、新建 **`berry-runner/src/kit/mod.rs`** 基座边界、**四适配器迁入 `berry-runner/src/adapters/{claude,codex,acp,pi}/`**（根路径 `pub use` 兼容 + A6 守门）、Pi `berry_change_title` 200 字符上限对齐、已抽 `mcp_http.rs` 与 `codex_plan.rs` 并把 `http.rs` 棘轮收紧 `4750→4730` | **已落地并上线** (`e0978a24`, `c9c1e68f`、`2feb1188` 适配器目录化) |
 | **Wave 4** | *(审计修订：部分 + P0 缺陷)* 零 SQL **`berry-mcp`** crate + Hub **`GET /api/v1/mcp/catalog`** + **Hub 统一 JSON-RPC 2.0 网关 `POST /api/v1/mcp`**（`initialize` / `tools/list` / `tools/call` + fail-closed `HubEnforcedPrompt` 与 `Deny` 校验）+ Runner `mcp_bridge` `skill_list` 全部落地并通过实库集成测试 `tests/mcp_gateway.rs` | **已落地并上线** (`a29d6c27`, `c9c1e68f`, `86a2cbc9` + 本批) |
 | **Wave 5** | *(审计修订：部分；pkg 陈旧/超预算)* 消除 `berry-client-core` 流式热路径整会话深克隆（`k2k3-1`）、新增 **`RestClient::fetch_snapshot_light`**（`?light=1`）、Web `tsc` + 317 条 `core-bridge` 单测全绿 | **核心已落地** (`a0ef0131` + 本批) |
@@ -111,6 +112,8 @@
 | **Wave 2 · Checkpoint 对账** | 新增 `berry-store::tests/checkpoint_test.rs`：半程 checkpoint → 批量追加 → 重复重放幂等 → 增量重建到 26；与 `summarize_via_domain` 逐字段对账（新会话 epoch 0） | `BERRY_TEST_MYSQL_URL=… cargo test -p berry-store --test checkpoint_test` 绿 |
 
 ### 仍未做（诚实记账，勿标完成）
+
+- **Wave 2.5 / W5-6 统一事件/通知/会话状态（2026-12-30 新增，计划未开工）**：E0 协议地基/新 payload/注册表；E1 生产者修复（model.changed/agent.status/ErrorRecord v2/compaction/rate-limit/title/background 语义/relay）；E2 Domain/NoticeRecord/SessionStatus 四端 golden；E3 planner/outbox/delivery/ack + 迁移 0038+ + 脱敏/i18n/公开投影/replay 精确抑制；E4 Web 顶部摘要条+弹出面板、底部去后台文案、NoticeRow/inline/SW/wasm；E5 真实夹具/E2E/混版/灰度/收据。详细缺口（UE-01..UE-20、SS-01..SS-12）与 DoD 见 [`berry-2.0-unified-events-and-status.md`](berry-2.0-unified-events-and-status.md)。
 
 - **Audit A-16 残余**：`codex/mod.rs`（5360）、`acp/mod.rs`（5060）、`pi/mod.rs`（2050）巨石未再拆；四适配器真实抓包夹具与 Pi dialog bridge（`ctx.ui.confirm` → 提问桥）未做。
 
@@ -183,6 +186,7 @@
 | **D13** | 已定案 | seedHistory（保持）；W4-5 剩余仍需收尾 |
 | **A1–A6（架构决策）** | **编号冲突** | 与宪法 L1 门禁 A1–A6 同名；建议改称 DEC-A1..A6，门禁保留 GATE-A1..A6；本表只记架构决策状态（协议/rollout/顺序/MCP 分层/退场/SLA），详见审计 §5.3 |
 | **§9.1 六条（对话不稳复盘）** | **未入账** | 默认 idle-only 升级、离线 prompt durable 202、长回合无硬上限、DSH warm 留存、暂不做一次性生产数据清理、告警配额不变——全部未进本 Backlog，且第 1 条与 D3 冲突 |
+| **D14–D21 / W5-6（统一事件/通知/会话状态）** | **已拍板规格，未实施** | 2026-12-30 新增；架构=事件+派生 Record+Outbox、暂不做运行时自动回退、错误+切换合并一条终态行、上下文 80/95/100%+跳变提示（100% 不自动压缩）、顶部摘要条信息丰富（目标/任务/后台/等待）+弹出面板、失败/等待推送成功静默、手动切模型/标题 toast/状态不进转录；后台计数只数通用后台、镜像去重、promoted 静默、needs_user_action 终态清；完整 UE/SS 缺口、schema、测试与 W5-6A–F 见 [`berry-2.0-unified-events-and-status.md`](berry-2.0-unified-events-and-status.md)；状态=计划 |
 
 ### 证据与治理规则（审计新增）
 
