@@ -181,7 +181,7 @@ impl Store {
             q = q.bind(namespace);
         }
         let q = q.bind(limit);
-        let rows = q.fetch_all(&self.pool).await?;
+        let rows = q.fetch_all(&self.read_pool).await?;
         let mut out = Vec::with_capacity(rows.len());
         for row in &rows {
             out.push(row_to_hit(row, query)?);

@@ -45,6 +45,8 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
     let (http_window_requests, http_window_5xx) = state.http_metrics.window(now_ms() / 1000);
     let db_pool_size = state.store.pool().size();
     let db_pool_idle = state.store.pool().num_idle();
+    let read_pool_size = state.store.read_pool().size();
+    let read_pool_idle = state.store.read_pool().num_idle();
     let relay_calls_active = state
         .relay_calls
         .lock()
@@ -63,7 +65,7 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
           AND TABLE_NAME IN ('sessions', 'session_events', 'session_state', 'session_state_blobs', 'session_checkpoints', 'session_tool_records', 'commands', 'model_call_audit') \
         ORDER BY TABLE_NAME ASC",
     )
-    .fetch_all(state.store.pool())
+    .fetch_all(state.store.read_pool())
     .await
     {
         for row in rows {
@@ -113,6 +115,12 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Re
          # HELP berry_hub_db_pool_idle Idle MySQL pool connections currently available.\n\
          # TYPE berry_hub_db_pool_idle gauge\n\
          berry_hub_db_pool_idle {db_pool_idle}\n\
+         # HELP berry_hub_read_pool_connections Total read-pool MySQL connections currently open.\n\
+         # TYPE berry_hub_read_pool_connections gauge\n\
+         berry_hub_read_pool_connections {read_pool_size}\n\
+         # HELP berry_hub_read_pool_idle Idle read-pool MySQL connections currently available.\n\
+         # TYPE berry_hub_read_pool_idle gauge\n\
+         berry_hub_read_pool_idle {read_pool_idle}\n\
          # HELP berry_hub_relay_calls_active Number of in-flight cross-machine model relay calls.\n\
          # TYPE berry_hub_relay_calls_active gauge\n\
          berry_hub_relay_calls_active {relay_calls_active}\n\

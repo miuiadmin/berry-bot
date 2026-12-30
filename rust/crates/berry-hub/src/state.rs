@@ -753,6 +753,9 @@ impl AppState {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         guard.retain(|_, (exp, _)| *exp > now);
+        if guard.len() >= 4096 {
+            guard.clear();
+        }
         guard.insert(
             (session_id.to_string(), tool_name.to_string()),
             (
@@ -815,6 +818,12 @@ impl AppState {
             .peer_spawn_history
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.len() >= 4096 {
+            guard.retain(|_, list| {
+                list.retain(|&ts| ts > cutoff);
+                !list.is_empty()
+            });
+        }
         let list = guard.entry(parent_session_id.to_string()).or_default();
         list.retain(|&ts| ts > cutoff);
         if list.len() >= Self::MAX_PEER_SPAWNS_PER_HOUR {

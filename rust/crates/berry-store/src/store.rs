@@ -14,6 +14,11 @@ static ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 #[derive(Clone)]
 pub struct Store {
     pub(crate) pool: MySqlPool,
+    /// Dedicated read pool (`BERRY_DB_READ_MAX_CONNECTIONS`, Berry 2.1 `2.1-W0-02`)
+    /// isolating heavy read queries (search, `/metrics`, etc.) from live
+    /// event-append writes on `pool`. Uses `connect_lazy_with` so idle callers
+    /// and tests allocate zero extra connections until read traffic runs.
+    pub(crate) read_pool: MySqlPool,
 }
 
 impl Store {
@@ -24,14 +29,24 @@ impl Store {
             .and_then(|raw| raw.trim().parse::<u32>().ok())
             .unwrap_or(24)
             .clamp(4, 128);
+        let read_max_connections = std::env::var("BERRY_DB_READ_MAX_CONNECTIONS")
+            .ok()
+            .and_then(|raw| raw.trim().parse::<u32>().ok())
+            .unwrap_or(16)
+            .clamp(2, 64);
         let opts = MySqlConnectOptions::from_str(url)?
             .log_slow_statements(tracing::log::LevelFilter::Warn, Duration::from_millis(200));
         let pool = MySqlPoolOptions::new()
             .max_connections(max_connections)
             .acquire_timeout(Duration::from_secs(10))
-            .connect_with(opts)
+            .connect_with(opts.clone())
             .await?;
-        Ok(Self { pool })
+        let read_pool = MySqlPoolOptions::new()
+            .min_connections(0)
+            .max_connections(read_max_connections)
+            .acquire_timeout(Duration::from_secs(10))
+            .connect_lazy_with(opts);
+        Ok(Self { pool, read_pool })
     }
 
     /// Connect and run embedded `sqlx::migrate!` migrations.
@@ -63,6 +78,11 @@ impl Store {
         &self.pool
     }
 
+    /// Dedicated read pool isolating read-heavy queries from live event writes.
+    pub fn read_pool(&self) -> &MySqlPool {
+        &self.read_pool
+    }
+
     pub async fn ping(&self) -> Result<()> {
         sqlx::query("SELECT 1").execute(&self.pool).await?;
         Ok(())
@@ -70,6 +90,7 @@ impl Store {
 
     pub async fn close(&self) {
         self.pool.close().await;
+        self.read_pool.close().await;
     }
 }
 

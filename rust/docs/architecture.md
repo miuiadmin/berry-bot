@@ -267,6 +267,7 @@ berry-e2e  （不依赖内部 crate 源码：按进程调用已编译的 hub / r
 | `BERRY_HUB_BIND` | `127.0.0.1:8787` | 监听地址。 |
 | `BERRY_HUB_MYSQL_URL` | （必填） | MySQL DSN；启动时自动跑 migrations。 |
 | `BERRY_DB_MAX_CONNECTIONS` | `24` | `berry-store` MySQL 连接池最大连接数（范围 `4..=128`；同时开启 `>200ms` 慢查询 WARN 日志）。 |
+| `BERRY_DB_READ_MAX_CONNECTIONS` | `16` | `berry-store` 独立只读意图连接池最大连接数（范围 `2..=64`，懒建连，隔离全文本搜索/`/metrics` 与实时事件写盘，`2.1-W0-02`）。 |
 | `BERRY_TOKEN` | （空） | `berry` CLI（`berry-cli`）调用 `/api/v1/tools/call` 时的默认 Bearer 令牌（回退 `BERRY_CLIENT_TOKEN`）。 |
 | `BERRY_TOOL_SOCK` | （空） | 会话内 `ToolTransport` 短路径 `0600` 本地 Unix Socket（`/tmp/br/<tag>.sock`），`berry` CLI 优先经它调用 `local/*` 与 `hub/*` 工具（子进程 `env` 零明文令牌）。 |
 | `BERRY_USER_TERMINAL` | `1`（由 Runner 注入） | 标记交互式 Web Terminal PTY 子 shell（同时剥离 `BERRY_*TOKEN`/`MYSQL_URL`/`TOOL_SOCK` 敏感凭据，`2.1-W0-01`/`RC-P5`）。 |
