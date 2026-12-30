@@ -337,6 +337,13 @@ async fn model_calls_are_listed_newest_first_and_pruned_by_age() {
         bytes_out: 20,
         ms: 30,
         first_byte_ms: Some(12),
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        cache_write_tokens: None,
+        reasoning_tokens: None,
+        cost_usd_micros: None,
+        usage_source: None,
     };
     for index in 0..3 {
         store
