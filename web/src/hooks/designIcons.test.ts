@@ -29,7 +29,7 @@ describe('icons generated from the web client', () => {
     })
 
     it('reads a stroke icon as the browser strokes it', () => {
-        const search = readIcon({ id: 'search', file: 'components/SessionList.tsx', component: 'SearchIcon' })
+        const search = readIcon({ id: 'search', file: 'components/SessionListHelpers.tsx', component: 'SearchIcon' })
         // A circle is written as two arcs; the handle stays the line it was.
         expect(search).toMatchObject({
             viewBox: [0, 0, 24, 24],
@@ -53,12 +53,12 @@ describe('icons generated from the web client', () => {
         expect(stop).toMatchObject({ fill: true, strokeWidth: null })
         expect(stop.shapes[0]!.d).toContain('a2 2 0 0 1 2 2')
         // Three filled dots in an SVG that strokes: each says so itself.
-        const more = readIcon({ id: 'more-horizontal', file: 'components/SessionList.tsx', component: 'MoreHorizontalIcon' })
+        const more = readIcon({ id: 'more-horizontal', file: 'components/SessionListHelpers.tsx', component: 'MoreHorizontalIcon' })
         expect(more.strokeWidth).toBe(2)
         expect(more.shapes).toHaveLength(3)
         for (const dot of more.shapes) expect(dot).toMatchObject({ fill: true, stroke: false })
         // …and a stroked line inside a filled icon carries the width it had.
-        const pin = readIcon({ id: 'pinned-section', file: 'components/SessionList.tsx', component: 'PinnedSectionIcon' })
+        const pin = readIcon({ id: 'pinned-section', file: 'components/SessionListHelpers.tsx', component: 'PinnedSectionIcon' })
         expect(pin.fill).toBe(true)
         expect(pin.shapes[0]).toMatchObject({ fill: false, stroke: true, strokeWidth: 2, strokeLinecap: 'round' })
         expect(pin.shapes[2]).toEqual({ d: 'M7 4V2h10v2l-2 5v4l2 2H7l2-2V9Z' }) // the icon's own paint, so it says nothing
@@ -92,7 +92,7 @@ describe('icons generated from the web client', () => {
     })
 
     it('refuses what it cannot carry', () => {
-        expect(() => readIcon({ id: 'nope', file: 'components/SessionList.tsx', component: 'NoSuchIcon' })).toThrow(/not a function/)
+        expect(() => readIcon({ id: 'nope', file: 'components/SessionListHelpers.tsx', component: 'NoSuchIcon' })).toThrow(/not a function/)
         // A gradient-filled path is not an icon this reader knows how to draw.
         expect(() => readIcon({ id: 'window', file: 'components/SessionActionMenu.tsx', component: 'OpenWindowIcon' })).toThrow(/not none or currentColor/)
     })

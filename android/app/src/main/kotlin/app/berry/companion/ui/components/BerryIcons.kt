@@ -405,7 +405,7 @@ object BerryIcons {
             ),
         )
 
-        /** `SearchIcon` — `components/SessionList.tsx`. */
+        /** `SearchIcon` — `components/SessionListHelpers.tsx`. */
         val Search = spec(
             "Search", stroke = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round,
             shapes = arrayOf(
@@ -426,7 +426,7 @@ object BerryIcons {
             ),
         )
 
-        /** `GroupMoreIcon` — `components/SessionList.tsx`. */
+        /** `GroupMoreIcon` — `components/SessionListHelpers.tsx`. */
         val GroupMore = spec(
             "GroupMore", fill = true,
             shapes = arrayOf(
@@ -436,7 +436,7 @@ object BerryIcons {
             ),
         )
 
-        /** `MoreHorizontalIcon` — `components/SessionList.tsx`. */
+        /** `MoreHorizontalIcon` — `components/SessionListHelpers.tsx`. */
         val MoreHorizontal = spec(
             "MoreHorizontal", stroke = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round,
             shapes = arrayOf(
@@ -446,16 +446,16 @@ object BerryIcons {
             ),
         )
 
-        /** `ChevronDownIcon` — `components/SessionList.tsx`. */
+        /** `ChevronDownIcon` — `components/SessionListHelpers.tsx`. */
         val ChevronDown = spec("ChevronDown", stroke = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round, shapes = arrayOf(shape("m6 9 6 6 6-6")))
 
         /** `SessionDateFilterMenuRow` — `components/SessionDateFilter.tsx`. */
         val DateChevron = spec("DateChevron", stroke = 1.5f, cap = StrokeCap.Round, join = StrokeJoin.Round, shapes = arrayOf(shape("m9 6 6 6-6 6")))
 
-        /** `ChevronIcon` — `components/SessionList.tsx`. */
+        /** `ChevronIcon` — `components/SessionListHelpers.tsx`. */
         val Chevron = spec("Chevron", stroke = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round, shapes = arrayOf(shape("M9 18 L15 12 L9 6")))
 
-        /** `XIcon` — `components/SessionList.tsx`. */
+        /** `XIcon` — `components/SessionListHelpers.tsx`. */
         val X = spec(
             "X", stroke = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round,
             shapes = arrayOf(
@@ -464,7 +464,7 @@ object BerryIcons {
             ),
         )
 
-        /** `PinnedSectionIcon` — `components/SessionList.tsx`. */
+        /** `PinnedSectionIcon` — `components/SessionListHelpers.tsx`. */
         val PinnedSection = spec(
             "PinnedSection", fill = true,
             shapes = arrayOf(
@@ -474,7 +474,7 @@ object BerryIcons {
             ),
         )
 
-        /** `ScopeMetadataIcon` — `components/SessionList.tsx`. */
+        /** `ScopeMetadataIcon` — `components/SessionListHelpers.tsx`. */
         val ScopeMetadata = spec(
             "ScopeMetadata", stroke = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round,
             shapes = arrayOf(
@@ -485,7 +485,7 @@ object BerryIcons {
             ),
         )
 
-        /** `ScopeContentIcon` — `components/SessionList.tsx`. */
+        /** `ScopeContentIcon` — `components/SessionListHelpers.tsx`. */
         val ScopeContent = spec(
             "ScopeContent", stroke = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round,
             shapes = arrayOf(
@@ -519,10 +519,10 @@ object BerryIcons {
         /** `TaskRepeatIcon` — `components/SessionRowSummary.tsx`. */
         val TaskRepeat = spec("TaskRepeat", viewport = 16f, shapes = arrayOf(shape("M13 8a5 5 0 0 1-8.7 3.4M3 8a5 5 0 0 1 8.7-3.4M11.5 2v2.7H8.8M4.5 14v-2.7h2.7", stroke = true, strokeWidth = 1.4f, cap = StrokeCap.Round, join = StrokeJoin.Round)))
 
-        /** `SessionPreviewArrowIcon` — `components/SessionList.tsx`. */
+        /** `SessionPreviewArrowIcon` — `components/SessionListHelpers.tsx`. */
         val PreviewArrowUp = spec("PreviewArrowUp", stroke = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round, shapes = arrayOf(shape("M12 19V5m-6 6 6-6 6 6")))
 
-        /** `SessionPreviewArrowIcon` — `components/SessionList.tsx`. */
+        /** `SessionPreviewArrowIcon` — `components/SessionListHelpers.tsx`. */
         val PreviewArrowDown = spec("PreviewArrowDown", stroke = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round, shapes = arrayOf(shape("M12 5v14m6-6-6 6-6-6")))
 
         /** `SessionHeader` — `components/SessionHeader.tsx`. */

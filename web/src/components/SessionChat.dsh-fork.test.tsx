@@ -28,6 +28,12 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
 if (typeof Element.prototype.scrollTo !== 'function') {
     Element.prototype.scrollTo = function scrollTo() {}
 }
+const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')
+Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+    configurable: true,
+    get() { return 800 }
+})
+void origClientHeight
 
 function userRow(id: string, seq: number, text: string): DecryptedMessage {
     return { id, seq, localId: `${id}-local`, createdAt: seq * 1000, invokedAt: seq * 1000,
@@ -101,7 +107,8 @@ describe('DSH historical message fork in the chat', () => {
             forkPreview: options.forkPreview,
             getMachines: vi.fn(async () => ({ machines: options.machines })),
             getMachineAgentQuotas: vi.fn(async () => { throw new Error('quotas unavailable') }),
-            fetchTranscriptionProviders: vi.fn(async () => [])
+            fetchTranscriptionProviders: vi.fn(async () => []),
+            setModelReasoningEffort: vi.fn(async () => {})
         } as unknown as ApiClient
         const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
         return (

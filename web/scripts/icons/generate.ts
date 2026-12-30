@@ -80,7 +80,7 @@ export interface IconSource {
 }
 
 const SHARED = 'components/icons.tsx'
-const LIST = 'components/SessionList.tsx'
+const LIST = 'components/SessionListHelpers.tsx'
 const COMPOSER = 'components/AssistantChat/ComposerButtons.tsx'
 const HEADER = 'components/SessionHeader.tsx'
 /** The session's overflow menu: the header's icons that moved into it (the outline, the field picker). */

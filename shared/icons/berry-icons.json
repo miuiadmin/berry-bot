@@ -503,7 +503,7 @@
       ]
     },
     "search": {
-      "$source": "components/SessionList.tsx SearchIcon",
+      "$source": "components/SessionListHelpers.tsx SearchIcon",
       "viewBox": [
         0,
         0,
@@ -554,7 +554,7 @@
       ]
     },
     "group-more": {
-      "$source": "components/SessionList.tsx GroupMoreIcon",
+      "$source": "components/SessionListHelpers.tsx GroupMoreIcon",
       "viewBox": [
         0,
         0,
@@ -578,7 +578,7 @@
       ]
     },
     "more-horizontal": {
-      "$source": "components/SessionList.tsx MoreHorizontalIcon",
+      "$source": "components/SessionListHelpers.tsx MoreHorizontalIcon",
       "viewBox": [
         0,
         0,
@@ -608,7 +608,7 @@
       ]
     },
     "chevron-down": {
-      "$source": "components/SessionList.tsx ChevronDownIcon",
+      "$source": "components/SessionListHelpers.tsx ChevronDownIcon",
       "viewBox": [
         0,
         0,
@@ -644,7 +644,7 @@
       ]
     },
     "chevron": {
-      "$source": "components/SessionList.tsx ChevronIcon",
+      "$source": "components/SessionListHelpers.tsx ChevronIcon",
       "viewBox": [
         0,
         0,
@@ -662,7 +662,7 @@
       ]
     },
     "x": {
-      "$source": "components/SessionList.tsx XIcon",
+      "$source": "components/SessionListHelpers.tsx XIcon",
       "viewBox": [
         0,
         0,
@@ -683,7 +683,7 @@
       ]
     },
     "pinned-section": {
-      "$source": "components/SessionList.tsx PinnedSectionIcon",
+      "$source": "components/SessionListHelpers.tsx PinnedSectionIcon",
       "viewBox": [
         0,
         0,
@@ -715,7 +715,7 @@
       ]
     },
     "scope-metadata": {
-      "$source": "components/SessionList.tsx ScopeMetadataIcon",
+      "$source": "components/SessionListHelpers.tsx ScopeMetadataIcon",
       "viewBox": [
         0,
         0,
@@ -742,7 +742,7 @@
       ]
     },
     "scope-content": {
-      "$source": "components/SessionList.tsx ScopeContentIcon",
+      "$source": "components/SessionListHelpers.tsx ScopeContentIcon",
       "viewBox": [
         0,
         0,
@@ -839,7 +839,7 @@
       ]
     },
     "preview-arrow-up": {
-      "$source": "components/SessionList.tsx SessionPreviewArrowIcon",
+      "$source": "components/SessionListHelpers.tsx SessionPreviewArrowIcon",
       "viewBox": [
         0,
         0,
@@ -857,7 +857,7 @@
       ]
     },
     "preview-arrow-down": {
-      "$source": "components/SessionList.tsx SessionPreviewArrowIcon",
+      "$source": "components/SessionListHelpers.tsx SessionPreviewArrowIcon",
       "viewBox": [
         0,
         0,

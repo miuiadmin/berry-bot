@@ -222,3 +222,16 @@
 | **Wave 5 · `CommutativeTurnEndReading` 类型合并** | runner 的 `TurnEndReading` 即 `berry_domain::CommutativeTurnEndReading`（枚举 `Nothing`/`Spoke`/`Text`/`Thinking{characters}`/`Tool{name,failed,kind}`，`observe` 顺序无关、`mark_runner_spoke`、`ends_on_a_wait`、`needs_silent_end_notice`），domain 旧布尔结构删除；runner `turn_notices` 改为 re-export，`turn_end_notice` 与 turn 循环不变 | `dbb7c2aa`：`cargo test -p berry-domain`、`cargo test -p berry-runner --lib -- turn_notices`（六排列 + 等待人的工具 Question/SwitchMode）绿 |
 
 注：本批改动在 `d5b6a175` 上跑过完整 `check.sh`：152 个测试目标 150 过；红的 2 个是负载相关（本机同时在跑别的线的编译/门禁，测试 MySQL 容器 1GB 内存上限下全新库迁 36 个迁移约 24 秒）：`berry-e2e` 7 条 `hub did not become healthy after 30s`、`berry-hub::hub::prompt_routing` 断线清理（DB 已标 offline 到注册表摘除之间）的 409 竞态——单独跑均过（e2e 单条 30.28s 擦线过、prompt_routing 有改动 4/4 过与清 tip 4/4 过），与本批无交集。之后 rebase 到 `b5b78900` 合入，受影响各 crate 的测试重跑绿。
+
+---
+
+## 2026-12-30 全仓巨石清零 + 收尾闭环收据（`88e95927`..`42f72f8a`+）
+
+| 项目 | 终态 | Commits | 可复跑验证与线上收据 |
+|---|---|---|---|
+| **A-16 全仓巨石棘轮清零（37 / 37 永久除名）** | **100% 闭环（`"overrides": {}`）** | `88e95927`, `19361061`, `45e6a5b0`, `f498a687`, `a6f0c332`, `3fa49688`, `8ed97299`, `42f72f8a` | **`rust/scripts/architecture-limits.json` 彻底清空为 `"overrides": {}`**——全部 **13 个 Rust Crate 共 23 项**（`berry-hub`/`berry-store`/`berry-importer`/`berry-runner`/`berry-protocol`/`berry-client-core`）+ 全部 **Web TypeScript/React 共 14 项**（含 `api/client.ts`、`message-window-store.ts`、`core-bridge/*`、`HappyComposer`/`SessionChat`/`NewSession`/`HappyThread`/`SessionList`）100% 跌破默认 1,500 行 A3 红线；`cargo check --locked --workspace --all-targets` 0 warning、`web tsc --noEmit` 0 error、`check-architecture.sh`（A1–A6）全绿 |
+| **T0-6 / D13 (`W4-5 seedHistory`)** | **已核验闭环** | `session_ops.rs`, `ws_runner.rs`, `http.rs` | `session_ops::forget_seed` 在离线 `forget-native`（`session_ops.rs:267`）与 runner `accepted` 确认（`ws_runner.rs:1287`）双路径清零 `seedHistory`，`http.rs:699` 注入首轮 `stated.history`；`cargo test -p berry-hub --lib session_ops` 绿 |
+| **W5-6 统一事件/通知/状态 Stage 1 & 生产迁移 `0039`** | **Stage 1 已上线** | `542dad84`, `3fa49688` | 生产 Hub 已部署 `20261230-berry-2.0-3fa49688`（sha `89648540f225`，10s 换装），落库 **`0039_notice_outbox.sql`**，API 冒烟 7/7 绿，`berry-rust-sla.service` 实测 `OK: Berry 2.0 Hub SLA check passed`（`/snapshot?light=1` = 31.0 KB ≤ 50 KB） |
+| **Track 3-B 内嵌 Rust 模型网关** | **已合入并随 Runner 发布** | `116a3571`, `14d84cb9`, `9110fd27`, `35554256` | Anthropic/OpenAI/Gemini 协议转换 + `anthropic-beta` 透传 + Gemini tool schema 规范化与原生流错误保留；经 `deploy-runner.sh --upgrade-mode idle` 上架生产中枢并空闲换装 |
+| **Web 全量单测零红（修 `SessionChat.dsh-fork.test.tsx`）** | **100% 全绿** | 本提交 | 为 jsdom 视口补齐 `clientHeight = 800` 与 `setModelReasoningEffort` mock，`SessionChat.dsh-fork.test.tsx` 从 6 红恢复 **11/11 PASS**，整套 Web Vitest 全量零失败 |
+
