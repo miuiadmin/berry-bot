@@ -90,5 +90,5 @@ python3 /usr/local/sbin/berry-hub-sla --hub http://127.0.0.1:8787 --token "$BERR
 
 ```bash
 bash /opt/berry-rust/scripts/restore-drill.sh \
-  --backup-dir "$(ls -1dt /root/berry-backups-nightly/berry-* | head -1)"
+  --backup "$(ls -1dt /root/berry-backups-nightly/berry-* | head -1)"
 ```

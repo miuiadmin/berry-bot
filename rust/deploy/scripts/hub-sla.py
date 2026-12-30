@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import subprocess
 import sys
 import urllib.request
@@ -32,12 +34,22 @@ def get_json(url: str, token: str | None = None) -> tuple[dict, int]:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Berry 2.0 Hub SLA check")
     ap.add_argument("--hub", default="http://127.0.0.1:8787", help="Hub base URL")
-    ap.add_argument("--token", default="", help="Client bearer token")
+    ap.add_argument(
+        "--token",
+        default="",
+        help="Client bearer token (defaults to BERRY_CLIENT_TOKEN env var to avoid argv exposure)",
+    )
     ap.add_argument("--max-light-snapshot-kb", type=int, default=50)
     ap.add_argument("--max-live-avg-lag-ms", type=int, default=2000)
     ap.add_argument("--mysql-cmd", default="", help="Optional mysql CLI command for lag queries")
+    ap.add_argument(
+        "--check-mysql-lag",
+        action="store_true",
+        help="Query MySQL lag using BERRY_HUB_MYSQL_URL env var (password passed via MYSQL_PWD, never argv)",
+    )
     args = ap.parse_args()
 
+    token = args.token or os.environ.get("BERRY_CLIENT_TOKEN", "").strip()
     hub = args.hub.rstrip("/")
     failures: list[str] = []
 
@@ -46,8 +58,8 @@ def main() -> int:
     if health.get("status") != "ok" or not health.get("dbOk"):
         failures.append("health check not ok")
 
-    if args.token:
-        machines, _ = get_json(f"{hub}/api/v1/machines", args.token)
+    if token:
+        machines, _ = get_json(f"{hub}/api/v1/machines", token)
         for m in machines.get("machines", []):
             caps = m.get("capabilities") or {}
             print(
@@ -58,7 +70,7 @@ def main() -> int:
             if m.get("onlineState") != "online":
                 failures.append(f"machine {m.get('name')} offline")
 
-        notify, _ = get_json(f"{hub}/api/v1/notify/status", args.token)
+        notify, _ = get_json(f"{hub}/api/v1/notify/status", token)
         tg = notify.get("telegram") or {}
         print(
             f"[notify] turnEnd={notify.get('turnEnd')} "
@@ -66,28 +78,45 @@ def main() -> int:
             f"serverChan={notify.get('serverChan')}"
         )
 
-        sessions, _ = get_json(f"{hub}/api/v1/sessions?limit=5", args.token)
+        sessions, _ = get_json(f"{hub}/api/v1/sessions?limit=5", token)
         rows = sessions.get("sessions", [])
         if rows:
             sid = rows[0]["id"]
-            _, light_bytes = get_json(f"{hub}/api/v1/sessions/{sid}/snapshot?light=1", args.token)
+            _, light_bytes = get_json(f"{hub}/api/v1/sessions/{sid}/snapshot?light=1", token)
             light_kb = light_bytes / 1024.0
             print(f"[snapshot?light=1] session={sid[:8]} size={light_kb:.1f} KB (budget <= {args.max_light_snapshot_kb} KB)")
             if light_kb > args.max_light_snapshot_kb:
                 failures.append(f"light snapshot {light_kb:.1f} KB > {args.max_light_snapshot_kb} KB")
 
+    lag_sql = (
+        "SELECT origin, COUNT(*) AS n, "
+        "COALESCE(MAX(ingested_at - timestamp), 0) AS max_lag_ms, "
+        "COALESCE(ROUND(AVG(ingested_at - timestamp)), 0) AS avg_lag_ms "
+        "FROM session_events "
+        "WHERE ingested_at > (UNIX_TIMESTAMP() - 3600) * 1000 "
+        "GROUP BY origin;"
+    )
+    lag_out = ""
     if args.mysql_cmd:
-        sql = (
-            "SELECT origin, COUNT(*) AS n, "
-            "COALESCE(MAX(ingested_at - timestamp), 0) AS max_lag_ms, "
-            "COALESCE(ROUND(AVG(ingested_at - timestamp)), 0) AS avg_lag_ms "
-            "FROM session_events "
-            "WHERE ingested_at > (UNIX_TIMESTAMP() - 3600) * 1000 "
-            "GROUP BY origin;"
-        )
-        out = subprocess.check_output(f"{args.mysql_cmd} -e \"{sql}\"", shell=True, text=True)
-        print("[lag last 1h by origin]\n" + out.strip())
-        for line in out.strip().splitlines()[1:]:
+        lag_out = subprocess.check_output(f"{args.mysql_cmd} -e \"{lag_sql}\"", shell=True, text=True)
+    elif args.check_mysql_lag:
+        dsn = os.environ.get("BERRY_HUB_MYSQL_URL", "").strip()
+        m = re.match(r"mysql://([^:]+):([^@]+)@([^:/]+)(?::(\d+))?/([^?]+)", dsn)
+        if m:
+            user, pwd, host, port, db = m.groups()
+            mysql_bin = "/opt/mysql-berry/bin/mysql" if os.path.exists("/opt/mysql-berry/bin/mysql") else "mysql"
+            env = dict(os.environ, MYSQL_PWD=pwd)
+            lag_out = subprocess.check_output(
+                [mysql_bin, "-h", host, "-P", port or "3306", "-u", user, db, "-e", lag_sql],
+                env=env,
+                text=True,
+            )
+        else:
+            failures.append("check-mysql-lag requested but BERRY_HUB_MYSQL_URL is missing/invalid")
+
+    if lag_out:
+        print("[lag last 1h by origin]\n" + lag_out.strip())
+        for line in lag_out.strip().splitlines()[1:]:
             parts = line.split("\t")
             if len(parts) >= 4 and parts[0] == "live":
                 avg_lag = int(float(parts[3]))

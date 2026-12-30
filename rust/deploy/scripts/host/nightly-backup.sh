@@ -16,4 +16,7 @@ bash /opt/berry-rust/scripts/backup.sh --mysql-container none --blob-dir "$(envv
 LATEST_DIR="$(ls -1dt /root/berry-backups-nightly/berry-* 2>/dev/null | head -1 || true)"
 if [ -n "$LATEST_DIR" ] && [ -f /etc/berry/alert.env ]; then
   install -m 0600 /etc/berry/alert.env "$LATEST_DIR/env-alert.env"
+  if [ -f "$LATEST_DIR/SHA256SUMS" ]; then
+    (cd "$LATEST_DIR" && grep -v ' env-alert\.env$' SHA256SUMS > SHA256SUMS.tmp && sha256sum env-alert.env >> SHA256SUMS.tmp && mv -f SHA256SUMS.tmp SHA256SUMS)
+  fi
 fi

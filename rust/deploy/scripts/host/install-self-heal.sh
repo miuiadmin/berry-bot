@@ -36,6 +36,7 @@ install -m 755 "$HERE/hub-alert.sh" "$SBIN/berry-hub-alert"
 install -m 755 "$HERE/../hub-sla.py" "$SBIN/berry-hub-sla"
 install -d /opt/berry-rust/scripts
 install -m 755 "$HERE/../backup.sh" /opt/berry-rust/scripts/backup.sh
+install -m 755 "$HERE/../restore-drill.sh" /opt/berry-rust/scripts/restore-drill.sh
 install -d "$DROP"
 install -m 644 "$UNITS/berry-rust-hub.service.d/10-self-heal.conf" "$DROP/10-self-heal.conf"
 install -m 644 "$UNITS/berry-rust-hub-rescue.service" "$ETC/berry-rust-hub-rescue.service"

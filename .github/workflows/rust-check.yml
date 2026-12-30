@@ -75,10 +75,9 @@ jobs:
             # hub-swap 迁移预检的四种拒绝、web-swap 回滚、hub-rollback 迁移快照对账与回滚成功。
             - name: deploy / migration script self-tests (sandbox)
               run: bash rust/deploy/scripts/selftest.sh
-            # L-14: RustSec 依赖供应链漏洞扫描（advisory，发现 CVE 立即可见）
-            - name: RustSec cargo-audit (advisory)
+            # Berry 2.1 `2.1-W0-04`: RustSec 依赖供应链漏洞硬阻断门禁（0 CVE）
+            - name: RustSec cargo-audit (hard gate)
               uses: rustsec/audit-check@v2
-              continue-on-error: true
               with:
                   token: ${{ secrets.GITHUB_TOKEN }}
                   working-directory: rust

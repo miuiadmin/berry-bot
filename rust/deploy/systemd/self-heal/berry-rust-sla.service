@@ -1,8 +1,9 @@
 [Unit]
-Description=Berry 2.0 Hub SLA periodic audit (A-15)
+Description=Berry 2.1 Hub SLA periodic audit (A-15 + MySQL lag + alert on failure)
 After=berry-rust-hub.service
+OnFailure=berry-rust-alert.service
 
 [Service]
 Type=oneshot
 EnvironmentFile=/etc/berry/hub.env
-ExecStart=/usr/bin/python3 /usr/local/sbin/berry-hub-sla --hub http://127.0.0.1:8787 --token ${BERRY_CLIENT_TOKEN}
+ExecStart=/usr/bin/python3 /usr/local/sbin/berry-hub-sla --hub http://127.0.0.1:8787 --check-mysql-lag
