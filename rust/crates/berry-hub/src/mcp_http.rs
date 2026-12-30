@@ -739,6 +739,187 @@ async fn handle_mcp_rpc(
                         }),
                     ))
                 }
+                "bot_item" => {
+                    let Some(sid) = session_id else {
+                        return Ok(rpc_err(
+                            req.id,
+                            -32602,
+                            "missing_session",
+                            "bound BotHome session is required for bot_item",
+                        ));
+                    };
+                    let Some(bot) = state
+                        .store
+                        .get_bot_by_home_chat(sid)
+                        .await
+                        .map_err(ApiError::from_store)?
+                    else {
+                        return Ok(rpc_err(
+                            req.id,
+                            -32004,
+                            "bot_not_found",
+                            "calling session is not bound to a bot home chat",
+                        ));
+                    };
+                    let items: Vec<Value> = state
+                        .store
+                        .list_bot_items(&bot.id)
+                        .await
+                        .map_err(ApiError::from_store)?
+                        .into_iter()
+                        .map(|item| {
+                            json!({
+                                "id": item.id,
+                                "number": item.number,
+                                "title": item.title,
+                                "status": item.status,
+                                "updatedAt": item.updated_at,
+                            })
+                        })
+                        .collect();
+                    Ok(rpc_ok(
+                        req.id,
+                        json!({
+                            "content": [{ "type": "text", "text": serde_json::to_string(&items).unwrap_or_default() }],
+                            "structuredContent": { "botId": bot.id, "items": items },
+                        }),
+                    ))
+                }
+                "answer_peer" => {
+                    let prefix = args
+                        .get("sessionIdPrefix")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .unwrap_or_default();
+                    let request_id = args
+                        .get("requestId")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .unwrap_or_default();
+                    let decision = args
+                        .get("decision")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .unwrap_or_default();
+                    if prefix.is_empty() || request_id.is_empty() || decision.is_empty() {
+                        return Ok(rpc_err(
+                            req.id,
+                            -32602,
+                            "invalid_request",
+                            "sessionIdPrefix, requestId, and decision are required",
+                        ));
+                    }
+                    let rows = state
+                        .store
+                        .list_sessions(caller.namespace(), 100)
+                        .await
+                        .map_err(ApiError::from_store)?;
+                    let Some(peer) = rows
+                        .into_iter()
+                        .find(|s| session_id != Some(s.id.as_str()) && s.id.starts_with(prefix))
+                    else {
+                        return Ok(rpc_err(
+                            req.id,
+                            -32004,
+                            "peer_not_found",
+                            "peer session not found",
+                        ));
+                    };
+                    let (_, handle) = match crate::http::runner_for_session(&state, &peer).await {
+                        Ok(found) => found,
+                        Err(err) => {
+                            return Ok(rpc_err(req.id, -32004, &err.code, &err.message));
+                        }
+                    };
+                    let command_id = state.gen_id("cmd");
+                    let params = berry_protocol::RespondPermissionParams {
+                        command_id: command_id.clone(),
+                        session_id: peer.id.clone(),
+                        request_id: request_id.to_string(),
+                        option_id: Some(decision.to_string()),
+                        payload: args
+                            .get("reason")
+                            .and_then(Value::as_str)
+                            .map(|r| json!({ "reason": r })),
+                    };
+                    let val = serde_json::to_value(&params)
+                        .map_err(|_| ApiError::internal("failed to serialize permission answer"))?;
+                    let frame = crate::ws_util::notification(
+                        berry_protocol::methods::HUB_COMMAND_RESPOND_PERMISSION,
+                        val,
+                    );
+                    crate::http::send_command_frame(&handle.tx, &frame).await?;
+                    crate::http::record_command(
+                        &state,
+                        &command_id,
+                        &peer.id,
+                        "respond_permission",
+                    )
+                    .await;
+                    Ok(rpc_ok(
+                        req.id,
+                        json!({
+                            "content": [{ "type": "text", "text": format!("Sent decision '{decision}' to peer {}", peer.id) }],
+                            "structuredContent": { "peerSessionId": peer.id, "requestId": request_id, "decision": decision },
+                        }),
+                    ))
+                }
+                "machine_local_read" => {
+                    let Some(sid) = session_id else {
+                        return Ok(rpc_err(
+                            req.id,
+                            -32602,
+                            "missing_session",
+                            "bound session identity is required for machine_local_read",
+                        ));
+                    };
+                    let session = match fetch_session_for_caller(&state, &caller, sid).await {
+                        Ok(s) => s,
+                        Err(_) => {
+                            return Ok(rpc_err(
+                                req.id,
+                                -32004,
+                                "session_not_found",
+                                "session not found or outside caller scope",
+                            ));
+                        }
+                    };
+                    let Some(mid) = session.machine_id.as_deref() else {
+                        return Ok(rpc_err(
+                            req.id,
+                            -32004,
+                            "machine_unbound",
+                            "session has no bound machine",
+                        ));
+                    };
+                    let Some(machine) = state
+                        .store
+                        .get_machine(mid)
+                        .await
+                        .map_err(ApiError::from_store)?
+                        .filter(|m| caller.can_access_machine(m))
+                    else {
+                        return Ok(rpc_err(
+                            req.id,
+                            -32004,
+                            "machine_not_found",
+                            "machine not found or outside caller scope",
+                        ));
+                    };
+                    let info = json!({
+                        "machineId": machine.id,
+                        "name": machine.name,
+                        "onlineState": machine.online_state,
+                        "runnerVersion": machine.runner_version,
+                    });
+                    Ok(rpc_ok(
+                        req.id,
+                        json!({
+                            "content": [{ "type": "text", "text": serde_json::to_string(&info).unwrap_or_default() }],
+                            "structuredContent": info,
+                        }),
+                    ))
+                }
                 "session_search" => {
                     let query = args
                         .get("query")

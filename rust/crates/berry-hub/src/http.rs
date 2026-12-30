@@ -1,7 +1,6 @@
 //! REST API (`/api/v1`) core session/prompt routes and router assembly.
 
 use std::collections::HashMap;
-use std::time::Duration;
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, Query, State};
@@ -11,16 +10,14 @@ use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use berry_protocol::{
     API_VERSION, AttachmentRef, BerryEventPayload, CancelCommandParams, Channel, CommandResponse,
-    CreateSessionRequest, CreateSessionResponse, EventCursor, HealthResponse,
-    MarkSessionReadRequest, MessageDeleteResponse, MessageStateDto, MessageStatesRequest,
-    MessageStatesResponse, PROTOCOL_VERSION, PatchSessionRequest, PromptCommandParams,
-    PromptSession, QueuedPromptActionResponse, RespondPermissionParams, RespondQuestionParams,
-    SessionDto, SessionListResponse, SessionQueueResponse, SessionReadStateResponse,
-    SetSessionReadStateRequest, TruncateMessagesRequest, methods,
+    CreateSessionRequest, CreateSessionResponse, HealthResponse, MessageStateDto,
+    MessageStatesRequest, MessageStatesResponse, PROTOCOL_VERSION, PatchSessionRequest,
+    PromptCommandParams, PromptSession, QueuedPromptActionResponse, RespondPermissionParams,
+    RespondQuestionParams, SessionDto, SessionListResponse, SessionQueueResponse, methods,
 };
 use berry_store::{
-    MessageRow, NewMessage, NewSession, SessionArchiveFilter, SessionListFilter,
-    SessionReadStateRow, SessionRow,
+    NewMessage, NewSession, SessionArchiveFilter, SessionListFilter, SessionReadStateRow,
+    SessionRow,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -30,6 +27,7 @@ use tokio::sync::mpsc;
 use crate::auth::{Caller, bearer_from_headers, refuse_session_tools, resolve_caller};
 use crate::error::ApiError;
 pub(crate) use crate::machines_http::MachineResponse;
+pub(crate) use crate::messages_http::next_turn_identity;
 use crate::mode_goal_http::{append_and_broadcast_event, hub_event};
 use crate::state::{ActiveTurn, AppState, CommandMeta, RunnerHandle, now_ms};
 use crate::ws_util::notification;
@@ -58,27 +56,12 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/commands/{command_id}",
             get(crate::session_ops::get_command),
         )
-        .route("/api/v1/sessions/{id}/events", get(list_events))
-        .route("/api/v1/sessions/{id}/transcript", get(session_transcript))
+        .merge(crate::messages_http::router())
         .route(
             "/api/v1/sessions/{id}/timeline",
             get(crate::timeline::handler),
         )
         .merge(crate::sse_snapshot_http::router())
-        .route("/api/v1/sessions/{id}/messages", get(list_messages))
-        .route(
-            "/api/v1/sessions/{id}/messages/truncate",
-            post(truncate_session_messages),
-        )
-        .route(
-            "/api/v1/sessions/{id}/messages/{message_id}",
-            delete(delete_session_message),
-        )
-        .route("/api/v1/sessions/{id}/read", post(mark_session_read))
-        .route(
-            "/api/v1/sessions/{id}/read-state",
-            get(get_session_read_state).put(set_session_read_state),
-        )
         .merge(crate::search_usage_http::router())
         .route("/api/v1/sessions/{id}/prompt", post(prompt_session))
         .route("/api/v1/sessions/{id}/cancel", post(cancel_session))
@@ -649,7 +632,7 @@ fn parse_pinned_filter(query: &HashMap<String, String>) -> Result<Option<bool>, 
 
 /// Per-caller read-state key (B-09): `user:<userId>` for user tokens, `admin`
 /// for the static admin token.
-fn reader_key(caller: &Caller) -> (String, Option<String>) {
+pub(crate) fn reader_key(caller: &Caller) -> (String, Option<String>) {
     match caller {
         Caller::Admin => ("admin".to_string(), None),
         Caller::User { user_id, .. } => (format!("user:{user_id}"), Some(user_id.clone())),
@@ -658,7 +641,7 @@ fn reader_key(caller: &Caller) -> (String, Option<String>) {
 
 /// Version a caller's read state has before any stored row: above the value
 /// old clients synthesized for an unread session (`epoch * 1e9`).
-fn initial_read_version(epoch: i64) -> i64 {
+pub(crate) fn initial_read_version(epoch: i64) -> i64 {
     epoch.saturating_mul(1_000_000_000).saturating_add(1)
 }
 
@@ -687,7 +670,7 @@ fn apply_read_fields(
 /// subtracting seq numbers (`transcriptSeq - lastReadSeq`) — is the
 /// difference between "1 new message" and "2442": streamed deltas between two
 /// content events consume seq numbers too.
-async fn unread_content_count(
+pub(crate) async fn unread_content_count(
     state: &AppState,
     session_id: &str,
     epoch: i64,
@@ -1143,562 +1126,6 @@ async fn delete_session(
         .await
         .map_err(ApiError::from_store)?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-// ---------------------------------------------------------------------------
-// Events & messages
-// ---------------------------------------------------------------------------
-
-async fn list_events(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Query(query): Query<HashMap<String, String>>,
-) -> Result<Json<berry_protocol::EventBatchResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
-    let _session = fetch_session_for_caller(&state, &caller, &id).await?;
-    let after =
-        match query
-            .get("after")
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-        {
-            Some(raw) => Some(EventCursor::parse(raw).ok_or_else(|| {
-                ApiError::bad_request("invalid_cursor", "after must be epoch:seq")
-            })?),
-            None => None,
-        };
-    let limit = parse_limit(&query, 100);
-    let page = state
-        .store
-        .list_events(&id, after, limit)
-        .await
-        .map_err(ApiError::from_store)?;
-    Ok(Json(page.to_batch_response()))
-}
-
-/// `GET /api/v1/sessions/{id}/transcript?since=<ms>&until=<ms>&maxTools=&maxReasoning=`
-///
-/// The tool calls and reasoning blocks of a stretch of the session's time —
-/// what its `messages` rows leave out (see [`crate::transcript`]). `since`
-/// is inclusive, `until` exclusive and open-ended when absent.
-async fn session_transcript(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Query(query): Query<HashMap<String, String>>,
-) -> Result<Json<crate::transcript::TranscriptResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
-    let session = fetch_session_for_caller(&state, &caller, &id).await?;
-    let since = query_number(&query, "since")?.unwrap_or(0);
-    let until = query_number(&query, "until")?;
-    let max_tools = query_number(&query, "maxTools")?.unwrap_or(150);
-    let max_reasoning = query_number(&query, "maxReasoning")?.unwrap_or(100);
-    let page = crate::transcript::read(
-        &state.store,
-        &state.stream_starts,
-        &id,
-        session.epoch,
-        crate::transcript::TranscriptQuery {
-            since,
-            until,
-            max_tools: max_tools.clamp(1, 2_000) as usize,
-            max_reasoning: max_reasoning.clamp(1, 2_000) as usize,
-        },
-    )
-    .await
-    .map_err(ApiError::from_store)?;
-    // An image a tool returned in this stretch is a file (made here when the
-    // event was logged before the hub kept them), and the call names it.
-    let mut page = page;
-    for tool in &mut page.tools {
-        crate::tool_images::keep_in_tool(&state, &session.namespace, &id, &mut tool.tool).await;
-    }
-    Ok(Json(page))
-}
-
-/// A whole-number query parameter; absent or blank is none. A value that
-/// is not a whole number of milliseconds from the epoch is a bad request.
-fn query_number(query: &HashMap<String, String>, name: &str) -> Result<Option<i64>, ApiError> {
-    query
-        .get(name)
-        .map(|raw| raw.trim())
-        .filter(|raw| !raw.is_empty())
-        .map(|raw| {
-            raw.parse::<i64>()
-                .ok()
-                .filter(|value| *value >= 0)
-                .ok_or_else(|| {
-                    ApiError::bad_request(
-                        "invalid_request",
-                        format!("{name} must be a whole number of milliseconds"),
-                    )
-                })
-        })
-        .transpose()
-}
-
-/// The number the hub hands a session's next turn: past every `turn_<n>`
-/// its log holds and every number handed since the hub started. A restarted
-/// runner numbers a session's turns again from 1, and makes the id of a
-/// turn's answer and of its thinking from that number — so without this, a
-/// new turn's `msg-turn_1` was the id of an answer long settled, and the
-/// hub's `messages` row of the old answer was written over with the new one.
-pub(crate) async fn next_turn_number(state: &AppState, session_id: &str) -> u64 {
-    let mut numbers = state.turn_numbers.lock().await;
-    let seeded = match numbers.get(session_id) {
-        Some(number) => *number,
-        None => {
-            // Stored by the previous hub process when it handed out a turn;
-            // only a session that has never had one stored reads its log.
-            let stored = state
-                .store
-                .get_turn_counter(session_id)
-                .await
-                .unwrap_or(None);
-            let number = match stored {
-                Some(number) => number.max(0) as u64,
-                None => {
-                    let number = state.store.max_turn_number(session_id).await.unwrap_or(0);
-                    if let Err(err) = state
-                        .store
-                        .set_turn_counter(session_id, number as i64)
-                        .await
-                    {
-                        tracing::warn!(error = %err, session_id, "could not store the turn counter");
-                    }
-                    number
-                }
-            };
-            numbers.insert(session_id.to_string(), number);
-            number
-        }
-    };
-    let next = seeded + 1;
-    if let Err(err) = state.store.set_turn_counter(session_id, next as i64).await {
-        tracing::warn!(error = %err, session_id, "could not store the turn counter");
-    }
-    numbers.insert(session_id.to_string(), next);
-    next
-}
-
-/// The next turn's number and its hub-assigned identity (`turn_<n>`). One
-/// source of identity for the prompt, runner turn, answer/thinking ids and
-/// event ids.
-pub(crate) async fn next_turn_identity(state: &AppState, session_id: &str) -> (u64, String) {
-    let number = next_turn_number(state, session_id).await;
-    (number, format!("turn_{number}"))
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct MessageDto {
-    id: String,
-    session_id: String,
-    seq: i64,
-    local_id: Option<String>,
-    role: Option<String>,
-    content: Value,
-    created_at: i64,
-    invoked_at: Option<i64>,
-    delivery_state: String,
-}
-
-impl From<MessageRow> for MessageDto {
-    fn from(row: MessageRow) -> Self {
-        Self {
-            id: row.id,
-            session_id: row.session_id,
-            seq: row.seq,
-            local_id: row.local_id,
-            role: row.role,
-            content: row.content,
-            created_at: row.created_at,
-            invoked_at: row.invoked_at,
-            delivery_state: row.delivery_state,
-        }
-    }
-}
-
-#[derive(Debug, Serialize)]
-struct MessageListResponse {
-    messages: Vec<MessageDto>,
-}
-
-/// `GET /api/v1/sessions/{id}/messages?limit=&before=&after=` (also accepts
-/// `afterSeq` as the forward cursor for bridge catch-up).
-///
-/// - `before=<seq>` returns the newest `limit` messages with `seq < before`
-///   (ascending), i.e. the page immediately above the cursor.
-/// - `after=<seq>` / `afterSeq=<seq>` alone returns the earliest `limit`
-///   messages with `seq > after` (ascending) for forward catch-up; combined
-///   with `before` it returns the newest `limit` messages inside the open
-///   range.
-/// - neither returns the newest `limit` messages (tail window).
-///
-/// Message `seq` is one per-session monotonically increasing sequence assigned
-/// at projection time (`insert_message_next_seq`), so backward and forward
-/// walks over it visit every projected row exactly once.
-///
-/// With `order=position` the page is ordered by the legacy timeline position
-/// `(createdAt, seq)` instead, with `beforeAt`/`afterAt` (and optional
-/// `untilAt`+`until`, inclusive) naming the position cursor; `before`/`after`
-/// carry the seq part of that cursor. The old Web's message window pages by
-/// that position, which can differ from insertion (seq) order for queued
-/// prompts.
-async fn list_messages(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Query(query): Query<HashMap<String, String>>,
-) -> Result<Json<MessageListResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
-    let _existing = fetch_session_for_caller(&state, &caller, &id).await?;
-    let limit = parse_limit(&query, 50);
-    let before = parse_opt_i64_query(&query, "before", "invalid_before")?;
-    let after = parse_opt_i64_query(&query, "after", "invalid_after")?.or(parse_opt_i64_query(
-        &query,
-        "afterSeq",
-        "invalid_after",
-    )?);
-    let by_position = query
-        .get("order")
-        .map(|value| value.trim() == "position")
-        .unwrap_or(false);
-    let rows = if by_position {
-        let before_at = parse_opt_i64_query(&query, "beforeAt", "invalid_before")?;
-        let after_at = parse_opt_i64_query(&query, "afterAt", "invalid_after")?;
-        let until_at = parse_opt_i64_query(&query, "untilAt", "invalid_until")?;
-        let until_seq = parse_opt_i64_query(&query, "until", "invalid_until")?;
-        let before_pos = before_at.map(|at| (at, before.unwrap_or(i64::MAX)));
-        let after_pos = after_at.map(|at| (at, after.unwrap_or(0)));
-        let until_pos = until_at.map(|at| (at, until_seq.unwrap_or(i64::MAX)));
-        state
-            .store
-            .list_messages_by_position(&id, limit, before_pos, after_pos, until_pos)
-            .await
-            .map_err(ApiError::from_store)?
-    } else {
-        state
-            .store
-            .list_messages_window(&id, limit, before, after)
-            .await
-            .map_err(ApiError::from_store)?
-    };
-    Ok(Json(MessageListResponse {
-        messages: rows.into_iter().map(MessageDto::from).collect(),
-    }))
-}
-
-fn parse_opt_i64_query(
-    query: &HashMap<String, String>,
-    key: &str,
-    code: &'static str,
-) -> Result<Option<i64>, ApiError> {
-    let Some(raw) = query.get(key).map(|s| s.trim()).filter(|s| !s.is_empty()) else {
-        return Ok(None);
-    };
-    raw.parse::<i64>()
-        .map(Some)
-        .map_err(|_| ApiError::bad_request(code, format!("{key} must be an integer")))
-}
-
-/// `POST /api/v1/sessions/{id}/read` body `{lastReadSeq?}` -> 200
-/// `SessionReadStateResponse{lastReadSeq, lastReadAt?, unreadCount}` (B-09).
-///
-/// The read cursor is the session's **content revision** (`transcript_seq`,
-/// the newest event that changed the visible conversation): `lastReadSeq`
-/// defaults to it, must satisfy `0 <= lastReadSeq <= lastSeq`
-/// (400 `invalid_request`), and values above `transcriptSeq` (a journal seq
-/// past the content head, as older clients sent) clamp down to it — a cursor
-/// can never stand ahead of content that has not been written yet. Read state
-/// is per-caller (`user:<id>` / `admin`).
-async fn mark_session_read(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    body: Result<Json<MarkSessionReadRequest>, JsonRejection>,
-) -> Result<Json<SessionReadStateResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
-    let req = parse_json(body)?;
-    let session = fetch_session_for_caller(&state, &caller, &id).await?;
-    let last_read_seq = match req.last_read_seq {
-        Some(seq) => {
-            if seq < 0 || seq > session.last_seq {
-                return Err(ApiError::bad_request(
-                    "invalid_request",
-                    format!(
-                        "lastReadSeq must be between 0 and session lastSeq {}",
-                        session.last_seq
-                    ),
-                ));
-            }
-            seq.min(session.transcript_seq)
-        }
-        None => session.transcript_seq,
-    };
-    let (reader, user_id) = reader_key(&caller);
-    let row = state
-        .store
-        .set_read_state_with_epoch(
-            &id,
-            &session.namespace,
-            &reader,
-            user_id.as_deref(),
-            last_read_seq,
-            session.epoch,
-        )
-        .await
-        .map_err(ApiError::from_store)?;
-    crate::list_changes::note(&state, &session.namespace, &id, "read").await;
-    let unread = unread_content_count(
-        &state,
-        &id,
-        session.epoch,
-        session.transcript_seq,
-        row.last_read_seq,
-    )
-    .await;
-    Ok(Json(SessionReadStateResponse {
-        last_read_seq: row.last_read_seq,
-        last_read_at: Some(row.last_read_at),
-        unread_count: unread,
-        manual_unread: row.manual_unread,
-        version: row.version,
-    }))
-}
-
-/// `GET /api/v1/sessions/{id}/read-state` -> 200 `SessionReadStateResponse`
-/// for the calling identity (B-09); no stored record reads as
-/// `lastReadSeq: 0`, `lastReadAt: null`, `unreadCount: lastSeq`.
-async fn get_session_read_state(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> Result<Json<SessionReadStateResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
-    let session = fetch_session_for_caller(&state, &caller, &id).await?;
-    let (reader, _) = reader_key(&caller);
-    let row = state
-        .store
-        .get_read_state(&id, &reader)
-        .await
-        .map_err(ApiError::from_store)?;
-    let last_read_seq = row.as_ref().map(|r| r.last_read_seq).unwrap_or(0);
-    let unread = unread_content_count(
-        &state,
-        &id,
-        session.epoch,
-        session.transcript_seq,
-        last_read_seq,
-    )
-    .await;
-    Ok(Json(SessionReadStateResponse {
-        last_read_seq,
-        last_read_at: row.as_ref().map(|r| r.last_read_at),
-        unread_count: unread,
-        manual_unread: row.as_ref().is_some_and(|r| r.manual_unread),
-        version: row
-            .as_ref()
-            .map(|r| r.version)
-            .unwrap_or_else(|| initial_read_version(session.epoch)),
-    }))
-}
-
-/// `PUT /api/v1/sessions/{id}/read-state` body
-/// `{type: "read"|"unread", readRevision?, expectedVersion?}` -> 200
-/// `SessionReadStateResponse`. This is the old Web's read-state write:
-/// - "unread" sets a manual flag without moving the watermark. It is a
-///   compare-and-set: `expectedVersion` (when given) must match the current
-///   version or the answer is 409 `read_state_conflict` with the authoritative
-///   `readState` in the error details (top level too) so clients can merge.
-/// - "read" is a monotonic acknowledgement and NEVER conflicts: the watermark
-///   advances to the maximum, and a manual unread flag is cleared only when
-///   `expectedVersion` names the version the caller observed. A stale
-///   automatic read therefore cannot erase a newer manual choice, and still
-///   advances what it has seen instead of being rejected. The cursor is a
-///   **content revision** (`transcriptSeq`): `readRevision` (default: the
-///   content head) must be `<= lastSeq` and clamps to `transcriptSeq` — a
-///   journal seq past the content head never stands ahead of future content.
-async fn set_session_read_state(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    body: Result<Json<SetSessionReadStateRequest>, JsonRejection>,
-) -> Result<Json<SessionReadStateResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
-    let req = parse_json(body)?;
-    let session = fetch_session_for_caller(&state, &caller, &id).await?;
-    let kind = req.kind.trim().to_ascii_lowercase();
-    if kind != "read" && kind != "unread" {
-        return Err(ApiError::bad_request(
-            "invalid_request",
-            "type must be read or unread",
-        ));
-    }
-    let (reader, user_id) = reader_key(&caller);
-    let row = if kind == "unread" {
-        let current = state
-            .store
-            .get_read_state(&id, &reader)
-            .await
-            .map_err(ApiError::from_store)?;
-        let current_version = current
-            .as_ref()
-            .map(|r| r.version)
-            .unwrap_or_else(|| initial_read_version(session.epoch));
-        if let Some(expected) = req.expected_version
-            && expected != current_version
-        {
-            let last_read = current.as_ref().map(|r| r.last_read_seq).unwrap_or(0);
-            let manual = current.as_ref().is_some_and(|r| r.manual_unread);
-            return Err(ApiError::conflict(
-                "read_state_conflict",
-                format!("read state version is {current_version}, expected {expected}"),
-            )
-            .with_details(json!({
-                "readState": {
-                    "readRevision": last_read,
-                    "manualUnread": manual,
-                    "version": current_version,
-                }
-            })));
-        }
-        state
-            .store
-            .set_manual_unread(
-                &id,
-                &session.namespace,
-                &reader,
-                user_id.as_deref(),
-                true,
-                session.epoch,
-            )
-            .await
-            .map_err(ApiError::from_store)?
-    } else {
-        // The read cursor lives in content-revision space (`transcript_seq`),
-        // the same number unread is computed against. A journal seq between
-        // the content head and `lastSeq` (older clients sent the page's
-        // `lastSeq`) is accepted and clamped to the content head; one past
-        // `lastSeq` is invalid.
-        let last_read_seq = match req.read_revision {
-            Some(seq) => {
-                if seq < 0 || seq > session.last_seq {
-                    return Err(ApiError::bad_request(
-                        "invalid_request",
-                        format!(
-                            "readRevision must be between 0 and session lastSeq {}",
-                            session.last_seq
-                        ),
-                    ));
-                }
-                seq.min(session.transcript_seq)
-            }
-            None => session.transcript_seq,
-        };
-        state
-            .store
-            .ack_read_state(
-                &id,
-                &session.namespace,
-                &reader,
-                user_id.as_deref(),
-                last_read_seq,
-                req.expected_version,
-                session.epoch,
-            )
-            .await
-            .map_err(ApiError::from_store)?
-    };
-    crate::list_changes::note(&state, &session.namespace, &id, "read").await;
-    let unread = unread_content_count(
-        &state,
-        &id,
-        session.epoch,
-        session.transcript_seq,
-        row.last_read_seq,
-    )
-    .await;
-    Ok(Json(SessionReadStateResponse {
-        last_read_seq: row.last_read_seq,
-        last_read_at: Some(row.last_read_at),
-        unread_count: unread,
-        manual_unread: row.manual_unread,
-        version: row.version,
-    }))
-}
-
-/// `DELETE /api/v1/sessions/{id}/messages/{messageId}` -> 200
-/// `MessageDeleteResponse` (B-04).
-///
-/// Removes the message from the `messages` / `message_search` projection and
-/// its closure (same `seq` / same `localId` rows, matching queued prompt),
-/// recording tombstones in `deleted_messages`. Unknown message -> 404
-/// `message_not_found`. The append-only event log is not rewritten.
-async fn delete_session_message(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((id, message_id)): Path<(String, String)>,
-) -> Result<Json<MessageDeleteResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
-    let session = fetch_session_for_caller(&state, &caller, &id).await?;
-    let outcome = state
-        .store
-        .delete_message(&id, &message_id)
-        .await
-        .map_err(ApiError::from_store)?;
-    if session
-        .metadata
-        .as_ref()
-        .and_then(|metadata| metadata.get(crate::session_ops::SEED_HISTORY_KEY))
-        .is_some()
-    {
-        crate::session_ops::seed_history(&state, &id).await?;
-    }
-    Ok(Json(MessageDeleteResponse {
-        deleted_message_ids: outcome.deleted_message_ids,
-        deleted_count: outcome.deleted_count,
-        expanded_reason: outcome.expanded_reason,
-    }))
-}
-
-/// `POST /api/v1/sessions/{id}/messages/truncate` body `{fromSeq}` -> 200
-/// `MessageDeleteResponse` (B-04): deletes all projected messages with
-/// `seq >= fromSeq` (`fromSeq < 0` -> 400 `invalid_request`).
-async fn truncate_session_messages(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    body: Result<Json<TruncateMessagesRequest>, JsonRejection>,
-) -> Result<Json<MessageDeleteResponse>, ApiError> {
-    let caller = require_client(&state, &headers).await?;
-    let req = parse_json(body)?;
-    let session = fetch_session_for_caller(&state, &caller, &id).await?;
-    if req.from_seq < 0 {
-        return Err(ApiError::bad_request(
-            "invalid_request",
-            "fromSeq must be >= 0",
-        ));
-    }
-    let outcome = state
-        .store
-        .truncate_messages(&id, req.from_seq)
-        .await
-        .map_err(ApiError::from_store)?;
-    if session
-        .metadata
-        .as_ref()
-        .and_then(|metadata| metadata.get(crate::session_ops::SEED_HISTORY_KEY))
-        .is_some()
-    {
-        crate::session_ops::seed_history(&state, &id).await?;
-    }
-    Ok(Json(MessageDeleteResponse {
-        deleted_message_ids: outcome.deleted_message_ids,
-        deleted_count: outcome.deleted_count,
-        expanded_reason: outcome.expanded_reason,
-    }))
 }
 
 // ---------------------------------------------------------------------------
