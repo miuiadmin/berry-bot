@@ -1055,12 +1055,48 @@ async fn dshs_live_stream_shows_what_the_model_writes_as_it_writes_it_and_never_
     streams_are_coherent(&text, "text");
     streams_are_coherent(&thinking, "reasoning");
 
-    // Passing words only: the turn ended on its tool call, which is said
-    // once as a line of the conversation (`turn.ended_without_reply`). Each
-    // retry attempt is said once: they are state changes, not chatter, and
-    // pacing them used to swallow the second (7802b1dd) — which is what
-    // this expected until now.
-    let notices: Vec<String> = events
+    // W5-6: `error.retry` is the canonical event for DSH model retries; no
+    // duplicate legacy text `Notice` should be emitted alongside it. Each
+    // retry attempt is emitted once (pacing must not swallow attempt 3/3).
+    let retries: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.payload {
+            BerryEventPayload::ErrorRetry {
+                error,
+                attempt,
+                max_attempts,
+                retry_after_ms,
+            } => Some((
+                *attempt,
+                *max_attempts,
+                *retry_after_ms,
+                error.as_ref().and_then(|err| err.native_code.clone()),
+                error.as_ref().map(|err| err.message.trim().to_string()),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        retries,
+        vec![
+            (
+                Some(2),
+                Some(3),
+                Some(5_000),
+                Some("ECONNRESET".to_string()),
+                Some("socket hang up".to_string()),
+            ),
+            (
+                Some(3),
+                Some(3),
+                Some(5_000),
+                None,
+                Some("DSH model request failed".to_string()),
+            ),
+        ],
+        "each retry attempt is emitted once as canonical error.retry"
+    );
+    let legacy_retry_notices: Vec<String> = events
         .iter()
         .filter_map(|event| match &event.payload {
             BerryEventPayload::Notice { message, code, .. }
@@ -1071,14 +1107,9 @@ async fn dshs_live_stream_shows_what_the_model_writes_as_it_writes_it_and_never_
             _ => None,
         })
         .collect();
-    assert_eq!(
-        notices,
-        vec![
-            "DSH model request failed (ECONNRESET: socket hang up); retrying 2/3 in 5s."
-                .to_string(),
-            "DSH model request failed; retrying 3/3 in 5s.".to_string(),
-        ],
-        "each retry attempt is said once"
+    assert!(
+        legacy_retry_notices.is_empty(),
+        "retries must not also emit duplicate legacy text notices: {legacy_retry_notices:?}"
     );
     // The bridge's files are gone with the turn. The place is the test's
     // own, so everything in it is this turn's.
