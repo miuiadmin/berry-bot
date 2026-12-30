@@ -20,6 +20,7 @@
 | [`adr/NNNN-*.md`](adr/) | **架构决策记录**：不可逆/有取舍的决定（如 drop legacy、FFI 形态、seedHistory 架构） | 新增重大取舍时；一旦接受只追加/标 superseded，不改历史 | 日常小改动 |
 | [`../deploy/README.md`](../deploy/README.md) | **部署/迁移/回滚 runbook** | 部署脚本/入口/窗口/回滚规则变化时 | 未经核验的命令 |
 | [`../README.md`](../README.md) | Rust workspace 首页：crate 状态、构建、环境变量摘要 | workspace 结构/入口变化时 | 重复架构全文 |
+| [`plans/berry-2.1-architecture.md`](plans/berry-2.1-architecture.md) | **Berry 2.1 架构蓝图与路线图**：2.0 实证复盘、7 大结构硬债、P1–P6 支柱、Wave 0–3 实施计划与量化门禁 | 2.1 决策拍板或各波段收口验收时 | 日常流水与凭据 |
 | `~/code/test/文档/技术调研/*.md` | **带日期的研究/复盘/计划/避坑**（本地知识库） | 每次大复盘/方案产出；必须写快照 SHA 与证据 | 作为产品规范真源（应由 architecture/protocol 吸收） |
 | `~/code/test/文档/运维状态/*.md` | 切流记录、未完成事项聚合、服务器/运维状态 | 每次部署/运维事件；进度对账 | 代码设计细节 |
 | `.agents/skills/*/SKILL.md` | 某类重复操作的专项 SOP（如通知通道接入） | 流程变化 | 通用规范 |

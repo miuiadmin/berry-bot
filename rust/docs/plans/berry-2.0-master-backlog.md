@@ -2,7 +2,7 @@
 
 > **定位：全仓库唯一的未完成事项总控真相源（Single Master Backlog）。**
 > 最后核对：2026-12-30 · 基线 `rust-rewrite` / `main` `563cf7c1`（含本批 P0/P1/P2 审计整改收据，见文末）
-> 配套文档：[`../architecture-constitution.md`](../architecture-constitution.md)（12 条黄金准则与机械核验）、[`../pitfalls.md`](../pitfalls.md)（避坑手册，含坑 2.4）、[`../development.md`](../development.md)（Worktree 并行与 SOP）、[`berry-2.0-architecture-plan.md`](berry-2.0-architecture-plan.md)（W0–W7 细项）、[`berry-2.0-rust-redesign.md`](berry-2.0-rust-redesign.md)（Wave 0–6 细项）。
+> 配套文档：[`../architecture-constitution.md`](../architecture-constitution.md)（12 条黄金准则与机械核验）、[`../pitfalls.md`](../pitfalls.md)（避坑手册，含坑 2.4）、[`../development.md`](../development.md)（Worktree 并行与 SOP）、[`berry-2.0-architecture-plan.md`](berry-2.0-architecture-plan.md)（W0–W7 细项）、[`berry-2.0-rust-redesign.md`](berry-2.0-rust-redesign.md)（Wave 0–6 细项）、**[`berry-2.1-architecture.md`](berry-2.1-architecture.md)（2.0 实证复盘与 2.1 整体演进蓝图）**。
 >
 > **聚合说明**：本总账汇总仓库 `rust/docs/`、`docs/` 与相关运维记录。**后续进度只更新本文件与对应细化计划，所有关闭项必须附 commit + 测试命令/结果 +（若标上线）部署收据。**
 >
