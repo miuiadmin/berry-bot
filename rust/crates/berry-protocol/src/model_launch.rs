@@ -180,13 +180,29 @@ pub fn claude_catalog_value(source_id: &str, claude_model: &str) -> String {
 
 /// Split a Claude Code picker value that names a gateway.
 pub fn parse_claude_catalog_value(value: &str) -> Option<(String, String)> {
+    parse_catalog_value(value)
+}
+
+/// `src_<id>:<model>`: the catalog's picker value for a Codex CLI model
+/// (Track 3-A2 — same shape as Claude Code's, validated rather than split on
+/// the first colon).
+pub fn codex_catalog_value(source_id: &str, model: &str) -> String {
+    format!("{source_id}:{model}")
+}
+
+/// Split a Codex CLI picker value that names a gateway.
+pub fn parse_codex_catalog_value(value: &str) -> Option<(String, String)> {
+    parse_catalog_value(value)
+}
+
+fn parse_catalog_value(value: &str) -> Option<(String, String)> {
     let (source, model) = value.trim().split_once(':')?;
     let gateway = source.len() == 12
         && source.starts_with("src_")
         && source[4..]
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
-    (gateway && !model.is_empty()).then(|| (source.to_string(), model.to_string()))
+    (gateway && !model.trim().is_empty()).then(|| (source.to_string(), model.trim().to_string()))
 }
 
 /// One address written the ways people and tools write it, as one string:
@@ -330,6 +346,11 @@ pub struct ModelCatalogSource {
     /// Track 3-A: Codex CLI side of a gateway (default protocol: `openai-responses`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex: Option<CatalogSourceCodex>,
+    /// Track 3-C: a disabled gateway stays in the catalog (its key, models
+    /// and history remain readable) but serves no picker, plan, probe or
+    /// relay call until it is enabled again.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub disabled: bool,
     #[serde(default)]
     pub discovered_at: Option<i64>,
     /// Whether the hub holds this gateway's key (never the key itself).
@@ -1030,6 +1051,11 @@ pub struct ReachabilityView {
     pub claude: ProbeResult,
     #[serde(default)]
     pub dsh: ProbeResult,
+    /// Track 3-A2: Codex's side of the gateway (only probed when the gateway
+    /// declares a Codex facet; absent for old records and claude/dsh-only
+    /// gateways).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex: Option<ProbeResult>,
     #[serde(default)]
     pub checked_at: Option<i64>,
 }
@@ -1136,6 +1162,30 @@ pub struct ModelCallAuditResponse {
     pub calls: Vec<ModelCallAuditRow>,
 }
 
+/// `POST /api/v1/model-catalog/sources` (Track 3-C): create a gateway from
+/// the owner's tooling (or an external conversion engine), without waiting
+/// for a machine read. A source needs at least one agent facet; a write-only
+/// `key` is sealed by the hub (never read back).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateModelCatalogSourceRequest {
+    pub name: String,
+    pub base_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude: Option<CatalogSourceClaude>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dsh: Option<CatalogSourceDsh>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex: Option<CatalogSourceCodex>,
+    /// Models to add to the picker right away (`shownInPicker` + ticked).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub disabled: bool,
+}
+
 /// `PATCH /api/v1/model-catalog/sources/{id}`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -1152,6 +1202,34 @@ pub struct UpdateModelCatalogSourceRequest {
     pub fast_model: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_1m: Option<bool>,
+    /// Track 3-C: single-source enable/disable (the whole catalog's kill
+    /// switch is `DELETE /api/v1/model-catalog`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disabled: Option<bool>,
+    /// Facet replacement: absent = unchanged, `null` = clear the facet,
+    /// object = set/replace it. A source must keep at least one facet.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
+    pub claude: Option<Option<CatalogSourceClaude>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
+    pub dsh: Option<Option<CatalogSourceDsh>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
+    pub codex: Option<Option<CatalogSourceCodex>>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// `PUT /api/v1/model-catalog/sources/{id}/key`: a gateway's key, for the

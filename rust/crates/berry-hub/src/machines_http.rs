@@ -269,8 +269,9 @@ async fn list_models(
                 .as_ref()
                 .map(|(source, model)| (source.as_str(), model.as_str())),
         ),
-        (_, "codex") => crate::model_catalog::codex_plan::codex_picker_rows(
+        (Some(machine_id), "codex") => crate::model_catalog::codex_plan::codex_picker_rows(
             &snap,
+            Some(machine_id),
             current.as_ref().map(|(model, _)| model.as_str()),
         ),
         (Some(machine_id), _) => crate::model_catalog::plan::dsh_picker_rows(

@@ -17,9 +17,10 @@ use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use berry_protocol::{
     AddModelCatalogModelRequest, CollectModelSetupRequest, CollectModelSetupResponse,
-    ModelCatalogSourceKeyResponse, RELAY_AGENTS, SessionConfigCommandParams,
-    SetModelCatalogSourceKeyRequest, SetSessionModelRequest, SetSessionModelResponse,
-    UpdateModelCatalogModelRequest, UpdateModelCatalogSourceRequest, methods,
+    CreateModelCatalogSourceRequest, ModelCatalogSourceKeyResponse, RELAY_AGENTS,
+    SessionConfigCommandParams, SetModelCatalogSourceKeyRequest, SetSessionModelRequest,
+    SetSessionModelResponse, UpdateModelCatalogModelRequest, UpdateModelCatalogSourceRequest,
+    methods,
 };
 use berry_store::MachineRow;
 use serde_json::{Value, json};
@@ -44,6 +45,10 @@ pub fn router() -> Router<AppState> {
             axum::routing::get(status).delete(disable),
         )
         .route("/api/v1/model-catalog/calls", axum::routing::get(calls))
+        .route(
+            "/api/v1/model-catalog/sources",
+            axum::routing::post(create_source),
+        )
         .route(
             "/api/v1/model-catalog/sources/{id}",
             axum::routing::patch(update_source).delete(delete_source),
@@ -154,6 +159,35 @@ async fn calls(
         .await
     {
         Ok(calls) => Json(calls).into_response(),
+        Err(err) => catalog_error(err).into_response(),
+    }
+}
+
+/// `POST /api/v1/model-catalog/sources` (Track 3-C): create a gateway with
+/// its facets, optional sealed key and optional initial picker models.
+async fn create_source(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Result<Json<CreateModelCatalogSourceRequest>, JsonRejection>,
+) -> Response {
+    if let Err(err) = require_owner(&state, &headers).await {
+        return err.into_response();
+    }
+    let request = match crate::http::parse_json(body) {
+        Ok(request) => request,
+        Err(err) => return err.into_response(),
+    };
+    match state.model_catalog.create_source(request).await {
+        Ok(source) => {
+            tracing::info!(
+                source_id = %source.id,
+                name = %source.name,
+                disabled = source.disabled,
+                has_key = source.has_key,
+                "a model gateway was created"
+            );
+            status_response(&state).await
+        }
         Err(err) => catalog_error(err).into_response(),
     }
 }

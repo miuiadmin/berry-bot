@@ -1026,6 +1026,20 @@ async fn relay_inner(
         entry
     };
     let protocol = protocol_of(&agent, entry);
+    if entry.source.disabled {
+        record.finish(
+            "refused",
+            Some("the gateway is disabled".to_string()),
+            Some("gateway-disabled".to_string()),
+        );
+        return error_response_for_agent(
+            &agent,
+            StatusCode::FORBIDDEN,
+            "permission_error",
+            "the gateway is disabled",
+            "gateway-disabled",
+        );
+    }
     // dsh's Anthropic route is spelled without its `/v1` (the incoming path
     // already has it); everything else is the address as catalogued.
     let base = if agent == "dsh" {

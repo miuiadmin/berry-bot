@@ -1770,3 +1770,299 @@ async fn assert_forgotten_is_stored(db: &common::TempDb, machine_id: &str) {
     let forgotten = catalog.snapshot().await.forgotten.clone();
     assert!(forgotten.iter().any(|id| id == machine_id), "{forgotten:?}");
 }
+
+/// A minimal OpenAI Responses gateway for the Track 3-A2/3-C source tests:
+/// records what it saw (method/path implicit, auth, header names, body) and
+/// answers with one `response.completed` SSE event.
+#[derive(Debug, Clone)]
+struct ResponsesSeen {
+    authorization: Option<String>,
+    headers: Vec<String>,
+    body: Vec<u8>,
+}
+
+async fn spawn_responses_gateway() -> (String, Arc<Mutex<Vec<ResponsesSeen>>>) {
+    let seen: Arc<Mutex<Vec<ResponsesSeen>>> = Arc::new(Mutex::new(Vec::new()));
+    let app = Router::new()
+        .route(
+            "/v1/responses",
+            any(
+                |State(seen): State<Arc<Mutex<Vec<ResponsesSeen>>>>,
+                 headers: HeaderMap,
+                 body: Bytes| async move {
+                    seen.lock().unwrap().push(ResponsesSeen {
+                        authorization: headers
+                            .get("authorization")
+                            .and_then(|value| value.to_str().ok())
+                            .map(str::to_string),
+                        headers: headers
+                            .keys()
+                            .map(|name| name.as_str().to_string())
+                            .collect(),
+                        body: body.to_vec(),
+                    });
+                    let event = "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_test\",\"status\":\"completed\",\"usage\":{\"input_tokens\":11,\"output_tokens\":7,\"total_tokens\":18}}}\n\n";
+                    Response::builder()
+                        .status(200)
+                        .header("content-type", "text/event-stream")
+                        .header("x-berry-leak", "should-not-reach-caller")
+                        .body(Body::from(event))
+                        .unwrap()
+                },
+            ),
+        )
+        .with_state(seen.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind responses gateway");
+    let addr = listener.local_addr().expect("responses gateway addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (format!("http://0.0.0.0:{}", addr.port()), seen)
+}
+
+/// Track 3-A2/3-C: an owner-created Codex source is live in the picker and
+/// its launch plan, reachable through the relay with the hub's sealed key;
+/// disabling it withdraws it from the picker and refuses its existing token;
+/// re-enabling and readdressing it clears the sealed key.
+#[tokio::test]
+async fn a_created_codex_source_is_live_and_disable_and_readdress_take_effect() {
+    let Some(db) = TempDb::new().await else {
+        eprintln!("skip: BERRY_TEST_MYSQL_URL not set");
+        return;
+    };
+    let (gateway, seen) = spawn_responses_gateway().await;
+    let mut config = test_config(None);
+    config.secret_key = Some("test-secret".to_string());
+    config.public_url = Some("https://hub.test".to_string());
+    let hub = Hub::start_with_config(db.store.clone(), config)
+        .await
+        .expect("start hub");
+    let client = reqwest::Client::new();
+    let create_path = "/api/v1/model-catalog/sources";
+    let body = json!({
+        "name": "responses-engine",
+        "baseUrl": format!("{gateway}/v1"),
+        "codex": {"protocol": "openai-responses"},
+        "models": ["gpt-6.3-astra"],
+        "key": GATEWAY_KEY,
+    });
+    let anon = client
+        .post(hub.url(create_path))
+        .json(&body)
+        .send()
+        .await
+        .expect("POST source");
+    assert_eq!(anon.status(), 401);
+    let created = client
+        .post(hub.url(create_path))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&body)
+        .send()
+        .await
+        .expect("POST source");
+    let created_status = created.status();
+    let created_text = created.text().await.expect("create body");
+    assert!(created_status.is_success(), "{created_text}");
+    assert!(
+        !created_text.contains(GATEWAY_KEY),
+        "never the key in the answer"
+    );
+    let catalog: Value = serde_json::from_str(&created_text).expect("catalog json");
+    let source = catalog["catalog"]["sources"]
+        .as_array()
+        .expect("sources")
+        .iter()
+        .find(|source| source["name"] == "responses-engine")
+        .expect("the created source");
+    let source_id = source["id"].as_str().expect("source id").to_string();
+    assert!(source_id.starts_with("src_"), "{source_id}");
+    assert_eq!(source["hasKey"], true);
+    assert_eq!(source["codex"]["protocol"], "openai-responses");
+    assert!(source["claude"].is_null());
+    let model_row = catalog["catalog"]["models"]
+        .as_array()
+        .expect("models")
+        .iter()
+        .find(|model| model["sourceId"] == source_id.as_str())
+        .expect("the created model");
+    assert_eq!(model_row["model"], "gpt-6.3-astra");
+    assert_eq!(model_row["agents"], json!(["codex"]));
+    assert_eq!(model_row["shownInPicker"], true);
+
+    // Codex picker: the ticked model is offered as `src:model` and available.
+    let picker: Value = client
+        .get(hub.url(&format!("/api/v1/models?agent=codex&machine={HOME}")))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .expect("GET models")
+        .json()
+        .await
+        .expect("models json");
+    let row = picker["models"]
+        .as_array()
+        .expect("models")
+        .iter()
+        .find(|model| model["id"] == format!("{source_id}:gpt-6.3-astra"))
+        .expect("the codex picker row");
+    assert_eq!(row["group"], "codex");
+
+    // Session plan: a Codex relay launch with no key anywhere in it.
+    let mut runner = connect_runner(&hub, HOME).await;
+    let session_id = create_session(
+        &client,
+        &hub,
+        "codex",
+        &format!("{source_id}:gpt-6.3-astra"),
+    )
+    .await;
+    let prompt = client
+        .post(hub.url(&format!("/api/v1/sessions/{session_id}/prompt")))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"prompt": "hello"}))
+        .send()
+        .await
+        .expect("POST /prompt");
+    assert_eq!(prompt.status(), 202);
+    let command = recv_until_method(&mut runner, "hub.command.prompt", WAIT)
+        .await
+        .expect("the prompt reaches the runner");
+    let stated = &command["params"]["session"];
+    let launch = &stated["modelLaunch"]["codex"];
+    assert_eq!(launch["sourceId"], source_id.as_str());
+    assert_eq!(launch["model"], "gpt-6.3-astra");
+    assert_eq!(launch["providerId"], format!("berry-{}", &source_id[4..]));
+    assert_eq!(launch["keyHere"], false);
+    let relay = &stated["relay"];
+    let token = relay["token"].as_str().expect("relay token").to_string();
+    assert_eq!(relay["sources"], json!([format!("codex:{source_id}")]));
+    assert!(!serde_json::to_string(stated).unwrap().contains(GATEWAY_KEY));
+
+    // Relay call: the gateway sees the real key and no x-berry-* header; its
+    // answer drops x-berry-* headers before reaching the caller.
+    let call = client
+        .post(hub.url(&format!("/api/v1/relay/codex/{source_id}/responses")))
+        .bearer_auth(&token)
+        .header("x-berry-relay-injected", "evil")
+        .header("x-berry-custom", "leak")
+        .json(&json!({"model": "gpt-6.3-astra", "input": []}))
+        .send()
+        .await
+        .expect("relay call");
+    assert_eq!(call.status(), 200);
+    assert!(
+        call.headers().get("x-berry-leak").is_none(),
+        "gateway x-berry-* headers must not reach the caller"
+    );
+    let call_body = call.text().await.expect("relay answer");
+    assert!(call_body.contains("response.completed"), "{call_body}");
+    {
+        let requests = seen.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(
+            requests[0].authorization.as_deref(),
+            Some(format!("Bearer {GATEWAY_KEY}").as_str())
+        );
+        assert!(
+            requests[0]
+                .headers
+                .iter()
+                .all(|name| !name.starts_with("x-berry-")),
+            "{:?}",
+            requests[0].headers
+        );
+        assert!(String::from_utf8_lossy(&requests[0].body).contains("gpt-6.3-astra"));
+    }
+
+    // Disable: out of the picker, and the already-minted token is refused.
+    let patched: Value = client
+        .patch(hub.url(&format!("/api/v1/model-catalog/sources/{source_id}")))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"disabled": true}))
+        .send()
+        .await
+        .expect("PATCH disabled")
+        .json()
+        .await
+        .expect("status json");
+    assert_eq!(
+        patched["catalog"]["sources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|source| source["id"] == source_id.as_str())
+            .unwrap()["disabled"],
+        true
+    );
+    let picker: Value = client
+        .get(hub.url(&format!("/api/v1/models?agent=codex&machine={HOME}")))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        picker["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|model| model["id"] != format!("{source_id}:gpt-6.3-astra")),
+        "a disabled gateway leaves the picker: {picker}"
+    );
+    let refused = client
+        .post(hub.url(&format!("/api/v1/relay/codex/{source_id}/responses")))
+        .bearer_auth(&token)
+        .json(&json!({"model": "gpt-6.3-astra", "input": []}))
+        .send()
+        .await
+        .expect("relay while disabled");
+    assert_eq!(refused.status(), 403);
+    let refused_body: Value = refused.json().await.unwrap();
+    let code = refused_body["error"]["code"]
+        .as_str()
+        .or_else(|| refused_body["error"]["reasonCode"].as_str());
+    assert_eq!(code, Some("gateway-disabled"), "{refused_body}");
+    assert_eq!(seen.lock().unwrap().len(), 1, "the gateway was not called");
+
+    // Re-enable and readdress: the sealed key is cleared, and the relay says so.
+    let readdressed: Value = client
+        .patch(hub.url(&format!("/api/v1/model-catalog/sources/{source_id}")))
+        .bearer_auth(CLIENT_TOKEN)
+        .json(&json!({"disabled": false, "baseUrl": format!("{gateway}/v2")}))
+        .send()
+        .await
+        .expect("PATCH baseUrl")
+        .json()
+        .await
+        .expect("status json");
+    let source = readdressed["catalog"]["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|source| source["id"] == source_id.as_str())
+        .unwrap();
+    assert_eq!(source["hasKey"], false);
+    assert!(
+        !source["disabled"].as_bool().unwrap_or(false),
+        "re-enabled source: {source}"
+    );
+    assert_eq!(source["baseUrl"], format!("{gateway}/v2"));
+    let after = client
+        .post(hub.url(&format!("/api/v1/relay/codex/{source_id}/responses")))
+        .bearer_auth(&token)
+        .json(&json!({"model": "gpt-6.3-astra", "input": []}))
+        .send()
+        .await
+        .expect("relay after readdress");
+    assert_eq!(after.status(), 503);
+    let after_body: Value = after.json().await.unwrap();
+    let code = after_body["error"]["code"]
+        .as_str()
+        .or_else(|| after_body["error"]["reasonCode"].as_str());
+    assert_eq!(code, Some("gateway-no-key"), "{after_body}");
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}

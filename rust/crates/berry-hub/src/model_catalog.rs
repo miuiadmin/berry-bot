@@ -17,6 +17,7 @@
 
 pub mod codex_plan;
 pub mod plan;
+mod sources;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -25,14 +26,14 @@ use std::time::Duration;
 use base64::Engine as _;
 use berry_probe::Prober;
 use berry_protocol::{
-    CLAUDE_LAUNCH_ENV_KEYS, CatalogSourceClaude, CollectModelSetupResponse, CollectedClaudeSetup,
-    DSH_DEFAULT_PROTOCOL, MachineAgentView, MachineClaude, MachineReadError,
+    CLAUDE_LAUNCH_ENV_KEYS, CODEX_DEFAULT_PROTOCOL, CatalogSourceClaude, CollectModelSetupResponse,
+    CollectedClaudeSetup, DSH_DEFAULT_PROTOCOL, MachineAgentView, MachineClaude, MachineReadError,
     ModelCallAuditResponse, ModelCatalogGroupView, ModelCatalogMachine, ModelCatalogMachineStatus,
     ModelCatalogModel, ModelCatalogSource, ModelCatalogStatusResponse, ModelCatalogView,
     ModelLaunchPlan, ProbeModelSourcesRequest, ProbeModelSourcesResponse, ProbeResult, ProbeSource,
     RELAY_AGENTS, RELAY_AUDIT_DAYS, RELAY_TOKEN_IDLE_MS, ReachabilityView, RelayGrant,
-    UpdateModelCatalogModelRequest, UpdateModelCatalogSourceRequest, is_loopback_gateway,
-    normalize_gateway_url, strip_claude_1m_suffix,
+    UpdateModelCatalogModelRequest, is_loopback_gateway, normalize_gateway_url,
+    strip_claude_1m_suffix,
 };
 use berry_store::{
     CatalogData, CatalogMachineRow, CatalogModelRow, CatalogSourceRow, CatalogState, MachineRow,
@@ -195,23 +196,6 @@ fn random_id(prefix: &str) -> String {
     let mut bytes = [0u8; 4];
     rand::rngs::OsRng.fill_bytes(&mut bytes);
     format!("{prefix}{}", hex::encode(bytes))
-}
-
-fn canonical_gateway_url(url: &str) -> Result<String, CatalogError> {
-    let trimmed = url.trim();
-    let parsed = reqwest::Url::parse(trimmed)
-        .map_err(|_| CatalogError::BadRequest("baseUrl must be an http(s) URL".into()))?;
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(CatalogError::BadRequest(
-            "baseUrl must be an http(s) URL".into(),
-        ));
-    }
-    if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err(CatalogError::BadRequest(
-            "baseUrl must not carry credentials".into(),
-        ));
-    }
-    Ok(trimmed.to_string())
 }
 
 impl ModelCatalog {
@@ -703,174 +687,6 @@ impl ModelCatalog {
         }
     }
 
-    /// `PATCH /api/v1/model-catalog/sources/{id}`: rename, readdress, set
-    /// the fast model or the 1M flag.
-    pub async fn update_source(
-        &self,
-        id: &str,
-        req: UpdateModelCatalogSourceRequest,
-    ) -> Result<ModelCatalogSource, CatalogError> {
-        let (_, source) = self
-            .mutate(|snap| {
-                let index = snap
-                    .sources
-                    .iter()
-                    .position(|entry| entry.source.id == id)
-                    .ok_or_else(|| CatalogError::NotFound(format!("no gateway {id}")))?;
-                let mut renamed: Option<String> = None;
-                if let Some(name) = &req.name {
-                    let name = name.trim();
-                    if name.is_empty() || name.chars().count() > 64 {
-                        return Err(CatalogError::BadRequest(
-                            "name must be 1-64 characters".into(),
-                        ));
-                    }
-                    if snap
-                        .sources
-                        .iter()
-                        .any(|other| other.source.id != id && other.source.name == name)
-                    {
-                        return Err(CatalogError::conflict(
-                            "name-taken",
-                            format!("Another gateway is named \"{name}\" already"),
-                        ));
-                    }
-                    renamed = Some(name.to_string());
-                }
-                let readdressed = match &req.base_url {
-                    Some(base_url) => {
-                        let base_url = canonical_gateway_url(base_url)?;
-                        let normalized = normalize_gateway_url(&base_url);
-                        if let Some(other) = snap.sources.iter().find(|other| {
-                            other.source.id != id
-                                && normalize_gateway_url(&other.source.base_url) == normalized
-                        }) {
-                            return Err(CatalogError::conflict(
-                                "gateway-exists",
-                                format!("Another gateway already has the address {normalized}"),
-                            )
-                            .with_details(json!({"sourceId": other.source.id})));
-                        }
-                        Some(base_url)
-                    }
-                    None => None,
-                };
-                let entry = &mut snap.sources[index];
-                if let Some(name) = renamed {
-                    entry.source.name = name;
-                }
-                if let Some(base_url) = readdressed {
-                    // T1-3 security: redirecting an existing gateway to a new
-                    // URL clears any stored provider key so a previously sealed
-                    // key can never be exfiltrated to another host.
-                    if normalize_gateway_url(&entry.source.base_url)
-                        != normalize_gateway_url(&base_url)
-                    {
-                        entry.sealed_key = None;
-                        entry.source.has_key = false;
-                    }
-                    entry.source.base_url = base_url;
-                }
-                if let Some(claude) = entry.source.claude.as_mut() {
-                    if let Some(fast_model) = &req.fast_model {
-                        claude.fast_model = fast_model
-                            .as_deref()
-                            .map(str::trim)
-                            .filter(|fast| !fast.is_empty())
-                            .map(str::to_string);
-                    }
-                    if let Some(context_1m) = req.context_1m {
-                        claude.context_1m = context_1m;
-                    }
-                }
-                Ok(entry.source.clone())
-            })
-            .await?;
-        Ok(source)
-    }
-
-    /// Keep a key the hub was handed for a gateway (sealed), in place of
-    /// whatever it held — for a gateway no machine on this hub holds a key
-    /// for, as one whose key lives on a machine still on another hub. Says
-    /// whether the hub held a key before.
-    pub async fn set_source_key(&self, id: &str, key: &str) -> Result<bool, CatalogError> {
-        let key = key.trim();
-        if key.is_empty() || key.chars().count() > 4096 {
-            return Err(CatalogError::BadRequest(
-                "key must be 1-4096 characters".into(),
-            ));
-        }
-        if !self.cipher.is_configured() {
-            return Err(CatalogError::conflict(
-                "no-secret",
-                "The hub holds no secret to seal a key with (BERRY_SECRET_KEY); set one and restart the hub first",
-            ));
-        }
-        let cipher = self.cipher.clone();
-        let (_, had_key) = self
-            .mutate(|snap| {
-                let entry = snap
-                    .sources
-                    .iter_mut()
-                    .find(|entry| entry.source.id == id)
-                    .ok_or_else(|| CatalogError::NotFound(format!("no gateway {id}")))?;
-                let sealed = cipher
-                    .seal(key.as_bytes())
-                    .map_err(|_| CatalogError::Unavailable("the key could not be sealed".into()))?;
-                let had_key = entry.holds_key();
-                entry.sealed_key = Some(Arc::new(sealed));
-                entry.source.has_key = true;
-                Ok(had_key)
-            })
-            .await?;
-        Ok(had_key)
-    }
-
-    /// Forget the key the hub held for a gateway: its sessions reach it
-    /// again only through a machine that holds a key for it. Says whether
-    /// the hub held one.
-    pub async fn clear_source_key(&self, id: &str) -> Result<bool, CatalogError> {
-        let (_, had_key) = self
-            .mutate(|snap| {
-                let entry = snap
-                    .sources
-                    .iter_mut()
-                    .find(|entry| entry.source.id == id)
-                    .ok_or_else(|| CatalogError::NotFound(format!("no gateway {id}")))?;
-                let had_key = entry.holds_key();
-                entry.sealed_key = None;
-                entry.source.has_key = false;
-                Ok(had_key)
-            })
-            .await?;
-        Ok(had_key)
-    }
-
-    pub async fn delete_source(&self, id: &str) -> Result<(), CatalogError> {
-        self.mutate(|snap| {
-            snap.sources
-                .iter()
-                .find(|entry| entry.source.id == id)
-                .ok_or_else(|| CatalogError::NotFound(format!("no gateway {id}")))?;
-            let holders = machines_holding(snap, id);
-            if !holders.is_empty() {
-                return Err(CatalogError::conflict(
-                    "gateway-in-use",
-                    format!(
-                        "This gateway's key is held by {}: have those machines use another address (or forget them) before deleting it",
-                        holders.join(", ")
-                    ),
-                )
-                .with_details(json!({ "machines": holders })));
-            }
-            snap.sources.retain(|entry| entry.source.id != id);
-            snap.models.retain(|model| model.source_id != id);
-            Ok(())
-        })
-        .await?;
-        Ok(())
-    }
-
     /// `POST /api/v1/model-catalog/models`.
     pub async fn add_model(
         &self,
@@ -892,7 +708,7 @@ impl ModelCatalog {
                     .iter()
                     .find(|entry| entry.source.id == source_id)
                     .ok_or_else(|| CatalogError::NotFound(format!("no gateway {source_id}")))?;
-                let agents: Vec<String> = ["claude", "dsh"]
+                let agents: Vec<String> = RELAY_AGENTS
                     .iter()
                     .filter(|agent| source.source.serves(agent))
                     .map(|agent| (*agent).to_string())
@@ -1338,12 +1154,18 @@ impl ModelCatalog {
             .filter_map(|source_id| {
                 let entry = snap
                     .source_of(source_id, "claude")
-                    .or_else(|| snap.source_of(source_id, "dsh"))?;
+                    .or_else(|| snap.source_of(source_id, "dsh"))
+                    .or_else(|| snap.source_of(source_id, "codex"))?;
+                if entry.source.disabled {
+                    return None;
+                }
                 let key = self.open_key(snap, &entry.source.id)?;
                 let agent = if entry.source.claude.is_some() {
                     "claude"
-                } else {
+                } else if entry.source.dsh.is_some() {
                     "dsh"
+                } else {
+                    "codex"
                 };
                 Some((
                     entry.source.id.clone(),
@@ -1355,13 +1177,19 @@ impl ModelCatalog {
             .collect();
         futures_util::stream::iter(targets)
             .map(|(id, agents, probe, key)| async move {
+                let default_protocol = if probe.protocol.as_deref() == Some(CODEX_DEFAULT_PROTOCOL)
+                {
+                    CODEX_DEFAULT_PROTOCOL
+                } else {
+                    DSH_DEFAULT_PROTOCOL
+                };
                 let result = self
                     .prober
                     .probe(
                         &probe.base_url,
                         Some(&String::from_utf8_lossy(&key)),
                         probe.probe_model.as_deref(),
-                        probe.protocol.as_deref().unwrap_or(DSH_DEFAULT_PROTOCOL),
+                        probe.protocol.as_deref().unwrap_or(default_protocol),
                     )
                     .await;
                 (id, agents, result)
@@ -1481,39 +1309,55 @@ impl ModelCatalog {
             .sources
             .iter()
             .map(|entry| {
-                (
-                    entry.source.id.clone(),
-                    ReachabilityView {
-                        claude: berry_probe::skipped("no-key"),
-                        dsh: berry_probe::skipped("no-key"),
-                        checked_at: Some(checked_at),
-                    },
-                )
+                let mut view = ReachabilityView {
+                    claude: berry_probe::skipped("no-key"),
+                    dsh: berry_probe::skipped("no-key"),
+                    codex: entry
+                        .source
+                        .codex
+                        .as_ref()
+                        .map(|_| berry_probe::skipped("no-key")),
+                    checked_at: Some(checked_at),
+                };
+                if entry.source.disabled {
+                    view.claude = berry_probe::skipped("gateway-disabled");
+                    view.dsh = berry_probe::skipped("gateway-disabled");
+                    if let Some(codex) = view.codex.as_mut() {
+                        *codex = berry_probe::skipped("gateway-disabled");
+                    }
+                }
+                (entry.source.id.clone(), view)
             })
             .collect();
-        // What the hub asks itself, and what the machine is asked
-        // (`true` is dsh's side of a gateway, `false` Claude Code's).
-        let mut hub_side: Vec<(usize, bool)> = Vec::new();
-        let mut own_side: Vec<(usize, bool)> = Vec::new();
+        // What the hub asks itself, and what the machine is asked.
+        let mut hub_side: Vec<(usize, ProbeAgent)> = Vec::new();
+        let mut own_side: Vec<(usize, ProbeAgent)> = Vec::new();
         for (index, entry) in snap.sources.iter().enumerate() {
-            for agent in RELAY_AGENTS {
-                if !entry.source.serves(agent) {
+            if entry.source.disabled {
+                continue;
+            }
+            for agent_name in RELAY_AGENTS {
+                if !entry.source.serves(agent_name) {
                     continue;
                 }
-                let is_dsh = *agent == "dsh";
+                let Some(agent) = ProbeAgent::from_name(agent_name) else {
+                    continue;
+                };
                 let view = views
                     .get_mut(&entry.source.id)
                     .expect("every source has a view");
-                let slot = if is_dsh {
-                    &mut view.dsh
-                } else {
-                    &mut view.claude
-                };
-                match snap.reach_to(machine_id, &entry.source.id, agent) {
-                    Ok(plan::Reach::Relay) => hub_side.push((index, is_dsh)),
+                let slot = agent.slot_mut(view);
+                match snap.reach_to(machine_id, &entry.source.id, agent_name) {
+                    Ok(plan::Reach::Relay) => hub_side.push((index, agent)),
                     Ok(plan::Reach::Direct) => {
-                        own_side.push((index, is_dsh));
-                        *slot = berry_probe::skipped("machine-offline");
+                        if agent == ProbeAgent::Codex {
+                            // Codex has no runner-side probe (no local codex
+                            // collection yet); only hub-held keys can be probed.
+                            *slot = berry_probe::skipped("machine-local");
+                        } else {
+                            own_side.push((index, agent));
+                            *slot = berry_probe::skipped("machine-offline");
+                        }
                     }
                     Err(reason) => *slot = berry_probe::skipped(reason),
                 }
@@ -1521,44 +1365,45 @@ impl ModelCatalog {
         }
 
         // The hub's own probes.
-        let targets: Vec<(usize, bool, ProbeSource, Vec<u8>)> = hub_side
+        let targets: Vec<(usize, ProbeAgent, ProbeSource, Vec<u8>)> = hub_side
             .iter()
-            .filter_map(|(index, is_dsh)| {
+            .filter_map(|(index, agent)| {
                 let entry = &snap.sources[*index];
                 Some((
                     *index,
-                    *is_dsh,
-                    probe_of(&snap, entry, agent_of(*is_dsh), None),
+                    *agent,
+                    probe_of(&snap, entry, agent.name(), None),
                     self.open_key(&snap, &entry.source.id)?,
                 ))
             })
             .collect();
-        let results: Vec<(usize, bool, ProbeResult)> = futures_util::stream::iter(targets)
-            .map(|(index, is_dsh, probe, key)| async move {
+        let results: Vec<(usize, ProbeAgent, ProbeResult)> = futures_util::stream::iter(targets)
+            .map(|(index, agent, probe, key)| async move {
+                let default_protocol = if agent == ProbeAgent::Codex {
+                    CODEX_DEFAULT_PROTOCOL
+                } else {
+                    DSH_DEFAULT_PROTOCOL
+                };
                 let result = self
                     .prober
                     .probe(
                         &probe.base_url,
                         Some(&String::from_utf8_lossy(&key)),
                         probe.probe_model.as_deref(),
-                        probe.protocol.as_deref().unwrap_or(DSH_DEFAULT_PROTOCOL),
+                        probe.protocol.as_deref().unwrap_or(default_protocol),
                     )
                     .await;
-                (index, is_dsh, result)
+                (index, agent, result)
             })
             .buffer_unordered(PROBE_CONCURRENCY)
             .collect()
             .await;
-        for (index, is_dsh, result) in results {
+        for (index, agent, result) in results {
             let entry = &snap.sources[index];
             let view = views
                 .get_mut(&entry.source.id)
                 .expect("every source has a view");
-            if is_dsh {
-                view.dsh = result;
-            } else {
-                view.claude = result;
-            }
+            *agent.slot_mut(view) = result;
         }
 
         // The machine's own probes, for the gateways only it holds a key for.
@@ -1566,14 +1411,12 @@ impl ModelCatalog {
             let record = snap.machine(machine_id);
             let sources: Vec<ProbeSource> = own_side
                 .iter()
-                .map(|(index, is_dsh)| {
-                    probe_of(&snap, &snap.sources[*index], agent_of(*is_dsh), record)
-                })
+                .map(|(index, agent)| probe_of(&snap, &snap.sources[*index], agent.name(), record))
                 .collect();
             match ask_runner(ProbeModelSourcesRequest { sources }).await {
                 Ok(response) => {
                     for result in response.results {
-                        for (index, is_dsh) in &own_side {
+                        for (index, agent) in &own_side {
                             let entry = &snap.sources[*index];
                             if entry.source.id != result.id {
                                 continue;
@@ -1581,11 +1424,12 @@ impl ModelCatalog {
                             let view = views
                                 .get_mut(&entry.source.id)
                                 .expect("every source has a view");
-                            if *is_dsh {
-                                view.dsh = result.dsh.clone();
-                            } else {
-                                view.claude = result.claude.clone();
-                            }
+                            let probe = match agent {
+                                ProbeAgent::Claude => result.claude.clone(),
+                                ProbeAgent::Dsh => result.dsh.clone(),
+                                ProbeAgent::Codex => continue,
+                            };
+                            *agent.slot_mut(view) = probe;
                         }
                     }
                 }
@@ -1600,14 +1444,25 @@ impl ModelCatalog {
         // What a reachable gateway listed joins the catalog.
         let mut added = 0;
         for entry in &snap.sources {
+            if entry.source.disabled {
+                continue;
+            }
             let Some(view) = views.get(&entry.source.id) else {
                 continue;
             };
             let agents = agents_of(entry);
-            for (agent, result) in [("claude", &view.claude), ("dsh", &view.dsh)] {
+            let probes = [
+                ("claude", Some(&view.claude)),
+                ("dsh", Some(&view.dsh)),
+                ("codex", view.codex.as_ref()),
+            ];
+            for (agent, result) in probes {
                 if !agents.iter().any(|a| a == agent) {
                     continue;
                 }
+                let Some(result) = result else {
+                    continue;
+                };
                 if result.state == "reachable"
                     && let Some(listed) = &result.listed_model_ids
                 {
@@ -2051,6 +1906,7 @@ fn merge_claude(
                 }),
                 dsh: None,
                 codex: None,
+                disabled: false,
                 discovered_at: Some(now_ms()),
                 has_key: false,
                 extra: BTreeMap::new(),
@@ -2115,9 +1971,42 @@ fn host_name_of(url: &str) -> String {
         .unwrap_or_else(|| url.chars().take(64).collect())
 }
 
-/// An agent's side of a gateway.
-fn agent_of(is_dsh: bool) -> &'static str {
-    if is_dsh { "dsh" } else { "claude" }
+/// An agent side of a gateway, as the catalog's probe and reach code works
+/// with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProbeAgent {
+    Claude,
+    Dsh,
+    Codex,
+}
+
+impl ProbeAgent {
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "claude" => Some(Self::Claude),
+            "dsh" => Some(Self::Dsh),
+            "codex" => Some(Self::Codex),
+            _ => None,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Dsh => "dsh",
+            Self::Codex => "codex",
+        }
+    }
+
+    fn slot_mut<'a>(self, view: &'a mut ReachabilityView) -> &'a mut ProbeResult {
+        match self {
+            Self::Claude => &mut view.claude,
+            Self::Dsh => &mut view.dsh,
+            Self::Codex => view
+                .codex
+                .get_or_insert_with(|| berry_probe::skipped("no-key")),
+        }
+    }
 }
 
 /// The agents a gateway is spoken to for.
@@ -2130,16 +2019,21 @@ fn agents_of(entry: &SourceEntry) -> Vec<String> {
 }
 
 /// How a gateway is probed for an agent: its address, the protocol that
-/// agent speaks (dsh's for dsh, the Anthropic one for Claude Code), and a
-/// model of the gateway for the one-token request, with the variable the
-/// machine's own dsh route reads the key from when the record says so.
+/// agent speaks (dsh's for dsh, Codex's for codex, the Anthropic one for
+/// Claude Code), and a model of the gateway for the one-token request, with
+/// the variable the machine's own dsh route reads the key from when the
+/// record says so.
 fn probe_of(
     snap: &Snapshot,
     entry: &SourceEntry,
     agent: &str,
     record: Option<&ModelCatalogMachine>,
 ) -> ProbeSource {
-    let protocol = (agent == "dsh").then(|| entry.source.dsh_protocol());
+    let protocol = match agent {
+        "dsh" => Some(entry.source.dsh_protocol()),
+        "codex" => Some(entry.source.codex_protocol()),
+        _ => None,
+    };
     ProbeSource {
         id: entry.source.id.clone(),
         base_url: entry.source.base_url.clone(),

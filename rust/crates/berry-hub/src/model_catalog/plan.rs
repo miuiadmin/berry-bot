@@ -15,8 +15,8 @@ use berry_protocol::{
     CLAUDE_LAUNCH_BLANK_ENV_KEYS, ClaudeLaunch, DSH_DEFAULT_PROTOCOL, DSH_OWN_ROUTE, DshFixedModel,
     DshFixedRoute, DshLaunch, DshModelEntry, DshOwnRoute, DshOwnRouteModel, DshOwnRouteRow,
     DshRoute, ModelCatalogMachine, ModelCatalogModel, ModelCatalogSource, ModelLaunchPlan,
-    catalog_key_env_name, catalog_route_name, claude_catalog_value, dsh_model_value,
-    normalize_claude_1m_suffix, parse_claude_catalog_value, parse_dsh_model_value,
+    catalog_key_env_name, catalog_route_name, claude_catalog_value, codex_catalog_value,
+    dsh_model_value, normalize_claude_1m_suffix, parse_claude_catalog_value, parse_dsh_model_value,
     source_id_of_catalog_route, strip_claude_1m_suffix,
 };
 
@@ -92,7 +92,7 @@ pub struct PlanInput<'a> {
     pub was_model: Option<&'a str>,
 }
 
-fn non_blank(value: Option<&str>) -> Option<&str> {
+pub(crate) fn non_blank(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|value| !value.is_empty())
 }
 
@@ -123,7 +123,11 @@ fn held_here(machine: Option<&ModelCatalogMachine>, agent: &str) -> HashSet<Stri
         .collect()
 }
 
-fn models_of<'a>(snap: &'a Snapshot, source_id: &str, agent: &str) -> Vec<&'a ModelCatalogModel> {
+pub(crate) fn models_of<'a>(
+    snap: &'a Snapshot,
+    source_id: &str,
+    agent: &str,
+) -> Vec<&'a ModelCatalogModel> {
     snap.models
         .iter()
         .filter(|model| model.source_id == source_id && model.agents.iter().any(|a| a == agent))
@@ -146,12 +150,16 @@ impl Snapshot {
     }
 
     /// The gateways that serve `agent`, the machine's own ones first.
-    fn ordered_sources<'a>(&'a self, machine_id: &str, agent: &str) -> Vec<&'a SourceEntry> {
+    pub(crate) fn ordered_sources<'a>(
+        &'a self,
+        machine_id: &str,
+        agent: &str,
+    ) -> Vec<&'a SourceEntry> {
         let own = held_here(self.machine(machine_id), agent);
         let mut sources: Vec<&SourceEntry> = self
             .sources
             .iter()
-            .filter(|entry| entry.source.serves(agent))
+            .filter(|entry| entry.source.serves(agent) && !entry.source.disabled)
             .collect();
         sources.sort_by_key(|entry| !own.contains(&entry.source.id));
         sources
@@ -164,7 +172,7 @@ impl Snapshot {
     }
 }
 
-fn reach(
+pub(crate) fn reach(
     snap: &Snapshot,
     machine_id: &str,
     entry: &SourceEntry,
@@ -173,6 +181,9 @@ fn reach(
     let source = &entry.source;
     if !source.serves(agent) {
         return Err("no-key");
+    }
+    if source.disabled {
+        return Err("gateway-disabled");
     }
     // A gateway on a machine's own loopback address is that machine's (the
     // catalog says so in `machineId` when a read files it): only that machine
@@ -1612,7 +1623,7 @@ pub struct PickerRow {
     pub efforts: Vec<String>,
 }
 
-fn efforts_of(model: &ModelCatalogModel) -> Vec<String> {
+pub(crate) fn efforts_of(model: &ModelCatalogModel) -> Vec<String> {
     model
         .dsh_model
         .as_ref()
@@ -1998,34 +2009,39 @@ pub fn dsh_picker_rows(
 pub fn picker_rows_without_machine(snap: &Snapshot, agent: &str) -> Vec<PickerRow> {
     snap.sources
         .iter()
-        .filter(|entry| entry.source.serves(agent))
+        .filter(|entry| entry.source.serves(agent) && !entry.source.disabled)
         .flat_map(|entry| {
             models_of(snap, &entry.source.id, agent)
                 .into_iter()
                 .filter(|model| model.shown_in_picker)
-                .map(move |model| PickerRow {
-                    value: if agent == "claude" {
-                        claude_catalog_value(
-                            &entry.source.id,
-                            &model.claude_model_string(&entry.source),
-                        )
-                    } else {
-                        dsh_model_value(&catalog_route_name(&entry.source.id), &model.model)
-                    },
-                    name: if agent == "claude" {
-                        model
-                            .name
-                            .clone()
-                            .unwrap_or_else(|| model.claude_model_string(&entry.source))
-                    } else {
-                        model.dsh_label()
-                    },
-                    source_id: Some(entry.source.id.clone()),
-                    source_name: Some(entry.source.name.clone()),
-                    available: true,
-                    unavailable_reason: None,
-                    is_current: false,
-                    efforts: efforts_of(model),
+                .map(move |model| {
+                    let (value, name) = match agent {
+                        "claude" => {
+                            let model_string = model.claude_model_string(&entry.source);
+                            (
+                                claude_catalog_value(&entry.source.id, &model_string),
+                                model.name.clone().unwrap_or(model_string),
+                            )
+                        }
+                        "codex" => (
+                            codex_catalog_value(&entry.source.id, &model.model),
+                            model.name.clone().unwrap_or_else(|| model.model.clone()),
+                        ),
+                        _ => (
+                            dsh_model_value(&catalog_route_name(&entry.source.id), &model.model),
+                            model.dsh_label(),
+                        ),
+                    };
+                    PickerRow {
+                        value,
+                        name,
+                        source_id: Some(entry.source.id.clone()),
+                        source_name: Some(entry.source.name.clone()),
+                        available: true,
+                        unavailable_reason: None,
+                        is_current: false,
+                        efforts: efforts_of(model),
+                    }
                 })
         })
         .collect()
