@@ -170,6 +170,23 @@ fn map_tool_status_to_exit(http_status: u16, body: &Value) -> u8 {
 }
 
 async fn invoke_tool(cli: &Cli, tool: &str, args: Value, session_id: Option<String>) -> u8 {
+    #[cfg(unix)]
+    if let Ok(sock) = std::env::var("BERRY_TOOL_SOCK")
+        && !sock.trim().is_empty()
+    {
+        return invoke_via_unix_sock(
+            sock.trim(),
+            &json!({
+                "method": "call",
+                "tool": tool,
+                "args": args,
+                "sessionId": session_id,
+                "idempotencyKey": cli.idempotency_key,
+            }),
+            cli.pretty,
+        )
+        .await;
+    }
     let (hub, token) = match resolve_hub_and_token(cli) {
         Ok(v) => v,
         Err(msg) => {
@@ -210,6 +227,51 @@ async fn invoke_tool(cli: &Cli, tool: &str, args: Value, session_id: Option<Stri
             EXIT_ERR
         }
     }
+}
+
+#[cfg(unix)]
+async fn invoke_via_unix_sock(sock_path: &str, payload: &Value, pretty: bool) -> u8 {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let Ok(mut stream) = tokio::net::UnixStream::connect(sock_path).await else {
+        emit_json(
+            &json!({
+                "status": "error",
+                "code": "tool_sock_unreachable",
+                "message": format!("failed to connect to BERRY_TOOL_SOCK={sock_path}"),
+            }),
+            pretty,
+        );
+        return EXIT_ERR;
+    };
+    let mut line = serde_json::to_string(payload).unwrap_or_else(|_| "{}".to_string());
+    line.push('\n');
+    if stream.write_all(line.as_bytes()).await.is_err() {
+        emit_json(
+            &json!({"status": "error", "code": "tool_sock_write_error", "message": "failed to write request to BERRY_TOOL_SOCK"}),
+            pretty,
+        );
+        return EXIT_ERR;
+    }
+    let mut reader = BufReader::new(stream);
+    let mut resp_line = String::new();
+    if reader.read_line(&mut resp_line).await.unwrap_or(0) == 0 {
+        emit_json(
+            &json!({"status": "error", "code": "tool_sock_eof", "message": "empty response from BERRY_TOOL_SOCK"}),
+            pretty,
+        );
+        return EXIT_ERR;
+    }
+    let parsed: Value = serde_json::from_str(resp_line.trim()).unwrap_or_else(|_| json!({}));
+    let status = parsed
+        .get("httpStatus")
+        .and_then(Value::as_u64)
+        .unwrap_or(500) as u16;
+    let body = parsed
+        .get("body")
+        .cloned()
+        .unwrap_or_else(|| json!({"status": "error"}));
+    emit_json(&body, pretty);
+    map_tool_status_to_exit(status, &body)
 }
 
 fn run_plugin_explain(files: &[PathBuf], pretty: bool) -> u8 {
@@ -259,41 +321,52 @@ fn run_plugin_explain(files: &[PathBuf], pretty: bool) -> u8 {
 async fn main() -> ExitCode {
     let cli = Cli::parse();
     let code = match &cli.command {
-        Commands::Catalog => match resolve_hub_and_token(&cli) {
-            Ok((hub, token)) => {
-                let client = reqwest::Client::new();
-                match client
-                    .get(format!("{hub}/api/v1/tools/catalog"))
-                    .bearer_auth(&token)
-                    .send()
-                    .await
-                {
-                    Ok(resp) => {
-                        let status = resp.status().as_u16();
-                        let body: Value = resp
-                            .json()
-                            .await
-                            .unwrap_or_else(|_| json!({"status": "error"}));
-                        emit_json(&body, cli.pretty);
-                        map_tool_status_to_exit(status, &body)
-                    }
-                    Err(err) => {
-                        emit_json(
-                            &json!({"status": "error", "code": "transport_error", "message": err.to_string()}),
-                            cli.pretty,
-                        );
-                        EXIT_ERR
+        Commands::Catalog => {
+            #[cfg(unix)]
+            if let Ok(sock) = std::env::var("BERRY_TOOL_SOCK")
+                && !sock.trim().is_empty()
+            {
+                return ExitCode::from(
+                    invoke_via_unix_sock(sock.trim(), &json!({"method": "catalog"}), cli.pretty)
+                        .await,
+                );
+            }
+            match resolve_hub_and_token(&cli) {
+                Ok((hub, token)) => {
+                    let client = reqwest::Client::new();
+                    match client
+                        .get(format!("{hub}/api/v1/tools/catalog"))
+                        .bearer_auth(&token)
+                        .send()
+                        .await
+                    {
+                        Ok(resp) => {
+                            let status = resp.status().as_u16();
+                            let body: Value = resp
+                                .json()
+                                .await
+                                .unwrap_or_else(|_| json!({"status": "error"}));
+                            emit_json(&body, cli.pretty);
+                            map_tool_status_to_exit(status, &body)
+                        }
+                        Err(err) => {
+                            emit_json(
+                                &json!({"status": "error", "code": "transport_error", "message": err.to_string()}),
+                                cli.pretty,
+                            );
+                            EXIT_ERR
+                        }
                     }
                 }
+                Err(msg) => {
+                    emit_json(
+                        &json!({"status": "error", "code": "config_error", "message": msg}),
+                        cli.pretty,
+                    );
+                    EXIT_ERR
+                }
             }
-            Err(msg) => {
-                emit_json(
-                    &json!({"status": "error", "code": "config_error", "message": msg}),
-                    cli.pretty,
-                );
-                EXIT_ERR
-            }
-        },
+        }
         Commands::Call {
             tool,
             args,

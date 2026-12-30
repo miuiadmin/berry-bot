@@ -58,6 +58,7 @@ pub mod stream_hold;
 pub mod subagent;
 pub mod tasks;
 pub mod terminal;
+pub mod tool_transport;
 pub mod turn;
 pub mod turn_files;
 pub mod turn_notices;

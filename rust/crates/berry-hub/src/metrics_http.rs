@@ -1,0 +1,87 @@
+//! Prometheus text-format observability endpoint (`GET /metrics`, Berry 2.1 `2.1-W3-02`).
+//!
+//! Protected by `require_client` (refuses ALL agent tool tokens with `403`).
+//! Reports live Hub process gauges without running any expensive database scan.
+
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode, header::CONTENT_TYPE};
+use axum::response::{IntoResponse, Response};
+use axum::{Router, routing::get};
+
+use crate::error::ApiError;
+use crate::http::require_client;
+use crate::state::{AppState, now_ms};
+
+pub fn router() -> Router<AppState> {
+    Router::new().route("/metrics", get(metrics))
+}
+
+async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
+    let _caller = require_client(&state, &headers).await?;
+
+    let runners_connected = state.runners.read().await.len();
+    let active_turns = state.active_turns.read().await.len();
+    let terminals_open = state
+        .terminals
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .len();
+    let stream_tickets_active = state
+        .stream_tickets
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .len();
+    let notice_states_cached = state
+        .notice_states
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .len();
+    let last_visible_progress_cached = state
+        .last_visible_progress
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .len();
+    let (http_window_requests, http_window_5xx) = state.http_metrics.window(now_ms() / 1000);
+    let db_pool_size = state.store.pool().size();
+    let db_pool_idle = state.store.pool().num_idle();
+
+    let body = format!(
+        "# HELP berry_hub_runners_connected Number of online runner WebSocket connections.\n\
+         # TYPE berry_hub_runners_connected gauge\n\
+         berry_hub_runners_connected {runners_connected}\n\
+         # HELP berry_hub_active_turns Number of currently active agent turns tracked by Hub.\n\
+         # TYPE berry_hub_active_turns gauge\n\
+         berry_hub_active_turns {active_turns}\n\
+         # HELP berry_hub_terminals_open Number of open PTY terminal bridges.\n\
+         # TYPE berry_hub_terminals_open gauge\n\
+         berry_hub_terminals_open {terminals_open}\n\
+         # HELP berry_hub_stream_tickets_active Number of unconsumed 30s stream tickets.\n\
+         # TYPE berry_hub_stream_tickets_active gauge\n\
+         berry_hub_stream_tickets_active {stream_tickets_active}\n\
+         # HELP berry_hub_notice_states_cached Number of cached per-session notice states.\n\
+         # TYPE berry_hub_notice_states_cached gauge\n\
+         berry_hub_notice_states_cached {notice_states_cached}\n\
+         # HELP berry_hub_last_visible_progress_cached Number of cached visible-progress entries.\n\
+         # TYPE berry_hub_last_visible_progress_cached gauge\n\
+         berry_hub_last_visible_progress_cached {last_visible_progress_cached}\n\
+         # HELP berry_hub_http_window_requests HTTP requests recorded in the trailing 60s window.\n\
+         # TYPE berry_hub_http_window_requests gauge\n\
+         berry_hub_http_window_requests {http_window_requests}\n\
+         # HELP berry_hub_http_window_5xx HTTP 5xx responses recorded in the trailing 60s window.\n\
+         # TYPE berry_hub_http_window_5xx gauge\n\
+         berry_hub_http_window_5xx {http_window_5xx}\n\
+         # HELP berry_hub_db_pool_connections Total MySQL pool connections currently open.\n\
+         # TYPE berry_hub_db_pool_connections gauge\n\
+         berry_hub_db_pool_connections {db_pool_size}\n\
+         # HELP berry_hub_db_pool_idle Idle MySQL pool connections currently available.\n\
+         # TYPE berry_hub_db_pool_idle gauge\n\
+         berry_hub_db_pool_idle {db_pool_idle}\n"
+    );
+
+    Ok((
+        StatusCode::OK,
+        [(CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8")],
+        body,
+    )
+        .into_response())
+}

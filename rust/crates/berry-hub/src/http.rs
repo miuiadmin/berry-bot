@@ -36,6 +36,7 @@ use crate::ws_util::notification;
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
+        .merge(crate::metrics_http::router())
         .merge(crate::auth_http::router())
         .merge(crate::sessions_http::router())
         .merge(crate::fork_http::router())

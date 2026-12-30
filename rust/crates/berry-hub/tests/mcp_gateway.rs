@@ -439,6 +439,28 @@ async fn mcp_gateway_rejects_forged_headers_cross_namespace_and_tool_token_escal
     let ok_body: serde_json::Value = ok_res.json().await.unwrap();
     assert_eq!(ok_body["status"], "ok");
 
+    // 5e. Berry 2.1 `2.1-W3-02`: GET /metrics returns Prometheus gauges to
+    //     human callers and refuses agent tool tokens with 403.
+    let metrics_tool = client
+        .get(hub.url("/metrics"))
+        .bearer_auth(bot_tok)
+        .send()
+        .await
+        .unwrap()
+        .status();
+    assert_eq!(metrics_tool, StatusCode::FORBIDDEN);
+
+    let metrics_human = client
+        .get(hub.url("/metrics"))
+        .bearer_auth(CLIENT_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(metrics_human.status(), StatusCode::OK);
+    let metrics_text = metrics_human.text().await.unwrap();
+    assert!(metrics_text.contains("berry_hub_db_pool_connections"));
+    assert!(metrics_text.contains("berry_hub_runners_connected"));
+
     // 6. Real server-side approval granted by human allows inspect_peer ONCE, then consumes grant,
     //    AND ns-one session token still CANNOT inspect ns-two session (namespace isolation).
     let grant_res = client
