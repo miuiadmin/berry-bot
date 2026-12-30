@@ -399,25 +399,7 @@ async fn get_snapshot(
     let cursor = snap.cursor;
     let mut projection = snap.state;
     if light {
-        // Keep only non-terminal in-flight state & recent tail summaries in
-        // the light state header (< 50 KB budget); completed historical tools,
-        // background jobs, and per-round usage live in `/timeline` and `/usage`.
-        projection.tools.retain(|tool| !tool.status.is_terminal());
-        projection.background.retain(|bg| {
-            !matches!(
-                bg.status.as_str(),
-                "completed" | "failed" | "cancelled" | "lost" | "finished"
-            )
-        });
-        const LIGHT_TAIL_KEEP: usize = 5;
-        if projection.usage_round_summaries.len() > LIGHT_TAIL_KEEP {
-            let drop_n = projection.usage_round_summaries.len() - LIGHT_TAIL_KEEP;
-            projection.usage_round_summaries.drain(..drop_n);
-        }
-        if projection.turns.len() > LIGHT_TAIL_KEEP {
-            let drop_n = projection.turns.len() - LIGHT_TAIL_KEEP;
-            projection.turns.drain(..drop_n);
-        }
+        prune_projection_for_light_snapshot(&mut projection);
     }
     {
         let mode = projection.mode.get_or_insert_default();
@@ -447,4 +429,138 @@ async fn get_snapshot(
         active_streams,
         state: projection,
     }))
+}
+
+fn keep_tail<T>(items: &mut Vec<T>, max: usize) {
+    if items.len() > max {
+        let drop_n = items.len() - max;
+        items.drain(..drop_n);
+    }
+}
+
+/// Prune historical bulk from `SessionStateProjection` for `GET /snapshot?light=1`
+/// so the light state header stays strictly bounded well below the 50 KB SLA
+/// budget even on multi-hundred-turn sessions with large compaction summaries,
+/// while preserving 100% of live/in-flight state (`active_turn`, `mode`,
+/// `pending_permissions`, `questions`, `plan`, `goal`, `usage`, `waiting`,
+/// non-terminal tools/background/workflows/subagents/prompts, unresolved errors).
+fn prune_projection_for_light_snapshot(projection: &mut SessionStateProjection) {
+    const LIGHT_TAIL_KEEP: usize = 5;
+    const LIGHT_COMPACTIONS_KEEP: usize = 2;
+
+    projection.tools.retain(|tool| !tool.status.is_terminal());
+    projection.background.retain(|bg| {
+        !matches!(
+            bg.status.as_str(),
+            "completed" | "failed" | "cancelled" | "lost" | "finished"
+        )
+    });
+    projection.workflows.retain(|wf| {
+        !matches!(
+            wf.status.as_str(),
+            "completed" | "failed" | "cancelled" | "finished"
+        )
+    });
+    projection.subagents.retain(|sa| {
+        !matches!(
+            sa.status.as_str(),
+            "completed" | "failed" | "cancelled" | "finished"
+        )
+    });
+    projection.prompts.retain(|prompt| {
+        !matches!(
+            prompt.status.as_str(),
+            "consumed" | "cancelled" | "failed" | "verified"
+        )
+    });
+    // Keep all unresolved errors; cap resolved historical errors to recent tail.
+    let mut unresolved_errors = Vec::new();
+    let mut resolved_errors = Vec::new();
+    for entry in std::mem::take(&mut projection.errors) {
+        if entry.resolved {
+            resolved_errors.push(entry);
+        } else {
+            unresolved_errors.push(entry);
+        }
+    }
+    keep_tail(&mut resolved_errors, LIGHT_TAIL_KEEP);
+    resolved_errors.extend(unresolved_errors);
+    projection.errors = resolved_errors;
+
+    keep_tail(&mut projection.usage_round_summaries, LIGHT_TAIL_KEEP);
+    keep_tail(&mut projection.turns, LIGHT_TAIL_KEEP);
+    keep_tail(&mut projection.notices, LIGHT_TAIL_KEEP);
+    keep_tail(&mut projection.commands, LIGHT_TAIL_KEEP);
+    keep_tail(&mut projection.goal_commands, LIGHT_TAIL_KEEP);
+    keep_tail(&mut projection.images, LIGHT_TAIL_KEEP);
+    keep_tail(&mut projection.diffs, LIGHT_TAIL_KEEP);
+    for diff in &mut projection.diffs {
+        // Multi-KB unified diffs live in `/timeline` and full `/snapshot`.
+        diff.diff = None;
+    }
+    keep_tail(&mut projection.compactions, LIGHT_COMPACTIONS_KEEP);
+    for compaction in &mut projection.compactions {
+        // Multi-KB compaction prose summaries live in `/timeline` and full `/snapshot`.
+        compaction.summary = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use berry_store::{CompactionEntry, DiffEntry, NoticeEntry, PromptEntry};
+
+    #[test]
+    fn light_snapshot_prunes_large_compactions_notices_and_terminal_history_under_50kb() {
+        let mut proj = SessionStateProjection::default();
+        for i in 0..10 {
+            proj.compactions.push(CompactionEntry {
+                id: format!("cmp-{i}"),
+                status: "completed".into(),
+                summary: Some("x".repeat(8_000)),
+                tokens_before: Some(150_000),
+                tokens_after: Some(20_000),
+                ..Default::default()
+            });
+        }
+        for i in 0..50 {
+            proj.notices.push(NoticeEntry {
+                id: format!("n-{i}"),
+                message: Some("historical notice text".repeat(10)),
+                ..Default::default()
+            });
+        }
+        proj.prompts.push(PromptEntry {
+            key: "done".into(),
+            status: "consumed".into(),
+            text: Some("old prompt".repeat(200)),
+            ..Default::default()
+        });
+        proj.prompts.push(PromptEntry {
+            key: "live".into(),
+            status: "queued".into(),
+            text: Some("pending prompt".into()),
+            ..Default::default()
+        });
+        proj.diffs.push(DiffEntry {
+            path: Some("src/main.rs".into()),
+            diff: Some("+line\n".repeat(4_000)),
+            ..Default::default()
+        });
+
+        prune_projection_for_light_snapshot(&mut proj);
+        assert_eq!(proj.compactions.len(), 2);
+        assert!(proj.compactions.iter().all(|c| c.summary.is_none()));
+        assert_eq!(proj.notices.len(), 5);
+        assert_eq!(proj.prompts.len(), 1);
+        assert_eq!(proj.prompts[0].key, "live");
+        assert!(proj.diffs[0].diff.is_none());
+
+        let serialized = serde_json::to_vec(&proj).expect("serialize");
+        assert!(
+            serialized.len() < 10_000,
+            "pruned light state must stay far under 50 KB (got {} B)",
+            serialized.len()
+        );
+    }
 }
