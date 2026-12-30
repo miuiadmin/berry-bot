@@ -47,6 +47,11 @@ fn turn_ended(event_id: &str, session_id: &str, turn_id: &str, outcome: &str) ->
             num_turns: Some(1),
             duration_ms: Some(10),
             error: None,
+
+            error_id: None,
+            error_kind: None,
+            exit_code: None,
+            signal: None,
         },
     );
     ev.turn_id = Some(turn_id.to_string());

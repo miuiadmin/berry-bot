@@ -1,7 +1,13 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import * as Popover from '@radix-ui/react-popover'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { formatDuration } from '@/chat/presentation'
-import type { SessionStatusData, SessionStatusSubagent } from '@/chat/sessionStatus'
 import { ChecklistList } from '@/components/ToolCard/checklist'
+import type {
+    SessionStatusActivityItemLike,
+    SessionStatusLike,
+    SessionStatusLineSegmentLike,
+    SessionStatusSummaryLike,
+} from '@/core-bridge/projections'
 import { useTranslation } from '@/lib/use-translation'
 
 const STATUS_PANEL_TICK_MS = 1000
@@ -17,104 +23,364 @@ function Section(props: { title: string; children: ReactNode }) {
     )
 }
 
-function subagentTone(state: SessionStatusSubagent['state']): string {
-    if (state === 'error') return 'text-red-600'
-    if (state === 'waiting') return 'text-amber-600'
-    return 'text-emerald-600'
-}
-
-function elapsedSince(startedAt: number | null, now: number): string | null {
-    if (startedAt === null || startedAt <= 0) return null
+function elapsedSince(startedAt: number | null | undefined, now: number): string | null {
+    if (startedAt === null || startedAt === undefined || startedAt <= 0) return null
     return formatDuration(Math.max(0, now - startedAt))
 }
 
-export function SessionStatusPanel({ data }: { data: SessionStatusData }) {
+function activityKey(activity: string | undefined): string {
+    return activity === 'foreground' || activity === 'background' || activity === 'awaiting_human'
+        ? activity
+        : 'idle'
+}
+
+function segmentText(
+    segment: SessionStatusLineSegmentLike,
+    t: (key: string, params?: Record<string, string | number>) => string
+): string | null {
+    switch (segment.kind) {
+        case 'activity': {
+            const activity = typeof segment.params?.activity === 'string' ? segment.params.activity : 'idle'
+            return t(`session.status.activity.${activityKey(activity)}`)
+        }
+        case 'phase': {
+            const phase = typeof segment.params?.phase === 'string' ? segment.params.phase : ''
+            return phase ? t(`session.status.phase.${phase}`) : null
+        }
+        case 'goal': {
+            if (typeof segment.count === 'number' && typeof segment.total === 'number') {
+                return t('session.status.line.goal', { current: segment.count, total: segment.total })
+            }
+            return t('session.status.line.goalActive')
+        }
+        case 'tasks':
+            return t('session.status.line.tasks', {
+                completed: segment.count ?? 0,
+                total: segment.total ?? 0,
+            })
+        case 'background': {
+            if (segment.code === 'waiting') {
+                return t('session.status.line.backgroundWaiting', { count: segment.count ?? 0 })
+            }
+            return t('session.status.line.background', { count: segment.count ?? 0 })
+        }
+        case 'subagent': {
+            if (segment.code === 'waiting') {
+                return t('session.status.line.subagentWaiting', { count: segment.count ?? 0 })
+            }
+            return t('session.status.line.subagent', { count: segment.count ?? 0 })
+        }
+        case 'workflow':
+            return t('session.status.line.workflow', { count: segment.count ?? 0 })
+        case 'wait': {
+            if (segment.code === 'permission') {
+                return t('session.status.line.permission', { count: segment.count ?? 0 })
+            }
+            if (segment.code === 'question') {
+                return t('session.status.line.question', { count: segment.count ?? 0 })
+            }
+            return t('session.status.line.promptWait')
+        }
+        case 'context':
+            return t('session.status.line.context', { percent: segment.count ?? 0 })
+        case 'notice':
+            return t('session.status.line.notice')
+        default:
+            return null
+    }
+}
+
+function fallbackSegments(summary: SessionStatusSummaryLike): SessionStatusLineSegmentLike[] {
+    const segments: SessionStatusLineSegmentLike[] = []
+    const activity = summary.activity ?? 'idle'
+    segments.push({ kind: 'activity', params: { activity } })
+    if (summary.phase) segments.push({ kind: 'phase', params: { phase: summary.phase } })
+    if (summary.goalProgress && typeof summary.goalProgress.total === 'number') {
+        segments.push({
+            kind: 'goal',
+            count: summary.goalProgress.current ?? 0,
+            total: summary.goalProgress.total,
+        })
+    } else if (summary.goalActive) {
+        segments.push({ kind: 'goal', code: 'active' })
+    }
+    if ((summary.tasksTotal ?? 0) > 0) {
+        segments.push({
+            kind: 'tasks',
+            count: summary.tasksCompleted ?? 0,
+            total: summary.tasksTotal ?? 0,
+        })
+    }
+    if ((summary.backgroundRunning ?? 0) > 0) {
+        segments.push({ kind: 'background', code: 'running', count: summary.backgroundRunning })
+    }
+    if ((summary.backgroundWaiting ?? 0) > 0) {
+        segments.push({ kind: 'background', code: 'waiting', count: summary.backgroundWaiting })
+    }
+    if ((summary.subagentsRunning ?? 0) > 0) {
+        segments.push({ kind: 'subagent', code: 'running', count: summary.subagentsRunning })
+    }
+    if ((summary.subagentsWaiting ?? 0) > 0) {
+        segments.push({ kind: 'subagent', code: 'waiting', count: summary.subagentsWaiting })
+    }
+    if ((summary.workflowsRunning ?? 0) > 0) {
+        segments.push({ kind: 'workflow', count: summary.workflowsRunning })
+    }
+    if ((summary.permissionsPending ?? 0) > 0) {
+        segments.push({ kind: 'wait', code: 'permission', count: summary.permissionsPending })
+    }
+    if ((summary.questionsPending ?? 0) > 0) {
+        segments.push({ kind: 'wait', code: 'question', count: summary.questionsPending })
+    }
+    if (summary.contextPercent !== null && summary.contextPercent !== undefined) {
+        segments.push({ kind: 'context', count: summary.contextPercent })
+    }
+    if (summary.activeNoticeSeverity) {
+        segments.push({ kind: 'notice' })
+    }
+    return segments
+}
+
+function toneForStatus(status: string | undefined): string {
+    if (status === 'failed' || status === 'lost' || status === 'error') return 'text-red-600'
+    if (status === 'waiting' || status === 'blocked' || status === 'paused') return 'text-amber-600'
+    if (status === 'completed' || status === 'running' || status === 'monitoring' || status === 'active') return 'text-emerald-600'
+    return 'text-[var(--app-hint)]'
+}
+
+function ActivityRow({ item, now }: { item: SessionStatusActivityItemLike; now: number }) {
     const { t } = useTranslation()
-    const completedTasks = data.tasks.filter((task) => task.status === 'completed').length
-    const hasLiveElapsed = data.terminals.length > 0
-        || data.subagents.some((subagent) => subagent.endedAt === null && subagent.startedAt !== null)
+    const elapsed = elapsedSince(item.startedAt, now)
+    const progressText =
+        item.progress && typeof item.progress === 'object' && 'message' in item.progress
+            ? String((item.progress as { message?: unknown }).message ?? '')
+            : null
+    return (
+        <div className="min-w-0">
+            <div className="flex min-w-0 items-baseline gap-1.5">
+                <span className={`shrink-0 text-xs ${toneForStatus(item.status)}`}>●</span>
+                <span className="min-w-0 break-words text-xs text-[var(--app-fg)]">{item.title ?? item.id}</span>
+                <span className={`ml-auto shrink-0 text-[11px] ${toneForStatus(item.status)}`}>
+                    {item.status ?? item.phase}
+                    {item.needsUserAction ? ` · ${t('session.status.line.backgroundWaiting', { count: 1 })}` : ''}
+                </span>
+            </div>
+            {item.command ? (
+                <code className="mt-0.5 block overflow-hidden text-ellipsis whitespace-nowrap text-[11px] text-[var(--app-hint)]" title={item.command}>
+                    {item.command}
+                </code>
+            ) : null}
+            {progressText ? (
+                <div className="break-words text-[11px] text-[var(--app-hint)]">{progressText}</div>
+            ) : null}
+            {(item.cwd || elapsed || item.exitCode !== null && item.exitCode !== undefined) ? (
+                <div className="overflow-hidden text-ellipsis whitespace-nowrap text-[11px] text-[var(--app-hint)]">
+                    {[
+                        item.cwd,
+                        elapsed,
+                        item.exitCode !== null && item.exitCode !== undefined ? `exit ${item.exitCode}` : null,
+                    ].filter(Boolean).join(' · ')}
+                </div>
+            ) : null}
+        </div>
+    )
+}
+
+export function SessionStatusPanel({ status }: { status?: SessionStatusLike | null }) {
+    const { t } = useTranslation()
+    const summary = status?.summary ?? {}
+    const hasLive = (status?.items ?? []).some((item) => item.phase === 'active' || item.phase === 'waiting')
     const [now, setNow] = useState(() => Date.now())
 
     useEffect(() => {
-        if (!hasLiveElapsed) return
-        const timer = window.setInterval(() => setNow(Date.now()),STATUS_PANEL_TICK_MS)
+        if (!hasLive) return
+        const timer = window.setInterval(() => setNow(Date.now()), STATUS_PANEL_TICK_MS)
         return () => window.clearInterval(timer)
-    }, [hasLiveElapsed])
+    }, [hasLive])
+
+    const segments = useMemo(() => {
+        if (summary.line && summary.line.length > 0) return summary.line
+        return fallbackSegments(summary)
+    }, [summary])
+    const summaryText = useMemo(
+        () => segments
+            .map((segment) => segmentText(segment, t))
+            .filter((part): part is string => Boolean(part))
+            .join(' · '),
+        [segments, t]
+    )
+
+    if (!status) return null
+    const items = status.items ?? []
+    const backgroundItems = items.filter((item) => item.kind !== 'subagent' && item.kind !== 'workflow')
+    const liveBackground = backgroundItems.filter((item) => item.phase !== 'terminal')
+    const terminalBackground = backgroundItems.filter((item) => item.phase === 'terminal')
+    const subagents = items.filter((item) => item.kind === 'subagent')
+    const workflows = items.filter((item) => item.kind === 'workflow')
+    const waiting = status.waiting
+    const activeNotices = status.activeNotices ?? []
+    const planEntries = Array.isArray((status.plan as { entries?: unknown } | undefined)?.entries)
+        ? ((status.plan as { entries?: Array<{ id?: string; content?: string; status?: string }> }).entries ?? [])
+        : []
+    const hasAnything =
+        summaryText.length > 0
+        || Boolean(status.goal)
+        || planEntries.length > 0
+        || items.length > 0
+        || activeNotices.length > 0
+        || Boolean(waiting && ((waiting.permissions?.length ?? 0) > 0 || (waiting.questions?.length ?? 0) > 0 || waiting.promptWait?.waiting))
+        || (status.scheduledTasks?.length ?? 0) > 0
+    if (!hasAnything) return null
 
     return (
-        <details className="group mx-3 mt-3 rounded-md border border-[var(--app-border)] bg-[var(--app-subtle-bg)]">
-            <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-xs font-semibold text-[var(--app-fg)] [&::-webkit-details-marker]:hidden">
-                {t('session.status.title')}
-                <span className="ml-auto text-[10px] text-[var(--app-hint)] transition-transform group-open:rotate-180" aria-hidden="true">▼</span>
-            </summary>
-            <div className="grid max-h-[min(50dvh,24rem)] gap-3 overflow-y-auto border-t border-[var(--app-border)] px-3 py-2.5 sm:grid-cols-2">
-                {data.goal ? (
-                    <Section title={t('session.status.goal')}>
-                        <div className="break-words text-sm text-[var(--app-fg)]">{data.goal.objective}</div>
-                        <div className="mt-0.5 text-xs text-[var(--app-hint)]">
-                            {t(`session.status.goal.${data.goal.status}`)}
-                            {data.goal.timeUsedSeconds > 0 ? ` · ${formatDuration(data.goal.timeUsedSeconds * 1000)}` : ''}
-                        </div>
-                    </Section>
-                ) : null}
-
-                {data.tasks.length > 0 ? (
-                    <Section title={`${t('session.status.tasks')} · ${completedTasks}/${data.tasks.length}`}>
-                        <ChecklistList items={data.tasks.map((task) => ({
-                            id: task.id || undefined,
-                            text: task.content,
-                            status: task.status
-                        }))} />
-                    </Section>
-                ) : null}
-
-                {data.subagents.length > 0 ? (
-                    <Section title={t('session.status.subagents')}>
-                        <div className="flex flex-col gap-1.5">
-                            {data.subagents.map((subagent) => {
-                                const elapsed = elapsedSince(subagent.startedAt, subagent.endedAt ?? now)
-                                return (
-                                    <div key={subagent.id} className="min-w-0 text-sm">
-                                        <div className="flex min-w-0 items-baseline gap-1.5">
-                                            <span className={`shrink-0 text-xs ${subagentTone(subagent.state)}`}>●</span>
-                                            <span className="min-w-0 break-words text-[var(--app-fg)]">{subagent.title}</span>
-                                            <span className={`ml-auto shrink-0 text-xs ${subagentTone(subagent.state)}`}>
-                                                {t(`session.status.subagent.${subagent.state}`)}
-                                                {elapsed ? ` · ${elapsed}` : ''}
+        <Popover.Root>
+            <Popover.Trigger asChild>
+                <button
+                    type="button"
+                    data-testid="session-status-trigger"
+                    aria-label={t('session.status.title')}
+                    className="mx-3 mt-3 flex min-w-0 max-w-[calc(100%-1.5rem)] cursor-pointer items-center gap-2 rounded-md border border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-3 py-2 text-left text-xs text-[var(--app-fg)] transition-colors hover:bg-[var(--app-hover-bg)]"
+                >
+                    <span className="min-w-0 truncate font-medium">{summaryText || t('session.status.title')}</span>
+                    <span className="ml-auto shrink-0 text-[10px] text-[var(--app-hint)]" aria-hidden="true">▾</span>
+                </button>
+            </Popover.Trigger>
+            <Popover.Portal>
+                <Popover.Content
+                    side="bottom"
+                    align="start"
+                    sideOffset={6}
+                    collisionPadding={8}
+                    className="z-50 max-h-[min(65dvh,30rem)] w-[min(28rem,calc(100vw-1rem))] overflow-y-auto rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] p-3 text-xs shadow-lg"
+                >
+                    <div className="flex flex-col gap-3">
+                        <Section title={t('session.status.title')}>
+                            <div className="break-words text-sm text-[var(--app-fg)]">{summaryText}</div>
+                            {activeNotices.length > 0 ? (
+                                <div className="mt-1.5 flex flex-col gap-1">
+                                    {activeNotices.map((notice, index) => (
+                                        <div key={notice.noticeId ?? `${notice.code ?? 'notice'}-${index}`} className="text-[11px] text-[var(--app-hint)]">
+                                            <span className={notice.severity === 'error' || notice.severity === 'critical' ? 'text-red-600' : 'text-amber-600'}>
+                                                {notice.title ?? notice.code ?? 'notice'}
                                             </span>
+                                            {notice.message ? ` — ${notice.message}` : ''}
                                         </div>
-                                        {subagent.detail ? (
-                                            <div className="ml-3.5 break-words text-xs text-[var(--app-hint)]">{subagent.detail}</div>
-                                        ) : null}
-                                    </div>
-                                )
-                            })}
-                        </div>
-                    </Section>
-                ) : null}
+                                    ))}
+                                </div>
+                            ) : null}
+                        </Section>
 
-                {data.terminals.length > 0 ? (
-                    <Section title={t('session.status.terminals')}>
-                        <div className="flex flex-col gap-1.5">
-                            {data.terminals.map((terminal) => {
-                                const elapsed = elapsedSince(terminal.startedAt, now)
-                                return (
-                                    <div key={terminal.id} className="min-w-0">
-                                        <code className="block overflow-hidden text-ellipsis whitespace-nowrap text-xs text-[var(--app-fg)]" title={terminal.command}>
-                                            {terminal.command}
-                                        </code>
-                                        {(terminal.cwd || elapsed) ? (
-                                            <div className="overflow-hidden text-ellipsis whitespace-nowrap text-[11px] text-[var(--app-hint)]">
-                                                {[terminal.cwd, elapsed].filter(Boolean).join(' · ')}
+                        {status.goal ? (
+                            <Section title={t('session.status.goal')}>
+                                <div className="break-words text-sm text-[var(--app-fg)]">
+                                    {String((status.goal as { objective?: unknown }).objective ?? '')}
+                                </div>
+                                <div className="mt-0.5 text-xs text-[var(--app-hint)]">
+                                    {String((status.goal as { status?: unknown }).status ?? '')}
+                                    {typeof (status.goal as { timeUsedSeconds?: unknown }).timeUsedSeconds === 'number' && (status.goal as { timeUsedSeconds: number }).timeUsedSeconds > 0
+                                        ? ` · ${formatDuration((status.goal as { timeUsedSeconds: number }).timeUsedSeconds * 1000)}`
+                                        : ''}
+                                </div>
+                            </Section>
+                        ) : null}
+
+                        {planEntries.length > 0 ? (
+                            <Section title={`${t('session.status.tasks')} · ${planEntries.filter((entry) => entry.status === 'completed').length}/${planEntries.length}`}>
+                                <ChecklistList items={planEntries.map((entry, index) => ({
+                                    id: entry.id || `plan-${index}`,
+                                    text: entry.content ?? '',
+                                    status: (entry.status === 'completed' || entry.status === 'in_progress') ? entry.status : 'pending',
+                                }))} />
+                            </Section>
+                        ) : null}
+
+                        {subagents.length > 0 ? (
+                            <Section title={t('session.status.subagents')}>
+                                <div className="flex flex-col gap-1.5">
+                                    {subagents.map((item) => (
+                                        <ActivityRow key={`subagent-${item.id}`} item={item} now={now} />
+                                    ))}
+                                </div>
+                            </Section>
+                        ) : null}
+
+                        {liveBackground.length > 0 || terminalBackground.length > 0 ? (
+                            <Section title={t('session.status.terminals')}>
+                                <div className="flex flex-col gap-1.5">
+                                    {liveBackground.map((item) => (
+                                        <ActivityRow key={`bg-${item.id}`} item={item} now={now} />
+                                    ))}
+                                </div>
+                                {terminalBackground.length > 0 ? (
+                                    <details className="mt-1.5">
+                                        <summary className="cursor-pointer text-[11px] text-[var(--app-hint)]">
+                                            {t('session.status.completed')} ({terminalBackground.length})
+                                        </summary>
+                                        <div className="mt-1 flex flex-col gap-1.5 opacity-70">
+                                            {terminalBackground.slice(0, 8).map((item) => (
+                                                <ActivityRow key={`bg-done-${item.id}`} item={item} now={now} />
+                                            ))}
+                                        </div>
+                                    </details>
+                                ) : null}
+                            </Section>
+                        ) : null}
+
+                        {workflows.length > 0 ? (
+                            <Section title={t('session.status.workflows')}>
+                                <div className="flex flex-col gap-1.5">
+                                    {workflows.map((item) => (
+                                        <ActivityRow key={`wf-${item.id}`} item={item} now={now} />
+                                    ))}
+                                </div>
+                            </Section>
+                        ) : null}
+
+                        {waiting && ((waiting.permissions?.length ?? 0) > 0 || (waiting.questions?.length ?? 0) > 0 || waiting.promptWait?.waiting) ? (
+                            <Section title={t('session.status.waiting')}>
+                                <div className="flex flex-col gap-1 text-xs text-[var(--app-fg)]">
+                                    {(waiting.permissions ?? []).map((permission, index) => {
+                                        const record = permission as { title?: string; kind?: string }
+                                        return (
+                                            <div key={`permission-${index}`} className="break-words">
+                                                {record.title ?? record.kind ?? 'permission'}
                                             </div>
-                                        ) : null}
-                                    </div>
-                                )
-                            })}
-                        </div>
-                    </Section>
-                ) : null}
-            </div>
-        </details>
+                                        )
+                                    })}
+                                    {(waiting.questions ?? []).map((question, index) => {
+                                        const record = question as { title?: string; prompt?: string }
+                                        return (
+                                            <div key={`question-${index}`} className="break-words">
+                                                {record.title ?? record.prompt ?? 'question'}
+                                            </div>
+                                        )
+                                    })}
+                                    {waiting.promptWait?.waiting ? (
+                                        <div className="break-words text-[var(--app-hint)]">
+                                            {t('session.status.promptWait.reason', {
+                                                reason: waiting.promptWait.reason ?? '',
+                                            })}
+                                        </div>
+                                    ) : null}
+                                </div>
+                            </Section>
+                        ) : null}
+
+                        {(status.scheduledTasks?.length ?? 0) > 0 ? (
+                            <Section title={t('session.status.scheduled')}>
+                                <div className="flex flex-col gap-1 text-xs text-[var(--app-fg)]">
+                                    {(status.scheduledTasks ?? []).map((task, index) => (
+                                        <div key={task.taskId ?? `task-${index}`} className="flex items-baseline gap-2">
+                                            <span className="min-w-0 break-words">{task.title ?? task.taskId}</span>
+                                            <span className="ml-auto shrink-0 text-[11px] text-[var(--app-hint)]">{task.status ?? ''}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                            </Section>
+                        ) : null}
+                    </div>
+                </Popover.Content>
+            </Popover.Portal>
+        </Popover.Root>
     )
 }

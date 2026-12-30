@@ -278,6 +278,7 @@ async fn acp_adapter_emits_expected_event_sequence() {
             num_turns,
             duration_ms,
             error,
+            ..
         } => {
             assert_eq!(outcome, "completed");
             assert_eq!(stop_reason.as_deref(), Some("end_turn"));

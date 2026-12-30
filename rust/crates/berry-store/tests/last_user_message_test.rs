@@ -116,6 +116,14 @@ async fn only_user_messages_move_the_clock_and_never_backwards() {
         },
         BerryEventPayload::SessionTitleChanged {
             title: "renamed".into(),
+
+            previous_title: None,
+            actor: None,
+            reason: None,
+            cleared: None,
+            applied: None,
+            locked: None,
+            rename_id: None,
         },
     ]
     .into_iter()
@@ -170,6 +178,14 @@ async fn fork_carries_the_copied_users_clock_and_rewind_keeps_it() {
                 Channel::State,
                 BerryEventPayload::SessionTitleChanged {
                     title: "src".into(),
+
+                    previous_title: None,
+                    actor: None,
+                    reason: None,
+                    cleared: None,
+                    applied: None,
+                    locked: None,
+                    rename_id: None,
                 },
             ),
         )

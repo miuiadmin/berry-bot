@@ -2036,6 +2036,7 @@ mod tests {
             BerryEventPayload::CompactionSummary {
                 compaction_id,
                 summary,
+                ..
             } => {
                 assert_eq!(compaction_id.as_deref(), Some("v2-m6"));
                 assert_eq!(summary, "Native summary");
@@ -2046,6 +2047,7 @@ mod tests {
             BerryEventPayload::CompactionFailed {
                 compaction_id,
                 error,
+                ..
             } => {
                 assert_eq!(compaction_id.as_deref(), Some("v2-m7"));
                 assert_eq!(error, "boom");
@@ -2491,6 +2493,7 @@ mod tests {
             BerryEventPayload::CompactionSummary {
                 compaction_id,
                 summary,
+                ..
             } => {
                 assert_eq!(compaction_id.as_deref(), Some("mu"));
                 assert_eq!(summary, "First\n\nSecond");
@@ -2509,6 +2512,7 @@ mod tests {
             BerryEventPayload::CompactionFailed {
                 compaction_id,
                 error,
+                ..
             } => {
                 assert_eq!(compaction_id.as_deref(), Some("mu2"));
                 assert_eq!(error, "interrupted");

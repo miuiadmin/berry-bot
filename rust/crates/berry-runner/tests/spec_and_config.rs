@@ -493,6 +493,11 @@ fn default_channel_mapping() {
         num_turns: None,
         duration_ms: None,
         error: None,
+
+        error_id: None,
+        error_kind: None,
+        exit_code: None,
+        signal: None,
     };
     assert_eq!(default_channel(&turn), berry_protocol::Channel::State);
     let mode = BerryEventPayload::SessionModeChanged {

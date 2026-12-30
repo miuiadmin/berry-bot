@@ -251,6 +251,7 @@ async fn pi_adapter_runs_mock_end_to_end() {
             num_turns,
             duration_ms,
             error,
+            ..
         } => {
             assert_eq!(outcome, "completed");
             assert_eq!(stop_reason.as_deref(), Some("stop"));

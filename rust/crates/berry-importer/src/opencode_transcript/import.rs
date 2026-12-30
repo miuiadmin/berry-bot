@@ -167,6 +167,14 @@ impl OpencodeBuilder {
                         BerryEventPayload::CompactionFailed {
                             compaction_id: Some(parent.to_string()),
                             error,
+                            trigger: None,
+                            error_kind: None,
+                            error_id: None,
+                            tokens_before: None,
+                            model: None,
+                            provider: None,
+                            retryable: None,
+                            source_command_id: None,
                         },
                         None,
                     );
@@ -181,6 +189,13 @@ impl OpencodeBuilder {
                             BerryEventPayload::CompactionSummary {
                                 compaction_id: Some(parent.to_string()),
                                 summary,
+                                model: None,
+                                provider: None,
+                                usage: None,
+                                max_tokens: None,
+                                shadowed_range: None,
+                                shadowed_seqs: None,
+                                source_command_id: None,
                             },
                             None,
                         );
@@ -600,6 +615,10 @@ impl OpencodeBuilder {
                         compaction_id: Some(row_id.to_string()),
                         trigger: reason,
                         tokens_before: None,
+                        context_window: None,
+                        model: None,
+                        provider: None,
+                        source_command_id: None,
                     },
                     None,
                 );
@@ -617,6 +636,13 @@ impl OpencodeBuilder {
                     BerryEventPayload::CompactionSummary {
                         compaction_id: Some(row_id.to_string()),
                         summary: summary.to_string(),
+                        model: None,
+                        provider: None,
+                        usage: None,
+                        max_tokens: None,
+                        shadowed_range: None,
+                        shadowed_seqs: None,
+                        source_command_id: None,
                     },
                     None,
                 );
@@ -632,6 +658,14 @@ impl OpencodeBuilder {
                     BerryEventPayload::CompactionFailed {
                         compaction_id: Some(row_id.to_string()),
                         error,
+                        trigger: None,
+                        error_kind: None,
+                        error_id: None,
+                        tokens_before: None,
+                        model: None,
+                        provider: None,
+                        retryable: None,
+                        source_command_id: None,
                     },
                     None,
                 );

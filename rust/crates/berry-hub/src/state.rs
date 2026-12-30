@@ -888,6 +888,8 @@ pub fn spawn_background_tasks(state: &AppState) {
     }
     // Offline runners, prompts nobody took, unpaired turns, event lag, 5xx.
     crate::alerts::spawn(state.clone());
+    // Unified derived-notice outbox worker (W5-6 E3).
+    crate::notice_planner::spawn_worker(state.clone());
 }
 
 /// A prompt row that reads `queued` with no row in the durable queue will

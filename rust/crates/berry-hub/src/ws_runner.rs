@@ -1262,6 +1262,7 @@ async fn handle_events(
             accepted += 1;
             broadcast_event(state, &session_id, &outcome.event).await;
             project_event(state, &session_id, &outcome.event).await;
+            crate::notice_planner::enqueue_for_event(state, &outcome.event).await;
             // Outbound notifications are best-effort and detached:
             // never block persistence, the runner response or the
             // active-turn transition below. Only newly accepted runner

@@ -25,6 +25,7 @@
 //! tests can exercise concrete notification shapes without a Codex binary.
 pub mod launch;
 pub mod parse;
+mod transitions;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -326,6 +327,21 @@ fn codex_error_record(
         .or_else(|| params.get("misalignment").cloned());
     record.will_retry = get_bool(params, &["willRetry", "will_retry"])
         .or_else(|| error_obj.and_then(|e| get_bool(e, &["willRetry", "will_retry"])));
+    // Re-classify after the structured fields are known (http status,
+    // codexErrorInfo variant, error code).
+    record.kind = crate::diag::classify_error_kind_v2(
+        &record.message,
+        record.code.as_deref(),
+        record.http_status_code,
+        record.origin.as_deref(),
+        Some("provider"),
+    )
+    .to_string();
+    record.model = state.model.clone();
+    record.native_code = record.code.clone();
+    record.native_origin = record.origin.clone();
+    record.phase = Some("generating_text".into());
+    record.scope = Some("turn".into());
     record.native_info = info.cloned();
     record
 }

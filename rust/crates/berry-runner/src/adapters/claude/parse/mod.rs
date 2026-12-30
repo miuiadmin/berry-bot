@@ -581,14 +581,24 @@ pub(crate) fn parse_claude_model_usage(value: Option<&Value>) -> Vec<ModelUsageR
     out
 }
 
-pub(crate) fn classify_claude_result_error(message: &str, code: Option<&str>) -> &'static str {
+pub(crate) fn classify_claude_result_error(
+    message: &str,
+    code: Option<&str>,
+    http_status: Option<i64>,
+) -> &'static str {
     match code {
         Some("error_max_turns") | Some("max_turns") => "max_turns",
         Some("error_max_budget_usd") | Some("max_budget") => "max_budget",
         Some("error_max_structured_output_retries") => "structured_output",
         Some("error_during_execution") => "execution_error",
         Some("prompt_too_long") => "context_length",
-        other => crate::diag::classify_error_kind(message, other),
+        other => crate::diag::classify_error_kind_v2(
+            message,
+            other,
+            http_status,
+            other,
+            Some("provider"),
+        ),
     }
 }
 

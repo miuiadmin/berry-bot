@@ -668,7 +668,7 @@ fn usage_error_and_turn_completion_fixture() {
     assert_eq!(error_events.len(), 1);
     match &error_events[0].payload {
         BerryEventPayload::ErrorOccurred { error } => {
-            assert_eq!(error.kind, "provider_error");
+            assert_eq!(error.kind, "policy_blocked");
             assert_eq!(error.id, "err-turn_1");
             assert_eq!(
                 error.message,

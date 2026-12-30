@@ -8,12 +8,16 @@
 
 pub mod effects;
 pub mod handshake;
+pub mod notice;
+pub mod status;
 pub mod turn;
 
 pub use effects::{DomainEffect, OutboxIntent, SessionCheckpoint, fold_delta};
 pub use handshake::{
     HandshakeAction, HandshakeEvent, HandshakeState, ResumePromptRef, transition_handshake,
 };
+pub use notice::NoticeState;
+pub use status::{SessionStatusState, background_phase, is_mirrored_background};
 pub use turn::{
     CommutativeTurnEndReading, TurnActivityAxes, TurnLifecycle, TurnOutcome, TurnPhase,
 };

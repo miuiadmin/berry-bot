@@ -3,9 +3,9 @@
 //! the live state).
 
 use berry_protocol::{
-    BackgroundTaskRecord, CommandRunRecord, EventCursor, GoalRecord, PermissionRequestRecord,
-    PlanRecord, QuestionRecord, SessionCatalogRecord, SessionConfigRecord, SubagentRecord,
-    ToolCallRecord, UsageRecord, WorkflowRecord,
+    BackgroundTaskRecord, CommandRunRecord, EventCursor, GoalRecord, NoticeRecord,
+    PermissionRequestRecord, PlanRecord, QuestionRecord, SessionCatalogRecord, SessionConfigRecord,
+    SessionStatus, SubagentRecord, ToolCallRecord, UsageRecord, WorkflowRecord,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -100,6 +100,13 @@ pub struct SessionView {
     pub images: Vec<ImageArtifact>,
     #[serde(default)]
     pub diffs: Vec<DiffArtifact>,
+    /// Unified derived session status (W5-6): summary line, counts, active
+    /// items, waiting and active notices.
+    #[serde(default)]
+    pub status: SessionStatus,
+    /// Unified derived notice records (W5-6) in chronological order.
+    #[serde(default)]
+    pub notice_records: Vec<NoticeRecord>,
 }
 
 /// Full client snapshot handed to UI shells / FFI: connection state plus one
@@ -195,6 +202,16 @@ impl SessionState {
             waiting: self.waiting.clone(),
             images: self.images.clone(),
             diffs: self.diffs.clone(),
+            status: self.status_state.snapshot(),
+            notice_records: {
+                let mut records = self.status_state.notices.all_records();
+                records.sort_by(|a, b| {
+                    a.created_at
+                        .cmp(&b.created_at)
+                        .then_with(|| a.notice_id.cmp(&b.notice_id))
+                });
+                records
+            },
         }
     }
 }

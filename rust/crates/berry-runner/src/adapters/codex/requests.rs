@@ -338,6 +338,10 @@ pub(super) fn parse_codex_notification_inner(
                                 compaction_id: Some(compaction_id.clone()),
                                 trigger: None,
                                 tokens_before: None,
+                                context_window: None,
+                                model: None,
+                                provider: None,
+                                source_command_id: None,
                             },
                             Some(&compaction_id),
                         ));
@@ -375,98 +379,8 @@ pub(super) fn parse_codex_notification_inner(
             apply_scope(state, params);
             handle_terminal_interaction(params, state)
         }
-        "thread/name/updated" => {
-            apply_scope(state, params);
-            get_str(params, &["threadName", "name", "title"])
-                .filter(|title| !title.trim().is_empty())
-                .map(|title| {
-                    vec![make_event(
-                        state,
-                        BerryEventPayload::SessionTitleChanged { title },
-                        None,
-                    )]
-                })
-                .unwrap_or_default()
-        }
-        "thread/settings/updated" => {
-            apply_scope(state, params);
-            let settings = params
-                .get("threadSettings")
-                .filter(|v| v.is_object())
-                .unwrap_or(params);
-            let mut config = berry_protocol::SessionConfigRecord {
-                reason: Some("settings".to_string()),
-                ..Default::default()
-            };
-            if let Some(model) = get_str(settings, &["model"]) {
-                config.model = Some(model);
-            }
-            if let Some(effort) = get_str(settings, &["effort", "reasoningEffort"]) {
-                config.reasoning_effort = Some(effort);
-            }
-            if let Some(provider) = get_str(settings, &["modelProvider", "provider"]) {
-                config.provider = Some(provider);
-            }
-            if let Some(cwd) = get_str(settings, &["cwd"]) {
-                config.cwd = Some(cwd);
-            }
-            let collaboration = settings
-                .get("collaborationMode")
-                .or_else(|| settings.get("collaboration_mode"));
-            let interaction_mode = match collaboration {
-                Some(Value::String(mode)) if !mode.is_empty() => Some(mode.clone()),
-                Some(value) if value.is_object() => get_str(value, &["mode"]),
-                _ => None,
-            };
-            if let Some(mode) = interaction_mode {
-                config.interaction_mode = Some(mode);
-            }
-            match settings
-                .get("approvalPolicy")
-                .or_else(|| settings.get("approval_policy"))
-            {
-                Some(Value::String(policy)) if !policy.is_empty() => {
-                    config.approval_policy = Some(policy.clone());
-                }
-                Some(value) if !value.is_null() => {
-                    config
-                        .extra
-                        .insert("approvalPolicy".to_string(), value.clone());
-                }
-                _ => {}
-            }
-            if let Some(reviewer) = get_str(settings, &["approvalsReviewer", "approvals_reviewer"])
-            {
-                config
-                    .extra
-                    .insert("approvalsReviewer".to_string(), json!(reviewer));
-            }
-            if let Some(sandbox) = settings
-                .get("sandboxPolicy")
-                .or_else(|| settings.get("sandbox_policy"))
-            {
-                config.sandbox_mode = sandbox
-                    .as_str()
-                    .map(String::from)
-                    .or_else(|| get_str(sandbox, &["type"]));
-            }
-            if config.model.is_some()
-                || config.reasoning_effort.is_some()
-                || config.provider.is_some()
-                || config.interaction_mode.is_some()
-                || config.approval_policy.is_some()
-                || config.sandbox_mode.is_some()
-                || !config.extra.is_empty()
-            {
-                vec![make_event(
-                    state,
-                    BerryEventPayload::SessionConfigChanged { config },
-                    None,
-                )]
-            } else {
-                vec![]
-            }
-        }
+        "thread/name/updated" => transitions::thread_name_updated(state, params),
+        "thread/settings/updated" => transitions::thread_settings_updated(state, params),
         "thread/status/changed" => {
             apply_scope(state, params);
             let status = params
@@ -541,40 +455,7 @@ pub(super) fn parse_codex_notification_inner(
         | "skills/changed"
         | "subagent/started"
         | "subagent/completed" => codex_lifecycle_notice(method, params, state),
-        "model/rerouted" => {
-            apply_scope(state, params);
-            let from_model = get_str(params, &["fromModel", "from_model"]);
-            let to_model = get_str(params, &["toModel", "to_model"]);
-            if let Some(to) = to_model.as_ref() {
-                state.model = Some(to.clone());
-            }
-            let config = berry_protocol::SessionConfigRecord {
-                model: to_model.clone(),
-                previous_model: from_model.clone(),
-                reason: Some("rerouted".to_string()),
-                ..Default::default()
-            };
-            let mut out = vec![make_event(
-                state,
-                BerryEventPayload::SessionConfigChanged { config },
-                None,
-            )];
-            out.push(make_event(
-                state,
-                BerryEventPayload::Notice {
-                    severity: Some("info".to_string()),
-                    title: Some("Model rerouted".to_string()),
-                    description: None,
-                    message: get_str(params, &["reason"]),
-                    code: Some("model_rerouted".to_string()),
-                    source: Some("codex".to_string()),
-                    data: Some(params.clone()),
-                    in_transcript: None,
-                },
-                None,
-            ));
-            out
-        }
+        "model/rerouted" => transitions::model_rerouted(state, params),
         "thread/archived" | "thread/unarchived" | "thread/deleted" | "thread/closed"
         | "thread/reverted" => {
             apply_scope(state, params);

@@ -185,6 +185,12 @@ async fn list_sessions(
         .await
         .unwrap_or_default();
     let active_turns = state.active_turns.read().await.clone();
+    let status_ids: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
+    let status_summaries = state
+        .store
+        .session_status_summaries(&status_ids)
+        .await
+        .unwrap_or_default();
     let mut sessions = Vec::with_capacity(rows.len());
     for row in &rows {
         // A row of the list leaves out what only the session's page reads.
@@ -195,6 +201,7 @@ async fn list_sessions(
             unread_content_count(&state, &row.id, row.epoch, row.transcript_seq, last_read).await;
         apply_read_fields(&mut dto, row.epoch, read, unread);
         apply_active_turn(&mut dto, active_turns.get(&row.id));
+        dto.status_summary = status_summaries.get(&row.id).cloned();
         runners.decorate(&mut dto, row);
         if let Some(summary) = task_summaries.iter().find(|s| s.session_id == row.id) {
             dto.active_task_count = Some(summary.active_count);
@@ -375,6 +382,13 @@ pub(crate) async fn decorate_session_dto_for_caller(
     apply_read_fields(&mut dto, row.epoch, read.as_ref(), unread);
     let active = state.active_turns.read().await.get(&row.id).cloned();
     apply_active_turn(&mut dto, active.as_ref());
+    dto.status_summary = state
+        .store
+        .get_session_state(&row.id)
+        .await
+        .ok()
+        .flatten()
+        .map(|projection| berry_store::status_summary(&projection));
     crate::availability::MachineDirectory::snapshot(state)
         .await
         .decorate(&mut dto, row);
@@ -467,6 +481,13 @@ pub(crate) async fn append_title_changed_event(
         &state.gen_id("title"),
         BerryEventPayload::SessionTitleChanged {
             title: title.to_string(),
+            previous_title: None,
+            actor: Some("hub_auto".into()),
+            reason: Some("auto_title".into()),
+            cleared: Some(title.is_empty()),
+            applied: Some(true),
+            locked: Some(false),
+            rename_id: Some(state.gen_id("rename")),
         },
         Channel::State,
     );
@@ -550,10 +571,20 @@ async fn patch_session(
         }
     }
     let now = now_ms();
+    let previous_title = existing.title.clone();
+    let previous_model = existing.model.clone();
+    let previous_source_id = existing
+        .metadata
+        .as_ref()
+        .and_then(|metadata| metadata.get("modelSourceId"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let mut manual_title_event: Option<String> = None;
 
-    // Manual rename / clear updates the session row directly (no event is
-    // appended; the response carries the updated SessionDto). Non-empty sets
-    // the title and locks it; empty clears it and releases the lock.
+    // Manual rename / clear: the row update below is mirrored by a
+    // session.title.changed event (W5-6) so every surface and the event log
+    // agree on the title and its lock state. Non-empty sets the title and
+    // locks it; empty clears it and releases the lock.
     if let Some(raw) = &req.title {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
@@ -569,6 +600,7 @@ async fn patch_session(
                 .await
                 .map_err(ApiError::from_store)?;
         }
+        manual_title_event = Some(trimmed.to_string());
     }
     // After the title, so a caller that sends both ends with the lock it asked for.
     if let Some(locked) = req.title_locked {
@@ -587,6 +619,7 @@ async fn patch_session(
             .await
             .map_err(ApiError::from_store)?;
     }
+    let mut manual_model_event: Option<String> = None;
     if let Some(model) = &req.model {
         sqlx::query("UPDATE sessions SET model = ?, updated_at = ? WHERE id = ?")
             .bind(model)
@@ -595,6 +628,12 @@ async fn patch_session(
             .execute(state.store.pool())
             .await
             .map_err(ApiError::from_db)?;
+        let trimmed = model.trim();
+        manual_model_event = Some(if trimmed.is_empty() {
+            "default".to_string()
+        } else {
+            trimmed.to_string()
+        });
     }
     if let Some(agent) = &req.agent {
         // T1-4: keep bot home chats aligned with BOT_AGENT_FLAVORS so PATCH
@@ -699,6 +738,39 @@ async fn patch_session(
             .map_err(ApiError::from_store)?;
     }
     let row = fetch_session_for_caller(&state, &caller, &id).await?;
+    if let Some(new_title) = manual_title_event
+        && previous_title.as_deref().unwrap_or("") != new_title
+    {
+        if let Err(err) = crate::session_events::emit_title_changed(
+            &state,
+            &id,
+            &new_title,
+            previous_title.as_deref(),
+            "user",
+        )
+        .await
+        {
+            tracing::warn!(error = ?err, session_id = %id, "failed to append manual title event");
+        }
+    }
+    if let Some(new_model) = manual_model_event
+        && previous_model.as_deref().unwrap_or("default") != new_model
+    {
+        let transition = crate::session_events::user_model_transition(
+            &id,
+            previous_model.as_deref(),
+            Some(new_model.as_str()),
+            previous_source_id.as_deref(),
+            None,
+            &state.gen_id("model"),
+            "applied",
+        );
+        if let Err(err) =
+            crate::session_events::emit_model_transition(&state, &id, transition).await
+        {
+            tracing::warn!(error = ?err, session_id = %id, "failed to append PATCH model event");
+        }
+    }
     let dto = decorate_session_dto_for_caller(&state, &caller, &row).await?;
     crate::list_changes::note(&state, &row.namespace, &row.id, "session").await;
     Ok(Json(json!({"session": dto})))

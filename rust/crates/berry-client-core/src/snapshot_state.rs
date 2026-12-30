@@ -412,6 +412,7 @@ impl SessionState {
             self.prompts
                 .insert(entry.key.clone(), entry.to_prompt_state());
         }
+        self.rebuild_status_state();
     }
 }
 

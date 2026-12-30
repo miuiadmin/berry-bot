@@ -588,12 +588,15 @@ fn fail_pi_turn(state: &mut PiTurnState, message: &str) -> Vec<AdapterEvent> {
         return vec![];
     }
     state.error_emitted = true;
+    let kind = crate::diag::classify_error_kind_v2(message, None, None, None, None);
     vec![AdapterEvent::new(BerryEventPayload::ErrorOccurred {
         error: ErrorRecord {
             id: format!("err-{}", state.turn_id),
-            kind: "provider_error".into(),
+            kind: kind.to_string(),
             message: message.to_string(),
             retryable: Some(false),
+            model: state.model.clone(),
+            scope: Some("turn".into()),
             ..Default::default()
         },
     })]
@@ -926,6 +929,11 @@ fn handle_compaction_start(event: &Value, state: &mut PiTurnState) -> Vec<Adapte
             compaction_id: Some(id.clone()),
             trigger: Some(reason),
             tokens_before: None,
+
+            context_window: None,
+            model: None,
+            provider: None,
+            source_command_id: None,
         })
         .with_item(id),
     ]
@@ -1202,6 +1210,13 @@ pub fn parse_pi_event(event: &Value, state: &mut PiTurnState) -> Vec<AdapterEven
         "session_info_changed" => match get_str(event, &["name", "title"]) {
             Some(title) => vec![AdapterEvent::new(BerryEventPayload::SessionTitleChanged {
                 title,
+                previous_title: None,
+                actor: None,
+                reason: None,
+                cleared: None,
+                applied: None,
+                locked: None,
+                rename_id: None,
             })],
             None => vec![],
         },
@@ -1234,6 +1249,15 @@ pub fn flush_pi_turn(state: &mut PiTurnState) -> Vec<AdapterEvent> {
             AdapterEvent::new(BerryEventPayload::CompactionFailed {
                 compaction_id: Some(id.clone()),
                 error: "turn ended before compaction completed".into(),
+
+                trigger: None,
+                error_kind: None,
+                error_id: None,
+                tokens_before: None,
+                model: None,
+                provider: None,
+                retryable: None,
+                source_command_id: None,
             })
             .with_item(id),
         );

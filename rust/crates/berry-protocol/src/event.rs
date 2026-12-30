@@ -221,6 +221,14 @@ pub enum BerryEventPayload {
         duration_ms: Option<i64>,
         #[serde(default)]
         error: Option<String>,
+        #[serde(default)]
+        error_id: Option<String>,
+        #[serde(default)]
+        error_kind: Option<String>,
+        #[serde(default)]
+        exit_code: Option<i64>,
+        #[serde(default)]
+        signal: Option<String>,
     },
     #[serde(rename = "session.state.changed")]
     SessionStateChanged { state: String },
@@ -237,12 +245,37 @@ pub enum BerryEventPayload {
     /// mode, cwd, provider, ... A partial snapshot; absent fields are unchanged.
     #[serde(rename = "session.config.changed")]
     SessionConfigChanged { config: SessionConfigRecord },
+    /// Authoritative model-route transition: from -> to, cause, reason, and
+    /// (when error-driven) the triggering error chain. Additive v1 payload;
+    /// old readers decode it as `Unknown`.
+    #[serde(rename = "session.model.changed")]
+    SessionModelChanged { transition: ModelTransitionRecord },
+    /// Agent process/host lifecycle (exit, crash, blocked, unavailable,
+    /// recovery). Additive v1 payload.
+    #[serde(rename = "agent.status.changed")]
+    AgentStatusChanged { status: AgentStatusRecord },
     /// The agent's currently available commands, tools, skills, subagents,
     /// MCP servers and models.
     #[serde(rename = "session.commands.changed")]
     SessionCommandsChanged { catalog: SessionCatalogRecord },
     #[serde(rename = "session.title.changed")]
-    SessionTitleChanged { title: String },
+    SessionTitleChanged {
+        title: String,
+        #[serde(default)]
+        previous_title: Option<String>,
+        #[serde(default)]
+        actor: Option<String>,
+        #[serde(default)]
+        reason: Option<String>,
+        #[serde(default)]
+        cleared: Option<bool>,
+        #[serde(default)]
+        applied: Option<bool>,
+        #[serde(default)]
+        locked: Option<bool>,
+        #[serde(default)]
+        rename_id: Option<String>,
+    },
     /// A slash/host command started running (`/compact`, `/plan`, DSH
     /// `command/run`, Claude local command, ...).
     #[serde(rename = "command.started")]
@@ -518,12 +551,34 @@ pub enum BerryEventPayload {
         trigger: Option<String>,
         #[serde(default)]
         tokens_before: Option<i64>,
+        #[serde(default)]
+        context_window: Option<i64>,
+        #[serde(default)]
+        model: Option<String>,
+        #[serde(default)]
+        provider: Option<String>,
+        #[serde(default)]
+        source_command_id: Option<String>,
     },
     #[serde(rename = "context.compaction.summary")]
     CompactionSummary {
         #[serde(default)]
         compaction_id: Option<String>,
         summary: String,
+        #[serde(default)]
+        model: Option<String>,
+        #[serde(default)]
+        provider: Option<String>,
+        #[serde(default)]
+        usage: Option<serde_json::Value>,
+        #[serde(default)]
+        max_tokens: Option<i64>,
+        #[serde(default)]
+        shadowed_range: Option<serde_json::Value>,
+        #[serde(default)]
+        shadowed_seqs: Option<Vec<i64>>,
+        #[serde(default)]
+        source_command_id: Option<String>,
     },
     #[serde(rename = "context.compaction.completed")]
     CompactionCompleted {
@@ -537,12 +592,42 @@ pub enum BerryEventPayload {
         trigger: Option<String>,
         #[serde(default)]
         duration_ms: Option<i64>,
+        #[serde(default)]
+        context_window: Option<i64>,
+        #[serde(default)]
+        model: Option<String>,
+        #[serde(default)]
+        provider: Option<String>,
+        #[serde(default)]
+        summary_model: Option<String>,
+        #[serde(default)]
+        summary_provider: Option<String>,
+        #[serde(default)]
+        usage: Option<serde_json::Value>,
+        #[serde(default)]
+        source_command_id: Option<String>,
     },
     #[serde(rename = "context.compaction.failed")]
     CompactionFailed {
         #[serde(default)]
         compaction_id: Option<String>,
         error: String,
+        #[serde(default)]
+        trigger: Option<String>,
+        #[serde(default)]
+        error_kind: Option<String>,
+        #[serde(default)]
+        error_id: Option<String>,
+        #[serde(default)]
+        tokens_before: Option<i64>,
+        #[serde(default)]
+        model: Option<String>,
+        #[serde(default)]
+        provider: Option<String>,
+        #[serde(default)]
+        retryable: Option<bool>,
+        #[serde(default)]
+        source_command_id: Option<String>,
     },
 
     // ---- artifacts -------------------------------------------------------
@@ -673,6 +758,8 @@ impl BerryEventPayload {
             SessionStateChanged { .. } => "session.state.changed",
             SessionModeChanged { .. } => "session.mode.changed",
             SessionConfigChanged { .. } => "session.config.changed",
+            SessionModelChanged { .. } => "session.model.changed",
+            AgentStatusChanged { .. } => "agent.status.changed",
             SessionCommandsChanged { .. } => "session.commands.changed",
             SessionTitleChanged { .. } => "session.title.changed",
             CommandStarted { .. } => "command.started",
@@ -804,6 +891,8 @@ impl BerryEventPayload {
             | SessionStateChanged { .. }
             | SessionModeChanged { .. }
             | SessionConfigChanged { .. }
+            | SessionModelChanged { .. }
+            | AgentStatusChanged { .. }
             | SessionCommandsChanged { .. }
             | SessionTitleChanged { .. }
             | CommandStarted { .. }
@@ -841,6 +930,10 @@ impl BerryEventPayload {
     pub fn durable_while_idle(&self) -> bool {
         let kind = self.type_name();
         matches!(self, BerryEventPayload::Notice { .. })
+            || kind.starts_with("error.")
+            || kind.starts_with("turn.")
+            || kind == "session.model.changed"
+            || kind == "agent.status.changed"
             || kind.starts_with("background.")
             || kind.starts_with("context.compaction.")
             || kind.starts_with("subagent.")
@@ -913,6 +1006,7 @@ impl BerryEventPayload {
             | WorkflowFailed { workflow }
             | WorkflowCancelled { workflow } => Some(workflow.workflow_id.as_str()),
             WorkflowRemoved { workflow_id } => Some(workflow_id.as_str()),
+            SessionModelChanged { transition } => Some(transition.switch_id.as_str()),
             BackgroundStarted { task }
             | BackgroundUpdated { task }
             | BackgroundFinished { task }
@@ -1011,6 +1105,10 @@ mod tests {
                 num_turns: Some(3),
                 duration_ms: Some(1234),
                 error: None,
+                error_id: None,
+                error_kind: None,
+                exit_code: None,
+                signal: None,
             },
             BerryEventPayload::ToolStarted {
                 tool: ToolCallRecord {

@@ -178,11 +178,13 @@ fn spawn_writer(mut stdin: ChildStdin, mut rx: mpsc::UnboundedReceiver<String>) 
 }
 
 fn emit_error(events: &crate::adapter::EventSink, turn_id: &str, message: &str) {
+    let kind = crate::diag::classify_error_kind_v2(message, None, None, None, None);
     let _ = events.send(AdapterEvent::new(BerryEventPayload::ErrorOccurred {
         error: ErrorRecord {
             id: format!("err-{turn_id}"),
-            kind: "provider_error".into(),
+            kind: kind.to_string(),
             message: message.to_string(),
+            scope: Some("turn".into()),
             ..Default::default()
         },
     }));

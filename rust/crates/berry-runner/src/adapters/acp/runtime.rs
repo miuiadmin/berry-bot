@@ -1220,13 +1220,24 @@ pub(super) async fn drive_acp_prompt(
     }
 
     let clean_cancel = cancelled && prompt_result.is_ok();
-    let (turn_end_kind, turn_end_code, turn_end_message, turn_end_abort) = {
+    let (
+        turn_end_kind,
+        turn_end_code,
+        turn_end_message,
+        turn_end_abort,
+        turn_end_status,
+        turn_end_retry_after_ms,
+        turn_end_request_id,
+    ) = {
         let st = lock_or_recover(state);
         (
             st.turn_end_kind.clone(),
             st.turn_end_code.clone(),
             st.turn_end_message.clone(),
             st.turn_end_abort.clone(),
+            st.turn_end_status,
+            st.turn_end_retry_after_ms,
+            st.turn_end_request_id.clone(),
         )
     };
     let outcome = if cancelled {
@@ -1254,15 +1265,27 @@ pub(super) async fn drive_acp_prompt(
                             .unwrap_or_else(|| "turn failed".to_string());
                         let mut error = berry_protocol::ErrorRecord {
                             id: format!("dsh-turn-error-{}", ctx.turn_id),
-                            kind: crate::diag::classify_error_kind(
+                            kind: crate::diag::classify_error_kind_v2(
                                 &message,
                                 turn_end_code.as_deref(),
+                                turn_end_status,
+                                turn_end_code.as_deref(),
+                                Some("dsh"),
                             )
                             .to_string(),
                             message: message.clone(),
                             code: turn_end_code.clone(),
                             retryable: Some(false),
                             source: Some("dsh".to_string()),
+                            http_status_code: turn_end_status,
+                            native_code: turn_end_code.clone(),
+                            native_origin: turn_end_code.clone(),
+                            retry_after_ms: turn_end_retry_after_ms,
+                            native_info: turn_end_request_id
+                                .as_ref()
+                                .map(|id| serde_json::json!({ "requestId": id })),
+                            phase: Some("generating_text".into()),
+                            scope: Some("turn".to_string()),
                             ..Default::default()
                         };
                         error.origin = turn_end_code.clone();
@@ -1279,13 +1302,10 @@ pub(super) async fn drive_acp_prompt(
                             error: Some(message),
                         }
                     }
-                    Some("blocked") => AdapterOutcome {
-                        outcome: "failed".into(),
-                        stop_reason: Some("blocked".into()),
-                        num_turns: None,
-                        error: Some("turn blocked".to_string()),
-                    },
-                    Some("interrupted") => AdapterOutcome::cancelled(Some("interrupted".into())),
+                    Some("blocked") => {
+                        status_events::blocked_outcome(events, &ctx.turn_id, turn_end_code.clone())
+                    }
+                    Some("interrupted") => status_events::interrupted_outcome(events),
                     Some("aborted") => {
                         let reason = turn_end_abort
                             .clone()
@@ -1321,12 +1341,27 @@ pub(super) async fn drive_acp_prompt(
                 if has_sidecar {
                     let error = berry_protocol::ErrorRecord {
                         id: format!("dsh-turn-error-{}", ctx.turn_id),
-                        kind: crate::diag::classify_error_kind(&text, code.as_deref()).to_string(),
+                        kind: crate::diag::classify_error_kind_v2(
+                            &text,
+                            code.as_deref(),
+                            turn_end_status,
+                            code.as_deref(),
+                            Some("dsh"),
+                        )
+                        .to_string(),
                         message: text.clone(),
                         code: code.clone(),
                         retryable: Some(false),
                         source: Some("dsh".to_string()),
+                        http_status_code: turn_end_status,
                         origin: code.clone(),
+                        native_code: code.clone(),
+                        native_origin: code.clone(),
+                        retry_after_ms: turn_end_retry_after_ms,
+                        native_info: turn_end_request_id
+                            .as_ref()
+                            .map(|id| serde_json::json!({ "requestId": id })),
+                        scope: Some("turn".to_string()),
                         ..Default::default()
                     };
                     let _ = events.send(AdapterEvent::new(BerryEventPayload::ErrorOccurred {

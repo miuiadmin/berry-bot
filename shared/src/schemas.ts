@@ -803,7 +803,9 @@ export const SessionSchema = z.object({
     serviceTier: z.string().nullable().optional().default(null),
     permissionMode: PermissionModeSchema.optional(),
     collaborationMode: CodexCollaborationModeSchema.optional(),
-    copilotAgentMode: CopilotAgentModeSchema.optional()
+    copilotAgentMode: CopilotAgentModeSchema.optional(),
+    /** Unified derived session status (W5-6); opaque to the legacy schema. */
+    status: z.any().optional()
 })
 
 export type Session = z.infer<typeof SessionSchema>

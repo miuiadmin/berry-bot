@@ -1173,6 +1173,11 @@ async fn activity_observations_hooks_filters_and_isolation() {
             num_turns: None,
             duration_ms: None,
             error: None,
+
+            error_id: None,
+            error_kind: None,
+            exit_code: None,
+            signal: None,
         },
     );
     ended.turn_id = Some("turn-1".to_string());

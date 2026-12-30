@@ -241,6 +241,14 @@ async fn title_patch_lock_auto_title_and_events() {
         Channel::State,
         BerryEventPayload::SessionTitleChanged {
             title: "Agent Title".into(),
+
+            previous_title: None,
+            actor: None,
+            reason: None,
+            cleared: None,
+            applied: None,
+            locked: None,
+            rename_id: None,
         },
     );
     send_json(&mut runner, &event_frame("e-title", vec![runner_title])).await;

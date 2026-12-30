@@ -792,6 +792,7 @@ async fn imports_opencode_sessions_into_sessions_messages_and_replay_events_idem
         BerryEventPayload::CompactionSummary {
             compaction_id,
             summary,
+            ..
         } => {
             assert_eq!(compaction_id.as_deref(), Some("b-m3"));
             assert_eq!(summary, "Beta compaction");

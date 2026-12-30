@@ -51,6 +51,11 @@ fn turn_ended() -> BerryEvent {
             num_turns: None,
             duration_ms: None,
             error: None,
+
+            error_id: None,
+            error_kind: None,
+            exit_code: None,
+            signal: None,
         },
     )
 }

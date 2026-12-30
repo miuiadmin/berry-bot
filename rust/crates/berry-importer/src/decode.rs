@@ -1173,6 +1173,14 @@ fn emit_compaction_summary(ctx: &Ctx, summary: String, draft: &mut Draft) {
     let payload = BerryEventPayload::CompactionSummary {
         compaction_id: Some(format!("legacy-{}", ctx.message_id)),
         summary,
+
+        model: None,
+        provider: None,
+        usage: None,
+        max_tokens: None,
+        shadowed_range: None,
+        shadowed_seqs: None,
+        source_command_id: None,
     };
     draft.events.push(make_event(
         ctx,

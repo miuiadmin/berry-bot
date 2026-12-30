@@ -33,6 +33,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use berry_domain::SessionStatusState;
 use berry_protocol::{
     BackgroundTaskRecord, BerryEvent, BerryEventPayload, CommandRunRecord, ErrorRecord,
     EventCursor, GoalRecord, GoalStatus, Origin, PermissionRequestRecord, PlanRecord,
@@ -153,6 +154,14 @@ impl ClientState {
 
     pub fn session_mut(&mut self, session_id: &str) -> Option<&mut SessionState> {
         self.sessions.get_mut(session_id)
+    }
+
+    /// Rebuild every session's derived status sidecar after loading state
+    /// from storage (`status_state` is derived, not serialized).
+    pub fn rebuild_derived_status(&mut self) {
+        for session in self.sessions.values_mut() {
+            session.rebuild_status_state();
+        }
     }
 }
 
@@ -692,6 +701,13 @@ pub struct SessionState {
     #[serde(default)]
     pub goal_commands: Vec<GoalCommandInfo>,
 
+    /// Derived unified session status (sidecar projection; W5-6).
+    /// Serialized on native; skipped on wasm to stay inside the D10 gzip
+    /// budget and rebuilt from the stored fields after load.
+    #[cfg_attr(target_arch = "wasm32", serde(skip))]
+    #[serde(default)]
+    pub status_state: SessionStatusState,
+
     // workflows / background / subagents
     #[serde(default)]
     pub workflows: HashMap<String, WorkflowRecord>,
@@ -764,6 +780,7 @@ impl SessionState {
     fn reset_volatile(&mut self) {
         self.seen_event_ids.clear();
         self.seen_order.clear();
+        self.status_state = SessionStatusState::new();
         self.active_turn = None;
         self.turns.clear();
         self.messages.clear();
@@ -895,6 +912,7 @@ impl SessionState {
         }
 
         self.record_seen(&event.event_id);
+        self.status_state.apply_event(event);
         self.apply_payload(event, &mut changes);
         changes
     }

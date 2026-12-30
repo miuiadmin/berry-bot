@@ -881,6 +881,10 @@ impl TurnRunner {
         });
         let channel = ev.channel.unwrap_or_else(|| default_channel(&ev.payload));
         let timestamp = ev.timestamp.unwrap_or_else(now_ms);
+        // Central model stamping (W5-6): errors, compaction, config and
+        // turn-end events all carry the effective model even when the
+        // native frame itself did not name one.
+        let effective_model = ev.model.clone().or_else(|| self.effective_model());
         let correlation_id = ev
             .correlation_id
             .or_else(|| default_correlation(&ev.payload));
@@ -908,7 +912,7 @@ impl TurnRunner {
                 agent_id: ev.agent_id,
                 parent_agent_id: ev.parent_agent_id,
                 native_type: ev.native_type,
-                model: ev.model,
+                model: effective_model,
                 provider: ev.provider,
                 phase: ev.phase,
                 ..Default::default()
@@ -1023,6 +1027,11 @@ impl TurnRunner {
                         num_turns: outcome.num_turns,
                         duration_ms: Some(duration_ms),
                         error: outcome.error.clone(),
+
+                        error_id: None,
+                        error_kind: None,
+                        exit_code: None,
+                        signal: None,
                     }),
                 );
                 emit(ended).await;
@@ -1336,6 +1345,11 @@ impl TurnRunner {
                 num_turns: outcome.num_turns,
                 duration_ms: Some(duration_ms),
                 error: outcome.error.clone(),
+
+                error_id: None,
+                error_kind: None,
+                exit_code: None,
+                signal: None,
             }),
         );
         emit(ended).await;
@@ -1403,6 +1417,11 @@ impl TurnRunner {
                 num_turns: outcome.num_turns,
                 duration_ms: Some(0),
                 error: outcome.error.clone(),
+
+                error_id: None,
+                error_kind: None,
+                exit_code: None,
+                signal: None,
             }),
         );
         emit(ended).await;

@@ -640,6 +640,11 @@ async fn goal_command_lifecycle_projection_and_runner_route() {
             num_turns: None,
             duration_ms: None,
             error: None,
+
+            error_id: None,
+            error_kind: None,
+            exit_code: None,
+            signal: None,
         },
     );
     turn_ended.turn_id = Some("turn-active".into());
@@ -1150,6 +1155,11 @@ async fn snapshot_state_projects_domain_events_and_matches_rebuild() {
                 compaction_id: Some("c-1".into()),
                 trigger: Some("auto".into()),
                 tokens_before: None,
+
+                context_window: None,
+                model: None,
+                provider: None,
+                source_command_id: None,
             },
         ),
         BerryEvent::new(
@@ -1162,6 +1172,14 @@ async fn snapshot_state_projects_domain_events_and_matches_rebuild() {
                 tokens_after: Some(300),
                 trigger: None,
                 duration_ms: None,
+
+                context_window: None,
+                model: None,
+                provider: None,
+                summary_model: None,
+                summary_provider: None,
+                usage: None,
+                source_command_id: None,
             },
         ),
         BerryEvent::new(

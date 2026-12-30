@@ -1010,9 +1010,6 @@ impl Notifier {
     /// sinks in `sinks`, queued like an event's notification. With
     /// [`Sinks::NoServerChan`] it never spends a push the outage alert may need.
     pub fn notify_text_detached(&self, sinks: Sinks, kind: &str, title: &str, text: &str) {
-        if !self.config.has_sink(sinks) {
-            return;
-        }
         let now = crate::state::now_ms();
         let message = NotificationMessage {
             kind: kind.to_string(),
@@ -1025,6 +1022,39 @@ impl Notifier {
             text: truncate_chars(text, MAX_TEXT_CHARS),
             timestamp: now,
         };
+        self.send_detached(message, sinks);
+    }
+
+    /// A derived `NoticeRecord` (W5-6) to the sinks in `sinks`, carrying
+    /// the session identity. Queued like an event's notification; the
+    /// outbox worker owns retry/dedupe state.
+    pub fn notify_notice_detached(
+        &self,
+        sinks: Sinks,
+        session_id: &str,
+        kind: &str,
+        title: &str,
+        text: &str,
+    ) {
+        let now = crate::state::now_ms();
+        let message = NotificationMessage {
+            kind: kind.to_string(),
+            event_id: format!(
+                "notice:{session_id}:{kind}:{now}:{}",
+                TEXT_SEQ.fetch_add(1, Ordering::Relaxed)
+            ),
+            session_id: session_id.to_string(),
+            title: truncate_chars(title, MAX_TEXT_CHARS),
+            text: truncate_chars(text, MAX_TEXT_CHARS),
+            timestamp: now,
+        };
+        self.send_detached(message, sinks);
+    }
+
+    fn send_detached(&self, message: NotificationMessage, sinks: Sinks) {
+        if !self.config.has_sink(sinks) {
+            return;
+        }
         {
             let mut seen = self
                 .seen
@@ -1666,6 +1696,11 @@ mod tests {
                 } else {
                     None
                 },
+
+                error_id: None,
+                error_kind: None,
+                exit_code: None,
+                signal: None,
             },
         );
         event.turn_id = Some("turn-9".into());

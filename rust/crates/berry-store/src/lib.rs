@@ -22,6 +22,7 @@ mod maintenance;
 mod messages;
 mod model_usage;
 mod models;
+mod notices;
 mod observations;
 mod projection;
 mod projection_types;
@@ -58,13 +59,14 @@ pub use fork::{MessageCut, PromptCut};
 pub use maintenance::{ExpiredUploadsPrune, MaintenanceStatus};
 pub use messages::extract_searchable_text;
 pub use models::*;
+pub use notices::OutboxRow;
 pub use observations::{NewObservation, ObservationFilter, ObservationRow};
 pub use projection::{
     CompactionEntry, DiffEntry, ErrorEntry, ErrorRetryEntry, GoalCommandEntry, ImageEntry,
     MAX_PROJECTED_ARTIFACTS, MAX_PROJECTED_COMPACTIONS, MAX_PROJECTED_ERRORS,
     MAX_PROJECTED_GOAL_COMMANDS, MAX_PROJECTED_NOTICES, MAX_PROJECTED_THREADS, MAX_PROJECTED_TURNS,
     MAX_PROJECTED_USAGE_ROUND_SUMMARIES, NoticeEntry, PromptEntry, SessionModeState,
-    SessionStateProjection, TurnEntry, WaitEntry,
+    SessionStateProjection, TurnEntry, WaitEntry, status_summary,
 };
 pub use push::PushSubscriptionRow;
 pub use relay::{NewRelayToken, RelayTokenRow};

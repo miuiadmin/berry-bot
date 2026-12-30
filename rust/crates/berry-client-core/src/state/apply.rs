@@ -49,6 +49,36 @@ impl SessionState {
                     config: config.clone(),
                 });
             }
+            SessionModelChanged { transition } => {
+                let snapshot = self.config.get_or_insert_default();
+                if let Some(to) = transition.to.as_ref() {
+                    snapshot.previous_model = transition
+                        .from
+                        .as_ref()
+                        .map(|from| from.model.clone())
+                        .or_else(|| snapshot.model.clone());
+                    snapshot.model = Some(to.model.clone());
+                    if let Some(provider) = to.provider.as_ref() {
+                        snapshot.provider = Some(provider.clone());
+                    }
+                    if let Some(source_id) = to.source_id.as_ref() {
+                        snapshot.model_source_id = Some(source_id.clone());
+                    }
+                }
+                snapshot.model_change_reason = Some(
+                    transition
+                        .reason
+                        .as_ref()
+                        .map(|reason| reason.code.clone())
+                        .unwrap_or_else(|| transition.cause.clone()),
+                );
+                snapshot.switch_id = Some(transition.switch_id.clone());
+                changes.push(StateChange::SessionConfigChanged {
+                    session_id: self.session_id.clone(),
+                    config: snapshot.clone(),
+                });
+            }
+            AgentStatusChanged { .. } => {}
             SessionCommandsChanged { catalog } => {
                 self.catalog = Some(catalog.clone());
                 changes.push(StateChange::SessionCommandsChanged {
@@ -115,12 +145,24 @@ impl SessionState {
                     command_id: command_id.clone(),
                 });
             }
-            SessionTitleChanged { title } => {
-                self.title = Some(title.clone());
-                changes.push(StateChange::SessionTitleChanged {
-                    session_id: self.session_id.clone(),
-                    title: title.clone(),
-                });
+            SessionTitleChanged {
+                title,
+                applied,
+                cleared,
+                ..
+            } => {
+                if applied != &Some(false) {
+                    let next_title = if cleared == &Some(true) || title.is_empty() {
+                        None
+                    } else {
+                        Some(title.clone())
+                    };
+                    self.title = next_title.clone();
+                    changes.push(StateChange::SessionTitleChanged {
+                        session_id: self.session_id.clone(),
+                        title: next_title.unwrap_or_default(),
+                    });
+                }
             }
 
             // ---- messages / thinking ------------------------------------
@@ -581,6 +623,7 @@ impl SessionState {
                 compaction_id,
                 trigger,
                 tokens_before,
+                ..
             } => {
                 let idx = self.compaction_slot(compaction_id.as_deref(), event);
                 let item = &mut self.compactions[idx];
@@ -610,6 +653,7 @@ impl SessionState {
             CompactionSummary {
                 compaction_id,
                 summary,
+                ..
             } => {
                 let idx = self.compaction_slot(compaction_id.as_deref(), event);
                 let item = &mut self.compactions[idx];
@@ -634,6 +678,7 @@ impl SessionState {
                 tokens_after,
                 trigger,
                 duration_ms,
+                ..
             } => {
                 let idx = self.compaction_slot(compaction_id.as_deref(), event);
                 let item = &mut self.compactions[idx];
@@ -669,6 +714,7 @@ impl SessionState {
             CompactionFailed {
                 compaction_id,
                 error,
+                ..
             } => {
                 let idx = self.compaction_slot(compaction_id.as_deref(), event);
                 let item = &mut self.compactions[idx];
@@ -936,6 +982,7 @@ impl SessionState {
                 num_turns,
                 duration_ms,
                 error,
+                ..
             } => {
                 let fallback_id = resolve_turn_id(event);
                 let mut turn = self

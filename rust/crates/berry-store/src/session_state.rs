@@ -504,3 +504,46 @@ impl Store {
             .ok_or_else(|| StoreError::SessionNotFound(id.to_string()))
     }
 }
+
+impl Store {
+    /// Bulk status summaries for session list reads (one query, no N+1).
+    pub async fn session_status_summaries(
+        &self,
+        session_ids: &[String],
+    ) -> Result<std::collections::HashMap<String, berry_protocol::SessionStatusSummary>> {
+        use std::collections::HashMap;
+        let mut out = HashMap::new();
+        if session_ids.is_empty() {
+            return Ok(out);
+        }
+        let placeholders = std::iter::repeat_n("?", session_ids.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!(
+            "SELECT `session_id`, `goal`, `plan`, `background`, `subagents`, `usage`, `pending_permissions`, `workflows`, `questions`, `waiting`, `active_turn` FROM session_state WHERE session_id IN ({placeholders})"
+        );
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
+        for id in session_ids {
+            query = query.bind(id);
+        }
+        let rows = query.fetch_all(self.pool()).await?;
+        for row in rows {
+            let session_id: String = row.try_get("session_id")?;
+            let projection = SessionStateProjection {
+                goal: parse_opt(&row, "goal")?,
+                plan: parse_opt(&row, "plan")?,
+                background: parse_vec(&row, "background")?,
+                subagents: parse_vec(&row, "subagents")?,
+                usage: parse_opt(&row, "usage")?,
+                pending_permissions: parse_vec(&row, "pending_permissions")?,
+                workflows: parse_vec(&row, "workflows")?,
+                questions: parse_vec(&row, "questions")?,
+                waiting: parse_opt(&row, "waiting")?,
+                active_turn: parse_opt(&row, "active_turn")?,
+                ..Default::default()
+            };
+            out.insert(session_id, crate::projection::status_summary(&projection));
+        }
+        Ok(out)
+    }
+}

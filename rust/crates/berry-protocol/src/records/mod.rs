@@ -5,6 +5,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use crate::model_records::*;
+
 /// Monotonic position inside a session's event log: (epoch, seq).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -347,7 +349,7 @@ fn status_rank(status: &ToolStatus) -> u8 {
 // Plans
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanEntry {
     #[serde(default)]
@@ -362,7 +364,7 @@ pub struct PlanEntry {
     pub active_form: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanRecord {
     pub plan_id: String,
@@ -409,7 +411,7 @@ pub enum GoalStatus {
     Unknown,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GoalRecord {
     pub goal_id: String,
@@ -526,6 +528,7 @@ impl BackgroundTaskRecord {
             label,
             description,
             command,
+            cwd,
             awaited,
             needs_user_action,
             parent_task_id,
@@ -553,7 +556,7 @@ impl BackgroundTaskRecord {
 // Workflows and subagents
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowPhase {
     pub index: u32,
@@ -565,7 +568,7 @@ pub struct WorkflowPhase {
     pub status: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowAgent {
     pub index: u32,
@@ -595,7 +598,7 @@ pub struct WorkflowAgent {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowRecord {
     pub workflow_id: String,
@@ -684,7 +687,7 @@ impl WorkflowRecord {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SubagentRecord {
     pub agent_id: String,
@@ -824,7 +827,7 @@ impl SubagentRecord {
 // Background tasks
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BackgroundTaskRecord {
     pub task_id: String,
@@ -841,6 +844,8 @@ pub struct BackgroundTaskRecord {
     pub description: Option<String>,
     #[serde(default)]
     pub command: Option<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
     /// `running` | `monitoring` | `waiting` | `blocked` | `completed` | `failed` | `cancelled` | `lost` | `unknown`
     #[serde(default)]
     pub status: String,
@@ -888,7 +893,7 @@ pub struct BackgroundTaskRecord {
 // Permissions and questions
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PermissionOption {
     pub option_id: String,
@@ -901,7 +906,7 @@ pub struct PermissionOption {
     pub description: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PermissionRequestRecord {
     pub request_id: String,
@@ -947,7 +952,7 @@ pub struct PermissionRequestRecord {
     pub native_request_ref: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct QuestionRecord {
     pub request_id: String,

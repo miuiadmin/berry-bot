@@ -630,6 +630,7 @@ async fn imports_pi_sessions_into_sessions_messages_and_replay_events_idempotent
         BerryEventPayload::CompactionSummary {
             compaction_id,
             summary,
+            ..
         } => {
             assert_eq!(compaction_id.as_deref(), Some("cp1:compaction"));
             assert_eq!(summary, "alpha compaction");

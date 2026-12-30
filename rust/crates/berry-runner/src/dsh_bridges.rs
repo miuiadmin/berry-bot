@@ -944,6 +944,8 @@ pub enum Notice {
         provider: Option<String>,
         retryable: Option<bool>,
         status_code: Option<i64>,
+        provider_retry_after_ms: Option<i64>,
+        request_id: Option<String>,
     },
     /// DSH finished waiting and started the retried model call.
     RetryStarted {
@@ -953,10 +955,13 @@ pub enum Notice {
     CompactionStart {
         compaction_id: Option<String>,
         manual: bool,
+        trigger: Option<String>,
+        source_command_id: Option<String>,
     },
     CompactionEnd {
         error: String,
         compaction_id: Option<String>,
+        source_command_id: Option<String>,
     },
     /// DSH's compaction summary (`compaction/summary`).
     CompactionSummary {
@@ -965,6 +970,11 @@ pub enum Notice {
         tokens_before: Option<i64>,
         model: Option<String>,
         provider: Option<String>,
+        usage: Option<Value>,
+        max_tokens: Option<i64>,
+        shadowed_range: Option<Value>,
+        shadowed_seqs: Option<Vec<i64>>,
+        source_command_id: Option<String>,
     },
     /// DSH provider token accounting (`assistant/message.usage`).
     Usage {
@@ -1081,6 +1091,9 @@ pub enum Notice {
         reason_code: Option<String>,
         reason_message: Option<String>,
         abort_reason: Option<String>,
+        failure_status: Option<i64>,
+        failure_retry_after_ms: Option<i64>,
+        failure_request_id: Option<String>,
         turn: Option<i64>,
     },
     /// A DSH slash/host command started (`command/run`).
@@ -1404,6 +1417,7 @@ mod tests {
                 notice: Notice::CompactionEnd {
                     error: String::new(),
                     compaction_id: None,
+                    source_command_id: None,
                 },
             }),
             "a compaction that finished is reported with an empty error"
@@ -1424,6 +1438,8 @@ mod tests {
                     provider: None,
                     retryable: None,
                     status_code: None,
+                    provider_retry_after_ms: None,
+                    request_id: None,
                 },
             })
         );
@@ -1440,7 +1456,7 @@ mod tests {
         ));
         assert!(matches!(
             parse(json!({"kind": "compaction-start", "compactionId": "c-1", "turn": null})),
-            Some(StreamEvent::Notice { notice: Notice::CompactionStart { compaction_id: Some(ref id), manual: true }, .. }) if id == "c-1"
+            Some(StreamEvent::Notice { notice: Notice::CompactionStart { compaction_id: Some(ref id), manual: true, .. }, .. }) if id == "c-1"
         ));
         assert!(matches!(
             parse(json!({"kind": "compaction-summary", "compactionId": "c-1", "summary": "kept", "tokensBefore": 900})),
@@ -1449,7 +1465,7 @@ mod tests {
         ));
         assert!(matches!(
             parse(json!({"kind": "compaction-end", "error": "", "compactionId": "c-1"})),
-            Some(StreamEvent::Notice { notice: Notice::CompactionEnd { compaction_id: Some(ref id), ref error }, .. })
+            Some(StreamEvent::Notice { notice: Notice::CompactionEnd { compaction_id: Some(ref id), ref error, .. }, .. })
                 if id == "c-1" && error.is_empty()
         ));
         assert!(matches!(
@@ -1589,6 +1605,8 @@ mod tests {
             provider: None,
             retryable: None,
             status_code: None,
+            provider_retry_after_ms: None,
+            request_id: None,
         };
         assert_eq!(
             notice_message(&retry),
@@ -1605,6 +1623,8 @@ mod tests {
             provider: None,
             retryable: None,
             status_code: None,
+            provider_retry_after_ms: None,
+            request_id: None,
         };
         assert_eq!(
             notice_message(&bare),
@@ -1613,7 +1633,9 @@ mod tests {
         assert_eq!(
             notice_message(&Notice::CompactionStart {
                 compaction_id: None,
-                manual: false
+                manual: false,
+                trigger: None,
+                source_command_id: None,
             }),
             "DSH is compacting the conversation context; replies will resume after it finishes."
         );
@@ -1621,6 +1643,7 @@ mod tests {
             notice_message(&Notice::CompactionEnd {
                 error: "disk full".into(),
                 compaction_id: None,
+                source_command_id: None,
             }),
             "DSH context compaction failed: disk full"
         );
@@ -1638,6 +1661,8 @@ mod tests {
                 provider: None,
                 retryable: None,
                 status_code: None,
+                provider_retry_after_ms: None,
+                request_id: None,
             }),
             "DSH model request failed (SERVER: 502 502 Bad Gateway nginx); retrying 1/5 in 1s."
         );
@@ -1656,6 +1681,8 @@ mod tests {
                 provider: None,
                 retryable: None,
                 status_code: None,
+                provider_retry_after_ms: None,
+                request_id: None,
             }),
             "DSH model request failed (429: Rate limit exceeded for model gateway key k_123); retrying 1/5 in 2s."
         );
@@ -1698,7 +1725,9 @@ mod tests {
         assert_eq!(
             notice_pacing(&Notice::CompactionStart {
                 compaction_id: None,
-                manual: false
+                manual: false,
+                trigger: None,
+                source_command_id: None,
             })
             .0,
             "compaction"
@@ -1707,6 +1736,7 @@ mod tests {
             notice_pacing(&Notice::CompactionEnd {
                 error: String::new(),
                 compaction_id: None,
+                source_command_id: None,
             })
             .0,
             "compaction-error"

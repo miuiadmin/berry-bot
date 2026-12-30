@@ -118,6 +118,7 @@ pub(crate) async fn append_and_broadcast_event(
         .map_err(ApiError::from_store)?;
     if !outcome.deduplicated {
         crate::state::broadcast_event(state, session_id, &outcome.event).await;
+        crate::notice_planner::enqueue_for_event(state, &outcome.event).await;
     }
     Ok(outcome.event)
 }

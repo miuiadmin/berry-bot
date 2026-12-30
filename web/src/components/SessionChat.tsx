@@ -129,7 +129,6 @@ import { CursorMigrationBanner } from '@/components/CursorMigrationBanner'
 import { ModelErrorBanner, hasActiveModelError, isBridgeSettling, shouldKeepPendingBridge, visibleBridgeFailureReason } from '@/components/ModelErrorBanner'
 import { TeamPanel } from '@/components/TeamPanel'
 import { SessionStatusPanel } from '@/components/SessionStatusPanel'
-import { buildSessionStatusData } from '@/chat/sessionStatus'
 import { usePlatform } from '@/hooks/usePlatform'
 import { getToolCardDisplayPresentation, useToolCardDisplayMode } from '@/hooks/useToolCardDisplayMode'
 import { useConciseChatMode } from '@/hooks/useConciseChatMode'
@@ -2071,20 +2070,6 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
         () => reconcileChatBlocks(reduced.blocks, blocksByIdRef.current),
         [reduced.blocks]
     )
-    const sessionStatus = useMemo(
-        () => buildSessionStatusData({
-            goal: reduced.latestGoal,
-            tasks: props.session.todos,
-            blocks: reconciled.blocks,
-            backgroundTasks: props.session.backgroundTasks
-        }),
-        [
-            reduced.latestGoal,
-            props.session.todos,
-            props.session.backgroundTasks,
-            reconciled.blocks
-        ]
-    )
     // What is parked in the queue: sent, and the agent has not taken it. Read here for the stop's
     // notice (how many, and sending them), which is drawn outside the rows' own actions.
     const parked = useParked(props.session.id)
@@ -2753,7 +2738,7 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
                 </>
             ) : null}
 
-            {sessionStatus ? <SessionStatusPanel data={sessionStatus} /> : null}
+            {props.session.status ? <SessionStatusPanel status={props.session.status} /> : null}
 
             <ModelErrorBanner
                 metadata={props.session.metadata}
@@ -3180,7 +3165,6 @@ const SessionChatInner = memo(function SessionChatInner(props: SessionChatProps)
                         thinking={props.session.thinking}
                         agentState={props.session.agentState}
                         onPendingRequestClick={locatePendingRequest}
-                        backgroundTaskCount={props.session.backgroundTaskCount}
                         contextSize={reduced.latestUsage?.contextSize}
                         contextCacheRead={reduced.latestUsage?.cacheRead}
                         contextWindow={reduced.latestUsage?.contextWindow ?? piContextWindow}

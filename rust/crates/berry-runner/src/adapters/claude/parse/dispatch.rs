@@ -87,6 +87,14 @@ pub fn parse_claude_line_at(
                                 tokens_after: post,
                                 trigger: Some("micro".to_string()),
                                 duration_ms: None,
+
+                                context_window: None,
+                                model: None,
+                                provider: None,
+                                summary_model: None,
+                                summary_provider: None,
+                                usage: None,
+                                source_command_id: None,
                             })
                             .with_item(id)
                             .with_native_type("system/microcompact_boundary"),
@@ -404,9 +412,12 @@ pub fn parse_claude_line_at(
                         .and_then(Value::as_str)
                         .map(String::from)
                         .or_else(|| api_type.clone());
-                    let kind = crate::diag::classify_error_kind(
+                    let kind = crate::diag::classify_error_kind_v2(
                         &text,
                         api_type.as_deref().or(error_code.as_deref()),
+                        api_status,
+                        error_code.as_deref().or(api_type.as_deref()),
+                        Some("provider"),
                     );
                     let id = state
                         .last_error_id
@@ -417,11 +428,19 @@ pub fn parse_claude_line_at(
                         id,
                         kind: kind.to_string(),
                         message: text,
-                        code: error_code,
-                        retryable: Some(matches!(kind, "rate_limit" | "overloaded" | "timeout")),
+                        code: error_code.clone(),
+                        retryable: Some(matches!(
+                            kind,
+                            "rate_limit" | "overloaded" | "timeout" | "gateway_timeout"
+                        )),
                         source: Some("claude".to_string()),
                         http_status_code: api_status,
-                        origin: api_type,
+                        origin: api_type.clone(),
+                        model: state.model.clone(),
+                        native_code: error_code,
+                        native_origin: api_type,
+                        phase: Some("generating_text".into()),
+                        scope: Some("turn".into()),
                         native_info: Some(json!({
                             "isApiErrorMessage": true,
                             "apiErrorStatus": api_status,
@@ -896,7 +915,7 @@ pub fn parse_claude_line_at(
                     .clone()
                     .or_else(|| terminal_reason.clone())
                     .or_else(|| subtype.filter(|s| *s != "success").map(String::from));
-                let kind = classify_claude_result_error(&message, code.as_deref());
+                let kind = classify_claude_result_error(&message, code.as_deref(), api_status);
                 let id = state
                     .last_error_id
                     .clone()
@@ -906,11 +925,18 @@ pub fn parse_claude_line_at(
                     id,
                     kind: kind.to_string(),
                     message,
-                    code,
-                    retryable: Some(matches!(kind, "rate_limit" | "overloaded" | "timeout")),
+                    code: code.clone(),
+                    retryable: Some(matches!(
+                        kind,
+                        "rate_limit" | "overloaded" | "timeout" | "gateway_timeout"
+                    )),
                     source: Some("claude".to_string()),
                     http_status_code: api_status,
-                    origin: api_type,
+                    origin: api_type.clone(),
+                    model: state.model.clone(),
+                    native_code: code.clone(),
+                    native_origin: api_type,
+                    scope: Some("turn".into()),
                     native_info: Some(json!({
                         "terminalReason": terminal_reason,
                         "subtype": subtype,

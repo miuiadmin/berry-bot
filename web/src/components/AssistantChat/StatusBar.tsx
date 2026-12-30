@@ -172,7 +172,6 @@ export function StatusBar(props: {
     machineId?: string | null
     thinking: boolean
     agentState: AgentState | null | undefined
-    backgroundTaskCount?: number
     contextSize?: number
     contextCacheRead?: number
     contextWindow?: number | null
@@ -205,13 +204,9 @@ export function StatusBar(props: {
     /** What is left of the old status light here is words only: the lights moved to the header and to the reply. */
     const activityText = props.voiceStatus === 'connecting'
         ? t('voice.connecting')
-        : (props.backgroundTaskCount ?? 0) > 0
-            ? t((props.backgroundTaskCount ?? 0) === 1 ? 'status.backgroundTask.one' : 'status.backgroundTask.other', {
-                count: props.backgroundTaskCount ?? 0
-            })
-            : props.resuming
-                ? t('misc.resuming')
-                : null
+        : props.resuming
+            ? t('misc.resuming')
+            : null
 
     const contextHeuristicModel = props.contextModel ?? props.model
     const contextWarning = useMemo(

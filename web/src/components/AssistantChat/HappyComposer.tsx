@@ -336,7 +336,6 @@ export function HappyComposer(props: {
     onPendingRequestClick?: (requestId: string) => void
     /** Quick toggle for hub input translation; omitted when the hub has no provider. */
     inputTranslation?: StatusBarInputTranslation
-    backgroundTaskCount?: number
     contextSize?: number
     contextCacheRead?: number
     contextWindow?: number | null
@@ -498,7 +497,6 @@ export function HappyComposer(props: {
         agentState,
         onPendingRequestClick,
         inputTranslation,
-        backgroundTaskCount,
         contextSize,
         contextCacheRead,
         contextWindow,
@@ -2714,7 +2712,6 @@ export function HappyComposer(props: {
                         agentState={agentState}
                         onPendingRequestClick={onPendingRequestClick}
                         inputTranslation={inputTranslation}
-                        backgroundTaskCount={backgroundTaskCount}
                         contextSize={contextSize}
                         contextCacheRead={contextCacheRead}
                         contextWindow={contextWindow}

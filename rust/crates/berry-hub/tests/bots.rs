@@ -148,6 +148,11 @@ fn turn_events(session_id: &str, tag: &str) -> (BerryEvent, BerryEvent) {
             num_turns: Some(1),
             duration_ms: Some(10),
             error: None,
+
+            error_id: None,
+            error_kind: None,
+            exit_code: None,
+            signal: None,
         },
     );
     ended.turn_id = Some(turn_id);

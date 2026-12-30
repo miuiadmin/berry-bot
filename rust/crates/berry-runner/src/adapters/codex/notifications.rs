@@ -503,6 +503,7 @@ pub(super) fn codex_rate_limit_info(params: &Value) -> berry_protocol::RateLimit
             &["spendControlReached", "spend_control_reached"],
         ),
         extra,
+        ..Default::default()
     }
 }
 
@@ -939,6 +940,10 @@ pub(super) fn handle_item_event(
                             compaction_id: Some(item_id.clone()),
                             trigger: None,
                             tokens_before: None,
+                            context_window: None,
+                            model: None,
+                            provider: None,
+                            source_command_id: None,
                         },
                         Some(&item_id),
                     )]

@@ -762,6 +762,81 @@ pub async fn send_to_namespace(
 /// read and the pushes are made on their own. An event that calls for no push
 /// — nearly every one is a streaming delta — costs that path a look at its
 /// kind, not a task and a session read.
+/// Push one derived `NoticeRecord` (W5-6) to the session's namespace. The
+/// outbox worker owns retry/dedupe; this only makes the push and reports the
+/// result. `always` records (terminal errors, fallbacks, agent crashes) are
+/// not suppressed by a visible page; lower-priority records are.
+pub async fn send_notice_push(
+    state: &AppState,
+    record: &berry_protocol::NoticeRecord,
+    session: &SessionRow,
+) -> PushSendResult {
+    let name = brief(Some(&session_name(session)), NAME_MAX_CHARS);
+    let agent = agent_label(session.agent.as_deref());
+    let (kind, always) = match record.code.as_str() {
+        "model.error" | "model.quota_exhausted" | "model.auth_failed" => ("model-error", true),
+        "model.rate_limited" => ("model-error", true),
+        "context.too_long" | "context.overflow" => ("model-error", true),
+        "agent.exited" | "agent.abnormal" => ("model-error", true),
+        _ => (
+            "notice",
+            matches!(
+                record.severity,
+                berry_protocol::notice_codes::Severity::Error
+                    | berry_protocol::notice_codes::Severity::Critical
+            ),
+        ),
+    };
+    if !always && namespace_visible(&session.namespace) {
+        return PushSendResult::default();
+    }
+    let title = record
+        .title
+        .clone()
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| notice_push_title(&record.code));
+    let text = record
+        .message
+        .clone()
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| format!("{agent} — {name}"));
+    let payload = PushPayload {
+        title: brief(Some(&title), NAME_MAX_CHARS),
+        body: brief(Some(&text), BODY_MAX_CHARS),
+        tag: format!("notice-{}", record.notice_id),
+        data: PushData {
+            kind,
+            session_id: Some(session.id.clone()),
+            url: format!("/sessions/{}", session.id),
+            request_id: None,
+        },
+    };
+    send_to_namespace(state, Some(&session.namespace), &payload).await
+}
+
+fn notice_push_title(code: &str) -> String {
+    match code {
+        "model.error" => "Model error",
+        "model.rate_limited" => "Rate limited",
+        "model.quota_exhausted" => "Usage limit reached",
+        "model.auth_failed" => "Authentication failed",
+        "model.route.changed" => "Model switched",
+        "model.switch_refused" => "Model switch refused",
+        "context.too_long" => "Context too long",
+        "context.overflow" => "Context almost full",
+        "context.compaction" => "Context compaction failed",
+        "agent.exited" => "Agent exited",
+        "agent.abnormal" => "Agent abnormal",
+        "background.task.attention" => "Background task needs attention",
+        "background.task.failed" => "Background task failed",
+        "background.task.lost" => "Background task lost",
+        "subagent.failed" => "Subagent failed",
+        "workflow.failed" => "Workflow failed",
+        _ => "Notice",
+    }
+    .to_string()
+}
+
 pub fn event_arrived(state: &AppState, event: &BerryEvent) {
     if !state.config.push.enabled() {
         return;
@@ -998,6 +1073,11 @@ mod tests {
             num_turns: None,
             duration_ms: None,
             error: None,
+
+            error_id: None,
+            error_kind: None,
+            exit_code: None,
+            signal: None,
         })
     }
 
@@ -1008,6 +1088,11 @@ mod tests {
             num_turns: None,
             duration_ms: None,
             error: error.map(str::to_string),
+
+            error_id: None,
+            error_kind: None,
+            exit_code: None,
+            signal: None,
         })
     }
 

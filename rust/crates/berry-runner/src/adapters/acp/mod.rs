@@ -25,6 +25,7 @@
 //! not an answer arrives the outcome is `cancelled` and the child is killed.
 pub mod options;
 pub mod parse;
+mod status_events;
 use parse::{
     acp_canonical_tool, acp_semantic_tool_name, content_text, map_tool_name_kind,
     normalize_acp_content, parse_acp_locations,
@@ -246,6 +247,9 @@ struct AcpTurnState {
     turn_end_code: Option<String>,
     turn_end_message: Option<String>,
     turn_end_abort: Option<String>,
+    turn_end_status: Option<i64>,
+    turn_end_retry_after_ms: Option<i64>,
+    turn_end_request_id: Option<String>,
     // Latest ACP `usage_update` context figures, kept when provider usage
     // arrives so one payload version does not wipe the other.
     context_tokens: Option<i64>,
@@ -282,6 +286,9 @@ impl AcpTurnState {
             turn_end_code: None,
             turn_end_message: None,
             turn_end_abort: None,
+            turn_end_status: None,
+            turn_end_retry_after_ms: None,
+            turn_end_request_id: None,
             context_tokens: None,
             context_window: None,
         }
@@ -470,13 +477,20 @@ impl AcpTurnState {
                         provider,
                         retryable,
                         status_code,
+                        provider_retry_after_ms,
+                        request_id,
                     } => {
                         let error_message = message
                             .clone()
                             .or_else(|| code.clone())
                             .unwrap_or_else(|| "DSH model request failed".to_string());
-                        let kind =
-                            crate::diag::classify_error_kind(&error_message, code.as_deref());
+                        let kind = crate::diag::classify_error_kind_v2(
+                            &error_message,
+                            code.as_deref(),
+                            *status_code,
+                            code.as_deref(),
+                            provider.as_deref(),
+                        );
                         let error_id = match retry_id {
                             Some(id) => format!("dsh-retry-{id}"),
                             None => format!("dsh-retry-{}", self.turn_id),
@@ -492,6 +506,13 @@ impl AcpTurnState {
                             source: Some("dsh".to_string()),
                             http_status_code: *status_code,
                             origin: provider.clone(),
+                            native_code: code.clone(),
+                            native_origin: provider.clone(),
+                            retry_after_ms: provider_retry_after_ms.or(Some(*delay_ms as i64)),
+                            native_info: request_id
+                                .as_ref()
+                                .map(|id| serde_json::json!({ "requestId": id })),
+                            scope: Some("turn".to_string()),
                             ..Default::default()
                         };
                         // A later retry for the same failure updates the same
@@ -510,13 +531,15 @@ impl AcpTurnState {
                             error: Some(error),
                             attempt: Some(*retry as u32),
                             max_attempts: Some(*max_retries as u32),
-                            retry_after_ms: Some(*delay_ms as i64),
+                            retry_after_ms: provider_retry_after_ms.or(Some(*delay_ms as i64)),
                         }));
                         Some(notice_message(&notice))
                     }
                     crate::dsh_bridges::Notice::CompactionStart {
                         compaction_id,
                         manual,
+                        trigger: native_trigger,
+                        source_command_id,
                     } => {
                         let id = compaction_id.clone().unwrap_or_else(|| {
                             format!(
@@ -530,13 +553,24 @@ impl AcpTurnState {
                         self.dsh_compaction = Some(id.clone());
                         self.dsh_compaction_started_at = Some(std::time::Instant::now());
                         self.dsh_compaction_tokens_before = None;
-                        let trigger = if *manual { "manual" } else { "auto" }.to_string();
+                        let trigger = match native_trigger.as_deref() {
+                            Some("pressure") => "auto_pressure".to_string(),
+                            Some("context-overflow") => "auto_overflow".to_string(),
+                            Some("manual") => "manual".to_string(),
+                            Some(other) if !other.is_empty() => other.to_string(),
+                            _ if *manual => "manual".to_string(),
+                            _ => "auto_pressure".to_string(),
+                        };
                         self.dsh_compaction_trigger = Some(trigger.clone());
                         let _ = events.send(
                             AdapterEvent::new(BerryEventPayload::CompactionStarted {
                                 compaction_id: Some(id.clone()),
                                 trigger: Some(trigger),
                                 tokens_before: None,
+                                context_window: None,
+                                model: None,
+                                provider: None,
+                                source_command_id: source_command_id.clone(),
                             })
                             .with_item(format!("{id}-start")),
                         );
@@ -548,6 +582,7 @@ impl AcpTurnState {
                     crate::dsh_bridges::Notice::CompactionEnd {
                         error,
                         compaction_id,
+                        source_command_id,
                     } => {
                         let id = compaction_id.clone().or_else(|| self.dsh_compaction.take());
                         if compaction_id.is_some() {
@@ -566,11 +601,27 @@ impl AcpTurnState {
                                 tokens_after: None,
                                 trigger,
                                 duration_ms,
+
+                                context_window: None,
+                                model: None,
+                                provider: None,
+                                summary_model: None,
+                                summary_provider: None,
+                                usage: None,
+                                source_command_id: source_command_id.clone(),
                             }
                         } else {
                             BerryEventPayload::CompactionFailed {
                                 compaction_id: id.clone(),
                                 error: error.clone(),
+                                trigger: trigger.clone(),
+                                error_kind: Some("context_length".into()),
+                                error_id: None,
+                                tokens_before,
+                                model: None,
+                                provider: None,
+                                retryable: None,
+                                source_command_id: source_command_id.clone(),
                             }
                         };
                         let _ = events.send(
@@ -587,6 +638,11 @@ impl AcpTurnState {
                         tokens_before,
                         model,
                         provider,
+                        usage,
+                        max_tokens,
+                        shadowed_range,
+                        shadowed_seqs,
+                        source_command_id,
                     } => {
                         let id = compaction_id
                             .clone()
@@ -595,15 +651,18 @@ impl AcpTurnState {
                         if tokens_before.is_some() {
                             self.dsh_compaction_tokens_before = *tokens_before;
                         }
-                        let _ = model;
-                        let _ = provider;
-                        let _ = events.send(
-                            AdapterEvent::new(BerryEventPayload::CompactionSummary {
-                                compaction_id: Some(id.clone()),
-                                summary: summary.clone(),
-                            })
-                            .with_item(id),
-                        );
+                        let summary_event = BerryEventPayload::CompactionSummary {
+                            compaction_id: Some(id.clone()),
+                            summary: summary.clone(),
+                            model: model.clone(),
+                            provider: provider.clone(),
+                            usage: usage.clone(),
+                            max_tokens: *max_tokens,
+                            shadowed_range: shadowed_range.clone(),
+                            shadowed_seqs: shadowed_seqs.clone(),
+                            source_command_id: source_command_id.clone(),
+                        };
+                        let _ = events.send(AdapterEvent::new(summary_event).with_item(id));
                         None
                     }
                     crate::dsh_bridges::Notice::Usage {
@@ -737,12 +796,18 @@ impl AcpTurnState {
                         reason_code,
                         reason_message,
                         abort_reason,
+                        failure_status,
+                        failure_retry_after_ms,
+                        failure_request_id,
                         turn,
                     } => {
                         self.turn_end_kind = Some(reason_kind.clone());
                         self.turn_end_code = reason_code.clone();
                         self.turn_end_message = reason_message.clone();
                         self.turn_end_abort = abort_reason.clone();
+                        self.turn_end_status = *failure_status;
+                        self.turn_end_retry_after_ms = *failure_retry_after_ms;
+                        self.turn_end_request_id = failure_request_id.clone();
                         let _ = turn;
                         None
                     }
@@ -833,6 +898,14 @@ impl AcpTurnState {
                         let _ = events.send(AdapterEvent::new(
                             BerryEventPayload::SessionTitleChanged {
                                 title: title.clone(),
+
+                                previous_title: None,
+                                actor: None,
+                                reason: None,
+                                cleared: None,
+                                applied: None,
+                                locked: None,
+                                rename_id: None,
                             },
                         ));
                         None
@@ -2300,6 +2373,8 @@ mod tests {
             provider: None,
             retryable: Some(true),
             status_code: None,
+            provider_retry_after_ms: None,
+            request_id: None,
         };
         state.apply_stream(notice(retry("r1", 1.0)), &sink);
         // A second retry inside the old 4s window still reaches the user, and
@@ -2354,6 +2429,8 @@ mod tests {
             notice(Notice::CompactionStart {
                 compaction_id: Some("c1".into()),
                 manual: false,
+                trigger: None,
+                source_command_id: None,
             }),
             &sink,
         );
@@ -2364,6 +2441,11 @@ mod tests {
                 tokens_before: Some(1234),
                 model: Some("m".into()),
                 provider: None,
+                usage: None,
+                max_tokens: None,
+                shadowed_range: None,
+                shadowed_seqs: None,
+                source_command_id: None,
             }),
             &sink,
         );
@@ -2371,6 +2453,7 @@ mod tests {
             notice(Notice::CompactionEnd {
                 error: String::new(),
                 compaction_id: Some("c1".into()),
+                source_command_id: None,
             }),
             &sink,
         );
@@ -2384,7 +2467,7 @@ mod tests {
                 compaction_id: Some(id),
                 trigger: Some(trigger),
                 ..
-            } if id == "c1" && trigger == "auto"
+            } if id == "c1" && trigger == "auto_pressure"
         )));
         assert!(seen.iter().any(|p| matches!(
             p,
@@ -2394,7 +2477,7 @@ mod tests {
                 trigger: Some(trigger),
                 duration_ms: Some(_),
                 ..
-            } if id == "c1" && trigger == "auto"
+            } if id == "c1" && trigger == "auto_pressure"
         )));
     }
 }

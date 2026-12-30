@@ -143,6 +143,7 @@ pub fn parse_claude_background_tasks(value: &Value) -> Option<Vec<BackgroundTask
             label,
             description,
             command: get_str(task, &["command", "cmd"]),
+            cwd: get_str(task, &["cwd", "workdir", "working_directory"]),
             status,
             run_id: get_str(task, &["run_id", "runId"]),
             native_kind: Some(raw_kind.clone()).filter(|k| !k.is_empty()),
@@ -187,6 +188,7 @@ fn record_from_event(
         label: get_str(event, &["label"]).or_else(|| description.clone()),
         description,
         command: get_str(event, &["command", "cmd"]),
+        cwd: get_str(event, &["cwd", "workdir", "working_directory"]),
         status: get_str(event, &["status", "state"])
             .map(|s| s.to_ascii_lowercase().replace([' ', '-'], "_"))
             .filter(|s| {
@@ -242,6 +244,10 @@ pub fn record_for_background_tool(
         .or_else(|| tool.title.clone())
         .or_else(|| tool.name.clone())
         .or_else(|| Some(tool_name.to_string()));
+    let cwd = tool
+        .input
+        .as_ref()
+        .and_then(|input| get_str(input, &["cwd", "workdir", "path"]));
     BackgroundTaskRecord {
         task_id: task_id.to_string(),
         session_id: None,
@@ -250,6 +256,7 @@ pub fn record_for_background_tool(
         label,
         description,
         command,
+        cwd,
         status: "running".to_string(),
         awaited: Some(false),
         needs_user_action: Some(false),

@@ -405,11 +405,28 @@ impl SessionState {
         }
         merged.merge_from(&reading);
         merged.task_id = task_id.clone();
-        if mark_attention && merged.needs_user_action.is_none() {
-            merged.needs_user_action = Some(true);
-        }
-        if event.payload.type_name() == "background.finished" && merged.settled_at.is_none() {
-            merged.settled_at = ts_opt(event.timestamp);
+        match event.payload.type_name() {
+            "background.attention" => {
+                merged.needs_user_action = Some(true);
+            }
+            "background.finished" => {
+                if merged.settled_at.is_none() {
+                    merged.settled_at = ts_opt(event.timestamp);
+                }
+                merged.needs_user_action = Some(false);
+            }
+            "background.updated" => {
+                if incoming.needs_user_action != Some(true)
+                    && matches!(merged.status.as_str(), "running" | "monitoring")
+                {
+                    merged.needs_user_action = Some(false);
+                }
+            }
+            _ => {
+                if mark_attention && merged.needs_user_action.is_none() {
+                    merged.needs_user_action = Some(true);
+                }
+            }
         }
         self.background.insert(task_id.clone(), merged.clone());
         changes.push(StateChange::BackgroundChanged {

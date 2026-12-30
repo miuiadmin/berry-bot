@@ -89,53 +89,192 @@ fn folded(text: &str) -> String {
 /// through the words, a rate limit went out as `overloaded` or
 /// `provider_error` and a usage limit as `provider_error` (2026-12-29).
 pub fn classify_error_kind(message: &str, code: Option<&str>) -> &'static str {
+    classify_error_kind_v2(message, code, None, code, None)
+}
+
+/// Structured-first error classification (W5-6).
+///
+/// HTTP status / provider canonical code / relay reasonCode are read before
+/// message words; a `400` with context words stays `context_length`, a `504`
+/// is `gateway_timeout` (never a generic provider error), `429` is
+/// `rate_limit`, spend/quota limits win over overloaded symptoms, and
+/// whole-token status matching prevents `14000`/`400ms` from being read as
+/// HTTP status codes.
+pub fn classify_error_kind_v2(
+    message: &str,
+    code: Option<&str>,
+    http_status: Option<i64>,
+    native_code: Option<&str>,
+    origin_hint: Option<&str>,
+) -> &'static str {
     let message_folded = folded(message);
     let code_folded = folded(code.unwrap_or(""));
+    let native_folded = folded(native_code.unwrap_or(""));
     let message_raw = message.to_lowercase();
     let code_raw = code.unwrap_or("").to_lowercase();
-    let has = |needle: &str| message_folded.contains(needle) || code_folded.contains(needle);
-    // HTTP status numbers are matched as whole alphanumeric-bounded tokens on
-    // the un-folded text: `401`/`400` inside `14000`, `400ms` or a request id
-    // is not a status (2026-12-29 review).
-    let status = |code: &str| status_token(&message_raw, code) || status_token(&code_raw, code);
-    if has("authenticationfailed")
-        || has("authenticationerror")
-        || has("invalidapikey")
-        || has("unauthorized")
-        || has("forbidden")
-        || status("401")
-        || status("403")
-    {
-        return "auth";
-    }
-    if has("promptistoolong")
-        || has("prompttoolong")
-        || has("contextwindow")
+    let native_raw = native_code.unwrap_or("").to_lowercase();
+    let has_msg = |needle: &str| message_folded.contains(needle);
+    let has_code = |needle: &str| code_folded.contains(needle) || native_folded.contains(needle);
+    let has_raw_code = |needle: &str| code_raw.contains(needle) || native_raw.contains(needle);
+    let has = |needle: &str| has_msg(needle) || has_code(needle);
+    let status_token_any = |digits: &str| {
+        status_token(&message_raw, digits)
+            || status_token(&code_raw, digits)
+            || status_token(&native_raw, digits)
+    };
+    let status_is = |expected: i64| http_status == Some(expected);
+    let status_any = |list: &[i64]| http_status.is_some_and(|s| list.contains(&s));
+    let status = status_any(&[
+        400, 401, 402, 403, 404, 408, 413, 422, 429, 500, 502, 503, 504, 529,
+    ]) || status_token_any("400")
+        || status_token_any("401")
+        || status_token_any("402")
+        || status_token_any("403")
+        || status_token_any("404")
+        || status_token_any("408")
+        || status_token_any("413")
+        || status_token_any("422")
+        || status_token_any("429")
+        || status_token_any("500")
+        || status_token_any("502")
+        || status_token_any("503")
+        || status_token_any("504")
+        || status_token_any("529");
+    let _ = status;
+    let st = |expected: i64| status_is(expected) || status_token_any(&expected.to_string());
+    let _ = origin_hint;
+
+    // 1. Context-length wording/codes first: a 400 carrying "prompt is too
+    // long" is context_length, not a generic bad request.
+    if has("contextwindow")
         || has("contextlength")
+        || has("promptistoolong")
+        || has("prompttoolong")
         || has("toomanytokens")
+        || has("contextoverflow")
+        || has("contextlengthexceeded")
+        || has("inputlengthandmaxtokensexceedcontextlimit")
+        || has("toomanytotaltextbytes")
+        || has("inputistoolongforrequestedmodel")
+        || has("requesttoolarge")
+        || has("conversationtoolong")
+        || has("modelswitchcompactionfailed")
+        || has_raw_code("prompt_too_long")
+        || has_raw_code("context_length_exceeded")
     {
         return "context_length";
     }
-    if code_folded.contains("ratelimit") || code_folded.contains("toomanyrequests") || status("429")
+    // 2. Authentication / authorization.
+    if st(401)
+        || st(403)
+        || has("authenticationfailed")
+        || has("authenticationerror")
+        || has("invalidapikey")
+        || has("invalidcredential")
+        || has("unauthorized")
+        || has("forbidden")
+        || has_raw_code("gateway-no-key")
+        || has_raw_code("token-unknown")
+        || has_raw_code("no-token")
+        || code_folded == "auth"
+        || native_folded == "auth"
+    {
+        return "auth";
+    }
+    // 3. Quota / spend limit (provider's canonical quota names outrank 429
+    // and overloaded symptoms).
+    if st(402)
+        || has("quot")
+        || has("usagelimit")
+        || has("spendlimit")
+        || has("sessionbudget")
+        || has("spendcontrolreached")
+        || has("insufficient")
+    {
+        return "usage_limit";
+    }
+    // 4. Rate limit (window), including relay local limits.
+    if st(429)
+        || has("ratelimit")
+        || has("toomanyrequests")
+        || has_raw_code("rate-limit-anonymous")
+        || has_raw_code("rate-limit-address")
+        || has_raw_code("rate-limit-session")
     {
         return "rate_limit";
     }
-    if code_folded.contains("usagelimit") {
-        return "usage_limit";
-    }
-    if has("overloaded") || status("529") {
+    // 5. Overloaded / capacity.
+    if st(503)
+        || st(529)
+        || has("overloaded")
+        || has("serveroverloaded")
+        || has("flexunavailable")
+        || has("policycapacityunavailable")
+        || code_folded == "server"
+        || native_folded == "server"
+    {
         return "overloaded";
     }
-    if has("ratelimit") || has("toomanyrequests") || status("429") {
-        return "rate_limit";
+    // 6. Gateway timeouts: 504, relay timeouts, DSH HTTP_504.
+    if st(504)
+        || has_raw_code("gateway-first-byte-timeout")
+        || has_raw_code("gateway-stream-idle-timeout")
+        || has_raw_code("hub-time-limit")
+        || has_raw_code("http_504")
+    {
+        return "gateway_timeout";
     }
-    if has("usagelimit") || has("quota") || has("insufficient") {
-        return "usage_limit";
+    // 7. Server unavailable / transport closed.
+    if st(500)
+        || st(502)
+        || has_raw_code("machine-went-away")
+        || has_raw_code("model_relay_unavailable")
+    {
+        return "provider_unavailable";
     }
-    if has("timeout") || has("timedout") {
+    if has("streamclosed")
+        || code_folded == "transport"
+        || native_folded == "transport"
+        || has_raw_code("transport_error")
+        || has_raw_code("modelrelayunavailable")
+    {
+        return "transport_error";
+    }
+    // 8. Model not found / unsupported.
+    if st(404)
+        || has("modelnotfound")
+        || has_raw_code("unknown_model")
+        || has_raw_code("model_unsupported")
+        || has("modelnotfound")
+        || has("doesnotexist")
+        || has("notfound") && (has("model") || has_code("model"))
+    {
+        return "model_unavailable";
+    }
+    // 9. Policy / safety denials.
+    if has("cyberpolicy")
+        || has("biopolicy")
+        || has("toomanydenials")
+        || has("inferencehookdenied")
+        || has("misalignmentpolicy")
+        || has("policyviolation")
+    {
+        return "policy_blocked";
+    }
+    // 10. Generic timeout (408 and plain timeout wording) before a bare
+    // `400`/`422` token in the message: "timed out after 400 s" is a timeout.
+    if st(408) || has("timeout") || has("timedout") {
         return "timeout";
     }
-    if has("invalidrequest") || status("400") || status("422") {
+    // 11. Request too large / bad request (after context words).
+    if st(413)
+        || st(400)
+        || st(422)
+        || has("invalidrequest")
+        || has("badrequest")
+        || code_folded == "invalid_request"
+        || native_folded == "invalid_request"
+    {
         return "invalid_request";
     }
     "provider_error"
@@ -184,6 +323,7 @@ pub struct DiagState {
     last_retry_key: Option<String>,
     last_notice_key: Option<String>,
     last_rate_limit_key: Option<String>,
+    rate_limit_warned: bool,
     summary_retry_active: bool,
 }
 
@@ -268,18 +408,41 @@ impl DiagState {
             .unwrap_or_else(|| "Claude API error".to_string());
         let attempt = get_u32(frame, &["retryAttempt", "retry_attempt", "attempt"]);
         let max_attempts = get_u32(frame, &["maxRetries", "max_retries", "maxAttempts"]);
-        let retry_after_ms = get_i64(frame, &["retryAfterMs", "retry_after_ms", "retryAfter"]);
-        let kind = classify_error_kind(&message, code.as_deref());
+        let retry_after_ms = get_i64(
+            frame,
+            &[
+                "retryAfterMs",
+                "retry_after_ms",
+                "retryAfter",
+                "retryWaitMs",
+                "retry_wait_ms",
+            ],
+        );
+        let http_status = get_i64(frame, &["error_status", "errorStatus"]).or_else(|| {
+            error_obj.and_then(|obj| get_i64(obj, &["status", "status_code", "statusCode"]))
+        });
+        let kind = classify_error_kind_v2(
+            &message,
+            code.as_deref(),
+            http_status,
+            code.as_deref(),
+            Some("provider"),
+        );
         let retryable = attempt.is_some() || max_attempts.is_some();
         let error = ErrorRecord {
             id: format!("claude-api-error-{turn_id}"),
             kind: kind.to_string(),
             message: message.clone(),
-            code,
+            code: code.clone(),
             retryable: Some(retryable),
             attempt,
             max_attempts,
             source: Some("claude".to_string()),
+            http_status_code: http_status,
+            native_code: code.clone(),
+            native_origin: code,
+            retry_after_ms,
+            scope: Some("turn".to_string()),
             ..Default::default()
         };
         let key = format!("{kind}|{:?}|{:?}|{message}", attempt, max_attempts);
@@ -307,9 +470,22 @@ impl DiagState {
     /// Handle a Claude `system/api_retry` frame: the CLI is about to retry a
     /// failed API request.
     pub fn claude_api_retry(&mut self, frame: &Value, turn_id: &str) -> Vec<AdapterEvent> {
-        let attempt = get_u32(frame, &["attempt"]);
-        let max_attempts = get_u32(frame, &["max_retries", "maxRetries", "max_attempts"]);
-        let retry_after_ms = get_i64(frame, &["retry_delay_ms", "retryDelayMs", "retryAfterMs"]);
+        let attempt = get_u32(frame, &["retryAttempt", "retry_attempt", "attempt"]);
+        let max_attempts = get_u32(
+            frame,
+            &["maxRetries", "max_retries", "maxAttempts", "max_attempts"],
+        );
+        let retry_after_ms = get_i64(
+            frame,
+            &[
+                "retryWaitMs",
+                "retry_wait_ms",
+                "retryAfterMs",
+                "retry_after_ms",
+                "retry_delay_ms",
+                "retryDelayMs",
+            ],
+        );
         let error_status = frame
             .get("error_status")
             .or_else(|| frame.get("errorStatus"))
@@ -318,9 +494,20 @@ impl DiagState {
                     .map(|n| n.to_string())
                     .or_else(|| v.as_str().map(String::from))
             });
+        let http_status = error_status.as_deref().and_then(|s| s.parse::<i64>().ok());
+        let api_code = get_str(
+            frame,
+            &["error_code", "errorCode", "errorType", "error_type"],
+        );
         let message = get_str(frame, &["error", "message", "errorKind"])
             .unwrap_or_else(|| "Claude API request failed; retrying".to_string());
-        let kind = classify_error_kind(&message, error_status.as_deref());
+        let kind = classify_error_kind_v2(
+            &message,
+            error_status.as_deref(),
+            http_status,
+            api_code.as_deref().or(error_status.as_deref()),
+            Some("provider"),
+        );
         let error = ErrorRecord {
             id: format!("claude-api-retry-{turn_id}"),
             kind: kind.to_string(),
@@ -330,7 +517,10 @@ impl DiagState {
             attempt,
             max_attempts,
             source: Some("claude".to_string()),
-            http_status_code: error_status.and_then(|s| s.parse::<i64>().ok()),
+            http_status_code: http_status,
+            native_code: api_code.or(error_status.clone()),
+            retry_after_ms,
+            scope: Some("turn".to_string()),
             ..Default::default()
         };
         let key = format!("retry|{kind}|{attempt:?}|{max_attempts:?}");
@@ -368,9 +558,10 @@ impl DiagState {
         out
     }
 
-    /// Handle a Claude `rate_limit_event` frame. `allowed` status events are
-    /// suppressed (legacy converter parity); warning/rejected carry the raw
-    /// `rate_limit_info` object in `usage.rate_limit`.
+    /// Handle a Claude `rate_limit_event` frame. A plain `allowed` frame is
+    /// suppressed (legacy parity) unless it carries `at_limit: true` or
+    /// resolves an earlier warning; dedupe uses the state tuple
+    /// (status/atLimit/utilization/resetsAt/limitType), not the raw JSON.
     pub fn claude_rate_limit_event(&mut self, frame: &Value) -> Vec<AdapterEvent> {
         let Some(info) = frame
             .get("rate_limit_info")
@@ -387,10 +578,37 @@ impl DiagState {
             .unwrap_or_default()
             .trim()
             .to_ascii_lowercase();
-        if status == "allowed" {
-            return vec![];
+        let at_limit = info
+            .get("at_limit")
+            .or_else(|| info.get("atLimit"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+            || status == "rejected"
+            || status == "exhausted"
+            || info
+                .get("utilization")
+                .and_then(Value::as_f64)
+                .is_some_and(|util| util >= 0.9);
+        if status == "allowed" && !at_limit {
+            if !self.rate_limit_warned {
+                return vec![];
+            }
+            // A real allowed reading after a warning resolves that window.
+            self.rate_limit_warned = false;
+        } else if status != "allowed" || at_limit {
+            self.rate_limit_warned = true;
         }
-        let key = serde_json::to_string(&info).unwrap_or_default();
+        let tuple = |key: &str| {
+            info.get(key)
+                .map(Value::to_string)
+                .unwrap_or_else(|| "-".into())
+        };
+        let key = format!(
+            "{status}|{at_limit}|{}|{}|{}",
+            tuple("utilization"),
+            tuple("resetsAt"),
+            tuple("rateLimitType"),
+        );
         if self.last_rate_limit_key.as_deref() == Some(key.as_str()) {
             return vec![];
         }
@@ -560,6 +778,14 @@ impl DiagState {
                 Some(title) if !title.trim().is_empty() => {
                     vec![AdapterEvent::new(BerryEventPayload::SessionTitleChanged {
                         title: title.trim().to_string(),
+
+                        previous_title: None,
+                        actor: None,
+                        reason: None,
+                        cleared: None,
+                        applied: None,
+                        locked: None,
+                        rename_id: None,
                     })]
                 }
                 _ => vec![],
@@ -671,6 +897,143 @@ mod tests {
             classify_error_kind("boom", Some("api_error")),
             "provider_error"
         );
+    }
+
+    #[test]
+    fn structured_status_and_code_classification_covers_504_and_limits() {
+        use classify_error_kind_v2 as v2;
+        assert_eq!(
+            v2("upstream failed", None, Some(504), None, None),
+            "gateway_timeout"
+        );
+        assert_eq!(
+            v2(
+                "",
+                None,
+                None,
+                Some("gateway-first-byte-timeout"),
+                Some("relay")
+            ),
+            "gateway_timeout"
+        );
+        assert_eq!(
+            v2("", Some("HTTP_504"), None, None, None),
+            "gateway_timeout"
+        );
+        assert_eq!(
+            v2("", None, None, Some("rate-limit-address"), Some("relay")),
+            "rate_limit"
+        );
+        assert_eq!(v2("", None, Some(402), None, None), "usage_limit");
+        assert_eq!(
+            v2("", None, Some(504), Some("apiKeySpendLimitExceeded"), None),
+            "usage_limit"
+        );
+        assert_eq!(
+            v2("", None, None, Some("modelNotFound"), None),
+            "model_unavailable"
+        );
+        assert_eq!(
+            v2("", None, None, Some("UNKNOWN_MODEL"), None),
+            "model_unavailable"
+        );
+        assert_eq!(
+            v2("", None, None, Some("MODEL_UNSUPPORTED"), None),
+            "model_unavailable"
+        );
+        assert_eq!(
+            v2("", None, None, Some("MODEL_SWITCH_COMPACTION_FAILED"), None),
+            "context_length"
+        );
+        assert_eq!(
+            v2(
+                "input length and max_tokens exceed context limit",
+                None,
+                Some(400),
+                None,
+                None
+            ),
+            "context_length"
+        );
+        assert_eq!(
+            v2(
+                "conversation too long; please compact",
+                None,
+                Some(400),
+                None,
+                None
+            ),
+            "context_length"
+        );
+        assert_eq!(v2("", None, None, Some("SERVER"), None), "overloaded");
+        assert_eq!(
+            v2("", None, None, Some("TRANSPORT"), None),
+            "transport_error"
+        );
+        assert_eq!(
+            v2("", None, None, Some("cyberPolicy"), None),
+            "policy_blocked"
+        );
+        assert_eq!(v2("", None, Some(404), None, None), "model_unavailable");
+        assert_eq!(v2("", None, Some(413), None, None), "invalid_request");
+        assert_eq!(v2("", None, Some(408), None, None), "timeout");
+        assert_eq!(v2("", None, None, Some("AUTH"), None), "auth");
+        assert_eq!(v2("", None, None, Some("INVALID_CREDENTIAL"), None), "auth");
+        assert_eq!(v2("", None, None, Some("QUOTA"), None), "usage_limit");
+        assert_eq!(v2("", None, None, Some("RATE_LIMIT"), None), "rate_limit");
+        assert_eq!(
+            v2(
+                "rate limit promised after 400 s",
+                None,
+                Some(400),
+                None,
+                None
+            ),
+            "rate_limit"
+        );
+    }
+
+    #[test]
+    fn claude_allowed_at_limit_is_kept_and_a_later_allowed_resolves() {
+        let mut diag = DiagState::new();
+        let warning = diag.claude_rate_limit_event(&json!({
+            "type": "rate_limit_event",
+            "rate_limit_info": {
+                "status": "allowed",
+                "at_limit": true,
+                "resetsAt": 1234,
+                "rateLimitType": "five_hour"
+            }
+        }));
+        assert_eq!(warning.len(), 1);
+        assert!(matches!(
+            &warning[0].payload,
+            BerryEventPayload::UsageRateLimit { info } if info.at_limit == Some(true)
+        ));
+        // Exact duplicate tuple is suppressed.
+        assert!(
+            diag.claude_rate_limit_event(&json!({
+                "type": "rate_limit_event",
+                "rate_limit_info": {
+                    "status": "allowed",
+                    "at_limit": true,
+                    "resetsAt": 1234,
+                    "rateLimitType": "five_hour"
+                }
+            }))
+            .is_empty()
+        );
+        // A genuine allowed reading resolves the warning.
+        let resolved = diag.claude_rate_limit_event(&json!({
+            "type": "rate_limit_event",
+            "rate_limit_info": {
+                "status": "allowed",
+                "at_limit": false,
+                "resetsAt": 1234,
+                "rateLimitType": "five_hour"
+            }
+        }));
+        assert_eq!(resolved.len(), 1);
     }
 
     #[test]
@@ -952,7 +1315,7 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert!(matches!(
             &events[0].payload,
-            BerryEventPayload::SessionTitleChanged { title } if title == "Fix login bug"
+            BerryEventPayload::SessionTitleChanged { title, ..} if title == "Fix login bug"
         ));
         // A blank title is not a rename.
         assert!(

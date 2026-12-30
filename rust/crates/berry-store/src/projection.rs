@@ -155,6 +155,30 @@ impl SessionStateProjection {
             SessionCommandsChanged { catalog } => {
                 self.catalog = Some(catalog.clone());
             }
+            SessionModelChanged { transition } => {
+                // The session status and notice projections derive the full
+                // model-route record; keep the hot config mirror in step for
+                // old readers.
+                if let Some(to) = transition.to.as_ref() {
+                    let snapshot = self.config.get_or_insert_default();
+                    snapshot.previous_model = transition
+                        .from
+                        .as_ref()
+                        .map(|from| from.model.clone())
+                        .or_else(|| snapshot.model.clone());
+                    snapshot.model = Some(to.model.clone());
+                    if let Some(provider) = to.provider.as_ref() {
+                        snapshot.provider = Some(provider.clone());
+                    }
+                    snapshot.model_change_reason = transition
+                        .reason
+                        .as_ref()
+                        .map(|reason| reason.code.clone())
+                        .or_else(|| Some(transition.cause.clone()));
+                    snapshot.switch_id = Some(transition.switch_id.clone());
+                }
+            }
+            AgentStatusChanged { .. } => {}
             CommandStarted {
                 command_id,
                 name,
@@ -270,6 +294,7 @@ impl SessionStateProjection {
                 num_turns,
                 duration_ms,
                 error,
+                ..
             } => {
                 let fallback_id = resolve_turn_id(event);
                 let mut turn = self.active_turn.take().unwrap_or_else(|| TurnEntry {
@@ -540,6 +565,7 @@ impl SessionStateProjection {
                 compaction_id,
                 trigger,
                 tokens_before,
+                ..
             } => {
                 let idx = self.compaction_slot(compaction_id.as_deref(), event);
                 let item = &mut self.compactions[idx];
@@ -563,6 +589,7 @@ impl SessionStateProjection {
             CompactionSummary {
                 compaction_id,
                 summary,
+                ..
             } => {
                 let idx = self.compaction_slot(compaction_id.as_deref(), event);
                 let item = &mut self.compactions[idx];
@@ -581,6 +608,7 @@ impl SessionStateProjection {
                 tokens_after,
                 trigger,
                 duration_ms,
+                ..
             } => {
                 let idx = self.compaction_slot(compaction_id.as_deref(), event);
                 let item = &mut self.compactions[idx];
@@ -610,6 +638,7 @@ impl SessionStateProjection {
             CompactionFailed {
                 compaction_id,
                 error,
+                ..
             } => {
                 let idx = self.compaction_slot(compaction_id.as_deref(), event);
                 let item = &mut self.compactions[idx];
@@ -919,11 +948,28 @@ impl SessionStateProjection {
         }
         merged.merge_from(&reading);
         merged.task_id = task_id;
-        if mark_attention && merged.needs_user_action.is_none() {
-            merged.needs_user_action = Some(true);
-        }
-        if event.payload.type_name() == "background.finished" && merged.settled_at.is_none() {
-            merged.settled_at = ts_opt(event.timestamp);
+        match event.payload.type_name() {
+            "background.attention" => {
+                merged.needs_user_action = Some(true);
+            }
+            "background.finished" => {
+                if merged.settled_at.is_none() {
+                    merged.settled_at = ts_opt(event.timestamp);
+                }
+                merged.needs_user_action = Some(false);
+            }
+            "background.updated" => {
+                if incoming.needs_user_action != Some(true)
+                    && matches!(merged.status.as_str(), "running" | "monitoring")
+                {
+                    merged.needs_user_action = Some(false);
+                }
+            }
+            _ => {
+                if mark_attention && merged.needs_user_action.is_none() {
+                    merged.needs_user_action = Some(true);
+                }
+            }
         }
         match existing_index {
             Some(idx) => self.background[idx] = merged,
@@ -1222,3 +1268,111 @@ impl SessionStateProjection {
 }
 
 pub use berry_protocol::{close_tool_record, merge_tool_record, tool_reading};
+
+/// Derive the W5-6 status summary from a stored projection without replaying
+/// events. Shared by list and detail reads so both report the same counts and
+/// summary line.
+pub fn status_summary(projection: &SessionStateProjection) -> berry_protocol::SessionStatusSummary {
+    use berry_domain::{SessionStatusState, TurnLifecycle, TurnOutcome, TurnPhase};
+    use berry_protocol::PromptWaitView;
+    let mut state = SessionStatusState::new();
+    state.goal = projection.goal.clone();
+    state.plan = projection.plan.clone();
+    state.background = projection
+        .background
+        .iter()
+        .map(|task| (task.task_id.clone(), task.clone()))
+        .collect();
+    state.subagents = projection
+        .subagents
+        .iter()
+        .map(|subagent| (subagent.agent_id.clone(), subagent.clone()))
+        .collect();
+    state.workflows = projection
+        .workflows
+        .iter()
+        .map(|workflow| (workflow.workflow_id.clone(), workflow.clone()))
+        .collect();
+    state.permissions = projection
+        .pending_permissions
+        .iter()
+        .map(|request| (request.request_id.clone(), request.clone()))
+        .collect();
+    state.questions = projection
+        .questions
+        .iter()
+        .map(|question| (question.request_id.clone(), question.clone()))
+        .collect();
+    state.usage = projection.usage.clone();
+    state.prompt_wait = projection.waiting.as_ref().map(|wait| PromptWaitView {
+        waiting: wait.waiting,
+        reason: wait.reason.clone(),
+        since: wait.timestamp,
+        session_id: wait.session_id.clone(),
+    });
+    if let Some(turn) = &projection.active_turn {
+        state.turn = match turn.outcome.as_deref() {
+            Some(outcome) => TurnLifecycle::Terminal {
+                turn_id: turn.turn_id.clone(),
+                outcome: TurnOutcome::from_wire(outcome, turn.error.clone()),
+                ended_at_ms: turn.ended_at.unwrap_or(0),
+            },
+            None => TurnLifecycle::Running {
+                turn_id: turn.turn_id.clone(),
+                phase: TurnPhase::Thinking,
+                started_at_ms: turn.started_at.unwrap_or(0),
+                last_visible_progress_ms: turn.started_at.unwrap_or(0),
+            },
+        };
+    }
+    state.snapshot().summary
+}
+
+#[cfg(test)]
+mod status_summary_tests {
+    use super::*;
+    use berry_protocol::{BackgroundTaskRecord, SubagentRecord};
+
+    #[test]
+    fn status_summary_counts_running_and_waiting_and_dedupes_subagent_mirror() {
+        let mut projection = SessionStateProjection::default();
+        projection.background = vec![
+            BackgroundTaskRecord {
+                task_id: "bg-1".into(),
+                kind: "command".into(),
+                status: "running".into(),
+                ..Default::default()
+            },
+            BackgroundTaskRecord {
+                task_id: "bg-2".into(),
+                kind: "monitor".into(),
+                status: "running".into(),
+                needs_user_action: Some(true),
+                ..Default::default()
+            },
+            BackgroundTaskRecord {
+                task_id: "sub-1".into(),
+                kind: "subagent".into(),
+                status: "running".into(),
+                ..Default::default()
+            },
+        ];
+        projection.subagents = vec![SubagentRecord {
+            agent_id: "sub-1".into(),
+            status: "running".into(),
+            title: Some("Review".into()),
+            ..Default::default()
+        }];
+        let summary = status_summary(&projection);
+        assert_eq!(summary.background_running, 1);
+        assert_eq!(summary.background_waiting, 1);
+        assert_eq!(summary.subagents_running, 1);
+        assert_eq!(summary.activity, "awaiting_human");
+        assert!(summary.line.iter().any(|seg| seg.kind == "background"
+            && seg.code.as_deref() == Some("running")
+            && seg.count == Some(1)));
+        assert!(summary.line.iter().any(|seg| seg.kind == "background"
+            && seg.code.as_deref() == Some("waiting")
+            && seg.count == Some(1)));
+    }
+}

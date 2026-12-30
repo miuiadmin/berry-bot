@@ -46,6 +46,14 @@ fn title_event(event_id: &str, session_id: &str, title: &str) -> BerryEvent {
         Channel::State,
         BerryEventPayload::SessionTitleChanged {
             title: title.to_string(),
+
+            previous_title: None,
+            actor: None,
+            reason: None,
+            cleared: None,
+            applied: None,
+            locked: None,
+            rename_id: None,
         },
     )
 }

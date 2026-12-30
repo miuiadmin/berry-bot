@@ -1,0 +1,198 @@
+//! Durable notification outbox / delivery ledger (W5-6 E3).
+//!
+//! All writes are additive and independent of event append transactions for
+//! now: callers enqueue derived `NoticeRecord`s after the event is committed,
+//! and the hub worker claims due rows, sends them and records the outcome.
+
+use sqlx::Row;
+
+use crate::{Result, Store};
+
+#[derive(Debug, Clone, Default)]
+pub struct OutboxRow {
+    pub id: i64,
+    pub notice_id: String,
+    pub dedupe_key: String,
+    pub session_id: Option<String>,
+    pub code: String,
+    pub channel: String,
+    pub target: String,
+    pub payload_json: Option<String>,
+    pub attempts: i32,
+    pub created_at: i64,
+}
+
+impl Store {
+    /// Insert one outbox intent; returns `false` when the same
+    /// `(noticeId, channel, target)` was already queued.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn enqueue_notice_outbox(
+        &self,
+        notice_id: &str,
+        dedupe_key: &str,
+        session_id: Option<&str>,
+        code: &str,
+        channel: &str,
+        target: &str,
+        payload_json: Option<&str>,
+        now: i64,
+    ) -> Result<bool> {
+        let result = sqlx::query(
+            "INSERT IGNORE INTO notice_outbox \
+             (notice_id, dedupe_key, session_id, code, channel, target, payload_json, state, attempts, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?)",
+        )
+        .bind(notice_id)
+        .bind(dedupe_key)
+        .bind(session_id)
+        .bind(code)
+        .bind(channel)
+        .bind(target)
+        .bind(payload_json)
+        .bind(now)
+        .execute(self.pool())
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// Claim due outbox rows (state pending + next_attempt_at due). Claiming is
+    /// a conditional UPDATE to `held` so two workers cannot send the same row.
+    pub async fn claim_due_notice_outbox(&self, now: i64, limit: i64) -> Result<Vec<OutboxRow>> {
+        let limit = limit.clamp(1, 100);
+        let rows = sqlx::query(
+            "SELECT id, notice_id, dedupe_key, session_id, code, channel, target, payload_json, attempts, created_at \
+             FROM notice_outbox \
+             WHERE state = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= ?) \
+             ORDER BY id ASC LIMIT ?",
+        )
+        .bind(now)
+        .bind(limit)
+        .fetch_all(self.pool())
+        .await?;
+        let mut claimed = Vec::new();
+        for row in rows {
+            let id: i64 = row.try_get("id")?;
+            let updated = sqlx::query(
+                "UPDATE notice_outbox SET state = 'held' WHERE id = ? AND state = 'pending'",
+            )
+            .bind(id)
+            .execute(self.pool())
+            .await?;
+            if updated.rows_affected() == 1 {
+                claimed.push(OutboxRow {
+                    id,
+                    notice_id: row.try_get("notice_id")?,
+                    dedupe_key: row.try_get("dedupe_key")?,
+                    session_id: row.try_get("session_id")?,
+                    code: row.try_get("code")?,
+                    channel: row.try_get("channel")?,
+                    target: row.try_get("target")?,
+                    payload_json: row.try_get("payload_json")?,
+                    attempts: row.try_get("attempts")?,
+                    created_at: row.try_get("created_at")?,
+                });
+            }
+        }
+        Ok(claimed)
+    }
+
+    pub async fn mark_notice_outbox_sent(&self, id: i64, now: i64) -> Result<()> {
+        sqlx::query(
+            "UPDATE notice_outbox SET state = 'sent', sent_at = ?, last_error = NULL WHERE id = ?",
+        )
+        .bind(now)
+        .bind(id)
+        .execute(self.pool())
+        .await?;
+        Ok(())
+    }
+
+    pub async fn retry_notice_outbox(
+        &self,
+        id: i64,
+        attempts: i32,
+        next_attempt_at: i64,
+        error: Option<&str>,
+    ) -> Result<()> {
+        sqlx::query(
+            "UPDATE notice_outbox SET state = 'pending', attempts = ?, next_attempt_at = ?, last_error = ? WHERE id = ?",
+        )
+        .bind(attempts)
+        .bind(next_attempt_at)
+        .bind(error)
+        .bind(id)
+        .execute(self.pool())
+        .await?;
+        Ok(())
+    }
+
+    pub async fn mark_notice_outbox_dead(
+        &self,
+        id: i64,
+        attempts: i32,
+        error: Option<&str>,
+    ) -> Result<()> {
+        sqlx::query(
+            "UPDATE notice_outbox SET state = 'dead', attempts = ?, last_error = ? WHERE id = ?",
+        )
+        .bind(attempts)
+        .bind(error)
+        .bind(id)
+        .execute(self.pool())
+        .await?;
+        Ok(())
+    }
+
+    /// Insert/update a delivery ledger row (idempotent by notice/sink/target).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn record_notification_delivery(
+        &self,
+        notice_id: &str,
+        sink: &str,
+        target: &str,
+        status: &str,
+        attempts: i32,
+        http_status: Option<i32>,
+        last_error: Option<&str>,
+        now: i64,
+    ) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO notification_deliveries \
+             (notice_id, sink, target, status, attempts, http_status, last_error, first_try_at, sent_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) \
+             ON DUPLICATE KEY UPDATE status = VALUES(status), attempts = VALUES(attempts), \
+               http_status = VALUES(http_status), last_error = VALUES(last_error), \
+               sent_at = CASE WHEN VALUES(status) = 'sent' THEN VALUES(sent_at) ELSE sent_at END",
+        )
+        .bind(notice_id)
+        .bind(sink)
+        .bind(target)
+        .bind(status)
+        .bind(attempts)
+        .bind(http_status)
+        .bind(last_error)
+        .bind(now)
+        .bind(if status == "sent" { Some(now) } else { None })
+        .execute(self.pool())
+        .await?;
+        Ok(())
+    }
+
+    pub async fn ack_notice(&self, user_id: &str, notice_id: &str, now: i64) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO notice_acks (user_id, notice_id, acked_at) VALUES (?, ?, ?) \
+             ON DUPLICATE KEY UPDATE acked_at = VALUES(acked_at)",
+        )
+        .bind(user_id)
+        .bind(notice_id)
+        .bind(now)
+        .execute(self.pool())
+        .await?;
+        sqlx::query("UPDATE notice_outbox SET acked_at = ? WHERE notice_id = ?")
+            .bind(now)
+            .bind(notice_id)
+            .execute(self.pool())
+            .await?;
+        Ok(())
+    }
+}

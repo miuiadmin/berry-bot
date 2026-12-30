@@ -664,7 +664,7 @@ fn error_on_message_end_flushes_partial_and_fails_once_across_turn_end() {
     }
     match &evs[1].payload {
         BerryEventPayload::ErrorOccurred { error } => {
-            assert_eq!(error.kind, "provider_error");
+            assert_eq!(error.kind, "overloaded");
             assert_eq!(error.message, "Provider 529: overloaded");
             assert_eq!(error.id, "err-turn_8");
         }
@@ -905,6 +905,7 @@ fn compaction_start_end_legacy_alias_and_evidence_gate() {
         BerryEventPayload::CompactionFailed {
             compaction_id,
             error,
+            ..
         } => {
             assert_eq!(compaction_id.as_deref(), Some("pi-compaction-turn_14-3"));
             assert_eq!(error, "summarizer failed");
@@ -1036,7 +1037,7 @@ fn session_info_changed_maps_to_title_event() {
     );
     assert_eq!(types(&evs), vec!["session.title.changed"]);
     match &evs[0].payload {
-        BerryEventPayload::SessionTitleChanged { title } => {
+        BerryEventPayload::SessionTitleChanged { title, .. } => {
             assert_eq!(title, "Renamed Pi Session")
         }
         other => panic!("expected session.title.changed, got {other:?}"),

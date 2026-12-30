@@ -660,6 +660,11 @@ async fn session_row_holds_the_live_turn_with_the_turn_events() {
             num_turns: None,
             duration_ms: None,
             error: None,
+
+            error_id: None,
+            error_kind: None,
+            exit_code: None,
+            signal: None,
         },
     );
     stale_end.turn_id = Some("turn_6".into());
@@ -694,6 +699,11 @@ async fn session_row_holds_the_live_turn_with_the_turn_events() {
             num_turns: Some(1),
             duration_ms: Some(10),
             error: None,
+
+            error_id: None,
+            error_kind: None,
+            exit_code: None,
+            signal: None,
         },
     );
     ended.turn_id = Some("turn_8".into());
@@ -719,6 +729,11 @@ async fn session_row_holds_the_live_turn_with_the_turn_events() {
             num_turns: None,
             duration_ms: None,
             error: Some("runner_restarted".into()),
+
+            error_id: None,
+            error_kind: None,
+            exit_code: None,
+            signal: None,
         },
     );
     unnamed.timestamp = ts + 20;

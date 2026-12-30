@@ -983,6 +983,12 @@ async fn set_session_model(
 
     // The catalog answers for the agents it serves; anything else keeps what
     // the machine has.
+    let previous_source_id = session
+        .metadata
+        .as_ref()
+        .and_then(|metadata| metadata.get("modelSourceId"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
     let mut source_id: Option<String> = None;
     let mut fallback = None;
     if let Some(picked) = &picked
@@ -1062,6 +1068,29 @@ async fn set_session_model(
             .map_err(ApiError::from_store)?;
     }
     let row = fetch_session_for_caller(&state, &caller, &id).await?;
+    // Record the user-visible model transition in the event log (W5-6):
+    // manual switches are toasts/status, not transcript rows, but they must
+    // still be reconstructible and drive the from→to state.
+    if request.model.is_some()
+        && (had.as_deref() != row.model.as_deref()
+            || previous_source_id.as_deref() != source_id.as_deref())
+    {
+        let transition = crate::session_events::user_model_transition(
+            &id,
+            had.as_deref(),
+            row.model.as_deref(),
+            previous_source_id.as_deref(),
+            source_id.as_deref(),
+            &state.gen_id("model"),
+            "applied",
+        );
+        if let Err(err) =
+            crate::session_events::emit_model_transition(&state, &id, transition).await
+        {
+            tracing::warn!(error = ?err, session_id = %id, "failed to append model switch event");
+        }
+        crate::list_changes::note(&state, &row.namespace, &row.id, "session").await;
+    }
     // Tell an online runner about the change now, so its session_config state
     // matches the hub between turns instead of only on the next PromptSession
     // (spawn-per-turn adapters apply it to the next turn either way). Offline

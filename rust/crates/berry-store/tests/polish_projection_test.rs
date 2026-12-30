@@ -200,6 +200,11 @@ async fn config_catalog_usage_and_commands_project_and_persist() {
             compaction_id: Some("cmp-1".into()),
             trigger: Some("manual".into()),
             tokens_before: Some(900),
+
+            context_window: None,
+            model: None,
+            provider: None,
+            source_command_id: None,
         },
     )
     .await;
@@ -213,6 +218,14 @@ async fn config_catalog_usage_and_commands_project_and_persist() {
             tokens_after: Some(200),
             trigger: Some("manual".into()),
             duration_ms: Some(1500),
+
+            context_window: None,
+            model: None,
+            provider: None,
+            summary_model: None,
+            summary_provider: None,
+            usage: None,
+            source_command_id: None,
         },
     )
     .await;

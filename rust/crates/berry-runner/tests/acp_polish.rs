@@ -63,7 +63,7 @@ async fn acp_polish_updates_map_to_unified_events() {
     // Session title.
     assert!(events.iter().any(|e| matches!(
         &e.payload,
-        BerryEventPayload::SessionTitleChanged { title } if title == "Polished title"
+        BerryEventPayload::SessionTitleChanged { title, ..} if title == "Polished title"
     )));
     // Usage with cost and estimate basis.
     let usage = events

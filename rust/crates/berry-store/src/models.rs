@@ -84,6 +84,7 @@ impl SessionRow {
             active_turn_id: None,
             active_turn_status: None,
             active_turn_started_at: None,
+            status_summary: None,
             epoch: self.epoch,
             last_seq: self.last_seq,
             transcript_seq: self.transcript_seq,

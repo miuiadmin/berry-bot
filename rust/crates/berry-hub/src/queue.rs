@@ -1147,6 +1147,11 @@ async fn end_turns_as(
                 num_turns: None,
                 duration_ms: Some((now - turn.started_at_ms).max(0)),
                 error: (outcome == "error").then(|| said.to_string()),
+
+                error_id: None,
+                error_kind: None,
+                exit_code: None,
+                signal: None,
             },
         );
         event.turn_id = turn.turn_id.clone();
@@ -1403,6 +1408,11 @@ pub async fn end_turns_the_runner_no_longer_runs(
                 num_turns: None,
                 duration_ms: turn.started_at.map(|started| now.saturating_sub(started)),
                 error: Some(reason.to_string()),
+
+                error_id: None,
+                error_kind: None,
+                exit_code: None,
+                signal: None,
             },
         );
         if !turn_id.is_empty() {

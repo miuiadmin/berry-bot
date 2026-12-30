@@ -245,73 +245,37 @@ pub struct ErrorRecord {
     pub will_retry: Option<bool>,
     #[serde(default)]
     pub misalignment: Option<Value>,
-}
-
-/// Typed rate-limit snapshot (`usage.rate_limit`). Unknown provider fields
-/// are preserved in `extra` so existing consumers keep working.
-#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct RateLimitRecord {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub status: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit_type: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub utilization: Option<f64>,
-    /// Reset time in epoch milliseconds (normalized from seconds when the
-    /// provider reports seconds).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resets_at: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub allowed: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub account_key: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub overage_status: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub overage_resets_at: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub is_using_overage: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub surpassed_threshold: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub plan_type: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub primary: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub secondary: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub credits: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub spend_control_reached: Option<bool>,
-    #[serde(flatten)]
-    pub extra: serde_json::Map<String, Value>,
-}
-
-impl RateLimitRecord {
-    /// Read a provider's rate-limit snapshot as this record. A payload that
-    /// does not fit the typed fields is kept as it came, in `extra`, so no
-    /// field the provider sent is lost on the way out.
-    pub fn from_json(value: Value) -> Self {
-        match value {
-            Value::Object(map) => match serde_json::from_value(Value::Object(map.clone())) {
-                Ok(record) => record,
-                Err(_) => RateLimitRecord {
-                    extra: map,
-                    ..Default::default()
-                },
-            },
-            Value::Null => RateLimitRecord::default(),
-            other => {
-                let mut extra = serde_json::Map::new();
-                extra.insert("value".to_string(), other);
-                RateLimitRecord {
-                    extra,
-                    ..Default::default()
-                }
-            }
-        }
-    }
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub model_source_id: Option<String>,
+    #[serde(default)]
+    pub switch_id: Option<String>,
+    #[serde(default)]
+    pub cause_error_id: Option<String>,
+    #[serde(default)]
+    pub error_chain_id: Option<String>,
+    /// request | stream | turn | agent_process | runner | gateway
+    #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
+    pub retry_after_ms: Option<i64>,
+    #[serde(default)]
+    pub phase: Option<String>,
+    #[serde(default)]
+    pub native_code: Option<String>,
+    #[serde(default)]
+    pub native_origin: Option<String>,
+    #[serde(default)]
+    pub exit_code: Option<i64>,
+    #[serde(default)]
+    pub signal: Option<String>,
+    #[serde(default)]
+    pub stderr_tail: Option<String>,
+    #[serde(default)]
+    pub context: Option<ErrorContextRecord>,
 }
 
 /// Session configuration snapshot/changes (`session.config.changed`).
@@ -353,6 +317,18 @@ pub struct SessionConfigRecord {
     /// `config_option` / ...).
     #[serde(default)]
     pub reason: Option<String>,
+    #[serde(default)]
+    pub model_source_id: Option<String>,
+    #[serde(default)]
+    pub previous_model_source_id: Option<String>,
+    #[serde(default)]
+    pub model_change_reason: Option<String>,
+    #[serde(default)]
+    pub cause_error_id: Option<String>,
+    #[serde(default)]
+    pub switch_id: Option<String>,
+    #[serde(default)]
+    pub applies_to: Option<String>,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
 }
@@ -513,6 +489,11 @@ pub struct SessionDto {
     pub active_turn_status: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_turn_started_at: Option<i64>,
+    /// Unified derived status summary (W5-6): activity/phase, goal/task
+    /// progress, background/subagent/workflow counts, waiting and summary
+    /// line segments. Filled on session list and detail reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_summary: Option<crate::session_status::SessionStatusSummary>,
 }
 
 /// A session's task, as the old hub's clients knew it (C-06, H-14): a prompt

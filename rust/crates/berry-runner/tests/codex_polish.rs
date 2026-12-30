@@ -401,7 +401,7 @@ fn thread_notifications_map_title_settings_notices_and_status() {
     );
     assert!(renamed.iter().any(|e| matches!(
         &e.payload,
-        BerryEventPayload::SessionTitleChanged { title } if title == "Refactor auth"
+        BerryEventPayload::SessionTitleChanged { title, ..} if title == "Refactor auth"
     )));
 
     let settings = parse(

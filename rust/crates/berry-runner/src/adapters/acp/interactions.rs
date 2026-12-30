@@ -233,11 +233,13 @@ pub fn map_status(status: Option<&str>) -> ToolStatus {
 }
 
 pub(super) fn emit_error(events: &crate::adapter::EventSink, turn_id: &str, message: &str) {
+    let kind = crate::diag::classify_error_kind_v2(message, None, None, None, None);
     let _ = events.send(AdapterEvent::new(BerryEventPayload::ErrorOccurred {
         error: berry_protocol::ErrorRecord {
             id: format!("err-{turn_id}"),
-            kind: "provider_error".into(),
+            kind: kind.to_string(),
             message: message.to_string(),
+            scope: Some("turn".to_string()),
             ..Default::default()
         },
     }));

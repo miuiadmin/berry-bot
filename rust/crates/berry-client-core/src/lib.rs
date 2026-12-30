@@ -65,6 +65,7 @@ pub mod sse;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sse_client;
 pub mod state;
+mod status_state;
 pub mod storage;
 pub mod view;
 #[cfg(not(target_arch = "wasm32"))]

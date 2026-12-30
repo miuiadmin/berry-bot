@@ -273,7 +273,12 @@ async fn turn_ended(runner: &mut Ws, session: &str, id: &str) {
                     num_turns: Some(1),
                     duration_ms: Some(10),
                     error: None,
-                },
+
+                        error_id: None,
+                        error_kind: None,
+                        exit_code: None,
+                        signal: None,
+                    },
                 now_ms(),
             )]}
         }),

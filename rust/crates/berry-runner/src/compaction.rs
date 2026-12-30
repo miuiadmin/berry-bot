@@ -127,6 +127,11 @@ impl CompactionState {
                             compaction_id: Some(id.clone()),
                             trigger: Some(trigger),
                             tokens_before: None,
+
+                            context_window: None,
+                            model: None,
+                            provider: None,
+                            source_command_id: None,
                         })
                         .with_item(id),
                     ];
@@ -146,6 +151,15 @@ impl CompactionState {
                             AdapterEvent::new(BerryEventPayload::CompactionFailed {
                                 compaction_id: Some(id.clone()),
                                 error,
+
+                                trigger: None,
+                                error_kind: None,
+                                error_id: None,
+                                tokens_before: None,
+                                model: None,
+                                provider: None,
+                                retryable: None,
+                                source_command_id: None,
                             })
                             .with_item(id),
                         ];
@@ -188,6 +202,11 @@ impl CompactionState {
                                     trigger.clone().unwrap_or_else(|| "auto".to_string()),
                                 ),
                                 tokens_before: None,
+
+                                context_window: None,
+                                model: None,
+                                provider: None,
+                                source_command_id: None,
                             })
                             .with_item(id.clone()),
                         );
@@ -199,6 +218,14 @@ impl CompactionState {
                         AdapterEvent::new(BerryEventPayload::CompactionSummary {
                             compaction_id: Some(id.clone()),
                             summary,
+
+                            model: None,
+                            provider: None,
+                            usage: None,
+                            max_tokens: None,
+                            shadowed_range: None,
+                            shadowed_seqs: None,
+                            source_command_id: None,
                         })
                         .with_item(id.clone()),
                     );
@@ -210,6 +237,14 @@ impl CompactionState {
                         tokens_after: post,
                         trigger: trigger.clone(),
                         duration_ms: None,
+
+                        context_window: None,
+                        model: None,
+                        provider: None,
+                        summary_model: None,
+                        summary_provider: None,
+                        usage: None,
+                        source_command_id: None,
                     })
                     .with_item(id),
                 );
@@ -228,6 +263,15 @@ impl CompactionState {
             AdapterEvent::new(BerryEventPayload::CompactionFailed {
                 compaction_id: Some(id.clone()),
                 error: reason.to_string(),
+
+                trigger: None,
+                error_kind: None,
+                error_id: None,
+                tokens_before: None,
+                model: None,
+                provider: None,
+                retryable: None,
+                source_command_id: None,
             })
             .with_item(id),
         ]
@@ -254,6 +298,15 @@ pub fn codex_compaction_end_events(
             AdapterEvent::new(BerryEventPayload::CompactionFailed {
                 compaction_id: Some(item_id.to_string()),
                 error: message,
+
+                trigger: None,
+                error_kind: None,
+                error_id: None,
+                tokens_before: None,
+                model: None,
+                provider: None,
+                retryable: None,
+                source_command_id: None,
             })
             .with_item(item_id.to_string()),
         ];
@@ -264,6 +317,14 @@ pub fn codex_compaction_end_events(
             AdapterEvent::new(BerryEventPayload::CompactionSummary {
                 compaction_id: Some(item_id.to_string()),
                 summary,
+
+                model: None,
+                provider: None,
+                usage: None,
+                max_tokens: None,
+                shadowed_range: None,
+                shadowed_seqs: None,
+                source_command_id: None,
             })
             .with_item(item_id.to_string()),
         );
@@ -276,6 +337,14 @@ pub fn codex_compaction_end_events(
             tokens_after: after,
             trigger: None,
             duration_ms: None,
+
+            context_window: None,
+            model: None,
+            provider: None,
+            summary_model: None,
+            summary_provider: None,
+            usage: None,
+            source_command_id: None,
         })
         .with_item(item_id.to_string()),
     );
@@ -289,6 +358,15 @@ pub fn pi_compaction_end_events(compaction_id: &str, event: &Value) -> Vec<Adapt
             AdapterEvent::new(BerryEventPayload::CompactionFailed {
                 compaction_id: Some(compaction_id.to_string()),
                 error,
+
+                trigger: None,
+                error_kind: None,
+                error_id: None,
+                tokens_before: None,
+                model: None,
+                provider: None,
+                retryable: None,
+                source_command_id: None,
             })
             .with_item(compaction_id.to_string()),
         ];
@@ -298,6 +376,15 @@ pub fn pi_compaction_end_events(compaction_id: &str, event: &Value) -> Vec<Adapt
             AdapterEvent::new(BerryEventPayload::CompactionFailed {
                 compaction_id: Some(compaction_id.to_string()),
                 error: "compaction canceled".to_string(),
+
+                trigger: None,
+                error_kind: None,
+                error_id: None,
+                tokens_before: None,
+                model: None,
+                provider: None,
+                retryable: None,
+                source_command_id: None,
             })
             .with_item(compaction_id.to_string()),
         ];
@@ -308,6 +395,14 @@ pub fn pi_compaction_end_events(compaction_id: &str, event: &Value) -> Vec<Adapt
             AdapterEvent::new(BerryEventPayload::CompactionSummary {
                 compaction_id: Some(compaction_id.to_string()),
                 summary,
+
+                model: None,
+                provider: None,
+                usage: None,
+                max_tokens: None,
+                shadowed_range: None,
+                shadowed_seqs: None,
+                source_command_id: None,
             })
             .with_item(compaction_id.to_string()),
         );
@@ -320,6 +415,14 @@ pub fn pi_compaction_end_events(compaction_id: &str, event: &Value) -> Vec<Adapt
             tokens_after: after,
             trigger: None,
             duration_ms: None,
+
+            context_window: None,
+            model: None,
+            provider: None,
+            summary_model: None,
+            summary_provider: None,
+            usage: None,
+            source_command_id: None,
         })
         .with_item(compaction_id.to_string()),
     );

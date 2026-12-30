@@ -238,6 +238,11 @@ fn turn_ended(session_id: &str, event_id: &str) -> BerryEvent {
             num_turns: Some(1),
             duration_ms: Some(10),
             error: None,
+
+            error_id: None,
+            error_kind: None,
+            exit_code: None,
+            signal: None,
         },
     )
 }
@@ -589,6 +594,11 @@ fn turn_failed(session_id: &str, event_id: &str) -> BerryEvent {
             num_turns: Some(1),
             duration_ms: Some(10),
             error: Some("the gateway answered 502".into()),
+
+            error_id: None,
+            error_kind: None,
+            exit_code: None,
+            signal: None,
         },
     )
 }
@@ -839,6 +849,11 @@ fn turn_cancelled(session_id: &str, event_id: &str, turn_id: &str) -> BerryEvent
             num_turns: Some(1),
             duration_ms: Some(10),
             error: None,
+
+            error_id: None,
+            error_kind: None,
+            exit_code: None,
+            signal: None,
         },
     );
     event.turn_id = Some(turn_id.into());

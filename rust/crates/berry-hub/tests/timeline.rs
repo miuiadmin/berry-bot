@@ -228,6 +228,11 @@ async fn one_cursor_pages_messages_tools_and_thinking_by_journal_seq() {
                 num_turns: Some(1),
                 duration_ms: Some(50),
                 error: None,
+
+                error_id: None,
+                error_kind: None,
+                exit_code: None,
+                signal: None,
             },
         ),
     )
@@ -701,6 +706,11 @@ async fn prompts_and_answers_are_placed_by_the_events_that_own_them() {
             num_turns: Some(1),
             duration_ms: Some(10),
             error: None,
+
+            error_id: None,
+            error_kind: None,
+            exit_code: None,
+            signal: None,
         },
     );
     ended.session_id = sid.clone();

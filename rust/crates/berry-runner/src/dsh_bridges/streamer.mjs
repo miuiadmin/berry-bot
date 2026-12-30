@@ -687,6 +687,9 @@ export function apply(ctx) {
                         reasonCode: shortText(failure.code, 120),
                         reasonMessage: shortText(failure.message, 400),
                         abortReason: shortText(reason.reason && reason.reason.kind, 64),
+                        failureStatus: finite(failure.status, 1e6),
+                        failureRetryAfterMs: finite(failure.providerRetryAfterMs, 1e6),
+                        failureRequestId: shortText(failure.requestId, 128),
                         turn: finite(data.turn, 1e9),
                     },
                 })
@@ -710,8 +713,14 @@ export function apply(ctx) {
                 if (mode) notice.mode = mode
                 const retryable = failure.retryable
                 if (typeof retryable === 'boolean') notice.retryable = retryable
-                const statusCode = finite(failure.statusCode, 1e6)
+                // Installed DSH `LlmFailure` carries `status` (not `statusCode`);
+                // keep reading the old spelling too for older harnesses.
+                const statusCode = finite(failure.status, 1e6) ?? finite(failure.statusCode, 1e6)
                 if (statusCode !== undefined) notice.statusCode = statusCode
+                const retryAfterMs = finite(failure.providerRetryAfterMs, 1e6)
+                if (retryAfterMs !== undefined) notice.retryAfterMs = retryAfterMs
+                const requestId = shortText(failure.requestId, 128)
+                if (requestId) notice.requestId = requestId
                 enqueue({ type: 'notice', sessionId, notice })
             } else if (event.type === 'llm/retry-started') {
                 const retryId = shortText(data.retryId, 128)
@@ -732,6 +741,7 @@ export function apply(ctx) {
                         compactionId,
                         turn: data.turn === null || data.turn === undefined ? null : finite(data.turn, 1e9),
                         sourceCommandId: shortText(data.sourceCommandId, 128),
+                        trigger: shortText(data.trigger, 64),
                     },
                 })
             } else if (event.type === 'compaction/summary') {
@@ -748,6 +758,11 @@ export function apply(ctx) {
                             tokensBefore: finite(data.shadowedTokenCount, 1e12),
                             model: shortText(data.model, 200),
                             provider: shortText(data.provider, 200),
+                            usage: boundedJson(data.usage, 4000),
+                            maxTokens: finite(data.maxTokens, 1e12),
+                            shadowedRange: boundedJson(data.shadowedRange, 2000),
+                            shadowedSeqs: Array.isArray(data.shadowedSeqs) ? data.shadowedSeqs.slice(0, 2000) : undefined,
+                            sourceCommandId: shortText(data.sourceCommandId, 128),
                         },
                     })
                 }
@@ -765,6 +780,7 @@ export function apply(ctx) {
                         error,
                         compactionId: shortText(data.compactionId, 128),
                         turn: data.turn === null || data.turn === undefined ? null : finite(data.turn, 1e9),
+                        sourceCommandId: shortText(data.sourceCommandId, 128),
                     },
                 })
             } else if (event.type === 'goal/change') {

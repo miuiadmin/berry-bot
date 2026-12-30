@@ -398,6 +398,11 @@ async fn session_state_projects_full_event_stream() {
             compaction_id: Some("c-1".into()),
             trigger: Some("manual".into()),
             tokens_before: None,
+
+            context_window: None,
+            model: None,
+            provider: None,
+            source_command_id: None,
         },
     )
     .await;
@@ -408,6 +413,14 @@ async fn session_state_projects_full_event_stream() {
         BerryEventPayload::CompactionSummary {
             compaction_id: Some("c-1".into()),
             summary: "short summary".into(),
+
+            model: None,
+            provider: None,
+            usage: None,
+            max_tokens: None,
+            shadowed_range: None,
+            shadowed_seqs: None,
+            source_command_id: None,
         },
     )
     .await;
@@ -421,6 +434,14 @@ async fn session_state_projects_full_event_stream() {
             tokens_after: Some(2000),
             trigger: None,
             duration_ms: None,
+
+            context_window: None,
+            model: None,
+            provider: None,
+            summary_model: None,
+            summary_provider: None,
+            usage: None,
+            source_command_id: None,
         },
     )
     .await;
@@ -519,6 +540,11 @@ async fn session_state_projects_full_event_stream() {
             num_turns: Some(2),
             duration_ms: Some(1234),
             error: None,
+
+            error_id: None,
+            error_kind: None,
+            exit_code: None,
+            signal: None,
         },
     );
     ended.turn_id = Some("turn-1".into());
@@ -566,7 +592,7 @@ async fn session_state_projects_full_event_stream() {
         .find(|t| t.task_id == "bt-1")
         .expect("bt-1");
     assert_eq!(bg.status, "completed");
-    assert_eq!(bg.needs_user_action, Some(true));
+    assert_eq!(bg.needs_user_action, Some(false));
     assert_eq!(bg.awaited, None);
 
     let sub = state

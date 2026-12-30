@@ -182,6 +182,11 @@ fn turn_ended_event(event_id: &str, session_id: &str, outcome: &str) -> BerryEve
             num_turns: Some(1),
             duration_ms: Some(10),
             error: None,
+
+            error_id: None,
+            error_kind: None,
+            exit_code: None,
+            signal: None,
         },
     );
     event.turn_id = Some("turn-1".into());

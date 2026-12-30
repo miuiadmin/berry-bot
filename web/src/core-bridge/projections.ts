@@ -18,6 +18,75 @@ export interface EventCursor {
     seq: number
 }
 
+export interface SessionStatusLineSegmentLike {
+    kind?: string
+    count?: number | null
+    total?: number | null
+    severity?: string | null
+    code?: string | null
+    params?: Record<string, unknown> | null
+}
+
+export interface SessionStatusSummaryLike {
+    activity?: string
+    phase?: string | null
+    foregroundRunning?: boolean
+    backgroundRunning?: number
+    backgroundWaiting?: number
+    subagentsRunning?: number
+    subagentsWaiting?: number
+    workflowsRunning?: number
+    permissionsPending?: number
+    questionsPending?: number
+    goalActive?: boolean
+    goalProgress?: { current?: number; total?: number; unit?: string } | null
+    tasksCompleted?: number
+    tasksTotal?: number
+    scheduledActive?: number
+    contextPercent?: number | null
+    activeNoticeSeverity?: string | null
+    line?: SessionStatusLineSegmentLike[]
+}
+
+export interface SessionStatusActivityItemLike {
+    id?: string
+    kind?: string
+    title?: string
+    command?: string | null
+    cwd?: string | null
+    status?: string
+    phase?: string
+    awaited?: boolean
+    needsUserAction?: boolean
+    startedAt?: number | null
+    settledAt?: number | null
+    exitCode?: number | null
+    outputPath?: string | null
+    progress?: unknown
+    model?: string | null
+    tokens?: number | null
+    provenance?: string | null
+}
+
+export interface SessionStatusLike {
+    summary?: SessionStatusSummaryLike
+    turn?: Record<string, unknown> | null
+    goal?: Record<string, unknown> | null
+    plan?: Record<string, unknown> | null
+    items?: SessionStatusActivityItemLike[]
+    background?: unknown[]
+    subagents?: unknown[]
+    workflows?: unknown[]
+    waiting?: {
+        permissions?: unknown[]
+        questions?: unknown[]
+        promptWait?: { waiting?: boolean; reason?: string | null; since?: number | null } | null
+    } | null
+    activeNotices?: Array<{ noticeId?: string; code?: string; severity?: string; lifecycle?: string; message?: string | null; title?: string | null }>
+    scheduledTasks?: Array<{ taskId?: string; title?: string | null; status?: string | null; nextRunAt?: number | null }>
+    updatedAt?: number
+}
+
 export interface SessionDtoLike {
     id?: string
     namespace?: string
@@ -43,6 +112,7 @@ export interface SessionDtoLike {
     updatedAt?: number
     lastEventAt?: number | null
     metadata?: Record<string, unknown> | null
+    statusSummary?: SessionStatusSummaryLike | null
 }
 
 /**
@@ -96,6 +166,7 @@ export interface NormalizedSessionDto {
     activeTurnId?: string | null
     activeTurnStatus?: string | null
     activeTurnStartedAt?: number | null
+    statusSummary?: SessionStatusSummaryLike | null
     /** Set by the bridge, not the hub: the journal seq of the latest transcript change it has seen in the
      *  session's current epoch (`null` when it has seen none). Events that only change a session's status — a
      *  turn ending, a prompt settling — leave it alone, so they are not new reading. */
@@ -302,6 +373,7 @@ export interface SessionViewLike {
     waiting?: PromptWaitLike | null
     images?: unknown[]
     diffs?: unknown[]
+    status?: SessionStatusLike | null
 }
 
 export interface NormalizedSessionView {
@@ -337,6 +409,7 @@ export interface NormalizedSessionView {
     waiting: PromptWaitLike | null
     images: unknown[]
     diffs: unknown[]
+    status?: SessionStatusLike | null
 }
 
 export interface MessageDtoLike {
@@ -451,6 +524,7 @@ export interface LegacySessionSummary {
     model: string | null
     modelReasoningEffort: string | null
     effort: string | null
+    statusSummary?: SessionStatusSummaryLike | null
 }
 
 export interface LegacyAgentStatePermissionOption {
@@ -544,6 +618,7 @@ export interface LegacySession {
     permissionMode?: string
     collaborationMode?: 'default' | 'plan'
     todosUpdatedAt: number
+    status?: SessionStatusLike | null
 }
 
 export interface LegacyMessageItem {
@@ -838,6 +913,7 @@ export function normalizeSessionDto(raw: unknown, fallbackView?: NormalizedSessi
         activeTurnId: asString(source.activeTurnId),
         activeTurnStatus: asString(source.activeTurnStatus),
         activeTurnStartedAt: asNumber(source.activeTurnStartedAt),
+        statusSummary: asRecord(source.statusSummary) ? source.statusSummary as unknown as SessionStatusSummaryLike : null,
         transcriptSeq: asNumber(source.transcriptSeq)
     }
 }
@@ -884,7 +960,8 @@ export function normalizeSessionView(raw: unknown): NormalizedSessionView | null
         prompts: asRecords<PromptStateLike>(src.prompts),
         waiting: asRecord(src.waiting) as unknown as PromptWaitLike | null,
         images: Array.isArray(src.images) ? src.images : [],
-        diffs: Array.isArray(src.diffs) ? src.diffs : []
+        diffs: Array.isArray(src.diffs) ? src.diffs : [],
+        status: asRecord(src.status) ? src.status as unknown as SessionStatusLike : null
     }
 }
 
@@ -1638,7 +1715,8 @@ function projectSessionSummaryNormalized(dto: NormalizedSessionDto, view: Normal
         attachedJob: null,
         attachedJobUpdatedAt: 0,
         model: resolvedModel(dto, view),
-        ...sessionEfforts(metadataRecord)
+        ...sessionEfforts(metadataRecord),
+        statusSummary: dto.statusSummary ?? view?.status?.summary ?? null
     }
 }
 
@@ -1712,6 +1790,8 @@ function projectSessionNormalized(dto: NormalizedSessionDto, view: NormalizedSes
     }
     if (permissionMode) session.permissionMode = permissionMode
     if (collaborationMode) session.collaborationMode = collaborationMode
+    const status = view?.status ?? (dto.statusSummary ? { summary: dto.statusSummary } : null)
+    if (status) session.status = status
     const todos = projectTodos(view)
     if (todos) session.todos = todos
     const prunedBeforeSeq = metadata.prunedBeforeSeq

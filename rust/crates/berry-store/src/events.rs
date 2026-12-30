@@ -102,7 +102,7 @@ async fn append_events_in_tx(
     // Lock the session row once: serializes appends for one session and fixes
     // the epoch every event in this batch belongs to.
     let session = sqlx::query(
-        "SELECT epoch, permission_mode, interaction_mode, title_locked FROM sessions WHERE id = ? FOR UPDATE",
+        "SELECT epoch, permission_mode, interaction_mode, title_locked, title FROM sessions WHERE id = ? FOR UPDATE",
     )
     .bind(session_id)
     .fetch_optional(&mut **tx)
@@ -114,6 +114,7 @@ async fn append_events_in_tx(
     let session_permission_mode: Option<String> = session.try_get("permission_mode")?;
     let session_interaction_mode: Option<String> = session.try_get("interaction_mode")?;
     let title_locked: i8 = session.try_get("title_locked")?;
+    let session_title: Option<String> = session.try_get("title")?;
 
     // Idempotency: stored positions of the event ids in this batch, in one
     // query per chunk instead of one SELECT per event.
@@ -228,6 +229,28 @@ async fn append_events_in_tx(
         event.epoch = Some(epoch);
         event.seq = Some(seq);
         event.ingested_at = Some(now);
+        // A runner/agent title event never overrides a locked title: keep
+        // the event log truthful with applied:false and the actual title.
+        if let BerryEventPayload::SessionTitleChanged {
+            title: new_title,
+            actor,
+            applied,
+            locked,
+            ..
+        } = &mut event.payload
+        {
+            let user_edit = actor.as_deref() == Some("user");
+            if title_locked != 0 && !user_edit {
+                *new_title = session_title.clone().unwrap_or_default();
+                *applied = Some(false);
+                *locked = Some(true);
+            } else if applied.is_none() {
+                *applied = Some(true);
+                if locked.is_none() {
+                    *locked = Some(title_locked != 0);
+                }
+            }
+        }
 
         let event_type = event.payload.type_name().to_string();
         let channel = event.channel.as_str().to_string();
@@ -365,7 +388,10 @@ async fn append_events_in_tx(
                 model = Some(m.to_string());
             }
         }
-        if let BerryEventPayload::SessionTitleChanged { title: new_title } = &event.payload {
+        if let BerryEventPayload::SessionTitleChanged {
+            title: new_title, ..
+        } = &event.payload
+        {
             let trimmed = new_title.trim();
             if title_locked == 0 && !trimmed.is_empty() {
                 title = Some(trimmed.to_string());

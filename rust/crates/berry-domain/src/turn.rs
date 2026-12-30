@@ -451,6 +451,11 @@ mod tests {
                 num_turns: None,
                 duration_ms: Some(500),
                 error: None,
+
+                error_id: None,
+                error_kind: None,
+                exit_code: None,
+                signal: None,
             },
             1_500,
         );

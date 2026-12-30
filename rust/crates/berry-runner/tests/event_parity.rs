@@ -583,7 +583,10 @@ fn claude_error_retry_rate_limit_notice_and_result_error() {
             .map(AdapterEventWrapper::from),
     );
     // A turn that ends without a successful result does not resolve the retry.
-    assert_eq!(types(&events), vec!["error.retry", "usage.rate_limit"]);
+    assert_eq!(
+        types(&events),
+        vec!["error.retry", "usage.rate_limit", "usage.rate_limit"]
+    );
 
     // Successful result resolves the folded retry.
     let mut ok_state = ClaudeTurnState::new("turn_e2");
@@ -1222,6 +1225,11 @@ fn default_channels_for_new_event_families() {
         compaction_id: None,
         trigger: None,
         tokens_before: None,
+
+        context_window: None,
+        model: None,
+        provider: None,
+        source_command_id: None,
     };
     assert_eq!(default_channel(&comp), Channel::Transcript);
     let err = BerryEventPayload::ErrorRetry {

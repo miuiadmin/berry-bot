@@ -495,6 +495,7 @@ impl BerryClient {
             return Ok(false);
         };
         loaded.connection.status = ConnectionStatus::Disconnected;
+        loaded.rebuild_derived_status();
         let mut state = self.inner.state.write().await;
         *state = loaded;
         Ok(true)

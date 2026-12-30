@@ -219,6 +219,13 @@ async fn set_title(
         &state.gen_id("title"),
         BerryEventPayload::SessionTitleChanged {
             title: title.to_string(),
+            previous_title: session.title.clone(),
+            actor: Some("agent".into()),
+            reason: Some("agent_tool".into()),
+            cleared: Some(title.is_empty()),
+            applied: Some(true),
+            locked: Some(false),
+            rename_id: Some(state.gen_id("rename")),
         },
     );
     let outcome = state

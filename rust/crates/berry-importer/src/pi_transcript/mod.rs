@@ -1136,6 +1136,14 @@ impl PiBuilder {
         let payload = BerryEventPayload::CompactionSummary {
             compaction_id: Some(item_key.clone()),
             summary,
+
+            model: None,
+            provider: None,
+            usage: None,
+            max_tokens: None,
+            shadowed_range: None,
+            shadowed_seqs: None,
+            source_command_id: None,
         };
         self.push_event(&item_key, ts, Channel::State, payload, None);
     }
@@ -1660,6 +1668,7 @@ mod tests {
             BerryEventPayload::CompactionSummary {
                 compaction_id,
                 summary,
+                ..
             } => {
                 assert_eq!(compaction_id.as_deref(), Some("compact-1:compaction"));
                 assert_eq!(summary, "condensed context");

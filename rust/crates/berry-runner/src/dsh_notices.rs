@@ -15,10 +15,13 @@ pub(crate) fn parse_notice(raw: &Value) -> Option<Notice> {
             compaction_id: optional_short(raw.get("compactionId"), 128)?,
             manual: raw.get("turn").is_some_and(Value::is_null)
                 || raw.get("manual").and_then(Value::as_bool).unwrap_or(false),
+            trigger: optional_short(raw.get("trigger"), 64)?,
+            source_command_id: optional_short(raw.get("sourceCommandId"), 128)?,
         },
         "compaction-end" => Notice::CompactionEnd {
             error: optional_bounded(Some(raw.get("error")?), 400)?.unwrap_or_default(),
             compaction_id: optional_short(raw.get("compactionId"), 128)?,
+            source_command_id: optional_short(raw.get("sourceCommandId"), 128)?,
         },
         "compaction-summary" => Notice::CompactionSummary {
             compaction_id: optional_short(raw.get("compactionId"), 128)?,
@@ -26,6 +29,14 @@ pub(crate) fn parse_notice(raw: &Value) -> Option<Notice> {
             tokens_before: finite_in_range(raw.get("tokensBefore"), 1e15).map(|v| v as i64),
             model: optional_short(raw.get("model"), 200)?,
             provider: optional_short(raw.get("provider"), 200)?,
+            usage: raw.get("usage").filter(|v| !v.is_null()).cloned(),
+            max_tokens: finite_in_range(raw.get("maxTokens"), 1e15).map(|v| v as i64),
+            shadowed_range: raw.get("shadowedRange").filter(|v| !v.is_null()).cloned(),
+            shadowed_seqs: raw
+                .get("shadowedSeqs")
+                .and_then(Value::as_array)
+                .map(|items| items.iter().filter_map(Value::as_i64).collect()),
+            source_command_id: optional_short(raw.get("sourceCommandId"), 128)?,
         },
         "usage" => Notice::Usage {
             input_tokens: finite_in_range(raw.get("inputTokens"), 1e15).map(|v| v as i64),
@@ -72,6 +83,10 @@ pub(crate) fn parse_notice(raw: &Value) -> Option<Notice> {
             reason_code: optional_short(raw.get("reasonCode"), 120)?,
             reason_message: optional_short(raw.get("reasonMessage"), 400)?,
             abort_reason: optional_short(raw.get("abortReason"), 64)?,
+            failure_status: finite_in_range(raw.get("failureStatus"), 1e6).map(|v| v as i64),
+            failure_retry_after_ms: finite_in_range(raw.get("failureRetryAfterMs"), 3_600_000.0)
+                .map(|v| v as i64),
+            failure_request_id: optional_short(raw.get("failureRequestId"), 128)?,
             turn: finite_in_range(raw.get("turn"), 1e9).map(|v| v as i64),
         },
         "command-start" => Notice::CommandStart {
@@ -102,13 +117,16 @@ pub(crate) fn parse_notice(raw: &Value) -> Option<Notice> {
         "model-retry" => Notice::ModelRetry {
             retry: finite_in_range(raw.get("retry"), 1_000_000.0)?,
             max_retries: finite_in_range(raw.get("maxRetries"), 1_000_000.0)?,
-            delay_ms: finite_in_range(raw.get("delayMs"), 3_600_000.0)?,
+            delay_ms: finite_in_range(raw.get("delayMs"), 1_600_000.0)?,
             code: optional_short(raw.get("code"), 120)?,
             message: optional_short(raw.get("message"), 400)?,
             retry_id: optional_short(raw.get("retryId"), 128)?,
             provider: optional_short(raw.get("provider"), 128)?,
             retryable: raw.get("retryable").and_then(Value::as_bool),
             status_code: finite_in_range(raw.get("statusCode"), 1e6).map(|v| v as i64),
+            provider_retry_after_ms: finite_in_range(raw.get("retryAfterMs"), 3_600_000.0)
+                .map(|v| v as i64),
+            request_id: optional_short(raw.get("requestId"), 128)?,
         },
         "todo-list" => {
             let todos = raw

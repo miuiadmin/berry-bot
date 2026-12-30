@@ -115,6 +115,10 @@ pub(super) fn handle_session_update(params: &Value, ctx: &ReaderCtx) {
                     compaction_id: Some(id.clone()),
                     trigger,
                     tokens_before: None,
+                    context_window: None,
+                    model: None,
+                    provider: None,
+                    source_command_id: None,
                 })
                 .with_item(id),
             );
@@ -161,15 +165,17 @@ pub(super) fn handle_session_update(params: &Value, ctx: &ReaderCtx) {
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or("agent error")
                 .to_string();
-            let kind = crate::diag::classify_error_kind(&message, None);
+            let kind = crate::diag::classify_error_kind_v2(&message, None, None, None, None);
+            let turn_id = lock_or_recover(&ctx.state).turn_id.clone();
             let _ = ctx
                 .events
                 .send(AdapterEvent::new(BerryEventPayload::ErrorOccurred {
                     error: berry_protocol::ErrorRecord {
-                        id: format!("acp-error-{}", ctx.agent_name),
+                        id: format!("acp-error-{}-{}", ctx.agent_name, turn_id),
                         kind: kind.to_string(),
                         message,
                         source: Some(ctx.agent_name.to_string()),
+                        scope: Some("turn".to_string()),
                         ..Default::default()
                     },
                 }));
@@ -284,6 +290,13 @@ pub(super) fn handle_session_update(params: &Value, ctx: &ReaderCtx) {
                         AdapterEvent::new(BerryEventPayload::CompactionSummary {
                             compaction_id: Some(id.clone()),
                             summary,
+                            model: None,
+                            provider: None,
+                            usage: None,
+                            max_tokens: None,
+                            shadowed_range: None,
+                            shadowed_seqs: None,
+                            source_command_id: None,
                         })
                         .with_item(id),
                     );
@@ -301,6 +314,13 @@ pub(super) fn handle_session_update(params: &Value, ctx: &ReaderCtx) {
                     ctx.events
                         .send(AdapterEvent::new(BerryEventPayload::SessionTitleChanged {
                             title: title.to_string(),
+                            previous_title: None,
+                            actor: None,
+                            reason: None,
+                            cleared: None,
+                            applied: None,
+                            locked: None,
+                            rename_id: None,
                         }));
             }
             if let Some(updated_at) = update.get("updatedAt").and_then(Value::as_i64) {
