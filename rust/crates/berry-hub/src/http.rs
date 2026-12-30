@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware;
 use axum::routing::{delete, get, patch, post, put};
@@ -17,7 +17,7 @@ use berry_protocol::{
 use berry_store::{NewMessage, SessionRow};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::sync::mpsc;
 
 use crate::auth::{Caller, bearer_from_headers, refuse_session_tools, resolve_caller};
@@ -26,8 +26,8 @@ pub(crate) use crate::machines_http::MachineResponse;
 pub(crate) use crate::messages_http::next_turn_identity;
 pub(crate) use crate::sessions_http::{
     MAX_SESSION_TITLE_CHARS, append_title_changed_event, decorate_session_dto_for_caller,
-    derive_prompt_title, fetch_session_for_caller, initial_read_version, maybe_auto_title,
-    reader_key, unread_content_count,
+    fetch_session_for_caller, initial_read_version, maybe_auto_title, reader_key,
+    unread_content_count,
 };
 use crate::state::{ActiveTurn, AppState, CommandMeta, RunnerHandle, now_ms};
 use crate::ws_util::notification;

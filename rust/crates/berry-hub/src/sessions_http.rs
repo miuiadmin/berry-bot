@@ -6,8 +6,7 @@ use std::collections::HashMap;
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::http::{HeaderMap, StatusCode};
 use axum::{Json, Router};
 use berry_protocol::{
     BerryEventPayload, Channel, CreateSessionRequest, CreateSessionResponse, PatchSessionRequest,
