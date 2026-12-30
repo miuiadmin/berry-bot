@@ -1145,13 +1145,12 @@ mod turn;
 use notifications::*;
 use requests::*;
 pub use requests::*;
-use runtime::*;
 use turn::*;
 pub use turn::*;
 
 #[cfg(test)]
 mod mcp_config_tests {
-    use super::{mcp_bridge_config_args, toml_basic_string, toml_string};
+    use super::runtime::{mcp_bridge_config_args, toml_basic_string, toml_string};
 
     #[test]
     fn the_berry_bridge_rides_as_codex_config_overrides() {

@@ -2,10 +2,6 @@
   "default_max_prod_lines": 1500,
   "note": "Ratchet baseline for existing monolith files (non-test production lines; Rust counts before #[cfg(test)]). Never raise caps without an ADR; tighten caps whenever a file is split.",
   "overrides": {
-    "rust/crates/berry-client-core/src/client.rs": 2600,
-    "rust/crates/berry-client-core/src/state.rs": 3100,
-    "rust/crates/berry-protocol/src/protocol.rs": 2950,
-    "rust/crates/berry-protocol/src/records.rs": 1750,
     "web/src/api/client.ts": 5300,
     "web/src/chat/normalizeAgent.ts": 1600,
     "web/src/components/AssistantChat/HappyComposer.tsx": 3050,
